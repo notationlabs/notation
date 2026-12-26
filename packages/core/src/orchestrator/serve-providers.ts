@@ -335,7 +335,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
           : [],
       ),
     ),
-    ...(physical.length && { name: physical[0] }),
+    names: physical,
     updates: Boolean(resource.update),
     reads: Boolean(resource.read),
     finds: Boolean(resource.find),

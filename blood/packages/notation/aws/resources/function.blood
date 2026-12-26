@@ -7,7 +7,7 @@ const SIGNING: str = "/2020-06-30/functions"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
-        name: .Some(notation.NameRule { param: "FunctionName", max: 64 }),
+        names: [notation.NameRule { param: "FunctionName", max: 64 }],
         primary: "FunctionName",
         required: ["FunctionArn", "RevisionId", "State"],
         stable: ["FunctionArn"],

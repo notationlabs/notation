@@ -7,7 +7,7 @@ pub fn kind() -> notation.Kind {
     defaults.insert("retentionInDays", .Null)
     notation.Kind {
         defaults,
-        name: .Some(notation.NameRule { param: "logGroupName", prefix: "/aws/lambda/", max: 512 }),
+        names: [notation.NameRule { param: "logGroupName", prefix: "/aws/lambda/", max: 512 }],
         primary: "logGroupName",
     }
 }

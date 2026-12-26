@@ -73,7 +73,7 @@ priv fn changes(
 
 pub fn api_kind() -> notation.Kind {
     notation.Kind {
-        name: .Some(notation.NameRule { param: "Name", max: 128 }),
+        names: [notation.NameRule { param: "Name", max: 128 }],
         primary: "ApiId",
         required: ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate"],
         stable: ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate"],

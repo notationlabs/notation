@@ -282,12 +282,12 @@ priv fn apply(
         id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
     })?
     let kind = kind_for(resource.id, resource.kind, params)?
+    check_names(kind, resource.id, params)?
     let named = match previous {
         .Some(record) => record.params,
         .None => Map.new<str, std.json.Value>(),
     }
-    give_name(kind, wanted, resource.id, named, mut params)?
-    fill_names(raw, mut params)
+    assign_names(kind, wanted, resource.id, named, raw, mut params)?
     FrontEnd.check(resource, params, placeholder)?
     let took_over = false
     if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
@@ -362,11 +362,8 @@ priv fn apply(
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
         } else {
-            if kind.name is .Some(rule) {
-                let _ = params.remove(rule.param)
-                let name = make_name(kind, rule, wanted, resource.id, params)?
-                params.insert(rule.param.clone(), notation.value(name))
-                fill_names(raw, mut params)
+            if !kind.names.is_empty() {
+                assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
                 FrontEnd.check(resource, params, placeholder)?
             }
             previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over)?
@@ -441,21 +438,24 @@ priv fn make_name(
     notation.at(reply, "name").as_str() ?? fail EngineError { message: "Missing physical name for $id" }
 }
 
-/// Gives the resource the name in `before`, or a new one.
-priv fn give_name(
+/// Each ending is calculated from the original params. A name generated
+/// for another field must not influence it.
+priv fn assign_names(
     kind: notation.Kind,
     wanted: notation.Manifest,
     id: str,
     before: Map<str, std.json.Value>,
+    raw: Map<str, std.json.Value>,
     mut params: Map<str, std.json.Value>,
 ) needs { std.sys.Random, Cloud } fails { EngineError } {
-    if kind.name is .Some(rule) && !params.contains(rule.param) {
+    for rule in kind.names {
         let name = match before.get_cloned(rule.param) {
             .Some(name) => name,
-            .None => notation.value(make_name(kind, rule, wanted, id, params)?),
+            .None => notation.value(make_name(kind, rule, wanted, id, raw)?),
         }
         params.insert(rule.param.clone(), name)
     }
+    fill_names(raw, mut params)
 }
 
 /// Deletes the resources that the cloud doesn't let `record` be deleted before.

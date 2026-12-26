@@ -290,10 +290,6 @@ pub fn compare(
         order: .None,
     }
     let before = record.params
-    let generated = match kind.name {
-        .Some(rule) => rule.param.clone(),
-        .None => "",
-    }
     let pending = match record.pending_update {
         .Some(update) => update.fields.clone(),
         .None => [],
@@ -305,7 +301,7 @@ pub fn compare(
         }
     }
     for name in names {
-        if name == generated && !after.contains(name) {
+        if !after.contains(name) && kind.names.any({ rule => rule.param == name }) {
             // Deploy made this name, so it isn't in the code.
             continue
         }
@@ -329,7 +325,7 @@ pub fn compare(
     }
     if !change.replace_fields.is_empty() {
         change.decision = .Replace
-        change.order = .Some(if kind.name.is_some() || kind.create_first { .CreateFirst } else { .DeleteFirst })
+        change.order = .Some(if !kind.names.is_empty() || kind.create_first { .CreateFirst } else { .DeleteFirst })
     } else if !change.names.is_empty() {
         change.decision = .Update
     }
@@ -463,6 +459,14 @@ pub fn kind_for(
     match Cloud.kind(kind, params) {
         .Some(found) => found,
         .None => fail PlanError { message: "Notation doesn't have the type of $id, $kind" },
+    }
+}
+
+priv fn check_names(kind: notation.Kind, id: str, params: Map<str, std.json.Value>) fails { PlanError } {
+    for rule in kind.names {
+        if params.get_view(rule.param) is .Some(value) && !has_unknown(value) {
+            fail PlanError { message: "Deploy generates $id.${rule.param} from the resource ID. Leave it out of the params." }
+        }
     }
 }
 
@@ -675,15 +679,12 @@ pub fn make_plan(
             continue
         }
         let kind = kind_for(resource.id, resource.kind, node.params)?
+        check_names(kind, resource.id, node.params)?
         let raw = node.params.clone()
         let before: Map<str, std.json.Value> = Map.new()
         if previous is .Some(record) {
-            if kind.name is .Some(rule) && has_unknown(node.params.get_cloned(rule.param) ?? .Null) {
-                let _ = node.params.remove(rule.param)
-            }
-            if kind.name is .Some(rule) && !node.params.contains(rule.param)
-                && record.params.get_cloned(rule.param) is .Some(name) {
-                node.params.insert(rule.param.clone(), move name)
+            for rule in kind.names {
+                node.params.insert(rule.param.clone(), record.params.get_cloned(rule.param) ?? unknown())
             }
             fill_names(raw, mut node.params)
             let recovering = record.last_operation == .Creating
@@ -735,8 +736,10 @@ pub fn make_plan(
                 delete_first.insert(record.id.clone())
             }
         }
-        if kind.name is .Some(rule) && (node.decision.replaces() || !node.params.contains(rule.param)) {
-            node.params.insert(rule.param.clone(), unknown())
+        if previous.is_none() || node.decision.replaces() {
+            for rule in kind.names {
+                node.params.insert(rule.param.clone(), unknown())
+            }
         }
         fill_names(raw, mut node.params)
         if node.decision == .Create || node.decision.replaces() {

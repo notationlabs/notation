@@ -11,7 +11,7 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         // A preview URL puts 9 characters before the name in a DNS label, which
         // has 63 at most.
-        name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
+        names: [notation.NameRule { param: "ScriptName", max: 54 }],
         primary: "ScriptName",
         read_lags_create: true,
         delete_takes_dependents: true,

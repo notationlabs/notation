@@ -19,9 +19,9 @@ pub struct Kind {
     pub credentials: Vec<str> = []
     pub rotates: Vec<str> = []
     pub manual: Map<str, str> = Map.new()
-    /// How deploy makes the resource's name. A resource with a generated name
-    /// can be replaced by creating the new one first.
-    pub name: Option<NameRule> = .None
+    /// Deploy chooses each name once per instance. A replacement gets new
+    /// names and can be created before the old instance is deleted.
+    pub names: Vec<NameRule> = []
     /// The first primary key, and the full list for a compound primary key.
     pub primary: str
     pub primary_keys: Vec<str> = []
@@ -61,7 +61,7 @@ pub fn Kind.is_stable(kind: Kind, field: str) -> bool {
         return false
     }
     kind.primary == field || kind.secondary.contains(field) || kind.fixed.contains(field)
-        || (kind.name is .Some(rule) && rule.param == field) || kind.stable.contains(field)
+        || kind.names.any({ rule => rule.param == field }) || kind.stable.contains(field)
 }
 
 /// The rule for a generated name, `<prefix><app>--<stage>--<id>-<8 hex digits>`.
