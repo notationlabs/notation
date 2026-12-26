@@ -59,10 +59,8 @@ priv fn built_manifest(
     if stage is .Some(name) {
         args.push("NOTATION_STAGE=$name")
     }
-    args.push(move program)
-    let line = command("env", args)?
-    std.json.decode<notation.Manifest>(line.trim()) catch {
-        std.json.Bad { .. } => fail EngineError { message: "The compiled app did not print a manifest" },
+    notation.host.ask<notation.Manifest>("", args, .Some(move program)) catch {
+        notation.host.ProgramError { message } => fail EngineError { message },
     }
 }
 

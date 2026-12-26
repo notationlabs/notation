@@ -8,13 +8,19 @@ pub struct ProgramError {
     pub message: str
 }
 
-/// Runs the program of the package in `dir`, and decodes the JSON that it
-/// prints. `env` has more variables for it, as `NAME=value`.
-pub fn ask<T: std.Json>(dir: str, env: Vec<str>) -> T needs { std.sys.Process } fails { ProgramError } {
+/// Runs a package in `dir` or its compiled executable. The program writes its
+/// result to stdout and explains any invalid declarations on stderr.
+pub fn ask<T: std.Json>(
+    dir: str, env: Vec<str>, compiled: Option<str> = .None,
+) -> T needs { std.sys.Process } fails { ProgramError } {
     let args = env.clone()
-    args.push("blood")
-    args.push("run")
-    args.push("--dev")
+    if compiled is .Some(program) {
+        args.push(program.clone())
+    } else {
+        args.push("blood")
+        args.push("run")
+        args.push("--dev")
+    }
     let output = try {
         std.sys.Process.run(std.sys.Command {
             program: "env",
@@ -26,7 +32,7 @@ pub fn ask<T: std.Json>(dir: str, env: Vec<str>) -> T needs { std.sys.Process } 
         })?
     } catch {
         std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
-        std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
     }
     try {
         std.json.decode<T>(output.stdout.trim())?
