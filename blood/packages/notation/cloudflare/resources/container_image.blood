@@ -8,6 +8,8 @@ const REGISTRY: str = "registry.cloudflare.com"
 pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "Tag", secondary: ["AccountId", "Repository"],
+        required: ["Image"],
+        changing: ["Image"],
         hidden: ["Context", "Dockerfile", "BuildArgs"], updates: false,
     }
 }

@@ -164,9 +164,10 @@ export function providerSession(
       }
       return {
         kinds: Object.fromEntries(kinds),
-        warnings: failures.map((failure) =>
-          scrubSecretValues(failure.errorMessage),
-        ),
+        warnings: failures.map((failure) => ({
+          ...failure,
+          errorMessage: scrubSecretValues(failure.errorMessage),
+        })),
       };
     }
     if (request.op === "source") {
@@ -282,7 +283,10 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     .map(([name]) => name)
     .sort();
   const stable = entries
-    .filter(([, item]) => onlyReplaceChanges(item))
+    .filter(
+      ([, item]) =>
+        item.propertyType === "computed" && onlyReplaceChanges(item),
+    )
     .map(([name]) => name);
   const physical = entries.flatMap(([param, item]) =>
     item.propertyType === "param" && item.physicalName
@@ -330,6 +334,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     updates: Boolean(resource.update),
     reads: Boolean(resource.read),
     finds: Boolean(resource.find),
+    findOnRecoveryOnly: Boolean(resource.findOnRecoveryOnly),
     blocks: blocks ?? [],
     createFirst: Boolean(resource.replaceCreatesFirst || physical.length),
     deleteTakesDependents: Boolean(resource.deleteTakesDependents),

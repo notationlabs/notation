@@ -6,13 +6,19 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 256 }),
         primary: "Name",
+        required: ["Arn"],
+        stable: ["Arn"],
         updates: false,
     }
 }
 
 /// The bus that every account has. It isn't made or deleted.
 pub fn default_kind() -> notation.Kind {
-    notation.Kind { primary: "Name", updates: false }
+    notation.Kind {
+        primary: "Name", updates: false,
+        required: ["Arn"],
+        stable: ["Arn"],
+    }
 }
 
 /// Calls an operation of EventBridge.

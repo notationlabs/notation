@@ -16,7 +16,7 @@ priv struct Registration {
 @derive(std.Json)
 priv struct Registry {
     priv kinds: Map<str, notation.Kind> = Map.new()
-    priv warnings: Vec<str> = []
+    priv warnings: Vec<Event> = []
 }
 
 priv fn registry() -> std.sync.Shared<std.sync.Mutex<Registry>> {
@@ -73,8 +73,8 @@ pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
         let loaded = std.json.decode<Registry>(from_durable(response).encode()) ?? fail EngineError {
             message: "Invalid TypeScript provider registry",
         }
-        for message in loaded.warnings {
-            Progress.line("! $message")
+        for warning in loaded.warnings {
+            Progress.event(warning)
         }
         std.sync.Shared.with_mutex(catalog) { mut stored => stored = move loaded }
     }

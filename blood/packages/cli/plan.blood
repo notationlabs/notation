@@ -272,7 +272,6 @@ pub struct Change {
     pub replace_fields: Vec<ReplaceField>
     pub order: Option<ReplaceOrder>
     pub observed: Map<str, std.json.Value> = Map.new()
-    pub observed_secrets: Option<std.json.Value> = .None
 }
 
 /// Compares the params of a deployed resource with those that the code gives
@@ -437,7 +436,7 @@ priv fn decide(
         desired.insert(name.clone(), without_nulls(expected))
     }
     let drift = compare(kind, observed, desired, false)
-    drift.observed_secrets = live.get_cloned("Secrets")
+    drift.observed = live.clone()
     if drift.decision == .Noop {
         return change
     }
@@ -587,6 +586,23 @@ priv fn plan_retired(record: Record, mut nodes: Vec<PlanNode>) needs { Cloud } f
     }
 }
 
+/// An update keeps immutable outputs to check the next read against. Until
+/// that read succeeds only the key, sent params and credential markers count.
+priv fn planning_instance(record: Record) -> notation.Instance needs { Cloud } {
+    let instance = record.instance()
+    if record.needs_read && Cloud.kind(record.kind, record.params) is .Some(kind) {
+        for name in kind.stable {
+            if name != kind.primary && !kind.primary_keys.contains(name) {
+                let _ = instance.outputs.remove(name)
+            }
+        }
+        for name in kind.changing {
+            let _ = instance.outputs.remove(name)
+        }
+    }
+    instance
+}
+
 /// Plans the changes that make what `records` has match `wanted`.
 pub fn make_plan(
     records: Vec<Record>,
@@ -609,7 +625,9 @@ pub fn make_plan(
         require_value(mut rotate, Credential { id: target.id.clone(), name: target.name.clone() })
     }
     for record in records {
-        known.insert(record.id.clone(), record.instance())
+        if record.last_operation != .Creating {
+            known.insert(record.id.clone(), planning_instance(record))
+        }
     }
     for step in steps(wanted, records)? {
         let replacing: Option<u64> = if step.full { replan_index(step, nodes) } else { .None }
@@ -718,12 +736,8 @@ pub fn make_plan(
         if node.decision == .Create || node.decision.replaces() {
             let _ = known.remove(node.id)
         } else if node.decision == .DriftRecreate {
-            let fixed = kind.fixed.clone()
-            fixed.push(kind.primary.clone())
-            for name in kind.secondary {
-                fixed.push(name.clone())
-            }
-            let params = notation.pick(node.params, fixed)
+            let kept = [name.clone() for name in node.params.keys_view() if !kind.reads || kind.is_stable(name)]
+            let params = notation.pick(node.params, kept)
             known.insert(node.id.clone(), notation.Instance {
                 id: node.id.clone(),
                 kind: node.kind.clone(),
@@ -731,10 +745,15 @@ pub fn make_plan(
                 outputs: move params,
             })
         } else if node.decision.updates() && known.get_cloned(node.id) is .Some(instance) {
-            for name in kind.changing {
-                let _ = instance.outputs.remove(name)
-                instance.outputs.insert(name.clone(), unknown())
+            // The provider can normalize even an unchanged param during an update.
+            let outputs = if kind.reads { Map.new<str, std.json.Value>() } else { node.params.clone() }
+            for (name, value) in entries(instance.outputs) {
+                if kind.is_stable(name) || kind.credentials.contains(name) {
+                    outputs.insert(name.clone(), value.clone())
+                }
             }
+            instance.params = outputs.clone()
+            instance.outputs = move outputs
             known.insert(node.id.clone(), move instance)
         }
         if !step.unit.placeholders.is_empty() {

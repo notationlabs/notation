@@ -5,6 +5,9 @@ namespace cloudflare.kv_namespace
 pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "NamespaceId",
+        required: ["NamespaceId"],
+        stable: ["NamespaceId"],
+        find_on_recovery_only: true,
         secondary: ["AccountId"],
         fixed: ["Jurisdiction"],
         finds: true,

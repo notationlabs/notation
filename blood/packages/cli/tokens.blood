@@ -235,9 +235,6 @@ priv fn before_write(record: Record, change: Change) -> Map<str, std.json.Value>
             let _ = previous.remove(name)
         }
     }
-    if change.observed_secrets is .Some(bindings) {
-        previous.insert("Secrets", bindings.clone())
-    }
     for (name, value) in entries(change.observed) {
         previous.insert(name.clone(), value.clone())
     }

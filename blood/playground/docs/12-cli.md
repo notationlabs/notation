@@ -87,6 +87,8 @@ notation deploy --live
 
 By default the CLI saves the deployment in `.notation/workflows.db`, or in the file that `NOTATION_DATABASE_PATH` names. Keep this file, because `notation` finds your resources with it. Both CLIs also support [shared state](/docs/config). Use the same store when you [switch between the two](/docs/typescript).
 
+If the cloud accepts a create or an update but the CLI can't read its outputs, state keeps the resource's key. The next deploy can finish the read with either engine, even with `--no-drift-detection`.
+
 Both engines change up to 10 resources at once. Use `--concurrency 4` on deploy or destroy to lower that limit. If a queue fails to deploy, the function that needs it waits for the next deploy. Independent resources can still finish. During destroy the order reverses. If a mapping fails to delete, its queue stays in place.
 
 If you remove a resource and its provider together, plan can show `keep-orphan`. Deploy and destroy name the resource and the dependencies they left in place. To finish the cleanup, run with the provider that created the resource. A credential source can always be forgotten because removing its record leaves the secret alone.

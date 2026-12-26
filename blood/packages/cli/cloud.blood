@@ -39,12 +39,13 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
     }
     match kind {
         "build/bundle/Bundle" => .Some(notation.Kind {
-            primary: "Id", secondary: ["FilePath"], changing: ["FileSha256", "fileSha256"],
+            primary: "Id", secondary: ["FilePath"], required: ["filePath", "fileSha256"],
+            changing: ["filePath", "fileSha256"],
         }),
         "std/fs/Zip" => .Some(notation.Kind {
-            primary: "sourceFilePath", secondary: ["filePath"], changing: ["fileSha256"],
+            primary: "sourceFilePath", secondary: ["filePath"], required: ["fileSha256"], changing: ["fileSha256"],
         }),
-        "std/fs/File" => .Some(notation.Kind { primary: "filePath", changing: ["fileSha256"] }),
+        "std/fs/File" => .Some(notation.Kind { primary: "filePath", required: ["fileSha256"], changing: ["fileSha256"] }),
         _ => .None,
     }
 }
@@ -159,7 +160,13 @@ pub layer Cloud.Fake: Cloud {
     }
 
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        i.params.clone()
+        let outputs = i.params.clone()
+        if kind_of(i.kind, i.params) is .Some(kind) {
+            for name in kind.required {
+                outputs.insert(name.clone(), i.outputs.get_cloned(name) ?? notation.value("fake:${i.id}:$name"))
+            }
+        }
+        outputs
     }
 
     fn update(_i: notation.Instance, _changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {}

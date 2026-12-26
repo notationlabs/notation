@@ -13,6 +13,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         name: .Some(notation.NameRule { param: "ScriptName", max: 54 }),
         primary: "ScriptName",
+        read_lags_create: true,
         delete_takes_dependents: true,
         secondary: ["AccountId"],
         hidden: ["CodeFilePath", "BoundDurableObjects", "DurableObjectTransferSources"],

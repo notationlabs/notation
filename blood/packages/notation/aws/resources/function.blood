@@ -9,6 +9,9 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "FunctionName", max: 64 }),
         primary: "FunctionName",
+        required: ["FunctionArn", "RevisionId", "State"],
+        stable: ["FunctionArn"],
+        changing: ["RevisionId", "SigningJobArn", "SigningProfileVersionArn", "State"],
         fixed: ["PackageType"],
         hidden: ["CodeFilePath"],
     }
@@ -107,6 +110,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
             let names = settings()
             names.push("FunctionName")
             names.push("FunctionArn")
+            names.push("RevisionId")
             names.push("CodeSha256")
             names.push("PackageType")
             names.push("Architectures")

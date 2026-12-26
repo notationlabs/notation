@@ -75,6 +75,9 @@ pub fn api_kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 128 }),
         primary: "ApiId",
+        required: ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate"],
+        stable: ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate"],
+        changing: ["ApiGatewayManaged", "ImportInfo", "Warnings"],
         fixed: ["ProtocolType"],
         finds: true,
     }
@@ -198,6 +201,9 @@ pub fn part_kind(part: Part) -> notation.Kind {
     }
     notation.Kind {
         primary: part.key(),
+        required: if part is .Stage { [] } else { [part.key()] },
+        stable: if part is .Stage { [] } else { [part.key()] },
+        changing: if part is .Integration | .Route { ["ApiGatewayManaged"] } else { [] },
         secondary: ["ApiId"],
         finds: part is .Route | .Authorizer,
         blocks,

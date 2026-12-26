@@ -10,7 +10,10 @@ pub struct Event {
     pub event: str
     @std.Json(omit_empty)
     pub resource_id: str = ""
-    pub resource_type: str
+    @std.Json(omit_empty)
+    pub resource_type: str = ""
+    @std.Json(omit_empty)
+    pub provider: str = ""
     @std.Json(omit_empty)
     pub operation: str = ""
     @std.Json(omit_empty)
@@ -80,6 +83,10 @@ pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sy
         std.sync.Shared.with_mutex(access) { mut _guard =>
             if stream {
                 print_line(std.json.encode(change))
+            } else if change.event == "reconciler.provider.load-failed" {
+                std.sys.Stdio.eprintln("! Could not load provider ${change.provider}: ${change.error_message}")
+            } else if change.event == "reconciler.create.repeated" {
+                std.sys.Stdio.eprintln("! The earlier create of ${change.resource_id} may have succeeded. Check for an untracked resource.")
             } else if change.kept_dependencies is .Some(kept) {
                 let suffix = if kept.is_empty() { "" } else { ". Kept ${std.text.join(kept, ", ")}" }
                 std.sys.Stdio.eprintln("! No provider to delete ${change.resource_id} (${change.resource_type})$suffix")

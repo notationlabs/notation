@@ -5,7 +5,12 @@ namespace aws.mapping
 const API: str = "/2015-03-31/event-source-mappings"
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "UUID", fixed: ["EventSourceArn"], finds: true }
+    notation.Kind {
+        primary: "UUID", fixed: ["EventSourceArn"], finds: true,
+        required: ["UUID", "EventSourceMappingArn", "FunctionArn", "State"],
+        stable: ["UUID", "EventSourceMappingArn"],
+        changing: ["FunctionArn", "State"],
+    }
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {

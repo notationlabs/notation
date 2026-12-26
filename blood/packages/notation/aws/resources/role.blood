@@ -10,6 +10,9 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "RoleName", max: 64 }),
         primary: "RoleName",
+        required: ["Arn", "CreateDate", "RoleId"],
+        stable: ["Arn", "CreateDate", "RoleId"],
+        changing: ["RoleLastUsed"],
         fixed: ["Path"],
         defaults,
     }

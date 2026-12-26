@@ -332,6 +332,12 @@ priv fn apply(
         decision(resource, change.decision, change.replace_fields, change.order, placeholder)
     }
     if change.decision == .Noop {
+        if !missing_outputs(record, kind).is_empty() {
+            if !kind.reads {
+                assert_outputs(record, kind)?
+            }
+            record = finish_read(record)?
+        }
         let provider = provider_of(resource.kind)
         if !same_ids(record.depends_on, resource.depends_on)
             || record.provider != provider
@@ -495,7 +501,10 @@ priv fn create(
         }
         let result = Cloud.create(sent) catch { fault => fail scrub_fault(fault, sent) }
         record.output = creation_output(i, move result)?
-        record.needs_read = true
+        for (name, value) in entries(record.params) {
+            record.output.insert(name.clone(), value.clone())
+        }
+        record.needs_read = Cloud.kind(i.kind, i.params) is .Some(kind) && kind.reads
     } catch {
         notation.Fault.Exists(text) => {
             taken_over = true
@@ -524,62 +533,96 @@ priv fn create(
     }
     record.last_operation = .Create
     State.write(record)?
-    if record.needs_read {
+    if !taken_over {
         let _ = finish_read(record)?
     }
     operation(i, "create", "success", reason: if taken_over { "taken-over" } else { "" })
 }
 
-const READS: u64 = 10
+/// See operation.create and durable/unfinished-read in the reconciler.
+const READS_AFTER_CREATE: u64 = 30
 
-/// Reads a resource that was just made or changed, and writes what it found.
-priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { Tools } fails { EngineError } {
-    let i = record.instance()
+priv fn missing_outputs(record: Record, kind: notation.Kind) -> Vec<str> {
+    [name.clone() for name in kind.required if !record.output.contains(name)]
+}
+
+priv fn assert_outputs(record: Record, kind: notation.Kind) fails { EngineError } {
+    let missing = missing_outputs(record, kind)
+    if !missing.is_empty() {
+        fail EngineError {
+            message: "${record.id} is missing required outputs: ${std.text.join(missing, ", ")}",
+        }
+    }
+}
+
+priv fn read_outputs(
+    i: notation.Instance, retry: bool,
+) -> Map<str, std.json.Value> needs { Cloud, Progress, std.sys.Clock } fails { notation.Fault } {
     operation(i, "read", "start")
     let tries: u64 = 0
     while true {
         tries += 1
         let outputs = Cloud.read(i) catch {
-            notation.Fault.NotFound(_) if tries < READS => {
-                // A new resource may not be everywhere yet.
-                std.time.sleep(std.time.millis(1000))
+            notation.Fault.NotFound(_) if retry && tries < READS_AFTER_CREATE => {
+                std.time.sleep(std.time.millis(2000))
                 continue
             },
+            fault => fail fault,
+        }
+        operation(i, "read", "success")
+        return outputs
+    }
+    Map.new()
+}
+
+/// A failed read keeps the key and the immutable values from before an
+/// update. A successful read replaces those values before checking them.
+priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { Tools } fails { EngineError } {
+    let i = record.instance()
+    let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
+    let next = record.clone()
+    next.output = i.outputs.clone()
+    if !kind.reads {
+        if resuming {
+            fail EngineError { message: "Cannot finish the read of ${record.id}. Its class no longer has a read operation." }
+        }
+        for (name, value) in entries(record.params) {
+            next.output.insert(name.clone(), value.clone())
+        }
+        operation(i, "read", "skip", reason: "read-not-implemented")
+    } else {
+        let retry = kind.read_lags_create && record.last_operation == .Create
+        let result = read_outputs(i, retry) catch {
             notation.Fault.NotFound(_) if resuming => {
                 operation(i, "read", "success")
                 return record.clone()
             },
             fault => fail failed(i, "read", fault),
         }
-        let next = record.clone()
-        // The read can omit write-only fields. Keep the markers we just
-        // sent, and let the provider override every field it did return.
+        if resuming || record.last_operation == .Update {
+            next.output = planning_instance(record).outputs
+        }
         for (name, value) in entries(record.params) {
-            if !outputs.contains(name) {
-                outputs.insert(name.clone(), value.clone())
-            }
+            next.output.insert(name.clone(), value.clone())
         }
-        for (name, value) in entries(record.output) {
-            if !outputs.contains(name) {
-                outputs.insert(name.clone(), value.clone())
-            }
+        for (name, value) in entries(result) {
+            next.output.insert(name.clone(), value.clone())
         }
-        next.output = saved(record.kind, outputs)
-        next.needs_read = false
-        next.pending_update = .None
-        State.write(next)?
-        operation(i, "read", "success")
-        if record.last_operation == .Update {
-            for (name, value) in entries(record.output) {
-                if stable_output(record.kind, name) && !record.params.contains(name)
-                    && !notation.same(value, next.output.get_cloned(name) ?? .Null) {
-                    fail EngineError { message: "An update of ${record.id} changed its immutable output $name. State has the new value." }
-                }
-            }
-        }
-        return next
     }
-    record.clone()
+    next.output = saved(record.kind, next.output)
+    assert_outputs(next, kind)?
+    next.needs_read = false
+    next.pending_update = .None
+    State.write(next)?
+    if record.last_operation == .Update {
+        for name in kind.stable {
+            if record.output.get_view(name) is .Some(before) &&
+                (!next.output.contains(name) || !notation.same(before, next.output.get_cloned(name) ?? .Null)) {
+                fail EngineError { message: "An update of ${record.id} changed its immutable output $name. State has the new value." }
+            }
+        }
+    }
+    next
 }
 
 /// Looks for a resource whose create didn't finish. If it is there, the record
@@ -623,10 +666,25 @@ priv fn update(
         depends_on: resource.depends_on.clone(),
         fields: changed.clone(),
     })
-    let output = record.output.clone()
-    // A removed param must disappear from output too.
-    for name in record.params.keys_view() {
-        let _ = output.remove(name)
+    let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
+    let output = saved(resource.kind, fields.params)
+    for name in kind.credentials {
+        output.insert(name.clone(), record.output.get_cloned(name) ?? token_marker(record.id, name, .None))
+    }
+    if kind.reads {
+        for name in kind.stable {
+            if change.observed.get_cloned(name) is .Some(value) {
+                output.insert(name.clone(), move value)
+            } else if record.output.get_cloned(name) is .Some(value) {
+                output.insert(name.clone(), move value)
+            }
+        }
+    } else {
+        for (name, value) in entries(record.output) {
+            if !record.params.contains(name) && !output.contains(name) {
+                output.insert(name.clone(), value.clone())
+            }
+        }
     }
     let next = Record {
         id: resource.id.clone(),
@@ -639,7 +697,7 @@ priv fn update(
         depends_on: resource.depends_on.clone(),
         last_operation: .Update,
         last_operation_at: now(),
-        needs_read: true,
+        needs_read: kind.reads,
         retired: record.retired.clone(),
     }
     let i = record.instance()

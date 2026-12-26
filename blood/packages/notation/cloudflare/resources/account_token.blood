@@ -6,6 +6,8 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "Name", max: 120 }),
         primary: "TokenId",
+        required: ["TokenId"],
+        stable: ["TokenId"],
         credentials: ["Value"], rotates: ["Value"],
         secondary: ["AccountId"],
     }

@@ -27,7 +27,7 @@ priv struct GraphNode {
 
 /// Keep the state client's token source and the function bodies in the app.
 /// The engine asks for params once it has evaluated the dependencies.
-priv fn public_graph(wanted: notation.Manifest) -> Graph fails { EngineError } {
+priv fn public_graph(wanted: notation.Manifest) -> Graph needs { Cloud } fails { EngineError } {
     let graph = Graph { app: wanted.app.clone(), stage: wanted.stage.clone(), state: .None }
     if wanted.stateless {
         graph.stateless = .Some(true)

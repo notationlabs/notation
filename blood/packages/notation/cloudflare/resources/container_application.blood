@@ -5,6 +5,10 @@ namespace cloudflare.container_application
 pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "ApplicationId", secondary: ["AccountId"],
+        required: ["ApplicationId", "DurableObjectNamespaceId"],
+        stable: ["ApplicationId"],
+        changing: ["DurableObjectNamespaceId"],
+        read_lags_create: true,
         fixed: ["Name", "HostedNamespaceId", "ScriptName"],
         finds: true, blocks: ["cloudflare/workers/WorkerScript"],
     }

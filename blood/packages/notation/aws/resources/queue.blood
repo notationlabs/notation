@@ -7,6 +7,8 @@ pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
     notation.Kind {
         name: .Some(notation.NameRule { param: "QueueName", max: 80, ending: if fifo { ".fifo" } else { "" } }),
         primary: "QueueUrl",
+        required: ["QueueUrl", "QueueArn"],
+        stable: ["QueueUrl", "QueueArn"],
         fixed: ["QueueName", "FifoQueue"],
         finds: true,
     }
