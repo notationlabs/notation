@@ -7,7 +7,7 @@ const issues = github.Connection.get("gh").channel({ id: "issues" });
 const dev = new Container("dev", {
   image: "./Dockerfile",
   instanceType: "standard-4",
-  runTimeout: "4h",
+  runTimeout: "6h",
   runtimes: [claude.runtime],
 });
 
@@ -27,7 +27,7 @@ const agent = (id: string) =>
     },
   });
 
-const cloudflare = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"];
+const secrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"];
 
 new Job("resource", {
   // The issue form in .github/ISSUE_TEMPLATE/new-resource.yml adds the label. The repository is public, so only
@@ -36,17 +36,11 @@ new Job("resource", {
   container: dev,
   requiredChecks: ["integration-tests"],
   workflow: (node) => {
-    const implement = node("implement", {
-      agent: agent("builder"),
-      secrets: cloudflare,
-    });
-    const review = node("review", [implement], { agent: agent("reviewer") });
-    const e2e = node("e2e", [implement], {
-      agent: agent("tester"),
+    const build = node("build", { agent: agent("builder"), secrets });
+    return node("sign-off", [build], {
+      agent: agent("lead"),
       check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
-      secrets: cloudflare,
+      secrets,
     });
-    const docs = node("docs", [implement], { agent: agent("docs-reviewer") });
-    return node("sign-off", [review, e2e, docs], { agent: agent("lead") });
   },
 });
