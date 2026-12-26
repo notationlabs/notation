@@ -47,11 +47,26 @@ pub struct Step {
     pub after: Option<str>
 }
 
+priv fn show_body(response: notation.Response) -> str {
+    if response.status == 204 || response.status == 205 || response.status == 304 {
+        return ""
+    }
+    if response.is_base64_encoded {
+        let bytes = std.enc.base64_decode_vec(response.body, .Standard) ?? return response.body.clone()
+        if (try std.text.from_utf8(bytes)).ok() is .Some(text) && !text.contains("\0") {
+            return text
+        }
+    }
+    response.body.clone()
+}
+
 priv fn show_step(step: Step) -> str {
     let words = [step.call.function.clone(), step.call.line.clone(), step.call.request.body.clone()]
     let out = "${std.text.join([w.clone() for w in words if !w.is_empty()], " ")}\n"
     for effect in step.outcome.effects {
         match effect {
+            .Fetch { function, method, path } => out.push("  fetch  $function $method $path\n"),
+            .Respond { function, status } => out.push("  reply  $function $status\n"),
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
             .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
             .Delete { resource, key } => out.push("  delete $resource/$key\n"),
@@ -60,10 +75,12 @@ priv fn show_step(step: Step) -> str {
         }
     }
     let http = step.call.caller is .Http
+    let head = step.call.request.method == "HEAD"
     match step.outcome.reply {
-        .Some(.Ok(body)) => out.push(if http { "  return 200 $body\n" } else { "  return $body\n" }),
+        .Some(.Ok(body)) => out.push(if head { "  return 200\n" } else if http { "  return 200 $body\n" } else { "  return $body\n" }),
         .Some(.Http(response)) => {
-            out.push("  return ${response.status} ${response.body}\n")
+            let body = if head { "" } else { show_body(response) }
+            out.push(if body.is_empty() { "  return ${response.status}\n" } else { "  return ${response.status} $body\n" })
             for name in response.headers.keys_view() {
                 out.push("  $name: ${response.headers.get_cloned(name) ?? ""}\n")
             }
@@ -73,7 +90,9 @@ priv fn show_step(step: Step) -> str {
         },
         .Some(.Failed(failure)) => {
             out.push("  fail   ${failure.error} ${failure.fields.encode()}\n")
-            if http {
+            if head {
+                out.push("  return ${failure.http_status()}\n")
+            } else if http {
                 out.push("  return ${failure.http_status()} ${failure.http_body()}\n")
             }
         },
@@ -282,17 +301,19 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     while next < waiting.len() && steps.len() < MAX_STEPS {
         let call = waiting[next].clone()
         next += 1
+        let workers = environments(manifest, call.function)
         let request = notation.Call {
             function: call.function.clone(),
             request: call.request.clone(),
             store: store.clone(),
             bindings: bindings(manifest, call.function),
-            env: worker_env(manifest, call.function),
+            env: workers.get_cloned(call.function) ?? Map.new(),
+            workers,
         }
         let outcome = invoke(request)?
         for effect in outcome.effects {
             match effect {
-                .Read { .. } => (),
+                .Read { .. } | .Fetch { .. } | .Respond { .. } => (),
                 .Write { resource, key, value } => store.insert("$resource/$key", value.clone()),
                 .Delete { resource, key } => {
                     let _ = store.remove("$resource/$key")

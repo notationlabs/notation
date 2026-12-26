@@ -31,19 +31,45 @@ Package {
 }
 
 priv fn program(name: str, functions: Vec<notation.Function>) -> str {
-    let out = "// Written by `sim`.\nnamespace $name\n\n"
-    out.push("pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {\n")
-    out.push("    provide { notation.Sim.Program(notation.Call.read()?) } {\n")
-    out.push("        let call = notation.Sim.call()\n")
+    let out = """
+// Written by sim.
+namespace $name
+
+priv layer Environment: cloudflare.Env needs { notation.Sim } {
+    fn invoke(binding: str, action: str, payload: str) -> str {
+        if action == "fetch" {
+            cloudflare.begin_fetch(binding, payload)
+            return cloudflare.end_fetch(dispatch())
+        }
+        provide { cloudflare.Env.Sim } {
+            cloudflare.Env.invoke(binding, action, payload)
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { notation.Sim.Program(notation.Call.read()?) } {
+        notation.Sim.reply(dispatch())
+    }
+}
+
+priv fn dispatch() -> notation.Reply needs { notation.Sim } {
+    let call = notation.Sim.call()
+"""
     for f in functions {
         let run = "${f.path}.handle(call.request)"
         if !f.needs.is_empty() {
-            let layers = std.text.join(["$need.Sim" for need in f.needs], ", ")
+            let layers = std.text.join([if need == "cloudflare.Env" { "Environment" } else { "$need.Sim" } for need in f.needs], ", ")
             run = "provide { $layers } { $run }"
         }
-        out.push("        if call.function == \"${f.id}\" {\n            notation.Sim.reply($run)\n        }\n")
+        out.push("\n    if call.function == \"${f.id}\" {\n        return $run\n    }")
     }
-    out.push("    }\n}\n")
+    out.push("\n")
+    out.push("""
+    notation.Sim.stop("No handler for $${call.function}")
+    .Failed(notation.Failure { error: "NoHandler", status: 0, fields: .Null })
+}
+""")
     out
 }
 

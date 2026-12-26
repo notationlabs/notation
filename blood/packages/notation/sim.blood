@@ -10,11 +10,16 @@ pub struct Call {
     /// IDs of resources bound to the function, by variable name.
     pub bindings: Map<str, str> = Map.new()
     pub env: Map<str, std.json.Value> = Map.new()
+    /// The bindings of the other handlers this request can reach.
+    @std.Json(omit_empty)
+    pub workers: Map<str, Map<str, std.json.Value>> = Map.new()
 }
 
 /// Something that a function did to a resource while it ran.
 @derive(std.Json, Eq)
 pub enum Effect {
+    Fetch { function: str, method: str, path: str }
+    Respond { function: str, status: u64 }
     Read { resource: str, key: str }
     Write { resource: str, key: str, value: str }
     Delete { resource: str, key: str }
@@ -39,6 +44,8 @@ pub struct Outcome {
 pub service Sim {
     /// The function to run, and what to call it with.
     fn call() -> Call
+    fn enter(move function: str, move request: Request)
+    fn leave(status: u64)
     fn reply(move reply: Reply)
     fn effect(move effect: Effect)
     /// The value that the store holds for `key`.
@@ -47,9 +54,18 @@ pub service Sim {
     fn stop(reason: str)
 }
 
+priv struct Caller {
+    priv function: str
+    priv request: Request
+    priv env: Map<str, std.json.Value>
+}
+
 priv struct SimRun {
     priv call: Call
     priv outcome: Outcome
+    priv workers: Map<str, Map<str, std.json.Value>>
+    priv callers: Vec<Caller> = []
+    priv fetches: u64 = 0
 }
 
 pub fn Call.read() -> Call needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -58,8 +74,10 @@ pub fn Call.read() -> Call needs { std.sys.Stdio } fails { std.sys.IoError, std.
 }
 
 priv fn sim_open(move call: Call) -> std.sync.Shared<std.sync.Mutex<SimRun>> {
+    let workers = std.mem.replace(mut call.workers, Map.new())
     std.sync.Shared.new_mutex<SimRun>(SimRun {
         call: move call,
+        workers,
         outcome: Outcome { reply: .None, effects: [] },
     })
 }
@@ -81,6 +99,44 @@ pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
 
     fn call() -> Call {
         std.sync.Shared.with_mutex(run) { mut r => r.call.clone() }
+    }
+
+    fn enter(move function: str, move request: Request) {
+        let problem = std.sync.Shared.with_mutex(run) { mut r =>
+            if r.callers.len() >= 16 || r.fetches >= 100 {
+                "Too many nested fetches. Check for a cycle at $function"
+            } else if r.workers.get_cloned(function) is .Some(env) {
+                r.fetches += 1
+                r.outcome.effects.push(.Fetch {
+                    function: function.clone(), method: request.method.clone(), path: request.raw_path.clone(),
+                })
+                r.callers.push(Caller {
+                    function: std.mem.replace(mut r.call.function, move function),
+                    request: std.mem.replace(mut r.call.request, move request),
+                    env: std.mem.replace(mut r.call.env, move env),
+                })
+                ""
+            } else {
+                "No Blood handler for $function. Use workerd to call an external service."
+            }
+        }
+        if !problem.is_empty() {
+            std.sys.Stdio.eprintln(problem)
+            assert false
+        }
+    }
+
+    fn leave(status: u64) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if (try r.callers.pop()).ok() is .Some(previous) {
+                r.outcome.effects.push(.Respond { function: r.call.function.clone(), status })
+                r.call.function = previous.function
+                r.call.request = previous.request
+                r.call.env = previous.env
+            } else {
+                assert false
+            }
+        }
     }
 
     fn reply(move reply: Reply) {

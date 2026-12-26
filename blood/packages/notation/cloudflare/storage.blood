@@ -54,7 +54,8 @@ pub layer Storage.Sim: Storage needs { notation.Sim } {
         if name.is_empty() {
             notation.Sim.stop("Use sim GET ${call.function}:name/path to choose an object")
         }
-        let resource = "${call.function}:$name"
+        let key_name = name.replace("%", "%25").replace("/", "%2F")
+        let resource = "${call.function}:$key_name"
         match operation {
             "name" => name.clone(),
             "get" => {

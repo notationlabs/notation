@@ -1,0 +1,90 @@
+namespace cloudflare
+
+@derive(std.Json)
+priv struct Fetch {
+    priv name: Option<str> = .None
+    priv url: str
+    priv method: str
+    priv headers: Map<str, str>
+    priv body: str
+    priv base64: bool
+}
+
+/// A service or object starts with a new request and its own bindings.
+/// It sees writes already made in the calling Worker.
+pub fn begin_fetch(binding: str, payload: str) needs { notation.Sim } {
+    let item = notation.Sim.call().env.get_cloned(binding) ?? .Null
+    let kind = notation.at(item, "type").as_str() ?? ""
+    let input = std.json.decode<Fetch>(payload) catch {
+        std.json.Bad { .. } => {
+            notation.Sim.stop("Invalid fetch request to $binding")
+            return
+        },
+    }
+    let event: Map<str, std.json.Value> = Map.new()
+    let function = ""
+    if kind == "durable_object_namespace" && input.name is .Some(name) && !name.is_empty() {
+        let id = notation.at(item, "$$namespace").as_str() ?? ""
+        event.insert("objectName", notation.value(name))
+        function = "object:$id"
+    } else if kind == "service" && input.name.is_none() {
+        let resource = notation.at(item, "service.$$output.resource").as_str() ?? ""
+        if resource.starts_with("worker:") {
+            function = resource[7..resource.len()].clone()
+        }
+    }
+    if function.is_empty() {
+        notation.Sim.stop("Check the Worker binding $binding and the name of the object")
+        return
+    }
+    let url = std.url.parse(input.url) catch {
+        std.Malformed { .. } => {
+            notation.Sim.stop("Expected a URL for $binding")
+            return
+        },
+    }
+    let request = notation.Request {
+        method: if input.method.is_empty() { "GET" } else { std.text.upper(input.method) },
+        raw_path: url.path.clone(),
+        raw_query: url.query.clone() ?? "",
+    }
+    let offset: u64 = 0
+    while offset < request.raw_query.len() {
+        let param = std.url.next_param(request.raw_query, mut offset) catch {
+            NotFound => break,
+            std.Malformed { .. } => {
+                notation.Sim.stop("Invalid query in the request to $binding")
+                return
+            },
+        }
+        if !request.query.contains(param.key) {
+            request.query.insert(param.key.clone(), param.value.clone())
+        }
+    }
+    if request.method != "GET" && request.method != "HEAD" {
+        request.body = input.body.clone()
+        request.is_base64_encoded = input.base64
+    }
+    for name in input.headers.keys_view() {
+        request.headers.insert(std.text.lower(name), input.headers.get_cloned(name) ?? "")
+    }
+    event.insert("url", notation.value(url.href()))
+    event.insert("method", notation.value(request.method))
+    event.insert("headers", notation.value(request.headers))
+    request.event = notation.value(event)
+    notation.Sim.enter(move function, move request)
+}
+
+/// The Worker adapter sends a byte response through the binding as base64.
+pub fn end_fetch(reply: notation.Reply) -> str needs { notation.Sim } {
+    let method = notation.Sim.call().request.method
+    let response = reply.http_response()
+    notation.Sim.leave(response.status)
+    if method == "HEAD" || response.status == 204 || response.status == 205 || response.status == 304 {
+        response.body = ""
+    } else if !response.is_base64_encoded {
+        response.body = std.enc.base64_str(std.bytes.of_str(response.body), .Standard)
+    }
+    response.is_base64_encoded = true
+    std.json.encode(response)
+}
