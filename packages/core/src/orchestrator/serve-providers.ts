@@ -1,4 +1,5 @@
 import {
+  assertComputedFields,
   credentialMarker,
   credentialNames,
   type CredentialMarker,
@@ -40,6 +41,7 @@ import {
   recordSecretStrings,
   runOperation,
   runPendingOperation,
+  takeoverParams,
   toEmitStep,
   withPossibleDrift,
   workflowRegistry,
@@ -75,6 +77,7 @@ type Change = {
 
 type Operation = { instance: Instance } & (
   | { op: "find" | "read" }
+  | { op: "observe"; sent: boolean }
   | { op: "create" }
   | { op: "update"; changed: string[]; previous: DurableObject }
   | { op: "delete"; dependents: ResourceDeletion["dependents"] }
@@ -254,7 +257,7 @@ export function providerSession(
       throw new Error(`${resource.id} is a credential source`);
     }
     resource.setOutput(
-      request.op === "read" || request.op === "find"
+      request.op === "read" || request.op === "observe" || request.op === "find"
         ? { ...instance.params, ...instance.outputs }
         : instance.outputs,
     );
@@ -416,8 +419,8 @@ async function operation(resource: BaseResource, request: Operation) {
   const { params, outputs } = request.instance;
   const step = createStepRunner();
   try {
-    if (request.op === "read") {
-      const { output } = await runOperation(
+    if (request.op === "read" || request.op === "observe") {
+      const { output, remote, invalidFields } = await runOperation(
         readRemoteOperation(step, {
           resource,
           resourceParams: params,
@@ -425,6 +428,23 @@ async function operation(resource: BaseResource, request: Operation) {
           emit: events,
         }),
       );
+      if (request.op === "observe") {
+        const observed = takeoverParams(
+          resource,
+          params,
+          remote,
+          invalidFields,
+          request.sent,
+        );
+        return {
+          output: {
+            params: resource.toState(observed),
+            output: resource.toState(
+              addCredentialMarkers(resource, { ...outputs, ...output }),
+            ),
+          },
+        };
+      }
       return { output };
     }
     if (request.op === "rotate") {
@@ -445,6 +465,7 @@ async function operation(resource: BaseResource, request: Operation) {
         },
       };
     }
+    let problem: string | undefined;
     const output = await runOperation(
       runPendingOperation(step, request.op, async (context) => {
         switch (request.op) {
@@ -467,13 +488,32 @@ async function operation(resource: BaseResource, request: Operation) {
                 context,
               ),
             );
-            for (const name of invalid ?? []) {
-              console.error(
-                `Invalid credential ${resource.id}.${name} on create`,
+            const fields = resource.toResult(key ?? {});
+            // The remote write has succeeded. Give the engine its key even
+            // when a check fails so the next deploy can read the resource.
+            try {
+              if (invalid?.length) {
+                throw new Error(
+                  `Invalid credentials on create: ${invalid.join(", ")}`,
+                );
+              }
+              const missing = credentialNames(resource.schema).filter(
+                (name) => credentials?.[name] === undefined,
+              );
+              if (missing.length) {
+                throw new Error(
+                  `Create did not return credentials: ${missing.join(", ")}`,
+                );
+              }
+              assertComputedFields(resource, fields);
+              await validateValues(resource, fields, "create");
+            } catch (error) {
+              problem = scrubSecretValues(
+                error instanceof Error ? error.message : String(error),
               );
             }
             return addCredentialMarkers(resource, {
-              ...resource.toResult(key ?? {}),
+              ...fields,
               ...Object.fromEntries(
                 Object.entries(credentials ?? {}).map(([name, version]) => [
                   name,
@@ -520,7 +560,7 @@ async function operation(resource: BaseResource, request: Operation) {
         }
       }),
     );
-    return { output: output ?? {} };
+    return { output: output ?? {}, ...(problem && { problem }) };
   } catch (error) {
     const uncertain =
       ResourceCreationUnknownError.is(error) ||

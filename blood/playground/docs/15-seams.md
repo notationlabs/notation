@@ -66,6 +66,8 @@ The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaS
 
 The **plan** has a decision for each resource, such as `create` or `replace`. Deploy can start a resource as soon as its dependencies are ready. It checks both the code and the state. For example, when a route changes to use a different integration, deploy points the route at its new target before replacing the old integration.
 
+Before creating a resource, the CLI records its key fields. If the process stops, either engine can use the key or the provider's `find` operation to look for the resource. If it exists, deploy compares the settings it can read with the app and applies the changes. A provider may reserve `find` for recovery. For example, a new KV namespace can't take over another namespace by title.
+
 Two Workers can bind each other. Deploy creates the first Worker without the binding, creates the second with the name of the first, then adds the binding to the first. Plan marks that first Worker as a `placeholder` and lists its peers in `cycle`. An existing Worker keeps its bindings until its peers are ready.
 
 The field left out of a placeholder must be optional and updatable. Its peers can use the Worker's name, which survives the update. If a peer needs an output that the update could change, plan refuses the cycle.

@@ -1,0 +1,305 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/operations/operation.create.ts
+
+priv fn primary_fields(kind: notation.Kind) -> Vec<str> {
+    if kind.provider.is_empty() { [kind.primary.clone()] } else { kind.primary_keys.clone() }
+}
+
+priv fn recorded_key(
+    kind: notation.Kind, fields: Map<str, std.json.Value>,
+) -> Map<str, std.json.Value> {
+    let key: Map<str, std.json.Value> = Map.new()
+    let keys = primary_fields(kind)
+    for name in kind.secondary {
+        keys.push(name.clone())
+    }
+    for name in keys {
+        if fields.get_view(name) is .Some(value) {
+            key.insert(name.clone(), value.to_owned())
+        }
+    }
+    key
+}
+
+priv fn known_key(kind: notation.Kind, i: notation.Instance) -> bool {
+    !primary_fields(kind).any({ name => i.get(name).is_none() })
+}
+
+priv fn same_key(
+    kind: notation.Kind, a: Map<str, std.json.Value>, b: Map<str, std.json.Value>,
+) -> bool {
+    notation.same(notation.value(recorded_key(kind, a)), notation.value(recorded_key(kind, b)))
+}
+
+priv fn with_key(
+    record: Record, key: Map<str, std.json.Value>,
+) -> Record {
+    let found = record.clone()
+    for (name, value) in entries(key) {
+        found.output.insert(name.clone(), value.clone())
+    }
+    found
+}
+
+/// On takeover, a param the read omitted still needs an update. A
+/// replacement needs evidence that the param differs, so keep its desired
+/// value if the provider can't report it.
+priv fn observed_params(
+    kind: notation.Kind, desired: Map<str, std.json.Value>, remote: Map<str, std.json.Value>, sent: bool,
+) -> Map<str, std.json.Value> {
+    let fields = kind.defaults.clone()
+    for (name, value) in entries(desired) {
+        fields.insert(name.clone(), value.clone())
+    }
+    let observed: Map<str, std.json.Value> = Map.new()
+    for (name, value) in entries(fields) {
+        if kind.hidden.contains(name) {
+            continue
+        }
+        if remote.get_view(name) is .Some(found) && (sent || !contains_credential(found)) {
+            observed.insert(name.clone(), found.to_owned())
+        } else if kind.is_stable(name) || !kind.updates ||
+            (kind.defaults.get_view(name) is .Some(default) && notation.same(value, default)) {
+            observed.insert(name.clone(), value.clone())
+        }
+    }
+    observed
+}
+
+priv fn observe(
+    kind: notation.Kind, record: Record, sent: bool,
+) -> Record needs { Cloud } fails { notation.Fault } {
+    let i = record.instance()
+    if !kind.reads {
+        fail .Refused("Cannot take over ${i.id}. ${i.kind} has no read operation.")
+    }
+    if !known_key(kind, i) {
+        fail .Refused("Cannot take over ${i.id}. Its provider did not return the complete key.")
+    }
+    let found = record.clone()
+    if kind.provider.is_empty() {
+        let remote = Cloud.read(i)?
+        found.params = observed_params(kind, record.params, remote, sent)
+        found.output = i.outputs.clone()
+        for (name, value) in entries(record.params) {
+            found.output.insert(name.clone(), value.clone())
+        }
+        for (name, value) in entries(remote) {
+            found.output.insert(name.clone(), value.clone())
+        }
+        found.output = saved(record.kind, found.output)
+    } else {
+        let answer = Cloud.provider(notation.value(ProviderCall { op: "observe", instance: i.clone(), sent })) catch {
+            EngineError { message, .. } => fail .Refused(message),
+        }
+        let reply = provider_reply(record.id, answer)?
+        let params = reply.output.get_view("params") ?? fail .Refused("Missing observed params of ${i.id}")
+        let output = reply.output.get_view("output") ?? fail .Refused("Missing observed outputs of ${i.id}")
+        found.params = notation.members(params)
+        found.output = notation.members(output)
+    }
+    found
+}
+
+/// A successful find names an existing resource. A failed read of that
+/// resource must stop the create, even if the read reports absence.
+priv fn lookup(
+    kind: notation.Kind, record: Record, sent: bool,
+) -> Option<Record> needs { Cloud, Progress } fails { notation.Fault } {
+    let i = record.instance()
+    let target = record.clone()
+    if kind.finds {
+        let key = Cloud.find(i) catch {
+            notation.Fault.NotFound(_) => return .None,
+            fault => fail fault,
+        }
+        target = with_key(record, key)
+    } else if !known_key(kind, i) {
+        return .None
+    }
+    operation(i, "read", "start")
+    let observed = observe(kind, target, sent) catch {
+        notation.Fault.NotFound(_) if !kind.finds => {
+            operation(i, "read", "success")
+            return .None
+        },
+        fault => {
+            operation(i, "read", "error", error: fault.message())
+            fail fault
+        },
+    }
+    operation(i, "read", "success")
+    .Some(move observed)
+}
+
+priv fn restore(id: str, prior: Option<Record>) needs { State } fails { EngineError } {
+    match prior {
+        .Some(previous) => State.write(previous)?,
+        .None => State.remove(id)?,
+    }
+}
+
+priv fn take_over(
+    kind: notation.Kind, observed: Record, replaced: Option<Record>,
+) -> Option<Record> needs { Cloud, State, Progress, std.sys.Clock } fails { EngineError } {
+    let i = observed.instance()
+    if replaced is .Some(old) && same_key(kind, observed.output, old.output) {
+        State.write(old)?
+        fail failed(i, "create", .Exists("The resource being replaced still exists at the same key. Deploy cannot take it over as its own replacement."))
+    }
+    let next = observed.clone()
+    next.last_operation = .Create
+    next.last_operation_at = now()
+    next.retired = [old.clone() for old in observed.retired if !old.has_key(kind, observed.output)]
+    State.write(next)?
+    operation(i, "create", "success", reason: "taken-over")
+    .Some(move next)
+}
+
+/// If a provider accepted a create but lost the response, look it up before
+/// trying again. Only explicit absence permits another write.
+const CREATE_ATTEMPTS: u64 = 10
+
+priv fn unknown_create(i: notation.Instance, text: str, recoverable: bool) -> notation.Fault {
+    let hint = if i.kind == TOKEN {
+        "The next deploy creates the API token again. Cloudflare allows duplicate names. Check for an untracked token named \"${i.text("Name")}\" and delete it if this deploy created it."
+    } else if recoverable {
+        "It may have been created. The next deploy looks for it."
+    } else {
+        "It may have been created. Check for an untracked resource before deploying again."
+    }
+    .Unknown("$text\n$hint")
+}
+
+priv fn can_recover(kind: notation.Kind, record: Record) -> bool needs { Cloud } {
+    kind.reads && (kind.finds || known_key(kind, record.instance()))
+}
+
+/// Returns the record of a resource that already existed, so the caller
+/// compares the observed params with the code in the same deploy.
+priv fn create(
+    resource: notation.Resource,
+    config: Map<str, std.json.Value>,
+    params: Map<str, std.json.Value>,
+    retired: Vec<Retired>,
+    prior: Option<Record>,
+    replaced: Option<Record> = .None,
+) -> Option<Record> needs { Tools } fails { EngineError } {
+    let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
+    let record = Record {
+        id: resource.id.clone(),
+        kind: resource.kind.clone(),
+        provider: provider_of(resource.kind),
+        group: resource.group.clone(),
+        config: config.clone(),
+        params: saved(resource.kind, params),
+        output: recorded_key(kind, params),
+        depends_on: resource.depends_on.clone(),
+        last_operation: .Creating,
+        last_operation_at: now(),
+        retired: retired.clone(),
+    }
+    let i = record.instance()
+    operation(i, "create", "start")
+    let search = kind.finds && !kind.find_on_recovery_only
+    if prior is .Some(old) && old.last_operation == .Creating {
+        if can_recover(kind, old) {
+            let previous = lookup(kind, old, false) catch { fault => fail failed(i, "create", fault) }
+            if previous is .Some(found) {
+                return take_over(kind, found, replaced)?
+            }
+            if notation.same(notation.value(record.params), notation.value(old.params)) {
+                search = false
+            }
+        } else {
+            if !same_key(kind, old.params, record.params) {
+                fail failed(i, "create", .Refused("Cannot change the key of ${i.id}. Its unfinished create cannot be looked up."))
+            }
+            Progress.event(Event {
+                level: "warn", event: "reconciler.create.repeated",
+                resource_id: i.id.clone(), resource_type: i.kind.clone(),
+            })
+        }
+    }
+    if search {
+        let existing = lookup(kind, record, false) catch { fault => fail failed(i, "create", fault) }
+        if existing is .Some(found) {
+            return take_over(kind, found, replaced)?
+        }
+    }
+    let fields = obtain_credentials(resource.kind, config, params, Map.new())?
+    record.config = fields.config
+    record.params = saved(resource.kind, fields.params)
+    i.params = fields.params
+    let sent = for_write(i, Map.new<str, std.json.Value>())?
+    State.write(record)?
+    if generated_file(resource.kind) {
+        FrontEnd.write_file(resource, params) catch {
+            EngineError { message, .. } => {
+                restore(i.id, prior)?
+                fail failed(i, "create", .Refused(message))
+            },
+        }
+    }
+    let attempts: u64 = 0
+    while true {
+        attempts += 1
+        let result = Cloud.create(sent) catch {
+            notation.Fault.Exists(text) => {
+                let restore_to = if replaced.is_some() { replaced.clone() } else { prior.clone() }
+                if !kind.find_on_recovery_only && can_recover(kind, record) {
+                    let existing = lookup(kind, record, false) catch {
+                        fault => {
+                            restore(i.id, restore_to)?
+                            fail failed(i, "create", fault)
+                        },
+                    }
+                    if existing is .Some(found) {
+                        return take_over(kind, found, replaced)?
+                    }
+                }
+                restore(i.id, restore_to)?
+                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent))
+            },
+            notation.Fault.Unknown(text) => {
+                let possible = can_recover(kind, record)
+                if !possible || attempts >= CREATE_ATTEMPTS {
+                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent))
+                }
+                std.time.sleep(std.time.millis(1000))
+                let existing = lookup(kind, record, true) catch { fault => fail failed(i, "create", fault) }
+                if existing is .Some(found) {
+                    return take_over(kind, found, replaced)?
+                }
+                State.renew()?
+                continue
+            },
+            fault => {
+                restore(i.id, prior)?
+                fail failed(i, "create", scrub_fault(fault, sent))
+            },
+        }
+        record.output = creation_output(i, move result.output) catch {
+            fault => fail failed(i, "create", scrub_fault(fault, sent)),
+        }
+        for (name, value) in entries(record.params) {
+            record.output.insert(name.clone(), value.clone())
+        }
+        record.last_operation = .Create
+        record.retired = [old.clone() for old in retired if !old.has_key(kind, record.output)]
+        let complete = known_key(kind, record.instance())
+        record.needs_read = kind.reads && complete
+        State.write(record)?
+        if !result.problem.is_empty() {
+            fail failed(i, "create", .Refused(result.problem))
+        }
+        if !complete {
+            fail failed(i, "create", .Refused("The provider did not return the complete key of ${i.id}"))
+        }
+        let _ = finish_read(record)?
+        operation(i, "create", "success")
+        return .None
+    }
+    .None
+}

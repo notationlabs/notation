@@ -33,12 +33,13 @@ priv struct ProviderCall {
     priv instance: notation.Instance
     @std.Json(omit_empty)
     priv name: str = ""
+    priv sent: bool = false
     priv changed: Vec<str> = []
     priv previous: Map<str, std.json.Value> = Map.new()
     priv dependents: Vec<notation.Instance> = []
 }
 
-priv fn invoke(request: ProviderCall) -> Map<str, std.json.Value> needs { Provider } fails { notation.Fault } {
+priv fn invoke(request: ProviderCall) -> Created needs { Provider } fails { notation.Fault } {
     let answer = Provider.exchange(notation.value(request)) catch {
         EngineError { message, .. } => {
             // Losing the process after a create leaves its outcome uncertain.
@@ -48,6 +49,10 @@ priv fn invoke(request: ProviderCall) -> Map<str, std.json.Value> needs { Provid
             fail .Refused(message)
         },
     }
+    provider_reply(request.instance.id, from_durable(answer))?
+}
+
+priv fn provider_reply(id: str, answer: std.json.Value) -> Created fails { notation.Fault } {
     if notation.at(answer, "fault").as_str() is .Some(fault) {
         let message = notation.at(answer, "message").as_str() ?? "Provider operation failed"
         match fault {
@@ -57,8 +62,11 @@ priv fn invoke(request: ProviderCall) -> Map<str, std.json.Value> needs { Provid
             _ => fail .Refused(message),
         }
     }
-    let output = answer.get_view("output") ?? fail .Unknown("Missing reply for ${request.instance.id}")
-    notation.members(from_durable(output))
+    let output = answer.get_view("output") ?? fail .Unknown("Missing reply for $id")
+    Created {
+        output: notation.members(output),
+        problem: notation.at(answer, "problem").as_str() ?? "",
+    }
 }
 
 /// Native resource types keep their own providers. A type supplied by the app
@@ -92,7 +100,7 @@ pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
         std.sync.Shared.with_mutex(catalog) { mut stored => stored.kinds.get_cloned(kind) }
     }
 
-    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
         if Cloud.kind(i.kind, i.params).is_some() {
             return Cloud.create(i)?
         }
@@ -103,14 +111,14 @@ pub layer Cloud.Providers: Cloud needs { Cloud, Provider, Progress } {
         if Cloud.kind(i.kind, i.params).is_some() {
             return Cloud.find(i)?
         }
-        invoke(ProviderCall { op: "find", instance: i.clone() })?
+        invoke(ProviderCall { op: "find", instance: i.clone() })?.output
     }
 
     fn read(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         if Cloud.kind(i.kind, i.params).is_some() {
             return Cloud.read(i)?
         }
-        invoke(ProviderCall { op: "read", instance: i.clone() })?
+        invoke(ProviderCall { op: "read", instance: i.clone() })?.output
     }
 
     fn update(i: notation.Instance, changed: Vec<str>, previous: Map<str, std.json.Value>) fails { notation.Fault } {

@@ -438,24 +438,19 @@ async function* takeOver(
   // A resource that exists has no credential that deploy can read, so each
   // gets a marker with no version.
   const output = addCredentialMarkers(resource, { ...key, ...read });
-  // A read cannot report a credential's value. A marker in the read is the
-  // marker of the params that the read received, so it shows only that the
-  // field exists. Unless deploy sent a create, such a field counts as
-  // unread. The update after the takeover then sends the value. No field that
-  // only a replace changes takes a credential, as plan refuses one, so the
-  // update can send every such field.
-  const observed = Object.fromEntries(
-    Object.entries(trustedValues(resource, remote ?? {}, invalidFields)).filter(
-      ([, value]) => sent || findCredentialMarkers(value).length === 0,
-    ),
-  );
   yield* params.persist(
     resourceRecord(
       params,
       {
         lastOperation: "create",
         params: resource.toState(
-          observedParams(resource, observed, resourceParams),
+          takeoverParams(
+            resource,
+            resourceParams,
+            remote,
+            invalidFields,
+            Boolean(sent),
+          ),
         ),
         output: resource.toState(output),
       },
@@ -613,6 +608,28 @@ function definedKey(
       ([, value]) => value !== undefined,
     ),
   );
+}
+
+/** The params a read can confirm when taking over an existing resource. */
+export function takeoverParams(
+  resource: BaseResource,
+  resourceParams: Record<string, unknown>,
+  remote: Record<string, unknown> | undefined,
+  invalidFields: string[],
+  sent: boolean,
+) {
+  // A read cannot report a credential's value. A marker in the read is the
+  // marker of the params that the read received, so it shows only that the
+  // field exists. Unless deploy sent a create, such a field counts as
+  // unread. The update after the takeover then sends the value. No field that
+  // only a replace changes takes a credential, as plan refuses one, so the
+  // update can send every such field.
+  const observed = Object.fromEntries(
+    Object.entries(trustedValues(resource, remote ?? {}, invalidFields)).filter(
+      ([, value]) => sent || findCredentialMarkers(value).length === 0,
+    ),
+  );
+  return observedParams(resource, observed, resourceParams);
 }
 
 /**

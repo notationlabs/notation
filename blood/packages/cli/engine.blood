@@ -183,14 +183,24 @@ priv fn delete_record(record: Record, dependency: str = "") needs { Tools } fail
     }
     operation(i, "delete", "start", detail)
     if record.last_operation == .Creating {
-        // The create may not have got as far as making it.
-        match look(i)? {
-            .Some(outputs) => {
-                i.outputs = move outputs
-                delete_instance(i)?
-            },
-            .None => (),
+        let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind}" }
+        if kind.finds {
+            let key = Cloud.find(i) catch {
+                notation.Fault.NotFound(_) => {
+                    State.remove(i.id)?
+                    operation(i, "delete", "skip", reason: "not-created")
+                    return
+                },
+                fault => fail failed(i, "delete", fault),
+            }
+            i.outputs = with_key(record, key).output
         }
+        if !known_key(kind, i) {
+            State.remove(i.id)?
+            operation(i, "delete", "skip", reason: "key-unknown")
+            return
+        }
+        delete_instance(i)?
     } else {
         delete_instance(i)?
     }
@@ -262,111 +272,113 @@ priv fn apply(
             }
         }
     }
-    let found = record_of(records, resource.id)
+    let previous = record_of(records, resource.id)
     if is_source(resource.kind) {
-        apply_source(wanted, resource, params, found)?
+        apply_source(wanted, resource, params, previous)?
         return false
     }
     validate_params(notation.Instance {
         id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
     })?
     let kind = kind_for(resource.id, resource.kind, params)?
-    if found is .Some(record) && record.last_operation == .Creating {
-        found = recover(record)?
+    let named = match previous {
+        .Some(record) => record.params,
+        .None => Map.new<str, std.json.Value>(),
     }
-    let record = match found {
-        .None => {
-            let old = record_of(records, resource.id)
-            let retired = match old {
-                .Some(r) => r.retired,
-                .None => [],
-            }
-            // A create that stopped has made a name already, so this uses it.
-            let named = match old {
-                .Some(r) => r.params,
-                .None => Map.new<str, std.json.Value>(),
-            }
-            give_name(kind, wanted, resource.id, named, mut params)?
-            fill_names(raw, mut params)
-            FrontEnd.check(resource, params, placeholder)?
-            decision(resource, .Create, [], .None, placeholder)
-            create(resource, config, params, retired, .None)?
-            return true
-        },
-        .Some(r) => r,
-    }
-    if record.needs_read && !evaluation.recorded_outputs.contains(record.id) {
-        record = finish_read(record, true)?
-    }
-    give_name(kind, wanted, resource.id, record.params, mut params)?
+    give_name(kind, wanted, resource.id, named, mut params)?
     fill_names(raw, mut params)
     FrontEnd.check(resource, params, placeholder)?
-    let change = decide(kind, record, params, Comparison {
-        requested: !full && options.replaces(resource.id),
-        detect_drift: !just_created && !record.needs_read && options.detect_drift,
-        placeholder, override: options.override_loss_protection.contains(resource.id),
-    })?
-    if record.needs_read {
-        // A resumed read left this flag set because the resource was absent.
-        change.decision = .DriftRecreate
-        change.replace_fields.clear()
-        change.order = .None
+    let took_over = false
+    if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
+        let retired = match previous {
+            .Some(prior) => prior.retired,
+            .None => [],
+        }
+        decision(resource, .Create, [], .None, placeholder)
+        previous = create(resource, config, params, retired, previous)?
+        took_over = true
     }
-    check_change(resource, kind, change, record, params, options, placeholder)?
-    if placeholder && (change.decision == .Noop || change.decision.updates()) {
-        // Keep the live bindings until all of their targets are ready.
-        return false
-    }
-    if full && (change.decision.replaces() || change.decision == .DriftRecreate) {
-        fail PlanError { message: "The second pass would replace the placeholder ${resource.id} after its peers used it" }
-    }
-    if change.decision == .DriftUpdate || change.decision == .DriftReplace {
-        Progress.event(Event {
-            event: "reconciler.drift.detected",
-            resource_id: resource.id.clone(),
-            resource_type: resource.kind.clone(),
-            diff: .Some(change.diff.clone()),
-        })
-    }
-    if change.decision != .Noop || !just_created {
-        decision(resource, change.decision, change.replace_fields, change.order, placeholder)
-    }
-    if change.decision == .Noop {
-        if !missing_outputs(record, kind).is_empty() {
-            if !kind.reads {
-                assert_outputs(record, kind)?
+    while previous is .Some(current) {
+        let record = current.clone()
+        if record.needs_read && !evaluation.recorded_outputs.contains(record.id) {
+            record = finish_read(record, true)?
+        }
+        let change = decide(kind, record, params, Comparison {
+            requested: !took_over && !full && options.replaces(resource.id),
+            detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
+            placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
+        })?
+        if record.needs_read {
+            // A resumed read left this flag set because the resource was absent.
+            change.decision = .DriftRecreate
+            change.replace_fields.clear()
+            change.order = .None
+        }
+        if (change.decision.replaces() || change.decision == .DriftRecreate) && options.credentials.any({ t => t.id == resource.id }) {
+            fail PlanError { message: "Cannot supply credentials when replacing ${resource.id}. A new instance issues new values." }
+        }
+        check_change(resource, kind, change, record, params, options, placeholder)?
+        if placeholder && (change.decision == .Noop || change.decision.updates()) {
+            // Keep the live bindings until all of their targets are ready.
+            return took_over
+        }
+        if full && (change.decision.replaces() || change.decision == .DriftRecreate) {
+            fail PlanError { message: "The second pass would replace the placeholder ${resource.id} after its peers used it" }
+        }
+        if change.decision == .DriftUpdate || change.decision == .DriftReplace {
+            Progress.event(Event {
+                event: "reconciler.drift.detected",
+                resource_id: resource.id.clone(),
+                resource_type: resource.kind.clone(),
+                diff: .Some(change.diff.clone()),
+            })
+        }
+        if change.decision != .Noop || !just_created {
+            decision(resource, change.decision, change.replace_fields, change.order, placeholder)
+        }
+        if change.decision == .Noop {
+            if !missing_outputs(record, kind).is_empty() {
+                if !kind.reads {
+                    assert_outputs(record, kind)?
+                }
+                record = finish_read(record)?
             }
-            record = finish_read(record)?
+            let provider = provider_of(resource.kind)
+            if !same_ids(record.depends_on, resource.depends_on)
+                || record.provider != provider
+                || record.group != resource.group {
+                record.depends_on = resource.depends_on.clone()
+                record.provider = move provider
+                record.group = resource.group.clone()
+                State.write(record)?
+            }
+            return took_over
         }
-        let provider = provider_of(resource.kind)
-        if !same_ids(record.depends_on, resource.depends_on)
-            || record.provider != provider
-            || record.group != resource.group {
-            record.depends_on = resource.depends_on.clone()
-            record.provider = move provider
-            record.group = resource.group.clone()
-            State.write(record)?
+        if change.decision.updates() {
+            update(resource, record, config, params, change)?
+            return took_over
         }
-        return false
+        if change.decision == .DriftRecreate {
+            previous = create(resource, config, params, record.retired, .Some(record.clone()))?
+        } else {
+            if kind.name is .Some(rule) {
+                let _ = params.remove(rule.param)
+                let name = make_name(kind, rule, wanted, resource.id, params)?
+                params.insert(rule.param.clone(), notation.value(name))
+                fill_names(raw, mut params)
+                FrontEnd.check(resource, params, placeholder)?
+            }
+            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over)?
+        }
+        took_over = true
     }
-    if change.decision == .DriftRecreate {
-        create(resource, config, params, record.retired, .Some(record.clone()))?
-        return true
-    }
-    if change.decision.updates() {
-        update(resource, record, config, params, change)?
-        return false
-    }
-    let order = change.order ?? .DeleteFirst
-    if kind.name is .Some(rule) {
-        let _ = params.remove(rule.param)
-        let name = make_name(kind, rule, wanted, resource.id, params)?
-        params.insert(rule.param.clone(), notation.value(name))
-    }
-    fill_names(raw, mut params)
-    if kind.name.is_some() {
-        FrontEnd.check(resource, params, placeholder)?
-    }
+    true
+}
+
+priv fn replace(
+    resource: notation.Resource, wanted: notation.Manifest, record: Record,
+    config: Map<str, std.json.Value>, params: Map<str, std.json.Value>, order: ReplaceOrder, late: bool,
+) -> Option<Record> needs { Tools } fails { EngineError } {
     if order == .CreateFirst {
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
@@ -376,15 +388,18 @@ priv fn apply(
             depends_on: record.needs(),
             retired_at: now(),
         })
-        create(resource, config, params, retired, .Some(record))?
-        return true
+        return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
+    }
+    if late && cascades(State.records()?).contains(record.id) {
+        fail EngineError { message: "Cannot replace ${record.id} after takeover. Its dependents block deletion." }
     }
     let in_code = [r.id.clone() for r in wanted.resources]
     delete_blockers(record, in_code)?
     delete_retired(record, in_code)?
     delete_record(record)?
-    create(resource, config, params, [], .None)?
-    true
+    let replaced = record.clone()
+    replaced.retired = []
+    create(resource, config, params, [], .None, .Some(move replaced))?
 }
 
 /// The package that has the type in TypeScript, which the record names.
@@ -462,81 +477,6 @@ priv fn delete_blockers(record: Record, in_code: Vec<str>) needs { Tools } fails
             delete_retired(other, in_code)?
         }
     }
-}
-
-/// Makes the resource. `before` is the record of the instance that this one
-/// replaces, which stays if the cloud refuses.
-priv fn create(
-    resource: notation.Resource,
-    config: Map<str, std.json.Value>,
-    params: Map<str, std.json.Value>,
-    retired: Vec<Retired>,
-    before: Option<Record>,
-) needs { Tools } fails { EngineError } {
-    let fields = obtain_credentials(resource.kind, config, params, Map.new())?
-    let record = Record {
-        id: resource.id.clone(),
-        kind: resource.kind.clone(),
-        provider: provider_of(resource.kind),
-        group: resource.group.clone(),
-        config: fields.config,
-        params: saved(resource.kind, fields.params),
-        output: Map.new(),
-        depends_on: resource.depends_on.clone(),
-        last_operation: .Creating,
-        last_operation_at: now(),
-        retired: retired.clone(),
-    }
-    let i = record.instance()
-    i.params = fields.params
-    let sent = for_write(i, Map.new<str, std.json.Value>())?
-    // If deploy stops during the create, the next one finds this and looks for
-    // the resource.
-    State.write(record)?
-    operation(i, "create", "start")
-    let taken_over = false
-    try {
-        if generated_file(resource.kind) {
-            FrontEnd.write_file(resource, params) catch { EngineError { message, .. } => fail notation.Fault.Refused(message) }
-        }
-        let result = Cloud.create(sent) catch { fault => fail scrub_fault(fault, sent) }
-        record.output = creation_output(i, move result)?
-        for (name, value) in entries(record.params) {
-            record.output.insert(name.clone(), value.clone())
-        }
-        record.needs_read = Cloud.kind(i.kind, i.params) is .Some(kind) && kind.reads
-    } catch {
-        notation.Fault.Exists(text) => {
-            taken_over = true
-            match look(i)? {
-                .Some(outputs) => record.output = move outputs,
-                .None => fail failed(i, "create", .Exists(text)),
-            }
-        },
-        notation.Fault.Unknown(text) => {
-            let hint = if i.kind == TOKEN {
-                "The next deploy creates the API token again. Cloudflare allows duplicate names. Check for an untracked token named \"${i.text("Name")}\" and delete it if this deploy created it."
-            } else if Cloud.kind(i.kind, i.params) is .Some(kind) && (kind.finds || i.get(kind.primary).is_some()) {
-                "It may have been created. The next deploy looks for it."
-            } else {
-                "It may have been created. Check for an untracked resource before deploying again."
-            }
-            fail failed(i, "create", .Unknown("$text\n$hint"))
-        },
-        fault => {
-            match before {
-                .Some(old) => State.write(old)?,
-                .None => if retired.is_empty() { State.remove(i.id)? },
-            }
-            fail failed(i, "create", fault)
-        },
-    }
-    record.last_operation = .Create
-    State.write(record)?
-    if !taken_over {
-        let _ = finish_read(record)?
-    }
-    operation(i, "create", "success", reason: if taken_over { "taken-over" } else { "" })
 }
 
 /// See operation.create and durable/unfinished-read in the reconciler.
@@ -623,32 +563,6 @@ priv fn finish_read(record: Record, resuming: bool = false) -> Record needs { To
         }
     }
     next
-}
-
-/// Looks for a resource whose create didn't finish. If it is there, the record
-/// gets the params that the cloud has, so that deploy changes the rest.
-priv fn recover(record: Record) -> Option<Record> needs { Tools } fails { EngineError } {
-    let i = record.instance()
-    let outputs = match look(i)? {
-        .Some(outputs) => outputs,
-        .None => return .None,
-    }
-    let next = record.clone()
-    let missing: Vec<str> = []
-    for name in record.params.keys_view() {
-        if outputs.get_cloned(name) is .Some(value) {
-            next.params.insert(name.clone(), value)
-        } else {
-            missing.push(name.clone())
-        }
-    }
-    next.output = move outputs
-    if !missing.is_empty() {
-        next.pending_update = .Some(PendingUpdate { depends_on: record.depends_on.clone(), fields: move missing })
-    }
-    next.last_operation = .Create
-    State.write(next)?
-    .Some(next)
 }
 
 priv fn update(

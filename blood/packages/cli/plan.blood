@@ -691,7 +691,7 @@ pub fn make_plan(
             })?
             if recovering {
                 node.may_take_over = .Some(true)
-                if change.decision == .Replace && (kind.finds || record.params.contains(kind.primary)) {
+                if change.decision == .Replace && can_recover(kind, record) {
                     change.replace_fields = [
                         ReplaceField { name: f.name.clone(), known: false } for f in change.replace_fields
                     ]
@@ -724,7 +724,10 @@ pub fn make_plan(
                     break
                 }
             }
-            if node.replace_order == .Some(.DeleteFirst) {
+            if !recovering && !kind.reads && !node.decision.replaces() {
+                assert_outputs(record, kind)?
+            }
+            if !recovering && node.replace_order == .Some(.DeleteFirst) {
                 plan_retired(record, mut nodes)?
                 delete_first.insert(record.id.clone())
             }
@@ -762,7 +765,9 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
-        if (node.decision.replaces() || node.decision == .DriftRecreate) && options.credentials.any({ t => t.id == node.id }) {
+        let renewed = node.decision == .DriftRecreate || node.replaced_dependency.is_some()
+            || node.replace_fields.any({ f => f.known })
+        if renewed && options.credentials.any({ t => t.id == node.id }) {
             fail PlanError { message: "Cannot supply credentials when replacing ${node.id}. A new instance issues new values." }
         }
         for ref in tokens_needed(node.params, before) {

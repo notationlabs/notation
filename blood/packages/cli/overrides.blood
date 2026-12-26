@@ -61,7 +61,7 @@ priv fn replace_target(text: str) -> ReplaceTarget {
 
 /// TypeScript hashes the deployment ID and the primary keys in name order.
 priv fn instance_hash(deployment: str, kind: notation.Kind, record: Record) -> str {
-    let keys: Vec<str> = if kind.provider.is_empty() { [kind.primary.clone()] } else { kind.primary_keys.clone() }
+    let keys = primary_fields(kind)
     let pairs: Vec<str> = []
     for name in keys {
         let key = record.output.get_cloned(name) ?? .Null

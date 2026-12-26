@@ -1,5 +1,12 @@
 namespace notation.cli
 
+/// A provider can return a key and fail a schema check after creating
+/// the resource. Persist the key before reporting the problem.
+pub struct Created {
+    pub output: Map<str, std.json.Value>
+    pub problem: str = ""
+}
+
 /// What the engine does to resources in the cloud. Each operation gets the
 /// resource with every param resolved.
 pub shareable service Cloud {
@@ -16,7 +23,7 @@ pub shareable service Cloud {
     fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
     /// The key and any credentials issued by the create. Only the key
     /// and the versions of the credentials go into state.
-    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    fn create(i: notation.Instance) -> Created fails { notation.Fault }
     fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault }
     /// Looks for a resource without the part of its key that the cloud chose,
     /// and returns that part. Only for a type that `finds`.
@@ -80,9 +87,9 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         fail .Refused("${i.kind} can't rotate $name")
     }
 
-    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if is_file(i) {
-            Map.new()
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        let output = if is_file(i) {
+            Map.new<str, std.json.Value>()
         } else if i.kind == "cloudflare/containers/ContainerImage" {
             cloudflare.container_image.create(i, paths)?
         } else if is_cloudflare(i) {
@@ -90,6 +97,7 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         } else {
             aws.create(provider_input(i))?
         }
+        Created { output }
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
@@ -142,13 +150,16 @@ pub layer Cloud.Fake: Cloud {
         i.params.clone()
     }
 
-    fn create(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
         let out: Map<str, std.json.Value> = Map.new()
         if i.kind == TOKEN {
             out.insert("TokenId", notation.value("fake:${i.id}:TokenId"))
             out.insert("Value", notation.value("fake:${i.id}:Value"))
         }
-        out
+        if kind_of(i.kind, i.params) is .Some(kind) && i.get(kind.primary).is_none() {
+            out.insert(kind.primary.clone(), notation.value("fake:${i.id}:${kind.primary}"))
+        }
+        Created { output: move out }
     }
 
     fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
