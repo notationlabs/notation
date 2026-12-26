@@ -75,11 +75,9 @@ A credential names a value that the provider reads during deployment. Infra code
 
 ```blood
 let key = notation.env(id: "api-key", key: "SHOP_API_KEY", track: .Some(.Hmac))
-let secrets: Map<str, notation.Credential> = Map.new()
-secrets.insert("API_KEY", key)
 runtime.views.count.worker(
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
-    secrets: move secrets,
+    bindings: [("API_KEY", .Secret(key))],
 )
 ```
 

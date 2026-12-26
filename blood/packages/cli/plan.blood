@@ -183,25 +183,58 @@ pub fn resolve_params(
 ) -> Map<str, std.json.Value> needs { Cloud } fails { EngineError } {
     let out: Map<str, std.json.Value> = Map.new()
     for name in resource.params.keys_view() {
-        let field = resource.params.get_cloned(name)
-        if !evaluation.exclude.is_empty() && resource.collected.get_view(name) is .Some(inputs) {
-            field = inputs.base.clone()
+        let field: Option<std.json.Value> = .None
+        if resource.collected.get_view(name) is .Some(inputs) {
+            if inputs.base is .Some(base) {
+                field = resolve(base, resource, known, evaluation)?
+            }
             for part in inputs.parts {
-                if notation.references(part, false).any({ ref => evaluation.exclude.contains(ref.resource)
+                if !evaluation.exclude.is_empty() && notation.references(part, false).any({ ref => evaluation.exclude.contains(ref.resource)
                     && !(ref.resource == resource.id && ref.name == notation.physical_field(resource.kind)) }) {
                     continue
                 }
+                let added = resolve(part, resource, known, evaluation)? ?? continue
+                let join = notation.joins_lists(name)
+                if field is .Some(before) && notation.conflict(before, added, join) is .Some(path) {
+                    let key = if path.is_empty() { name.clone() } else { "$name.$path" }
+                    fail EngineError { message: "Two contributions give ${resource.id} different values for $key" }
+                }
                 field = .Some(match field {
-                    .Some(previous) => notation.merge(previous, part),
-                    .None => part.clone(),
+                    .Some(previous) => notation.merge(previous, added, join),
+                    .None => added.clone(),
                 })
             }
+        } else if resource.params.get_view(name) is .Some(value) {
+            field = resolve(value, resource, known, evaluation)?
         }
-        if field is .Some(value) && resolve(value, resource, known, evaluation)? is .Some(result) {
-            out.insert(name.clone(), result.clone())
+        if field is .Some(value) {
+            out.insert(name.clone(), move value)
         }
     }
+    if !evaluation.apply {
+        cautious_worker_params(resource.kind, mut out)
+    }
     out
+}
+
+/// TypeScript's cautiousPlanParams leaves unconfigured fields unknown
+/// when deriveParams has to wait for the code or the script.
+priv fn cautious_worker_params(kind: str, mut fields: Map<str, std.json.Value>) {
+    if kind == "cloudflare/workers/WorkerScript" && (has_unknown(fields.get_cloned("CodeFilePath") ?? .Null)
+        || has_unknown(fields.get_cloned("CodeSha256") ?? .Null)) {
+        for name in ["AccountId", "MainModule", "CodeFilePath", "CodeSha256"] {
+            fields.insert(name.clone(), unknown())
+        }
+        for name in ["CompatibilityFlags", "Bindings", "Secrets", "DurableObjectNamespaces", "UnprotectedDurableObjects",
+            "BoundDurableObjects", "DurableObjectTransferSources", "Observability", "Logpush", "TailConsumers"] {
+            if !fields.contains(name) {
+                fields.insert(name.clone(), unknown())
+            }
+        }
+    } else if kind == "cloudflare/workers/WorkerSubdomain" && !fields.contains("PreviewsEnabled")
+        && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
+        fields.insert("PreviewsEnabled", unknown())
+    }
 }
 
 /// What deploy has to do to a resource that is there.

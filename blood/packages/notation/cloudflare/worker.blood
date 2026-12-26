@@ -51,7 +51,8 @@ pub struct WorkerOptions {
     pub url: bool = true
     pub observability: Observability = Observability {}
     pub logpush: bool = false
-    pub secrets: Map<str, notation.Credential> = Map.new()
+    pub bindings: Vec<(str, Binding)> = []
+    pub tail_consumers: Vec<str> = []
     pub identity: Option<notation.Identity> = .None
 }
 
@@ -112,6 +113,48 @@ pub fn declare_worker<E>(
     options: WorkerOptions,
 ) -> Endpoint<E> needs { Infra } {
     let name = options.id.clone() ?? default_id.clone()
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name:code",
+        kind: "std/fs/File",
+        group: group.clone(),
+        params: Map.new(),
+    })
+    script(name, options, "worker:$name:code", "index.mjs", group)
+    notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
+    Endpoint { id: notation.checked_id("a function", name) }
+}
+
+pub enum WorkerCode {
+    File(str)
+    Bundle(notation.Bundle)
+}
+
+/// Declares an existing JavaScript module or a bundle for workerd.
+pub fn worker(id: str, code: WorkerCode, options: WorkerOptions) -> Endpoint<()> needs { Infra } {
+    if options.id.is_some() {
+        notation.Infra.refuse("Give cloudflare.worker its ID once, as the first argument")
+    }
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: id.clone() })
+    match code {
+        .File(path) => {
+            notation.file("worker:$id:code", path, group)
+            let entry = if path.ends_with(".modules.json") { "index.mjs" } else { std.path.file_name(path) ?? "" }
+            script(id, options, "worker:$id:code", entry, group)
+        },
+        .Bundle(bundle) => {
+            if bundle.platform != .Workerd {
+                notation.Infra.refuse("The bundle for $id must use platform .Workerd")
+            }
+            script(id, options, bundle.resource(), "index.mjs", group)
+        },
+    }
+    Endpoint { id: notation.checked_id("cloudflare.worker", id) }
+}
+
+priv fn script(
+    name: str, options: WorkerOptions, code: str, entry: str, group: Option<notation.Group>,
+) needs { Infra } {
     if name.contains("_") {
         notation.Infra.refuse("the ID \"$name\" of a Worker can't have an underscore. Set another with the option id")
     }
@@ -129,27 +172,22 @@ pub fn declare_worker<E>(
     } else if logs.enabled {
         logs.head_sampling_rate = .Some(1.0)
     }
-    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
-    notation.Infra.declare(notation.Resource {
-        id: "worker:$name:code",
-        kind: "std/fs/File",
-        group: group.clone(),
-        params: Map.new(),
-    })
+    let resolved = resolved_bindings(options.bindings)
     notation.Infra.declare(notation.Resource {
         id: "worker:$name",
         kind: "cloudflare/workers/WorkerScript",
         group: group.clone(),
         params: notation.params(ScriptParams {
             account_id: Provider.account_id(),
-            main_module: "index.mjs",
-            code_file_path: notation.output("worker:$name:code", "filePath"),
-            code_sha256: notation.output("worker:$name:code", "fileSha256"),
+            main_module: entry.clone(),
+            code_file_path: notation.output(code, "filePath"),
+            code_sha256: notation.output(code, "fileSha256"),
             compatibility_date: std.time.format_date(options.compatibility_date),
             compatibility_flags: move flags,
             observability: move logs,
             logpush: options.logpush,
-            secrets: options.secrets.clone(),
+            secrets: resolved.secrets.clone(),
+            bindings: resolved.bindings.clone(),
         }),
         identity: options.identity.clone(),
         fixed: ["AccountId"],
@@ -167,6 +205,6 @@ pub fn declare_worker<E>(
             fixed: ["AccountId", "ScriptName"],
         })
     }
-    notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
-    Endpoint { id: notation.checked_id("a function", name) }
+    contribute_bindings("worker:$name", resolved)
+    tail_consumers(name, options.tail_consumers)
 }

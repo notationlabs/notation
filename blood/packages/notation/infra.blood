@@ -13,6 +13,7 @@ pub service Infra {
     fn declared(id: str) -> bool
     /// Adds to a param of a resource that is already declared. See `merge`.
     fn contribute(id: str, param: str, value: std.json.Value)
+    fn append(id: str, param: str, value: std.json.Value, placement: Placement)
     fn add_function(move function: Function)
     fn offer(move offer: Offer)
     /// The function whose main resource is `resource`.
@@ -37,6 +38,16 @@ pub struct Contribution {
     pub suffix: str
     pub param: str
     pub value: std.json.Value
+    pub placement: Placement = .Separate
+}
+
+/// A provider can extend the original config, add an independent part,
+/// or group values that deploy must include or leave out together.
+@derive(Copy)
+pub enum Placement {
+    Config
+    Separate
+    Together
 }
 
 priv struct Run {
@@ -61,11 +72,20 @@ priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.s
 }
 
 /// Returns what is wrong, if something is.
-priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) -> Option<str> {
+priv fn contribute_to(
+    mut run: Run, id: str, param: str, value: std.json.Value, placement: Placement = .Separate,
+) -> Option<str> {
     for resource in mut run.manifest.resources {
         if resource.id == id {
             let before = resource.params.get_cloned(param) ?? value.clone()
-            if conflict(before, value) is .Some(inside) {
+            if resource.kind == "cloudflare/workers/WorkerScript" && param == "Secrets" && resource.params.contains(param) {
+                for name in members(value).keys_view() {
+                    if before.get_view(name).is_some() {
+                        return .Some("$id binds $name more than once")
+                    }
+                }
+            }
+            if !collects(resource.kind, param) && conflict(before, value) is .Some(inside) {
                 let name = if inside.is_empty() { param.clone() } else { "$param.$inside" }
                 return .Some("two parts of the infra code give $id different values for $name")
             }
@@ -73,15 +93,53 @@ priv fn contribute_to(mut run: Run, id: str, param: str, value: std.json.Value) 
                 let field = resource.collected.get_cloned(param) ?? Collected {
                     base: resource.params.get_cloned(param),
                 }
-                field.parts.push(value.clone())
+                match placement {
+                    .Separate => field.parts.push(value.clone()),
+                    .Config => field.base = .Some(append_to(field.base, value, param)),
+                    .Together => field.together = .Some(append_to(field.together, value, param)),
+                }
                 resource.collected.insert(param.clone(), move field)
+                return .None
             }
-            let merged = if resource.params.contains(param) { merge(before, value) } else { value.clone() }
+            let merged = if resource.params.contains(param) { merge(before, value, joins_lists(param)) } else { value.clone() }
             resource.params.insert(param.clone(), merged)
             return .None
         }
     }
     .Some("the infra code adds $param to $id, but doesn't declare it")
+}
+
+priv fn append_to(previous: Option<std.json.Value>, part: std.json.Value, param: str) -> std.json.Value {
+    match previous {
+        .Some(before) => merge(before, part, joins_lists(param)),
+        .None => part.clone(),
+    }
+}
+
+pub fn joins_lists(param: str) -> bool {
+    param != "Value" && param != "Environment"
+}
+
+/// TypeScript sorts whole contributions by their content, with the
+/// configured value always first. Within a contribution order matters.
+priv fn arrange(mut resource: Resource) {
+    let names = [name.clone() for name in resource.collected.keys_view()]
+    for name in names {
+        let inputs = resource.collected.get_cloned(name) ?? continue
+        if inputs.together is .Some(group) {
+            inputs.parts.push(group.clone())
+            inputs.together = .None
+        }
+        inputs.parts.sort_by_key { part => canonical_input(part).encode() }
+        let combined = inputs.base.clone()
+        for part in inputs.parts {
+            combined = .Some(append_to(combined, part, name))
+        }
+        if combined is .Some(value) {
+            resource.params.insert(name.clone(), move value)
+        }
+        resource.collected.insert(name.clone(), move inputs)
+    }
 }
 
 // The fields with a collect operation in the provider schemas.
@@ -103,6 +161,16 @@ priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
     }
     let problems: Vec<str> = []
     for resource in resources {
+        if resource.kind == "cloudflare/workers/WorkerScript" {
+            let secrets = resource.params.get_cloned("Secrets") ?? .Null
+            let names: Set<str> = Set.new()
+            for item in items(resource.params.get_cloned("Bindings") ?? .Null) {
+                let name = at(item, "name").as_str() ?? continue
+                if secrets.get_view(name).is_some() || !names.insert(name.clone()) {
+                    problems.push("${resource.id} binds $name more than once")
+                }
+            }
+        }
         for name in resource.params.keys_view() {
             let param = resource.params.get_cloned(name) ?? .Null
             let base = match resource.collected.get_view(name) {
@@ -112,14 +180,16 @@ priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
             if !references(base, true).is_empty() {
                 problems.push("A state output can only be used in a contribution to ${resource.id}")
             }
-            for ref in references(param, true) {
-                if !ids.contains(ref.resource) {
-                    problems.push("${resource.id} reads state for ${ref.resource}, which isn't declared")
+            for input in resource.inputs(name) {
+                for ref in references(input, true) {
+                    if !ids.contains(ref.resource) {
+                        problems.push("${resource.id} reads state for ${ref.resource}, which isn't declared")
+                    }
                 }
-            }
-            for id in outputs_in(param) {
-                if !ids.contains(id) {
-                    problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
+                for id in outputs_in(input) {
+                    if !ids.contains(id) {
+                        problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
+                    }
                 }
             }
         }
@@ -193,11 +263,14 @@ priv fn connect(mut run: Run) -> Vec<str> {
                 problems.push("${function.path} is a ${function.kind}, but only a ${std.text.join(kinds, " or a ")} can use $need")
             }
             for c in contributions {
-                if contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value) is .Some(problem) {
+                if contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value, c.placement) is .Some(problem) {
                     problems.push(problem)
                 }
             }
         }
+    }
+    for resource in mut run.manifest.resources {
+        arrange(mut resource)
     }
     for problem in missing_outputs(run.manifest.resources) {
         problems.push(problem.clone())
@@ -241,7 +314,9 @@ priv fn add_dependencies(mut resource: Resource) {
     let all = fixed.clone()
     for name in resource.params.keys_view() {
         if resource.params.get_view(name) is .Some(value) {
-            add_edges(resource, value, mut all)
+            for input in resource.inputs(name) {
+                add_edges(resource, input, mut all)
+            }
             if resource.collected.get_view(name) is .Some(field) {
                 if field.base is .Some(base) {
                     add_edges(resource, base, mut fixed)
@@ -310,6 +385,14 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
     fn contribute(id: str, param: str, value: std.json.Value) {
         std.sync.Shared.with_mutex(run) { mut r =>
             if contribute_to(mut r, id, param, value) is .Some(problem) {
+                r.problems.push(problem)
+            }
+        }
+    }
+
+    fn append(id: str, param: str, value: std.json.Value, placement: Placement) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if contribute_to(mut r, id, param, value, placement) is .Some(problem) {
                 r.problems.push(problem)
             }
         }

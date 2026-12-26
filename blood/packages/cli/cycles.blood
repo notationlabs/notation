@@ -167,15 +167,13 @@ priv fn check_cycle(unit: Unit, resources: Map<str, notation.Resource>) fails { 
             }
         }
         links.push(Link { id: id.clone(), depends_on: move blocks })
-        for (_, value) in entries(resource.params) {
-            for ref in notation.references(value, false) {
-                if !unit.placeholders.contains(ref.resource) {
-                    continue
-                }
-                let peer = resources.get_view(ref.resource) ?? continue
-                if !stable_output(peer.kind, ref.name) {
-                    fail PlanError { message: "$id reads ${ref.resource}.${ref.name}, which can change when its placeholder is updated" }
-                }
+        for ref in resource.refs(false) {
+            if !unit.placeholders.contains(ref.resource) {
+                continue
+            }
+            let peer = resources.get_view(ref.resource) ?? continue
+            if !stable_output(peer.kind, ref.name) {
+                fail PlanError { message: "$id reads ${ref.resource}.${ref.name}, which can change when its placeholder is updated" }
             }
         }
     }

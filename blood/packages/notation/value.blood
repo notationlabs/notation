@@ -66,16 +66,15 @@ priv fn collect_outputs(value: std.json.Value, state: bool, mut found: Vec<Outpu
     }
 }
 
-/// Adds `more` to `value`. Objects merge at every depth. Lists join, and are
-/// sorted by content, so that the order of the infra code doesn't matter.
-pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
+/// Adds `more` to `value`. Worker bindings and policy statements concatenate.
+/// For KV JSON and Lambda environments a list sets the whole value.
+pub fn merge(value: std.json.Value, more: std.json.Value, join_lists: bool = true) -> std.json.Value {
     match (value, more) {
-        (.List { items: a }, .List { items: b }) => {
+        (.List { items: a }, .List { items: b }) if join_lists => {
             let items: Vec<std.json.Value> = [a[i].clone() for i in 0..a.len()]
             for i in 0..b.len() {
                 items.push(b[i].clone())
             }
-            items.sort_by { x, y => x.encode().cmp(y.encode()) }
             .List { items: items.items }
         },
         (.Object { keys, values }, .Object { .. }) => {
@@ -84,7 +83,7 @@ pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
             for i in 0..keys.len() {
                 out_keys.push(keys[i].clone())
                 out_values.push(match more.get_view(keys[i]) {
-                    .Some(added) => merge(values[i], added),
+                    .Some(added) => merge(values[i], added, join_lists),
                     .None => values[i].clone(),
                 })
             }
@@ -104,12 +103,15 @@ pub fn merge(value: std.json.Value, more: std.json.Value) -> std.json.Value {
 
 /// The name of a member that `value` and `more` give different values to, such as
 /// `Variables.orders`. The name is empty if they are not objects.
-pub fn conflict(value: std.json.Value, more: std.json.Value) -> Option<str> {
+pub fn conflict(value: std.json.Value, more: std.json.Value, join_lists: bool = true) -> Option<str> {
+    if value.get_view("$$unknown").is_some() || more.get_view("$$unknown").is_some() {
+        return .None
+    }
     match (value, more) {
-        (.List { .. }, .List { .. }) => .None,
+        (.List { .. }, .List { .. }) if join_lists => .None,
         (.Object { keys, values }, .Object { .. }) => {
             for i in 0..keys.len() {
-                if more.get_view(keys[i]) is .Some(added) && conflict(values[i], added) is .Some(inside) {
+                if more.get_view(keys[i]) is .Some(added) && conflict(values[i], added, join_lists) is .Some(inside) {
                     return .Some(if inside.is_empty() { keys[i].clone() } else { "${keys[i]}.$inside" })
                 }
             }
@@ -128,4 +130,37 @@ pub fn value<T: std.Json>(x: T) -> std.json.Value {
 pub struct Joined {
     @std.Json(rename: "$$text")
     pub parts: Vec<std.json.Value>
+}
+
+// TypeScript: toCanonicalOutputRefs and sortContributions in packages/resource.
+priv fn canonical_input(input: std.json.Value) -> std.json.Value {
+    for marker in ["$$output", "$$state", "$$credential"] {
+        if input.get_view(marker) is .Some(ref) {
+            let id = at(ref, "resource").as_str() ?? ""
+            let name = at(ref, "name").as_str() ?? ""
+            return value("<output $id.$name>")
+        }
+    }
+    if input.get_view("$$text") is .Some(parts) {
+        let out = ""
+        for part in items(parts) {
+            let item = canonical_input(part)
+            out.push(item.as_str() ?? item.encode())
+        }
+        return value(out)
+    }
+    match input {
+        .List { .. } => value([canonical_input(item) for item in items(input)]),
+        .Object { .. } => {
+            let map = members(input)
+            let names = [name.clone() for name in map.keys_view()]
+            names.sort()
+            let out: Map<str, std.json.Value> = Map.new()
+            for name in names {
+                out.insert(name.clone(), canonical_input(map.get_cloned(name) ?? .Null))
+            }
+            value(out)
+        },
+        _ => input.clone(),
+    }
 }

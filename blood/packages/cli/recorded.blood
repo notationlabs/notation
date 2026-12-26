@@ -61,16 +61,14 @@ priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -
         if resource.state_target == .Some(true) {
             targets.insert(resource.id.clone())
         }
-        for (_, value) in entries(resource.params) {
-            for ref in notation.references(value, true) {
-                let .Some(other) = wanted.resources.find({ r => r.id == ref.resource }) else {
-                    fail PlanError { message: "No state target ${ref.resource} in the graph" }
-                }
-                if !stable_output(other.kind, ref.name) {
-                    fail PlanError { message: "Can't read ${other.id}.${ref.name} from state. Only an output that changes on replacement can be read." }
-                }
-                targets.insert(other.id.clone())
+        for ref in resource.refs(true) {
+            let .Some(other) = wanted.resources.find({ r => r.id == ref.resource }) else {
+                fail PlanError { message: "No state target ${ref.resource} in the graph" }
             }
+            if !stable_output(other.kind, ref.name) {
+                fail PlanError { message: "Can't read ${other.id}.${ref.name} from state. Only an output that changes on replacement can be read." }
+            }
+            targets.insert(other.id.clone())
         }
     }
     let evaluation = Evaluation { apply }

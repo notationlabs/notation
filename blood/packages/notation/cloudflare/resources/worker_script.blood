@@ -145,9 +145,24 @@ pub fn modules(host: str, wasm: Vec<u8>) -> str {
 priv fn upload_modules(i: notation.Instance, code: Vec<u8>) -> Vec<Module> fails { notation.Fault } {
     let file = i.text("CodeFilePath")
     if file.ends_with(".modules.json") {
-        return std.json.decode_bytes<Vec<Module>>(code) catch {
+        let modules = std.json.decode_bytes<Vec<Module>>(code) catch {
             std.json.Bad { .. } => fail .Refused("could not read Worker modules from $file"),
         }
+        let names: Set<str> = Set.new()
+        let entry = i.text("MainModule")
+        let found = false
+        for part in modules {
+            let js = part.content_type == "application/javascript+module"
+            if !names.insert(part.name.clone()) || (!js && part.content_type != "application/wasm")
+                || (try std.enc.base64_decode_vec(part.content_base64, .Standard)).ok().is_none() {
+                fail .Refused("Invalid Worker module ${part.name} in $file")
+            }
+            found = found || (js && part.name == entry)
+        }
+        if !found {
+            fail .Refused("Missing JavaScript entry $entry in $file")
+        }
+        return modules
     }
     [javascript(i.text("MainModule"), code)]
 }

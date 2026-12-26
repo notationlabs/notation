@@ -103,6 +103,33 @@ pub struct Collected {
     @std.Json(omit_empty)
     pub base: Option<std.json.Value> = .None
     pub parts: Vec<std.json.Value> = []
+    @std.Json(omit_empty)
+    pub together: Option<std.json.Value> = .None
+}
+
+/// The original inputs to a param, including refs that another input
+/// sets at the same path. They are compared after resolution.
+pub fn Resource.inputs(resource: Resource, name: str) -> Vec<std.json.Value> {
+    if resource.collected.get_view(name) is .Some(inputs) {
+        let values = inputs.parts.clone()
+        if inputs.base is .Some(base) {
+            values.push(base.clone())
+        }
+        return values
+    }
+    [resource.params.get_cloned(name) ?? .Null]
+}
+
+pub fn Resource.refs(resource: Resource, state: bool) -> Vec<OutputOf> {
+    let refs: Vec<OutputOf> = []
+    for name in resource.params.keys_view() {
+        for input in resource.inputs(name) {
+            for ref in references(input, state) {
+                refs.push(ref.clone())
+            }
+        }
+    }
+    refs
 }
 
 /// The name and ownership tag of an existing or new stateless Worker.

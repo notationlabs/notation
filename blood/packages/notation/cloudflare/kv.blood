@@ -205,7 +205,7 @@ pub fn declare_kv(id: str, path: str) needs { Infra } {
         service: path.clone(),
         kind: "Worker",
         contributions: [
-            notation.Contribution { suffix: "", param: "Bindings", value: notation.value(bindings) },
+            notation.Contribution { suffix: "", param: "Bindings", value: notation.value(bindings), placement: .Config },
         ],
     })
 }

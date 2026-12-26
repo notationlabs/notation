@@ -228,6 +228,11 @@ function options<T extends Owner>(
   for (const [name, target] of Object.entries(node.dependencies ?? {})) {
     dependencies[name] = lookup(target);
   }
+  if (node.type.startsWith("cloudflare/")) delete config.AccountId;
+  if (node.type === "cloudflare/workers/WorkerScript" && dependencies.code) {
+    delete config.MainModule;
+    delete config.CodeSha256;
+  }
   return { config, dependencies };
 }
 
@@ -322,13 +327,9 @@ async function declareStateless(manifest: Manifest) {
   collect<Driver>(manifest, (node, lookup) => {
     const Driver = classes.get(node.id)!;
     const { config, dependencies } = options(node, lookup);
-    // The drivers derive these from the account and the dependency outputs.
-    if (node.type.startsWith("cloudflare/")) delete config.AccountId;
     if (node.type === "std/fs/File") delete config.sourceSha256;
     if (node.type === "cloudflare/workers/WorkerScript") {
       if (!node.identity) throw new Error(`${node.id} needs a name and owner`);
-      delete config.CodeSha256;
-      delete config.MainModule;
       if (
         Array.isArray(config.BoundDurableObjects) &&
         config.BoundDurableObjects.length === 0

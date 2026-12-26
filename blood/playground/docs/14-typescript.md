@@ -32,6 +32,9 @@ This page lists what each part of the Blood version replaces.
 | `schedule(..)` | `aws.rate(1, .Day).subscribe(..)`, `aws.cron(..)` and `aws.once(..)` |
 | `jwtAuthorizer({ issuer, audience })` and `authSchema(claims)` | `api.jwt_authorizer<Customer>(..)`, and a struct with `@derive(aws.Claims)` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
+| `worker({ id, code })` | `cloudflare.worker("api", .File("api.mjs"), ..)` or `.Bundle(code)` |
+| `addBindings(api, { FRONT: front })` | `api.add_bindings([("FRONT", .Service("front"))])` |
+| `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |
 | `bindings` in `$worker` | The `needs` row of the function |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
@@ -39,7 +42,7 @@ This page lists what each part of the Blood version replaces.
 | `CLOUDFLARE_ACCOUNT_ID` | The same, read by `cloudflare.Provider.Program` |
 | One declaration in each `runtime` module | A `runtime` file can have several functions |
 | `sources.Env` and `sources.Dotenv` | [`notation.env` and `notation.dotenv`](/docs/config) |
-| `Secrets: { KEY: source.credentials.value }` | `secrets` in `WorkerOptions`, a map of `notation.Credential` values |
+| `Secrets: { KEY: source.credentials.value }` | `bindings: [("KEY", .Secret(source))]` |
 | `state: false` | `stateless: true` in `notation.App`, with the TypeScript engine |
 | `queue.outputRef("QueueArn")` | `notation.output("sqs-queue:orders", "QueueArn")` |
 | `queue["~state"].outputRef("QueueArn")` | `notation.state_output("sqs-queue:orders", "QueueArn")` |
@@ -118,6 +121,5 @@ node examples/shop/typescript/compare.mjs
 
 ## Not in Blood yet
 
-- **Worker bindings** other than KV.
 - **Other resources:** Durable Objects, containers and account tokens.
 - **Generated credentials.** Use `--engine typescript` for rotation and `--credential`.

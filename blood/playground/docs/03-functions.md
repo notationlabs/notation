@@ -123,3 +123,31 @@ observability: .{ enabled: true, head_sampling_rate: .Some(0.1) },
 ```
 
 With logging enabled, the default rate is 1, for all requests. Set `logpush: true` to send events to Logpush.
+
+## Worker modules and bindings
+
+Use `cloudflare.worker` for a JavaScript module. For TypeScript, give it a bundle with `platform: .Workerd`. A binding makes a value available on `env` under the given name.
+
+```blood
+let settings = cloudflare.kv_namespace(id: "settings", title: "shop-settings")
+let photos = cloudflare.r2_bucket(id: "photos", name: "shop-photos")
+let code = notation.bundle(id: "backend", entry: "service.ts", platform: .Workerd)
+let service = cloudflare.worker("service", .Bundle(code),
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    url: false,
+    bindings: [("SETTINGS", .Kv(settings)), ("PHOTOS", .R2(photos))],
+)
+let home = cloudflare.worker("home", .File("home.mjs"),
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [
+        ("TITLE", .Text("Shop")),
+        ("SERVICE", .Service("service")),
+        ("FLAGS", .Json(notation.value(["preview"]))),
+    ],
+)
+home.add_bindings([("ORIGIN", .Output(home.url()))])
+```
+
+The service can be private. Its caller uses `env.SERVICE.fetch(request)`. The home page can read its own workers.dev URL as `env.ORIGIN`. `home.script_name()` gives the generated name. Both are references that deploy resolves.
+
+Use `.Secret(key)` for a [credential](/docs/config). Plain text and JSON appear in plans and state. Use `.WorkerLoader` for a Worker Loader and `.VersionMetadata` for version details. To send trace events to another Worker, set `tail_consumers: ["logger"]` and export a `tail` handler from the logger.
