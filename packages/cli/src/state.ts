@@ -5,6 +5,7 @@ import {
   loadProject,
   NodeDurableRuntime,
   serveState,
+  setConfigFile,
   stateOrigin,
   type DeploymentIdentity,
   type ManagedStateStore,
@@ -15,7 +16,7 @@ import { redirectStdoutToStderr } from "./stdio";
 /** A Blood app names a token variable. A TypeScript app supplies a credential
  * reference in its config. Only connect to the origin that the graph named. */
 export async function connectState(
-  options: DeploymentIdentity & { url: string; tokenEnv?: string },
+  options: DeploymentIdentity & { url: string; tokenEnv?: string; config?: string },
 ) {
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage, url, tokenEnv } = options;
@@ -28,6 +29,7 @@ export async function connectState(
         tokenEnv,
       );
     } else {
+      setConfigFile(options.config);
       const { config } = await loadProject();
       const { state } = config;
       if (

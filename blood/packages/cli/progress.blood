@@ -1,0 +1,134 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{events,protocol,logger-subscriber}.ts
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Event {
+    pub version: u64 = 1
+    pub level: str = "info"
+    pub event: str
+    pub resource_id: str
+    pub resource_type: str
+    @std.Json(omit_empty)
+    pub operation: str = ""
+    @std.Json(omit_empty)
+    pub status: str = ""
+    @std.Json(omit_empty)
+    pub reason: str = ""
+    @std.Json(omit_empty)
+    pub replaced_dependency: str = ""
+    @std.Json(omit_empty)
+    pub error_message: str = ""
+    @std.Json(omit_empty)
+    pub decision: Option<Decision> = .None
+    @std.Json(omit_empty)
+    pub replace_fields: Vec<ReplaceField> = []
+    @std.Json(omit_empty)
+    pub replace_order: Option<ReplaceOrder> = .None
+    @std.Json(omit_empty)
+    pub diff: Option<Diff> = .None
+}
+
+pub service Progress {
+    fn line(text: str)
+    fn building(id: str)
+    fn event(change: Event)
+}
+
+priv fn print_line(text: str) needs { std.sys.Stdio } {
+    // A reader such as `head` can close the pipe before the deploy finishes.
+    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => () }
+}
+
+pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sys.Stdio } {
+    fn building(id: str) {
+        std.sys.Stdio.eprintln("Building $id")
+    }
+
+    fn line(text: str) {
+        if stream {
+            std.sys.Stdio.eprintln(text)
+        } else {
+            print_line(text)
+        }
+    }
+
+    fn event(change: Event) {
+        if stream {
+            print_line(std.json.encode(change))
+        } else if reporting && pretty_event(change) is .Some(text) {
+            print_line(text)
+        }
+    }
+}
+
+priv fn pretty_event(event: Event) -> Option<str> {
+    let target = "${event.resource_id} ${event.resource_type}"
+    if event.decision is .Some(decision) {
+        if decision == .Noop {
+            return .None
+        }
+        let line = "→ ${decision_name(decision)} $target"
+        if event.replace_order is .Some(order) {
+            let fields = std.text.join([
+                if f.requested.is_some() { "replaced by --replace" } else { f.name.clone() }
+                for f in event.replace_fields
+            ], ", ")
+            line.push(" ($fields; ${order_name(order)})")
+        }
+        return .Some(line)
+    }
+    if event.operation.is_empty() || event.status == "error" {
+        return .None
+    }
+    let mark = if event.status == "start" { "…" } else { "✓" }
+    let suffix = match event.reason {
+        "retired" => " (the instance that a replace retired)",
+        "dependency-replaced" => " (dependency ${event.replaced_dependency} replaced)",
+        "taken-over" => " (taken over)",
+        _ => "",
+    }
+    .Some("$mark ${event.operation} $target$suffix")
+}
+
+priv struct OperationDetail {
+    priv reason: str = ""
+    priv dependency: str = ""
+    priv error: str = ""
+}
+
+priv fn operation(
+    i: notation.Instance,
+    operation: str,
+    status: str,
+    detail: OperationDetail = OperationDetail {},
+) needs { Progress } {
+    Progress.event(Event {
+        event: "reconciler.operation.lifecycle",
+        level: if status == "error" { "error" } else { "info" },
+        resource_id: i.id.clone(),
+        resource_type: i.kind.clone(),
+        operation: operation.clone(),
+        status: status.clone(),
+        reason: detail.reason.clone(),
+        replaced_dependency: detail.dependency.clone(),
+        error_message: detail.error.clone(),
+    })
+}
+
+priv fn decision(
+    resource: notation.Resource,
+    action: Decision,
+    fields: Vec<ReplaceField> = [],
+    order: Option<ReplaceOrder> = .None,
+) needs { Progress } {
+    Progress.event(Event {
+        event: "reconciler.deploy.decision",
+        resource_id: resource.id.clone(),
+        resource_type: resource.kind.clone(),
+        decision: .Some(action),
+        replace_fields: fields.clone(),
+        replace_order: order,
+    })
+}

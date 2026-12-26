@@ -1,6 +1,6 @@
 # CLI
 
-Run the CLI in the folder that has `package.blood`.
+Run the CLI from the app folder or a subfolder. It stops at the nearest package. If the folder contains both `notation.config.ts` and `package.blood`, it runs the TypeScript app. Use `--config package.blood` to run the Blood app, or pass a path such as `--config ../orders/preview.ts` for a different TypeScript config.
 
 | Command | What it does |
 |---|---|
@@ -13,7 +13,7 @@ Run the CLI in the folder that has `package.blood`.
 | `notation destroy` | Deletes every resource in the stage |
 | `notation state deploy --live` | Provisions the shared store declared in `notation.config.ts` |
 
-`--stage prod` uses another stage. `notation plan --json` prints the plan as JSON.
+`--stage prod` uses another stage. `plan --json` prints the plan as a single object. `deploy --json` and `destroy --json` print one event per line. Build messages go to stderr. Use `--pretty` for terminal output.
 
 `viz` puts the diagram in the link. The link contains resource types, IDs and group names, so check those before sharing it. The command doesn't open a browser.
 
@@ -71,7 +71,7 @@ By default the CLI saves the deployment in `.notation/workflows.db`, or in the f
 
 ## Choosing the engine
 
-`--engine typescript` on a live `plan`, `deploy`, `destroy` or `watch` runs the original reconciler. You can do that with [either front end](/docs/typescript). `--concurrency` limits simultaneous changes on deploy or destroy. `--json` prints deploy and destroy events as one JSON object per line. Use `--pretty` for terminal output.
+`--engine typescript` on a live `plan`, `deploy`, `destroy` or `watch` runs the original reconciler. You can do that with [either front end](/docs/typescript). `--concurrency` limits simultaneous changes on deploy or destroy.
 
 ## Replacing a resource
 

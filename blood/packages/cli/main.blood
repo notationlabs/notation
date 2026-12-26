@@ -12,12 +12,13 @@ notation deploy    create, update and delete resources to match the code
 notation destroy   delete every resource in the stage
 notation state deploy --live   provision the store in notation.config.ts
 
+--config <path>  use this TypeScript config or package.blood
 --stage <name>   use another stage
 --engine blood|typescript   choose the reconciler for a live app
 --credential <id.name@hash=variable>   supply a credential to the TypeScript engine
 --concurrency <count>   limit parallel operations on the TypeScript engine
---pretty         print human-readable TypeScript output
---json           print the plan as JSON
+--pretty         print human-readable output
+--json           print the plan or stream deployment events as JSON
 --live           use the real cloud
 --no-compile     deploy from the last build
 --replace <id>   plan a replacement, then deploy with <id>@<hash>
@@ -39,7 +40,7 @@ priv enum Command {
     Watch
     Dashboard
     DeployState
-    Plan { json: bool }
+    Plan
     Deploy
     Destroy
 }
@@ -71,6 +72,9 @@ priv fn check_name(name: str, label: str) fails { CliError } {
 priv struct Request {
     priv command: Command
     priv stage: Option<str>
+    priv config: Option<str>
+    priv json: bool
+    priv pretty: bool
     priv options: DeployOptions
     /// Whether to use the real cloud. This is an option while the engine is new,
     /// so that nobody deploys by mistake.
@@ -82,7 +86,9 @@ priv struct Request {
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let words: Vec<str> = []
     let stage: Option<str> = .None
+    let config: Option<str> = .None
     let json = false
+    let pretty = false
     let live = false
     let reuse = false
     let options = DeployOptions {}
@@ -107,8 +113,15 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             if value.is_empty() || value.starts_with("--") {
                 fail .Usage("$word needs a value")
             }
+        } else if word == "--config" {
+            i += 1
+            let file = args.get_cloned(i) ?? fail .Usage("--config needs a path")
+            if file.is_empty() || file.starts_with("-") || config.is_some() {
+                fail .Usage("--config needs one path")
+            }
+            config = .Some(move file)
         } else if word == "--pretty" {
-            extra = .Some(word.clone())
+            pretty = true
         } else if word == "--json" {
             json = true
         } else if word == "--live" {
@@ -136,7 +149,8 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         } else {
             words.push(word.clone())
         }
-        if word.starts_with("-") && word != "--engine" && word != "--live" {
+        let package_file = word == "--config" && config is .Some("package.blood")
+        if word.starts_with("-") && word != "--engine" && word != "--live" && !package_file {
             for j in first..i + 1 {
                 forwarded.push(args[j].clone())
             }
@@ -166,38 +180,30 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         && (!options.replace.is_empty() || !options.override_loss_protection.is_empty()) {
         fail .Usage("only plan and deploy accept replacement options")
     }
-    if name == "plan" {
-        return Request { command: .Plan { json }, stage, live, options, typescript }
-    }
-    if json && typescript.is_none() {
-        fail .Usage("only plan has --json on the Blood engine")
-    }
-    if name == "compile" {
-        return Request { command: .Compile, stage, live, options }
+    if json && pretty {
+        fail .Usage("choose one of --pretty and --json")
     }
     if name == "watch" {
         options.detect_drift = false
-        return Request { command: .Watch, stage, live, options, typescript }
     }
-    if name == "dashboard" {
-        return Request { command: .Dashboard, stage, live, options }
+    if name == "state deploy" && !live {
+        fail .Usage("state deploy needs --live")
     }
-    if name == "viz" {
-        return Request { command: .Viz, stage, live, options }
+    let command: Command = match name {
+        "plan" => .Plan,
+        "compile" => .Compile,
+        "watch" => .Watch,
+        "dashboard" => .Dashboard,
+        "viz" => .Viz,
+        "state deploy" => .DeployState,
+        "deploy" => .Deploy,
+        "destroy" => .Destroy,
+        _ => fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" }),
     }
-    if name == "state deploy" {
-        if !live {
-            fail .Usage("state deploy needs --live")
-        }
-        return Request { command: .DeployState, stage, live, options }
+    if (json || pretty) && !(command is .Plan | .Deploy | .Destroy | .DeployState) {
+        fail .Usage("--json and --pretty need plan, deploy, destroy or state deploy")
     }
-    if name == "deploy" {
-        return Request { command: .Deploy, stage, live, options, reuse, typescript }
-    }
-    if name == "destroy" {
-        return Request { command: .Destroy, stage, live, options, typescript }
-    }
-    fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" })
+    Request { command, stage, config, json, pretty, live, options, reuse, typescript }
 }
 
 /// The deployment that the code declares.
@@ -226,15 +232,15 @@ priv fn run(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
             .DeployState => fail .Usage("state deploy needs notation.config.ts"),
-            .Plan { json } => {
+            .Plan => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
-                if json {
+                if request.json {
                     Progress.line(std.json.encode(plan))
                 } else {
                     Progress.line("Planning $deployment\n")
                     Progress.line(show_plan(plan))
                     if !request.options.replace.is_empty() {
-                        Progress.line("\nTo deploy this plan:\n  ${deploy_command(request, plan, wanted.stage)}")
+                        Progress.line("\nTo deploy this plan:\n  ${deploy_command(request, plan, wanted.stage)?}")
                     }
                 }
             },
@@ -267,7 +273,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         }
         return
     }
-    let wanted = if request.command is .Plan { .. } | .Deploy | .Watch {
+    let wanted = if request.command is .Plan | .Deploy | .Watch {
         FrontEnd.build(declared_app)?
     } else {
         declared_app.clone()
@@ -277,7 +283,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
         return
     }
     if wanted.state is .Some(shared) && !(request.command is .Compile | .Viz | .Dashboard) {
-        let args = state_args(wanted, shared)
+        let args = state_args(wanted, shared, request.config)
         let client = wanted.typescript_cli.clone()
         let deployment = "${wanted.app}:${wanted.stage}"
         provide { State.Shared(move client, move args, move deployment) } {
@@ -305,36 +311,37 @@ priv fn blood_app(request: Request) needs {
     }
 }
 
-priv fn start(args: Vec<str>) needs {
+priv fn start(request: Request) needs {
     std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
 } fails { CliError, EngineError } {
-    let request = parse(args)?
     let stage = request.stage.clone()
     if stage is .Some(name) {
         check_name(name, "stage")?
     }
+    let config = request.config.clone() ?? "notation.config.ts"
+    let ts = config != "package.blood" && (std.sys.Fs.exists(config) ?? false)
     if request.command is .DeployState {
-        if !(std.sys.Fs.exists("notation.config.ts") ?? false) {
+        if !ts {
             fail .Usage("state deploy needs a managed store in notation.config.ts")
         }
-        let provision: Vec<str> = ["state", "deploy", "--json"]
+        let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
         if stage is .Some(name) {
             provision.push("--stage")
             provision.push(name.clone())
         }
-        Progress.line(command(NOTATION_JS, provision)?.trim())
+        run_tool(NOTATION_JS, provision)?
         return
     }
     let mode: BuildMode = if request.reuse {
         .Reuse
-    } else if request.command is .Compile || (request.live && request.command is .Plan { .. } | .Deploy | .Watch) {
+    } else if request.command is .Compile || (request.live && request.command is .Plan | .Deploy | .Watch) {
         .Compile
     } else {
         .Inspect
     }
-    if std.sys.Fs.exists("notation.config.ts") ?? false {
+    if ts {
         if request.command is .Compile {
-            command(NOTATION_JS, ["compile"])?
+            command(NOTATION_JS, ["compile", "--config", config.clone()])?
             return
         }
         if !request.live && !(request.command is .Viz) {
@@ -346,11 +353,11 @@ priv fn start(args: Vec<str>) needs {
             return
         }
         if request.command is .Watch {
-            watch_typescript(request.stage)?
+            watch_typescript(request.stage, config)?
             return
         }
         if request.command is .Dashboard {
-            let command: Vec<str> = ["dashboard"]
+            let command: Vec<str> = ["dashboard", "--config", config.clone()]
             if stage is .Some(name) {
                 command.push("--stage")
                 command.push(name.clone())
@@ -358,7 +365,7 @@ priv fn start(args: Vec<str>) needs {
             run_tool(NOTATION_JS, command)?
             return
         }
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage, mode) } {
+        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage, mode, move config) } {
             once(request, declared()?)?
         }
         return
@@ -377,23 +384,33 @@ priv fn start(args: Vec<str>) needs {
 pub fn main() -> u8 needs {
     std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
 } {
-    provide { Progress.Stdio } {
-        try {
-            start(std.os.args())?
-            0
-        } catch {
-            CliError.Usage(message) => {
-                std.sys.Stdio.eprintln("$message\n\n${USAGE.trim()}".trim())
-                2
-            },
-            CliError.Failed(message) => {
-                std.sys.Stdio.eprintln(message)
-                1
-            },
-            EngineError { message } => {
-                std.sys.Stdio.eprintln(message)
-                1
-            },
+    try {
+        let args = std.os.args()
+        if args.contains("--help") || args.contains("-h") {
+            print_line(USAGE.trim())
+            return 0
         }
+        let request = parse(args)?
+        if project_dir(request.config)? is .Some(root) {
+            return in_project(root, args)?
+        }
+        let stream = request.json && (request.command is .Deploy | .Destroy)
+        provide { Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
+            start(request)?
+        }
+        0
+    } catch {
+        CliError.Usage(message) => {
+            std.sys.Stdio.eprintln("$message\n\n${USAGE.trim()}".trim())
+            2
+        },
+        CliError.Failed(message) => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
+        EngineError { message } => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
     }
 }

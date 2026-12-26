@@ -5,25 +5,6 @@ namespace notation.cli
 // again. This engine has no journal, changes one resource at a time, and stops
 // at the first resource that fails.
 
-/// Prints what an engine does, as TypeScript does
-/// (packages/reconciler/src/logger-subscriber.ts).
-pub service Progress {
-    fn line(text: str)
-    fn building(id: str)
-}
-
-pub layer Progress.Stdio: Progress needs { std.sys.Stdio } {
-    fn building(id: str) {
-        // Keep stdout readable as JSON for `plan --json --live`.
-        std.sys.Stdio.eprintln("Building $id")
-    }
-
-    fn line(text: str) {
-        // The reader of the output has gone, such as `head`.
-        try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => () }
-    }
-}
-
 /// What an engine uses.
 pub bundle Tools = { Cloud, FrontEnd, State, Progress, std.sys.Clock, std.sys.Random }
 
@@ -35,15 +16,8 @@ pub struct DeployOptions {
     pub override_loss_protection: Vec<str> = []
 }
 
-priv fn started(operation: str, i: notation.Instance) needs { Progress } {
-    Progress.line("… $operation ${i.id} ${i.kind}")
-}
-
-priv fn done(operation: str, i: notation.Instance) needs { Progress } {
-    Progress.line("✓ $operation ${i.id} ${i.kind}")
-}
-
-priv fn failed(i: notation.Instance, fault: notation.Fault) -> EngineError {
+priv fn failed(i: notation.Instance, op: str, fault: notation.Fault) -> EngineError needs { Progress } {
+    operation(i, op, "error", error: fault.message())
     EngineError { message: "${i.id} failed: ${fault.message()}" }
 }
 
@@ -141,25 +115,29 @@ priv fn delete_retired(record: Record) needs { Tools } fails { EngineError } {
             params: old.params.clone(),
             outputs: old.output.clone(),
         }
-        Progress.line("… delete ${i.id} ${i.kind} (the instance that a replace retired)")
+        operation(i, "delete", "start", reason: "retired")
         delete_instance(i)?
         State.write(left)?
-        Progress.line("✓ delete ${i.id} ${i.kind} (the instance that a replace retired)")
+        operation(i, "delete", "success", reason: "retired")
     }
 }
 
-priv fn delete_instance(i: notation.Instance) needs { Cloud, State } fails { EngineError } {
+priv fn delete_instance(i: notation.Instance) needs { Cloud, State, Progress } fails { EngineError } {
     State.renew()?
     try { Cloud.delete(i)? } catch {
         // It is gone already.
         notation.Fault.NotFound(_) => (),
-        fault => fail failed(i, fault),
+        fault => fail failed(i, "delete", fault),
     }
 }
 
-priv fn delete_record(record: Record) needs { Tools } fails { EngineError } {
+priv fn delete_record(record: Record, dependency: str = "") needs { Tools } fails { EngineError } {
     let i = record.instance()
-    started("delete", i)
+    let detail = OperationDetail {
+        reason: if dependency.is_empty() { "" } else { "dependency-replaced" },
+        dependency: dependency.clone(),
+    }
+    operation(i, "delete", "start", detail)
     if record.last_operation == .Creating {
         // The create may not have got as far as making it.
         match look(i)? {
@@ -173,29 +151,36 @@ priv fn delete_record(record: Record) needs { Tools } fails { EngineError } {
         delete_instance(i)?
     }
     State.remove(i.id)?
-    done("delete", i)
+    operation(i, "delete", "success", detail)
 }
 
 /// Reads a resource that may not be there. It is `.None` for one that
 /// can't be looked for, because the cloud chose a part of its key.
 priv fn look(
     i: notation.Instance,
-) -> Option<Map<str, std.json.Value>> needs { Cloud } fails { EngineError } {
+) -> Option<Map<str, std.json.Value>> needs { Cloud, Progress } fails { EngineError } {
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
     let target = i.clone()
+    let find = i.get(kind.primary).is_none()
+    if find && !kind.finds {
+        return .None
+    }
+    operation(i, "read", "start")
     try {
-        if i.get(kind.primary).is_none() {
-            if !kind.finds {
-                return .None
-            }
+        if find {
             for (name, value) in entries(Cloud.find(i)?) {
                 target.outputs.insert(name.clone(), value.clone())
             }
         }
-        .Some(Cloud.read(target)?)
+        let output = Cloud.read(target)?
+        operation(i, "read", "success")
+        .Some(output)
     } catch {
-        notation.Fault.NotFound(_) => .None,
-        fault => fail failed(i, fault),
+        notation.Fault.NotFound(_) => {
+            operation(i, "read", "success")
+            .None
+        },
+        fault => fail failed(i, "read", fault),
     }
 }
 
@@ -244,7 +229,7 @@ priv fn apply(
                 .None => Map.new<str, std.json.Value>(),
             }
             give_name(kind, wanted, resource.id, named, mut params)?
-            Progress.line("→ create ${resource.id} ${resource.kind}")
+            decision(resource, .Create)
             create(resource, params, retired, .None)?
             return
         },
@@ -256,6 +241,15 @@ priv fn apply(
     give_name(kind, wanted, resource.id, record.params, mut params)?
     let change = decide(kind, record, params, options.replaces(resource.id), options.detect_drift)?
     check_change(resource, kind, change)?
+    if change.decision == .DriftUpdate || change.decision == .DriftReplace {
+        Progress.event(Event {
+            event: "reconciler.drift.detected",
+            resource_id: resource.id.clone(),
+            resource_type: resource.kind.clone(),
+            diff: .Some(change.diff.clone()),
+        })
+    }
+    decision(resource, change.decision, change.replace_fields, change.order)
     if change.decision == .Noop {
         let provider = provider_of(resource.kind)
         if !same_ids(record.depends_on, resource.depends_on)
@@ -269,21 +263,14 @@ priv fn apply(
         return
     }
     if change.decision == .DriftRecreate {
-        Progress.line("→ drift-recreate ${resource.id} ${resource.kind}")
         create(resource, params, record.retired, .Some(record.clone()))?
         return
     }
     if change.decision.updates() {
-        Progress.line("→ ${decision_name(change.decision)} ${resource.id} ${resource.kind}")
         update(resource, record, params, change.names)?
         return
     }
-    let fields = std.text.join([
-        if f.requested.is_some() { "--replace" } else { f.name.clone() }
-        for f in change.replace_fields
-    ], ", ")
     let order = change.order ?? .DeleteFirst
-    Progress.line("→ ${decision_name(change.decision)} ${resource.id} ${resource.kind} ($fields; ${order_name(order)})")
     if kind.name is .Some(rule) {
         let _ = params.remove(rule.param)
         params.insert(rule.param.clone(), notation.value(generated_name(rule, wanted, resource.id)?))
@@ -363,7 +350,7 @@ priv fn delete_blockers(record: Record) needs { Tools } fails { EngineError } {
         if other.depends_on.contains(record.id) && kind.blocks.contains(record.kind) {
             delete_blockers(other)?
             delete_retired(other)?
-            delete_record(other)?
+            delete_record(other, record.id)?
         }
     }
 }
@@ -394,7 +381,8 @@ priv fn create(
     State.write(record)?
     let i = record.instance()
     i.params = params.clone()
-    started("create", i)
+    operation(i, "create", "start")
+    let taken_over = false
     try {
         if generated_file(resource.kind) {
             FrontEnd.write_file(resource, params) catch { EngineError { message } => fail notation.Fault.Refused(message) }
@@ -403,20 +391,21 @@ priv fn create(
         record.needs_read = true
     } catch {
         notation.Fault.Exists(text) => {
+            taken_over = true
             match look(i)? {
                 .Some(outputs) => record.output = move outputs,
-                .None => fail EngineError { message: "${i.id} failed: $text" },
+                .None => fail failed(i, "create", .Exists(text)),
             }
         },
-        notation.Fault.Unknown(text) => fail EngineError {
-            message: "${i.id} failed: $text\nIt may have been created. The next deploy looks for it.",
-        },
+        notation.Fault.Unknown(text) => fail failed(i, "create", .Unknown(
+            "$text\nIt may have been created. The next deploy looks for it.",
+        )),
         fault => {
             match before {
                 .Some(old) => State.write(old)?,
                 .None => if retired.is_empty() { State.remove(i.id)? },
             }
-            fail failed(i, fault)
+            fail failed(i, "create", fault)
         },
     }
     record.last_operation = .Create
@@ -424,7 +413,7 @@ priv fn create(
     if record.needs_read {
         let _ = finish_read(record)?
     }
-    done("create", i)
+    operation(i, "create", "success", reason: if taken_over { "taken-over" } else { "" })
 }
 
 const READS: u64 = 10
@@ -432,6 +421,7 @@ const READS: u64 = 10
 /// Reads a resource that was just made or changed, and writes what it found.
 priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineError } {
     let i = record.instance()
+    operation(i, "read", "start")
     let tries: u64 = 0
     while true {
         tries += 1
@@ -441,7 +431,7 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
                 std.time.sleep(std.time.millis(1000))
                 continue
             },
-            fault => fail failed(i, fault),
+            fault => fail failed(i, "read", fault),
         }
         let next = record.clone()
         for (name, value) in entries(record.output) {
@@ -453,6 +443,7 @@ priv fn finish_read(record: Record) -> Record needs { Tools } fails { EngineErro
         next.needs_read = false
         next.pending_update = .None
         State.write(next)?
+        operation(i, "read", "success")
         return next
     }
     record.clone()
@@ -512,12 +503,12 @@ priv fn update(
     }
     let i = next.instance()
     i.params = params.clone()
-    started("update", i)
+    operation(i, "update", "start")
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(i, changed)? } catch { fault => fail failed(i, fault) }
+    try { Cloud.update(i, changed)? } catch { fault => fail failed(i, "update", fault) }
     State.write(next)?
     let _ = finish_read(next)?
-    done("update", i)
+    operation(i, "update", "success")
 }

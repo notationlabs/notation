@@ -147,6 +147,7 @@ const stateCommand = program
 
 stateCommand
   .command("connect", { hidden: true })
+  .option(...configOption)
   .requiredOption("--app <name>")
   .requiredOption("--stage <stage>")
   .requiredOption("--url <origin>")

@@ -87,8 +87,11 @@ priv fn quoted(value: str) -> str {
     value.clone()
 }
 
-priv fn deploy_command(request: Request, plan: Plan, stage: str) -> str {
+priv fn deploy_command(request: Request, plan: Plan, stage: str) -> str needs { std.sys.Process } fails { EngineError } {
     let out = "notation deploy --stage $stage"
+    if request.config is .Some(path) {
+        out.push(" --config ${quoted(std.path.join(command("pwd", [])?.trim(), path))}")
+    }
     if request.live {
         out.push(" --live")
     }

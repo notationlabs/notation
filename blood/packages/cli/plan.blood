@@ -344,7 +344,7 @@ priv fn decide(
     params: Map<str, std.json.Value>,
     requested: bool,
     detect_drift: bool,
-) -> Change needs { Cloud } fails { PlanError, EngineError } {
+) -> Change needs { Cloud, Progress } fails { PlanError, EngineError } {
     let change = compare(kind, record, params, requested)
     if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
         try { aws.gateway.check_stage(record.params, params)? } catch {
@@ -501,7 +501,7 @@ pub fn make_plan(
     wanted: notation.Manifest,
     options: DeployOptions,
     applying: bool,
-) -> Plan needs { Cloud, FrontEnd, std.sys.Clock } fails { PlanError, EngineError } {
+) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     check_records(records)?
     check_overrides(options, deployment, records, wanted, applying)?

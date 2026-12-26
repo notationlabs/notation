@@ -2,13 +2,16 @@ namespace notation.cli
 
 // TypeScript: packages/core/src/orchestrator/serve-state.ts
 
-priv fn state_args(wanted: notation.Manifest, state: notation.SharedState) -> Vec<str> {
+priv fn state_args(wanted: notation.Manifest, state: notation.SharedState, config: Option<str>) -> Vec<str> {
     let args: Vec<str> = [
         "state", "connect", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(), "--url", state.url.clone(),
     ]
     if !state.token_env.is_empty() {
         args.push("--token-env")
         args.push(state.token_env.clone())
+    } else if config is .Some(path) {
+        args.push("--config")
+        args.push(path.clone())
     }
     args
 }

@@ -44,16 +44,12 @@ export function deployInChild({
   const args = [
     ...(bloodCli
       ? ["deploy", "--live"]
-      : [
-          ...process.execArgv,
-          process.argv[1]!,
-          "deploy",
-          "--config",
-          configPath(),
-        ]),
+      : [...process.execArgv, process.argv[1]!, "deploy"]),
+    "--config",
+    configPath(),
     "--stage",
     deployment.stage,
-    ...(bloodCli ? [] : ["--json"]),
+    "--json",
     "--no-compile",
     ...(deployment.state === false ? [] : ["--no-drift-detection"]),
   ];

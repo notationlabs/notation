@@ -79,8 +79,8 @@ const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode): FrontEnd needs { std.sys.Process } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode)?
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str): FrontEnd needs { std.sys.Process } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config)?
     defer close_program(move program)
 
     fn manifest() -> notation.Manifest fails { EngineError } {
@@ -142,8 +142,9 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 priv fn open_program(
     stage: Option<str>,
     mode: BuildMode,
+    config: str,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
-    let args: Vec<str> = ["graph"]
+    let args: Vec<str> = ["graph", "--config", config.clone()]
     if mode == .Reuse {
         args.push("--no-compile")
     }
