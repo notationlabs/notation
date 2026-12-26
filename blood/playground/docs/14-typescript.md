@@ -101,6 +101,6 @@ node examples/shop/typescript/compare.mjs
 - **Other resources:** Durable Objects, containers and secrets. R2 has operations, but no function that declares a bucket.
 - **EventBridge:** `once` schedules, and patterns for the region, the account or the resources of an event.
 - **Simulator:** events and tokens.
-- **Commands:** `watch` and `dashboard`.
+- **Commands:** `dashboard`.
 - **Credentials:** secret values, credential sources and rotation.
 - **Stateless apps:** `state: false`.

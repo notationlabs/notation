@@ -40,7 +40,7 @@ priv fn built_manifest(
     stage: Option<str>,
     mode: BuildMode,
 ) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    let program = "$BUILD_DIR/infra"
+    let program = "$BUILD_DIR/infra.bin"
     if mode == .Compile {
         notation.host.clear_programs()
         command("blood", ["build", "--dev", "-o", program.clone()])?

@@ -256,6 +256,7 @@ program
 
 program
   .command("watch")
+  .addOption(new Option("--blood-cli <executable>").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Watch Notation App")
@@ -269,7 +270,7 @@ program
       );
     }
 
-    await watch(deployment);
+    await watch(deployment, { bloodCli: options.bloodCli });
   });
 
 // When neither flag is passed and stdout is not a terminal, the output is

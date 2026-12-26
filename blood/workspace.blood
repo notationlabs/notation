@@ -1,3 +1,6 @@
 Workspace {
     members: ["packages/*", "examples/*", "examples/shop/.notation/*", "examples/orders/.notation/*"]
+    grants: [
+        Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
+    ]
 }
