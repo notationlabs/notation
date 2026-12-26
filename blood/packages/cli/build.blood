@@ -158,7 +158,7 @@ priv fn module(function: notation.Function) -> str {
 priv fn lambda_program(name: str, function: notation.Function) -> str {
     let layers: Vec<str> = ["aws.Events.Lambda"]
     if !function.needs.is_empty() {
-        layers.push("aws.Client.Curl")
+        layers.push("aws.Client.Curl(aws.settings())")
     }
     for need in function.needs {
         layers.push("$need.Live")

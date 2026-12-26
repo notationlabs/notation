@@ -32,10 +32,10 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
     defer close_program(move program)
 
     fn records() -> Vec<Record> fails { EngineError } {
-        let answer = ask_program(program, notation.value(StateRequest { op: "records" }))?
+        let answer = state_request(program, notation.value(StateRequest { op: "records" }))?
         let records = notation.at(answer, "records")
         if !(records is .List { .. }) {
-            fail EngineError { message: "The state store didn't return its records" }
+            fail EngineError { stop: true, message: "The state store didn't return its records" }
         }
         let out: Vec<Record> = []
         for value in notation.items(records) {
@@ -46,26 +46,34 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
 
     fn write(record: Record) fails { EngineError } {
         let request = StateRequest { op: "write", record: .Some(record.clone()) }
-        let _ = ask_program(program, notation.value(request))?
+        let _ = state_request(program, notation.value(request))?
     }
 
     fn remove(id: str) fails { EngineError } {
         let request = StateRequest { op: "remove", id: .Some(id.clone()) }
-        let _ = ask_program(program, notation.value(request))?
+        let _ = state_request(program, notation.value(request))?
     }
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
-        let _ = ask_program(program, notation.value(StateRequest { op: "lock" }))?
+        let _ = state_request(program, notation.value(StateRequest { op: "lock" }))?
         .None
     }
 
     fn renew() fails { EngineError } {
-        let _ = ask_program(program, notation.value(StateRequest { op: "renew" }))?
+        let _ = state_request(program, notation.value(StateRequest { op: "renew" }))?
     }
 
     fn unlock() {
         // Closing the connection also releases the lease.
-        let _ = try ask_program(program, notation.value(StateRequest { op: "unlock" }))
+        let _ = try state_request(program, notation.value(StateRequest { op: "unlock" }))
+    }
+}
+
+priv fn state_request(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
+    ask_program(program, request) catch {
+        EngineError { message, .. } => fail EngineError { message, stop: true },
     }
 }
 
@@ -86,7 +94,7 @@ priv fn open_state(
     let reply = std.json.Value.parse(line) ?? .Null
     if notation.at(reply, "deploymentId").as_str() != .Some(deployment.clone()) {
         close_program(move program)
-        fail EngineError { message: "The state client didn't open $deployment" }
+        fail EngineError { stop: true, message: "The state client didn't open $deployment" }
     }
     move program
 }

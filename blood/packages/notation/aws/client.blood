@@ -22,31 +22,41 @@ pub struct Answer {
 }
 
 /// Sends calls to AWS.
-pub service Client {
+pub shareable service Client {
     fn aws_region() -> str
     /// Fails only if there is no answer.
     fn send(call: Call) -> Answer fails { notation.Fault }
     fn wait(milliseconds: u64)
 }
 
-/// Sends calls with `curl`, which also signs them. Blood has its own TLS, but
-/// it isn't ready for production.
-///
-/// The keys are read from the environment. `curl` gets them from there too, so
-/// they aren't in the list of processes.
-pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+pub struct Settings {
+    priv home: str
+    priv missing: Option<str>
+    priv session: bool
+}
+
+/// Read these once before starting a deployment or handling Lambda events.
+/// curl inherits the credentials, so the settings only need their presence.
+pub fn settings() -> Settings needs { std.sys.Env } {
+    let required: Vec<str> = ["AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+    Settings {
+        home: std.sys.Env.var("AWS_REGION") ?? "",
+        missing: required.find { name => (std.sys.Env.var(name) ?? "").is_empty() },
+        session: std.sys.Env.var("AWS_SESSION_TOKEN").is_some(),
+    }
+}
+
+/// curl signs each request with the credentials in its environment.
+pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, std.sys.Clock } {
     fn aws_region() -> str {
-        std.sys.Env.var("AWS_REGION") ?? ""
+        config.home.clone()
     }
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
-        let required: Vec<str> = ["AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-        for name in required {
-            if (std.sys.Env.var(name) ?? "").is_empty() {
-                fail .Refused("the environment variable $name isn't set")
-            }
+        if config.missing is .Some(name) {
+            fail .Refused("the environment variable $name isn't set")
         }
-        let home = std.sys.Env.var("AWS_REGION") ?? ""
+        let home = config.home.clone()
         // IAM has a single address, and its calls are signed for this region.
         let global = call.service == "iam"
         let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
@@ -62,7 +72,7 @@ pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Cloc
             "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
             "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
         ]
-        if std.sys.Env.var("AWS_SESSION_TOKEN") is .Some(_) {
+        if config.session {
             args.push("--variable")
             args.push("%AWS_SESSION_TOKEN")
             args.push("--expand-header")

@@ -29,11 +29,15 @@ pub struct Answer {
 }
 
 /// Sends calls to Cloudflare.
-pub service Client {
+pub shareable service Client {
     /// Fails only if there is no answer.
     fn send(call: Call) -> Answer fails { notation.Fault }
     fn wait(milliseconds: u64)
     fn now() -> std.time.Timestamp
+}
+
+pub fn has_token() -> bool needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("CLOUDFLARE_API_TOKEN").is_some()
 }
 
 /// Sends calls with `curl`. Blood has its own TLS, but it isn't ready for
@@ -42,9 +46,9 @@ pub service Client {
 /// `curl` gets the API token from the environment, and the body from its input.
 /// The body can have a secret in it, so neither is in the list of processes or
 /// in a file.
-pub layer Client.Curl: Client needs { std.sys.Env, std.sys.Process, std.sys.Clock } {
+pub layer Client.Curl(token: bool): Client needs { std.sys.Process, std.sys.Clock } {
     fn send(call: Call) -> Answer fails { notation.Fault } {
-        if (std.sys.Env.var("CLOUDFLARE_API_TOKEN") ?? "").is_empty() {
+        if !token {
             fail .Refused("Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a Worker.")
         }
         let output = notation.run_curl(curl_args(call), call.body)?

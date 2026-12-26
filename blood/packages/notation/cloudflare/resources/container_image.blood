@@ -138,20 +138,31 @@ priv fn docker(
     fail .Refused("docker $action failed")
 }
 
+pub struct DockerPaths {
+    priv config: str
+    priv temp: str
+}
+
+pub fn docker_paths() -> DockerPaths needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    DockerPaths {
+        config: std.sys.Env.var_non_empty("DOCKER_CONFIG") ?? "$home/.docker",
+        temp: std.sys.temp_dir(),
+    }
+}
+
 /// Keep short-lived credentials out of the user's Docker configuration and
 /// keychain. The push must reach the same daemon as the build.
 priv fn push(
-    i: notation.Instance, reference: str,
-) needs { cloudflare.Client, std.sys.Process, std.sys.Fs, std.sys.Env } fails { notation.Fault, std.sys.IoError } {
+    i: notation.Instance, reference: str, paths: DockerPaths,
+) needs { cloudflare.Client, std.sys.Process, std.sys.Fs } fails { notation.Fault, std.sys.IoError } {
     let context = docker(["context", "show"])?
     let (pid, seed) = std.sys.Fs.temp_seed("notation")
-    let dir = std.os.temp_name(std.sys.temp_dir(), "notation", pid, seed)
+    let dir = std.os.temp_name(paths.temp, "notation", pid, seed)
     std.sys.Fs.create_dir_mode(dir, 448u32)?
     defer discard_login(dir)
     if context != "default" {
-        let home = std.sys.Env.var_non_empty("HOME") ?? ""
-        let config = std.sys.Env.var_non_empty("DOCKER_CONFIG") ?? "$home/.docker"
-        std.sys.Fs.symlink(std.path.resolve("$config/contexts")?, "$dir/contexts")?
+        std.sys.Fs.symlink(std.path.resolve("${paths.config}/contexts")?, "$dir/contexts")?
     }
     // Docker would pick the system credential helper for an empty config.
     let settings = cloudflare.object([
@@ -168,8 +179,8 @@ priv fn discard_login(dir: str) needs { std.sys.Fs } {
     let _ = (try std.sys.Fs.remove_tree(dir)).is_ok()
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs {
-    cloudflare.Client, std.sys.Process, std.sys.Fs, std.sys.Env,
+pub fn create(i: notation.Instance, paths: DockerPaths) -> Map<str, std.json.Value> needs {
+    cloudflare.Client, std.sys.Process, std.sys.Fs,
 } fails { notation.Fault } {
     let _ = docker(["info", "--format", "{{.ServerVersion}}"])?
     let context = i.text("Context")
@@ -190,7 +201,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs {
         }
         args.push(std.path.resolve(context)?)
         let _ = docker(args)?
-        push(i, reference)?
+        push(i, reference, paths)?
     } catch {
         std.sys.IoError { .. } => fail .Refused("Could not prepare Docker paths or credentials for ${i.id}"),
         _ => ?,

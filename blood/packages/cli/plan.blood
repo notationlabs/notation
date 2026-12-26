@@ -549,7 +549,7 @@ pub fn make_plan(
     for record in records {
         known.insert(record.id.clone(), record.instance())
     }
-    for step in steps(wanted)? {
+    for step in steps(wanted, records)? {
         let replacing: Option<u64> = if step.full { replan_index(step, nodes) } else { .None }
         if step.full && replacing.is_none() {
             continue
@@ -624,7 +624,7 @@ pub fn make_plan(
                 node.replace_fields = change.replace_fields
                 node.replace_order = change.order
             }
-            for dependency in record.depends_on {
+            for dependency in record.needs() {
                 if delete_first.contains(dependency) && record_of(records, dependency) is .Some(parent)
                     && kind.blocks.contains(parent.kind) {
                     node.replaced_dependency = .Some(dependency.clone())

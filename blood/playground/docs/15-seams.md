@@ -44,7 +44,7 @@ This is the program that runs `checkout` on Lambda:
 pub fn main() needs {
     std.sys.Env, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Clock
 } {
-    provide { aws.Events.Lambda, aws.Client.Curl, shop.Orders.Live } {
+    provide { aws.Events.Lambda, aws.Client.Curl(aws.settings()), shop.Orders.Live } {
         while aws.Events.next() is .Some(request) {
             aws.Events.reply(shop.runtime.checkout.handle(request))
         }
@@ -62,7 +62,7 @@ The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaS
 
 ## Deploying
 
-The **plan** has a decision for each resource, such as `create` or `replace`. `deploy` makes the same decisions, and carries them out in the order of the dependencies.
+The **plan** has a decision for each resource, such as `create` or `replace`. Deploy can start a resource as soon as its dependencies are ready. It checks both the code and the state. For example, when a route changes to use a different integration, deploy points the route at its new target before replacing the old integration.
 
 Two Workers can bind each other. Deploy creates the first Worker without the binding, creates the second with the name of the first, then adds the binding to the first. Plan marks that first Worker as a `placeholder` and lists its peers in `cycle`. An existing Worker keeps its bindings until its peers are ready.
 

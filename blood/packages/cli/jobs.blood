@@ -1,0 +1,174 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{apply-graph,delete-graph}.ts
+
+/// Cloudflare stores all the rules of a bucket in a single list. A
+/// computed name can refer to any bucket, so its write waits for them all.
+priv struct Rules {
+    priv last: Map<str, u64> = Map.new()
+    priv computed: Option<u64> = .None
+}
+
+priv fn Rules.chain(
+    mut rules: Rules, mut job: Job, index: u64, params: Map<str, std.json.Value>,
+) {
+    if rules.computed is .Some(earlier) && earlier != index {
+        wait_for_job(mut job, earlier, false)
+    }
+    let .Some(bucket) = (params.get_cloned("BucketName") ?? .Null).as_str() else {
+        for name in rules.last.keys_view() {
+            if rules.last.get_cloned(name) is .Some(earlier) && earlier != index {
+                wait_for_job(mut job, earlier, false)
+            }
+        }
+        rules.last = Map.new()
+        rules.computed = .Some(index)
+        return
+    }
+    if rules.last.get_cloned(bucket) is .Some(earlier) && earlier != index {
+        wait_for_job(mut job, earlier, false)
+    }
+    rules.last.insert(bucket, index)
+}
+
+priv fn Rules.previous(mut rules: Rules, mut job: Job, index: u64, record: Record) {
+    rules.chain(mut job, index, record.params)
+    for old in record.retired {
+        rules.chain(mut job, index, old.params)
+    }
+}
+
+priv fn apply_jobs(
+    units: Vec<Unit>, wanted: notation.Manifest, records: Vec<Record>, blocked: Map<str, Vec<str>>,
+) -> Vec<Job> fails { PlanError } {
+    let index: Map<str, u64> = Map.new()
+    let jobs: Vec<Job> = []
+    let rules = Rules {}
+    let changes: Map<str, u64> = Map.new()
+    for i in 0..units.len() {
+        let job = Job { id: std.text.join(units[i].members, ", ") }
+        for id in units[i].members {
+            let resource = declaration(wanted, id)?
+            for parent in resource.depends_on {
+                if index.get_cloned(parent) is .Some(earlier) {
+                    wait_for_job(mut job, earlier, true)
+                }
+            }
+            if resource.kind == "cloudflare/r2/R2LifecycleRule" {
+                rules.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    rules.previous(mut job, i, old)
+                }
+            }
+            // Two replacements can both need to delete the same route.
+            let writes = blocked.get_cloned(id) ?? []
+            writes.push(id.clone())
+            for record in writes {
+                if changes.get_cloned(record) is .Some(earlier) && earlier != i {
+                    wait_for_job(mut job, earlier, index.contains(record))
+                }
+                changes.insert(record.clone(), i)
+            }
+        }
+        for id in units[i].members {
+            index.insert(id.clone(), i)
+        }
+        jobs.push(move job)
+    }
+    jobs
+}
+
+/// Each member runs twice only if it needs a placeholder. Keep both passes
+/// together so a resource outside the cycle sees the finished outputs.
+priv fn apply_unit(
+    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation,
+) needs { Tools } fails { EngineError, PlanError } {
+    let created: Set<str> = Set.new()
+    let first = evaluation.clone()
+    first.placeholders = unit.placeholders.clone()
+    for id in unit.members {
+        let resource = declaration(wanted, id)?
+        let placeholder = unit.placeholders.contains(id)
+        first.exclude = if placeholder { unit.members.clone() } else { [] }
+        if placeholder {
+            resource.depends_on = first_edges(resource, unit.members)
+        }
+        if apply(resource, wanted, options, first, false, false)? && placeholder {
+            created.insert(id.clone())
+        }
+    }
+    first.exclude = []
+    for id in unit.placeholders {
+        let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
+    }
+}
+
+priv fn delete_jobs(order: Vec<Record>) -> Vec<Job> {
+    let links = [Link { id: r.id.clone(), depends_on: r.needs() } for r in order]
+    let loops: Map<str, u64> = Map.new()
+    let groups = components(links)
+    for i in 0..groups.len() {
+        for id in groups[i] {
+            loops.insert(id.clone(), i)
+        }
+    }
+    let jobs: Vec<Job> = []
+    let rules = Rules {}
+    let index: Map<str, u64> = Map.new()
+    for i in 0..order.len() {
+        let record = order[i]
+        let job = Job { id: record.id.clone() }
+        if record.kind == "cloudflare/r2/R2LifecycleRule" {
+            rules.previous(mut job, i, record)
+        }
+        index.insert(record.id.clone(), i)
+        jobs.push(move job)
+    }
+    // The serial order has already broken each loop. Within one loop try
+    // the next deletion even when the provider refused the previous one.
+    for i in 0..links.len() {
+        let link = links[i]
+        for parent in link.depends_on {
+            if index.get_cloned(parent) is .Some(later) && later > i {
+                let blocks = loops.get_cloned(parent) != loops.get_cloned(link.id)
+                wait_for_job(mut jobs[later], i, blocks)
+            }
+        }
+    }
+    jobs
+}
+
+priv enum Work {
+    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation }
+    Delete { order: Vec<Record>, in_code: Vec<str>, destroying: bool }
+}
+
+priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
+    try {
+        match work {
+            .Apply { units, wanted, options, evaluation } => apply_unit(units[i], wanted, options, evaluation)?,
+            .Delete { order, in_code, destroying } => {
+                let record = order[i]
+                delete_retired(record, in_code)?
+                if !in_code.contains(record.id) {
+                    if !destroying {
+                        check_namespace_loss(record, Map.new(), false)?
+                    }
+                    delete_record(record)?
+                }
+            },
+        }
+        Outcome.Done
+    } catch {
+        EngineError { message, stop } => if stop { .Stopped(message) } else { .Failed(message) },
+        PlanError { message } => .Failed(message),
+    }
+}
+
+priv fn cleanup(
+    records: Vec<Record>, in_code: Vec<str>, destroying: bool, limit: u64,
+) needs { Tools } fails { EngineError, PlanError } {
+    let order = deletion_order([r.clone() for r in records if !r.retired.is_empty() || !in_code.contains(r.id)])?
+    let jobs = delete_jobs(order)
+    run_jobs(jobs, limit, .Delete { order: move order, in_code: in_code.clone(), destroying })?
+}

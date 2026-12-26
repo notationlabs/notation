@@ -36,49 +36,60 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let id: str = same_text(deployment)
     let execution: str = same_text(run)
 
+    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    defer close_gate(move access)
+
     fn records() -> Vec<Record> fails { EngineError } {
-        if !(std.sys.Fs.exists(file) ?? true) {
-            return []
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            if !(std.sys.Fs.exists(file) ?? true) {
+                return []
+            }
+            let db = open(file)?
+            defer db.close()
+            let states = record_states(mut db, id) catch { fault => fail unreadable(file, fault) }
+            let out: Vec<Record> = []
+            for state in states {
+                out.push(read_record(state)?)
+            }
+            out
         }
-        let db = open(file)?
-        defer db.close()
-        let states = record_states(mut db, id) catch { fault => fail unreadable(file, fault) }
-        let out: Vec<Record> = []
-        for state in states {
-            out.push(read_record(state)?)
-        }
-        out
     }
 
     fn write(record: Record) fails { EngineError } {
-        let state = to_durable(notation.value(record)).encode()
-        commit(file, id, execution, UPSERT, [
-            text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
-        ])?
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            let state = to_durable(notation.value(record)).encode()
+            commit(file, id, execution, UPSERT, [
+                text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
+            ])?
+        }
     }
 
     fn remove(record: str) fails { EngineError } {
-        commit(file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
-            text(RECORDS), text(store_id(id, record)),
-        ])?
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            commit(file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
+                text(RECORDS), text(store_id(id, record)),
+            ])?
+        }
     }
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         try { std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")? } catch {
-            std.sys.IoError { .. } => fail EngineError { message: "could not make the folder of $file" },
+            std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not make the folder of $file" },
         }
         let db = open(file)?
         defer db.close()
         let row = new_id()?
         let free = take_hold(mut db, row, id, execution) catch { fault => fail unreadable(file, fault) }
         if !free {
-            fail EngineError { message: "Another deploy of $id is running. Run the command again when it has finished." }
+            fail EngineError { stop: true, message: "Another deploy of $id is running. Run the command again when it has finished." }
         }
         .Some(std.time.millis(RENEW_MILLIS))
     }
 
     fn renew() fails { EngineError } {
-        commit(file, id, execution, "", [])?
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            commit(file, id, execution, "", [])?
+        }
     }
 
     fn unlock() {
@@ -111,7 +122,7 @@ ON CONFLICT (store_name, store_id) DO UPDATE SET version = version + 1, state = 
 """
 
 priv fn unreadable(path: str, fault: bsqlite.Error) -> EngineError {
-    EngineError { message: "could not use the state in $path: ${bsqlite.error_text(fault)}" }
+    EngineError { stop: true, message: "could not use the state in $path: ${bsqlite.error_text(fault)}" }
 }
 
 priv fn open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { EngineError } {
@@ -122,7 +133,7 @@ priv fn open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { EngineE
 
 pub fn new_id() -> str needs { std.sys.Clock, std.sys.Random } fails { EngineError } {
     let id = std.Uuid.v7() catch {
-        std.os.Errno { .. } => fail EngineError { message: "could not get random bytes" },
+        std.os.Errno { .. } => fail EngineError { stop: true, message: "could not get random bytes" },
     }
     id.text()
 }
@@ -166,14 +177,14 @@ priv fn record_states(
 
 priv fn read_record(state: str) -> Record fails { EngineError } {
     let value = std.json.Value.parse(state) catch {
-        std.json.Bad { .. } => fail EngineError { message: "a record in the state is not JSON" },
+        std.json.Bad { .. } => fail EngineError { stop: true, message: "a record in the state is not JSON" },
     }
     let id = notation.at(value, "id").as_str() ?? ""
     if value.get_view("kind") is .Some(category) && category.as_str() != .Some("credential-source") {
-        fail EngineError { message: "$id has an unknown record kind" }
+        fail EngineError { stop: true, message: "$id has an unknown record kind" }
     }
     std.json.decode<Record>(from_durable(value).encode()) catch {
-        std.json.Bad { .. } => fail EngineError { message: "the state has a record of $id that notation can't read" },
+        std.json.Bad { .. } => fail EngineError { stop: true, message: "the state has a record of $id that notation can't read" },
     }
 }
 
@@ -203,7 +214,7 @@ priv fn commit(
         ours
     } catch { fault => fail unreadable(path, fault) }
     if !kept {
-        fail EngineError { message: "Another deploy of $deployment started, so this one stopped" }
+        fail EngineError { stop: true, message: "Another deploy of $deployment started, so this one stopped" }
     }
 }
 

@@ -1,0 +1,123 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{apply-graph,delete-cascade}.ts
+
+/// All records a delete-first replacement might need to delete, including
+/// retired instances and the edges of an interrupted update.
+priv fn cascades(records: Vec<Record>) -> Map<str, Vec<str>> {
+    let direct: Map<str, Vec<str>> = Map.new()
+    let types: Map<str, str> = Map.new()
+    for record in records {
+        types.insert(record.id.clone(), record.kind.clone())
+    }
+    for record in records {
+        let .Some(kind) = kind_of(record.kind, record.params) else { continue }
+        if kind.blocks.is_empty() {
+            continue
+        }
+        for id in record.needs() {
+            if types.get_cloned(id) is .Some(parent) && kind.blocks.contains(parent) {
+                let list = direct.get_cloned(id) ?? []
+                if !list.contains(record.id) {
+                    list.push(record.id.clone())
+                    direct.insert(id.clone(), move list)
+                }
+            }
+        }
+    }
+    let all = direct.clone()
+    for id in direct.keys_view() {
+        let list = direct.get_cloned(id) ?? []
+        let i: u64 = 0
+        while i < list.len() {
+            if direct.get_cloned(list[i]) is .Some(dependents) {
+                for other in dependents {
+                    if !list.contains(other) {
+                        list.push(other.clone())
+                    }
+                }
+            }
+            i += 1
+        }
+        all.insert(id.clone(), move list)
+    }
+    all
+}
+
+priv fn reaches(links: Map<str, Vec<str>>, start: str, target: str) -> bool {
+    let seen: Set<str> = Set.new()
+    let pending: Vec<str> = [start.clone()]
+    let i: u64 = 0
+    while i < pending.len() {
+        if pending[i] == target {
+            return true
+        }
+        if seen.insert(pending[i].clone()) && links.get_cloned(pending[i]) is .Some(needs) {
+            for id in needs {
+                pending.push(id.clone())
+            }
+        }
+        i += 1
+    }
+    false
+}
+
+/// A route can still use an integration that its new code no longer
+/// needs. Move the route first when the new graph permits it. Otherwise
+/// delete the old route before the integration and recreate it later.
+priv fn ordered_units(
+    wanted: notation.Manifest, blocked: Map<str, Vec<str>>,
+) -> Vec<Unit> fails { PlanError } {
+    let units = deploy_units(wanted)?
+    if blocked.is_empty() {
+        return units
+    }
+    let roots: Map<str, str> = Map.new()
+    for unit in units {
+        for id in unit.members {
+            roots.insert(id.clone(), unit.members[0].clone())
+        }
+    }
+    let links: Map<str, Vec<str>> = Map.new()
+    for unit in units {
+        let deps: Vec<str> = []
+        for id in unit.members {
+            let resource = declaration(wanted, id)?
+            for dep in resource.depends_on {
+                if roots.get_cloned(dep) is .Some(parent) && parent != unit.members[0] && !deps.contains(parent) {
+                    deps.push(parent.clone())
+                }
+            }
+        }
+        links.insert(unit.members[0].clone(), move deps)
+    }
+    let changed = false
+    for unit in units {
+        let root = unit.members[0]
+        for id in unit.members {
+            let .Some(cascade) = blocked.get_cloned(id) else { continue }
+            for dependent in cascade {
+                let .Some(child) = roots.get_cloned(dependent) else { continue }
+                if !reaches(links, child, root) && !reaches(links, root, child) {
+                    let deps = links.get_cloned(root) ?? []
+                    deps.push(child.clone())
+                    links.insert(root.clone(), move deps)
+                    changed = true
+                }
+            }
+        }
+    }
+    if !changed {
+        return units
+    }
+    let order: Vec<Link> = []
+    for unit in units {
+        let root = unit.members[0]
+        order.push(Link { id: root.clone(), depends_on: links.get_cloned(root) ?? [] })
+    }
+    let out: Vec<Unit> = []
+    for root in in_order(order)? {
+        out.push(units.find({ u => u.members[0] == root }) ?? fail PlanError { message: "Missing deployment unit for $root" })
+    }
+    out
+}

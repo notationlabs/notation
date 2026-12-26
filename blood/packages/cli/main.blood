@@ -16,7 +16,7 @@ notation state deploy --live   provision the store in notation.config.ts
 --stage <name>   use another stage
 --engine blood|typescript   choose the reconciler for a live app
 --credential <id.name@hash=variable>   supply a credential to the TypeScript engine
---concurrency <count>   limit parallel operations on the TypeScript engine
+--concurrency <count>   change up to this many resources at once (default 10)
 --pretty         print human-readable output
 --json           print the plan or stream deployment events as JSON
 --live           use the real cloud
@@ -94,6 +94,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let options = DeployOptions {}
     let engine: Option<str> = .None
     let extra: Option<str> = .None
+    let concurrent = false
     let forwarded: Vec<str> = []
     let i: u64 = 0
     while i < args.len() {
@@ -106,7 +107,14 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
                 fail .Usage("choose one engine, blood or typescript")
             }
             engine = .Some(move choice)
-        } else if word == "--credential" || word == "--concurrency" {
+        } else if word == "--concurrency" {
+            concurrent = true
+            i += 1
+            options.concurrency = std.num.parse_u64(args.get_cloned(i) ?? "") ?? 0
+            if options.concurrency == 0 {
+                fail .Usage("--concurrency needs a whole number of at least 1")
+            }
+        } else if word == "--credential" {
             extra = .Some(word.clone())
             i += 1
             let value = args.get_cloned(i) ?? fail .Usage("$word needs a value")
@@ -168,6 +176,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         typescript = .Some(move command)
     } else if extra is .Some(flag) {
         fail .Usage("$flag needs --engine typescript")
+    }
+    if concurrent && name != "deploy" && name != "destroy" {
+        fail .Usage("--concurrency needs deploy or destroy")
     }
     if reuse && (name != "deploy" || !live) {
         fail .Usage("--no-compile needs deploy --live")
@@ -264,12 +275,12 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                destroy()?
+                destroy(request.options.concurrency)?
             },
         }
     } catch {
         PlanError { message } => fail .Failed(message),
-        EngineError { message } => fail .Failed(message),
+        EngineError { message, .. } => fail .Failed(message),
         _ => ?,
     }
 }
@@ -387,13 +398,19 @@ priv fn start(request: Request) needs {
             run_tool(NOTATION_JS, command)?
             return
         }
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.TypeScript(move stage, mode, move config) } {
+        provide {
+            aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
+            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.TypeScript(move stage, mode, move config),
+        } {
             once(request, declared()?)?
         }
         return
     }
     if request.live {
-        provide { aws.Client.Curl, cloudflare.Client.Curl, Cloud.Live, FrontEnd.Blood(move stage, mode) } {
+        provide {
+            aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
+            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode),
+        } {
             blood_app(request)?
         }
         return
@@ -430,7 +447,7 @@ pub fn main() -> u8 needs {
             std.sys.Stdio.eprintln(message)
             1
         },
-        EngineError { message } => {
+        EngineError { message, .. } => {
             std.sys.Stdio.eprintln(message)
             1
         },

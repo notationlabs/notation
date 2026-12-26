@@ -36,7 +36,7 @@ pub struct Event {
     pub diff: Option<Diff> = .None
 }
 
-pub service Progress {
+pub shareable service Progress {
     fn line(text: str)
     fn building(id: str)
     fn event(change: Event)
@@ -48,25 +48,34 @@ priv fn print_line(text: str) needs { std.sys.Stdio } {
 }
 
 pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sys.Stdio } {
+    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    defer close_gate(move access)
+
     fn building(id: str) {
-        std.sys.Stdio.eprintln("Building $id")
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            std.sys.Stdio.eprintln("Building $id")
+        }
     }
 
     fn line(text: str) {
-        if stream {
-            std.sys.Stdio.eprintln(text)
-        } else {
-            print_line(text)
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            if stream {
+                std.sys.Stdio.eprintln(text)
+            } else {
+                print_line(text)
+            }
         }
     }
 
     fn event(change: Event) {
-        if stream {
-            print_line(std.json.encode(change))
-        } else if change.level == "warn" {
-            std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
-        } else if reporting && pretty_event(change) is .Some(text) {
-            print_line(text)
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            if stream {
+                print_line(std.json.encode(change))
+            } else if change.level == "warn" {
+                std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
+            } else if reporting && pretty_event(change) is .Some(text) {
+                print_line(text)
+            }
         }
     }
 }

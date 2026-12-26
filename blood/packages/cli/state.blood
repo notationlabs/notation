@@ -98,6 +98,8 @@ pub shareable service State {
 
 pub struct EngineError {
     pub message: str
+    /// Losing the state store stops every branch of a deployment.
+    pub stop: bool = false
 }
 
 @derive(std.Json)
@@ -109,27 +111,36 @@ priv struct StateFile {
 pub layer State.File(move path: str): State needs { std.sys.Fs } {
     let file: str = same_text(path)
 
+    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    defer close_gate(move access)
+
     fn records() -> Vec<Record> fails { EngineError } {
-        load(file)?
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            load(file)?
+        }
     }
 
     fn write(record: Record) fails { EngineError } {
-        let records = load(file)?
-        let found = false
-        for i in 0..records.len() {
-            if records[i].id == record.id {
-                records[i] = record.clone()
-                found = true
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            let records = load(file)?
+            let found = false
+            for i in 0..records.len() {
+                if records[i].id == record.id {
+                    records[i] = record.clone()
+                    found = true
+                }
             }
+            if !found {
+                records.push(record.clone())
+            }
+            save(file, move records)?
         }
-        if !found {
-            records.push(record.clone())
-        }
-        save(file, move records)?
     }
 
     fn remove(id: str) fails { EngineError } {
-        save(file, [r.clone() for r in load(file)? if r.id != id])?
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            save(file, [r.clone() for r in load(file)? if r.id != id])?
+        }
     }
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
@@ -165,7 +176,7 @@ priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError 
         std.json.decode<StateFile>(std.sys.Fs.read_text(path)?)?
     } catch {
         std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => fail EngineError {
-            message: "could not read the state in $path",
+            stop: true, message: "could not read the state in $path",
         },
     }
     state.resources
@@ -178,7 +189,7 @@ priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { 
         std.sys.write_text("$path.new", std.json.encode(StateFile { resources: move records }))?
         std.sys.Fs.rename("$path.new", path)?
     } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "could not write the state to $path" },
+        std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not write the state to $path" },
     }
 }
 
@@ -216,4 +227,12 @@ pub fn record_of(records: Vec<Record>, id: str) -> Option<Record> {
         }
     }
     .None
+}
+
+priv fn new_gate() -> std.sync.Shared<std.sync.Mutex<()>> {
+    std.sync.Shared.new_mutex(())
+}
+
+priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
+    std.sync.Shared.release_mutex(move access)
 }

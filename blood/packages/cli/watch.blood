@@ -85,7 +85,7 @@ priv fn watch_app(request: Request) needs {
         try {
             once(request, wanted)?
         } catch {
-            CliError.Failed(message) | CliError.Usage(message) | EngineError { message } => Progress.line(message),
+            CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
         }
         // The watcher queues edits while deploy runs. Read a single batch
         // before starting the next deploy, so two deploys never overlap.
@@ -103,7 +103,7 @@ priv fn watch_app(request: Request) needs {
                 fail .Failed("package.blood changed. Restart watch to use the new package.")
             }
             wanted = declared() catch {
-                CliError.Failed(message) | CliError.Usage(message) | EngineError { message } => {
+                CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => {
                     Progress.line(message)
                     continue
                 },

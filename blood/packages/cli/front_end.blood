@@ -4,7 +4,7 @@ namespace notation.cli
 
 /// The app's infra program, in the language that the app is written in. The rest
 /// of the engine doesn't know which one that is.
-pub service FrontEnd {
+pub shareable service FrontEnd {
     /// What the app declares.
     fn manifest() -> notation.Manifest fails { EngineError }
     /// Builds the code of the functions, and returns `wanted` with the params of
