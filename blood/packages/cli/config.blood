@@ -47,6 +47,8 @@ priv fn provider_config(resource: notation.Resource, mut config: Map<str, std.js
     }
     let derived: Vec<str> = match resource.kind {
         "aws/lambda/LambdaFunction" if deps.contains("zipFile") => ["CodeSha256"],
+        "aws/lambda/LambdaPermission" if deps.contains("lambda") => ["StatementId"],
+        "aws/lambda/LambdaRolePolicyAttachment" if deps.contains("role") => ["PolicyArn"],
         "cloudflare/containers/ContainerApplication" if deps.contains("script") => ["ClassName"],
         "cloudflare/containers/ContainerImage" => ["Tag"],
         "cloudflare/workflows/Workflow" if deps.contains("script") => ["ScriptVersionId"],
