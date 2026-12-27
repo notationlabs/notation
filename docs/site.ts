@@ -319,6 +319,7 @@ export const deploy = {
           icon: "database",
           links: [
             { label: "Artifacts", slug: "providers/cloudflare/artifacts" },
+            { label: "D1", slug: "providers/cloudflare/d1" },
             { label: "KV", slug: "providers/cloudflare/kv" },
             { label: "Queues", slug: "providers/cloudflare/queues" },
             { label: "R2", slug: "providers/cloudflare/r2" },
