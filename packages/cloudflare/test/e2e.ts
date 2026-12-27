@@ -77,8 +77,8 @@ export type Project = {
  * `notation.config.ts` whose app is `runPrefix`. After the tests, destroys
  * the deployment, which deletes what its state records, runs the cleanups
  * that the tests registered, and checks that the account has no Worker, R2
- * bucket, KV namespace or container application left whose name starts with
- * `runPrefix`. It fails and names any it finds, but doesn't delete them, as
+ * bucket, KV namespace, queue or container application left whose name starts
+ * with `runPrefix`. It fails and names any it finds, but doesn't delete them, as
  * the account also contains resources that the tests didn't create.
  */
 export function useProject({
@@ -223,6 +223,9 @@ async function leftovers({
     ),
     ...(await kvNamespacesWithPrefix(runPrefix)).map(
       (namespace) => `KV namespace ${namespace.title} (${namespace.id})`,
+    ),
+    ...(await queuesWithPrefix(runPrefix)).map(
+      (queue) => `Queue ${queue.queue_name} (${queue.queue_id})`,
     ),
     ...(await containerApplicationsWithPrefix(runPrefix)).map(
       (application) =>
@@ -497,6 +500,40 @@ export async function kvNamespacesWithPrefix(
     }
   }
   return found;
+}
+
+export type AccountQueue = {
+  queue_id: string;
+  queue_name: string;
+  jurisdiction?: string;
+  settings: {
+    delivery_delay: number;
+    delivery_paused?: boolean;
+    message_retention_period: number;
+  };
+};
+
+/** The account's queues whose name starts with `prefix`. */
+export async function queuesWithPrefix(
+  prefix: string,
+): Promise<AccountQueue[]> {
+  const found: AccountQueue[] = [];
+  for (let page = 1; ; page++) {
+    const response = await api<AccountQueue[] | null>(
+      "GET",
+      `/queues?page=${page}&per_page=500`,
+    );
+    if (!response.success) {
+      throw new Error(
+        `Listing queues failed: ${JSON.stringify(response.errors)}`,
+      );
+    }
+    const queues = response.result ?? [];
+    found.push(
+      ...queues.filter((queue) => queue.queue_name.startsWith(prefix)),
+    );
+    if (queues.length < 500) return found;
+  }
 }
 
 export type ContainerApplication = {

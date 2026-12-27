@@ -157,10 +157,11 @@ The accounts need:
 - Cloudflare: a token with Edit on Workers Scripts, Workers R2 Storage, Workers
   KV Storage, Containers, Secrets Store, Vectorize, Artifacts, Access: Policies
   and Account API Tokens, and on DNS and Workers Routes of the test zone. It
-  also needs Tag Write, for the tags of R2 buckets, Queues Edit, for the queues
-  that the `R2EventNotification` test creates, and Workers R2 Data Catalog
-  Write, for the `R2Catalog` test. The account needs a workers.dev subdomain, a
-  Secrets Store, a Zero Trust organization and the Workers Paid plan.
+  also needs Tag Write, for the tags of R2 buckets, Queues Edit, for queues and
+  for the check for leftover queues that ends every test file, and Workers R2
+  Data Catalog Write, for the `R2Catalog` test. The account needs a workers.dev
+  subdomain, a Secrets Store, a Zero Trust organization and the Workers Paid
+  plan.
 - AWS: an IAM user with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.
