@@ -10,32 +10,71 @@ priv struct Fetch {
     priv base64: bool
 }
 
+priv fn receiver(binding: str, object_name: Option<str>) -> str needs { notation.Sim } {
+    let item = notation.Sim.call().env.get_cloned(binding) ?? .Null
+    let kind = notation.at(item, "type").as_str() ?? ""
+    if kind == "durable_object_namespace" && object_name is .Some(name) && !name.is_empty() {
+        let id = notation.at(item, "$$namespace").as_str() ?? ""
+        return "object:$id"
+    } else if kind == "service" && object_name.is_none() {
+        let resource = notation.at(item, "service.$$output.resource").as_str() ?? ""
+        if resource.starts_with("worker:") {
+            return resource[7..resource.len()].clone()
+        }
+    }
+    notation.Sim.stop("Check the Worker binding $binding and the name of the object")
+    ""
+}
+
+@derive(std.Json)
+priv struct Invocation {
+    priv name: Option<str> = .None
+    priv method: str
+    priv args: std.json.Value
+}
+
+pub fn rpc_request(owner: str, name: Option<str>, args: std.json.Value) -> notation.Request {
+    notation.Request {
+        method: "RPC",
+        raw_path: name.clone() ?? "",
+        event: object([
+            ("args", args.clone()), ("owner", notation.value(owner)), ("objectName", notation.value(name)),
+        ]),
+    }
+}
+
+pub fn begin_rpc(binding: str, payload: str) needs { notation.Sim } {
+    let input = std.json.decode<Invocation>(payload) catch {
+        std.json.Bad { .. } => {
+            notation.Sim.stop("Invalid RPC arguments for $binding")
+            return
+        },
+    }
+    let owner = receiver(binding, input.name)
+    notation.Sim.enter("rpc:$owner:${input.method}", rpc_request(owner, input.name, input.args))
+}
+
+pub fn end_rpc(reply: notation.Reply) -> str needs { notation.Sim } {
+    notation.Sim.leave(reply.http_response().status)
+    match reply {
+        .Ok(body) => body.clone(),
+        _ => "",
+    }
+}
+
 /// A service or object starts with a new request and its own bindings.
 /// It sees writes already made in the calling Worker.
 pub fn begin_fetch(binding: str, payload: str) needs { notation.Sim } {
-    let item = notation.Sim.call().env.get_cloned(binding) ?? .Null
-    let kind = notation.at(item, "type").as_str() ?? ""
     let input = std.json.decode<Fetch>(payload) catch {
         std.json.Bad { .. } => {
             notation.Sim.stop("Invalid fetch request to $binding")
             return
         },
     }
+    let function = receiver(binding, input.name)
     let event: Map<str, std.json.Value> = Map.new()
-    let function = ""
-    if kind == "durable_object_namespace" && input.name is .Some(name) && !name.is_empty() {
-        let id = notation.at(item, "$$namespace").as_str() ?? ""
+    if input.name is .Some(name) {
         event.insert("objectName", notation.value(name))
-        function = "object:$id"
-    } else if kind == "service" && input.name.is_none() {
-        let resource = notation.at(item, "service.$$output.resource").as_str() ?? ""
-        if resource.starts_with("worker:") {
-            function = resource[7..resource.len()].clone()
-        }
-    }
-    if function.is_empty() {
-        notation.Sim.stop("Check the Worker binding $binding and the name of the object")
-        return
     }
     let url = std.url.parse(input.url) catch {
         std.Malformed { .. } => {

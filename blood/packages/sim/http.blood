@@ -58,7 +58,7 @@ priv fn answerer(
             seen = "/$seen"
         }
         for f in manifest.functions {
-            if f.id == function && (f.kind == "Worker" || f.kind == "DurableObject") {
+            if f.id == function && f.method.is_none() && (f.kind == "Worker" || f.kind == "DurableObject") {
                 request.raw_path = split_at(seen, "?").0
                 let event: Map<str, std.json.Value> = Map.new()
                 if object {
@@ -150,6 +150,12 @@ priv fn answerer(
 
 /// How to send a request to `function`, such as `GET /prices/{item}`.
 pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> str {
+    if function.method is .Some(method) {
+        if function.kind == "DurableObject" {
+            return "sim rpc:${method.owner}:name:${method.name} '[...]'"
+        }
+        return "sim ${function.id} '[...]'"
+    }
     if function.kind == "DurableObject" {
         return "sim GET '${function.id}:name/path'"
     }

@@ -69,8 +69,10 @@ pub struct FunctionNode {
     pub services: Vec<str> = []
     /// The service that every node of the provider needs.
     pub provider: str
-    /// The type of the options.
+    /// The type of the options, or empty for a declaration with none.
     pub options: str
+    /// Positional JSON arguments, as in Worker RPC.
+    pub argument_reader: Option<str> = .None
     /// Returns the default options. Without it, the options are required.
     pub default_options: Option<str> = .None
     /// Reads the claims of a token from a `Request`. With it, a parameter can be
@@ -132,6 +134,14 @@ pub fn derive_function(
     let claims_path = ""
     let raw_requests: u64 = 0
     for p in sig.params {
+        if node.argument_reader is .Some(reader) {
+            let index = std.meta.u64_lit(mut b, args.len())
+            let read = read_call(s, mut b, reader, p.ty, [request, index])?
+            let value = std.meta.push_expr(mut b, .Propagate { value: read })
+            args.push(std.meta.CallArg { convention: p.convention, value })
+            plain.push(p.name.clone())
+            continue
+        }
         let header = std.meta.attr_str(p.attrs, "header", "")?
         let cookie = std.meta.attr_str(p.attrs, "cookie", "")?
         let json = std.meta.attr_bool(p.attrs, "body")?
@@ -225,6 +235,9 @@ pub fn derive_function(
     }
     let result_type = std.meta.ty_node(s, sig.return_type)
     let replied = if result_type is .Named { def, .. } && def.id == std.meta.declared_use(s, "notation.Response")?.id {
+        if node.argument_reader.is_some() {
+            fail std.meta.Refused { field: "", reason: "An RPC method returns a JSON value. Use a fetch handler for notation.Response." }
+        }
         std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.responded")?, [std.meta.read_arg(result)])
     } else if result_type is .Unit {
         std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.replied_nothing")?, [std.meta.read_arg(result)])
@@ -263,18 +276,19 @@ pub fn derive_function(
         std.meta.read_arg(claims_e),
         std.meta.read_arg(raw_e),
     ])
-    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
-    let options_e = std.meta.param(mut b, 0)
+    let given: Vec<std.meta.CallArg> = [std.meta.read_arg(id_e), std.meta.read_arg(signature)]
+    let options: Vec<std.meta.ParamSig> = []
+    if !node.options.is_empty() {
+        let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.options)?)
+        options.push(param_sig("options", options_ty))
+        given.push(std.meta.read_arg(std.meta.param(mut b, 0)))
+    }
     let declared = std.meta.push_expr(mut b, .Call {
         callee: declare_fn,
         type_args: handle_args.clone(),
         has_member: false,
         member: "",
-        args: [
-            std.meta.read_arg(id_e),
-            std.meta.read_arg(signature),
-            std.meta.read_arg(options_e),
-        ],
+        args: move given,
     })
     let items: Vec<std.meta.Item> = [
         .Fn {
@@ -291,7 +305,7 @@ pub fn derive_function(
             } else {
                 "${info.name}.${node.name}"
             },
-            params: [param_sig("options", options_ty)],
+            params: move options,
             return_type: handle_ty,
             needs: [infra_ty, provider_ty],
             overflow: .Default,

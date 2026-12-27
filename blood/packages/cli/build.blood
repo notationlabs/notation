@@ -75,9 +75,10 @@ pub fn build_functions(
     wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     defer clear_sources()
+    let workers: Set<str> = Set.new()
     for function in wanted.functions {
-        if function.kind == "Worker" {
-            Progress.building(function.id)
+        if function.kind == "Worker" && workers.insert(function.resource.clone()) {
+            Progress.building(function.owner())
             build_worker(function, wanted)?
         }
     }
@@ -124,12 +125,14 @@ Package {
 priv fn attach_code(
     mut wanted: notation.Manifest,
 ) needs { std.sys.Fs } fails { EngineError } {
+    let workers: Set<str> = Set.new()
     for function in wanted.functions {
         if function.kind == "DurableObject" {
             continue
         }
         if function.kind == "Worker" {
-            let file = "$BUILD_DIR/${function.id}.modules.json"
+            if !workers.insert(function.resource.clone()) { continue }
+            let file = "$BUILD_DIR/${function.owner()}.modules.json"
             let bytes = std.sys.Fs.read(file) catch {
                 std.sys.IoError { .. } => fail EngineError { message: "No $file. Run notation compile first." },
             }

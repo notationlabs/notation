@@ -60,6 +60,7 @@ pub struct ObjectOptions {
     pub id: str
     pub class_name: str
     pub host: str
+    pub methods: Vec<Method> = []
     pub protect: bool = true
     pub container: Option<Container> = .None
 }
@@ -83,6 +84,18 @@ pub fn derive_object(s: std.meta.Schema) -> std.meta.DerivePlan {
 pub fn declare_object(
     _default_id: str, signature: notation.Signature, options: ObjectOptions,
 ) -> DurableObject needs { Infra } {
+    declare_class(.Some(signature.clone()), options)
+}
+
+/// A Durable Object with RPC methods and no fetch handler.
+pub fn rpc_object(options: ObjectOptions) -> DurableObject needs { Infra } {
+    if options.methods.is_empty() {
+        notation.Infra.refuse("Give ${options.id} at least one RPC method")
+    }
+    declare_class(.None, options)
+}
+
+priv fn declare_class(fetch: Option<notation.Signature>, options: ObjectOptions) -> DurableObject needs { Infra } {
     let ns = durable_object(
         id: options.id.clone(), class_name: options.class_name.clone(), protect: options.protect,
         container: options.container.clone(),
@@ -91,6 +104,9 @@ pub fn declare_object(
         notation.Infra.refuse("The default export of ${options.host} is its fetch handler. Give ${ns.id} a different class name.")
     }
     notation.Infra.offer(notation.Offer { service: "cloudflare.Storage", kind: "Worker", contributions: [] })
-    notation.Infra.add_function(signature.function("object:${ns.id}", "DurableObject", "worker:${options.host}"))
+    if fetch is .Some(signature) {
+        notation.Infra.add_function(signature.function("object:${ns.id}", "DurableObject", "worker:${options.host}"))
+    }
+    methods("object:${ns.id}", "worker:${options.host}", options.methods, true)
     ns
 }

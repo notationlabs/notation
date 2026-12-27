@@ -25,7 +25,7 @@ priv fn bound_namespaces(script: notation.Resource) -> Vec<str> {
 }
 
 priv fn object_class(wanted: notation.Manifest, handler: notation.Function) -> str fails { EngineError } {
-    let id = handler.id.replace("object:", "")
+    let id = handler.owner().replace("object:", "")
     let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
     ns.class_name
 }
@@ -102,7 +102,7 @@ priv fn hosts(
         if f.kind != "DurableObject" {
             continue
         }
-        let id = f.id.replace("object:", "")
+        let id = f.owner().replace("object:", "")
         if !wanted.functions.any({ worker => worker.kind == "Worker" && worker.resource == f.resource })
             || !(found.get_view(id) is .Some(use) && use.host == f.resource) {
             fail EngineError { message: "Bind $id on ${f.resource}, the Blood Worker that hosts ${f.path}" }

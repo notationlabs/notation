@@ -56,11 +56,13 @@ const PROVIDED = {
   "aws.default_event_bus": "eventbridge",
   "cloudflare.Infra": "cloudflare",
   "cloudflare.Worker": "workers",
+  "cloudflare.Rpc": "workers",
+  "cloudflare.Tail": "workers",
   "cloudflare.Object": "workers",
   "cloudflare.Kv": "kv",
 };
 // The functions that the derives write, such as `checkout.lambda`.
-const DECLARES = { lambda: "lambda", queue: "sqs", event_bus: "eventbridge", worker: "workers", object: "workers", kv: "kv" };
+const DECLARES = { lambda: "lambda", queue: "sqs", event_bus: "eventbridge", worker: "workers", object: "workers", rpc: "workers", tail: "workers", kv: "kv" };
 
 /**
  * Matches the names in code that get an icon. Only names that bring in a

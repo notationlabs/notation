@@ -25,9 +25,17 @@ const outputsIn = (value) =>
   : [];
 
 /** The command that ran the function last, or an example of one. */
-export const callTo = (name) =>
-  sessionStorage[`call:${name}`] ??
-  (name.startsWith("object:") ? `sim GET ${name}:example/` : `sim ${samples[name] ?? `${name} '{}'`}`);
+export function callTo(name, params = []) {
+  const last = sessionStorage[`call:${name}`];
+  if (last) return last;
+  if (name.startsWith("object:")) return `sim GET ${name}:example/`;
+  if (name.startsWith("tail:")) return `sim ${name} '[{"outcome":"ok","logs":[],"exceptions":[]}]'`;
+  if (name.startsWith("rpc:")) {
+    const target = name.replace(/^(rpc:object:[^:]+):/, "$1:example:");
+    return `sim ${target} '${JSON.stringify(params)}'`;
+  }
+  return `sim ${samples[name] ?? `${name} '{}'`}`;
+}
 
 /** Draws the functions and the resources that pass data between them. */
 export function drawSimulation(container, { manifest }, ask) {
@@ -36,19 +44,37 @@ export function drawSimulation(container, { manifest }, ask) {
   const data = ["aws/sqs/Queue", "cloudflare/kv/KVNamespace", "aws/eventBridge/EventBus", "aws/eventBridge/DefaultEventBus"];
   const boxes = [];
   const links = [];
-  for (const { id, kind, resource } of manifest.functions) {
-    if (kind !== "DurableObject") continue;
-    boxes.push({ key: id, title: id, lines: [], icons: iconsOf("cloudflare/workers/"), className: "function", round: true });
-    const host = manifest.resources.find((r) => r.id === resource);
-    for (const to of new Set(outputsIn(host?.params.Bindings))) {
-      if (to !== id) links.push({ from: id, to });
+  const handlers = Map.groupBy(manifest.functions, ({ resource, kind, id, method }) =>
+    kind === "DurableObject" ? method?.owner ?? id : resource,
+  );
+  const targets = (key) => (handlers.get(key) ?? [])
+    .filter((f) => f.method?.name !== "tail")
+    .map((f) => f.method ? f.id : key);
+  function addHandlers(id, type, params) {
+    for (const { id: name, method, params: args } of handlers.get(id) ?? []) {
+      const key = method ? name : id;
+      boxes.push({ key, title: name, args, lines: [], icons: iconsOf(type), className: "function", round: true });
+      for (const target of new Set(outputsIn([params.Environment, params.Bindings]))) {
+        for (const to of handlers.has(target) ? targets(target) : [target]) {
+          if (to !== key) links.push({ from: key, to });
+        }
+      }
+      for (const worker of new Set(outputsIn(params.TailConsumers))) {
+        links.push({ from: key, to: `tail:${worker.slice("worker:".length)}` });
+      }
     }
+  }
+  for (const [id, group] of handlers) {
+    if (!id.startsWith("object:")) continue;
+    const host = manifest.resources.find((r) => r.id === group[0].resource);
+    addHandlers(id, "cloudflare/workers/", host?.params ?? {});
   }
   for (const { id, type, group, params } of manifest.resources) {
     if (type in functions) {
-      boxes.push({ key: id, title: id.slice(functions[type].length), lines: [], icons: iconsOf(type), className: "function", round: true });
-      for (const to of new Set(outputsIn([params.Environment, params.Bindings]))) {
-        if (to !== id) links.push({ from: id, to });
+      if (handlers.has(id)) {
+        addHandlers(id, type, params);
+      } else {
+        boxes.push({ key: id, title: id.slice(functions[type].length), lines: [], icons: iconsOf(type) });
       }
     } else if (data.includes(type)) {
       boxes.push({ key: id, title: group?.id ?? id, lines: [], icons: iconsOf(type) });
@@ -70,14 +96,14 @@ export function drawSimulation(container, { manifest }, ask) {
   ({ nodes, edges } = drawn);
   dot = element("circle", { id: "dot", r: 0 });
   drawn.svg.append(dot);
-  for (const { key, title } of boxes.filter((b) => b.round)) {
+  for (const { key, title, args } of boxes.filter((b) => b.round)) {
     const node = nodes.get(key);
     const { x, y, width, height } = node.querySelector("rect").getBBox();
     node.append(element("path", { class: "run", d: `M${x + width - 22} ${y + height / 2 - 4.5}v9l7-4.5z` }));
     node.setAttribute("tabindex", 0);
     node.setAttribute("role", "button");
-    node.onclick = () => ask(callTo(title));
-    node.onkeydown = (event) => event.key === "Enter" && ask(callTo(title));
+    node.onclick = () => ask(callTo(title, args));
+    node.onkeydown = (event) => event.key === "Enter" && ask(callTo(title, args));
   }
 }
 
@@ -115,10 +141,10 @@ export async function replay(output, print) {
   let queue;
   for (const line of output.split("\n")) {
     print(line || " ", /^  fail /.test(line) ? "bad" : "");
-    const effect = line.match(/^  (fetch|reply|read|write|send|retry|move|publish) +([^\s/]+)/);
+    const effect = line.match(/^  (fetch|call|reply|read|write|delete|send|retry|move|publish) +([^\s/]+)/);
     if (effect) {
       const [, verb, resource] = effect;
-      if (verb === "fetch") {
+      if (verb === "fetch" || verb === "call") {
         callers.push(running);
         const target = functionKey(resource);
         await travel(running, target, false);

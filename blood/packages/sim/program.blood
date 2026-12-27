@@ -41,6 +41,10 @@ priv layer Environment: cloudflare.Env needs { notation.Sim } {
             cloudflare.begin_fetch(binding, payload)
             return cloudflare.end_fetch(dispatch())
         }
+        if action == "rpc" {
+            cloudflare.begin_rpc(binding, payload)
+            return cloudflare.end_rpc(dispatch())
+        }
         provide { cloudflare.Env.Sim } {
             cloudflare.Env.invoke(binding, action, payload)
         }
@@ -62,7 +66,16 @@ priv fn dispatch() -> notation.Reply needs { notation.Sim } {
             let layers = std.text.join([if need == "cloudflare.Env" { "Environment" } else { "$need.Sim" } for need in f.needs], ", ")
             run = "provide { $layers } { $run }"
         }
-        out.push("\n    if call.function == \"${f.id}\" {\n        return $run\n    }")
+        out.push("\n    if call.function == \"${f.id}\" {\n")
+        if f.method is .Some(method) && method.name != "tail" {
+            out.push("""
+        if notation.at(call.request.event, "args").len() != ${f.params.len()} {
+            return notation.failed(notation.BadRequest.UnreadableEvent)
+        }
+
+""")
+        }
+        out.push("        return $run\n    }")
     }
     out.push("\n")
     out.push("""

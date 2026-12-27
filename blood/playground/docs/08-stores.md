@@ -170,6 +170,19 @@ The Worker and its classes share the same bindings. Each object has its own stor
 
 Use `cloudflare.sql<Row>(query, args)?` for the object's [SQLite database](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). It decodes each row as a `Row` with `@derive(std.Json)`. Pass values for the query's `?` placeholders in a `Vec<std.json.Value>`.
 
+### Call a method
+
+An object can also expose [RPC methods](/docs/functions). Each method sees the same storage as the object's fetch handler.
+
+```blood
+@derive(cloudflare.Rpc)
+pub fn seen() -> u64 needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
+    cloudflare.storage_get<u64>("visits")? ?? 0
+}
+```
+
+Add `methods: [seen.rpc()]` to `visit.object` above. To expose just the methods, use `cloudflare.rpc_object(id: "visits", class_name: "Visits", host: "page", methods: [seen.rpc()])`. A Worker with the binding calls `cloudflare.object_rpc<u64>("VISITS", "alice", "seen")?`.
+
 ### Containers
 
 Set `container` on a namespace whose class runs an image.

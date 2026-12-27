@@ -35,6 +35,8 @@ This page lists what each part of the Blood version replaces.
 | `schedule(..)` | `aws.rate(1, .Day).subscribe(..)`, `aws.cron(..)` and `aws.once(..)` |
 | `jwtAuthorizer({ issuer, audience })` and `authSchema(claims)` | `api.jwt_authorizer<Customer>(..)`, and a struct with `@derive(aws.Claims)` |
 | `$worker({ id })` and the default export | A function with `@derive(cloudflare.Worker)` |
+| Methods on a `WorkerEntrypoint` or `DurableObject` | [`@derive(cloudflare.Rpc)` and `methods`](/docs/functions), with JSON arguments and results |
+| `tail(events)` | [`@derive(cloudflare.Tail)` and `.tail()`](/docs/functions) |
 | `worker({ id, code })` | `cloudflare.worker("api", .File("api.mjs"), ..)` or `.Bundle(code)` |
 | `addBindings(api, { FRONT: front })` | `api.add_bindings([("FRONT", .Service("front"))])` |
 | `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |

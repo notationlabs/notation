@@ -76,7 +76,7 @@ pub struct Function {
     pub path: str
     /// The full names of the services that it needs.
     pub needs: Vec<str>
-    /// The parameters that come from the path or the query string.
+    /// Path and query parameters, or positional arguments for an RPC method.
     pub params: Vec<str> = []
     /// Whether it takes the whole request.
     pub raw_request: bool = false
@@ -90,6 +90,22 @@ pub struct Function {
     pub kind: str
     /// The ID of its main resource, such as `lambda:checkout`.
     pub resource: str
+    /// A named method on a Worker or an object. Fetch has its own handler.
+    @std.Json(omit_empty)
+    pub method: Option<Method> = .None
+}
+
+@derive(std.Json, Eq)
+pub struct Method {
+    pub owner: str
+    pub name: str
+}
+
+pub fn Function.owner(f: Function) -> str {
+    match f.method {
+        .Some(method) => method.owner.clone(),
+        .None => f.id.clone(),
+    }
 }
 
 /// A cloud resource, with the type, ID and params that it has in TypeScript.

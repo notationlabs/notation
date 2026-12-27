@@ -53,6 +53,7 @@ pub struct WorkerOptions {
     pub observability: Observability = Observability {}
     pub logpush: bool = false
     pub bindings: Vec<(str, Binding)> = []
+    pub methods: Vec<Method> = []
     pub tail_consumers: Vec<str> = []
     pub identity: Option<notation.Identity> = .None
 }
@@ -117,6 +118,11 @@ pub fn declare_worker<E>(
     options: WorkerOptions,
 ) -> Endpoint<E> needs { Infra } {
     let name = options.id.clone() ?? default_id.clone()
+    program(name, .Some(signature.clone()), options)
+    Endpoint { id: notation.checked_id("a function", name) }
+}
+
+priv fn program(name: str, fetch: Option<notation.Signature>, options: WorkerOptions) needs { Infra } {
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
     notation.Infra.declare(notation.Resource {
         id: "worker:$name:code",
@@ -128,22 +134,32 @@ pub fn declare_worker<E>(
     notation.Infra.offer(notation.Offer {
         service: "cloudflare.Env", kind: "Worker", contributions: [],
     })
-    notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
-    Endpoint { id: notation.checked_id("a function", name) }
+    if fetch is .Some(signature) {
+        notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
+    } else if options.methods.is_empty() {
+        notation.Infra.refuse("Give $name at least one RPC method or a tail handler")
+    }
+    methods(name, "worker:$name", options.methods, false)
 }
 
 pub enum WorkerCode {
     File(str)
     Bundle(notation.Bundle)
+    /// Blood handlers without a fetch handler.
+    Entrypoint
 }
 
-/// Declares an existing JavaScript module or a bundle for workerd.
+/// Declares a JavaScript module, a bundle or a Blood entrypoint without fetch.
 pub fn worker(id: str, code: WorkerCode, options: WorkerOptions) -> Endpoint<()> needs { Infra } {
     if options.id.is_some() {
         notation.Infra.refuse("Give cloudflare.worker its ID once, as the first argument")
     }
+    if !(code is .Entrypoint) && !options.methods.is_empty() {
+        notation.Infra.refuse("Export methods from the module of $id or use a Blood entrypoint")
+    }
     let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: id.clone() })
     match code {
+        .Entrypoint => program(id, .None, options),
         .File(path) => {
             notation.file("worker:$id:code", path, group)
             let entry = if path.ends_with(".modules.json") { "index.mjs" } else { std.path.file_name(path) ?? "" }

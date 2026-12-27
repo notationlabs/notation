@@ -15,23 +15,39 @@ priv fn build_worker(function: notation.Function, wanted: notation.Manifest) nee
     let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
     let name = "${package.replace("-", "_")}_worker"
     let dir = notation.host.WORKER_DIR
-    let wasm = "$BUILD_DIR/${function.id}.wasm"
-    let file = "$BUILD_DIR/${function.id}.modules.json"
-    let symbols: Vec<str> = ["fetch", "read_input", "reply", "binding_call"]
+    let owner = function.owner()
+    let wasm = "$BUILD_DIR/$owner.wasm"
+    let file = "$BUILD_DIR/$owner.modules.json"
+    let symbols: Vec<str> = ["read_input", "reply", "binding_call"]
     let source = worker_program(name)
-    source.push(entry_point("fetch", function))
     let host = WORKER_JS.clone()
+    let objects: Set<str> = Set.new()
     let index: u64 = 0
     for handler in wanted.functions {
-        if handler.kind == "DurableObject" && handler.resource == function.resource {
-            if index == 0 {
-                host.push(OBJECT_JS)
-            }
-            let symbol = "object_$index"
-            let class_name = object_class(wanted, handler)?
-            source.push(entry_point(symbol, handler))
-            host.push(object_export(symbol, class_name))
+        if handler.resource != function.resource { continue }
+        let object = handler.kind == "DurableObject"
+        if object && !objects.insert(handler.owner()) { continue }
+        if !object && handler.id != function.id { continue }
+        if object && index == 0 {
+            host.push(OBJECT_JS)
+        }
+        let class_name = if object { object_class(wanted, handler)? } else { "" }
+        if object {
+            host.push("\nclass object_$index extends DurableObject {\n")
+        } else {
+            host.push("\nexport default class extends WorkerEntrypoint {\n")
+        }
+        let target = handler.owner()
+        for method in wanted.functions {
+            if method.resource != function.resource || method.owner() != target { continue }
+            let symbol = "call_${symbols.len()}"
+            source.push(entry_point(symbol, method))
+            host.push(js_method(symbol, method))
             symbols.push(move symbol)
+        }
+        host.push("}\n")
+        if object {
+            host.push("export { object_$index as ${std.json.encode(class_name)} };\n")
             index += 1
         }
     }
@@ -125,6 +141,7 @@ pub fn $symbol(size: u32) needs { Host } {
 // during a binding call, so even a handler that reads after a write runs once.
 const WORKER_JS: str = """
 import program from "./handler.wasm";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { Buffer } from "node:buffer";
 
 const encode = new TextEncoder();
@@ -158,6 +175,16 @@ async function invoke(binding, action, payload, env) {
     case "json": return JSON.stringify(binding);
     case "secret": return binding.get();
     case "fetch": return send(binding, JSON.parse(payload));
+    case "rpc": {
+      const { name, method, args } = JSON.parse(payload);
+      try {
+        const target = name === undefined ? binding : binding.getByName(name);
+        const reply = await target[method](...args);
+        return JSON.stringify(reply === undefined ? null : reply);
+      } catch {
+        return "";
+      }
+    }
     case "load": {
       const { code, id, outbound, entrypoint, request } = JSON.parse(payload);
       if (outbound === false) code.globalOutbound = null;
@@ -206,14 +233,7 @@ async function invoke(binding, action, payload, env) {
   }
 }
 
-export default {
-  fetch(request, env) {
-    return run(request, env, "fetch");
-  },
-};
-
-async function run(request, env, handler, ctx) {
-  const decode = new TextDecoder();
+async function incoming(request) {
   const chunks = [];
   let size = 0;
   if (request.body) {
@@ -237,11 +257,18 @@ async function run(request, env, handler, ctx) {
   const headers = Object.fromEntries(request.headers);
   const query = Object.create(null);
   for (const [name, value] of url.searchParams) query[name] ??= value;
-  let input = encode.encode(JSON.stringify({
+  return {
     method: request.method, raw_path: url.pathname, raw_query: url.search.slice(1),
     event: { method: request.method, url: request.url, headers, cf: request.cf },
     query, headers, body, is_base64_encoded,
-  }));
+  };
+}
+
+async function run(request, env, handler, ctx, message) {
+  const decode = new TextDecoder();
+  const call = message ?? await incoming(request);
+  if (call instanceof Response) return call;
+  let input = encode.encode(JSON.stringify(call));
   let response;
   const bytes = (ptr, length) => new Uint8Array(wasm.memory.buffer, ptr, length);
   const text = (ptr, length) => decode.decode(bytes(ptr, length));
@@ -252,6 +279,10 @@ async function run(request, env, handler, ctx) {
     },
     reply(ptr, length) {
       const result = JSON.parse(text(ptr, length));
+      if (message) {
+        response = result;
+        return;
+      }
       const headers = new Headers(result.headers);
       for (const cookie of result.cookies) headers.append("set-cookie", cookie);
       const status = result.statusCode;
@@ -274,23 +305,40 @@ async function run(request, env, handler, ctx) {
   wasm.__wasm_call_ctors();
   try {
     await WebAssembly.promising(wasm[handler])(input.byteLength);
-    return response;
+    if (!message) return response;
+    if (response.statusCode >= 400) throw new Error("Handler returned " + response.statusCode);
+    return JSON.parse(response.body);
   } catch (error) {
+    if (message) throw error;
     console.error(error);
     return Response.json({ message: "Internal Server Error" }, { status: 500 });
   }
 }
 """
 
-priv fn object_export(symbol: str, class_name: str) -> str {
-    """
+priv fn js_method(symbol: str, handler: notation.Function) -> str {
+    if handler.method is .Some(method) {
+        if method.name == "tail" {
+            return """
+  tail(events) {
+    return run(null, this.env, "$symbol", this.ctx, { body: JSON.stringify(events) });
+  }
 
-class $symbol extends DurableObject {
+"""
+        }
+        return """
+  async [${std.json.encode(method.name)}](...args) {
+    if (args.length !== ${handler.params.len()}) throw new TypeError("Wrong number of RPC arguments");
+    return run(null, this.env, "$symbol", this.ctx, { event: { args } });
+  }
+
+"""
+    }
+    """
   fetch(request) {
     return run(request, this.env, "$symbol", this.ctx);
   }
-}
-export { $symbol as ${std.json.encode(class_name)} };
+
 """
 }
 

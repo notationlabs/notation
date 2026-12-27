@@ -3,6 +3,9 @@ namespace notation.sim
 const USAGE: str = """
 sim <method> <path> [body]   send a request to the app's API
 sim <function> <body>        run a function
+sim rpc:<worker>:<method> <args>              call a Worker with a JSON array
+sim rpc:object:<namespace>:<name>:<method> <args>   call a Durable Object
+sim tail:<worker> <events>   deliver an array of trace events
 sim event <bus> <event>      publish a JSON event
 sim tick <schedule> [time]   trigger a schedule at an RFC 3339 time
 
@@ -67,7 +70,13 @@ priv fn show_step(step: Step) -> str {
     let out = "${std.text.join([w.clone() for w in words if !w.is_empty()], " ")}\n"
     for effect in step.outcome.effects {
         match effect {
-            .Fetch { function, method, path } => out.push("  fetch  $function $method $path\n"),
+            .Fetch { function, method, path } => {
+                if method == "RPC" {
+                    out.push(if path.is_empty() { "  call   $function\n" } else { "  call   $function $path\n" })
+                } else {
+                    out.push("  fetch  $function $method $path\n")
+                }
+            },
             .Respond { function, status } => out.push("  reply  $function $status\n"),
             .Read { resource, key } => out.push("  read   $resource/$key\n"),
             .Write { resource, key, value } => out.push("  write  $resource/$key $value\n"),
@@ -268,6 +277,28 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> First needs { s
     request.body = asked.second.clone()
     request.event = std.json.Value.parse(request.body) ?? .Null
     for f in manifest.functions {
+        if f.method is .Some(method) {
+            let name: Option<str> = .None
+            if f.kind == "DurableObject" {
+                let prefix = "rpc:${method.owner}:"
+                let suffix = ":${method.name}"
+                if !asked.first.starts_with(prefix) || !asked.first.ends_with(suffix) { continue }
+                if asked.first.len() <= prefix.len() + suffix.len() {
+                    fail .Failed("Choose the object with ${how_to_call(manifest, f)}")
+                }
+                name = .Some(asked.first[prefix.len()..asked.first.len() - suffix.len()].clone())
+            } else if f.id != asked.first {
+                continue
+            }
+            if asked.base64 || !asked.headers.is_empty() || !(request.event is .List { .. }) {
+                fail .Failed("Supply a JSON array with ${how_to_call(manifest, f)}")
+            }
+            if method.name != "tail" {
+                request = cloudflare.rpc_request(method.owner, name, request.event)
+                request.body = asked.second.clone()
+            }
+            return .Invoke(Delivery { function: f.id.clone(), request, caller: .User })
+        }
         if f.id == asked.first {
             if f.kind == "DurableObject" || (f.body.is_none() && !f.raw_request) || !f.params.is_empty() || f.claims.is_some() {
                 fail .Failed("${f.id} takes a request. Send one with ${how_to_call(manifest, f)}")

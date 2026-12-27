@@ -178,6 +178,46 @@ The reply keeps its status, headers, cookies and body. To call a named Durable O
 
 KV reads return optional text. R2 reads return optional bytes. A missing key gives `.None`. A binding error fails the request.
 
+## Call a method on another Worker
+
+A [service binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/) can call a Worker by method name. Declare the method on the Worker that answers the call.
+
+```blood
+@derive(cloudflare.Rpc)
+pub fn add(a: u64, b: u64) -> u64 {
+    a + b
+}
+```
+
+```blood
+let _ = cloudflare.worker("service", .Entrypoint,
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    url: false,
+    methods: [add.rpc()],
+)
+```
+
+Give the caller `("OPS", .Service("service"))`. In JavaScript the call is `await env.OPS.add(20, 22)`. In a Blood handler that needs `cloudflare.Env`, use `cloudflare.rpc<u64>("OPS", "add", [notation.value(20u64), notation.value(22u64)])?`.
+
+The arguments and result travel as JSON. The receiver checks the number and type of the arguments. The caller gets `cloudflare.BadBinding` if the method fails or the result has the wrong type. For streams or RPC references, use a JavaScript or TypeScript module.
+
+A Worker with a fetch handler takes the same `methods` option on `.worker`. To keep the method name that callers use when you rename the function, write `total.rpc_with(name: .Some("add"))`.
+
+## Receive trace events
+
+Add `tail_consumers: ["logger"]` to the Worker you want to observe. Give the `logger` Worker `methods: [audit.tail()]` and bind a KV namespace as `LOGS`.
+
+```blood
+@derive(cloudflare.Tail)
+pub fn audit(events: Vec<cloudflare.TailEvent>) needs { cloudflare.Env } {
+    for event in events {
+        cloudflare.kv_put("LOGS", "last-outcome", event.outcome)
+    }
+}
+```
+
+`TailEvent` includes the script name, outcome, logs, exceptions and event. For other [trace fields](https://developers.cloudflare.com/workers/runtime-apis/handlers/tail/), take a vector of your own type with `@derive(std.Json)` or use `Vec<std.json.Value>`.
+
 ## Load a Worker at runtime
 
 Give a Worker the binding `("LOADER", .WorkerLoader)`. The handler can then run another Worker from source code.

@@ -65,7 +65,7 @@ priv struct SimRun {
     priv outcome: Outcome
     priv workers: Map<str, Map<str, std.json.Value>>
     priv callers: Vec<Caller> = []
-    priv fetches: u64 = 0
+    priv calls: u64 = 0
 }
 
 pub fn Call.read() -> Call needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -103,10 +103,10 @@ pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
 
     fn enter(move function: str, move request: Request) {
         let problem = std.sync.Shared.with_mutex(run) { mut r =>
-            if r.callers.len() >= 16 || r.fetches >= 100 {
-                "Too many nested fetches. Check for a cycle at $function"
+            if r.callers.len() >= 16 || r.calls >= 100 {
+                "Too many nested calls. Check for a cycle at $function"
             } else if r.workers.get_cloned(function) is .Some(env) {
-                r.fetches += 1
+                r.calls += 1
                 r.outcome.effects.push(.Fetch {
                     function: function.clone(), method: request.method.clone(), path: request.raw_path.clone(),
                 })

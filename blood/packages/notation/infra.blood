@@ -476,7 +476,7 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
         std.sync.Shared.with_mutex(run) { mut r =>
             let found: Option<Function> = .None
             for function in r.manifest.functions {
-                if function.resource == resource && function.kind != "DurableObject" {
+                if function.resource == resource && function.kind != "DurableObject" && function.method.is_none() {
                     found = .Some(function.clone())
                 }
             }
