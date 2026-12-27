@@ -4,7 +4,7 @@ A Notation app is a Blood program that describes what runs in your cloud account
 
 ::facts
 
-- Distribution: Source checkout
+- SDK: @notation/blood
 - Language: Blood 0.0.23
 - Targets: AWS Lambda and Cloudflare Workers
 - State: SQLite or a shared Cloudflare store

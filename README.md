@@ -32,9 +32,21 @@ Notation Deploy lets you ship infrastructure and application code as one project
 
 ## Quick Start
 
+For TypeScript, run
+
 ```sh
 npm create notation@latest my-app
 ```
+
+For Blood, install Blood 0.0.23 and a C compiler, then run
+
+```sh
+npm create notation@latest my-app -- --blood
+cd my-app
+npm run sim -- GET /todos
+```
+
+Both starters need Node.js 22.13 or newer. See [Moving from TypeScript](blood/docs/core/moving-from-typescript.md) to use Blood with an existing deployment.
 
 See also: [Getting Started Guide](https://notation.dev/docs)<sup>↗</sup>
 

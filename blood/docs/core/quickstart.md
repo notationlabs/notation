@@ -1,6 +1,6 @@
 # Quickstart
 
-Run a request through the shop, watch the message reach its consumer, then change the infrastructure and inspect the plan. The local exercise needs no AWS or Cloudflare account.
+Run a request through the shop, watch the message reach its consumer, then change the infrastructure and inspect the plan. The local exercise needs no AWS or Cloudflare account. To start without a source checkout, [create your own app](#start-your-own-app).
 
 ## Build the commands
 
@@ -61,18 +61,16 @@ CLOUDFLARE_ACCOUNT_ID=local notation destroy
 
 ## Start your own app
 
-The Blood SDK and starter are available from this checkout. To build the TypeScript tools too, use Node 22.13 or newer and the pnpm version in the root `package.json`. In a fresh terminal at the repository root, create an app in the workspace.
+Use Blood 0.0.23, a C compiler and Node.js 22.13 or newer. Start in a new directory outside the Notation repository. Pass `--blood` to `create-notation` 0.6.0 or later. Omitting the flag creates a TypeScript app.
 
 ```sh [Terminal]
-pnpm install
-pnpm --recursive --workspace-concurrency=1 --filter './packages/**' run build
-node packages/create-notation/dist/index.js examples/todos --blood --workspace
-cd examples/todos
-pnpm run plan
-pnpm run sim GET /todos
+@pm.dlx("create-notation@latest todos --blood")
+cd todos
+@pm.run("plan")
+@pm.run("sim", "GET /todos")
 ```
 
-The starter builds the native tools under `.notation/sdk`. Run `pnpm run tools` again after cloning the project or changing the SDK. The app lives under `app/`.
+The starter installs `@notation/blood`, the TypeScript CLI and the providers. It builds the native tools under `.notation/sdk`. Run the `tools` script again after cloning the project or changing the SDK. The app lives under `app/`.
 
 The function asks a service for a list of todos.
 
@@ -89,14 +87,18 @@ pub fn todos() -> Vec<starter.Todo> needs { starter.Todos } fails { starter.Unav
 
 **The following commands create real resources.** Install Clang, Zig and zip. Set up [AWS credentials](../providers/aws/overview.md) for the Lambda and API, and [Cloudflare credentials](../providers/cloudflare/overview.md) for the shared store. Check the name in `app/main.blood` and choose an unused store name for a new project.
 
-Start with the store, so you can preview the app before deploying it.
+Initialise Git with `git init` in the project if it isn't already in a repository. The CLI checks that Git ignores `app/.env` before writing the state token. Start with the store so you can preview the app before deploying it.
 
 ```sh [Terminal]
-pnpm run notation state deploy --live
-pnpm run notation plan --live
-pnpm run deploy --live
+@pm.run("notation", "state deploy --live")
+@pm.run("notation", "plan --live")
+@pm.run("notation", "deploy --live")
 ```
 
 The first command saves a generated token in the ignored file `app/.env`. Keep it private. Commit the verified URL in `app/main.blood` so other machines can find the [same store](./state.md). Inspect the plan before running the last command.
 
-To remove the app's tracked resources, run `pnpm run destroy --live`. The shared state Worker remains available to the other stages.
+To remove the app's tracked resources, run the following command. The shared state Worker remains available to the other stages.
+
+```sh [Terminal]
+@pm.run("notation", "destroy --live")
+```

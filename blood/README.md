@@ -2,9 +2,22 @@
 
 Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Moving from TypeScript](docs/core/moving-from-typescript.md) before moving an existing deployment.
 
+## Create a Blood app
+
+Install Blood 0.0.23, a C compiler and Node.js 22.13 or newer. The Blood starter requires `create-notation` 0.6.0 or later.
+
+```sh
+npm create notation@latest todos -- --blood
+cd todos
+npm run plan
+npm run sim -- GET /todos
+```
+
+These commands run locally. The simulator returns one example todo. Edit `app/shared/todos.blood` to change it. The starter builds the native CLI and simulator in `.notation/sdk/bin`. After cloning an app, install its dependencies and run `npm run tools` to build both commands.
+
 ## Try the orders example
 
-Install Blood 0.0.23 and a C compiler. From the repository root, build the CLI and simulator.
+From the root of the Notation repository, build the CLI and simulator.
 
 ```sh
 cd blood
