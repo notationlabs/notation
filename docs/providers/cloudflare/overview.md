@@ -254,7 +254,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `r2` | `R2Bucket` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
-| `artifacts` | `ArtifactsNamespace` |
+| `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `dns` | `DNSRecord` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
@@ -266,4 +266,4 @@ Cloudflare services enforce different character sets, separators, and length lim
 
 - **Generated names (`<app>--<stage>--<base>-<instance>`, create-first replacement)** – Workers (`$worker`, `worker()`, `WorkerScript`) accept an `id` of 1–63 characters (`[a-z0-9-]`, no leading or trailing hyphen) with `ScriptName` capped at 54 characters; `AccountToken` `Name` is capped at 120 characters; `SecretsStoreSecret` `Name` is capped at 255 characters.
 - **Validated identifiers** – `$durableObject` and `kvJson()` accept an `id` of 1–64 characters (`[A-Za-z0-9_-]`); `ContainerApplication` names use single hyphens (`<app>-<stage>-<id>-<hash>`, max 253 bytes, no leading digit or hyphen, no trailing hyphen, no `--`); default `ContainerImage` repositories use `<app>--<stage>--<id>`.
-- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `ArtifactsNamespace` requires an immutable `Namespace` (2–63 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no trailing hyphen, no `..`); `Workflow` requires an immutable `WorkflowName` (1–64 characters, `[A-Za-z0-9_-]`, no leading hyphen); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place).
+- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `ArtifactsNamespace` requires an immutable `Namespace` (2–63 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no trailing hyphen, no `..`); `ArtifactsRepository` requires an immutable `RepositoryName` (1–256 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no `..`); `Workflow` requires an immutable `WorkflowName` (1–64 characters, `[A-Za-z0-9_-]`, no leading hyphen); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place).

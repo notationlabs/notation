@@ -112,17 +112,16 @@ const workersVersionItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: Numbers count from 1 for each Worker.
-  /** The integer version number, starting from one. */
+  /** Version numbers start at 1 for each Worker. */
   Number: {
     propertyType: "computed",
     presence: "optional",
     value: v.pipe(v.number(), v.integer()),
   },
-  // TODO: `workers/message` and `workers/tag` are returned by every read. A
-  //   `workers/message` over 1,000 bytes is cut to 997 bytes and `...`, not
-  //   refused. Cloudflare sets `workers/triggered_by` to `create_version_api` and
-  //   ignores a value that the request sends.
+  // TODO: Reads return `workers/message` and `workers/tag`. Cloudflare
+  //   truncated the tested message over 1,000 bytes to 997 bytes plus `...`. It
+  //   ignores a caller-supplied `workers/triggered_by` and sets it to
+  //   `create_version_api`.
   // TODO: annotations.workers/tag: check: At most 100 bytes.
   // TODO: annotations.workers/tag: Cloudflare refuses in at least one of the
   //   calls that set it with 10021 invalid input: more than 100 bytes.
@@ -148,9 +147,8 @@ const workersVersionItems = {
   //   10021 invalid input: a date in the future.
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   10021 invalid input: a value that isn't a date.
-  // TODO: Read back as sent.
   /**
-   * Date indicating targeted support in the Workers runtime.
+   * Date indicating targeted support in the Workers runtime. Reads return the date as sent.
    *
    * Default: the read leaves it out.
    */
@@ -162,9 +160,8 @@ const workersVersionItems = {
   },
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   10021 invalid input: a flag that the runtime doesn't have.
-  // TODO: The flags are read back in the order sent, not sorted.
   /**
-   * Enables or disables specific Workers runtime features, such as upcoming features or changes outside the `compatibility_date`.
+   * Enables or disables specific Workers runtime features, such as upcoming features or changes outside the `compatibility_date`. Reads preserve the order of the flags.
    *
    * Default: the read leaves it out.
    */
@@ -176,7 +173,7 @@ const workersVersionItems = {
   },
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   10021 invalid input: a name that isn't one of the version's modules.
-  /** The name of the main module in the `modules` array (e.g. */
+  /** Name of the entry module in `modules`. */
   MainModule: {
     propertyType: "param",
     presence: "required",
@@ -225,12 +222,10 @@ const workersVersionItems = {
   },
   // TODO: Cloudflare refuses two entries with the same name, with 10053 invalid
   //   input.
-  // TODO: Each version has all of the Worker's bindings: a binding that a
-  //   version leaves out is gone from it, a secret too. A secret is a
-  //   `secret_text` binding, which a read returns without `text`. To keep a
-  //   binding of the last version without its value, such as a secret, a version
-  //   sends `{"type": "inherit", "name": ...}`, in place of the legacy
-  //   `keep_bindings`.
+  // TODO: POST replaces all bindings, including secrets. To keep a value
+  //   without resending it, use `{"type":"inherit","name":...}`. Cloudflare omits
+  //   `text` when reading a `secret_text` binding. The legacy `keep_bindings`
+  //   parameter fails.
   // TODO: The legacy `PUT
   //   /accounts/{account_id}/workers/scripts/{script_name}/secrets`, which no
   //   blueprint lists, makes a new version with the last version's bindings and
@@ -242,8 +237,7 @@ const workersVersionItems = {
   //   or resource at runtime. The answer and a read return the bindings sorted by
   //   `name`, not in the order sent. A read adds `environment: "production"` to a
   //   `service` binding and the namespace's `namespace_id` to a
-  //   `durable_object_namespace` binding, and leaves `text` out of a
-  //   `secret_text` binding.
+  //   `durable_object_namespace` binding.
   // TODO: Without `version_id`, an `inherit` binding takes the binding of the
   //   newest version, also when that version isn't deployed. `version_id` takes
   //   it from that version, and `old_name` takes the binding of that name under
@@ -252,12 +246,14 @@ const workersVersionItems = {
   //   isn't a version of the Worker, or isn't an id, or whose `old_name` the
   //   version doesn't have, is refused with error 10057.
   // TODO: A request can send the bindings as `env`, keyed by name, in place of
-  //   `bindings`, with the same result; a request with both is refused with error
+  //   `bindings`, with the same result. A request with both is refused with error
   //   10021.
-  // TODO: A version that binds a KV namespace that doesn't exist is refused
-  //   with error 10041 (10042 for a value that isn't an id), and a Secrets Store
-  //   store or secret that doesn't exist with error 10182. A `service` binding's
-  //   `entrypoint` isn't checked: one that the Worker doesn't export is accepted.
+  // TODO: Cloudflare rejected a missing KV namespace with 10041 and a malformed
+  //   namespace ID with 10042. A missing Secrets Store caused 10182. A service
+  //   binding accepted an entrypoint the Worker did not export.
+  // TODO: A missing secret in an existing store may also cause 10182. The error
+  //   message names both the store and the secret, but the test used an unknown
+  //   store ID.
   // TODO: A version that isn't deployed can bind only a class whose namespace
   //   exists. With `deploy=true`, the first version of a Worker can declare a
   //   class in `exports`, or in a tagged migration, and bind it.
@@ -294,8 +290,6 @@ const workersVersionItems = {
   //   dispatch_namespace.
   // TODO: bindings[].class_name: accepted only when bindings[].type is
   //   durable_object_namespace or workflow.
-  // TODO: bindings[].class_name: A `durable_object_namespace` binding needs
-  //   `class_name` or `namespace_id`.
   // TODO: bindings[].dispatch_namespace: accepted only when bindings[].type is
   //   durable_object_namespace.
   // TODO: bindings[].environment: accepted only when bindings[].type is
@@ -319,11 +313,6 @@ const workersVersionItems = {
   // TODO: bindings[].text: accepted only when bindings[].type is plain_text or
   //   secret_text.
   // TODO: bindings[].json: accepted only when bindings[].type is json.
-  // TODO: bindings[].json: The value can be any JSON value: an object, a list,
-  //   a string, a number, a boolean or `null`. The read gives it back as sent.
-  // TODO: bindings[].json: The model says that a `json` binding requires
-  //   `json`, but a `json` binding without it is accepted, and the read gives
-  //   `json` as `null`.
   // TODO: bindings[].pipeline: required when bindings[].type is pipelines,
   //   which the schema may not check.
   // TODO: bindings[].pipeline: accepted only when bindings[].type is pipelines.
@@ -377,13 +366,11 @@ const workersVersionItems = {
   // TODO: bindings[].app_id: accepted only when bindings[].type is flagship.
   // TODO: bindings[].algorithm: Cloudflare refuses in POST
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
-  //   invalid input: a value that isn't an object.
+  //   invalid input: the string `"HMAC"`.
   // TODO: bindings[].algorithm: required when bindings[].type is secret_key,
   //   which the schema may not check.
   // TODO: bindings[].algorithm: accepted only when bindings[].type is
   //   secret_key.
-  // TODO: bindings[].algorithm: The value is an object of any shape, and the
-  //   read gives it back as sent.
   // TODO: bindings[].format: required when bindings[].type is secret_key, which
   //   the schema may not check.
   // TODO: bindings[].format: accepted only when bindings[].type is secret_key.
@@ -391,15 +378,12 @@ const workersVersionItems = {
   //   pkcs8 or spki, which the schema may not check.
   // TODO: bindings[].key_base64: accepted only when bindings[].type is
   //   secret_key.
-  // TODO: bindings[].key_base64: The read leaves it out.
   // TODO: bindings[].key_jwk: Cloudflare refuses in POST
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
-  //   invalid input: a value that isn't an object.
+  //   invalid input: a JSON-encoded string containing a JWK.
   // TODO: bindings[].key_jwk: required when bindings[].format is jwk, which the
   //   schema may not check.
   // TODO: bindings[].key_jwk: accepted only when bindings[].type is secret_key.
-  // TODO: bindings[].key_jwk: The value is an object of any shape. The read
-  //   leaves it out.
   // TODO: bindings[].usages: required when bindings[].type is secret_key, which
   //   the schema may not check.
   // TODO: bindings[].usages: accepted only when bindings[].type is secret_key.
@@ -543,7 +527,7 @@ const workersVersionItems = {
           type: v.literal("durable_object_namespace"),
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
-          /** The exported class name of the Durable Object. */
+          /** The exported class name of the Durable Object. A durable_object_namespace binding requires class_name or namespace_id. */
           class_name: v.optional(v.string()),
           /** The dispatch namespace the Durable Object script belongs to. */
           dispatch_namespace: v.optional(v.string()),
@@ -584,7 +568,7 @@ const workersVersionItems = {
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
           /**
-           * JSON data to use.
+           * JSON data to use. Reads preserve objects, arrays, strings, numbers, booleans and null.
            *
            * Default: `null`.
            */
@@ -750,13 +734,13 @@ const workersVersionItems = {
           type: v.literal("secret_key"),
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
-          /** Algorithm-specific key parameters, as SubtleCrypto's `importKey` takes them, such as `{ "name": "HMAC", "hash": "SHA-256" }`. */
+          /** Algorithm parameters for `SubtleCrypto.importKey`, such as `{ "name": "HMAC", "hash": "SHA-256" }`. Cloudflare returned the tested HMAC parameters unchanged with both raw and JWK keys. */
           algorithm: v.unknown(),
           /** Data format of the key. */
           format: v.picklist(values["bindings[].format"]),
           /** Base64-encoded key data. */
           key_base64: v.optional(v.string()),
-          /** Key data in JSON Web Key format. */
+          /** Supply a JSON Web Key object when `format` is `jwk`. Cloudflare omitted the tested symmetric key from the create and read responses. */
           key_jwk: v.optional(v.unknown()),
           /** Allowed operations with the key. */
           usages: v.array(v.picklist(values["bindings[].usages"])),
@@ -766,7 +750,7 @@ const workersVersionItems = {
           type: v.literal("workflow"),
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
-          /** The exported class name of the Durable Object. */
+          /** The exported class name of the Durable Object. A durable_object_namespace binding requires class_name or namespace_id. */
           class_name: v.optional(v.string()),
           /** The script where the Durable Object is defined, if it is external to this Worker. */
           script_name: v.optional(v.string()),
@@ -835,19 +819,15 @@ const workersVersionItems = {
   //   `exports_reconciliation.transferred` with phase `committed`, and the class
   //   can stay in the source's code. 3. The target declares the class live and
   //   binds it.
-  // TODO: Step 2 of a transfer needs a whole version of the source, which the
-  //   version create makes. When the source's code isn't at hand, there are two
-  //   fallbacks. (a) Rebuild the version from the last one: read it with `GET
-  //   .../versions/{version_id}?include=modules`, and create a version with its
-  //   `compatibility_date`, `main_module` and `modules`, the `transferred`
-  //   tombstone, and an `inherit` binding for each of its bindings except the
-  //   binding of the class that moves. (b) The legacy `PATCH
+  // TODO: To commit a transfer without the source code, work on the source
+  //   Worker. Read `GET .../versions/{version_id}?include=modules` and create a
+  //   version with the returned `compatibility_date`, `main_module` and
+  //   `modules`, the `transferred` tombstone and an `inherit` entry for every
+  //   binding except the moving class. Alternatively, send the legacy `PATCH
   //   /accounts/{account_id}/workers/scripts/{script_name}/settings` with a
-  //   `settings` part of `{"exports": {...}}` commits the transfer without an
-  //   upload: it makes a version from the latest one and deploys it, and repoints
-  //   the source's binding of the class to the target (`script_name` and the same
-  //   `namespace_id`). Both are calls on the source Worker, which a program makes
-  //   in place of the source's own code, not steps of creating a version.
+  //   `settings` part containing only `{"exports": {...}}`. This deploys a copy
+  //   of the latest version and repoints the source binding to the target script
+  //   with the same namespace ID.
   // TODO: Once a Worker has been deployed with `exports`, later deploys can't
   //   return to `migrations`.
   /** Declarative exports for the version, including Durable Object classes (with their `storage` backend) and named Worker entrypoints. */
@@ -893,8 +873,7 @@ const workersVersionItems = {
   //   `transfer_container_parity_mismatch`), and the source's `transferred`
   //   version must leave it out (otherwise error 100402 with scenario
   //   `container_class_not_durable_object`). The namespace keeps its id and its
-  //   `use_containers` flag.
-  // TODO: The legacy `PATCH
+  //   `use_containers` flag. The legacy `PATCH
   //   /accounts/{account_id}/workers/scripts/{script_name}/settings` whose
   //   `settings` part has only the `transferred` exports commits a container
   //   class's move without error 100402: the version that it makes from the
@@ -1206,7 +1185,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.3.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.4.1.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)
@@ -1214,14 +1193,14 @@ export const WorkersVersion = workersVersion
     // TODO: the read can show the old state for 3 seconds after the create.
     // TODO: A refused create makes no version: the next version's `number`
     //   follows the last one made.
-    // TODO: `PATCH .../versions/latest` makes a new version from the newest one
-    //   (deployed or not) as a JSON Merge Patch. It keeps what the patch leaves
-    //   out (modules, compatibility settings, limits and bindings, secrets too),
-    //   except the `workers/message` and `workers/tag` annotations, which it
-    //   drops; it sets `workers/triggered_by` to `create_version_api`. `bindings`
-    //   and `modules` in a patch replace the whole list; `env` is merged by name,
-    //   and a name set to null removes that binding; a member set to null, such
-    //   as `compatibility_flags` or `limits`, is removed.
+    // TODO: PATCH the latest version with JSON Merge Patch. Even an empty patch
+    //   creates a version from the newest version, deployed or not. It drops
+    //   `workers/message` and `workers/tag` and sets `workers/triggered_by` to
+    //   `create_version_api`. Omitted modules, compatibility settings, limits and
+    //   bindings (including secrets) survive. Supply `bindings` or `modules` to
+    //   replace that entire list. Use `env` to merge by name and null to remove a
+    //   binding or a setting such as `limits` or `compatibility_flags`. Pass
+    //   `deploy=true` to deploy the result.
     // TODO: Right after the create, `GET .../versions/{version_id}` can be
     //   refused with 404 10071 for a few seconds, with `deploy=true` and without,
     //   while `GET` of the Worker finds the Worker. It happens in episodes,

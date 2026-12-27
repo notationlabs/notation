@@ -147,7 +147,7 @@ const readParams = (output: ListImageRegistriesOutput[number]) => ({
  * `nonLifecycleCalls` make short-lived credentials for the account's own
  * registry, `registry.cloudflare.com`, and read the account's namespace in it.
  *
- * Follows the blueprint `cloudflare/containers/registry` at version 1.5.0.
+ * Follows the blueprint `cloudflare/containers/registry` at version 1.6.1.
  */
 export const ContainersImageRegistry = containersImageRegistry
   .defineSchema(containersImageRegistryItems)

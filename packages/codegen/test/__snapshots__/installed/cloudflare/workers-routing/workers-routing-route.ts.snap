@@ -16,13 +16,15 @@ export type WorkersRoutingRouteKey = {
 
 export type WorkersRoutingRouteCreateParams = {
   ZoneId: string;
-  Pattern?: string;
+  Pattern: string;
   Script?: string;
+  RequestLimitFailOpen?: boolean;
 };
 
 export type WorkersRoutingRouteUpdateParams = {
-  Pattern?: string;
+  Pattern: string;
   Script?: string;
+  RequestLimitFailOpen?: boolean;
 };
 
 export type WorkersRoutingRouteReadResult = {};
@@ -55,6 +57,7 @@ const workersRoutingRouteItems = {
     secondaryKey: true,
     value: v.string(),
   },
+  // TODO: The PUT, with changes of the pattern and the Worker.
   /** The route's identifier. */
   RouteId: {
     propertyType: "computed",
@@ -62,30 +65,103 @@ const workersRoutingRouteItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: The host name is in the zone. The pattern can start with
-  //   `http://` or `https://`. `*` can be only at the start of the host name and
-  //   at the end of the path. A pattern can't have a query string.
-  // TODO: When several patterns match a URL, the most specific one wins.
+  // TODO: check: The host name ends in the zone's name in lower case. The
+  //   pattern can start with `http://` or `https://`. `*` can be only at the
+  //   start of the host name and at the end of the path. A pattern can't have a
+  //   port or a query string.
+  // TODO: Cloudflare refuses in every call that sets it with 10022 invalid
+  //   input: a pattern whose host name doesn't end in the zone's name, has a
+  //   port, or has the zone's name in upper case.
+  // TODO: Cloudflare refuses in every call that sets it with 10022 invalid
+  //   input: a pattern with a query string.
+  // TODO: Cloudflare refuses in every call that sets it with 10022 invalid
+  //   input: a pattern with `*` anywhere but at the start of the host name and at
+  //   the end of the path.
+  // TODO: Cloudflare refuses in every call that sets it with 10022 invalid
+  //   input: a pattern with a scheme other than `http://` and `https://` in lower
+  //   case, or with a host name that ends in a dot.
+  // TODO: Cloudflare refuses in every call that sets it with 10022 invalid
+  //   input: an empty string.
   // TODO: The query string is part of the URL that is matched, so only a
   //   pattern with `*` at its end matches a URL that has one.
-  // TODO: The path is case sensitive. The host name is too, but only in a route
-  //   created before 15 October 2023.
+  // TODO: When several patterns match a URL, the order in which the routes were
+  //   created doesn't matter. Cloudflare's docs say that the most specific
+  //   pattern wins, but the pattern that matches more URLs wins in some of the
+  //   pairs that were tested. The general rule isn't known.
+  // TODO: In the path, `/shop/cart/*` wins over `/shop/*` and over `/shop*`,
+  //   and `/shop/cart` wins over `/shop/*` and over `/shop*`. But `/shop*` wins
+  //   over `/shop`, `/shop/*` and `/shopping/*`.
+  // TODO: A pattern with the longer path `/shop/cart/*` wins over one with
+  //   `/shop/*`, even if the other one has the exact host name or `https://`.
+  // TODO: For the same path, `*shop.example.com` wins over `shop.example.com`,
+  //   which wins over `*op.example.com`. A pattern with `https://` wins over the
+  //   same one without a scheme.
+  // TODO: A pattern without a scheme matches HTTPS requests, and so does one
+  //   with `https://`. One with `http://` doesn't.
+  // TODO: A pattern without a scheme, or with `http://`, matches HTTP requests.
+  //   The test zone redirects HTTP to HTTPS before a Worker runs, so this wasn't
+  //   tested.
+  // TODO: `*example.com/*` also matches the host names that end in
+  //   `example.com`.
+  // TODO: `*.example.com/*` doesn't match `example.com`.
+  // TODO: `*.example.com/*` matches the subdomains of `example.com`.
+  // TODO: The path is case sensitive.
+  // TODO: A pattern with upper-case letters in the host name is accepted, but
+  //   matches no requests. Cloudflare's docs say that the host name is case
+  //   sensitive only in a route created before 15 October 2023.
+  // TODO: Two routes can have patterns that differ only in the case of the host
+  //   name, or only in the scheme.
+  // TODO: Reads return the pattern as it was sent. A host name in Unicode, an
+  //   encoded path and a path with `..` or `//` aren't rewritten.
+  // TODO: Cloudflare compares only the end of the host name with the zone's
+  //   name, so it also accepts a pattern for another domain that ends in the same
+  //   text, such as `myexample.com/*` in the zone `example.com`.
+  // TODO: In the path of a pattern, a space or `%20` matches `%20` in a
+  //   request. A letter outside ASCII, such as `é`, doesn't match a request that
+  //   sends it as `%C3%A9`, whether the pattern has the letter or `%C3%A9`. `%2F`
+  //   doesn't match `%2F`.
+  // TODO: A pattern with a host name in Unicode matches the requests for the
+  //   name in Punycode.
   /**
    * The URLs that the Worker answers, such as `example.com/images/*`.
    *
-   * Constraint: The host name is in the zone. The pattern can start with `http://` or `https://`. `*` can be only at the start of the host name and at the end of the path. A pattern can't have a query string.
+   * Constraint: The host name ends in the zone's name in lower case. The pattern can start with `http://` or `https://`. `*` can be only at the start of the host name and at the end of the path. A pattern can't have a port or a query string.
    */
   Pattern: {
     propertyType: "param",
-    presence: "optional",
+    presence: "required",
     value: v.string(),
   },
+  // TODO: Cloudflare refuses in every call that sets it with 10019 invalid
+  //   input: an empty string.
+  // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
+  //   the call with 10019 invalid input.
   // TODO: A route without a Worker turns off less specific routes for its URLs.
-  /** The Worker that answers. */
+  // TODO: A `null` in a request is the same as leaving out the field.
+  /**
+   * The Worker that answers.
+   *
+   * Default: `null`.
+   */
   Script: {
     propertyType: "param",
     presence: "optional",
     value: v.string(),
+  },
+  // TODO: A PUT that leaves out the field, or sends `null`, keeps its value,
+  //   although the same PUT removes a Worker that it leaves out.
+  // TODO: When the value is true and the account reaches its limit, requests
+  //   behave as if the route had no Worker. When it is false, they get error
+  //   1027.
+  /**
+   * Whether requests skip the Worker once the account reaches its daily limit of requests, instead of failing.
+   *
+   * Default: `false`.
+   */
+  RequestLimitFailOpen: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
   },
 } as const;
 
@@ -95,6 +171,7 @@ const createRequest = (
   zone_id: params.ZoneId,
   pattern: params.Pattern,
   script: params.Script,
+  request_limit_fail_open: params.RequestLimitFailOpen,
 });
 
 const updateRequest = (
@@ -105,6 +182,7 @@ const updateRequest = (
   route_id: key.RouteId,
   pattern: params.Pattern,
   script: params.Script,
+  request_limit_fail_open: params.RequestLimitFailOpen,
 });
 
 const keyRequest = (key: WorkersRoutingRouteKey) => ({
@@ -115,25 +193,32 @@ const keyRequest = (key: WorkersRoutingRouteKey) => ({
 const readParams = (output: GetRouteOutput) => ({
   Pattern: output.pattern,
   Script: output.script,
+  RequestLimitFailOpen: output.request_limit_fail_open,
 });
 
 /**
  * A URL pattern of a zone whose requests a Worker answers.
  *
- * Follows the blueprint `cloudflare/workers-routing/route` at version 1.0.0.
+ * Follows the blueprint `cloudflare/workers-routing/route` at version 1.1.1.
  */
 export const WorkersRoutingRoute = workersRoutingRoute
   .defineSchema(workersRoutingRouteItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 10020
+    //   already exists.
     // TODO: A token without Workers Routes Write gets 403 without a code and
     //   with the message `No access to the specified resource.`.
-    // TODO: The host name needs a proxied DNS record. Without one, no request
-    //   reaches the route.
     // TODO: A route wins over a Workers custom domain of the same host name.
     //   Its Worker can reach the custom domain's Worker with `fetch()`.
-    // TODO: A create wasn't tested. Neither were the errors for a pattern that
-    //   exists, a pattern outside the zone and a Worker that doesn't exist, nor
-    //   how soon a route answers.
+    // TODO: A route needs no DNS record to be created, or to answer a request
+    //   that reaches Cloudflare. But clients can't find a host name without a
+    //   record, so add a proxied one.
+    // TODO: A new route, a change of its Worker and a delete reach the requests
+    //   within a few seconds. The test allows a minute for each.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
     create: async (params) => {
       try {
         const output = await workersRouting.createRoute(createRequest(params));
@@ -167,12 +252,13 @@ export const WorkersRoutingRoute = workersRoutingRoute
       }
     },
 
-    // TODO: Whether deleting a Worker deletes its routes isn't known.
     delete: async (key) => {
       try {
         await workersRouting.deleteRoute(keyRequest(key));
       } catch (error) {
-        throw mapToStandardError(error);
+        const known = matchError(error, workersRouting.deleteRoute);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
       }
     },
   });

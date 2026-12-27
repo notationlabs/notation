@@ -356,8 +356,6 @@ const tokensAccountTokenItems = {
     value: v.string(),
   },
   // TODO: check: 53 characters, starting with `cfat_`.
-  // TODO: Only the create and the roll return the value. GET and the list never
-  //   do.
   // TODO: Cloudflare refuses a new value with 401 and code 10000,
   //   `Authentication error`, right after the create, and accepts it within
   //   seconds.
@@ -400,8 +398,8 @@ const tokensAccountTokenItems = {
     value: v.string(),
   },
   // TODO: Every PUT that succeeds sets it, also one that changes nothing, such
-  //   as a PUT with an empty body. A roll sets it too. The time has a resolution
-  //   of one second.
+  //   as a PUT with an empty body. A roll sets it too.
+  // TODO: `modified_on` has a resolution of one second.
   /** The time at which the token was last changed. */
   ModifiedOn: {
     propertyType: "computed",
@@ -488,7 +486,7 @@ const readParams = (output: GetAccountTokenOutput) => ({
  * groups on resources, and a secret value that authenticates calls to
  * Cloudflare's API.
  *
- * Follows the blueprint `cloudflare/tokens/account-token` at version 2.9.0.
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.9.4.
  */
 export const TokensAccountToken = tokensAccountToken
   .defineSchema(tokensAccountTokenItems)

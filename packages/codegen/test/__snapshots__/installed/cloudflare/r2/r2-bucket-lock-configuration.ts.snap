@@ -1,0 +1,297 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketLockInput,
+  GetBucketLockOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/lock";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2BucketLockConfigurationKey = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+};
+
+export type R2BucketLockConfigurationCreateParams = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Rules: v.InferOutput<
+    (typeof r2BucketLockConfigurationItems)["Rules"]["value"]
+  >;
+};
+
+export type R2BucketLockConfigurationUpdateParams = {
+  Rules: v.InferOutput<
+    (typeof r2BucketLockConfigurationItems)["Rules"]["value"]
+  >;
+};
+
+export type R2BucketLockConfigurationReadResult = {};
+
+export type R2BucketLockConfigurationSchema = {
+  Key: R2BucketLockConfigurationKey;
+  CreateParams: R2BucketLockConfigurationCreateParams;
+  UpdateParams: R2BucketLockConfigurationUpdateParams;
+  ReadResult: R2BucketLockConfigurationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2BucketLockConfigurationDependencies = {
+  bucket: R2BucketInstance;
+};
+
+const r2BucketLockConfiguration = resource<R2BucketLockConfigurationSchema>({
+  type: "cloudflare/r2/R2BucketLockConfiguration",
+  provider: "@notation/cloudflare/resources",
+});
+
+const r2BucketLockConfigurationItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The jurisdiction of the bucket, sent in the `cf-r2-jurisdiction` header. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 10006 not found.
+  /** The bucket that the configuration belongs to. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: At most 1000 rules, with different prefixes.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10068 quota: More
+  //   than 1000 rules.
+  // TODO: Cloudflare refuses two entries with the same prefix, with 10072
+  //   invalid input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Reads return the rules ordered by ID, comparing bytes, not in the
+  //   order sent. Rules with the same ID keep the order sent.
+  // TODO: A locked object can't be overwritten or deleted. REST object writes
+  //   fail with 10069, with status 409 for an upload and status 200 with
+  //   `success: false` for a delete. S3 writes fail with 409
+  //   `ObjectLockedByBucketPolicy`, and an S3 batch delete reports it for each
+  //   locked key. New keys under a locked prefix can still be written.
+  // TODO: Rules protect objects that already exist. An `Age` period counts from
+  //   the object's upload, so an older object can already be free.
+  // TODO: Where rules overlap, the longest retention applies.
+  // TODO: Removing or disabling a rule unlocks its objects at once.
+  // TODO: A `prefixDelete` job isn't refused while lock rules exist. It deletes
+  //   the unlocked objects, leaves the locked ones and completes, and its
+  //   `isBucketClear` is true although locked objects remain.
+  // TODO: Disabled rules, and rules whose prefix matches no object, don't stop
+  //   a job from emptying the bucket.
+  // TODO: Unknown properties of a rule, and `maxAgeSeconds` on an `Indefinite`
+  //   condition, are dropped.
+  // TODO: A storage class migration job skips locked objects and counts them in
+  //   `skippedObjects`.
+  // TODO: Lock rules take precedence over lifecycle rules.
+  // TODO: Protection starts when the rule update succeeds, and it also blocks
+  //   the completion of multipart uploads that started earlier.
+  // TODO: A blocked multipart completion does not abort the upload, so it can
+  //   be completed once the object is unlocked.
+  // TODO: A conditional write to a locked object fails with the lock error, not
+  //   with 412 `PreconditionFailed`, except for source conditions of a copy from
+  //   another object.
+  // TODO: rules[].id: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10072 invalid
+  //   input: "".
+  // TODO: rules[].condition.type: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
+  //   input: Another value.
+  // TODO: rules[].condition.maxAgeSeconds: check: A positive integer.
+  // TODO: rules[].condition.maxAgeSeconds: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
+  //   input: 0, a negative number or a fraction.
+  // TODO: rules[].condition.maxAgeSeconds: required when rules[].condition.type
+  //   is Age, which the schema may not check.
+  // TODO: rules[].condition.date: check: A date or date-time. Reads return a
+  //   UTC timestamp with milliseconds.
+  // TODO: rules[].condition.date: required when rules[].condition.type is Date,
+  //   which the schema may not check.
+  /**
+   * The lock rules.
+   *
+   * Constraint: At most 1000 rules, with different prefixes.
+   *
+   * Default: `[]`.
+   */
+  Rules: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** A label for the rule. */
+        id: v.string(),
+        /** Whether the rule applies. */
+        enabled: v.boolean(),
+        /** Key prefix. Without one the rule covers every object. */
+        prefix: v.optional(v.string()),
+        /** How long matching objects stay locked. */
+        condition: v.variant("type", [
+          v.object({
+            /** How the period is given. */
+            type: v.literal("Age"),
+            /**
+             * Seconds from upload, for an `Age` condition.
+             *
+             * Constraint: A positive integer.
+             */
+            maxAgeSeconds: v.pipe(v.number(), v.integer()),
+            /**
+             * When the lock ends, for a `Date` condition.
+             *
+             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             */
+            date: v.optional(v.string()),
+          }),
+          v.object({
+            /** How the period is given. */
+            type: v.literal("Date"),
+            /**
+             * Seconds from upload, for an `Age` condition.
+             *
+             * Constraint: A positive integer.
+             */
+            maxAgeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * When the lock ends, for a `Date` condition.
+             *
+             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             */
+            date: v.string(),
+          }),
+          v.object({
+            /** How the period is given. */
+            type: v.literal("Indefinite"),
+            /**
+             * Seconds from upload, for an `Age` condition.
+             *
+             * Constraint: A positive integer.
+             */
+            maxAgeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * When the lock ends, for a `Date` condition.
+             *
+             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             */
+            date: v.optional(v.string()),
+          }),
+        ]),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: R2BucketLockConfigurationCreateParams,
+): PutBucketLockInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  rules: params.Rules,
+});
+
+const updateRequest = (
+  key: R2BucketLockConfigurationKey,
+  params: R2BucketLockConfigurationUpdateParams,
+): PutBucketLockInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  rules: params.Rules,
+});
+
+const keyRequest = (key: R2BucketLockConfigurationKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+const readParams = (output: GetBucketLockOutput) => ({
+  Rules: output.rules,
+});
+
+/**
+ * The rules that stop objects from being overwritten or deleted for a time.
+ *
+ * Follows the blueprint `cloudflare/r2/lock` at version 1.0.0.
+ */
+export const R2BucketLockConfiguration = r2BucketLockConfiguration
+  .defineSchema(r2BucketLockConfigurationItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    create: async (params) => {
+      try {
+        await r2.putBucketLock(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetBucketLockOutput | undefined;
+      try {
+        output = await r2.getBucketLock(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getBucketLock);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "R2BucketLockConfiguration was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await r2.putBucketLock(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await r2.deleteBucketLock(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteBucketLock);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2BucketLockConfigurationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2BucketLockConfigurationInstance = InstanceType<
+  typeof R2BucketLockConfiguration
+>;

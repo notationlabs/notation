@@ -1,0 +1,281 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  AddEventNotificationRulesInput,
+  DeleteEventNotificationRulesInput,
+  GetEventNotificationRulesOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/event-notification";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2EventNotificationKey = {
+  AccountId: string;
+  BucketName: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  QueueId: string;
+};
+
+export type R2EventNotificationCreateParams = {
+  AccountId: string;
+  BucketName: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  QueueId: string;
+  Rules: v.InferOutput<(typeof r2EventNotificationItems)["Rules"]["value"]>;
+};
+
+export type R2EventNotificationUpdateParams = {
+  Rules: v.InferOutput<(typeof r2EventNotificationItems)["Rules"]["value"]>;
+};
+
+export type R2EventNotificationReadResult = {
+  QueueName?: string;
+};
+
+export type R2EventNotificationSchema = {
+  Key: R2EventNotificationKey;
+  CreateParams: R2EventNotificationCreateParams;
+  UpdateParams: R2EventNotificationUpdateParams;
+  ReadResult: R2EventNotificationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2EventNotificationDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: depend on cloudflare/queues/queue, which has no resource in the package
+//   yet.
+const r2EventNotification = resource<R2EventNotificationSchema>({
+  type: "cloudflare/r2/R2EventNotification",
+  provider: "@notation/cloudflare/resources",
+  // The bucket can't be deleted while it has rules.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const r2EventNotificationItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 10085 not found.
+  /** The bucket that the configuration belongs to. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The jurisdiction of the bucket, sent in the `cf-r2-jurisdiction` header. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: when the cloudflare/queues/queue doesn't exist, Cloudflare refuses
+  //   the call with 11000 not found.
+  // TODO: The reads return the queue ID with hyphens, while the Queues calls
+  //   return it without them. These calls accept both forms.
+  /** The queue that receives the messages. */
+  QueueId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The queue's name. */
+  QueueName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: A rule can't be changed in place. PUT of the same filters with
+  //   another description is refused as an overlap, so delete the rule and then
+  //   add the new one.
+  // TODO: PUT refuses a rule that can match the same event as another rule of
+  //   the same queue, and then adds none of the request's rules.
+  // TODO: Rules on different queues can match the same events.
+  // TODO: `ruleId` and `createdAt` in a PUT rule are ignored.
+  // TODO: rules[].actions: check: At least one of `PutObject`, `CopyObject`,
+  //   `DeleteObject`, `CompleteMultipartUpload`, `AbortMultipartUpload`,
+  //   `LifecycleDeletion`, without duplicates.
+  // TODO: rules[].actions: `AbortMultipartUpload` is accepted as an action
+  //   although the API model doesn't list it.
+  // TODO: rules[].actions: Which events a `LifecycleDeletion` or
+  //   `AbortMultipartUpload` rule delivers.
+  // TODO: rules[].actions: `PutObject`, `CopyObject` and
+  //   `CompleteMultipartUpload` match objects that are created or overwritten.
+  //   `DeleteObject` and `LifecycleDeletion` match objects that are removed.
+  // TODO: rules[].actions: A message for a delete has no object size or ETag,
+  //   and a message for a copy names the source object.
+  // TODO: rules[].ruleId: an output inside an input value, left out.
+  // TODO: rules[].createdAt: an output inside an input value, left out.
+  // TODO: GET
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+  //   doesn't return it.
+  /** The rules of this queue for this bucket. */
+  Rules: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The object actions that send a message.
+         *
+         * Constraint: At least one of `PutObject`, `CopyObject`, `DeleteObject`, `CompleteMultipartUpload`, `AbortMultipartUpload`, `LifecycleDeletion`, without duplicates.
+         */
+        actions: v.array(v.picklist(values["rules[].actions"])),
+        /**
+         * Only keys with this prefix send a message.
+         *
+         * Default: ``.
+         */
+        prefix: v.optional(v.string()),
+        /**
+         * Only keys with this suffix send a message.
+         *
+         * Default: ``.
+         */
+        suffix: v.optional(v.string()),
+        /**
+         * A label for the rule.
+         *
+         * Default: the read leaves it out.
+         */
+        description: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: R2EventNotificationCreateParams,
+): AddEventNotificationRulesInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  queue_id: params.QueueId,
+  rules: params.Rules?.map((entry) => ({
+    actions: entry.actions,
+    prefix: entry.prefix,
+    suffix: entry.suffix,
+    description: entry.description,
+  })),
+});
+
+const updateRequest = (
+  key: R2EventNotificationKey,
+  params: R2EventNotificationUpdateParams,
+): DeleteEventNotificationRulesInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  queue_id: key.QueueId,
+  ruleIds: params.Rules?.map((entry) => entry.ruleId),
+});
+
+const keyRequest = (key: R2EventNotificationKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  queue_id: key.QueueId,
+});
+
+const readParams = (output: GetEventNotificationRulesOutput) => ({
+  QueueName: output.queueName,
+});
+
+/**
+ * The rules by which a bucket sends a message to a queue when its objects
+ * change.
+ *
+ * Follows the blueprint `cloudflare/r2/event-notification` at version 1.1.0.
+ */
+export const R2EventNotification = r2EventNotification
+  .defineSchema(r2EventNotificationItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "unknown", with 11020
+    //   refused.
+    // TODO: A queue received a message for an upload that a rule matched.
+    // TODO: The queue lists the bucket in its `producers` while it has rules.
+    // TODO: Messages are only processed if the queue has a consumer, either a
+    //   Worker or an HTTP pull consumer. A rule can be added to a queue that has
+    //   none.
+    create: async (params) => {
+      try {
+        await r2.addEventNotificationRules(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetEventNotificationRulesOutput | undefined;
+      try {
+        output = await r2.getEventNotificationRules(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getEventNotificationRules);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2EventNotification was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make DELETE
+    //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+    //   only when rules are removed or changed.
+    // TODO: after DELETE
+    //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id},
+    //   make PUT
+    //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+    //   when rules are added or changed.
+    update: async (key, _patch, params) => {
+      try {
+        await r2.deleteEventNotificationRules(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: After the rule was deleted, an upload sent no message within 30
+    //   seconds.
+    // TODO: the request of DELETE
+    //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+    //   leaves out ruleIds[], since the request is built from the key.
+    delete: async (key) => {
+      try {
+        await r2.deleteEventNotificationRules(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteEventNotificationRules);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2EventNotificationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    BucketName: deps.bucket.output.BucketName,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+  }));
+
+export type R2EventNotificationInstance = InstanceType<
+  typeof R2EventNotification
+>;

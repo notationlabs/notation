@@ -165,7 +165,7 @@ const readParams = (output: GetConcurrencyKeyOutput) => ({
  * An account-wide limit on simultaneous steps that name the key. A grouped key
  * applies the limit separately to each group.
  *
- * Follows the blueprint `cloudflare/workflows/concurrency-key` at version 1.0.0.
+ * Follows the blueprint `cloudflare/workflows/concurrency-key` at version 1.1.0.
  */
 export const WorkflowsConcurrencyKey = workflowsConcurrencyKey
   .defineSchema(workflowsConcurrencyKeyItems)

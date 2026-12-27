@@ -42,6 +42,9 @@ export type VectorizeMetadataIndexDependencies = {
   index: VectorizeIndexInstance;
 };
 
+// TODO: The property name can be reused once Cloudflare has processed the
+//   delete. While the delete is queued, Cloudflare refuses a create for the
+//   property with 40004, whichever type it requests.
 const vectorizeMetadataIndex = resource<VectorizeMetadataIndexSchema>({
   type: "cloudflare/vectorize/VectorizeMetadataIndex",
   provider: "@notation/cloudflare/resources",
@@ -77,7 +80,9 @@ const vectorizeMetadataIndexItems = {
   //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/delete
   //   with 40026 invalid input: A name containing an unpaired UTF-16 surrogate.
   // TODO: Cloudflare refuses in POST
-  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create,
+  //   POST
+  //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/delete
   //   with 40002 invalid input: An empty name or a name longer than 512 bytes.
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/vectorize/v2/indexes/{index_name}/metadata_index/create
@@ -111,8 +116,6 @@ const vectorizeMetadataIndexItems = {
   //   with 40026 invalid input: integer.
   // TODO: List returns String, Number or Bool, whichever accepted spelling the
   //   create request used.
-  // TODO: Create also accepts the capitalized spellings, including Boolean, and
-  //   the short forms num and bool.
   // TODO: Numeric metadata indexes use float64 precision.
   // TODO: To change the type, delete the metadata index, wait for Cloudflare to
   //   process the deletion and create it again.
@@ -159,7 +162,7 @@ const readParams = (
  * A lookup on a metadata property for filtering similarity searches in a
  * Vectorize index.
  *
- * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.3.0.
+ * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.5.0.
  */
 export const VectorizeMetadataIndex = vectorizeMetadataIndex
   .defineSchema(vectorizeMetadataIndexItems)
@@ -176,6 +179,10 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndex
     // TODO: Cloudflare can queue creates beyond the limit of ten and return a
     //   mutation ID for each. It keeps ten metadata indexes and drops the rest
     //   without an error, so check the list after processing.
+    // TODO: When the index already has ten metadata indexes, a create for a
+    //   property that has one fails with the quota error 40003 instead of 40004.
+    //   A queued delete does not make room until Cloudflare processes it. Until
+    //   then, a create for any property fails with 40003.
     // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
     //   an "already exists" error, and deploy takes the existing resource over.
     //   Throw another error in the catch to fail instead.
@@ -209,6 +216,12 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndex
       return { ...key, ...readParams(entry) };
     },
 
+    // TODO: While the create of a property is queued, Cloudflare refuses a
+    //   delete of that property with 40005. The refused delete does not cancel
+    //   the create, so the metadata index appears in the list later. To remove
+    //   it, wait for Cloudflare to process the create, then delete it.
+    // TODO: While a delete is queued, Cloudflare accepts another delete of the
+    //   same property and returns a new mutation ID.
     delete: async (key) => {
       try {
         await vectorize.deleteMetadataIndex(deleteRequest(key));

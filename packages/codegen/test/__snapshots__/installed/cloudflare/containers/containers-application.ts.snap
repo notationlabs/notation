@@ -302,7 +302,9 @@ const containersApplicationItems = {
   //   image that the registry doesn't have.
   // TODO: configuration.image: A rollout starts only when the configuration
   //   changes, so a new image pushed under the same tag isn't rolled out. An
-  //   image pinned by its digest changes with each push.
+  //   image pinned by its digest changes with each push. This is inferred from
+  //   Cloudflare's docs, which say that a deploy with no effective container
+  //   changes starts no rollout; no test pushed a new image under the same tag.
   // TODO: configuration.image: A PATCH accepts `configuration.image`, which the
   //   API model doesn't list for it, and ignores it.
   // TODO: configuration.instance_type: Cloudflare refuses when
@@ -609,7 +611,7 @@ const readParams = (output: GetApplicationOutput) => ({
  * Runs container instances for the objects of a Durable Object namespace, from
  * an image, with a configuration that rollouts change.
  *
- * Follows the blueprint `cloudflare/containers/application` at version 1.5.0.
+ * Follows the blueprint `cloudflare/containers/application` at version 1.7.0.
  */
 export const ContainersApplication = containersApplication
   .defineSchema(containersApplicationItems)
@@ -619,7 +621,9 @@ export const ContainersApplication = containersApplication
     //   POST: a deployed version of the namespace's Worker must list the class in
     //   `containers`. Otherwise the POST is refused with 400 1607.
     // TODO: In most of the tests' runs the GET found a new application at once.
-    //   Once in about ten it answered 404 1609 for about a second.
+    //   Once in about ten it answered 404 1609 for about a second. The frequency
+    //   and the length of the lag come from what runs showed: the test asserts
+    //   only that the GET finds each new application within 10 seconds.
     // TODO: Until the version that makes the namespace returns, a POST on the
     //   namespace is refused with 400 1606, the answer for a namespace that will
     //   never exist. Once the version has returned, the same POST, sent again on
@@ -682,11 +686,14 @@ export const ContainersApplication = containersApplication
     // TODO: The rollout's call returns once the rollout has started, before the
     //   configuration changes. The GET gives the new configuration and version
     //   only when the rollout completes, in the read that leaves out
-    //   `active_rollout_id`. In the tests' passing runs on 2026-12-10, a
-    //   `full_auto` rollout of an application without instances completed within
-    //   17 seconds, and of an application with 1 instance in 32 to 125 seconds:
-    //   32 to 48 seconds in the earlier runs, and 62 seconds (a rollout that
-    //   replaced another) and 124 seconds in the later run.
+    //   `active_rollout_id`.
+    // TODO: Rollouts take seconds without instances and can take minutes with
+    //   them. In passing runs on 2026-12-10, a `full_auto` rollout of an
+    //   application without instances completed within 17 seconds, and of an
+    //   application with 1 instance in 32 to 125 seconds: 32 to 48 seconds in the
+    //   earlier runs, and 62 seconds (a rollout that replaced another) and 124
+    //   seconds in the later run. The tests print these times and don't assert
+    //   them, so don't treat them as bounds.
     // TODO: A `full_auto` rollout moves to its next step only when enough
     //   instances of the new version are healthy, and has no time limit that the
     //   tests found. When the instance of the new version failed, the rollout
@@ -710,7 +717,9 @@ export const ContainersApplication = containersApplication
       }
     },
 
-    // TODO: The DELETE answers before the instances have stopped.
+    // TODO: The DELETE answers before the instances have stopped. This is
+    //   inferred from the DELETE's message, which says that it might take a while
+    //   for all instances to shut down; no test watched the instances.
     // TODO: A DELETE while a rollout is active, `pending` or `progressing`, is
     //   accepted with the same answer, and the application is gone at once. The
     //   rollout's own GET still answers afterwards, with the status that the
