@@ -8,7 +8,7 @@ function inline(text) {
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/:([\w-]+): ?/g, (text, name) => (isIcon(name) ? icon(name) : text))
-    .replace(/\[([^\]]+)\]\((\/[^)]*)\)/g, '<a href="$2">$1</a>');
+    .replace(/\[([^\]]+)\]\(((?:\/|https?:\/\/)[^)]*)\)/g, '<a href="$2">$1</a>');
 }
 
 function markdown(text) {

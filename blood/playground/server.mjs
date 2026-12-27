@@ -160,42 +160,41 @@ function queue(job) {
 }
 
 const HIDDEN = /\.Sim$|\.(derive|declare|sim)_|\.(allow|policy|offer_to_lambda|lambda_resource)\b|\.(Infra|Provider)\.|\.Provider$/;
+const SDK = new Set([
+  "App", "Error", "Infra", "SharedState", "StateToken", "StateSecret", "StateKey",
+  "ResourceType", "ResourceRef", "ResourceOptions", "StatelessType", "StatelessRef",
+  "StatelessOptions", "output", "optional_output", "state_output", "credential",
+  "all", "Output", "Joined", "Derived", "Credential", "StateOutput", "env", "dotenv",
+  "one_password", "infisical", "bundle", "BundleOptions", "file", "zip", "value",
+  "params", "Request", "Response", "ResponseOptions",
+]);
 
-/** The public API, from `blood map`. */
+/** Load the names and the full definitions in two compiler calls. */
 async function reference() {
-  const patterns = ["aws.*", "cloudflare.*", "notation.App", "notation.Error", "notation.Infra"];
-  const groups = await Promise.all(
-    patterns.map(async (pattern) => {
-      const { stdout } = await run(
-        "blood",
-        ["map", "--json", "--sig", "--docs", pattern],
-        { cwd: BLOOD, maxBuffer: 1 << 24 },
-      );
-      return JSON.parse(stdout).sigs.filter(
-        (item) =>
-          item.visibility === "pub" &&
-          item.kind !== "impl" &&
-          !HIDDEN.test(item.name) &&
-          (pattern.endsWith("*") || item.name === pattern),
-      );
-    }),
+  const options = { cwd: BLOOD, maxBuffer: 1 << 24 };
+  const { stdout } = await run(
+    "blood",
+    ["map", "--json", "--sig", "--docs", "aws.*", "cloudflare.*", "notation.*"],
+    options,
   );
-  return Promise.all(
-    groups.flat().map(async ({ name, kind, sig, doc }) => {
-      const whole = kind === "service" || /Options$|\.App$/.test(name);
-      return { name, sig: whole ? await definition(name) : sig, doc };
-    }),
+  const entries = JSON.parse(stdout).sigs.filter(
+    ({ name, kind, visibility, file }) =>
+      visibility === "pub" &&
+      kind !== "impl" &&
+      !/(?:\/resources\/|\/(?:client|resources|simulated_fetch)\.blood$)/.test(file) &&
+      !HIDDEN.test(name) &&
+      (!name.startsWith("notation.") || SDK.has(name.split(".")[1])),
   );
-}
-
-async function definition(name) {
-  const { stdout } = await run("blood", ["show", name], { cwd: BLOOD });
-  const lines = stdout
-    .split("\n")
-    .filter((line) => /^\s*\d+ \| /.test(line))
-    .map((line) => line.replace(/^\s*\d+ \| /, ""));
-  const start = lines.findIndex((line) => line.startsWith("pub "));
-  return lines.slice(start).join("\n").trimEnd();
+  const whole = entries
+    .filter(({ kind }) => ["service", "struct", "enum"].includes(kind))
+    .map(({ name }) => name);
+  const definitions = await run("blood", ["show", "--json", ...whole], options);
+  const byName = new Map(JSON.parse(definitions.stdout).items.map(({ name, text }) => {
+    const start = text.search(/^pub /m);
+    if (start < 0) throw new Error(`No public definition for ${name}`);
+    return [name, text.slice(start).trimEnd()];
+  }));
+  return entries.map(({ name, sig, doc }) => ({ name, sig: byName.get(name) ?? sig, doc }));
 }
 
 const docs = () =>
@@ -239,7 +238,7 @@ const routes = {
   ),
   "GET /files": () => files(),
   "GET /pages": () => docs(),
-  "GET /reference": () => reference(),
+  "GET /reference": () => queue(reference),
   "GET /changes": (request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write("retry: 500\n\n");
