@@ -9,6 +9,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/r2/event-notification";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
+import { Queue } from "src/resources/queues/queue";
 import { bucketLagError } from "./bucket-lag";
 import { inBucketQueue } from "./bucket-queue";
 import { bucketRequest } from "./bucket-request";
@@ -107,8 +108,9 @@ export type R2EventNotificationDependencies = {
 const r2EventNotification = resource<R2EventNotificationSchema>({
   type: "cloudflare/r2/R2EventNotification",
   provider: "@notation/cloudflare/resources",
-  // Cloudflare refuses to delete a bucket that has event notification rules.
-  blocksDeleteOf: [R2Bucket.type],
+  // Cloudflare refuses to delete a bucket that has event notification rules,
+  // and a queue that a bucket has rules for.
+  blocksDeleteOf: [R2Bucket.type, Queue.type],
 });
 
 const r2EventNotificationSchema = r2EventNotification.defineSchema({
@@ -134,8 +136,9 @@ const r2EventNotificationSchema = r2EventNotification.defineSchema({
     value: jurisdictionSchema,
   },
   /**
-   * The ID of the queue that gets the messages: 32 hexadecimal digits, with or
-   * without the hyphens of a UUID. The queue's name isn't accepted.
+   * The ID of the queue that gets the messages, such as the `QueueId` output
+   * of a `Queue`: 32 hexadecimal digits, with or without the hyphens of a
+   * UUID. The queue's name isn't accepted.
    */
   QueueId: {
     propertyType: "param",

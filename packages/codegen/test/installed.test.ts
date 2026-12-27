@@ -73,13 +73,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
-  "cloudflare/queues/event-subscription": [
-    "TS2307 Cannot find module 'src/api/queues'",
-  ],
-  "cloudflare/queues/queue-tags": [
-    "TS2307 Cannot find module 'src/api/queues'",
-  ],
-  "cloudflare/queues/queue": ["TS2307 Cannot find module 'src/api/queues'"],
   "cloudflare/r2/catalog": [
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
