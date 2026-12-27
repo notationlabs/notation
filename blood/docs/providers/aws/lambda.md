@@ -67,7 +67,7 @@ page.add_env([("API_KEY", .Secret(key))])
 
 ::
 
-Use `.Output(ref)` for another resource's output, `.Joined(parts)` for text assembled from outputs and `.Secret(key)` for a [credential](../../core/secrets.md). Use a different name for each binding. Lambda limits the serialized environment to 4,096 bytes. `aws.Env.get` fails with `aws.MissingVariable` for a name outside the declaration.
+Use `.Output(ref)` for another resource's output, `.Joined(parts)` for text assembled from outputs, `.Derived(label)` for a [calculated string](../../core/outputs-and-contributions.md#transform-an-output) and `.Secret(key)` for a [credential](../../core/secrets.md). Use a different name for each binding. Lambda limits the serialized environment to 4,096 bytes. `aws.Env.get` fails with `aws.MissingVariable` for a name outside the declaration.
 
 With a [credential](../../core/secrets.md), state records the source and version. Changing a different variable preserves the current secret in Lambda. Drift detection can see that a key disappeared. It cannot tell that someone replaced the value under the same key. To restore that value, change the credential version and deploy again.
 

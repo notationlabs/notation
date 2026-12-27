@@ -8,6 +8,14 @@ During planning, the engine resolves a reference against the known instances. Cr
 
 A TypeScript provider can return an `outputRef` from `deriveParams`. That keeps an unknown field separate from unrelated settings. For example, a Lambda can have a pending code hash and role while its package type is already known. Reading a missing output directly during derivation can instead make the whole derivation provisional.
 
+## Derived values
+
+The manifest carries the input to each `map` and the position of the callback in declaration order. The callback itself stays in the compiled app. `notation.all` groups its inputs in an ordered list. Either operation yields one unknown value while any input is pending.
+
+For a known input, both engines run the compiled declaration program with `NOTATION_CHECK=1` and the chosen stage. They pass the request on standard input. `Infra.Program` matches the position and checks the original input expression before letting the callback run. `derived.blood` decodes the argument and rejects references in the result. An argument that fails to decode stops the operation.
+
+On the TypeScript path, `packages/cli/src/blood.ts` builds the same expressions with `all` and `map` from `@notation/resource`. The TypeScript evaluator is synchronous, so the call to the compiled program is synchronous too. These callbacks should be short and have no side effects.
+
 ## Recorded outputs
 
 `recorded.blood` builds a snapshot for every target that a state reference can read. The target must be in the manifest and the field must be stable for the lifetime of the instance.

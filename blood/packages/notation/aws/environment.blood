@@ -6,6 +6,7 @@ pub enum Variable {
     Text(str)
     Output(notation.Output)
     Joined(notation.Joined)
+    Derived(notation.Derived)
     Secret(notation.Credential)
 }
 
@@ -74,6 +75,7 @@ priv fn add_variables(id: str, entries: Vec<(str, Variable)>) needs { notation.I
             .Text(text) => notation.value(text),
             .Output(ref) => notation.value(ref),
             .Joined(parts) => notation.value(parts),
+            .Derived(mapped) => notation.value(mapped),
             .Secret(secret) => notation.value(secret),
         })
     }

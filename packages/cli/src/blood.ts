@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rename } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
@@ -13,11 +13,16 @@ import {
   type Deployment,
 } from "@notation/core";
 import {
+  all,
   isCredentialRef,
+  isDerived,
+  isOutputRef,
   StatelessSecret,
   text,
   type BaseResource,
+  type Derived,
   type Input,
+  type OutputRef,
   type ParamChecks,
   type ResourceGroupRef,
   type ResourceType,
@@ -114,8 +119,44 @@ function isObject(value: unknown): value is Fields {
 type Owner = Pick<BaseResource, "id" | "outputRef" | "credentials">;
 type Lookup = (id: string) => Owner;
 
-function input(value: unknown, lookup: Lookup): unknown {
-  if (Array.isArray(value)) return value.map((item) => input(item, lookup));
+function derivable(value: unknown): OutputRef | Derived {
+  if (isDerived(value) || (isOutputRef(value) && value.kind === "output")) {
+    return value;
+  }
+  throw new Error("Expected an output or a derived value from Blood");
+}
+
+// Derived.map runs synchronously. Pass just the resolved argument to the
+// declaration program, which holds the callback and its captured values.
+function mapped(mapping: Fields, value: unknown, stage: string) {
+  const result: unknown = JSON.parse(
+    execFileSync(fromProjectRoot(".notation/build/infra.bin"), {
+      env: { ...process.env, NOTATION_STAGE: stage, NOTATION_CHECK: "1" },
+      input: JSON.stringify({
+        id: "map",
+        param: String(mapping.index),
+        mapping,
+        value,
+      }),
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    }),
+  );
+  if (
+    !isObject(result) ||
+    typeof result.problem !== "string" ||
+    !("value" in result)
+  ) {
+    throw new Error("Missing result from the Blood map callback");
+  }
+  if (result.problem) throw new Error(result.problem);
+  return result.value;
+}
+
+function input(value: unknown, lookup: Lookup, stage: string): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => input(item, lookup, stage));
+  }
   if (!isObject(value)) return value;
   if (Object.keys(value).length === 1) {
     const ref = value.$output ?? value.$credential ?? value.$state;
@@ -142,16 +183,30 @@ function input(value: unknown, lookup: Lookup): unknown {
       }
       return resource.outputRef(ref.name);
     }
+    if (isObject(value.$derived)) {
+      const mapping = value.$derived;
+      const source = input(mapping.input, lookup, stage);
+      if (Array.isArray(source) && mapping.index === undefined) {
+        return all(source.map(derivable));
+      }
+      if (!Number.isSafeInteger(mapping.index)) {
+        throw new Error("Missing map callback index in the Blood manifest");
+      }
+      return derivable(source).map((item) => mapped(mapping, item, stage));
+    }
     if (Array.isArray(value.$text)) {
       return value.$text.reduce(
         (prefix: Input<string>, part) =>
-          text`${prefix}${input(part, lookup) as Input<string | number>}`,
+          text`${prefix}${input(part, lookup, stage) as Input<string | number>}`,
         "",
       );
     }
   }
   return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [name, input(item, lookup)]),
+    Object.entries(value).map(([name, item]) => [
+      name,
+      input(item, lookup, stage),
+    ]),
   );
 }
 
@@ -266,7 +321,7 @@ async function declareBloodGraph(manifest: Manifest) {
     }
     const { config, dependencies } = options(node, lookup);
     return new Resource(id, {
-      config: input(config, lookup) as Fields,
+      config: input(config, lookup, manifest.stage) as Fields,
       dependencies,
       ...(node.checks?.length && { checks: bloodChecks(node, manifest.stage) }),
     });
@@ -281,7 +336,7 @@ async function declareBloodGraph(manifest: Manifest) {
     }
     for (const [key, field] of Object.entries(node.collected ?? {})) {
       for (const part of field.parts) {
-        resource.contribute({ [key]: input(part, lookup) });
+        resource.contribute({ [key]: input(part, lookup, manifest.stage) });
       }
     }
   }
@@ -367,7 +422,7 @@ async function declareStateless(manifest: Manifest) {
         delete config.BoundDurableObjects;
       }
     }
-    const fields = input(config, lookup) as Fields;
+    const fields = input(config, lookup, manifest.stage) as Fields;
     if (
       node.type === "cloudflare/workers/WorkerScript" &&
       isObject(fields.Secrets)

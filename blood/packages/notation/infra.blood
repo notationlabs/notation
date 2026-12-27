@@ -12,6 +12,8 @@ pub service Infra {
     fn declare(move resource: Resource)
     fn declared(id: str) -> bool
     fn check(id: str, param: str, validate: fn(str) -> str)
+    fn mapping(input: std.json.Value) -> (u64, Option<std.json.Value>)
+    fn answer(move result: CheckResult)
     /// Adds to a param of a resource that is already declared. See `merge`.
     fn contribute(id: str, param: str, value: std.json.Value)
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
@@ -57,6 +59,7 @@ priv struct Run {
     priv offers: Vec<Offer>
     priv problems: Vec<str>
     priv check: Option<CheckInput>
+    priv mappings: u64 = 0
     priv result: CheckResult = CheckResult { problem: "No matching parameter check in the app" }
 }
 
@@ -187,6 +190,9 @@ priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
                 problems.push("A state output can only be used in a contribution to ${resource.id}")
             }
             for input in resource.inputs(name) {
+                if invalid_derivation(input) {
+                    problems.push("A credential or state reference in ${resource.id}.$name must be passed whole")
+                }
                 for ref in references(input, true) {
                     if !ids.contains(ref.resource) {
                         problems.push("${resource.id} reads state for ${ref.resource}, which isn't declared")
@@ -411,7 +417,7 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
 
     fn check(id: str, param: str, validate: fn(str) -> str) {
         std.sync.Shared.with_mutex(run) { mut r =>
-            if r.check is .Some(input) && input.id == id && input.param == param {
+            if r.check is .Some(input) && input.mapping.is_none() && input.id == id && input.param == param {
                 r.result.problem = validate(input.value.encode()).clone()
             }
             let found = false
@@ -426,6 +432,26 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
                 r.problems.push("No resource $id to check")
             }
         }
+    }
+
+    fn mapping(input: std.json.Value) -> (u64, Option<std.json.Value>) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let index = r.mappings
+            r.mappings += 1
+            let resolved: Option<std.json.Value> = .None
+            if r.check is .Some(query) && query.mapping is .Some(target) && target.index == .Some(index) {
+                if same(target.input, input) {
+                    resolved = .Some(query.value.clone())
+                } else {
+                    r.result.problem = "The inputs to map changed. Declare the outputs in the same order on each run."
+                }
+            }
+            (index, move resolved)
+        }
+    }
+
+    fn answer(move result: CheckResult) {
+        std.sync.Shared.with_mutex(run) { mut r => r.result = move result }
     }
 
     fn declared(id: str) -> bool {

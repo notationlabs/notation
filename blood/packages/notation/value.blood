@@ -140,6 +140,15 @@ pub struct Joined {
 }
 
 // TypeScript: toCanonicalOutputRefs and sortContributions in packages/resource.
+priv fn describe_input(item: std.json.Value) -> str {
+    if item.get_view("$$output") is .Some(ref) {
+        let id = at(ref, "resource").as_str() ?? ""
+        let name = at(ref, "name").as_str() ?? ""
+        return "$id.$name"
+    }
+    canonical_input(item).as_str() ?? item.encode()
+}
+
 priv fn canonical_input(input: std.json.Value) -> std.json.Value {
     for marker in ["$$output", "$$state", "$$credential"] {
         if input.get_view(marker) is .Some(ref) {
@@ -147,6 +156,14 @@ priv fn canonical_input(input: std.json.Value) -> std.json.Value {
             let name = at(ref, "name").as_str() ?? ""
             return value("<output $id.$name>")
         }
+    }
+    if input.get_view("$$derived") is .Some(mapping) {
+        let argument = at(mapping, "input")
+        if mapping.get_view("index").is_some() {
+            return value("<map of ${describe_input(argument)}>")
+        }
+        let names = [describe_input(ref) for ref in items(argument)]
+        return value("<all of ${std.text.join(names, ", ")}>")
     }
     if input.get_view("$$text") is .Some(parts) {
         let out = ""

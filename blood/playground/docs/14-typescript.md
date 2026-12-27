@@ -61,6 +61,7 @@ This page lists what each part of the Blood version replaces.
 | `Secrets: { KEY: source.credentials.value }` | `bindings: [("KEY", .Secret(source))]` |
 | `state: false` | [`stateless: true`](/docs/config) in `notation.App` |
 | `queue.outputRef("QueueArn")` | `notation.output("sqs-queue:orders", "QueueArn")` |
+| `queue.url.map(fn)`, `all([queue.url, queue.arn])` | `queue.url().map { url: str => … }`, `notation.all([queue.url(), queue.arn()])` |
 | `queue["~state"].outputRef("QueueArn")` | `notation.state_output("sqs-queue:orders", "QueueArn")` |
 | `notation.config.ts` | `notation.App`, passed in `main` |
 

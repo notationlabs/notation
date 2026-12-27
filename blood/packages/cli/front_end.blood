@@ -96,7 +96,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         known: Map<str, notation.Instance>,
         evaluation: Evaluation,
     ) -> Inputs fails { EngineError } {
-        let inputs = resolve_params(resource, known, evaluation)?
+        let inputs = resolve_params(resource, known, evaluation, stage, mode)?
         if !evaluation.apply {
             check_inputs(resource, inputs.params, stage, mode)?
         }

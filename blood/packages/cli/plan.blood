@@ -118,6 +118,12 @@ priv fn contains_marker(value: std.json.Value, name: str) -> bool {
     }
 }
 
+priv struct Field {
+    priv name: str
+    priv stage: Option<str>
+    priv mode: BuildMode
+}
+
 /// Puts the outputs of `known` in place of the references to them. A reference
 /// to any other resource becomes `{"$unknown": "after-apply"}`.
 priv fn resolve(
@@ -125,7 +131,8 @@ priv fn resolve(
     resource: notation.Resource,
     known: Map<str, notation.Instance>,
     evaluation: Evaluation,
-) -> Option<std.json.Value> needs { Cloud } fails { EngineError } {
+    field: Field,
+) -> Option<std.json.Value> needs { Cloud, std.sys.Process } fails { EngineError } {
     if value.get_view("$$state") is .Some(ref) {
         return previous_output(ref, evaluation)?
     }
@@ -145,17 +152,47 @@ priv fn resolve(
             return .Some(unknown())
         }
     }
+    if value.get_view("$$derived") is .Some(expression) {
+        let mapping = std.json.decode<notation.Computation>(expression.encode()) ?? fail EngineError {
+            message: "Invalid computation for ${resource.id}.${field.name}",
+        }
+        let resolved = resolve(mapping.input, resource, known, evaluation, field)? ?? return .None
+        if has_unknown(resolved) {
+            return .Some(unknown())
+        }
+        if contains_credential(resolved) || contains_marker(resolved, "~physicalName") {
+            fail EngineError { message: "A credential or a resource's own name must be passed whole" }
+        }
+        if mapping.index.is_none() {
+            return .Some(move resolved)
+        }
+        let query = notation.CheckInput {
+            id: resource.id.clone(), param: field.name.clone(), value: plain(resolved), mapping: .Some(move mapping),
+        }
+        let result = ask_check(query, field.stage, field.mode)?
+        if !result.problem.is_empty() {
+            fail EngineError { message: "Invalid ${resource.id}.${field.name}. ${result.problem}" }
+        }
+        return .Some(literal(result.value))
+    }
     if value.get_view("$$text") is .Some(parts) {
         let text = ""
         for part in notation.items(parts) {
-            let resolved = resolve(part, resource, known, evaluation)? ?? return .None
+            let resolved = resolve(part, resource, known, evaluation, field)? ?? return .None
             if has_unknown(resolved) {
                 return .Some(unknown())
             }
             if contains_credential(resolved) || resolved.get_view("~physicalName").is_some() {
                 fail EngineError { message: "A credential or a resource's own name must be passed whole" }
             }
-            text.push(resolved.as_str() ?? resolved.encode())
+            if resolved is .Number { .. } {
+                let number = resolved.encode()
+                text.push(if number.ends_with(".0") { number[0..number.len() - 2].clone() } else { number.clone() })
+            } else if resolved.as_str() is .Some(piece) {
+                text.push(piece)
+            } else {
+                fail EngineError { message: "Joined text for ${resource.id}.${field.name} needs strings or numbers" }
+            }
         }
         return .Some(notation.value(text))
     }
@@ -163,7 +200,7 @@ priv fn resolve(
         .List { items } => {
             let out: Vec<std.json.Value> = []
             for i in 0..items.len() {
-                if resolve(items[i], resource, known, evaluation)? is .Some(item) {
+                if resolve(items[i], resource, known, evaluation, field)? is .Some(item) {
                     out.push(item.clone())
                 }
             }
@@ -173,7 +210,7 @@ priv fn resolve(
             let names: Vec<str> = []
             let out: Vec<std.json.Value> = []
             for i in 0..values.len() {
-                if resolve(values[i], resource, known, evaluation)? is .Some(item) {
+                if resolve(values[i], resource, known, evaluation, field)? is .Some(item) {
                     names.push(keys[i].clone())
                     out.push(item.clone())
                 }
@@ -188,14 +225,17 @@ pub fn resolve_params(
     resource: notation.Resource,
     known: Map<str, notation.Instance>,
     evaluation: Evaluation,
-) -> Inputs needs { Cloud } fails { EngineError } {
+    stage: Option<str>,
+    mode: BuildMode,
+) -> Inputs needs { Cloud, std.sys.Process } fails { EngineError } {
     let config: Map<str, std.json.Value> = Map.new()
     let out: Map<str, std.json.Value> = Map.new()
     for name in resource.params.keys_view() {
+        let target = Field { name: name.clone(), stage: stage.clone(), mode }
         let field: Option<std.json.Value> = .None
         if resource.collected.get_view(name) is .Some(inputs) {
             if inputs.base is .Some(base) {
-                field = resolve(base, resource, known, evaluation)?
+                field = resolve(base, resource, known, evaluation, target)?
                 if field is .Some(value) {
                     config.insert(name.clone(), value.clone())
                 }
@@ -205,7 +245,7 @@ pub fn resolve_params(
                     && !(ref.resource == resource.id && ref.name == notation.physical_field(resource.kind)) }) {
                     continue
                 }
-                let added = resolve(part, resource, known, evaluation)? ?? continue
+                let added = resolve(part, resource, known, evaluation, target)? ?? continue
                 let join = notation.joins_lists(name)
                 if field is .Some(before) && notation.conflict(before, added, join) is .Some(path) {
                     let key = if path.is_empty() { name.clone() } else { "$name.$path" }
@@ -217,7 +257,7 @@ pub fn resolve_params(
                 })
             }
         } else if resource.params.get_view(name) is .Some(value) {
-            field = resolve(value, resource, known, evaluation)?
+            field = resolve(value, resource, known, evaluation, target)?
             if field is .Some(resolved) {
                 config.insert(name.clone(), resolved.clone())
             }

@@ -6,6 +6,7 @@ pub enum Binding {
     Text(str)
     Output(notation.Output)
     Joined(notation.Joined)
+    Derived(notation.Derived)
     Json(std.json.Value)
     Secret(notation.Credential)
     /// A stateless Worker uses this value when it first takes ownership.
@@ -51,6 +52,7 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             .Json(json) => result.bindings.push(binding("json", name, [("json", json.clone())])),
             .Output(ref) => result.text.push(binding("plain_text", name, [("text", notation.value(ref))])),
             .Joined(parts) => result.text.push(binding("plain_text", name, [("text", notation.value(parts))])),
+            .Derived(mapped) => result.text.push(binding("plain_text", name, [("text", notation.value(mapped))])),
             .Secret(ref) => result.secrets.insert(name.clone(), notation.value(ref)),
             .InitialSecret(ref) => result.secrets.insert(name.clone(), object([("secret", notation.value(ref))])),
             .GenerateSecret { destination, bytes } => result.secrets.insert(name.clone(), object([

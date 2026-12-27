@@ -24,6 +24,26 @@ The `ORDERS` binding lets the home Worker call the orders Worker. `SERVICE_NAME`
 
 If a plan cannot know a value yet, it reports that the value will be available after applying the change. Deploy resolves the value again when the producer is ready.
 
+## Transform an output
+
+Give `map` a function to run when the output is ready. The home Worker can keep a label for the service it calls.
+
+```blood [infra/workers.blood]
+let label = orders.script_name().map { name: str => "Orders from $name" }
+home.add_bindings([("ORDER_LABEL", .Derived(label))])
+```
+
+Use `notation.all` when one calculation needs several outputs. The inputs arrive in the order you gave them. In the shop, both the queue URL and its ARN are strings. To pass them to checkout, change the declaration of the order route.
+
+```blood [infra/shop.blood]
+let details = notation.all([orders.url(), orders.arn()])
+let summary = details.map { fields: Vec<str> => "${fields[0]}|${fields[1]}" }
+let checkout = runtime.checkout.lambda_with(env: [("QUEUE_SUMMARY", .Derived(summary))])
+api.post("/orders", checkout)
+```
+
+Both engines can run the function during plan and again during deploy. It should compute the result from its inputs without performing any writes. See [References](../reference/references.md#derived-values) for supported values and restrictions.
+
 ## Contribute to a resource
 
 Another function can add configuration to an existing declaration. The shop could give the home page its own public URL.

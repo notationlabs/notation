@@ -24,11 +24,14 @@ pub struct CheckInput {
     pub id: str
     pub param: str
     pub value: std.json.Value
+    @std.Json(omit_empty)
+    pub mapping: Option<Computation> = .None
 }
 
 @derive(std.Json)
 pub struct CheckResult {
     pub problem: str
+    pub value: std.json.Value = .Null
 }
 
 priv fn read_check() -> Option<CheckInput> needs { std.sys.Env, std.sys.Stdio } {

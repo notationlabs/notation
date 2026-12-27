@@ -9,6 +9,8 @@ A reference names a field on a resource. The engine resolves it at a specific ti
 | `notation.state_output("worker:front", "ScriptName")` | Script name at the start of deployment | No new ordering edge |
 | `notation.credential(id, "value")` | A credential handle | Requires the issuer or source |
 | `notation.Joined { parts }` | Text assembled after resolution | Includes the dependencies of the parts |
+| `output.map { value: str => … }` | A value computed by the app | Waits for the input |
+| `notation.all([a, b])` | A list in input order | Waits for every input |
 
 ## Output references
 
@@ -29,7 +31,23 @@ let _ = runtime.checkout.lambda_with(
 )
 ```
 
-Use this form for non-secret text. A credential must occupy a supported credential field on its own. Use `.Secret(key)` to give it to a Lambda or Worker.
+Each part must resolve to a string or number. A credential must occupy a supported credential field on its own. Use `.Secret(key)` to give it to a Lambda or Worker.
+
+## Derived values
+
+`notation.Output`, `notation.Joined` and `notation.Derived` have a `map` method. The callback takes one argument. The declaration program decodes it as the type you give in the closure. The argument and result must implement `std.Json`. You can chain calls.
+
+```blood [infra/shop.blood]
+let stage = notation.Infra.stage()
+let label = orders.arn().map { arn: str => "$stage/$arn" }
+let size = label.map { name: str => name.len() }
+```
+
+Pass `.Derived(label)` for a string binding on a Worker or Lambda. Use `notation.value(size)` for a number in a JSON document. A map may return a list or struct, but the result must contain no further references.
+
+`notation.all` returns a `notation.Derived`. It accepts a list of outputs or derived values. Use `notation.value` on each input to mix both in one list. Decode different result types as `Vec<std.json.Value>`. See [Resource wiring](../core/outputs-and-contributions.md#transform-an-output) for an example with two strings.
+
+Keep the declarations in a consistent order each time the program runs. The engine passes the resolved input to the same callback in the compiled program. It can run more than once. A credential, a state reference or a resource's own generated name must be passed whole.
 
 ## State references
 

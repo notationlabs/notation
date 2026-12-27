@@ -61,7 +61,7 @@ Each binding has a name and a value. Use `bindings` at declaration time or pass 
 
 | Binding | Use from a handler that needs `cloudflare.Env` |
 | --- | --- |
-| `.Text("Shop")`, `.Output(ref)` or `.Joined(parts)` | `cloudflare.text("TITLE")` |
+| `.Text("Shop")`, `.Output(ref)`, `.Joined(parts)` or [`.Derived(label)`](../../core/outputs-and-contributions.md#transform-an-output) | `cloudflare.text("TITLE")` |
 | `.Json(notation.value(42u64))` | `cloudflare.json<u64>("LIMIT")?` |
 | [`.Secret(key)`](./secrets.md) | `cloudflare.text("API_KEY")` |
 | `.StoreSecret(secret)` | `cloudflare.store_secret("WEBHOOK")` |

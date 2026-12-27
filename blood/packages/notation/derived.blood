@@ -1,0 +1,96 @@
+namespace notation
+
+// TypeScript: packages/resource/src/output-ref.ts, Derived, all and map
+
+/// The declaration program runs the callback once the input is known.
+/// Only references and the position of the callback cross the graph.
+@derive(std.Json)
+pub struct Derived {
+    @std.Json(rename: "$$derived")
+    pub of: Computation
+}
+
+@derive(std.Json)
+pub struct Computation {
+    pub input: std.json.Value
+    @std.Json(omit_empty)
+    pub index: Option<u64> = .None
+}
+
+/// Wait for every input. Use a list of JSON values to mix different kinds
+/// of references, and decode the list in the callback.
+pub fn all<T: std.Json>(refs: [T]) -> Derived needs { Infra } {
+    let inputs: Vec<std.json.Value> = []
+    for i in 0..refs.len() {
+        let item = value(refs[i])
+        if item.get_view("$$output").is_none() && item.get_view("$$derived").is_none() && item.get_view("$$text").is_none() {
+            Infra.refuse("Give notation.all a list of outputs or derived values")
+        }
+        inputs.push(move item)
+    }
+    Derived { of: Computation { input: .List { items: inputs.items } } }
+}
+
+pub fn Output.map<T: std.Json, U: std.Json>(ref: Output, compute: T -> U) -> Derived needs { Infra } {
+    mapped(value(ref), compute)
+}
+
+pub fn Joined.map<T: std.Json, U: std.Json>(joined: Joined, compute: T -> U) -> Derived needs { Infra } {
+    mapped(value(joined), compute)
+}
+
+pub fn Derived.map<T: std.Json, U: std.Json>(derived: Derived, compute: T -> U) -> Derived needs { Infra } {
+    mapped(value(derived), compute)
+}
+
+priv fn mapped<T: std.Json, U: std.Json>(move input: std.json.Value, compute: T -> U) -> Derived needs { Infra } {
+    let (index, resolved) = Infra.mapping(input)
+    if resolved is .Some(raw) {
+        try {
+            let arg = std.json.decode<T>(raw.encode())?
+            let result = value(compute(arg))
+            if holds_reference(result) {
+                Infra.answer(CheckResult { problem: "A map callback must return data without references. Pass every input to notation.all." })
+            } else {
+                Infra.answer(CheckResult { problem: "", value: move result })
+            }
+        } catch {
+            std.json.Bad { field, expected, .. } => {
+                let path = if field is .Some(key) { " at $key" } else { "" }
+                Infra.answer(CheckResult { problem: "The map callback expected $expected$path" })
+            },
+        }
+    }
+    Derived { of: Computation { input: move input, index: .Some(index) } }
+}
+
+priv fn holds_reference(item: std.json.Value) -> bool {
+    for key in ["$$output", "$$credential", "$$state", "$$text", "$$derived", "$$unknown", "~physicalName"] {
+        if item.get_view(key).is_some() { return true }
+    }
+    match item {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() {
+                if holds_reference(values[i]) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+priv fn invalid_derivation(item: std.json.Value, inside: bool = false) -> bool {
+    if inside && (item.get_view("$$state").is_some() || item.get_view("$$credential").is_some()) {
+        return true
+    }
+    let computing = inside || item.get_view("$$derived").is_some() || item.get_view("$$text").is_some()
+    match item {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() {
+                if invalid_derivation(values[i], computing) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
