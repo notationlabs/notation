@@ -18,11 +18,13 @@ gh issue create -R notationlabs/notation \
   --body "Blueprint: cloudflare/workflows/script-triggers"
 ```
 
-The issue form "New resource" on GitHub does the same. You can create several issues, and their jobs run one after another.
+The issue form "New resource" on GitHub does the same. You can create several issues, and the factory builds two of them at a time.
 
 ## Follow the job
 
 The job doesn't read comments, and it uses the issue's text from when it started. It opens a pull request when the build is done, and comments there with the results of the end-to-end tests and the review. When it merges the pull request or stops, it comments on the issue.
+
+To pause a job, add the label `paused` to its issue. The agent that is running finishes, and no other step starts until you remove the label. An issue that has both labels from the start waits until then too.
 
 If it stopped, fix the cause that the comment gives. Edit the issue if the agents need to know more. Then close the old pull request, and remove the label and add it again. That starts a new job from the beginning:
 

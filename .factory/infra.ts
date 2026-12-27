@@ -31,35 +31,31 @@ const agent = (id: string) =>
 // The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains.
 const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
 
-// While this is true, new issues don't start jobs, and the hub stops the jobs that are queued or running. To start a stopped
-// job again, set this to false and then apply the label to its issue again.
-const paused = false;
+// The repository is public, so only djgrant's account can start, pause or resume a job. The ID stays the same if the login
+// changes.
+const from = github.user(1670902);
 
-if (!paused) {
-  new Job("resource", {
-    // The issue form in .github/ISSUE_TEMPLATE/new-resource.yml adds the label. The repository is public, so only
-    // djgrant's account can start a job. The ID stays the same if the login changes.
-    event: issues.issue({
-      labels: ["new resource"],
-      from: github.user(1670902),
-    }),
-    container: dev,
-    secrets,
-    run: reviewedPullRequest({
-      // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
-      maxParallel: 2,
-      requiredChecks: ["integration-tests"],
-      workflow: (node) => {
-        const build = node("build", {
-          agent: agent("resource-builder"),
-          secrets,
-        });
-        return node("review", [build], {
-          agent: agent("resource-reviewer"),
-          check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
-          secrets,
-        });
-      },
-    }),
-  });
-}
+new Job("resource", {
+  // The issue form in .github/ISSUE_TEMPLATE/new-resource.yml adds the label.
+  event: issues.issue({ labels: ["new resource"], from }),
+  pause: issues.issue({ actions: ["labeled"], labels: ["paused"], from }),
+  resume: issues.issue({ actions: ["unlabeled"], labels: ["paused"], from }),
+  container: dev,
+  secrets,
+  run: reviewedPullRequest({
+    // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
+    maxParallel: 2,
+    requiredChecks: ["integration-tests"],
+    workflow: (node) => {
+      const build = node("build", {
+        agent: agent("resource-builder"),
+        secrets,
+      });
+      return node("review", [build], {
+        agent: agent("resource-reviewer"),
+        check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
+        secrets,
+      });
+    },
+  }),
+});
