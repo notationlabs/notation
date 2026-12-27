@@ -130,11 +130,13 @@ The default engine is Blood. A command never changes engines to recover from an 
 
 ## The same resources
 
-`examples/shop/typescript` has the shop written in TypeScript. Both versions declare the same 33 resources, with the same types, IDs and dependencies. This prints where their plans differ:
+The TypeScript shop lives in `examples/shop` and the Blood shop in `blood/examples/shop`. Both declare the same 33 resources with the same types, IDs and dependencies. Build the TypeScript packages and the native CLI, then run the comparison from the repository root.
 
 ```sh
-node examples/shop/typescript/compare.mjs
+pnpm --filter shop-demo run compare
 ```
+
+The command builds both shops, so install Clang, Zig, zip and `wasm-ld` first. It uses temporary SQLite databases and needs no cloud credentials. The handler files, code hashes and Lambda runtime settings differ between builds.
 
 ## Provider classes
 

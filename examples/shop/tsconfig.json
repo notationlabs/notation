@@ -1,7 +1,9 @@
 {
   "extends": "tsconfig/base.json",
   "compilerOptions": {
-    "types": ["node"],
+    "declaration": false,
+    "declarationMap": false,
+    "types": ["node", "@cloudflare/workers-types"],
     "paths": {
       "runtime/*": ["./runtime/*"],
       "infra/*": ["./infra/*"],

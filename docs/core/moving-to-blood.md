@@ -52,6 +52,8 @@ let orders = Orders.queue_with(visibility_timeout: .Some(60))
 
 The declarations refer to the same queue when the app, stage, store and configuration agree. Keep the fields and wire format of the messages too. Existing messages may still be waiting when the new consumer starts.
 
+To compare the entire shop, follow the [local comparison instructions](../../blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). Run `pnpm --filter shop-demo run compare` at the repository root. It plans `examples/shop` and `blood/examples/shop` with empty, temporary stores.
+
 ## Switch back
 
 Reopen the original project with the same deployment settings. Run `pnpm exec notation plan --stage dev` before deploying. Switching the handler language can change the build artifacts and the Lambda runtime. Check that the queue, API and data stores keep their IDs.

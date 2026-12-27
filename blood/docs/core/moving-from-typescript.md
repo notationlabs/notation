@@ -17,7 +17,7 @@ If you use SQLite and the two projects have different roots, set `NOTATION_DATAB
 
 ## Keep the identity of each resource
 
-The two versions of the shop are in `blood/examples/shop` and its `typescript` subdirectory. Both use `shop` and `dev`. Compare how they declare the routes.
+The TypeScript shop lives in `examples/shop` and the Blood shop in `blood/examples/shop`. Both use the app name `shop` and default to the `dev` stage. Compare how they declare the routes.
 
 ::code-group
 
@@ -47,6 +47,16 @@ The Lambda ID comes from the function's name. If you rename the Blood function t
 | `view-counts` | `@cloudflare.Kv(id: "view-counts")` |
 
 Compare the JSON shapes of messages, KV values and method arguments. An existing queue can still contain messages written by the old producer. Use `@std.Json(rename_all: "camelCase")` where the TypeScript representation uses camel case.
+
+## Compare the two shops locally
+
+Build the native CLI in `blood/.out` and the TypeScript packages as in the [quickstart](./quickstart.md). Install the [Lambda and Worker build tools](../cli/compile.md). From the repository root, run the comparison.
+
+```sh [Terminal]
+pnpm --filter shop-demo run compare
+```
+
+The command builds both shops and plans the `compare` stage with two empty, temporary SQLite databases. It needs no cloud credentials. Both plans should contain the same 33 resources. The handler builds account for differences such as file paths, code hashes and Lambda runtimes.
 
 ## Check the new declarations
 
