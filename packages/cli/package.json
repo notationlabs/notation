@@ -3,6 +3,7 @@
   "name": "@notation/cli",
   "version": "0.39.1",
   "files": [
+    "bin",
     "dist",
     "templates"
   ],
@@ -10,7 +11,7 @@
     "node": ">=22.13"
   },
   "bin": {
-    "notation": "dist/index.js"
+    "notation": "bin/notation.mjs"
   },
   "scripts": {
     "build": "tsdown",
