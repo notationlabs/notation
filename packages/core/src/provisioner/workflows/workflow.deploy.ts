@@ -38,7 +38,7 @@ export async function deployStatelessApp({
 
   const { app, stage, entryPoint } = deployment;
   const graph = await getResourceGraph(
-    entryPoint,
+    deployment.declare ?? entryPoint,
     { app, stage },
     { mode: "stateless" },
   );
@@ -66,7 +66,10 @@ export async function deployApp({
   // @notation/cloudflare, reads the collection's scope, which must be the
   // scope deploy generates names in.
   const nameScope = { app: deployment.app, stage: deployment.stage };
-  const graph = await getResourceGraph(deployment.entryPoint, nameScope);
+  const graph = await getResourceGraph(
+    deployment.declare ?? deployment.entryPoint,
+    nameScope,
+  );
   const options: DeployRunOptions = {
     dryRun,
     driftDetection,

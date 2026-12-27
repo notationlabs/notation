@@ -1,0 +1,80 @@
+namespace cloudflare.r2_policy
+
+// TypeScript: packages/cloudflare/src/resources/r2/{r2-cors-policy,r2-bucket-lock-configuration}.ts
+
+const CORS: str = "cloudflare/r2/R2CorsPolicy"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "BucketName", secondary: ["AccountId", "Jurisdiction"], updatable: ["Rules"],
+        blocks: ["cloudflare/r2/R2Bucket"],
+    }
+}
+
+/// Cloudflare sorts lock IDs differently across regions. Use the same
+/// UTF-16 order as the TypeScript provider on both sides of the comparison.
+pub fn ordered(rules: Vec<std.json.Value>) -> std.json.Value {
+    let list = rules.clone()
+    list.sort_by { a, b =>
+        cloudflare.js_order(notation.at(a, "Id").as_str() ?? "", notation.at(b, "Id").as_str() ?? "")
+    }
+    notation.value(list)
+}
+
+priv fn call(i: notation.Instance, method: str) -> cloudflare.Call fails { notation.Fault } {
+    let body: std.json.Value = if method == "PUT" {
+        cloudflare.object([("rules", cloudflare.r2_bucket.renamed(cloudflare.param(i, "Rules"), .Api))])
+    } else { .Null }
+    cloudflare.r2_bucket.call(i, method, if i.kind == CORS { "/cors" } else { "/lock" }, body)?
+}
+
+priv fn no_locks(value: std.json.Value) -> bool {
+    let rules = notation.at(value, "rules")
+    rules.is_array() && rules.len() == 0
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let check = call(i, "GET")?
+    let write = call(i, "PUT")?
+    let name = i.text("BucketName")
+    if i.kind == CORS {
+        return cloudflare.r2_bucket.claim(check, write,
+            "The bucket $name already has a CORS policy. Declare all rules in a single policy.",
+            { _ => false }, ["10059"],
+        )?
+    }
+    cloudflare.r2_bucket.claim(check, write,
+        "The bucket $name already has lock rules. Removing a rule unlocks its objects immediately.",
+        no_locks,
+    )?
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let check = call(i, "GET")?
+    let found = cloudflare.ask(check) catch {
+        cloudflare.Failure { code: "10059", .. } if i.kind == CORS => fail .NotFound("The bucket has no CORS policy"),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+    if i.kind != CORS && no_locks(found) { fail .NotFound("The bucket has no lock rules") }
+    let rules = notation.at(found, "rules")
+    if i.kind == CORS && rules.is_null() { rules = notation.value<Vec<str>>([]) }
+    if !rules.is_array() { fail .Refused("Cloudflare did not return the rules of ${i.id}") }
+    let value = cloudflare.r2_bucket.renamed(rules, .Params)
+    let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+    out.insert("Rules", if i.kind == CORS { value } else { ordered(notation.items(value)) })
+    out
+}
+
+pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = call(i, "PUT")?
+    let _ = cloudflare.r2_bucket.ask_new(request) catch { cloudflare.Failure { fault, .. } => fail fault }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = call(i, "DELETE")?
+    let _ = cloudflare.ask(request) catch {
+        cloudflare.Failure { code: "10059", .. } if i.kind == CORS => return,
+        cloudflare.Failure { fault: .NotFound(_), .. } => return,
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}

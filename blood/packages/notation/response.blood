@@ -1,0 +1,57 @@
+namespace notation
+
+/// The HTTP response shape of API Gateway's payload format 2.0. A Worker
+/// sets each cookie with a separate Set-Cookie header.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Response {
+    @std.Json(rename: "statusCode")
+    pub status: u64 = 200
+    pub headers: Map<str, str> = Map.new()
+    pub cookies: Vec<str> = []
+    pub body: str = ""
+    pub is_base64_encoded: bool = false
+}
+
+pub struct ResponseOptions {
+    pub status: u64 = 200
+    pub content_type: Option<str> = .None
+    pub headers: Map<str, str> = Map.new()
+    pub cookies: Vec<str> = []
+}
+
+pub fn Response.text(body: str, options: ResponseOptions = ResponseOptions {}) -> Response {
+    response(body, options, "text/plain; charset=utf-8", false)
+}
+
+pub fn Response.json<T: std.Json>(body: T, options: ResponseOptions = ResponseOptions {}) -> Response {
+    response(std.json.encode(body), options, "application/json", false)
+}
+
+pub fn Response.binary(bytes: [u8], options: ResponseOptions = ResponseOptions {}) -> Response {
+    response(std.enc.base64_str(bytes, .Standard), options, "application/octet-stream", true)
+}
+
+priv fn response(body: str, options: ResponseOptions, content_type: str, binary: bool) -> Response {
+    let headers = options.headers.clone()
+    headers.insert("content-type", options.content_type.clone() ?? content_type.clone())
+    Response {
+        status: options.status,
+        headers,
+        cookies: options.cookies.clone(),
+        body: body.clone(),
+        is_base64_encoded: binary,
+    }
+}
+
+pub fn responded(response: Response) -> Reply {
+    .Http(response.clone())
+}
+
+pub fn Reply.http_response(reply: Reply) -> Response {
+    match reply {
+        .Ok(body) => response(body, ResponseOptions {}, "application/json", false),
+        .Http(response) => response.clone(),
+        .Failed(failure) => response(failure.http_body(), .{ status: failure.http_status() }, "application/json", false),
+    }
+}

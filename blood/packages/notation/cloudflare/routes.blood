@@ -1,0 +1,56 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/workers-routing/workers-route.ts
+
+pub struct RouteOptions {
+    pub id: str
+    pub zone_id: str
+    pub pattern: str
+    /// A Worker outside this deployment. Leave it out to bypass other routes.
+    pub script: Option<str> = .None
+}
+
+priv fn route_pattern(pattern: str) -> bool {
+    let start: u64 = if pattern.starts_with("https://") { 8 } else if pattern.starts_with("http://") { 7 } else { 0 }
+    let rest = pattern[start..pattern.len()]
+    let slash = rest.find("/") ?? return false
+    if slash == 0 || rest.contains("?") { return false }
+    let host = rest[0..slash]
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if (c >= 65 && c <= 90) || c == 58 || (c == 42 && i > 0) {
+            return false
+        }
+    }
+    let path = rest[slash..rest.len()]
+    (path.find("*") ?? return true) + 1 == path.len()
+}
+
+priv fn declare_route(options: RouteOptions, script: std.json.Value) -> notation.Output needs { notation.Infra } {
+    let id = notation.resource_id("cloudflare.workers_route", options.id)
+    if options.zone_id.is_empty() || !route_pattern(options.pattern) {
+        notation.Infra.refuse("Give $id a zone ID and a pattern such as example.com/api/*. Use a lowercase host, a path and no query. Only the start of the host and the end of the path can have wildcards.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("ZoneId", notation.value(options.zone_id))
+    params.insert("Pattern", notation.value(options.pattern))
+    if !script.is_null() {
+        params.insert("Script", script.clone())
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/workers-routing/WorkersRoute", params,
+        fixed: ["ZoneId"],
+    })
+    notation.output(id.text(), "RouteId")
+}
+
+pub fn Endpoint.route<E>(worker: Endpoint<E>, options: RouteOptions) -> notation.Output needs { notation.Infra } {
+    if options.script.is_some() {
+        notation.Infra.refuse("Leave script out when adding a route to a Worker")
+    }
+    declare_route(options, notation.value(worker.script_name()))
+}
+
+pub fn workers_route(options: RouteOptions) -> notation.Output needs { notation.Infra } {
+    declare_route(options, notation.value(options.script))
+}

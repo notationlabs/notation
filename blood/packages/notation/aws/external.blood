@@ -1,0 +1,47 @@
+namespace aws
+
+// TypeScript: packages/aws/src/lambda/lambda.ts
+
+pub enum LambdaCode {
+    /// A single file. Deploy archives it with its original name.
+    File(str)
+    /// An archive that already contains the handler and its dependencies.
+    Zip(str)
+    Bundle(notation.Bundle)
+}
+
+pub struct ExternalLambda {
+    pub id: str
+    pub code: LambdaCode
+    pub handler: str = "handler"
+    pub runtime: str = "nodejs22.x"
+    pub timeout: Option<u64> = .None
+    pub memory: Option<u64> = .None
+    pub concurrency: Option<u64> = .None
+    pub env: Vec<(str, Variable)> = []
+    pub policy: Vec<std.json.Value> = []
+}
+
+/// Declares a function written in another language.
+pub fn lambda(options: ExternalLambda) -> Function<()> needs { Infra } {
+    lambda_for<()>(options)
+}
+
+/// Gives an external function the message type of a queue or event.
+pub fn lambda_for<E>(options: ExternalLambda) -> Function<E> needs { Infra } {
+    let id = notation.checked_id("aws.lambda", options.id)
+    declare_function(id, LambdaOptions {
+        timeout: options.timeout,
+        memory: options.memory,
+        concurrency: options.concurrency,
+        env: options.env.clone(), policy: options.policy.clone(),
+    }, .External(options.clone()))
+    Function { id }
+}
+
+priv fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1]
+    let dot = name.rfind(".") ?? name.len()
+    if dot == 0 { name.clone() } else { name[0..dot].clone() }
+}

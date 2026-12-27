@@ -1,0 +1,88 @@
+# Moving from TypeScript
+
+Notation Deploy can migrate an existing TypeScript deployment to Blood without recreating its cloud resources. Deploy identifies each deployment by its **store, app name, and stage**, and tracks each resource by its **ID and type**. Keep those values identical across both implementations.
+
+## Start with the original app
+
+Before porting any declarations, verify that the native CLI reads the existing TypeScript project and produces the expected plan. Keep `@notation/cli`, `@notation/blood`, and your provider packages installed in the project, then run both plans from the TypeScript project root:
+
+```sh [Terminal]
+pnpm exec notation plan --stage dev --json > old-plan.json
+.notation/sdk/bin/notation plan --live --config notation.config.ts --stage dev --json > new-plan.json
+```
+
+The first command runs the TypeScript CLI. The second runs the native Blood CLI, which asks the TypeScript CLI for the graph and computes parameter values when outputs resolve. This lets you validate the reconciler engine before rewriting any declarations.
+
+You can [keep both languages in the same project](./project-config.md#keep-both-languages-in-the-same-project). For SQLite deployments where the two projects live in different directories, export `NOTATION_DATABASE_PATH` to the absolute path of the original database before running either CLI. For shared state, keep the same pinned HTTPS `url` and token source. Stop any running watch process before switching writers.
+
+## Keep resource identities stable
+
+Match the app name, stage, API IDs, route keys, function IDs, and storage IDs between TypeScript and Blood.
+
+::code-group
+
+```ts [infra/shop.ts]
+const shopApi = api({ id: "shop" });
+const routes = router(shopApi);
+routes.get("/prices/{item}", () => price);
+routes.post("/orders", () => checkout);
+```
+
+```blood [infra/shop.blood]
+let api = aws.api(id: "shop")
+api.get("/prices/{item}", runtime.price.lambda())
+api.post("/orders", runtime.checkout.lambda())
+```
+
+::
+
+By default, a Blood handler takes its ID from its function path after `runtime`. If you rename `checkout` to `take_order`, set `id: .Some("checkout")` in `lambda_with` to preserve the existing resource ID.
+
+| Resource ID | Blood declaration |
+| :--- | :--- |
+| `api:shop` | `aws.api(id: "shop")` |
+| `lambda:checkout` | `runtime.checkout.lambda()` |
+| `sqs-queue:orders` | `@aws.Queue(id: "orders")` |
+| `worker:views-count` | `runtime.views.count.worker(options)` |
+| `view-counts` | `@cloudflare.Kv(id: "view-counts")` |
+
+Match the JSON wire format for queued messages, KV values, and RPC payloads. Existing queues can still contain messages produced by the old TypeScript handler when the new consumer starts. Use `@std.Json(rename_all: "camelCase")` on Blood structs whose TypeScript shapes use camel case.
+
+## Compare the two shops locally
+
+In the Notation source repository, the `shop-demo` package plans both the TypeScript and Blood shop examples against empty temporary SQLite databases with no cloud credentials:
+
+```sh [Terminal]
+pnpm --filter shop-demo run compare
+```
+
+Both plans produce the same 33 resources. Differences reflect the target handler build artifacts such as file paths, code hashes, and Lambda runtimes.
+
+## Check the new declarations
+
+From the Blood project directory, run live plans with both reconciler engines against the existing stage. Always pass `--live`; omitting `--live` compares against the local preview file instead of real state.
+
+```sh [Terminal]
+@pm.run("notation", "plan --live --stage dev --config package.blood")
+@pm.run("notation", "plan --live --stage dev --config package.blood --engine typescript")
+```
+
+The second command passes the Blood declaration graph to the TypeScript reconciler. Confirm that `typescript_cli` in `notation.App` resolves to your installed `@notation/cli` executable.
+
+Expect function code and packaging artifacts to change. A Blood Lambda deploys a `bootstrap` executable on `provided.al2023`, and a Blood Worker deploys a JavaScript entry module paired with WebAssembly.
+
+> [!CAUTION]
+> **Check for deletions or replacements of persistent data**
+>
+> A plan full of `+ create` entries for an existing stage usually indicates that the CLI opened a different app name, stage, or state store. Stop and verify those settings before deploying.
+
+## Switch traffic and verify
+
+Deploy once with your chosen engine, verify API endpoints and stored data, and re-run `plan --live` to confirm no unexpected drift remains:
+
+```sh [Terminal]
+@pm.run("notation", "deploy --live --stage dev --config package.blood")
+@pm.run("notation", "plan --live --stage dev --config package.blood")
+```
+
+To roll back to TypeScript, reopen the original project config with the same app name, stage, and state store and run a live plan before deploying. Keep the previous handler source and dependencies until both versions can read messages and stored records written by each other.

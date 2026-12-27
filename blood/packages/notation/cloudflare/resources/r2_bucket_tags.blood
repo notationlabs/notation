@@ -1,0 +1,54 @@
+namespace cloudflare.r2_bucket_tags
+
+// TypeScript: packages/cloudflare/src/resources/r2/r2-bucket-tags.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "BucketName", secondary: ["AccountId"], updatable: ["Tags"], blocks: ["cloudflare/r2/R2Bucket"],
+    }
+}
+
+priv fn call(i: notation.Instance, method: str) -> cloudflare.Call fails { notation.Fault } {
+    let name = i.text("BucketName")
+    let path = "${cloudflare.account_path(i)?}/tags"
+    if method == "PUT" {
+        let body = cloudflare.object([
+            ("resource_type", notation.value("r2_bucket")), ("resource_id", notation.value(name)),
+            ("tags", cloudflare.param(i, "Tags")),
+        ])
+        return cloudflare.Call { method: "PUT", path, body: body.encode() }
+    }
+    cloudflare.Call { method: method.clone(), path: "$path?resource_id=${cloudflare.segment(name)?}&resource_type=r2_bucket" }
+}
+
+priv fn empty(result: std.json.Value) -> bool {
+    let tags = notation.at(result, "tags")
+    tags is .Object { .. } && tags.len() == 0
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    cloudflare.r2_bucket.claim(
+        call(i, "GET")?, call(i, "PUT")?,
+        "The bucket ${i.text("BucketName")} already has tags. Cloudflare keeps tags after deleting a bucket. Check for tags from an earlier bucket of the same name.",
+        empty, [], "1008", true,
+    )?
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let result = cloudflare.api(call(i, "GET")?)?
+    if empty(result) { fail .NotFound("The bucket has no tags") }
+    let tags = notation.at(result, "tags")
+    if !(tags is .Object { .. }) { fail .Refused("Cloudflare did not return the bucket tags") }
+    let out = cloudflare.key_of(i, ["AccountId", "BucketName"])
+    out.insert("Tags", tags)
+    out
+}
+
+pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = call(i, "PUT")?
+    let _ = cloudflare.r2_bucket.ask_new(request, "1008") catch { cloudflare.Failure { fault, .. } => fail fault }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(call(i, "DELETE")?)?
+}

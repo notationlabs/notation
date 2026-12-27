@@ -1,20 +1,30 @@
 #!/usr/bin/env node
 import { InvalidArgumentError, Option, program } from "commander";
 import { compile } from "./compile";
+import { bloodState } from "./blood-state";
+import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
+import {
+  graph,
+  buildFiles,
+  sources,
+  bloodStateless,
+  bloodGraph,
+} from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
-import { deployStateStore } from "./state";
-import { startDashboardServer } from "@notation/dashboard";
+import { connectState, deployStateStore } from "./state";
+import { bloodDashboard, dashboard } from "./dashboard";
 import {
   NodeDurableRuntime,
   loadProject,
   resolveDeployment,
+  resolveDeploymentId,
   resolveDeploymentIdentity,
   resolveBuild,
   setConfigFile,
@@ -86,10 +96,17 @@ program
 
 program
   .command("dashboard")
+  .addOption(new Option("--app <name>").hideHelp())
+  .addOption(new Option("--blood-state <descriptor>").hideHelp())
+  .addOption(new Option("--fake").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Start Notation Dashboard")
   .action(async (options) => {
+    if (options.app !== undefined) {
+      await bloodDashboard(options);
+      return;
+    }
     const project = await load(options);
 
     if (project.config.state === false) {
@@ -102,17 +119,13 @@ program
       deployment: { ...deployment, state: project.config.state },
     });
 
-    try {
-      const server = await startDashboardServer({ state: runtime.state });
-      server.server.once("close", () => runtime.close());
-    } catch (error) {
-      runtime.close();
-      throw error;
-    }
+    await dashboard(runtime);
   });
 
 program
   .command("deploy")
+  .addOption(new Option("--blood-manifest").hideHelp())
+  .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Deploy Notation App")
@@ -125,8 +138,7 @@ program
   .option(...credentialOption("@hash"))
   .addOption(concurrencyOption())
   .action(async (options) => {
-    const project = await load(options);
-    const deployment = resolveDeployment(project, { stage: options.stage });
+    const deployment = await loadDeployment(options);
     await deploy(deployment, {
       output: outputMode(options),
       compile: options.compile,
@@ -134,21 +146,42 @@ program
       concurrency: options.concurrency,
       overrides: parseOverrides(options),
       config: options.config,
+      viaBlood: options.viaBlood,
     });
   });
 
-program
+const stateCommand = program
   .command("state")
-  .description("Manage the project's state store")
+  .description("Manage the project's state store");
+
+stateCommand
+  .command("connect", { hidden: true })
+  .option(...configOption)
+  .requiredOption("--app <name>")
+  .requiredOption("--stage <stage>")
+  .option("--url <origin>")
+  .option("--store <name>")
+  .option("--blood-state <descriptor>")
+  .option("--deploy")
+  .action(connectState);
+
+stateCommand
   .command("deploy")
   .description("Provision or upgrade the managed state store")
+  .addOption(new Option("--app <name>").hideHelp())
+  .addOption(new Option("--blood-state <descriptor>").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .option(...jsonOption)
   .addOption(prettyOption())
   .action(async (options) => {
-    const project = await load(options);
-    const store = project.config.state;
+    const { deployment, store } = options.bloodState
+      ? {
+          deployment: { app: options.app, stage: options.stage },
+          store: await bloodState(JSON.parse(options.bloodState)),
+        }
+      : await projectStore(options);
+    resolveDeploymentId(deployment);
 
     if (typeof store !== "object" || !("declare" in store)) {
       throw new Error(
@@ -156,9 +189,6 @@ program
       );
     }
 
-    const deployment = resolveDeploymentIdentity(project, {
-      stage: options.stage,
-    });
     const pretty = outputMode(options) === "pretty";
     const { runtime, url } = await deployStateStore(
       deployment,
@@ -172,6 +202,7 @@ program
 
 program
   .command("destroy")
+  .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Destroy Notation App")
@@ -179,12 +210,10 @@ program
   .addOption(prettyOption())
   .addOption(concurrencyOption())
   .action(async (options) => {
-    const project = await load(options);
-
-    if (project.config.state === false) {
+    const deployment = await loadDeployment(options);
+    if (deployment.state === false) {
       throw new Error("Destroy is unavailable with state: false.");
     }
-    const deployment = resolveDeployment(project, { stage: options.stage });
     await destroy(deployment, {
       output: outputMode(options),
       concurrency: options.concurrency,
@@ -192,7 +221,53 @@ program
   });
 
 program
+  .command("graph")
+  .addOption(new Option("--files").hideHelp())
+  .addOption(new Option("--sources").hideHelp())
+  .addOption(
+    new Option("--providers <mode>").choices(["plan", "apply"]).hideHelp(),
+  )
+  .addOption(new Option("--apply-stateless").hideHelp())
+  .addOption(new Option("--blood-stateless").hideHelp())
+  .addOption(new Option("--blood-manifest").hideHelp())
+  .option("--no-compile", "read an existing build")
+  .option(...configOption)
+  .option(...stageOption)
+  .description(
+    "Print the resource graph as JSON, then read questions about params",
+  )
+  .action(async (options) => {
+    if (options.sources) {
+      await sources();
+      return;
+    }
+    if (options.files) {
+      await buildFiles();
+      return;
+    }
+    if (options.bloodManifest) {
+      await bloodGraph(options.providers);
+      return;
+    }
+    if (options.bloodStateless) {
+      await bloodStateless();
+      return;
+    }
+    const deployment = resolveDeployment(await load(options), {
+      stage: options.stage,
+    });
+    await graph(
+      deployment,
+      options.compile,
+      options.applyStateless,
+      options.providers,
+    );
+  });
+
+program
   .command("plan")
+  .addOption(new Option("--blood-manifest").hideHelp())
+  .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Plan Notation App")
@@ -205,16 +280,15 @@ program
   .option(...overrideLossProtectionOption)
   .option(...credentialOption("[@hash]"))
   .action(async (options) => {
-    const project = await load(options);
-
-    if (project.config.state === false) {
+    const deployment = await loadDeployment(options);
+    if (deployment.state === false) {
       throw new Error("Plan is unavailable with state: false.");
     }
-    const deployment = resolveDeployment(project, { stage: options.stage });
     await plan(deployment, {
       output: outputMode(options),
       overrides: parseOverrides(options),
       config: options.config,
+      viaBlood: options.viaBlood,
     });
   });
 
@@ -230,6 +304,7 @@ program
 
 program
   .command("watch")
+  .addOption(new Option("--blood-cli <executable>").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .description("Watch Notation App")
@@ -243,7 +318,7 @@ program
       );
     }
 
-    await watch(deployment);
+    await watch(deployment, { bloodCli: options.bloodCli });
   });
 
 // When neither flag is passed and stdout is not a terminal, the output is
@@ -257,6 +332,28 @@ function outputMode(options: { json?: boolean; pretty?: boolean }) {
     );
   }
   return mode;
+}
+
+async function projectStore(options: { stage?: string; config?: string }) {
+  const project = await load(options);
+  return {
+    deployment: resolveDeploymentIdentity(project, { stage: options.stage }),
+    store: project.config.state,
+  };
+}
+
+async function loadDeployment(options: {
+  bloodManifest?: boolean;
+  stage?: string;
+  config?: string;
+}) {
+  if (options.bloodManifest) {
+    if (options.config) {
+      throw new Error("A Blood manifest supplies its own config.");
+    }
+    return bloodDeployment(options.stage);
+  }
+  return resolveDeployment(await load(options), { stage: options.stage });
 }
 
 async function load(options: { config?: string }) {

@@ -14,6 +14,26 @@ the commands, or `pok <command> --help` for one of them.
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
 
+## Developing the Blood SDK
+
+Install Blood 0.0.23 and a C compiler. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
+
+```sh
+cd blood
+blood pkg fetch
+blood check packages
+blood test packages
+blood test examples/orders
+blood test examples/shop
+blood lint packages
+```
+
+The [Blood quickstart](blood/docs/core/quickstart.md) builds the native CLI and simulator. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
+
+## Documentation
+
+`docs/site.ts` pairs the TypeScript pages in `docs/` with the Blood pages in `blood/docs/`. Give both pages the same path under their language root. When a topic has a different name, use `slugByLanguage` and `labelByLanguage` as in the migration guides.
+
 ## Tests
 
 The tests of a provider mirror its source. Each resource or construct has two
@@ -180,20 +200,29 @@ Delete a repository in the Cloudflare registry with
 
 ## Publishing Packages
 
-Create a changeset, when a change should result in a version bump:
+Create a changeset for each change that needs a version bump.
 
-```
+```sh
 pok changeset
 ```
 
-From the main branch, consolidate changesets, bumping the versions of affected packages:
+On `main`, apply the changesets to the affected packages.
 
-```
+```sh
 pok version
 ```
 
-Then publish every version that isn't on the NPM registry yet:
+When a starter needs a new framework package, publish the framework first.
+For example, `create-notation` 0.6.0 installs `@notation/blood` when someone
+passes `--blood`. The release tool can't infer this dependency from the
+starter's manifest.
 
-```
+```sh
+pok publish --packages framework
 pok publish
 ```
+
+Wait for the first command to confirm that npm serves the framework packages.
+The second publishes the remaining versions, including `create-notation`.
+For releases where either group can go first, `pok publish` alone publishes
+every version missing from npm.

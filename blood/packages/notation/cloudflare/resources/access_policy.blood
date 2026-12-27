@@ -1,0 +1,157 @@
+namespace cloudflare.access_policy
+
+// TypeScript: packages/cloudflare/src/resources/access/{access-policy,access-rule}.ts
+
+priv fn fields() -> Vec<(str, str)> {
+    [
+        ("PolicyName", "name"), ("Decision", "decision"), ("Include", "include"), ("Exclude", "exclude"),
+        ("Require", "require"), ("SessionDuration", "session_duration"),
+        ("PurposeJustificationRequired", "purpose_justification_required"),
+        ("PurposeJustificationPrompt", "purpose_justification_prompt"), ("ApprovalRequired", "approval_required"),
+        ("ApprovalGroups", "approval_groups"), ("ConnectionRules", "connection_rules"),
+    ]
+}
+
+priv fn defaults() -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for key in ["Exclude", "Require", "ApprovalGroups"] { out.insert(key.clone(), notation.value<Vec<str>>([])) }
+    for key in ["SessionDuration", "PurposeJustificationPrompt"] { out.insert(key.clone(), notation.value("")) }
+    for key in ["ApprovalRequired", "PurposeJustificationRequired"] { out.insert(key.clone(), notation.value(false)) }
+    out.insert("ConnectionRules", cloudflare.object([]))
+    out
+}
+
+/// Policy names aren't unique. Recovering a lost ID by name could give
+/// Notation control of another application's policy.
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "PolicyId", secondary: ["AccountId"], required: ["PolicyId"], stable: ["PolicyId"],
+        updatable: [field.0.clone() for field in fields()], defaults: defaults(),
+        keep: .Some("An Access policy can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to a different stage."),
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/access/policies/${cloudflare.segment(i.text("PolicyId"))?}"
+}
+
+priv fn body(i: notation.Instance, current: std.json.Value) -> str {
+    // PUT clears omitted fields. Preserve the authentication settings
+    // managed outside Notation, including independent MFA.
+    let values = notation.pick(notation.members(current), ["isolation_required", "mfa_config", "policy_resolution_account_id"])
+    for (name, wire) in fields() {
+        let value = cloudflare.param(i, name)
+        if value.is_null() { continue }
+        if (name == "SessionDuration" || name == "PurposeJustificationPrompt") && value.as_str() == .Some("") { continue }
+        if name == "ConnectionRules" && value.len() == 0 { continue }
+        values.insert(wire.clone(), value)
+    }
+    std.json.encode(values)
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let request = cloudflare.Call { method: "POST", path: "${cloudflare.account_path(i)?}/access/policies", body: body(i, .Null) }
+    let result = cloudflare.api(request)?
+    let id = notation.at(result, "id").as_str() ?? ""
+    if id.is_empty() { fail .Unknown("Cloudflare returned no Access policy ID for ${i.id}") }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("PolicyId", notation.value(id))
+    out
+}
+
+priv fn get(i: notation.Instance) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+    let request = cloudflare.Call { path: path(i)? }
+    let policy = cloudflare.ask(request) catch {
+        cloudflare.Failure { code: "12135", .. } => fail .NotFound("Access policy ${i.text("PolicyId")} was not found"),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+    if notation.at(policy, "id").as_str() != .Some(i.text("PolicyId"))
+        || !notation.at(policy, "include").is_array() || notation.at(policy, "decision").as_str().is_none() {
+        fail .Refused("Cloudflare did not return the Access policy ${i.text("PolicyId")}")
+    }
+    policy
+}
+
+/// The API adds display names and IDs to some rules. Unknown kinds stay
+/// visible so that a change to the policy still shows up in the plan.
+priv fn rule_fields(name: str) -> Option<Vec<str>> {
+    match name {
+        "everyone" | "certificate" | "any_valid_service_token" => .Some([]),
+        "email" => .Some(["email"]),
+        "email_domain" => .Some(["domain"]),
+        "email_list" | "group" | "ip_list" | "login_method" => .Some(["id"]),
+        "ip" => .Some(["ip"]),
+        "geo" => .Some(["country_code"]),
+        "service_token" => .Some(["token_id"]),
+        "service_token_tag" => .Some(["key", "value"]),
+        "linked_app_token" => .Some(["app_uid"]),
+        "common_name" => .Some(["common_name"]),
+        "device_posture" => .Some(["integration_uid", "account_id"]),
+        "auth_method" => .Some(["auth_method"]),
+        "auth_context" => .Some(["id", "ac_id", "identity_provider_id"]),
+        "azureAD" => .Some(["id", "identity_provider_id"]),
+        "github-organization" => .Some(["name", "team", "identity_provider_id"]),
+        "gsuite" => .Some(["email", "identity_provider_id"]),
+        "okta" => .Some(["name", "identity_provider_id"]),
+        "saml" => .Some(["attribute_name", "attribute_value", "identity_provider_id"]),
+        "oidc" => .Some(["claim_name", "claim_value", "identity_provider_id"]),
+        "external_evaluation" => .Some(["evaluate_url", "keys_url"]),
+        "user_risk_score" => .Some(["user_risk_score"]),
+        "cloudflare_account_member" => .Some(["account_id"]),
+        _ => .None,
+    }
+}
+
+priv fn read_rule(rule: std.json.Value) -> std.json.Value {
+    let out = notation.members(rule)
+    let names = [name.clone() for name in out.keys_view()]
+    for name in names {
+        if rule_fields(name) is .Some(allowed) {
+            let members = notation.members(out.get_cloned(name) ?? .Null)
+            out.insert(name.clone(), notation.value(notation.pick(members, allowed)))
+        }
+    }
+    notation.value(out)
+}
+
+priv fn connections(value: std.json.Value) -> std.json.Value {
+    let out = notation.members(value)
+    if out.get_cloned("ssh") is .Some(ssh) && notation.at(ssh, "usernames").is_null() {
+        let members = notation.members(ssh)
+        let _ = members.remove("usernames")
+        out.insert("ssh", notation.value(members))
+    }
+    notation.value(out)
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let result = get(i)?
+    let out = defaults()
+    out.insert("AccountId", notation.value(i.text("AccountId")))
+    out.insert("PolicyId", notation.value(i.text("PolicyId")))
+    out.insert("PolicyName", notation.value(""))
+    for (name, wire) in fields() {
+        let value = notation.at(result, wire)
+        if value.is_null() { continue }
+        out.insert(name.clone(), match name {
+            "Include" | "Exclude" | "Require" => notation.value([read_rule(rule) for rule in notation.items(value)]),
+            "ConnectionRules" => connections(value),
+            _ => value.clone(),
+        })
+    }
+    out
+}
+
+pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let current = get(i)?
+    let _ = cloudflare.api(cloudflare.Call { method: "PUT", path: path(i)?, body: body(i, current) })?
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let request = cloudflare.Call { method: "DELETE", path: path(i)? }
+    let _ = cloudflare.ask(request) catch {
+        cloudflare.Failure { code: "12135", .. } => return,
+        cloudflare.Failure { code: "12132", .. } => fail .Refused("An application still uses Access policy ${i.text("PolicyId")}. Remove it from its applications before deleting the policy."),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}

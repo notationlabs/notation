@@ -13,10 +13,10 @@ import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
 import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
-import { targetFlags, withDeployCommands } from "./plan";
+import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
 import { deployStateStore } from "./state";
 
-export type DeployCommandOptions = {
+export type DeployCommandOptions = CommandTarget & {
   output?: OutputMode;
   // Off when the caller (e.g. watch) has already compiled.
   compile?: boolean;
@@ -29,8 +29,6 @@ export type DeployCommandOptions = {
    * `--credential`.
    */
   overrides?: Overrides;
-  /** The `--config` path, for the commands that the errors of deploy print. */
-  config?: string;
 };
 
 export async function deploy(
@@ -53,7 +51,7 @@ export async function deploy(
   }
   assertHashesGiven(deployment, opts);
 
-  if (opts.compile !== false) {
+  if (opts.compile !== false && !deployment.declare) {
     await compile(deployment, { logger });
   }
   logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
@@ -71,7 +69,7 @@ export async function deploy(
       : undefined;
 
   try {
-    await withDeployCommands(deployment, opts.config, () =>
+    await withDeployCommands(deployment, opts, () =>
       runInterruptibly((signal) =>
         deployApp({
           deployment,
@@ -98,7 +96,7 @@ function assertHashesGiven(
   deployment: Deployment,
   opts: DeployCommandOptions,
 ): void {
-  const plan = `Run notation plan ${targetFlags(deployment, opts.config)} ${formatOverrides(opts.overrides)}`;
+  const plan = `Run notation plan ${targetFlags(deployment, opts)} ${formatOverrides(opts.overrides)}`;
   const missing = opts.overrides?.replace.find(
     (target) => target.instanceHash === undefined,
   );

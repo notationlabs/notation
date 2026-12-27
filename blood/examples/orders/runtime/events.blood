@@ -1,0 +1,23 @@
+namespace orders.runtime
+
+/// Packs an order, and says when it has left.
+@derive(aws.Lambda)
+pub fn fulfil(order: orders.Order) needs { orders.OrderEvents } {
+    orders.OrderEvents.order_shipped(orders.Shipment { customer: order.customer.clone(), carrier: "post" })
+}
+
+/// Checks an order that costs a lot.
+@derive(aws.Lambda)
+pub fn review(order: orders.Order) -> str {
+    "check the order of ${order.customer}"
+}
+
+@derive(aws.Lambda)
+pub fn tell_customer(shipment: orders.Shipment) -> str {
+    "${shipment.carrier} has the order of ${shipment.customer}"
+}
+
+@derive(aws.Lambda)
+pub fn print_label(label: orders.Label) -> str {
+    "printing ${label.object.key}"
+}

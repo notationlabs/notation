@@ -1,0 +1,3 @@
+Workspace {
+    members: ["app", "app/.notation/*", ".notation/sdk/packages/notation"]
+}

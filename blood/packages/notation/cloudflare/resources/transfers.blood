@@ -1,0 +1,210 @@
+namespace cloudflare.worker_script
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts,
+// findTransfers and transferNamespaces
+
+priv struct AccountClass {
+    priv script: str
+    priv name: str
+    priv sqlite: bool
+}
+
+priv struct Transfer {
+    priv id: str
+    priv name: str
+    priv from: str
+}
+
+priv struct Transfers {
+    priv account: Vec<AccountClass> = []
+    priv moves: Vec<Transfer> = []
+}
+
+/// Cloudflare can return a short page before the end. A preview can have
+/// the same script and class as the namespace that owns the objects.
+priv fn namespace_page(i: notation.Instance, page: u64) -> Vec<std.json.Value> needs {
+    cloudflare.Client
+} fails { notation.Fault } {
+    let path = "${cloudflare.account_path(i)?}/workers/durable_objects/namespaces?page=$page&per_page=1000"
+    let result = cloudflare.api(cloudflare.Call { path })?
+    if !(result is .List { .. }) && !result.is_null() {
+        fail .Refused("Cloudflare returned an invalid list of Durable Object namespaces")
+    }
+    notation.items(result)
+}
+
+pub fn namespace_id(
+    i: notation.Instance, script: str, name: str,
+) -> Option<str> needs { cloudflare.Client } fails { notation.Fault } {
+    for page in 1..101 {
+        let items = namespace_page(i, page)?
+        if items.is_empty() {
+            return .None
+        }
+        for item in items {
+            if notation.at(item, "script").as_str() == .Some(script.clone())
+                && notation.at(item, "class").as_str() == .Some(name.clone()) && notation.at(item, "preview").is_null() {
+                return notation.at(item, "id").as_str()
+            }
+        }
+    }
+    fail .Refused("Cloudflare listed more than 100 pages of namespaces without finding $script.$name")
+}
+
+priv fn account_classes(i: notation.Instance) -> Vec<AccountClass> needs { cloudflare.Client } fails { notation.Fault } {
+    let result: Vec<AccountClass> = []
+    for page in 1..101 {
+        let items = namespace_page(i, page)?
+        if items.is_empty() {
+            return result
+        }
+        for item in items {
+            let preview = notation.at(item, "preview")
+            if !preview.is_null() && preview.as_bool() != .Some(false) {
+                continue
+            }
+            result.push(AccountClass {
+                script: notation.at(item, "script").as_str() ?? fail .Refused("A namespace has no script"),
+                name: notation.at(item, "class").as_str() ?? fail .Refused("A namespace has no class"),
+                sqlite: notation.at(item, "use_sqlite").as_bool() ?? false,
+            })
+        }
+    }
+    fail .Refused("Cloudflare listed more than 100 pages of Durable Object namespaces")
+}
+
+priv fn generated(script: str, source: std.json.Value) -> bool {
+    let body = notation.at(source, "nameBody").as_str() ?? return false
+    let prefix = "$body-"
+    if !script.starts_with(prefix) || script.len() != prefix.len() + 8 {
+        return false
+    }
+    for ch in script[prefix.len()..script.len()].chars() {
+        if !(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f') {
+            return false
+        }
+    }
+    true
+}
+
+priv fn source_of(
+    destination: str, ns: ObjectClass, workers: Vec<std.json.Value>, account: Vec<AccountClass>,
+) -> Option<Transfer> fails { notation.Fault } {
+    let scripts: Vec<str> = []
+    for worker in workers {
+        if notation.at(worker, "scriptName").as_str() is .Some(name) {
+            scripts.push(move name)
+        }
+    }
+    let hosts: Vec<str> = []
+    for item in account {
+        if item.name != ns.name {
+            continue
+        }
+        if scripts.contains(item.script) {
+            hosts.push(item.script.clone())
+        } else if item.script != destination {
+            for worker in workers {
+                if notation.at(worker, "scriptName").is_null() && generated(item.script, worker) {
+                    let id = notation.at(worker, "workerId").as_str() ?? ""
+                    fail .Refused("Worker $id has no state record, but ${item.script} hosts ${ns.name} and matches its name. Restore that record before moving ${ns.id}, or give $id a different ID.")
+                }
+            }
+        }
+    }
+    if hosts.len() > 1 {
+        fail .Refused("More than one Worker hosts ${ns.name} for ${ns.id}: ${std.text.join(hosts, " and ")}. Cannot tell which namespace to move.")
+    }
+    let from = hosts.get_cloned(0) ?? return .None
+    for item in account {
+        if item.script == from && !item.sqlite {
+            fail .Refused("Cannot move ${ns.id} from $from. All of its namespaces must use SQLite, including ${item.name}.")
+        }
+    }
+    .Some(Transfer { id: ns.id.clone(), name: ns.name.clone(), from })
+}
+
+priv fn find_transfers(
+    i: notation.Instance, previous: Vec<ObjectClass>,
+) -> Transfers needs { cloudflare.Client } fails { notation.Fault } {
+    let sources = notation.items(cloudflare.param(i, "DurableObjectTransferSources"))
+    let result = Transfers {}
+    let listed = false
+    for ns in classes(i.params)? {
+        if previous.any({ old => old.id == ns.id }) {
+            continue
+        }
+        let workers = [s.clone() for s in sources if notation.at(s, "namespaceId").as_str() == .Some(ns.id.clone())]
+        if workers.is_empty() {
+            continue
+        }
+        if !listed {
+            result.account = account_classes(i)?
+            listed = true
+        }
+        if source_of(i.text("ScriptName"), ns, workers, result.account)? is .Some(found) {
+            result.moves.push(move found)
+        }
+    }
+    result
+}
+
+/// First publish a version that expects each class but doesn't bind it yet.
+/// The old host then transfers it. Other classes keep their SQLite storage.
+priv fn transfer(
+    i: notation.Instance, upload: cloudflare.Call, found: Transfers,
+) needs { cloudflare.Client } fails { notation.Fault } {
+    let body = std.json.Value.parse(upload.body) ?? fail .Refused("Invalid Worker version")
+    let fields = notation.members(body)
+    let exports = notation.members(notation.at(body, "exports"))
+    let incoming: Set<str> = Set.new()
+    let origins: Vec<str> = []
+    for item in found.moves {
+        if !origins.contains(item.from) {
+            origins.push(item.from.clone())
+        }
+        let _ = incoming.insert(item.name.clone())
+        exports.insert(item.name.clone(), cloudflare.object([
+            ("type", notation.value("durable-object")),
+            ("storage", notation.value("sqlite")),
+            ("state", notation.value("expecting-transfer")),
+            ("transfer_from", notation.value(item.from)),
+        ]))
+    }
+    let bindings: Vec<std.json.Value> = []
+    for binding in notation.items(notation.at(body, "bindings")) {
+        if notation.at(binding, "type").as_str() == .Some("durable_object_namespace")
+            && notation.at(binding, "script_name").is_null()
+            && incoming.contains(notation.at(binding, "class_name").as_str() ?? "") {
+            continue
+        }
+        bindings.push(binding.clone())
+    }
+    fields.insert("bindings", notation.value(bindings))
+    fields.insert("exports", notation.value(exports))
+    let _ = cloudflare.api(cloudflare.Call { method: "POST", path: upload.path.clone(), body: std.json.encode(fields) })?
+    for origin in origins {
+        let remaining: Map<str, std.json.Value> = Map.new()
+        for other in found.account {
+            if other.script == origin {
+                let moving = found.moves.any { item => item.from == origin && item.name == other.name }
+                let export = if moving {
+                    cloudflare.object([
+                        ("type", notation.value("durable-object")),
+                        ("state", notation.value("transferred")),
+                        ("transferred_to", notation.value(i.text("ScriptName"))),
+                    ])
+                } else {
+                    sqlite_class()
+                }
+                remaining.insert(other.name.clone(), move export)
+            }
+        }
+        let _ = cloudflare.api(cloudflare.Call {
+            method: "PATCH",
+            path: "${cloudflare.account_path(i)?}/workers/scripts/${cloudflare.segment(origin)?}/settings",
+            field: .Some(.Text("settings")),
+            body: cloudflare.object([("exports", notation.value(remaining))]).encode(),
+        })?
+    }
+}

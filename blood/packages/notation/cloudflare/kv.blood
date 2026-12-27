@@ -1,0 +1,260 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/kv/kv-namespace.ts
+
+/// Makes a service a Workers KV namespace. Its operations are `get` and `put`,
+/// or only one of them:
+///
+///     fn get(key: str) -> Option<u64>
+///     fn put(key: str, value: u64)
+///
+/// A service inside another one uses the same namespace. So `ViewCounts.Read`
+/// can have only `get`, for functions that don't write to `ViewCounts`. Both
+/// have the same ID.
+@deriver(
+    derive_kv,
+    attrs: notation.ServiceAttrs,
+    outputs: ["layer {T}.Sim", "layer {T}.Live", "fn {T}.kv"],
+    uses: [notation.Infra, notation.Sim, Provider, declare_kv, sim_get, sim_put, Env, live_get, live_put],
+)
+pub trait Kv {}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct NamespaceParams {
+    priv title: str
+    priv account_id: str
+    @std.Json(omit_empty)
+    priv jurisdiction: Option<KvJurisdiction> = .None
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum KvJurisdiction {
+    Eu
+    Fedramp
+    Us
+}
+
+pub struct NamespaceOptions {
+    pub id: str
+    pub title: str
+    pub jurisdiction: Option<KvJurisdiction> = .None
+}
+
+@derive(Copy)
+pub struct Namespace {
+    pub id: notation.Id
+}
+
+pub fn kv_namespace(options: NamespaceOptions) -> Namespace needs { Infra } {
+    let id = notation.resource_id("cloudflare.kv_namespace", options.id)
+    let length: u64 = 0
+    for _ in options.title.chars() {
+        length += 1
+    }
+    if length == 0 || length > 512 {
+        notation.Infra.refuse("The title of KV namespace $id must be 1 to 512 characters")
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(),
+        kind: "cloudflare/kv/KVNamespace",
+        params: notation.params(NamespaceParams {
+            title: options.title.clone(),
+            account_id: Provider.account_id(),
+            jurisdiction: options.jurisdiction,
+        }),
+        fixed: ["AccountId", "Jurisdiction"],
+    })
+    Namespace { id }
+}
+
+pub fn Namespace.value(ns: Namespace, id: str, key: str, text: str) needs { notation.Infra } {
+    declare_key(ns, id, key, "KVValue", .Some(notation.value(text)))
+}
+
+pub fn Namespace.json_value<T: std.Json>(ns: Namespace, id: str, key: str, value: T) needs { notation.Infra } {
+    declare_key(ns, id, key, "KVJsonValue", .Some(notation.value(value)))
+}
+
+priv fn declare_key(
+    ns: Namespace, id: str, key: str, kind: str, value: Option<std.json.Value>, group: Option<notation.Group> = .None,
+) needs { notation.Infra } {
+    let encoded = " `\"#%/<>?\\^{}"
+    let bytes: u64 = 0
+    let invalid = key.is_empty() || key == "." || key == ".."
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if b == 0 || b == 10 || b == 13 {
+            invalid = true
+        }
+        let reserved = std.text.find_byte_in(encoded, 0, encoded.len(), b) < encoded.len()
+        bytes += if b < 32 || b >= 127 || reserved { 3 } else { 1 }
+    }
+    if invalid || bytes > 512 {
+        notation.Infra.refuse("Invalid KV key for $id. Use 1 to 512 bytes after encoding, without a line break, NUL, or a dot path segment.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(notation.output(ns.id.text(), "AccountId")))
+    params.insert("NamespaceId", notation.value(notation.output(ns.id.text(), "NamespaceId")))
+    params.insert("Key", notation.value(key))
+    if value is .Some(item) {
+        params.insert("Value", item.clone())
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/kv/$kind", params,
+        group: group.clone(),
+        fixed: ["AccountId", "NamespaceId", "Key"],
+    })
+}
+
+@derive(std.Json)
+priv struct KvBinding {
+    @std.Json(rename: "type")
+    priv kind: str
+    priv name: str
+    priv namespace_id: notation.Output
+}
+
+pub fn derive_kv(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { kv_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+/// The type of the values that an operation reads or writes.
+priv fn value_ty(s: std.meta.Schema, op: std.meta.FnSig) -> std.meta.Ty fails { std.meta.Refused } {
+    if op.name == "put" && op.params.len() == 2 {
+        return op.params[1].ty
+    }
+    if op.name == "get" && op.params.len() == 1 {
+        if std.meta.ty_node(s, op.return_type) is .Named { args, .. } && args.len() == 1 {
+            return args[0]
+        }
+    }
+    fail std.meta.Refused {
+        field: op.name.clone(),
+        reason: "a KV namespace has `fn get(key: str) -> Option<T>` and `fn put(key: str, value: T)`",
+    }
+}
+
+priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let b = std.meta.builder(s)
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
+    let host_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Env")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Provider")?)
+    let unit_ty = std.meta.push_ty(mut b, .Unit)
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "cloudflare.Kv")?)
+    let path_e = std.meta.str_lit(mut b, notation.outer_service(info.path))
+
+    let sim = operations(s, mut b, id_e, "sim")?
+    let live = operations(s, mut b, id_e, "live")?
+    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "cloudflare.declare_kv")?, [
+        std.meta.read_arg(id_e),
+        std.meta.read_arg(path_e),
+    ])
+    std.meta.items(b, [
+        .Layer { name: "${info.name}.Sim", params: [], needs: [sim_ty], ops: sim },
+        .Layer { name: "${info.name}.Live", params: [], needs: [host_ty], ops: live },
+        .Fn {
+            name: "${info.name}.kv",
+            params: [],
+            return_type: unit_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: declared,
+        },
+    ])
+}
+
+priv fn operations(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    id_e: std.meta.Expr,
+    layer_name: str,
+) -> Vec<std.meta.ImplFn> fails { std.meta.Refused } {
+    let ops: Vec<std.meta.ImplFn> = []
+    for op in notation.service_ops(s)? {
+        let stored_ty = value_ty(s, op.sig)?
+        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(id_e)]
+        for i in 0..op.sig.params.len() {
+            let arg = std.meta.param(mut b, i.to_u32())
+            args.push(std.meta.read_arg(arg))
+        }
+        let body = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "cloudflare.${layer_name}_${op.sig.name}")?,
+            type_args: [stored_ty],
+            has_member: false,
+            member: "",
+            args,
+        })
+        ops.push(std.meta.ImplFn { name: op.sig.name.clone(), overflow: .Default, body })
+    }
+    ops
+}
+
+/// Declares the KV namespace of the service at `path`, titled
+/// `<app>--<stage>--<id>`. Generated `<service>.kv` functions call this.
+pub fn declare_kv(id: str, path: str) needs { Infra } {
+    if notation.Infra.declared(id) {
+        // `ViewCounts.kv()` and `ViewCounts.Read.kv()` declare the same namespace.
+        return
+    }
+    let _ = kv_namespace(id: id.clone(), title: "${notation.Infra.app()}--${notation.Infra.stage()}--$id")
+    let bindings: Vec<KvBinding> = [KvBinding {
+        kind: "kv_namespace",
+        name: id.replace("-", "_"),
+        namespace_id: notation.output(id, "NamespaceId"),
+    }]
+    notation.Infra.offer(notation.Offer {
+        service: path.clone(),
+        kind: "Worker",
+        contributions: [
+            notation.Contribution { suffix: "", param: "Bindings", value: notation.value(bindings), placement: .Config },
+        ],
+    })
+}
+
+/// The `Sim` layers of KV namespaces call this. It returns `.None` when there
+/// is no value for `key`. Like `readKVJson()` in TypeScript, it stops the function
+/// when the value isn't a `T`.
+pub fn sim_get<T: std.Json>(id: str, key: str) -> Option<T> needs { notation.Sim } {
+    notation.Sim.effect(.Read { resource: id.clone(), key: key.clone() })
+    match notation.Sim.stored(id, key) {
+        .Some(raw) => {
+            let value = (try std.json.decode<T>(raw)).ok()
+            if value.is_none() {
+                notation.Sim.stop("the value of $id/$key is $raw, which isn't what the service's `get` returns")
+            }
+            value
+        },
+        .None => .None,
+    }
+}
+
+/// The `Sim` layers of KV namespaces call this.
+pub fn sim_put<T: std.Json>(id: str, key: str, value: T) needs { notation.Sim } {
+    notation.Sim.effect(.Write {
+        resource: id.clone(),
+        key: key.clone(),
+        value: std.json.encode(value),
+    })
+}
+
+/// A failed read stops the request. Only a missing key returns .None.
+pub fn live_get<T: std.Json>(id: str, key: str) -> Option<T> needs { Env } {
+    let binding = id.replace("-", "_")
+    let decoded = (try kv_get(binding, key)).ok()
+    if decoded is .Some(.None) {
+        return .None
+    }
+    if decoded is .Some(.Some(raw)) && (try std.json.decode<T>(raw)).ok() is .Some(value) {
+        return .Some(move value)
+    }
+    let _ = Env.invoke(binding, "kv-invalid", "")
+    .None
+}
+
+pub fn live_put<T: std.Json>(id: str, key: str, value: T) needs { Env } {
+    kv_put(id.replace("-", "_"), key, std.json.encode(value))
+}

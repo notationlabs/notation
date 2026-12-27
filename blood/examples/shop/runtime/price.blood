@@ -1,0 +1,16 @@
+namespace shop.runtime
+
+/// Returns what a number of the item costs.
+@derive(aws.Lambda)
+pub fn price(
+    item: str,
+    quantity: Option<u64>,
+) -> shop.Price fails { shop.UnknownItem } {
+    let each: u64 = match item {
+        "tea" => 350,
+        "cake" => 1200,
+        "piano" => 90000,
+        _ => fail shop.UnknownItem { item: item.clone() },
+    }
+    shop.Price { item: item.clone(), pence: each * (quantity ?? 1) }
+}

@@ -1,0 +1,516 @@
+namespace notation
+
+/// Collects the resources that infra code declares.
+///
+/// Infra code gets this from the `Infra` of a provider, such as `aws.Infra`. The
+/// operations after `stage` are for provider packages.
+pub service Infra {
+    /// The app's name.
+    fn app() -> str
+    /// The stage being deployed, such as `dev`.
+    fn stage() -> str
+    fn declare(move resource: Resource)
+    fn declared(id: str) -> bool
+    fn check(id: str, param: str, validate: fn(str) -> str)
+    fn mapping(input: std.json.Value) -> (u64, Option<std.json.Value>)
+    fn answer(move result: CheckResult)
+    /// Adds to a param of a resource that is already declared. See `merge`.
+    fn contribute(id: str, param: str, value: std.json.Value)
+    fn append(id: str, param: str, value: std.json.Value, placement: Placement)
+    fn add_function(move function: Function)
+    fn add_namespace(move options: cloudflare.DurableObjectOptions)
+    fn offer(move offer: Offer)
+    /// The function whose main resource is `resource`.
+    fn function(resource: str) -> Option<Function>
+    /// Stops the plan, and shows `problem`.
+    fn refuse(move problem: str)
+}
+
+/// What a function gets when it needs `service`.
+pub struct Offer {
+    /// The service's full name, such as `shop.Orders`. The offer is also for the
+    /// services inside it.
+    pub service: str
+    /// The kind of function that can use it, such as `Lambda`.
+    pub kind: str
+    pub contributions: Vec<Contribution>
+}
+
+pub struct Contribution {
+    /// The end of the resource's ID, after the ID of the function's main
+    /// resource. It is empty for the main resource.
+    pub suffix: str
+    pub param: str
+    pub value: std.json.Value
+    pub placement: Placement = .Separate
+}
+
+/// A provider can extend the original config, add an independent part,
+/// or group values that deploy must include or leave out together.
+@derive(Copy)
+pub enum Placement {
+    Config
+    Separate
+    Together
+}
+
+priv struct Run {
+    priv manifest: Manifest
+    priv offers: Vec<Offer>
+    priv problems: Vec<str>
+    priv check: Option<CheckInput>
+    priv mappings: u64 = 0
+    priv result: CheckResult = CheckResult { problem: "No matching parameter check in the app" }
+}
+
+priv fn run_open(app: App) -> std.sync.Shared<std.sync.Mutex<Run>> needs { std.sys.Env, std.sys.Stdio } {
+    std.sync.Shared.new_mutex<Run>(Run {
+        manifest: Manifest {
+            app: app.name.clone(),
+            stage: std.sys.Env.var("NOTATION_STAGE") ?? app.default_stage.clone(),
+            state: app.state.clone(),
+            stateless: app.stateless,
+            typescript_cli: app.typescript_cli.clone(),
+            resources: [],
+        },
+        check: read_check(),
+        offers: [],
+        problems: [],
+    })
+}
+
+/// Returns what is wrong, if something is.
+priv fn contribute_to(
+    mut run: Run, id: str, param: str, value: std.json.Value, placement: Placement = .Separate,
+) -> Option<str> {
+    for resource in mut run.manifest.resources {
+        if resource.id == id {
+            let before = resource.params.get_cloned(param) ?? value.clone()
+            if resource.kind == "cloudflare/workers/WorkerScript" && param == "Secrets" && resource.params.contains(param) {
+                for name in members(value).keys_view() {
+                    if before.get_view(name).is_some() {
+                        return .Some("$id binds $name more than once")
+                    }
+                }
+            }
+            let collected = !resource.provider.is_empty() || collects(resource.kind, param)
+            if !collected && conflict(before, value) is .Some(inside) {
+                let name = if inside.is_empty() { param.clone() } else { "$param.$inside" }
+                return .Some("two parts of the infra code give $id different values for $name")
+            }
+            if collected {
+                let field = resource.collected.get_cloned(param) ?? Collected {
+                    base: resource.params.get_cloned(param),
+                }
+                match placement {
+                    .Separate => field.parts.push(value.clone()),
+                    .Config => field.base = .Some(append_to(field.base, value, param)),
+                    .Together => field.together = .Some(append_to(field.together, value, param)),
+                }
+                resource.collected.insert(param.clone(), move field)
+                return .None
+            }
+            let merged = if resource.params.contains(param) { merge(before, value, joins_lists(param)) } else { value.clone() }
+            resource.params.insert(param.clone(), merged)
+            return .None
+        }
+    }
+    .Some("the infra code adds $param to $id, but doesn't declare it")
+}
+
+priv fn append_to(previous: Option<std.json.Value>, part: std.json.Value, param: str) -> std.json.Value {
+    match previous {
+        .Some(before) => merge(before, part, joins_lists(param)),
+        .None => part.clone(),
+    }
+}
+
+pub fn joins_lists(param: str) -> bool {
+    param != "Value" && param != "Environment"
+}
+
+/// TypeScript sorts whole contributions by their content, with the
+/// configured value always first. Within a contribution order matters.
+priv fn arrange(mut resource: Resource) {
+    let names = [name.clone() for name in resource.collected.keys_view()]
+    for name in names {
+        let inputs = resource.collected.get_cloned(name) ?? continue
+        if inputs.together is .Some(group) {
+            inputs.parts.push(group.clone())
+            inputs.together = .None
+        }
+        inputs.parts.sort_by_key { part => canonical_input(part).encode() }
+        let combined = inputs.base.clone()
+        for part in inputs.parts {
+            combined = .Some(append_to(combined, part, name))
+        }
+        if combined is .Some(value) {
+            resource.params.insert(name.clone(), move value)
+        }
+        resource.collected.insert(name.clone(), move inputs)
+    }
+}
+
+// The fields with a collect operation in the provider schemas.
+priv fn collects(kind: str, param: str) -> bool {
+    match kind {
+        "cloudflare/workers/WorkerScript" => param == "Bindings" || param == "TailConsumers" || param == "DurableObjectTransferSources",
+        "cloudflare/kv/KVJsonValue" => param == "Value",
+        "aws/lambda/LambdaFunction" => param == "Environment",
+        "aws/lambda/LambdaRolePolicy" => param == "PolicyDocument",
+        _ => false,
+    }
+}
+
+/// The outputs in the params that no resource can have.
+priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
+    let ids: Set<str> = Set.new()
+    for resource in resources {
+        ids.insert(resource.id.clone())
+    }
+    let problems: Vec<str> = []
+    for resource in resources {
+        if resource.kind == "cloudflare/workers/WorkerScript" {
+            let secrets = resource.params.get_cloned("Secrets") ?? .Null
+            let names: Set<str> = Set.new()
+            for item in items(resource.params.get_cloned("Bindings") ?? .Null) {
+                let name = at(item, "name").as_str() ?? continue
+                if secrets.get_view(name).is_some() || !names.insert(name.clone()) {
+                    problems.push("${resource.id} binds $name more than once")
+                }
+            }
+        }
+        for name in resource.params.keys_view() {
+            let param = resource.params.get_cloned(name) ?? .Null
+            let base = match resource.collected.get_view(name) {
+                .Some(field) => field.base.clone() ?? .Null,
+                .None => param.clone(),
+            }
+            if !references(base, true).is_empty() {
+                problems.push("A state output can only be used in a contribution to ${resource.id}")
+            }
+            for input in resource.inputs(name) {
+                if invalid_derivation(input) {
+                    problems.push("A credential or state reference in ${resource.id}.$name must be passed whole")
+                }
+                for ref in references(input, true) {
+                    if !ids.contains(ref.resource) {
+                        problems.push("${resource.id} reads state for ${ref.resource}, which isn't declared")
+                    }
+                }
+                for id in outputs_in(input) {
+                    if !ids.contains(id) {
+                        problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// The IDs that more than one resource has. Resources that belong to one of
+/// these, such as `lambda:ship:role` to `lambda:ship`, are left out.
+priv fn declared_twice(resources: Vec<Resource>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let twice: Set<str> = Set.new()
+    for resource in resources {
+        if !seen.insert(resource.id.clone()) {
+            let _ = twice.insert(resource.id.clone())
+        }
+    }
+    let ids: Vec<str> = []
+    for id in twice.items_view() {
+        let owned = false
+        for other in twice.items_view() {
+            owned = owned || id.starts_with("$other:")
+        }
+        if !owned {
+            ids.push(id.clone())
+        }
+    }
+    ids
+}
+
+/// Gives each function what the services it needs offer. This runs last, so
+/// infra code can declare functions and resources in any order. Returns what
+/// is wrong.
+priv fn connect(mut run: Run) -> Vec<str> {
+    let problems = run.problems.clone()
+    if run.manifest.stateless && run.manifest.state.is_some() {
+        problems.push("A stateless app cannot use a shared store")
+    }
+    for resource in run.manifest.resources {
+        if !run.manifest.stateless && (resource.writer || resource.identity.is_some() || !resource.driver.is_empty()) {
+            problems.push("${resource.id} needs a stateless app")
+        }
+        if run.manifest.stateless && !resource.provider.is_empty() && resource.driver.is_empty() {
+            problems.push("Declare ${resource.id} with notation.StatelessType in a stateless app")
+        }
+        if resource.kind == "cloudflare/workers/WorkerScript" {
+            if run.manifest.stateless && resource.identity.is_none() {
+                problems.push("Give ${resource.id} an identity with a name and owner")
+            }
+            if !run.manifest.stateless && resource.params.get_view("Secrets") is .Some(.Object { values, .. }) {
+                for i in 0..values.len() {
+                    if values[i].get_view("secret").is_some() {
+                        problems.push("InitialSecret and GenerateSecret on ${resource.id} need a stateless app")
+                    }
+                }
+            }
+        }
+    }
+    for id in declared_twice(run.manifest.resources) {
+        problems.push("the infra code declares $id more than once")
+    }
+    let connected: Set<str> = Set.new()
+    for function in run.manifest.functions.clone() {
+        // A Worker and the objects it hosts share a single set of bindings.
+        let kind = if function.kind == "DurableObject" { "Worker" } else { function.kind.clone() }
+        for path in function.needs {
+            let need = outer_service(path)
+            if !connected.insert("${function.resource}/$need") {
+                continue
+            }
+            let kinds: Vec<str> = []
+            let contributions: Vec<Contribution> = []
+            for offer in run.offers {
+                if offer.service == need {
+                    kinds.push(offer.kind.clone())
+                    if offer.kind == kind {
+                        contributions = offer.contributions.clone()
+                    }
+                }
+            }
+            if kinds.is_empty() {
+                problems.push("${function.path} needs $need, but the infra code doesn't declare it")
+            } else if !kinds.contains(kind) {
+                problems.push("${function.path} is a ${function.kind}, but only a ${std.text.join(kinds, " or a ")} can use $need")
+            }
+            for c in contributions {
+                if contribute_to(mut run, "${function.resource}${c.suffix}", c.param, c.value, c.placement) is .Some(problem) {
+                    problems.push(problem)
+                }
+            }
+        }
+    }
+    for resource in mut run.manifest.resources {
+        arrange(mut resource)
+    }
+    for problem in missing_outputs(run.manifest.resources) {
+        problems.push(problem.clone())
+    }
+    problems
+}
+
+/// The resource can bind its own generated name before the create.
+pub fn physical_field(kind: str) -> str {
+    match kind {
+        "aws/apiGateway/Api" | "aws/eventBridge/rule" | "aws/eventBridge/EventBus"
+        | "cloudflare/secrets-store/SecretsStoreSecret" | "cloudflare/tokens/AccountToken" => "Name",
+        "aws/lambda/LambdaFunction" => "FunctionName",
+        "aws/lambda/LambdaIamRole" => "RoleName",
+        "aws/lambda/LambdaLogGroup" => "logGroupName",
+        "aws/sqs/Queue" => "QueueName",
+        "cloudflare/workers/WorkerScript" => "ScriptName",
+        _ => "",
+    }
+}
+
+priv fn add_edges(resource: Resource, value: std.json.Value, mut edges: Vec<str>) {
+    for ref in references(value, false) {
+        if ref.resource == resource.id && ref.name == physical_field(resource.kind) {
+            continue
+        }
+        if !edges.contains(ref.resource) {
+            edges.push(ref.resource.clone())
+        }
+    }
+}
+
+/// Adds the resources that the params refer to, then sorts the list.
+priv fn add_dependencies(mut resource: Resource) {
+    for name in resource.dependencies.keys_view() {
+        if resource.dependencies.get_cloned(name) is .Some(id) && !resource.depends_on.contains(id) {
+            resource.depends_on.push(move id)
+        }
+    }
+    let fixed = resource.depends_on.clone()
+    let all = fixed.clone()
+    for name in resource.params.keys_view() {
+        if resource.params.get_view(name) is .Some(value) {
+            for input in resource.inputs(name) {
+                add_edges(resource, input, mut all)
+            }
+            if resource.collected.get_view(name) is .Some(field) {
+                if field.base is .Some(base) {
+                    add_edges(resource, base, mut fixed)
+                }
+            } else {
+                add_edges(resource, value, mut fixed)
+            }
+        }
+    }
+    if !resource.collected.is_empty() {
+        fixed.sort()
+        resource.fixed_dependencies = .Some(move fixed)
+    }
+    all.sort()
+    resource.depends_on = move all
+}
+
+/// Some links depend on the named exports of a module. Retain the
+/// distinction between fixed edges and contributions after reading it.
+pub fn relink(mut resource: Resource) {
+    if resource.fixed_dependencies is .Some(edges) {
+        resource.depends_on = edges.clone()
+    }
+    arrange(mut resource)
+    add_dependencies(mut resource)
+}
+
+priv fn run_close(move shared: std.sync.Shared<std.sync.Mutex<Run>>) needs { std.sys.Stdio, std.sys.Env } {
+    if std.sys.Env.var("NOTATION_CHECK") == .Some("1") {
+        let output = std.sync.Shared.with_mutex(shared) { mut r => std.json.encode(r.result) }
+        if (try std.sys.Stdio.write_out(output)).is_err() {
+            std.sys.Stdio.eprintln("Could not write the result of the check")
+        }
+        std.sync.Shared.release_mutex(move shared)
+        return
+    }
+    let (manifest, problems) = std.sync.Shared.with_mutex(shared) { mut run =>
+        let problems = connect(mut run)
+        for resource in mut run.manifest.resources {
+            add_dependencies(mut resource)
+        }
+        (run.manifest.clone(), problems)
+    }
+    std.sync.Shared.release_mutex(move shared)
+    if !problems.is_empty() {
+        std.sys.Stdio.eprintln(std.text.join(problems, "\n"))
+        return
+    }
+    try {
+        std.sys.Stdio.write_out("${std.json.encode(manifest)}\n")?
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the manifest"),
+    }
+}
+
+/// Runs infra code as a program that prints a `Manifest` as JSON.
+/// If something is wrong, it prints that instead.
+pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<Run>> = run_open(app)
+    defer run_close(move run)
+
+    fn app() -> str {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.app.clone() }
+    }
+
+    fn stage() -> str {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.stage.clone() }
+    }
+
+    fn declare(move resource: Resource) {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.resources.push(move resource) }
+    }
+
+    fn check(id: str, param: str, validate: fn(str) -> str) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if r.check is .Some(input) && input.mapping.is_none() && input.id == id && input.param == param {
+                r.result.problem = validate(input.value.encode()).clone()
+            }
+            let found = false
+            for resource in mut r.manifest.resources {
+                if resource.id == id {
+                    resource.checks.push(param.clone())
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                r.problems.push("No resource $id to check")
+            }
+        }
+    }
+
+    fn mapping(input: std.json.Value) -> (u64, Option<std.json.Value>) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let index = r.mappings
+            r.mappings += 1
+            let resolved: Option<std.json.Value> = .None
+            if r.check is .Some(query) && query.mapping is .Some(target) && target.index == .Some(index) {
+                if same(target.input, input) {
+                    resolved = .Some(query.value.clone())
+                } else {
+                    r.result.problem = "The inputs to map changed. Declare the outputs in the same order on each run."
+                }
+            }
+            (index, move resolved)
+        }
+    }
+
+    fn answer(move result: CheckResult) {
+        std.sync.Shared.with_mutex(run) { mut r => r.result = move result }
+    }
+
+    fn declared(id: str) -> bool {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let found = false
+            for resource in r.manifest.resources {
+                found = found || resource.id == id
+            }
+            found
+        }
+    }
+
+    fn contribute(id: str, param: str, value: std.json.Value) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if contribute_to(mut r, id, param, value) is .Some(problem) {
+                r.problems.push(problem)
+            }
+        }
+    }
+
+    fn append(id: str, param: str, value: std.json.Value, placement: Placement) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if contribute_to(mut r, id, param, value, placement) is .Some(problem) {
+                r.problems.push(problem)
+            }
+        }
+    }
+
+    fn add_function(move function: Function) {
+        std.sync.Shared.with_mutex(run) { mut r => r.manifest.functions.push(move function) }
+    }
+
+    fn add_namespace(move options: cloudflare.DurableObjectOptions) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let id = options.id.clone()
+            if r.manifest.namespaces.contains(id) {
+                r.problems.push("Two Durable Object namespaces have the ID $id")
+            }
+            r.manifest.namespaces.insert(move id, move options)
+        }
+    }
+
+    fn offer(move offer: Offer) {
+        std.sync.Shared.with_mutex(run) { mut r => r.offers.push(move offer) }
+    }
+
+    fn function(resource: str) -> Option<Function> {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let found: Option<Function> = .None
+            for function in r.manifest.functions {
+                if function.resource == resource && function.kind != "DurableObject" && function.method.is_none() {
+                    found = .Some(function.clone())
+                }
+            }
+            found
+        }
+    }
+
+    fn refuse(move problem: str) {
+        std.sync.Shared.with_mutex(run) { mut r => r.problems.push(move problem) }
+    }
+}

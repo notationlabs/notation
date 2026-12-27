@@ -23,7 +23,7 @@ import { assertOverrides, findReplaceOverride } from "../overrides";
 import { workflowRegistry, type ResourceRegistry } from "../resource-registry";
 import {
   mintedCredentials,
-  rotatesForCreate,
+  rotatesForWrite,
   throwIfUnobtainable,
   type UnobtainableCredential,
 } from "../unobtainable-credential";
@@ -226,7 +226,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
 /**
  * Adds to `unobtainable` each credential that `resource` takes, and that
  * deploy cannot get when it creates `resource` again. See
- * `rotatesForCreate`.
+ * `rotatesForWrite`.
  */
 function findCredentialsForCreate(
   opts: DurableDeployOptions,
@@ -242,7 +242,8 @@ function findCredentialsForCreate(
     if (!producer || isCredentialSource(producer)) continue;
     // As in plan, a producer that comes later in a cycle is skipped.
     if (!renewed.has(id) || renewed.get(id)!.includes(name)) continue;
-    const rotates = rotatesForCreate({
+    const rotates = rotatesForWrite({
+      operation: "create",
       consumer: resource,
       consumerRecord: records.get(resource.id),
       producer,

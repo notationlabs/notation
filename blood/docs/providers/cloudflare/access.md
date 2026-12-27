@@ -1,0 +1,204 @@
+# Access
+
+Cloudflare Access protects applications with login rules. Use `cloudflare.access_policy` to manage reusable Access policies that one or more applications can share. Notation Deploy manages the policy itself and leaves Access applications and policy attachments to you.
+
+Grant `CLOUDFLARE_API_TOKEN` the **Access: Policies Write** permission on the account (see [Cloudflare Overview](./overview.md)).
+
+## Declare a policy
+
+This policy allows visitors with an `example.com` email address, blocks one contractor, and keeps each session valid for 12 hours:
+
+```blood [infra/access.blood]
+namespace orders
+
+pub fn infra() needs { cloudflare.Infra } {
+    let staff = cloudflare.access_policy(
+        id: "policy:staff",
+        name: "orders--dev--staff",
+        decision: .Allow,
+        include: [.EmailDomain("example.com")],
+        exclude: [.Email("contractor@example.com")],
+        session_duration: .Some("12h"),
+    )
+}
+```
+
+`cloudflare.access_policy` returns a `notation.Output` for `PolicyId`. Keep `id` stable across deployments. `name` is the dashboard label, up to 150 UTF-8 bytes, and Cloudflare allows duplicate names.
+
+A policy has no effect until you attach it to an application in the Cloudflare dashboard or through the [Cloudflare Access API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/).
+
+A visitor matches a policy when they match at least one rule in `include`, every rule in `require`, and no rule in `exclude`.
+
+| Decision | Effect |
+| :--- | :--- |
+| `.Allow` | Grants access after login |
+| `.Deny` | Blocks the request |
+| `.NonIdentity` | Grants access using a non-login credential such as a service token |
+| `.Bypass` | Skips Access checks for the request |
+
+In the Cloudflare dashboard, `.Deny` appears as **Block** and `.NonIdentity` appears as **Service Auth**.
+
+## Filter visitors with rules
+
+Pass variants of `cloudflare.AccessRule` in `include`, `exclude`, and `require`. Use `.Some(value)` or `.None` for optional fields such as `team`, `account_id`, and optional `identity_provider_id` values.
+
+```blood [infra/access.blood]
+let ci = cloudflare.access_policy(
+    id: "policy:ci",
+    name: "orders--prod--ci",
+    decision: .NonIdentity,
+    include: [.ServiceTokenTag { key: "role", value: "deploy" }],
+    require: [.Ip("198.51.100.0/24")],
+)
+```
+
+Keep these constraints in mind when combining decisions and rules:
+
+- `.AuthContext` works only in `require`.
+- `.ServiceTokenTag` works only with `.NonIdentity`.
+- `.NonIdentity` and `.Bypass` cannot use login rules such as `.Email`, `.EmailDomain`, `.Okta`, `.Saml`, `.Oidc`, or `.UserRiskScore`.
+- `.Bypass` also rejects `.AnyValidServiceToken` and `.Certificate`.
+- `plan` does not validate `.Gsuite` or `.LinkedAppToken` against the decision, so Cloudflare rejects invalid combinations during `deploy`.
+
+Write IPv4 addresses in dotted decimal form, such as `192.0.2.1` or `192.0.2.0/24`. Deploy rejects IPv4-mapped IPv6 addresses such as `::ffff:192.0.2.1` because Cloudflare expands them to a wider range. Deploy masks host bits before comparison, so `192.0.2.9/31` becomes `192.0.2.8/31` and a bare host `192.0.2.1` becomes `192.0.2.1/32`.
+
+Cloudflare accepts nonexistent IDs for Gateway lists, device posture checks, and identity providers, so verify each ID before deploying. Cloudflare also refuses to delete an Access group or service token while any policy references it.
+
+## Require a reason or approval
+
+An `.Allow` policy can prompt visitors for a reason and require approval before opening a session:
+
+```blood [infra/access.blood]
+let production = cloudflare.access_policy(
+    id: "policy:production",
+    name: "orders--prod--operations",
+    decision: .Allow,
+    include: [.EmailDomain("example.com")],
+    purpose_justification_required: true,
+    purpose_justification_prompt: .Some("Which incident are you investigating?"),
+    approval_required: true,
+    approval_groups: [
+        .{
+            approvals_needed: 1,
+            approvers: .Emails(["lead@example.com"]),
+        },
+    ],
+)
+```
+
+Only `.Allow` policies can set `purpose_justification_required: true`. Setting `approval_required: true` requires `purpose_justification_required: true`, and supplying `approval_groups` requires `approval_required: true`. Each group accepts `.Emails(list)` with at least `approvals_needed` valid addresses, or `.EmailList(uuid)` naming a Gateway email list.
+
+## Restrict SSH and RDP sessions
+
+For Cloudflare infrastructure applications, pass `ssh` and `rdp` rules on `cloudflare.access_policy`:
+
+```blood [infra/access.blood]
+let bastion = cloudflare.access_policy(
+    id: "policy:bastion",
+    name: "orders--prod--bastion",
+    decision: .Allow,
+    include: [.EmailDomain("example.com")],
+    ssh: .Some(.{
+        usernames: ["deploy"],
+        capabilities: .Some(.{ shell: true, exec: true }),
+    }),
+    rdp: .Some(.{
+        allowed_clipboard_local_to_remote_formats: [.Text],
+        allowed_clipboard_remote_to_local_formats: [.Text, .File],
+    }),
+)
+```
+
+For `ssh`, supply at least one non-empty Unix username or set `allow_email_alias: true` to permit the part of the visitor's email before `@`. Omitting `capabilities` permits shell, exec, and SFTP. When you supply `capabilities`, set at least one flag to `true`; omitted flags default to `false`.
+
+## Change or delete a policy
+
+Deploy updates policies in place, and changes propagate to every application using the policy within seconds.
+
+- `notation plan --live` detects edits or deletions made outside Deploy and restores declared fields on the next deploy, clearing omitted fields such as `session_duration` or `purpose_justification_prompt`.
+- Browser isolation, independent MFA, and the policy resolution account are not modeled by `cloudflare.access_policy`; Deploy preserves those settings on update and ignores external changes to them.
+- Moving a policy to a different `CLOUDFLARE_ACCOUNT_ID` is blocked. Restore the account ID or deploy to another stage.
+- Cloudflare refuses to delete a policy that is still attached to an application. Detach the policy from every application before removing the declaration or running [`notation destroy --live`](../../cli/destroy.md).
+
+Because Cloudflare permits duplicate policy names, Deploy never recovers a lost policy ID by name. If a previous deploy stopped after creating a policy but before saving its ID, the next deploy warns and creates another policy. Check policy IDs in the Cloudflare dashboard before removing the unused duplicate.
+
+## Reference
+
+### Policy options
+
+`cloudflare.access_policy(options)` accepts `cloudflare.AccessPolicyOptions`, requires `cloudflare.Infra`, and returns a `notation.Output` for `PolicyId`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID identifying the declaration in state |
+| `name` | Required dashboard label up to 150 UTF-8 bytes |
+| `decision` | Required `cloudflare.AccessDecision` variant |
+| `include` | Required non-empty `Vec<AccessRule>` where any match applies |
+| `exclude` | Optional `Vec<AccessRule>` blocking matching visitors |
+| `require` | Optional `Vec<AccessRule>` where all rules must match |
+| `session_duration` | Optional session lifetime string such as `"2h45m"` |
+| `purpose_justification_required` | Optional `bool` requiring a written access reason |
+| `purpose_justification_prompt` | Optional prompt string up to 500 UTF-8 bytes |
+| `approval_required` | Optional `bool` requiring per-session approval |
+| `approval_groups` | Optional `Vec<ApprovalGroup>` listing approvers |
+| `ssh` | Optional `Option<SshRules>` for SSH infrastructure targets |
+| `rdp` | Optional `Option<RdpRules>` for RDP infrastructure targets |
+
+`exclude`, `require`, and `approval_groups` default to `[]`. `purpose_justification_required` and `approval_required` default to `false`. `session_duration`, `purpose_justification_prompt`, `ssh`, and `rdp` default to `.None`.
+
+`session_duration` accepts concatenated segments using `h`, `m`, `s`, `ms`, `us`, or `ns`, such as `"30m"` or `"2h45m"`, and overrides the application's session duration.
+
+### Rule variants
+
+`cloudflare.AccessRule` exposes these variants:
+
+| Variant | Matches |
+| :--- | :--- |
+| `.Everyone` | Every visitor |
+| `.Email(address)` | Single email address |
+| `.EmailDomain(domain)` | Email domain without `@` or `*` |
+| `.EmailList(id)` | Gateway email list |
+| `.Group(id)` | Access group |
+| `.Ip(cidr)` | Single IP address or CIDR network |
+| `.IpList(id)` | Gateway IP list |
+| `.Geo(code)` | Two-character country code such as `"GB"` |
+| `.AnyValidServiceToken` | Any valid service token in the account |
+| `.ServiceToken(id)` | Specific service token |
+| `.ServiceTokenTag { key, value }` | Service token carrying a matching tag |
+| `.LinkedAppToken(id)` | OAuth token issued by another Access application |
+| `.Certificate` | Any valid client certificate |
+| `.CommonName(name)` | Client certificate common name |
+| `.DevicePosture { integration_uid, account_id }` | Passing device posture check |
+| `.LoginMethod(id)` | Identity provider |
+| `.AuthMethod(method)` | Authentication method reported by the identity provider |
+| `.AuthContext { id, ac_id, identity_provider_id }` | Microsoft Entra ID authentication context |
+| `.AzureAd { id, identity_provider_id }` | Microsoft Entra ID group |
+| `.GithubOrganization { name, team, identity_provider_id }` | GitHub organization or team |
+| `.Gsuite { email, identity_provider_id }` | Google Workspace group |
+| `.Okta { name, identity_provider_id }` | Okta group |
+| `.Saml { attribute_name, attribute_value, identity_provider_id }` | SAML attribute |
+| `.Oidc { claim_name, claim_value, identity_provider_id }` | OIDC claim |
+| `.ExternalEvaluation { evaluate_url, keys_url }` | Decision from an external evaluation API |
+| `.UserRiskScore(scores)` | Non-empty distinct list of `RiskScore` values |
+| `.CloudflareAccountMember(account_id)` | Member of a Cloudflare account |
+
+`RiskScore` values are `.Low`, `.Medium`, `.High`, and `.Unscored`.
+
+- `account_id`, `team`, and optional `identity_provider_id` fields take `Option<str>`.
+- `claim_value` in `.Oidc` and `attribute_value` in `.Saml` allow empty strings; all other string fields must be non-empty.
+- Deploy rejects leading or trailing whitespace on list IDs, device posture IDs, identity provider fields, authentication contexts, external evaluation URLs, and account member IDs.
+
+### Approval and connection types
+
+These structs and enums configure approvals and infrastructure connection rules:
+
+| Type | Fields |
+| :--- | :--- |
+| `ApprovalGroup` | `approvals_needed: u64` and `approvers: Approvers` |
+| `Approvers` | `.Emails(Vec<str>)` or `.EmailList(str)` |
+| `SshRules` | `usernames: Vec<str>`, `allow_email_alias: bool`, `capabilities: Option<SshCapabilities>` |
+| `SshCapabilities` | `shell`, `exec`, `sftp`, and `local_port_forwarding` |
+| `RdpRules` | `allowed_clipboard_local_to_remote_formats` and `allowed_clipboard_remote_to_local_formats` |
+| `ClipboardFormat` | `.Text` or `.File` |
+
+In `SshRules`, `usernames` defaults to `[]`, `allow_email_alias` defaults to `false`, and `capabilities` defaults to `.None`. All four `SshCapabilities` booleans default to `false`. Both `RdpRules` lists accept `Vec<ClipboardFormat>` and default to `[]`.

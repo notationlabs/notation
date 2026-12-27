@@ -1,0 +1,147 @@
+namespace aws.sqs_queue
+
+// TypeScript: packages/aws/src/resources/sqs/queue.ts
+
+pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
+    let fifo = (params.get_cloned("FifoQueue") ?? .Null).as_bool() ?? false
+    notation.Kind {
+        updatable: [
+            "VisibilityTimeout", "MessageRetentionPeriod", "DelaySeconds",
+            "ReceiveMessageWaitTimeSeconds", "MaximumMessageSize", "RedrivePolicy",
+            "RedriveAllowPolicy", "ContentBasedDeduplication", "DeduplicationScope",
+            "FifoThroughputLimit",
+        ],
+        names: [notation.NameRule { param: "QueueName", max: 80, ending: if fifo { ".fifo" } else { "" } }],
+        primary: "QueueUrl",
+        required: ["QueueUrl", "QueueArn"],
+        stable: ["QueueUrl", "QueueArn"],
+        fixed: ["QueueName", "FifoQueue"],
+        finds: true,
+    }
+}
+
+/// The value that SQS gives to an attribute that is left out. SQS can't unset
+/// an attribute, so one that isn't in the code any more is set to this.
+priv fn default_of(name: str) -> str {
+    match name {
+        "VisibilityTimeout" => "30",
+        "MessageRetentionPeriod" => "345600",
+        "DelaySeconds" => "0",
+        "ReceiveMessageWaitTimeSeconds" => "0",
+        "MaximumMessageSize" => "1048576",
+        "ContentBasedDeduplication" => "false",
+        "DeduplicationScope" => "queue",
+        "FifoThroughputLimit" => "perQueue",
+        _ => "",
+    }
+}
+
+priv fn sqs(
+    operation: str,
+    params: Map<str, std.json.Value>,
+) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
+    aws.json_call("sqs", "1.0", "AmazonSQS.$operation", params)?
+}
+
+/// SQS takes every attribute as text.
+priv fn attribute(value: std.json.Value) -> std.json.Value {
+    notation.value(value.as_str() ?? value.encode())
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let url = notation.at(sqs("GetQueueUrl", notation.pick(i.params, ["QueueName"]))?, "QueueUrl")
+    if url.is_null() {
+        fail .NotFound("No SQS queue named ${i.text("QueueName")}")
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("QueueUrl", url)
+    out
+}
+
+priv fn fifo(i: notation.Instance) -> bool fails { notation.Fault } {
+    let enabled = (i.params.get_cloned("FifoQueue") ?? .Null).as_bool() ?? false
+    if !enabled && i.params.contains("ContentBasedDeduplication") {
+        fail .Refused("ContentBasedDeduplication needs a FIFO queue")
+    }
+    enabled
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let is_fifo = fifo(i)?
+    if is_fifo != i.text("QueueName").ends_with(".fifo") {
+        fail .Refused("The name ${i.text("QueueName")} must end in .fifo exactly when the queue is FIFO")
+    }
+    // CreateQueue returns an existing matching queue as though it created it.
+    let found = find(i) catch {
+        fault => if fault is .NotFound(_) { Map.new<str, std.json.Value>() } else { fail fault },
+    }
+    if !found.is_empty() {
+        fail .Exists("An SQS queue named ${i.text("QueueName")} already exists")
+    }
+    let attributes: Map<str, std.json.Value> = Map.new()
+    for name in i.params.keys_view() {
+        if name != "QueueName" && name != "FifoQueue" {
+            let value = i.params.get_cloned(name) ?? .Null
+            if !value.is_null() && value.as_str() != .Some("") {
+                attributes.insert(name.clone(), attribute(value))
+            }
+        }
+    }
+    if is_fifo {
+        attributes.insert("FifoQueue", notation.value("true"))
+    }
+    let params = notation.pick(i.params, ["QueueName"])
+    params.insert("Attributes", notation.value(attributes))
+    notation.pick(notation.members(sqs("CreateQueue", params)?), ["QueueUrl"])
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+    let query: Map<str, std.json.Value> = Map.new()
+    query.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    let all: Vec<str> = ["All"]
+    query.insert("AttributeNames", notation.value(all))
+    let attributes = notation.members(notation.at(sqs("GetQueueAttributes", query)?, "Attributes"))
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    let parts = i.text("QueueUrl").split("/")
+    out.insert("QueueName", notation.value(parts[parts.len() - 1]))
+    out.insert("FifoQueue", notation.value(false))
+    out.insert("RedrivePolicy", notation.value(""))
+    out.insert("RedriveAllowPolicy", notation.value(""))
+    for name in attributes.keys_view() {
+        if name != "QueueArn" && name != "FifoQueue" && !name.starts_with("Redrive") && default_of(name).is_empty() {
+            continue
+        }
+        let text = (attributes.get_cloned(name) ?? .Null).as_str() ?? ""
+        // Numbers, `true`, `false` and policies are JSON. Other values are text.
+        let value = (try std.json.Value.parse(text)).ok() ?? notation.value(text)
+        out.insert(name.clone(), value)
+    }
+    out
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+    let attributes: Map<str, std.json.Value> = Map.new()
+    let is_fifo = fifo(i)?
+    let only_fifo: Vec<str> = ["ContentBasedDeduplication", "DeduplicationScope", "FifoThroughputLimit"]
+    for name in changed {
+        if !i.params.contains(name) && !is_fifo && only_fifo.contains(name) {
+            continue
+        }
+        let value = i.params.get_cloned(name) ?? notation.value(default_of(name))
+        attributes.insert(name.clone(), attribute(value))
+    }
+    if attributes.is_empty() {
+        return
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    params.insert("Attributes", notation.value(attributes))
+    let _ = sqs("SetQueueAttributes", params)?
+}
+
+pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
+    let _ = sqs("DeleteQueue", params)?
+}

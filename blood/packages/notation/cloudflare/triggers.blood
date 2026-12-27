@@ -1,0 +1,85 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/workflows/workflows-script-triggers.ts
+
+pub enum TriggerTarget {
+    Workflow(notation.Output)
+    Named { script_name: str, workflow_name: str }
+}
+
+pub enum FilterValue {
+    Text(str)
+    Number(f64)
+    Bool(bool)
+}
+
+pub struct WorkflowTrigger {
+    pub event: str
+    pub filter: Vec<(str, FilterValue)> = []
+    pub targets: Vec<TriggerTarget>
+}
+
+priv fn trigger_target(target: TriggerTarget) -> std.json.Value needs { notation.Infra } {
+    match target {
+        .Workflow(name) => {
+            if name.of.name != "WorkflowName" {
+                notation.Infra.refuse("Pass the output of worker.workflow as the trigger target")
+            }
+            object([
+                ("ScriptName", notation.value(notation.output(name.of.resource, "ScriptName"))),
+                ("WorkflowName", notation.value(name)),
+            ])
+        },
+        .Named { script_name, workflow_name } => {
+            for name in [script_name.clone(), workflow_name.clone()] {
+                if name.is_empty() || std.utf16.utf8_to_utf16(name).len() > 255 {
+                    notation.Infra.refuse("Give the target Worker and workflow names of 1 to 255 characters")
+                }
+            }
+            object([("ScriptName", notation.value(script_name)), ("WorkflowName", notation.value(workflow_name))])
+        },
+    }
+}
+
+priv fn trigger_value(trigger: WorkflowTrigger) -> std.json.Value needs { notation.Infra } {
+    if trigger.event.is_empty() { notation.Infra.refuse("Give the workflow trigger an event type") }
+    if trigger.targets.is_empty() || trigger.targets.len() > 100 {
+        notation.Infra.refuse("Give the ${trigger.event} trigger 1 to 100 targets")
+    }
+    let filter: Map<str, std.json.Value> = Map.new()
+    for (key, value) in trigger.filter {
+        if filter.contains(key) { notation.Infra.refuse("The filter for ${trigger.event} repeats $key") }
+        let field = match value {
+            .Text(text) => {
+                if std.utf16.utf8_to_utf16(text).len() > 1024 {
+                    notation.Infra.refuse("Give $key a filter value of at most 1024 characters")
+                }
+                notation.value(text)
+            },
+            .Number(n) => {
+                if !n.is_finite() { notation.Infra.refuse("Give $key a finite filter value") }
+                notation.value(n)
+            },
+            .Bool(flag) => notation.value(flag),
+        }
+        filter.insert(key.clone(), field)
+    }
+    object([
+        ("Type", notation.value(trigger.event)),
+        ("Filter", if filter.is_empty() { .Null } else { notation.value(filter) }),
+        ("Targets", notation.value([trigger_target(target) for target in trigger.targets])),
+    ])
+}
+
+/// Declares every event trigger owned by the Worker. The target workflows
+/// can belong to other Workers.
+pub fn Endpoint.triggers<E>(worker: Endpoint<E>, id: str, triggers: Vec<WorkflowTrigger>) needs { Infra } {
+    if triggers.is_empty() || triggers.len() > 100 { notation.Infra.refuse("Give $id 1 to 100 workflow triggers") }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("ScriptName", notation.value(worker.script_name()))
+    params.insert("Triggers", notation.value([trigger_value(trigger) for trigger in triggers]))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/workflows/WorkflowsScriptTriggers", params, fixed: ["AccountId", "ScriptName"],
+    })
+}

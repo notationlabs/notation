@@ -1,0 +1,200 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/overrides.ts
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct CredentialTarget {
+    pub id: str
+    pub name: str
+    pub variable: str
+    @std.Json(omit_empty)
+    pub instance_hash: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ValidateOverrides {
+    priv op: str = "validate"
+    priv records: Vec<Record>
+    priv targets: Vec<CredentialTarget>
+}
+
+priv fn credential_target(text: str) -> CredentialTarget fails { CliError } {
+    let usage = "--credential needs <id>.<name>[@<hash>]=<variable>"
+    let equals = text.rfind("=") ?? fail .Usage(usage)
+    let variable = text[equals + 1..text.len()].clone()
+    let target = text[0..equals].clone()
+    let dot = target.rfind(".") ?? fail .Usage(usage)
+    let at = target.rfind("@") ?? 0
+    let end = if at > dot { at } else { equals }
+    if variable.is_empty() || dot == 0 || end <= dot + 1 {
+        fail .Usage(usage)
+    }
+    let result = CredentialTarget {
+        id: target[0..dot].clone(), name: target[dot + 1..end].clone(), variable,
+    }
+    if at > dot {
+        let hash = std.text.lower(target[at + 1..equals])
+        if hash.len() != 8 || !std.enc.is_lower_hex(hash) {
+            fail .Usage("The instance hash of ${result.id} must be 8 hex characters")
+        }
+        result.instance_hash = .Some(move hash)
+    }
+    result
+}
+
+pub struct ReplaceTarget {
+    pub id: str
+    pub hash: Option<str> = .None
+}
+
+priv fn replace_target(text: str) -> ReplaceTarget {
+    let at = text.rfind("@") ?? 0
+    if at > 0 {
+        let hash = std.text.lower(text[at + 1..text.len()])
+        if hash.len() == 8 && std.enc.is_lower_hex(hash) {
+            return ReplaceTarget { id: text[0..at].clone(), hash: .Some(move hash) }
+        }
+    }
+    ReplaceTarget { id: text.clone() }
+}
+
+/// TypeScript hashes the deployment ID and the primary keys in name order.
+priv fn instance_hash(deployment: str, kind: notation.Kind, record: Record) -> str {
+    let keys = primary_fields(kind)
+    let pairs: Vec<str> = []
+    for name in keys {
+        let key = record.output.get_cloned(name) ?? .Null
+        pairs.push("[${std.json.encode(name)},${plain(key).encode()}]")
+    }
+    let input = "[${std.json.encode(deployment)},[${std.text.join(pairs, ",")}]]"
+    let hash = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
+    hash[0..8].clone()
+}
+
+pub fn DeployOptions.replaces(options: DeployOptions, id: str) -> bool {
+    options.replace.any { target => target.id == id }
+}
+
+/// Deploy checks the targets while it has the lock, before it changes any
+/// resource. A plan printed before a different deploy may now be out of date.
+priv fn check_overrides(
+    options: DeployOptions,
+    deployment: str,
+    records: Vec<Record>,
+    wanted: notation.Manifest,
+    applying: bool,
+) needs { Cloud } fails { PlanError } {
+    if !options.credentials.is_empty() {
+        for target in options.credentials {
+            if options.replaces(target.id) {
+                fail PlanError { message: "Can't pass a credential and replace ${target.id} in the same deploy" }
+            }
+        }
+        if !Cloud.from_graph() {
+            fail PlanError { message: "No provider in this app accepts --credential. Use a credential source or a token with rotation." }
+        }
+        let _ = provider_check(ValidateOverrides { records: records.clone(), targets: options.credentials.clone() })?
+    }
+    for id in options.override_loss_protection {
+        if !options.replaces(id) {
+            fail PlanError { message: "--override-loss-protection $id needs --replace $id" }
+        }
+    }
+    for target in options.replace {
+        let id = target.id
+        let .Some(record) = record_of(records, id) else {
+            let at = id.rfind("@") ?? 0
+            if at > 0 && record_of(records, id[0..at]).is_some() {
+                fail PlanError { message: "The instance hash in $id must be 8 hex characters" }
+            }
+            fail PlanError { message: "Cannot replace $id because it isn't in the state of $deployment" }
+        }
+        if !wanted.resources.any({ r => r.id == id }) {
+            fail PlanError { message: "$id is no longer in the code. Deploy will delete it." }
+        }
+        if record.category == "credential-source" {
+            fail PlanError { message: "Cannot replace $id. It is a credential source." }
+        }
+        if record.last_operation == .Creating {
+            fail PlanError { message: "Run deploy without --replace to finish creating $id first" }
+        }
+        let kind = kind_for(id, record.kind, record.params)?
+        let actual = instance_hash(deployment, kind, record)
+        if target.hash is .Some(given) {
+            if given != actual {
+                fail PlanError { message: "$id has the instance hash $actual in $deployment. The command specified $given." }
+            }
+        } else if applying {
+            fail PlanError { message: "--replace $id needs an instance hash. Run plan --replace $id first." }
+        }
+        if kind.protect && !options.override_loss_protection.contains(id) {
+            fail replacement_loss(record)
+        }
+    }
+}
+
+priv fn quoted(value: str) -> str {
+    for c in value.chars() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+            || c == '-' || c == '_' || c == ':' || c == '.' || c == '@' || c == '/') {
+            return "'${value.replace("'", "'\\''")}'"
+        }
+    }
+    value.clone()
+}
+
+/// Retired instances share the live record's ID and can appear before it.
+priv fn hash_flag(plan: Option<Plan>, id: str, current: Option<str>) -> str fails { EngineError } {
+    if plan is .Some(result) {
+        for node in result.nodes {
+            if node.id == id && node.decision != .DeleteRetired && node.instance_hash is .Some(hash) {
+                return "@$hash"
+            }
+        }
+        fail EngineError { message: "No instance hash in the plan for $id" }
+    }
+    if current is .Some(hash) { "@$hash" } else { "" }
+}
+
+priv fn override_command(
+    request: Request, stage: str, plan: Option<Plan>,
+) -> str needs { std.sys.Process } fails { EngineError } {
+    let action = if plan.is_some() { "deploy" } else { "plan" }
+    let out = "notation $action --stage $stage"
+    if request.config is .Some(path) {
+        out.push(" --config ${quoted(std.path.join(command("pwd", [])?.trim(), path))}")
+    }
+    if request.live {
+        out.push(" --live")
+    }
+    if request.typescript.is_some() {
+        out.push(" --engine typescript")
+    }
+    for target in request.options.replace {
+        let suffix = hash_flag(plan, target.id, target.hash)?
+        out.push(" --replace ${quoted("${target.id}$suffix")}")
+    }
+    for id in request.options.override_loss_protection {
+        out.push(" --override-loss-protection ${quoted(id)}")
+    }
+    for target in request.options.credentials {
+        let suffix = hash_flag(plan, target.id, target.instance_hash)?
+        out.push(" --credential ${quoted("${target.id}.${target.name}$suffix=${target.variable}")}")
+    }
+    out
+}
+
+/// Check the command before a build or first-time store provisioning. The
+/// check against the current instances still runs under the deployment lock.
+priv fn require_hashes(request: Request, stage: str) needs { std.sys.Process } fails { CliError, EngineError } {
+    let flag = if request.options.replace.find({ t => t.hash.is_none() }) is .Some(target) {
+        "--replace ${target.id}"
+    } else if request.options.credentials.find({ t => t.instance_hash.is_none() }) is .Some(target) {
+        "--credential ${target.id}.${target.name}"
+    } else {
+        return
+    }
+    let plan = override_command(request, stage, .None)?
+    fail .Failed("$flag needs an instance hash. Run this to get the deploy command:\n  $plan")
+}

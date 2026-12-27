@@ -1,0 +1,255 @@
+namespace aws
+
+// TypeScript: packages/aws/src/api-gateway/auth.ts
+
+/// Makes a struct the claims of a token:
+///
+///     @derive(aws.Claims)
+///     pub struct User {
+///         pub sub: str
+///         @aws.Claims(name: "cognito:groups")
+///         pub groups: Vec<str>
+///     }
+///
+/// A Lambda function that has a `User` as a parameter gets it from the token of
+/// the request, and never from the body. Only a route with an authorizer can call
+/// it. See `Api.jwt_authorizer`.
+///
+/// A field is text, a number, a `bool`, an `Option` of these, or a list of text.
+/// A list is empty if the token doesn't have the claim.
+@deriver(
+    derive_claims,
+    attrs: ClaimsAttrs,
+    outputs: ["default", "impl aws.Lambda for {T}"],
+    uses: [Lambda, std.Option, std.Vec, read_claim, read_claim_list],
+)
+pub trait Claims {
+    /// The type's full name, such as `shop.User`.
+    fn claims_type() -> str
+    fn from_token(claims: Map<str, str>) -> Self fails { notation.BadRequest }
+}
+
+pub struct ClaimsAttrs {
+    /// The claim's name in the token, if it isn't the field's name.
+    pub name: str = ""
+}
+
+/// An authorizer whose functions don't read the claims.
+impl Claims for () {
+    fn claims_type() -> str {
+        ""
+    }
+
+    fn from_token(claims: Map<str, str>) -> () fails { notation.BadRequest } {}
+}
+
+pub fn derive_claims(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { claims_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn claims_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    if !(info.shape is .Struct { .. }) {
+        fail std.meta.Refused { field: "", reason: "the claims of a token are a struct" }
+    }
+    let b = std.meta.builder(s)
+    let claims = std.meta.param(mut b, 0)
+    let fields: Vec<std.meta.FieldInit> = []
+    for f in s.fields() {
+        let name = std.meta.attr_str(f.attrs, "name", f.name)?
+        let name_e = std.meta.str_lit(mut b, name)
+        let is_list = std.meta.instance_item(s, f.ty, "std.Vec") is .Some(item) && std.meta.is_str(s, item)
+        let read = if is_list {
+            std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.read_claim_list")?, [
+                std.meta.read_arg(claims),
+                std.meta.read_arg(name_e),
+            ])
+        } else {
+            let quoted = notation.plain_type(s, f.ty)? ?? fail std.meta.Refused {
+                field: f.name.clone(),
+                reason: "a claim is text, a number, a bool, an Option of these, or a list of text",
+            }
+            let quoted_e = std.meta.bool_lit(mut b, quoted)
+            let call = std.meta.push_expr(mut b, .Call {
+                callee: std.meta.declared_use(s, "aws.read_claim")?,
+                type_args: [f.ty],
+                has_member: false,
+                member: "",
+                args: [std.meta.read_arg(claims), std.meta.read_arg(name_e), std.meta.read_arg(quoted_e)],
+            })
+            std.meta.push_expr(mut b, .Propagate { value: call })
+        }
+        fields.push(std.meta.FieldInit { name: f.name.clone(), value: read })
+    }
+    let made = std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields })
+    let path = std.meta.str_lit(mut b, info.path)
+    let self_ty = std.meta.named_ty(mut b, s.target)
+    std.meta.items(b, [
+        .Impl {
+            trait_def: s.trait_def,
+            self_type: self_ty,
+            fns: [
+                std.meta.ImplFn { name: "claims_type", overflow: .Default, body: path },
+                std.meta.ImplFn { name: "from_token", overflow: .Default, body: made },
+            ],
+        },
+        .Impl { trait_def: std.meta.declared_use(s, "aws.Lambda")?, self_type: self_ty, fns: [] },
+    ])
+}
+
+/// Generated `<fn>.handle` functions call this.
+pub fn read_claims<C: Claims>(request: notation.Request) -> C fails { notation.BadRequest } {
+    Claims.from_token<C>(request.claims)?
+}
+
+/// The claim `name` as a `T`. API Gateway sends every claim as text. `quoted` is
+/// whether a `T` is text. The derive of `Claims` calls this.
+pub fn read_claim<T: std.Json>(
+    claims: Map<str, str>,
+    name: str,
+    quoted: bool,
+) -> T fails { notation.BadRequest } {
+    notation.read_plain<T>(claims.get_cloned(name), quoted) ?? fail .UnreadableClaim { name: name.clone() }
+}
+
+/// The items of the claim `name`. API Gateway sends a list as `[admin staff]`, and
+/// the claim `scope` has a space between its items in the token itself. The derive
+/// of `Claims` calls this.
+pub fn read_claim_list(claims: Map<str, str>, name: str) -> Vec<str> {
+    let text = claims.get_cloned(name) ?? ""
+    if text.starts_with("[") && text.ends_with("]") {
+        text = text[1..text.len() - 1].clone()
+    }
+    [item.clone() for item in text.split(" ") if !item.is_empty()]
+}
+
+/// The routes of an API that need a token. `C` is the type of its claims.
+pub struct Authorizer<C> {
+    pub api: Api
+    pub id: notation.Id
+    priv scopes: Vec<str> = []
+    priv claims: Option<fn(C) -> ()> = .None
+}
+
+pub struct JwtOptions {
+    /// Changing the ID replaces the authorizer. Another API can have an
+    /// authorizer with the same ID.
+    pub id: str
+    /// The URL of the service that makes the tokens, such as
+    /// `https://example.auth0.com/`. It has to be the same text as the claim `iss`.
+    pub issuer: str
+    /// A token must be for at least one of these. It is the claim `aud`, or
+    /// `client_id` if the token has no `aud`.
+    pub audience: Vec<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct AuthorizerParams {
+    priv api_id: notation.Output
+    priv name: str
+    priv authorizer_type: str
+    priv identity_source: Vec<str>
+    priv jwt_configuration: JwtConfiguration
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct JwtConfiguration {
+    priv audience: Vec<str>
+    priv issuer: str
+}
+
+/// Declares an authorizer, which checks the token in the header `Authorization`.
+/// Add the routes that need the token to the authorizer, and the others to the API:
+///
+///     let users = api.jwt_authorizer<User>(id: "users", issuer: .., audience: [..])
+///     users.get("/profile", runtime.profile.lambda())
+///     api.get("/status", runtime.status.lambda())
+///
+/// If no function reads the claims, `C` is `()`.
+pub fn Api.jwt_authorizer<C: Claims>(api: Api, options: JwtOptions) -> Authorizer<C> needs { Infra } {
+    let id = notation.checked_id("Api.jwt_authorizer", options.id)
+    if !options.issuer.starts_with("https://") {
+        notation.Infra.refuse("the issuer of the authorizer $id must be a URL that starts with https://")
+    }
+    if options.audience.is_empty() {
+        notation.Infra.refuse("the authorizer $id needs at least one audience")
+    }
+    let resource = authorizer_resource(api, id)
+    notation.Infra.declare(notation.Resource {
+        id: resource.clone(),
+        kind: "aws/apiGateway/Authorizer",
+        group: .Some(notation.Group { kind: "API Gateway/JWT Authorizer", id: resource }),
+        params: notation.params(AuthorizerParams {
+            api_id: notation.output("api:${api.id}", "ApiId"),
+            name: id.text(),
+            authorizer_type: "JWT",
+            identity_source: ["$$request.header.Authorization"],
+            jwt_configuration: JwtConfiguration {
+                audience: options.audience.clone(),
+                issuer: options.issuer.clone(),
+            },
+        }),
+        depends_on: ["api:${api.id}"],
+    })
+    Authorizer { api, id }
+}
+
+priv fn authorizer_resource(api: Api, id: notation.Id) -> str {
+    "api-authorizer:${api.id}:$id"
+}
+
+/// The same authorizer, for routes that also need the token to have at least one
+/// of `scopes`.
+pub fn Authorizer.with_scopes<C: Claims>(authorizer: Authorizer<C>, scopes: Vec<str>) -> Authorizer<C> {
+    Authorizer { api: authorizer.api, id: authorizer.id, scopes: scopes.clone() }
+}
+
+priv fn guard_of<C: Claims>(authorizer: Authorizer<C>) -> Guard {
+    Guard {
+        authorizer: authorizer_resource(authorizer.api, authorizer.id),
+        scopes: authorizer.scopes.clone(),
+        claims: Claims.claims_type<C>(),
+    }
+}
+
+pub fn Authorizer.get<C: Claims, E, D>(
+    authorizer: Authorizer<C>,
+    path: str,
+    function: Function<E, D>,
+) needs { Infra } {
+    route(authorizer.api, "GET", path, function.id, .Some(guard_of(authorizer)))
+}
+
+pub fn Authorizer.post<C: Claims, E, D>(
+    authorizer: Authorizer<C>,
+    path: str,
+    function: Function<E, D>,
+) needs { Infra } {
+    route(authorizer.api, "POST", path, function.id, .Some(guard_of(authorizer)))
+}
+
+pub fn Authorizer.put<C: Claims, E, D>(
+    authorizer: Authorizer<C>,
+    path: str,
+    function: Function<E, D>,
+) needs { Infra } {
+    route(authorizer.api, "PUT", path, function.id, .Some(guard_of(authorizer)))
+}
+
+pub fn Authorizer.patch<C: Claims, E, D>(
+    authorizer: Authorizer<C>,
+    path: str,
+    function: Function<E, D>,
+) needs { Infra } {
+    route(authorizer.api, "PATCH", path, function.id, .Some(guard_of(authorizer)))
+}
+
+pub fn Authorizer.delete<C: Claims, E, D>(
+    authorizer: Authorizer<C>,
+    path: str,
+    function: Function<E, D>,
+) needs { Infra } {
+    route(authorizer.api, "DELETE", path, function.id, .Some(guard_of(authorizer)))
+}

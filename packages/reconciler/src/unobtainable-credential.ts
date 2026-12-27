@@ -260,13 +260,14 @@ export async function mintedCredentials(opts: {
 }
 
 /**
- * Whether deploy rotates a credential that `consumer` takes when deploy
- * creates `consumer` again and holds no value for it, as
+ * Whether deploy rotates a credential when a create or a drift update
+ * of `consumer` needs its value and deploy holds none, as
  * `obtainCredentials` does. False for a credential that `--credential`
  * names. Any other credential without `rotate` is added to `unobtainable`,
  * and counted as one that `--credential` names.
  */
-export function rotatesForCreate(opts: {
+export function rotatesForWrite(opts: {
+  operation: "create" | "drift-update";
   consumer: BaseResource;
   /** The consumer's record, which gives the reason in the error. */
   consumerRecord: StateNode | undefined;
@@ -284,7 +285,10 @@ export function rotatesForCreate(opts: {
   opts.unobtainable.push(
     unobtainableCredential({
       ...opts,
-      reason: getConsumerNeed(consumerRecord) ?? "consumer-replaced",
+      reason:
+        opts.operation === "drift-update"
+          ? "not-held"
+          : (getConsumerNeed(consumerRecord) ?? "consumer-replaced"),
     }),
   );
   return false;

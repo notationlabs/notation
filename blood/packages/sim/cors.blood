@@ -1,0 +1,95 @@
+namespace notation.sim
+
+// packages/aws/src/resources/api-gateway/api.ts
+// https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html
+
+priv fn settings(api: notation.Resource) -> Option<aws.Cors> fails { SimError } {
+    let value = api.params.get_view("CorsConfiguration") ?? return .None
+    let policy = std.json.decode<aws.Cors>(value.encode()) ?? fail .Failed("Invalid CORS settings on ${api.id}")
+    .Some(move policy)
+}
+
+priv fn selected_api(manifest: notation.Manifest, id: Option<str>) -> Option<aws.Cors> fails { SimError } {
+    let name = "api:${id.clone() ?? ""}"
+    let matches = [r.clone() for r in manifest.resources if r.kind == "aws/apiGateway/Api" && (id.is_none() || r.id == name)]
+    if matches.len() > 1 {
+        fail .Failed("More than one API can answer OPTIONS. Choose one with --api <id>.")
+    }
+    if matches.is_empty() {
+        fail .Failed("No matching API for OPTIONS")
+    }
+    settings(matches[0])?
+}
+
+priv fn route_cors(manifest: notation.Manifest, route: notation.Resource) -> Option<aws.Cors> fails { SimError } {
+    for api in manifest.resources {
+        if api.kind == "aws/apiGateway/Api" && route.depends_on.contains(api.id) {
+            return settings(api)?
+        }
+    }
+    .None
+}
+
+priv fn permits(origins: Vec<str>, origin: str) -> bool {
+    origins.contains(origin)
+        || origins.contains("*")
+        || (origins.contains("https://*") && origin.starts_with("https://"))
+        || (origins.contains("http://*") && origin.starts_with("http://"))
+}
+
+priv fn names(values: Option<Vec<str>>) -> Vec<str> {
+    let sorted = [std.text.lower(v) for v in values.clone() ?? []]
+    sorted.sort()
+    sorted.dedup()
+    sorted
+}
+
+/// A rejected preflight still returns 204, without the allow headers.
+/// For a regular request the browser checks the origin of the response.
+priv fn cors_headers(cors: aws.Cors, request: notation.Request) -> Map<str, str> {
+    let result: Map<str, str> = Map.new()
+    let origin = request.headers.get_cloned("origin") ?? return result
+    let origins = cors.allow_origins.clone() ?? []
+    if origin.is_empty() || !permits(origins, origin) {
+        return result
+    }
+    if request.method == "OPTIONS" {
+        let method = request.headers.get_cloned("access-control-request-method") ?? return result
+        let methods = cors.allow_methods.clone() ?? []
+        if method.is_empty() || (!methods.contains("*") && !methods.contains(method)) {
+            return result
+        }
+        let allowed = names(cors.allow_headers)
+        let headers = request.headers.get_cloned("access-control-request-headers") ?? ""
+        for value in headers.split(",") {
+            let name = std.text.lower(value.trim())
+            if !name.is_empty() && !allowed.contains("*") && !allowed.contains(name) {
+                return result
+            }
+        }
+        methods.sort()
+        methods.dedup()
+        result.insert("access-control-allow-methods", std.text.join(methods, ","))
+        result.insert("access-control-allow-headers", std.text.join(allowed, ","))
+        if cors.max_age is .Some(seconds) {
+            result.insert("access-control-max-age", "$seconds")
+        }
+    } else {
+        let exposed = names(cors.expose_headers)
+        if !exposed.is_empty() {
+            result.insert("access-control-expose-headers", std.text.join(exposed, ","))
+        }
+    }
+    if origins.contains("*") {
+        result.insert("access-control-allow-origin", "*")
+    } else {
+        result.insert("access-control-allow-origin", origin)
+        if origins.len() > 1 || origins.contains("https://*") || origins.contains("http://*") {
+            result.insert("vary", "origin")
+        }
+    }
+    if cors.allow_credentials == .Some(true) {
+        result.insert("access-control-allow-credentials", "true")
+    }
+    result
+}

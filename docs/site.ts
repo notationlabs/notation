@@ -8,6 +8,10 @@ export const deploy = {
   root,
   defaultSlug: "core/introduction",
   version: { packageJson: "packages/core/package.json" },
+  languages: [
+    { slug: "typescript", label: "TypeScript" },
+    { slug: "blood", label: "Blood", contentDirectory: "../blood/docs" },
+  ],
   categories: [
     {
       label: "Core",
@@ -19,6 +23,12 @@ export const deploy = {
           links: [
             { label: "Introduction", slug: "core/introduction" },
             { label: "Quickstart", slug: "core/quickstart" },
+            {
+              label: "Moving to Blood",
+              slug: "core/moving-to-blood",
+              labelByLanguage: { blood: "Moving from TypeScript" },
+              slugByLanguage: { blood: "core/moving-from-typescript" },
+            },
           ],
         },
         {
@@ -37,7 +47,10 @@ export const deploy = {
           links: [
             { label: "Resources", slug: "core/resources" },
             { label: "Physical Names", slug: "core/physical-names" },
-            { label: "Resource Wiring", slug: "core/outputs-and-contributions" },
+            {
+              label: "Resource Wiring",
+              slug: "core/outputs-and-contributions",
+            },
             { label: "Secrets", slug: "core/secrets" },
           ],
         },
@@ -67,6 +80,7 @@ export const deploy = {
           links: [
             { label: "notation deploy", slug: "cli/deploy" },
             { label: "notation plan", slug: "cli/plan" },
+            { label: "notation state deploy", slug: "cli/state-deploy" },
             { label: "notation destroy", slug: "cli/destroy" },
           ],
         },
@@ -76,6 +90,12 @@ export const deploy = {
           links: [
             { label: "notation watch", slug: "cli/watch" },
             { label: "notation compile", slug: "cli/compile" },
+            {
+              label: "Testing Locally",
+              slug: "cli/testing",
+              labelByLanguage: { blood: "sim" },
+              slugByLanguage: { blood: "cli/sim" },
+            },
           ],
         },
         {
@@ -84,6 +104,7 @@ export const deploy = {
           links: [
             { label: "notation dashboard", slug: "cli/dashboard" },
             { label: "notation viz", slug: "cli/viz" },
+            { label: "notation graph", slug: "cli/graph" },
           ],
         },
       ],
@@ -97,7 +118,10 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Resources", slug: "authoring/resources" },
-            { label: "Credential Sources", slug: "authoring/credential-sources" },
+            {
+              label: "Credential Sources",
+              slug: "authoring/credential-sources",
+            },
           ],
         },
         {
@@ -105,7 +129,11 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Bundles", slug: "authoring/bundles" },
-            { label: "Compiler Marks", slug: "authoring/compiler" },
+            {
+              label: "Compiler Marks",
+              slug: "authoring/compiler",
+              labelByLanguage: { blood: "Handler Derives" },
+            },
           ],
         },
       ],
@@ -141,7 +169,11 @@ export const deploy = {
             { label: "Resource SDK", slug: "reference/resource-sdk" },
             { label: "Credential SDK", slug: "reference/credential-sdk" },
             { label: "Bundles SDK", slug: "reference/bundles-sdk" },
-            { label: "Compiler Marks", slug: "reference/compiler-marks" },
+            {
+              label: "Compiler Marks",
+              slug: "reference/compiler-marks",
+              labelByLanguage: { blood: "Derive Attributes" },
+            },
           ],
         },
       ],
@@ -161,8 +193,16 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Module Analysis", slug: "internals/module-analysis" },
-            { label: "Transforms", slug: "internals/transforms" },
-            { label: "Bundle Cache", slug: "internals/bundle-cache" },
+            {
+              label: "Transforms",
+              slug: "internals/transforms",
+              labelByLanguage: { blood: "Generated Programs" },
+            },
+            {
+              label: "Bundle Cache",
+              slug: "internals/bundle-cache",
+              labelByLanguage: { blood: "Build Artifacts" },
+            },
           ],
         },
         {
@@ -206,9 +246,18 @@ export const deploy = {
           icon: "cloud",
           links: [
             { label: "AWS Internals", slug: "internals/aws-internals" },
-            { label: "Cloudflare Internals", slug: "internals/cloudflare-internals" },
-            { label: "Infisical Internals", slug: "internals/infisical-internals" },
-            { label: "1Password Internals", slug: "internals/1password-internals" },
+            {
+              label: "Cloudflare Internals",
+              slug: "internals/cloudflare-internals",
+            },
+            {
+              label: "Infisical Internals",
+              slug: "internals/infisical-internals",
+            },
+            {
+              label: "1Password Internals",
+              slug: "internals/1password-internals",
+            },
           ],
         },
       ],
@@ -257,7 +306,10 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Workers", slug: "providers/cloudflare/workers" },
-            { label: "Durable Objects", slug: "providers/cloudflare/durable-objects" },
+            {
+              label: "Durable Objects",
+              slug: "providers/cloudflare/durable-objects",
+            },
             { label: "Containers", slug: "providers/cloudflare/containers" },
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
           ],

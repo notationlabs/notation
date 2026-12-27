@@ -1,0 +1,237 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/workers/worker.ts
+
+/// Lets infra code declare a function as a Cloudflare Worker.
+@deriver(
+    derive_worker,
+    attrs: notation.ParamAttrs,
+    outputs: ["fn {T}.worker", "fn {T}.handle"],
+    uses: [
+        notation.Infra,
+        notation.Reply,
+        notation.Request,
+        notation.Request.text,
+        notation.Request.bytes,
+        notation.Response,
+        notation.responded,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
+        notation.replied,
+        notation.replied_nothing,
+        notation.failed,
+        notation.signature,
+        std.Option,
+        Endpoint,
+        Provider,
+        WorkerOptions,
+        declare_worker,
+    ],
+)
+pub trait Worker {}
+
+/// A declared Worker. `E` is the type of its body, or `notation.Request` if it
+/// also takes something else from a request.
+@derive(Copy)
+pub struct Endpoint<E> {
+    pub id: notation.Id
+    pub event: Option<fn(E) -> ()> = .None
+}
+
+pub struct WorkerOptions {
+    /// The function's ID. Without it, the ID comes from the function's name, as
+    /// `views-count` for `runtime.views.count`. Changing it replaces the function.
+    pub id: Option<str> = .None
+    /// Cloudflare runs the Worker as its runtime behaved on this date.
+    pub compatibility_date: std.time.Date
+    /// As in TypeScript, every Worker also gets `nodejs_compat`.
+    pub compatibility_flags: Vec<str> = []
+    /// Whether to serve the Worker on workers.dev.
+    pub url: bool = true
+    pub previews_enabled: Option<bool> = .None
+    pub observability: Observability = Observability {}
+    pub logpush: bool = false
+    pub bindings: Vec<(str, Binding)> = []
+    pub methods: Vec<Method> = []
+    pub tail_consumers: Vec<str> = []
+    pub identity: Option<notation.Identity> = .None
+}
+
+@derive(std.Json)
+pub struct Observability {
+    pub enabled: bool = false
+    /// The fraction of requests to log, from 0 to 1. Defaults to 1 when enabled.
+    @std.Json(omit_empty)
+    pub head_sampling_rate: Option<f64> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ScriptParams {
+    priv account_id: str
+    priv main_module: str
+    priv code_file_path: notation.Output
+    @std.Json(rename: "CodeSha256")
+    priv code_sha256: notation.Output
+    priv compatibility_date: str
+    priv compatibility_flags: Vec<str>
+    priv bindings: Vec<std.json.Value> = []
+    priv durable_object_namespaces: Vec<std.json.Value> = []
+    priv bound_durable_objects: Vec<std.json.Value> = []
+    priv observability: Observability
+    priv logpush: bool
+    @std.Json(omit_empty)
+    priv secrets: Map<str, std.json.Value>
+    priv tail_consumers: Vec<std.json.Value> = []
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct SubdomainParams {
+    priv account_id: notation.Output
+    priv script_name: notation.Output
+    @std.Json(omit_empty)
+    priv previews_enabled: Option<bool>
+}
+
+pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, .{
+            name: "worker",
+            declare: "cloudflare.declare_worker",
+            handle: "cloudflare.Endpoint",
+            provider: "cloudflare.Provider",
+            options: "cloudflare.WorkerOptions",
+            services: ["cloudflare.Env"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+/// Declares a Worker with its code and optional workers.dev URL. Generated
+/// `<fn>.worker` functions call this. The CLI builds the modules for the file.
+pub fn declare_worker<E>(
+    default_id: str,
+    signature: notation.Signature,
+    options: WorkerOptions,
+) -> Endpoint<E> needs { Infra } {
+    let name = options.id.clone() ?? default_id.clone()
+    program(name, .Some(signature.clone()), options)
+    Endpoint { id: notation.checked_id("a function", name) }
+}
+
+priv fn program(name: str, fetch: Option<notation.Signature>, options: WorkerOptions) needs { Infra } {
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: name.clone() })
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name:code",
+        kind: "std/fs/File",
+        group: group.clone(),
+        params: Map.new(),
+    })
+    script(name, options, "worker:$name:code", "index.mjs", group)
+    notation.Infra.offer(notation.Offer {
+        service: "cloudflare.Env", kind: "Worker", contributions: [],
+    })
+    if fetch is .Some(signature) {
+        notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
+    } else if options.methods.is_empty() {
+        notation.Infra.refuse("Give $name at least one RPC method or a tail handler")
+    }
+    methods(name, "worker:$name", options.methods, false)
+}
+
+pub enum WorkerCode {
+    File(str)
+    Bundle(notation.Bundle)
+    /// Blood handlers without a fetch handler.
+    Entrypoint
+}
+
+/// Declares a JavaScript module, a bundle or a Blood entrypoint without fetch.
+pub fn worker(id: str, code: WorkerCode, options: WorkerOptions) -> Endpoint<()> needs { Infra } {
+    if options.id.is_some() {
+        notation.Infra.refuse("Give cloudflare.worker its ID once, as the first argument")
+    }
+    if !(code is .Entrypoint) && !options.methods.is_empty() {
+        notation.Infra.refuse("Export methods from the module of $id or use a Blood entrypoint")
+    }
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Worker", id: id.clone() })
+    match code {
+        .Entrypoint => program(id, .None, options),
+        .File(path) => {
+            notation.file("worker:$id:code", path, group)
+            let entry = if path.ends_with(".modules.json") { "index.mjs" } else { std.path.file_name(path) ?? "" }
+            script(id, options, "worker:$id:code", entry, group)
+        },
+        .Bundle(bundle) => {
+            if bundle.platform != .Workerd {
+                notation.Infra.refuse("The bundle for $id must use platform .Workerd")
+            }
+            script(id, options, bundle.resource(), "index.mjs", group)
+        },
+    }
+    Endpoint { id: notation.checked_id("cloudflare.worker", id) }
+}
+
+priv fn script(
+    name: str, options: WorkerOptions, code: str, entry: str, group: Option<notation.Group>,
+) needs { Infra } {
+    if name.len() > 63 || !valid_dns_label(name) {
+        notation.Infra.refuse("The Worker ID \"$name\" must have 1 to 63 lowercase letters, digits or hyphens, with no leading or trailing hyphen")
+    }
+    if !options.url && options.previews_enabled.is_some() {
+        notation.Infra.refuse("Enable the workers.dev URL on $name before setting previews_enabled")
+    }
+    let flags = options.compatibility_flags.clone()
+    flags.push("nodejs_compat")
+    flags.sort()
+    flags.dedup()
+    let logs = options.observability.clone()
+    if logs.head_sampling_rate is .Some(rate) {
+        if !logs.enabled {
+            notation.Infra.refuse("$name sets head_sampling_rate without enabling observability")
+        } else if !(rate >= 0.0 && rate <= 1.0) {
+            notation.Infra.refuse("head_sampling_rate of $name must be from 0 to 1")
+        }
+    } else if logs.enabled {
+        logs.head_sampling_rate = .Some(1.0)
+    }
+    let resolved = resolved_bindings(options.bindings)
+    notation.Infra.declare(notation.Resource {
+        id: "worker:$name",
+        kind: "cloudflare/workers/WorkerScript",
+        group: group.clone(),
+        params: notation.params(ScriptParams {
+            account_id: Provider.account_id(),
+            main_module: entry.clone(),
+            code_file_path: notation.output(code, "filePath"),
+            code_sha256: notation.output(code, "fileSha256"),
+            compatibility_date: std.time.format_date(options.compatibility_date),
+            compatibility_flags: move flags,
+            observability: move logs,
+            logpush: options.logpush,
+            secrets: resolved.secrets.clone(),
+            bindings: resolved.bindings.clone(),
+        }),
+        identity: options.identity.clone(),
+        fixed: ["AccountId"],
+        generated_name: true,
+    })
+    if options.url {
+        notation.Infra.declare(notation.Resource {
+            id: "worker:$name:subdomain",
+            kind: "cloudflare/workers/WorkerSubdomain",
+            group: group.clone(),
+            params: notation.params(SubdomainParams {
+                account_id: notation.output("worker:$name", "AccountId"),
+                script_name: notation.output("worker:$name", "ScriptName"),
+                previews_enabled: options.previews_enabled,
+            }),
+            fixed: ["AccountId", "ScriptName"],
+        })
+    }
+    contribute_bindings("worker:$name", resolved)
+    tail_consumers(name, options.tail_consumers)
+}

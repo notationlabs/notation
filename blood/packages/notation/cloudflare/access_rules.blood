@@ -1,0 +1,194 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/access/access-rule.ts
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum RiskScore {
+    Low
+    Medium
+    High
+    Unscored
+}
+
+pub enum AccessRule {
+    Everyone
+    Email(str)
+    EmailDomain(str)
+    EmailList(str)
+    Group(str)
+    Ip(str)
+    IpList(str)
+    Geo(str)
+    AnyValidServiceToken
+    ServiceToken(str)
+    ServiceTokenTag { key: str, value: str }
+    LinkedAppToken(str)
+    Certificate
+    CommonName(str)
+    DevicePosture { integration_uid: str, account_id: Option<str> }
+    LoginMethod(str)
+    AuthMethod(str)
+    AuthContext { id: str, ac_id: str, identity_provider_id: str }
+    AzureAd { id: str, identity_provider_id: str }
+    GithubOrganization { name: str, team: Option<str>, identity_provider_id: Option<str> }
+    Gsuite { email: str, identity_provider_id: str }
+    Okta { name: str, identity_provider_id: str }
+    Saml { attribute_name: str, attribute_value: str, identity_provider_id: Option<str> }
+    Oidc { claim_name: str, claim_value: str, identity_provider_id: Option<str> }
+    ExternalEvaluation { evaluate_url: str, keys_url: str }
+    UserRiskScore(Vec<RiskScore>)
+    CloudflareAccountMember(Option<str>)
+}
+
+priv fn access_space(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || c == std.text.Char(0x85) || c == std.text.Char(0xfeff)
+}
+
+priv fn padded(text: str) -> bool {
+    let first = true
+    let last = false
+    for c in text.chars() {
+        last = access_space(c)
+        if first && last { return true }
+        first = false
+    }
+    last
+}
+
+priv fn access_email(text: str) -> bool {
+    let parts = text.split("@")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return false }
+    for c in text.chars() {
+        if access_space(c) { return false }
+    }
+    true
+}
+
+priv fn access_domain(text: str) -> bool {
+    for label in text.split(".") {
+        if label.is_empty() { return false }
+        for c in label.chars() {
+            if access_space(c) || c == '@' || c == '*' { return false }
+        }
+    }
+    !text.is_empty()
+}
+
+priv fn access_members(rule: AccessRule) -> (str, std.json.Value) needs { notation.Infra } {
+    match rule {
+        .Everyone => ("everyone", object([])),
+        .Email(text) => {
+            if !access_email(text) { notation.Infra.refuse("Give the Access rule an email address") }
+            ("email", object([("email", notation.value(text))]))
+        },
+        .EmailDomain(domain) => {
+            if !access_domain(domain) { notation.Infra.refuse("Use a domain such as example.com without an @ or a * in the Access rule") }
+            ("email_domain", object([("domain", notation.value(std.text.lower(domain)))]))
+        },
+        .EmailList(id) => ("email_list", object([("id", notation.value(id))])),
+        .Group(id) => ("group", object([("id", notation.value(id))])),
+        .Ip(text) => {
+            let cidr = access_ip_range(text)
+            if cidr.is_none() { notation.Infra.refuse("Give the Access rule an IP address or a network such as 192.0.2.0/24. Write IPv4 addresses in dotted decimal.") }
+            ("ip", object([("ip", notation.value(cidr))]))
+        },
+        .IpList(id) => ("ip_list", object([("id", notation.value(id))])),
+        .Geo(code) => {
+            let valid = code.len() == 2
+            for i in 0..code.len() {
+                if !std.text.is_ascii_alpha(code.byte(i)) && !std.text.is_ascii_digit(code.byte(i)) { valid = false }
+            }
+            if !valid { notation.Infra.refuse("Give the Access rule a country code such as GB") }
+            ("geo", object([("country_code", notation.value(std.text.upper(code)))]))
+        },
+        .AnyValidServiceToken => ("any_valid_service_token", object([])),
+        .ServiceToken(id) => ("service_token", object([("token_id", notation.value(id))])),
+        .ServiceTokenTag { key, value } => ("service_token_tag", object([("key", notation.value(key)), ("value", notation.value(value))])),
+        .LinkedAppToken(id) => ("linked_app_token", object([("app_uid", notation.value(id))])),
+        .Certificate => ("certificate", object([])),
+        .CommonName(name) => ("common_name", object([("common_name", notation.value(name))])),
+        .DevicePosture { integration_uid, account_id } => ("device_posture", object([
+            ("integration_uid", notation.value(integration_uid)), ("account_id", notation.value(account_id)),
+        ])),
+        .LoginMethod(id) => ("login_method", object([("id", notation.value(id))])),
+        .AuthMethod(method) => ("auth_method", object([("auth_method", notation.value(method))])),
+        .AuthContext { id, ac_id, identity_provider_id } => ("auth_context", object([
+            ("id", notation.value(id)), ("ac_id", notation.value(ac_id)), ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .AzureAd { id, identity_provider_id } => ("azureAD", object([
+            ("id", notation.value(id)), ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .GithubOrganization { name, team, identity_provider_id } => ("github-organization", object([
+            ("name", notation.value(name)), ("team", notation.value(team)), ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .Gsuite { email, identity_provider_id } => ("gsuite", object([
+            ("email", notation.value(email)), ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .Okta { name, identity_provider_id } => ("okta", object([
+            ("name", notation.value(name)), ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .Saml { attribute_name, attribute_value, identity_provider_id } => ("saml", object([
+            ("attribute_name", notation.value(attribute_name)), ("attribute_value", notation.value(attribute_value)),
+            ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .Oidc { claim_name, claim_value, identity_provider_id } => ("oidc", object([
+            ("claim_name", notation.value(claim_name)), ("claim_value", notation.value(claim_value)),
+            ("identity_provider_id", notation.value(identity_provider_id)),
+        ])),
+        .ExternalEvaluation { evaluate_url, keys_url } => ("external_evaluation", object([
+            ("evaluate_url", notation.value(evaluate_url)), ("keys_url", notation.value(keys_url)),
+        ])),
+        .UserRiskScore(scores) => {
+            let seen: Vec<RiskScore> = []
+            if scores.is_empty() { notation.Infra.refuse("Give the Access rule at least one risk score") }
+            for score in scores {
+                if seen.contains(score) { notation.Infra.refuse("The Access rule repeats a risk score") }
+                seen.push(score)
+            }
+            ("user_risk_score", object([("user_risk_score", notation.value(scores))]))
+        },
+        .CloudflareAccountMember(account_id) => ("cloudflare_account_member", object([("account_id", notation.value(account_id))])),
+    }
+}
+
+priv fn login_rule(name: str) -> bool {
+    match name {
+        "email" | "email_domain" | "email_list" | "login_method" | "auth_method" | "auth_context" | "azureAD"
+            | "github-organization" | "okta" | "saml" | "oidc" | "external_evaluation" | "user_risk_score"
+            | "cloudflare_account_member" => true,
+        _ => false,
+    }
+}
+
+priv fn allowed_rule(decision: AccessDecision, field: str, name: str) -> bool {
+    if name == "auth_context" && field != "Require" { return false }
+    match decision {
+        .Allow | .Deny => name != "service_token_tag",
+        .NonIdentity => !login_rule(name),
+        .Bypass => !login_rule(name) && name != "any_valid_service_token" && name != "certificate" && name != "service_token_tag",
+    }
+}
+
+priv fn access_rule(decision: AccessDecision, field: str, rule: AccessRule) -> std.json.Value needs { notation.Infra } {
+    let (name, members) = access_members(rule)
+    if !allowed_rule(decision, field, name) {
+        notation.Infra.refuse("The decision ${std.json.encode(decision)} cannot use $name in $field")
+    }
+    let trimmed = match name {
+        "email_list" | "ip_list" | "device_posture" | "login_method" | "auth_method" | "auth_context"
+            | "azureAD" | "external_evaluation" | "cloudflare_account_member" => true,
+        _ => false,
+    }
+    let values = notation.members(members)
+    for key in values.keys_view() {
+        let .Some(text) = (values.get_cloned(key) ?? .Null).as_str() else { continue }
+        if text.is_empty() && key != "claim_value" && key != "attribute_value" {
+            notation.Infra.refuse("Give the $name rule a nonempty $key")
+        }
+        if trimmed && padded(text) {
+            notation.Infra.refuse("Remove leading and trailing whitespace from $name.$key")
+        }
+    }
+    object([(name, members)])
+}

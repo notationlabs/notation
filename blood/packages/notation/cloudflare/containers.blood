@@ -1,0 +1,100 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/workers/durable-object.ts
+
+/// The paths are relative to the project root. By default the Dockerfile
+/// is the one in the build context. Docker keeps build arguments in history.
+@derive(std.Json)
+pub struct Image {
+    pub context: str
+    pub dockerfile: Option<str> = .None
+    pub build_args: Option<Map<str, str>> = .None
+    pub repository: Option<str> = .None
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum InstanceType {
+    Lite
+    Basic
+    @std.Json(rename: "standard-1")
+    Standard1
+    @std.Json(rename: "standard-2")
+    Standard2
+    @std.Json(rename: "standard-3")
+    Standard3
+    @std.Json(rename: "standard-4")
+    Standard4
+    Standard
+    Dev
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum NetworkMode {
+    Private
+    Public
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum IpAssignment {
+    None
+    Predefined
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ContainerNetwork {
+    @std.Json(omit_empty)
+    pub mode: Option<NetworkMode> = .None
+    @std.Json(omit_empty)
+    pub assign_ipv4: Option<IpAssignment> = .None
+    @std.Json(omit_empty)
+    pub assign_ipv6: Option<IpAssignment> = .None
+}
+
+@derive(std.Json, Copy)
+pub enum ContainerRegion {
+    ENAM
+    WNAM
+    EEUR
+    WEUR
+    APAC
+    SAM
+    ME
+    OC
+    AFR
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ContainerConstraints {
+    @std.Json(omit_empty)
+    pub regions: Vec<ContainerRegion> = []
+    @std.Json(omit_empty)
+    pub jurisdiction: Option<KvJurisdiction> = .None
+}
+
+/// The value is a string or an output that resolves to a string. Plans
+/// and state show these values in plain text.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ContainerVariable {
+    pub name: str
+    pub value: std.json.Value
+}
+
+/// A container for each active object, up to max_instances.
+@derive(std.Json)
+pub struct Container {
+    pub image: Image
+    pub max_instances: u64
+    pub instance_type: Option<InstanceType> = .None
+    pub vcpu: Option<f64> = .None
+    pub memory_mib: Option<u64> = .None
+    pub disk_mb: Option<u64> = .None
+    pub environment_variables: Option<Vec<ContainerVariable>> = .None
+    pub network: Option<ContainerNetwork> = .None
+    pub constraints: Option<ContainerConstraints> = .None
+}

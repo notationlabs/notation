@@ -320,9 +320,9 @@ export const R2BucketLockConfiguration = r2BucketLockConfigurationSchema
   .requireDependencies<R2BucketLockConfigurationDependencies>()
   .deriveParams(async ({ config, deps }) => {
     const key = {
-      AccountId: deps.bucket.output.AccountId,
-      BucketName: deps.bucket.output.BucketName,
-      Jurisdiction: deps.bucket.output.Jurisdiction,
+      AccountId: deps.bucket.outputRef("AccountId"),
+      BucketName: deps.bucket.outputRef("BucketName"),
+      Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
     };
     // The type of config leaves out each param that is in the return type, so
     // the cast keeps `Rules` in it.

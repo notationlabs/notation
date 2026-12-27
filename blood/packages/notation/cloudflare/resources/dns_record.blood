@@ -1,0 +1,140 @@
+namespace cloudflare.dns_record
+
+// TypeScript: packages/cloudflare/src/resources/dns/dns-record.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("Ttl", notation.value(1u64))
+    defaults.insert("Proxied", notation.value(false))
+    defaults.insert("Comment", notation.value(""))
+    notation.Kind {
+        primary: "RecordId", secondary: ["ZoneId"], fixed: ["Type"], defaults,
+        required: ["RecordId"], stable: ["RecordId"],
+        updatable: ["RecordName", "Content", "Data", "Priority", "Ttl", "Proxied", "Comment"],
+    }
+}
+
+priv fn zone(i: notation.Instance) -> str fails { notation.Fault } {
+    "/zones/${cloudflare.segment(i.text("ZoneId"))?}"
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${zone(i)?}/dns_records/${cloudflare.segment(i.text("RecordId"))?}"
+}
+
+priv fn check_name(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let target = zone(i)?
+    let result = cloudflare.api(cloudflare.Call { path: target }) catch {
+        fault => fail .Refused(fault.message()),
+    }
+    let suffix = cloudflare.dns.host(notation.at(result, "name").as_str() ?? "")
+    let name = i.text("RecordName")
+    if suffix.is_empty() || (name != suffix && !name.ends_with(".$suffix")) {
+        fail .Refused("Give ${i.id} the full record name in zone $suffix. The name $name is outside the zone.")
+    }
+}
+
+priv fn body(i: notation.Instance) -> str {
+    cloudflare.object([
+        ("type", cloudflare.param(i, "Type")),
+        ("name", cloudflare.param(i, "RecordName")),
+        ("content", cloudflare.param(i, "Content")),
+        ("data", cloudflare.param(i, "Data")),
+        ("priority", cloudflare.param(i, "Priority")),
+        ("ttl", i.params.get_cloned("Ttl") ?? notation.value(1u64)),
+        ("proxied", i.params.get_cloned("Proxied") ?? notation.value(false)),
+        ("comment", i.params.get_cloned("Comment") ?? notation.value("")),
+    ]).encode()
+}
+
+priv fn read_params(record: std.json.Value) -> Map<str, std.json.Value> {
+    let params: Map<str, std.json.Value> = Map.new()
+    for (field, key) in [("Type", "type"), ("RecordName", "name"), ("Content", "content"),
+        ("Priority", "priority"), ("Ttl", "ttl"), ("Proxied", "proxied")] {
+        let value = notation.at(record, key)
+        if !value.is_null() { params.insert(field.clone(), move value) }
+    }
+    let data = notation.at(record, "data")
+    if !data.is_null() {
+        if notation.at(record, "type").as_str() == .Some("LOC") && notation.at(data, "altitude").as_f64() is .Some(n) {
+            let loc = notation.members(data)
+            loc.insert("altitude", notation.value(cloudflare.dns.altitude(n)))
+            data = notation.value(loc)
+        }
+        params.insert("Data", move data)
+    }
+    params.insert("Comment", notation.value(notation.at(record, "comment").as_str() ?? ""))
+    params
+}
+
+// The zone can have several records of one type for a host. TTL, comment
+// and proxy settings don't distinguish them.
+priv fn identical(i: notation.Instance) -> Option<str> needs { cloudflare.Client } fails { notation.Fault } {
+    let name = cloudflare.percent(i.text("RecordName"))
+    let record_type = cloudflare.percent(i.text("Type"))
+    let list = cloudflare.api(cloudflare.Call {
+        path: "${zone(i)?}/dns_records?name.exact=$name&type=$record_type&per_page=5000",
+    })?
+    if !(list is .List { .. }) { fail .Refused("Cloudflare returned no list of DNS records") }
+    for record in notation.items(list) {
+        let params = read_params(record)
+        let same = true
+        for key in ["Content", "Data", "Priority"] {
+            if i.params.get_view(key) is .Some(value) && !notation.same(value, params.get_cloned(key) ?? .Null) {
+                same = false
+            }
+        }
+        if same {
+            let id = notation.at(record, "id").as_str() ?? fail .Refused("Cloudflare returned no DNS record ID")
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+priv fn taken(i: notation.Instance) -> notation.Fault {
+    .Refused("Zone ${i.text("ZoneId")} already has an identical ${i.text("Type")} record for ${i.text("RecordName")}. Check which deployment owns the record before changing it.")
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    check_name(i)?
+    let existing = identical(i) catch { fault => fail .Refused(fault.message()) }
+    if existing.is_some() { fail taken(i) }
+    let target = "${zone(i)?}/dns_records"
+    let answer = try cloudflare.ask(cloudflare.Call { method: "POST", path: target, body: body(i) })
+    let id = match answer {
+        .Ok(result) => notation.at(result, "id").as_str() ?? fail .Unknown("Cloudflare returned no DNS record ID for ${i.id}"),
+        .Err(failure) => {
+            if failure.code == "81058" { fail taken(i) }
+            if !(failure.fault is .Unknown(_)) { fail failure.fault.clone() }
+            let found = identical(i) catch {
+                fault => fail .Unknown("${failure.fault.message()}. Checking the record failed. ${fault.message()}"),
+            }
+            found ?? fail failure.fault.clone()
+        },
+    }
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("RecordId", notation.value(id))
+    out
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let record = cloudflare.api(cloudflare.Call { path: path(i)? })?
+    let out = read_params(record)
+    out.insert("ZoneId", notation.value(i.text("ZoneId")))
+    out.insert("RecordId", notation.value(i.text("RecordId")))
+    out
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    if changed.contains("RecordName") { check_name(i)? }
+    let target = path(i)?
+    let _ = cloudflare.ask(cloudflare.Call { method: "PATCH", path: target, body: body(i) }) catch {
+        cloudflare.Failure { code: "81058", .. } => fail taken(i),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+}

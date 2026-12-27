@@ -244,7 +244,9 @@ describe("the params of R2BucketLockConfiguration", () => {
     const { Rules } = (await lock.deriveParams({
       id: lock.id,
       config: { Rules: rules } as any,
-      deps: { bucket: { output: key } } as any,
+      deps: {
+        bucket: { outputRef: (name: keyof typeof key) => key[name] },
+      } as any,
     } as any)) as { Rules?: unknown };
     return Rules;
   };

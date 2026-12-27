@@ -1,0 +1,9 @@
+namespace starter
+
+pub fn infra() needs { aws.Infra } {
+    notation.Infra.offer(notation.Offer {
+        service: "starter.Todos", kind: "Lambda", contributions: [],
+    })
+    let api = aws.api(id: "todo-api")
+    api.get("/todos", runtime.todos.lambda_with(timeout: .Some(5)))
+}

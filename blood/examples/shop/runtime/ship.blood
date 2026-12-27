@@ -1,0 +1,12 @@
+namespace shop.runtime
+
+/// Ships an order from the queue.
+@derive(aws.Lambda)
+pub fn ship(
+    order: shop.Order,
+) -> shop.Receipt fails { shop.TooHeavy } {
+    if order.item == "piano" {
+        fail shop.TooHeavy { item: order.item.clone() }
+    }
+    shop.Receipt { item: order.item.clone(), status: "shipped" }
+}
