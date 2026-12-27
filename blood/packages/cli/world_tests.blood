@@ -165,6 +165,11 @@ priv struct World {
     priv held: Map<str, str> = Map.new()
     /// The failed resource that still uses each credential.
     priv users: Map<str, str> = Map.new()
+    /// How many reads still answer that nothing is there, as right after a
+    /// create in a cloud that is slow to show it.
+    priv lag: u64 = 0
+    /// Whether a create says only that it was refused when the key is taken.
+    priv vague: bool = false
     /// How long a call to the cloud can take, in milliseconds.
     priv latency: u64 = 0
     /// How many calls are in progress, and the most that ever were.
@@ -206,7 +211,7 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
     }
     if thing_at(world, shape, key).is_some()
         || (shape == .Found && world.things.any({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })) {
-        fail .Exists("$key exists")
+        fail if world.vague { notation.Fault.Refused("$key exists") } else { notation.Fault.Exists("$key exists") }
     }
     world.made += 1
     let thing = Thing { owner: i.id.clone(), shape, key, params: i.params.clone(), serial: world.made }
@@ -466,6 +471,11 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
         let world = Lab.world()
         reach_cloud(world)?
+        if world.lag > 0 {
+            world.lag -= 1
+            Lab.put(world)
+            fail .NotFound("${i.id} isn't there yet")
+        }
         let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
         let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
         Observation { output: world.things[at].outputs() }

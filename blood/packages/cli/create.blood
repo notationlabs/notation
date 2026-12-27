@@ -242,6 +242,8 @@ priv fn create(
             },
         }
     }
+    // After the first attempt, one whose reply was lost may have created it. The
+    // record then stays, whatever a later attempt says.
     let attempts: u64 = 0
     while true {
         attempts += 1
@@ -251,7 +253,7 @@ priv fn create(
                 if can_recover(kind, record) {
                     let existing = lookup(kind, record, false) catch {
                         fault => {
-                            restore(i.id, restore_to)?
+                            if attempts == 1 { restore(i.id, restore_to)? }
                             fail failed(i, "create", fault)
                         },
                     }
@@ -259,7 +261,7 @@ priv fn create(
                         return take_over(kind, found, replaced)?
                     }
                 }
-                restore(i.id, restore_to)?
+                if attempts == 1 { restore(i.id, restore_to)? }
                 fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent, i))
             },
             notation.Fault.Unknown(text) => {
@@ -276,7 +278,7 @@ priv fn create(
                 continue
             },
             fault => {
-                restore(i.id, prior)?
+                if attempts == 1 { restore(i.id, prior)? }
                 fail failed(i, "create", scrub_fault(fault, sent, i))
             },
         }

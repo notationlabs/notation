@@ -301,3 +301,23 @@ test "deploy does what plan showed" (seed: u64) {
         }
     }
 }
+
+test "a create whose reply was lost is found later, even if the cloud is slow to show it" {
+    provide { Simulation } {
+        for vague in [false, true] {
+            for lag in 0..4 {
+                Lab.put(World { vague, lag })
+                let app: Vec<Part> = [Part { id: "a", shape: .Given, path: 0, size: 1, uses: [] }]
+                // The state write comes first, then the create.
+                arm(.Some((2, .LoseReply)))
+                let failure = run_deploy(app)
+                assert Lab.world().calls == ["create a"]
+                assert damage(app, failure) == ""
+                let world = Lab.world()
+                world.lag = 0
+                Lab.put(world)
+                assert settle(app) == ""
+            }
+        }
+    }
+}
