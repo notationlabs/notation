@@ -161,8 +161,6 @@ const workersDeploymentItems = {
   //   finer than a millisecond, such as 0.0001.
   // TODO: code_update_strategy.max_delay: accepted only when
   //   code_update_strategy.mode is deferred.
-  // TODO: code_update_strategy.max_delay: A deployment isn't read back with its
-  //   `code_update_strategy`.
   // TODO: GET
   //   /accounts/{account_id}/workers/scripts/{script_name}/deployments/{deployment_id}
   //   doesn't return it.
@@ -229,7 +227,7 @@ const readParams = (output: GetDeploymentOutput) => ({
  * The split of a Worker's traffic between one or two of its versions. The
  * latest deployment serves the Worker's traffic.
  *
- * Follows the blueprint `cloudflare/workers/deployment` at version 1.3.0.
+ * Follows the blueprint `cloudflare/workers/deployment` at version 1.4.0.
  */
 export const WorkersDeployment = workersDeployment
   .defineSchema(workersDeploymentItems)

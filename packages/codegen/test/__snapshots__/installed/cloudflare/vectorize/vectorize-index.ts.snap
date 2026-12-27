@@ -59,8 +59,7 @@ const vectorizeIndexItems = {
     secondaryKey: true,
     value: v.string(),
   },
-  // TODO: check: Cloudflare specifies ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$. An
-  //   interior underscore is valid.
+  // TODO: check: Must match ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$.
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/vectorize/v2/indexes with 3001 invalid input:
   //   Uppercase letters, a period, a leading digit, a trailing hyphen or a single
@@ -71,7 +70,7 @@ const vectorizeIndexItems = {
   /**
    * The index name within the account.
    *
-   * Constraint: Cloudflare specifies ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$. An interior underscore is valid.
+   * Constraint: Must match ^([a-z]+[a-z0-9_-]*[a-z0-9]+)$.
    */
   IndexName: {
     propertyType: "param",
@@ -81,8 +80,6 @@ const vectorizeIndexItems = {
     value: v.string(),
   },
   // TODO: Cloudflare trims spaces from both ends of the description.
-  // TODO: Cloudflare answers PUT and PATCH requests for an index with status
-  //   405. Replace the index to change its description.
   /**
    * A description of the index.
    *
@@ -96,7 +93,6 @@ const vectorizeIndexItems = {
   },
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/vectorize/v2/indexes with 3003 invalid input: {}.
-  // TODO: Changing the configuration requires replacing the index.
   // TODO: config.dimensions: check: From 32 to 1,536. Cloudflare supports only
   //   some sizes in this range. It accepted 36 and refused 1532, so being a
   //   multiple of four is not enough.
@@ -177,9 +173,10 @@ const vectorizeIndexItems = {
     presence: "optional",
     value: v.pipe(v.number(), v.integer()),
   },
-  // TODO: With no other writers, compare the last queued mutation ID with this
-  //   value, then check the affected data. Cloudflare can process multiple
-  //   requests together, so a reader can miss an intermediate ID.
+  // TODO: With no other writers, wait until this value matches the last queued
+  //   mutation ID, then check the affected data. Polling may never show an
+  //   intermediate ID. This is inferred from the documented batching, and no test
+  //   observed a skipped ID.
   // TODO: GET /accounts/{account_id}/vectorize/v2/indexes/{index_name} doesn't
   //   return it.
   /**
@@ -230,7 +227,7 @@ const readParams = (output: GetIndexOutput) => ({
 /**
  * A collection of vectors with a fixed dimension count and distance metric.
  *
- * Follows the blueprint `cloudflare/vectorize/index` at version 1.1.0.
+ * Follows the blueprint `cloudflare/vectorize/index` at version 1.2.1.
  */
 export const VectorizeIndex = vectorizeIndex
   .defineSchema(vectorizeIndexItems)

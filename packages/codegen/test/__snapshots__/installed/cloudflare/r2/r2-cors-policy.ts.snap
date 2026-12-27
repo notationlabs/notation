@@ -1,0 +1,243 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketCorsInput,
+  GetBucketCorsOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/cors";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2CorsPolicyKey = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+};
+
+export type R2CorsPolicyCreateParams = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Rules: v.InferOutput<(typeof r2CorsPolicyItems)["Rules"]["value"]>;
+};
+
+export type R2CorsPolicyUpdateParams = {
+  Rules: v.InferOutput<(typeof r2CorsPolicyItems)["Rules"]["value"]>;
+};
+
+export type R2CorsPolicyReadResult = {};
+
+export type R2CorsPolicySchema = {
+  Key: R2CorsPolicyKey;
+  CreateParams: R2CorsPolicyCreateParams;
+  UpdateParams: R2CorsPolicyUpdateParams;
+  ReadResult: R2CorsPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2CorsPolicyDependencies = {
+  bucket: R2BucketInstance;
+};
+
+const r2CorsPolicy = resource<R2CorsPolicySchema>({
+  type: "cloudflare/r2/R2CorsPolicy",
+  provider: "@notation/cloudflare/resources",
+});
+
+const r2CorsPolicyItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The jurisdiction of the bucket, sent in the `cf-r2-jurisdiction` header. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 10006 not found.
+  /** The bucket that the configuration belongs to. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 100 rules.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 invalid
+  //   input: [].
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10034 quota: More
+  //   than 100 rules.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: A rule accepts only `id`, `allowed.origins`, `allowed.methods`,
+  //   `allowed.headers`, `exposeHeaders` and `maxAgeSeconds`. Other properties in
+  //   a rule are refused with 10029. Other properties beside `rules` are dropped.
+  // TODO: Reads return the rules as sent, in order, without adding defaults for
+  //   omitted properties.
+  // TODO: A change reaches the responses of the bucket's public URL. In rare
+  //   cases that takes up to 30 seconds.
+  // TODO: A preflight request that the policy allows gets status 204 with the
+  //   allowed methods, headers and max age. One that it doesn't allow gets 403.
+  // TODO: The S3 API's bucket CORS calls read, replace and delete the same
+  //   policy.
+  // TODO: Cached responses of a custom domain don't show a new policy until the
+  //   cache is refreshed or purged.
+  // TODO: A browser that uses a presigned URL from another origin needs a CORS
+  //   policy that allows the origin, although the URL itself is valid.
+  // TODO: CORS response headers are only returned for a request with an
+  //   `Origin` header that the policy allows.
+  // TODO: An expired presigned URL is refused with 403 `ExpiredRequest` and no
+  //   CORS headers, so a script cannot read the error.
+  // TODO: rules[].allowed.methods: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10040 invalid
+  //   input: A method outside the values, or in lower case.
+  // TODO: rules[].allowed.methods: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 invalid
+  //   input: [].
+  // TODO: rules[].allowed.origins: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10034 invalid
+  //   input: More than one `*`.
+  // TODO: rules[].allowed.origins: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10040 invalid
+  //   input: A `*` port, or a value that isn't an origin such as `nonsense`.
+  // TODO: rules[].allowed.origins: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 invalid
+  //   input: [].
+  // TODO: rules[].allowed.headers: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10040 invalid
+  //   input: An empty string as a header.
+  // TODO: rules[].maxAgeSeconds: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 unknown: A
+  //   number with a fraction.
+  /**
+   * The CORS rules, in order.
+   *
+   * Constraint: 1 to 100 rules.
+   */
+  Rules: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** A label for the rule. */
+        id: v.optional(v.string()),
+        /** What the rule allows. */
+        allowed: v.object({
+          /** The HTTP methods allowed. */
+          methods: v.array(v.picklist(values["rules[].allowed.methods"])),
+          /** The origins allowed. */
+          origins: v.array(v.string()),
+          /** The request headers allowed in a preflight request. */
+          headers: v.optional(v.array(v.string())),
+        }),
+        /** The response headers that scripts can read. */
+        exposeHeaders: v.optional(v.array(v.string())),
+        /** How long a browser can cache a preflight response. */
+        maxAgeSeconds: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: R2CorsPolicyCreateParams,
+): PutBucketCorsInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  rules: params.Rules,
+});
+
+const updateRequest = (
+  key: R2CorsPolicyKey,
+  params: R2CorsPolicyUpdateParams,
+): PutBucketCorsInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  rules: params.Rules,
+});
+
+const keyRequest = (key: R2CorsPolicyKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+const readParams = (output: GetBucketCorsOutput) => ({
+  Rules: output.rules,
+});
+
+/**
+ * The rules that decide which cross-origin browser requests to a bucket's
+ * objects succeed.
+ *
+ * Follows the blueprint `cloudflare/r2/cors` at version 1.0.0.
+ */
+export const R2CorsPolicy = r2CorsPolicy
+  .defineSchema(r2CorsPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    create: async (params) => {
+      try {
+        await r2.putBucketCors(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetBucketCorsOutput | undefined;
+      try {
+        output = await r2.getBucketCors(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getBucketCors);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2CorsPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await r2.putBucketCors(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await r2.deleteBucketCors(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteBucketCors);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2CorsPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2CorsPolicyInstance = InstanceType<typeof R2CorsPolicy>;

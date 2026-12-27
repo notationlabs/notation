@@ -60,8 +60,7 @@ const emailSendingSuppressionItems = {
     secondaryKey: true,
     value: v.string(),
   },
-  // TODO: A suppression that is deleted and created again has another id.
-  /** The suppression's identifier. */
+  /** The suppression's identifier. Recreating a deleted suppression assigns a new ID. */
   SuppressionId: {
     propertyType: "computed",
     presence: "required",
@@ -71,8 +70,7 @@ const emailSendingSuppressionItems = {
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/email/sending/suppressions with invalid_string
   //   invalid input: a value that isn't an email address.
-  // TODO: The address is stored in lower case.
-  /** The address that gets no email. */
+  /** The address that gets no email. The address is stored in lower case. */
   Email: {
     propertyType: "param",
     presence: "required",
@@ -86,8 +84,6 @@ const emailSendingSuppressionItems = {
   //   invalid_union_discriminator invalid input: another value.
   // TODO: scope.value: required when scope.type is sending_domain, which the
   //   schema may not check.
-  // TODO: scope.value: The domain is stored in lower case without its last dot.
-  //   It doesn't have to be a sending domain of the account.
   /**
    * Which sending domains the suppression covers.
    *
@@ -101,13 +97,13 @@ const emailSendingSuppressionItems = {
       v.object({
         /** `account` covers every sending domain of the account, and `sending_domain` covers one. */
         type: v.literal("account"),
-        /** The sending domain: the domain of the envelope's sender. */
+        /** The sending domain: the domain of the envelope's sender. The domain is stored in lower case without its last dot. It doesn't have to be a sending domain of the account. */
         value: v.optional(v.string()),
       }),
       v.object({
         /** `account` covers every sending domain of the account, and `sending_domain` covers one. */
         type: v.literal("sending_domain"),
-        /** The sending domain: the domain of the envelope's sender. */
+        /** The sending domain: the domain of the envelope's sender. The domain is stored in lower case without its last dot. It doesn't have to be a sending domain of the account. */
         value: v.string(),
       }),
     ]),
@@ -117,11 +113,10 @@ const emailSendingSuppressionItems = {
   //   /accounts/{account_id}/email/sending/suppressions, POST
   //   /accounts/{account_id}/email/sending/suppressions/bulk with too_big invalid
   //   input: a note of more than 1000 characters.
-  // TODO: The list leaves the note out.
   // TODO: A create of an address that is suppressed in the same scope replaces
   //   the note when it sends one, and keeps it when it doesn't.
   /**
-   * A comment.
+   * A comment. The list omits this field.
    *
    * Constraint: At most 1000 characters.
    *
@@ -212,7 +207,7 @@ const readParams = (output: GetSuppressionOutput) => ({
  * An address that the account's email isn't sent to, from any of its domains or
  * from one of them.
  *
- * Follows the blueprint `cloudflare/email-sending/suppression` at version 1.0.0.
+ * Follows the blueprint `cloudflare/email-sending/suppression` at version 1.0.1.
  */
 export const EmailSendingSuppression = emailSendingSuppression
   .defineSchema(emailSendingSuppressionItems)

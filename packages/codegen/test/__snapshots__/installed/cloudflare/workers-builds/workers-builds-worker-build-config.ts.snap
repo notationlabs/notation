@@ -408,7 +408,7 @@ const readParams = (output: GetWorkerBuildConfigOutput) => ({
  * Connects a Worker to a Git repository, with the settings of its production
  * builds and of its Previews.
  *
- * Follows the blueprint `cloudflare/workers-builds/worker-build-config` at version 1.0.0.
+ * Follows the blueprint `cloudflare/workers-builds/worker-build-config` at version 1.1.3.
  */
 export const WorkersBuildsWorkerBuildConfig = workersBuildsWorkerBuildConfig
   .defineSchema(workersBuildsWorkerBuildConfigItems)

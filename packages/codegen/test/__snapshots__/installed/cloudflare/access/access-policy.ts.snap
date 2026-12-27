@@ -1095,7 +1095,7 @@ const readParams = (output: GetPolicyOutput) => ({
 /**
  * Rules that decide who gets into the Access applications that use the policy.
  *
- * Follows the blueprint `cloudflare/access/policy` at version 1.0.0.
+ * Follows the blueprint `cloudflare/access/policy` at version 1.0.3.
  */
 export const AccessPolicy = accessPolicy
   .defineSchema(accessPolicyItems)

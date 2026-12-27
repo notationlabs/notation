@@ -1178,7 +1178,7 @@ const readParams = (output: GetApplicationOutput) => ({
  * a Worker or an infrastructure target, with the policies that decide who gets
  * in.
  *
- * Follows the blueprint `cloudflare/access/application` at version 1.0.0.
+ * Follows the blueprint `cloudflare/access/application` at version 1.0.3.
  */
 export const AccessApplication = accessApplication
   .defineSchema(accessApplicationItems)
