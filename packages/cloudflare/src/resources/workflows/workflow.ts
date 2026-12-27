@@ -10,7 +10,6 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workflows } from "src/api/workflows";
 import type { WorkerScriptInstance } from "src/resources/workers/worker-script";
-import { asValue } from "./as-value";
 
 const DAY_MS = 86_400_000;
 const MAX_RETENTION_MS = 30 * DAY_MS;
@@ -378,8 +377,8 @@ export const Workflow = workflowSchema
   .requireDependencies<WorkflowDependencies>()
   .deriveParams(({ deps }) => ({
     AccountId: accountId(),
-    ScriptName: asValue(deps.script.outputRef("ScriptName")),
-    ScriptVersionId: asValue(deps.script.outputRef("VersionId")),
+    ScriptName: deps.script.outputRef("ScriptName"),
+    ScriptVersionId: deps.script.outputRef("VersionId"),
   }));
 
 export type WorkflowInstance = InstanceType<typeof Workflow>;

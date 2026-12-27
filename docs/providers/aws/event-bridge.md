@@ -208,6 +208,8 @@ schedule({
 
 Scheduled rules run on the account's `"default"` event bus. Because scheduled events have no application `detail` schema, `lambda.decode` is typed as `never` and throws at runtime.
 
+For one occurrence, import `once` from `@notation/aws/event-bridge` and use a date such as `once(new Date("2030-12-31T23:04:00Z"))`. The date must fall on a whole minute between 1970 and 2199 UTC. Notation fixes the year, month and day in a cron rule. Remove the declaration after the scheduled time to delete the rule on your next deploy.
+
 ## Default event bus
 
 Call `defaultEventBus()` to subscribe rules to AWS service events on the account's built-in `"default"` event bus without modifying or deleting the bus:
@@ -307,7 +309,7 @@ Both expose these properties and helpers:
 | Option | Description |
 | :--- | :--- |
 | `id` | Required `NameSafe<Id>` string keying the rule in state |
-| `schedule` | Required `Schedule` built with `rate(value, unit)` or `cron(cronExpression)` |
+| `schedule` | Required `Schedule` built with `rate(value, unit)`, `cron(cronExpression)` or `once(date)` |
 | `target` | Required `ScheduleTarget` thunk or `LambdaGroup` on `schedule()` |
 
 `id` must be `1` to `64` name-safe characters, and `target` accepts a `() => lambda` thunk or a `LambdaGroup`. `rate(value, unit)` builds `rate(<value> <unit>)` where `unit` (`RateUnit`) is `"minute" | "minutes" | "hour" | "hours" | "day" | "days"` (singular for `1`, plural for `> 1`), and `cron(cronExpression)` builds `cron(<cronExpression>)` using EventBridge's 6-field UTC syntax (`minutes hours day-of-month month day-of-week year`). `schedule()` rejects `$lambda` targets with a detail schema (`eventBridge.schema(schema)`), self-defined schedules or rules, and targets declared for other event sources.

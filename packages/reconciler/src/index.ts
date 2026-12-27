@@ -9,9 +9,28 @@ export * from "./stateless";
 export * from "./logger-subscriber";
 export * from "./protocol";
 export * from "./resource-type";
-export { ResourceCycleError } from "./cycles";
+export { ResourceCycleError, placeholderParamsBlocker } from "./cycles";
 export * from "./overrides";
 export * from "./unobtainable-credential";
-export { SourcePrefetchError, type FailedSource } from "./prefetch";
+export {
+  SourcePrefetchError,
+  prefetchSources,
+  prefetchedFor,
+  type PrefetchedValues,
+  type FailedSource,
+} from "./prefetch";
 export * from "./reported-error";
-export { clearHeldCredentials } from "./credentials";
+export { readSource, decideSource, sourceState } from "./sources";
+export {
+  assertNoHiddenCredential,
+  clearHeldCredentials,
+  addCredentialMarkers,
+  getChangedCredentials,
+  getOperationState,
+  holdCreated,
+  holdCredential,
+  holdsCredential,
+  revealCredentials,
+  omitCredentials,
+  recordSecretStrings,
+} from "./credentials";

@@ -16,6 +16,7 @@ import {
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type OutputRef,
   type RejectChangeContext,
   type ResourceDeletion,
   type ResourceOperationContext,
@@ -580,15 +581,14 @@ export const WorkerScript = workerScriptSchema
   })
   .requireDependencies<WorkerScriptDependencies>()
   .deriveParams(async ({ deps }) => {
-    const { filePath, fileSha256 } = deps.code.output;
+    const file = deps.code.outputRef("filePath") as OutputRef<string>;
     return {
       AccountId: accountId(),
-      // Plan doesn't know the path of a bundle that deploy builds again.
-      MainModule: isUnknownAfterApply(filePath)
-        ? filePath
-        : path.basename(filePath),
-      CodeFilePath: filePath,
-      CodeSha256: fileSha256,
+      MainModule: file.map((name) =>
+        name.endsWith(".modules.json") ? "index.mjs" : path.basename(name),
+      ),
+      CodeFilePath: file,
+      CodeSha256: deps.code.outputRef("fileSha256") as OutputRef<string>,
     };
   });
 
@@ -935,7 +935,7 @@ export async function versionRequest(
     secrets,
   }: { previous?: HostedNamespace[]; secrets: VersionBinding[] },
 ): Promise<CreateVersionInput> {
-  const code = await readCode(params.CodeFilePath, params.CodeSha256);
+  const modules = await versionModules(params);
   const hosted = params.DurableObjectNamespaces ?? [];
   const exports = durableObjectExports(
     hosted,
@@ -950,19 +950,57 @@ export async function versionRequest(
     worker_id: params.ScriptName,
     deploy: true,
     main_module: params.MainModule,
-    modules: [
-      {
-        name: params.MainModule,
-        content_type: "application/javascript+module",
-        content_base64: code.toString("base64"),
-      },
-    ],
+    modules,
     compatibility_date: params.CompatibilityDate,
     compatibility_flags: params.CompatibilityFlags ?? [],
     bindings: [...(params.Bindings ?? []), ...secrets],
     ...(Object.keys(exports).length > 0 ? { exports } : {}),
     ...(containers.length > 0 ? { containers } : {}),
   };
+}
+
+/** Blood hashes the complete upload, including the loader and WebAssembly. */
+export async function versionModules({
+  CodeFilePath,
+  MainModule,
+  CodeSha256,
+}: WorkerScriptParams): Promise<NonNullable<CreateVersionInput["modules"]>> {
+  const code = await readCode(CodeFilePath, CodeSha256);
+  if (CodeFilePath.endsWith(".modules.json")) {
+    const modules = v.parse(
+      v.array(
+        v.object({
+          name: v.string(),
+          content_type: v.picklist([
+            "application/javascript+module",
+            "application/wasm",
+          ]),
+          content_base64: v.pipe(v.string(), v.base64()),
+        }),
+      ),
+      JSON.parse(code.toString("utf8")),
+    );
+    if (
+      !modules.some(
+        (module) =>
+          module.name === MainModule &&
+          module.content_type === "application/javascript+module",
+      ) ||
+      new Set(modules.map((module) => module.name)).size !== modules.length
+    ) {
+      throw new Error(
+        `Invalid Worker module list in ${CodeFilePath}. Expected unique names and a JavaScript entry ${MainModule}.`,
+      );
+    }
+    return modules;
+  }
+  return [
+    {
+      name: MainModule,
+      content_type: "application/javascript+module",
+      content_base64: code.toString("base64"),
+    },
+  ];
 }
 
 /**

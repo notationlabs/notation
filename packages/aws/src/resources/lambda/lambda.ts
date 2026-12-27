@@ -1,11 +1,14 @@
 import {
+  isCredentialMarker,
   isUnknownAfterApply,
   mergeContributions,
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type OutputRef,
   type UnknownAfterApply,
 } from "@notation/resource";
+import { recordSecretValue } from "@notation/utils";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateFunctionInput,
@@ -362,7 +365,7 @@ export const LambdaFunction = lambdaFunctionSchema
         PackageType: Configuration.PackageType,
         Architectures: Configuration.Architectures,
         DeadLetterConfig: Configuration.DeadLetterConfig,
-        Environment: Environment && { Variables: Environment.Variables },
+        Environment: readEnvironment(Environment, params),
         EphemeralStorage: Configuration.EphemeralStorage,
         FileSystemConfigs: Configuration.FileSystemConfigs?.map(
           ({ Arn, LocalMountPath }) => ({ Arn, LocalMountPath }),
@@ -387,8 +390,8 @@ export const LambdaFunction = lambdaFunctionSchema
     update: async (key, patch, params, _state, context) => {
       const { FunctionName } = key;
       const lambda = lambdaClient();
-      const configuration = configurationChanges(patch, FunctionName);
       const configurationSent = context?.ConfigurationSent === true;
+      const configuration = configurationChanges(patch);
 
       try {
         if ("Tags" in patch) await setTags(FunctionName, params.Tags ?? {});
@@ -404,6 +407,12 @@ export const LambdaFunction = lambdaFunctionSchema
           }
         }
         if (configuration && !configurationSent) {
+          if (configuration.Environment) {
+            configuration.Environment = await environmentForUpdate(
+              FunctionName,
+              configuration.Environment,
+            );
+          }
           await lambda.updateFunctionConfiguration({
             FunctionName,
             ...configuration,
@@ -451,12 +460,15 @@ export const LambdaFunction = lambdaFunctionSchema
     },
   })
   .requireDependencies<LambdaDependencies>()
-  .deriveParams(async ({ deps }) => ({
-    PackageType: "Zip",
-    CodeFilePath: deps.zipFile.output.filePath,
-    CodeSha256: deps.zipFile.output.fileSha256,
-    Role: deps.role.output.Arn,
-  }));
+  .deriveParams(({ deps }) => {
+    const code: Pick<BundleLike, "outputRef"> = deps.zipFile;
+    return {
+      PackageType: "Zip",
+      CodeFilePath: code.outputRef("filePath") as OutputRef<string>,
+      CodeSha256: code.outputRef("fileSha256") as OutputRef<string>,
+      Role: deps.role.outputRef("Arn"),
+    };
+  });
 
 export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;
 
@@ -530,7 +542,6 @@ const CONFIGURATION_PARAMS = [
  */
 function configurationChanges(
   patch: Partial<LambdaFunctionParams>,
-  functionName: string,
 ): ConfigurationChanges | undefined {
   const names = CONFIGURATION_PARAMS.filter((name) => name in patch);
   if (names.length === 0) return undefined;
@@ -539,8 +550,7 @@ function configurationChanges(
   // Lambda leaves the variables as they are when Environment has no
   // `Variables`, so an empty object of variables is sent to clear them.
   if ("Environment" in patch) {
-    const encoded = encodeEnvironment(functionName, patch.Environment);
-    changes.Environment = { Variables: encoded?.Variables ?? {} };
+    changes.Environment = { Variables: patch.Environment?.Variables ?? {} };
   }
   // Lambda leaves the VPC as it is when VpcConfig is left out. The function
   // blueprint at 2.1.0 records empty lists as the request that removes it.
@@ -574,6 +584,69 @@ function readVpcConfig(
     SecurityGroupIds,
     ...(keepsIpv6 ? { Ipv6AllowedForDualStack } : {}),
   };
+}
+
+type RemoteEnvironment = GetFunctionOutput["Configuration"]["Environment"];
+
+function readVariables(environment: RemoteEnvironment) {
+  if (environment?.Error) {
+    throw new Error(
+      "Lambda could not read the environment variables. Check the function's encryption key and permissions.",
+    );
+  }
+  return environment?.Variables ?? {};
+}
+
+// Lambda returns the plaintext, but a read goes into state and the durable
+// step log. Keep the marker for each credential that is still present. A
+// missing key remains missing, so drift can put it back.
+function readEnvironment(
+  environment: RemoteEnvironment,
+  params?: { Environment?: LambdaEnvironment | UnknownAfterApply },
+): LambdaEnvironment | undefined {
+  if (!environment && !params?.Environment) return undefined;
+  const found = readVariables(environment);
+  const expected = isUnknownAfterApply(params?.Environment)
+    ? undefined
+    : params?.Environment?.Variables;
+  return {
+    Variables: Object.fromEntries(
+      Object.entries(found).map(([name, text]) => {
+        const value = expected?.[name];
+        if (isCredentialMarker(value)) return [name, value];
+        return [name, typeof value === "string" ? text : "[undeclared]"];
+      }),
+    ),
+  };
+}
+
+// An unchanged credential reaches update as undefined. Lambda replaces the
+// whole map, so copy those entries from the current function for this call.
+async function environmentForUpdate(
+  FunctionName: string,
+  environment: LambdaEnvironment,
+) {
+  const variables = { ...environment.Variables };
+  const kept = Object.keys(variables).filter(
+    (key) => variables[key] === undefined,
+  );
+  if (kept.length > 0) {
+    const { Configuration } = await lambdaClient().getFunction({
+      FunctionName,
+    });
+    const current = readVariables(Configuration.Environment);
+    for (const name of kept) {
+      const value = current[name];
+      if (typeof value !== "string") {
+        throw new Error(
+          `Lambda ${FunctionName} no longer has ${name}. Run deploy again with drift detection.`,
+        );
+      }
+      recordSecretValue(value);
+      variables[name] = value;
+    }
+  }
+  return encodeEnvironment(FunctionName, { Variables: variables });
 }
 
 /** Makes the function's tags equal to `tags`. */

@@ -1,0 +1,206 @@
+namespace notation.cli
+
+/// A provider can return a key and fail a schema check after creating
+/// the resource. Persist the key before reporting the problem.
+pub struct Created {
+    pub output: Map<str, std.json.Value>
+    pub problem: str = ""
+}
+
+/// A provider can report a value that its schema no longer accepts.
+/// Drift may repair it, but must not replace a resource on that evidence.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Observation {
+    pub output: Map<str, std.json.Value>
+    pub invalid_fields: Vec<str> = []
+}
+
+/// What the engine does to resources in the cloud. Each operation gets the
+/// resource with every param resolved.
+pub shareable service Cloud {
+    /// Load the provider classes of resources that have left the app.
+    fn prepare(_records: Vec<Record>) fails { EngineError } {}
+    fn from_graph() -> bool { false }
+    fn provider(_request: std.json.Value) -> std.json.Value fails { EngineError } {
+        fail EngineError { message: "No TypeScript provider session" }
+    }
+    /// What the engine has to know about a type, or `.None` if Notation doesn't
+    /// have the type.
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind>
+    /// Resolve provider-specific fields in a Blood declaration.
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// The key and any credentials issued by the create. Only the key
+    /// and the versions of the credentials go into state.
+    fn create(i: notation.Instance) -> Created fails { notation.Fault }
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault }
+    /// Looks for a resource without the part of its key that the cloud chose,
+    /// and returns that part. Only for a type that `finds`.
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
+    /// The params and the outputs that the resource has in the cloud.
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault }
+    /// Changes the params in `changed` to what `i` has.
+    fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault }
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault }
+    /// An output that other resources refer to.
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
+}
+
+priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+    if kind.starts_with("aws/") {
+        return notation.aws.kind_of(kind, params)
+    }
+    if kind.starts_with("cloudflare/") {
+        return notation.cloudflare.kind_of(kind, params)
+    }
+    match kind {
+        "build/bundle/Bundle" => .Some(notation.Kind {
+            primary: "Id", secondary: ["FilePath"], required: ["filePath", "fileSha256"],
+            updatable: ["Entry", "Platform", "FileSha256"],
+            changing: ["filePath", "fileSha256"],
+        }),
+        "std/fs/Zip" => .Some(notation.Kind {
+            primary: "sourceFilePath", secondary: ["filePath"], required: ["fileSha256"], changing: ["fileSha256"],
+            updatable: ["sourceSha256"],
+        }),
+        "std/fs/File" => .Some(notation.Kind {
+            primary: "filePath", required: ["fileSha256"], changing: ["fileSha256"], updatable: ["sourceSha256"],
+        }),
+        _ => .None,
+    }
+}
+
+priv fn is_cloudflare(i: notation.Instance) -> bool {
+    i.kind.starts_with("cloudflare/")
+}
+
+priv fn is_file(i: notation.Instance) -> bool {
+    i.kind == "std/fs/Zip" || i.kind == "std/fs/File" || is_bundle(i.kind)
+}
+
+/// The real cloud.
+pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths): Cloud needs {
+    notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process
+} {
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        kind_of(kind, params)
+    }
+
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if i.kind == TOKEN {
+            return notation.cloudflare.account_token.derive(i)?
+        }
+        i.params.clone()
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        if i.kind == TOKEN && name == "Value" {
+            return notation.cloudflare.account_token.roll(i)?
+        }
+        fail .Refused("${i.kind} can't rotate $name")
+    }
+
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        let output = if is_file(i) {
+            Map.new<str, std.json.Value>()
+        } else if i.kind == "cloudflare/containers/ContainerImage" {
+            notation.cloudflare.container_image.create(i, paths)?
+        } else if is_cloudflare(i) {
+            notation.cloudflare.create(provider_input(i))?
+        } else {
+            notation.aws.create(provider_input(i))?
+        }
+        Created { output }
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        if is_cloudflare(i) { notation.cloudflare.find(i)? } else { notation.aws.find(i)? }
+    }
+
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        let output = if is_file(i) {
+            read_file(i)?
+        } else if i.kind == "cloudflare/containers/ContainerImage" {
+            notation.cloudflare.container_image.read(i)?
+        } else if is_cloudflare(i) {
+            provider_output(i.kind, notation.cloudflare.read(provider_input(i))?)
+        } else {
+            provider_output(i.kind, notation.aws.read(provider_input(i))?)
+        }
+        Observation { output }
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        if is_cloudflare(i) {
+            notation.cloudflare.update(provider_input(i), changed)?
+        } else if i.kind == "aws/lambda/LambdaFunction" && changed.contains("Environment") {
+            let sent = notation.aws.function.inherit_environment(provider_input(i))?
+            notation.aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent, i) }
+        } else if !is_file(i) {
+            notation.aws.update(provider_input(i), changed)?
+        }
+    }
+
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, _retired: bool) fails { notation.Fault } {
+        if is_cloudflare(i) {
+            notation.cloudflare.delete(provider_input(i), dependents)?
+        } else if is_file(i) {
+            delete_file(i)?
+        } else {
+            notation.aws.delete(provider_input(i))?
+        }
+    }
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+        notation.aws.output(i, name)
+    }
+}
+
+/// Local previews assume each operation succeeds without calling a cloud API.
+pub layer Cloud.Fake: Cloud {
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        kind_of(kind, params)
+    }
+
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        i.params.clone()
+    }
+
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        let out: Map<str, std.json.Value> = Map.new()
+        if i.kind == TOKEN {
+            out.insert("TokenId", notation.value("fake:${i.id}:TokenId"))
+            out.insert("Value", notation.value("fake:${i.id}:Value"))
+        }
+        if kind_of(i.kind, i.params) is .Some(kind) && i.get(kind.primary).is_none() {
+            out.insert(kind.primary.clone(), notation.value("fake:${i.id}:${kind.primary}"))
+        }
+        Created { output: move out }
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        "fake:${i.id}:$name"
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        fail .NotFound("there is no ${i.id}")
+    }
+
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        let outputs = i.params.clone()
+        if kind_of(i.kind, i.params) is .Some(kind) {
+            for name in kind.required {
+                outputs.insert(name.clone(), i.outputs.get_cloned(name) ?? notation.value("fake:${i.id}:$name"))
+            }
+        }
+        Observation { output: move outputs }
+    }
+
+    fn update(_i: notation.Instance, _changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {}
+
+    fn delete(_i: notation.Instance, _dependents: Vec<notation.Dependent>, _retired: bool) fails { notation.Fault } {}
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+        .Some(i.output(name) ?? notation.value("fake:${i.id}:$name"))
+    }
+}

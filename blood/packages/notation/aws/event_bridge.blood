@@ -1,0 +1,705 @@
+namespace notation.aws
+
+// TypeScript: packages/aws/src/event-bridge
+
+/// Makes a service an EventBridge event bus. Each operation publishes a type of
+/// event, whose detail is the parameter:
+///
+///     @derive(notation.aws.EventBus)
+///     @notation.aws.EventBus(id: "order-events")
+///     pub service OrderEvents {
+///         fn order_placed(order: Order)
+///         fn order_shipped(shipment: Shipment)
+///     }
+///
+/// Infra code gets an `Event` for each operation:
+///
+///     let events = OrderEvents.event_bus()
+///     events.order_placed.subscribe(runtime.fulfil.lambda())
+///
+/// `<service>.default_event_bus` puts the events on the account's own bus instead
+/// of a new one.
+///
+/// In EventBridge, the detail type of an event is the operation's name, such as
+/// `OrderPlaced`. The source is the first part of the service's full name, such as
+/// `shop`. If you rename either, rules in other apps stop matching the events.
+@deriver(
+    derive_event_bus,
+    attrs: notation.ServiceAttrs,
+    outputs: [
+        "struct {T}.Bus",
+        "layer {T}.Sim",
+        "layer {T}.Live",
+        "fn {T}.event_bus",
+        "fn {T}.default_event_bus",
+    ],
+    uses: [
+        notation.Infra,
+        notation.Sim,
+        std.sys.Env,
+        std.sys.Stdio,
+        Client,
+        Provider,
+        Bus,
+        Event,
+        bus_event,
+        declare_event_bus,
+        declare_default_event_bus,
+        sim_publish,
+        publish,
+    ],
+)
+pub trait EventBus {}
+
+/// A declared event bus.
+@derive(Copy)
+pub struct Bus {
+    pub id: notation.Id
+    priv is_default: bool
+}
+
+/// A type of event on a bus. `T` is its detail.
+pub struct Event<T> {
+    pub bus: Bus
+    pub source: str
+    pub detail_type: str
+    priv pattern: Option<Pattern<T>> = .None
+}
+
+pub struct EventBusOptions {
+    /// Changing the ID replaces the bus.
+    pub id: str
+}
+
+pub struct EventOptions {
+    /// What publishes the event, such as `notation.aws.s3`.
+    pub source: str
+    /// The event's name, such as `Object Created`.
+    pub detail_type: str
+}
+
+pub type RetryAttempts = u64 where self <= 185
+pub type RetryAge = u64 where self >= 60 && self <= 86400
+
+/// When EventBridge stops trying to deliver an event.
+pub struct RetryOptions {
+    pub attempts: RetryAttempts = most_attempts()
+    /// Seconds since the event was published.
+    pub age: RetryAge = longest_age()
+}
+
+// Blood can't build a refined type from a number in a field's default.
+
+priv fn most_attempts() -> RetryAttempts {
+    185
+}
+
+priv fn longest_age() -> RetryAge {
+    86400
+}
+
+pub struct RuleOptions {
+    /// The rule's ID. Without it, a rule for `OrderPlaced` that calls `fulfil` is
+    /// `order-placed-fulfil`. Changing the ID replaces the rule.
+    pub id: Option<str> = .None
+    /// A rule that isn't enabled is deployed, but it doesn't call the function.
+    pub enabled: bool = true
+    /// Without it, EventBridge tries 185 times in 24 hours.
+    pub retry: Option<RetryOptions> = .None
+    /// Fields of the event outside its detail.
+    pub event_id: Text = .Any
+    pub version: Text = .Any
+    pub time: Text = .Any
+    pub account: Text = .Any
+    pub in_region: Text = .Any
+    pub resources: Text = .Any
+}
+
+pub fn derive_event_bus(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { event_bus_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+/// `order_placed` as `OrderPlaced`.
+priv fn pascal(name: str) -> str {
+    std.text.join([capitalized(word) for word in name.split("_")], "")
+}
+
+priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let ops = notation.service_ops(s)?
+    if ops.is_empty() {
+        fail std.meta.Refused { field: "", reason: "an event bus has an operation for each type of event" }
+    }
+    if notation.outer_service(info.path) != info.path {
+        fail std.meta.Refused { field: "", reason: "an event bus can't be inside another service" }
+    }
+
+    let b = std.meta.builder(s)
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Provider")?)
+    let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
+    let client_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Client")?)
+    let env_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "std.sys.Env")?)
+    let stdio_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "std.sys.Stdio")?)
+    let bus_node_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Bus")?)
+    let event_def = std.meta.declared_use(s, "notation.aws.Event")?
+    let bus_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
+
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "notation.aws.EventBus")?)
+    let path_e = std.meta.str_lit(mut b, info.path)
+    let source_e = std.meta.str_lit(mut b, info.path.split(".")[0])
+    let detail = std.meta.param(mut b, 0)
+    let bus = std.meta.local(mut b, "bus")
+
+    let fields: Vec<std.meta.StructField> = []
+    let events: Vec<std.meta.FieldInit> = []
+    let sim_ops: Vec<std.meta.ImplFn> = []
+    let lambda_ops: Vec<std.meta.ImplFn> = []
+    for op in ops {
+        let name = op.sig.name.clone()
+        if op.sig.params.len() != 1 || !(std.meta.ty_node(s, op.sig.return_type) is .Unit) {
+            fail std.meta.Refused { field: name, reason: "an event has one parameter, such as `fn order_placed(order: Order)`" }
+        }
+        let detail_ty = op.sig.params[0].ty
+        if !(std.meta.ty_node(s, detail_ty) is .Named { .. }) {
+            // EventBridge refuses a detail that isn't an object.
+            fail std.meta.Refused { field: name, reason: "the detail of an event is a struct" }
+        }
+        let type_e = std.meta.str_lit(mut b, pascal(name))
+        let event_ty = std.meta.push_ty(mut b, .Named { def: event_def, args: [detail_ty] })
+        let event = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "notation.aws.bus_event")?,
+            type_args: [detail_ty],
+            has_member: false,
+            member: "",
+            args: [std.meta.read_arg(bus), std.meta.read_arg(source_e), std.meta.read_arg(type_e)],
+        })
+        let publish_args: Vec<std.meta.CallArg> = [
+            std.meta.read_arg(id_e),
+            std.meta.read_arg(source_e),
+            std.meta.read_arg(type_e),
+            std.meta.read_arg(detail),
+        ]
+        let simulated = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "notation.aws.sim_publish")?,
+            type_args: [detail_ty],
+            has_member: false,
+            member: "",
+            args: publish_args.clone(),
+        })
+        let published = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "notation.aws.publish")?,
+            type_args: [detail_ty],
+            has_member: false,
+            member: "",
+            args: publish_args,
+        })
+        fields.push(std.meta.StructField { name: name.clone(), ty: event_ty })
+        events.push(std.meta.FieldInit { name: name.clone(), value: event })
+        sim_ops.push(std.meta.ImplFn { name: name.clone(), overflow: .Default, body: simulated })
+        lambda_ops.push(std.meta.ImplFn { name, overflow: .Default, body: published })
+    }
+
+    // let bus = declare_event_bus(id, path)
+    // OrderEvents.Bus { order_placed: bus_event<Order>(bus, "shop", "OrderPlaced"), .. }
+    let all_events = std.meta.push_expr(mut b, .StructInit {
+        ty: std.meta.emitted_def(0),
+        type_args: [],
+        fields: events,
+    })
+    let new_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.declare_event_bus")?, [
+        std.meta.read_arg(id_e),
+        std.meta.read_arg(path_e),
+    ])
+    let default_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.declare_default_event_bus")?, [
+        std.meta.read_arg(id_e),
+        std.meta.read_arg(path_e),
+    ])
+    let on_new = std.meta.let_expr(mut b, "bus", bus_node_ty, new_bus, all_events)
+    let on_default = std.meta.let_expr(mut b, "bus", bus_node_ty, default_bus, all_events)
+    std.meta.items(b, [
+        .Struct { name: "${info.name}.Bus", fields },
+        .Layer { name: "${info.name}.Sim", params: [], needs: [sim_ty], ops: sim_ops },
+        .Layer {
+            name: "${info.name}.Live",
+            params: [],
+            needs: [client_ty, env_ty, stdio_ty],
+            ops: lambda_ops,
+        },
+        .Fn {
+            name: "${info.name}.event_bus",
+            params: [],
+            return_type: bus_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: on_new,
+        },
+        .Fn {
+            name: "${info.name}.default_event_bus",
+            params: [],
+            return_type: bus_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: on_default,
+        },
+    ])
+}
+
+/// The events that a function publishes, as `PutEvents` takes them.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct EventEntry {
+    @std.Json(omit_empty)
+    priv event_bus_name: str
+    priv source: str
+    priv detail_type: str
+    /// JSON as text.
+    priv detail: str
+}
+
+/// The `Sim` layers of event buses call this.
+pub fn sim_publish<T: std.Json>(
+    id: str,
+    source: str,
+    detail_type: str,
+    detail: T,
+) needs { notation.Sim } {
+    let variable = bus_variable(id)
+    let .Some(resource) = notation.Sim.call().bindings.get_cloned(variable) else {
+        notation.Sim.stop("no event bus is bound to $variable")
+        return
+    }
+    notation.Sim.effect(.Publish {
+        resource: resource.clone(),
+        source: source.clone(),
+        detail_type: detail_type.clone(),
+        detail: std.json.encode(detail),
+    })
+}
+
+/// The `Lambda` layers of event buses call this. If EventBridge doesn't take the
+/// event, it stops the function, so that Lambda reports the call as failed.
+pub fn publish<T: std.Json>(
+    id: str,
+    source: str,
+    detail_type: str,
+    detail: T,
+) needs { Client, std.sys.Env, std.sys.Stdio } {
+    let entry = EventEntry {
+        event_bus_name: std.sys.Env.var(bus_variable(id)) ?? "",
+        source: source.clone(),
+        detail_type: detail_type.clone(),
+        detail: std.json.encode(detail),
+    }
+    try { put_event(entry)? } catch {
+        fault => {
+            std.sys.Stdio.eprintln("could not publish $detail_type to $id: ${fault.message()}")
+            assert false
+        },
+    }
+}
+
+priv fn put_event(entry: EventEntry) needs { Client } fails { notation.Fault } {
+    if entry.event_bus_name.is_empty() {
+        // EventBridge would put the event on the account's own bus.
+        fail .Refused("the environment doesn't have the name of the bus")
+    }
+    let entries: Vec<EventEntry> = [entry.clone()]
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("Entries", notation.value(entries))
+    let answer = json_call("events", "1.1", "AWSEvents.PutEvents", params)?
+    // `PutEvents` succeeds even if it refuses the event.
+    for result in notation.items(notation.at(answer, "Entries")) {
+        if notation.at(result, "ErrorCode").as_str() is .Some(code) {
+            fail .Refused("$code: ${notation.at(result, "ErrorMessage").as_str() ?? ""}")
+        }
+    }
+}
+
+const DEFAULT_BUS: str = "eventbridge-default-bus"
+
+priv fn bus_resource(id: notation.Id) -> str {
+    "eventbridge-bus:$id"
+}
+
+priv fn Bus.resource(bus: Bus) -> str {
+    if bus.is_default { DEFAULT_BUS } else { bus_resource(bus.id) }
+}
+
+pub fn Bus.arn(bus: Bus) -> notation.Output {
+    notation.output(bus.resource(), "Arn")
+}
+
+pub fn Bus.name(bus: Bus) -> notation.Output {
+    notation.output(bus.resource(), "Name")
+}
+
+pub fn Bus.grant_put_events(bus: Bus) -> std.json.Value {
+    grant(["events:PutEvents"], bus.arn())
+}
+
+/// The environment variable with the name of the bus that a service is on.
+priv fn bus_variable(id: str) -> str {
+    id.replace("-", "_")
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct DefaultBusParams {
+    priv name: str
+}
+
+/// Declares an event bus that functions don't publish to, for events from other
+/// apps or accounts. A bus that functions publish to is a service. See `EventBus`.
+pub fn event_bus(options: EventBusOptions) -> Bus needs { Infra } {
+    let id = notation.checked_id("aws.event_bus", options.id)
+    notation.Infra.declare(notation.Resource {
+        id: bus_resource(id),
+        kind: "aws/eventBridge/EventBus",
+        group: .Some(notation.Group { kind: "aws/eventBridge/eventBus", id: id.text() }),
+        params: Map.new(),
+        generated_name: true,
+    })
+    Bus { id, is_default: false }
+}
+
+/// The account's own event bus, which gets the events of AWS services. Notation
+/// reads it, and never changes or deletes it. Every call returns the same bus.
+pub fn default_event_bus() -> Bus needs { Infra } {
+    if !notation.Infra.declared(DEFAULT_BUS) {
+        notation.Infra.declare(notation.Resource {
+            id: DEFAULT_BUS,
+            kind: "aws/eventBridge/DefaultEventBus",
+            group: .Some(notation.Group { kind: "aws/eventBridge/defaultEventBus", id: "default" }),
+            params: notation.params(DefaultBusParams { name: "default" }),
+            fixed: ["Name"],
+        })
+    }
+    Bus { id: notation.Id.new("default"), is_default: true }
+}
+
+/// Lets the functions that need the service at `path` publish to `bus`.
+priv fn offer_bus(bus: Bus, id: str, path: str) needs { Infra } {
+    offer_to_lambda(
+        path,
+        bus_variable(id),
+        notation.output(bus.resource(), "Name"),
+        ["events:PutEvents"],
+        notation.output(bus.resource(), "Arn"),
+    )
+}
+
+/// Generated `<service>.event_bus` functions call this.
+pub fn declare_event_bus(id: str, path: str) -> Bus needs { Infra } {
+    let bus = event_bus(.{ id: id.clone() })
+    offer_bus(bus, id, path)
+    bus
+}
+
+/// Generated `<service>.default_event_bus` functions call this.
+pub fn declare_default_event_bus(id: str, path: str) -> Bus needs { Infra } {
+    let bus = default_event_bus()
+    offer_bus(bus, id, path)
+    bus
+}
+
+/// Generated `<service>.event_bus` functions call this for each event.
+pub fn bus_event<T>(bus: Bus, source: str, detail_type: str) -> Event<T> {
+    Event { bus, source: source.clone(), detail_type: detail_type.clone() }
+}
+
+/// A type of event that the app's functions don't publish, such as one from S3:
+///
+///     notation.aws.default_event_bus().event<Upload>(source: "aws.s3", detail_type: "Object Created")
+pub fn Bus.event<T>(bus: Bus, options: EventOptions) -> Event<T> {
+    bus_event<T>(bus, options.source, options.detail_type)
+}
+
+/// Only the events that match `pattern`, such as `Order.pattern(total: .AtLeast(100))`.
+/// See `Detail`.
+pub fn Event.matching<T>(event: Event<T>, pattern: Pattern<T>) -> Event<T> needs { Infra } {
+    if event.pattern.is_some() {
+        notation.Infra.refuse("the event ${event.detail_type} has two patterns. Put all of the fields in one")
+    }
+    Event {
+        bus: event.bus,
+        source: event.source.clone(),
+        detail_type: event.detail_type.clone(),
+        pattern: .Some(Pattern { fields: pattern.fields.clone() }),
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RuleParams {
+    @std.Json(omit_empty)
+    priv schedule_expression: Option<str>
+    priv event_bus_name: std.json.Value
+    @std.Json(omit_empty)
+    priv event_pattern: Option<str>
+    @std.Json(omit_empty)
+    priv state: Option<str>
+    priv targets: Vec<RuleTarget>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RuleTarget {
+    priv id: notation.Output
+    priv arn: notation.Output
+    @std.Json(omit_empty)
+    priv retry_policy: Option<RetryPolicy>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RetryPolicy {
+    priv maximum_retry_attempts: u64
+    priv maximum_event_age_in_seconds: u64
+}
+
+/// Fields are kept in declaration order because EventBridge stores a JSON string.
+priv fn add_filter(mut pattern: Map<str, std.json.Value>, field: str, filter: Text) needs { Infra } {
+    if filter is .Any {
+        return
+    }
+    if pattern.contains(field) {
+        notation.Infra.refuse("the event pattern gives $field twice")
+    }
+    let values = notation.value(filter)
+    if values.len() == 0 {
+        notation.Infra.refuse("the event pattern needs a value for $field")
+    }
+    pattern.insert(field.clone(), values)
+}
+
+priv fn retry_policy(attempts: u64, age: u64) -> RetryPolicy {
+    RetryPolicy { maximum_retry_attempts: attempts, maximum_event_age_in_seconds: age }
+}
+
+priv fn rule_target(function: notation.Id, retry: Option<RetryOptions>) -> RuleTarget {
+    let policy: Option<RetryPolicy> = .None
+    if retry is .Some(r) {
+        policy = .Some(retry_policy(r.attempts, r.age))
+    }
+    RuleTarget {
+        id: notation.output(lambda_resource(function), "FunctionName"),
+        arn: notation.output(lambda_resource(function), "FunctionArn"),
+        retry_policy: policy,
+    }
+}
+
+/// `OrderPlaced` as `order-placed`, and `Object Created` as `object-created`.
+priv fn id_part(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let after_small = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let capital = c >= 'A' && c <= 'Z'
+        let small = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if capital && after_small {
+            out.push_byte('-')
+        }
+        out.push_byte(if capital { c + 32 } else if small { c } else { '-' })
+        after_small = small
+    }
+    out.to_str() ?? ""
+}
+
+/// Calls `function` with the detail of each event. If the function fails,
+/// Lambda calls it again up to twice. EventBridge can deliver an event more than
+/// once.
+pub fn Event.subscribe<T>(
+    event: Event<T>,
+    function: Function<T>,
+    options: RuleOptions = RuleOptions {},
+) needs { Infra } {
+    let default_id = "${id_part(event.detail_type)}-${function.id}"
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("source", notation.value<Vec<str>>([event.source.clone()]))
+    fields.insert("detail-type", notation.value<Vec<str>>([event.detail_type.clone()]))
+    if event.pattern is .Some(pattern) && !pattern.fields.is_null() {
+        fields.insert("detail", pattern.fields.clone())
+    }
+    declare_rule(event.bus, function.id, default_id, fields, options)
+}
+
+/// A rule whose pattern isn't tied to one event type, as in TypeScript's
+/// rule(). The function receives the detail of every matching event.
+pub fn Bus.rule<T>(
+    bus: Bus,
+    function: Function<T>,
+    pattern: std.json.Value,
+    options: RuleOptions = RuleOptions {},
+) needs { Infra } {
+    if !pattern.is_object() {
+        notation.Infra.refuse("an EventBridge pattern must be an object")
+    }
+    declare_rule(bus, function.id, function.id.text(), notation.members(pattern), options)
+}
+
+priv fn declare_rule(
+    bus: Bus,
+    function: notation.Id,
+    default_id: str,
+    move fields: Map<str, std.json.Value>,
+    options: RuleOptions,
+) needs { Infra } {
+    let id = notation.checked_id("an EventBridge rule", options.id.clone() ?? default_id.clone())
+    add_filter(mut fields, "id", options.event_id)
+    add_filter(mut fields, "version", options.version)
+    add_filter(mut fields, "time", options.time)
+    add_filter(mut fields, "account", options.account)
+    add_filter(mut fields, "region", options.in_region)
+    add_filter(mut fields, "resources", options.resources)
+    if fields.is_empty() {
+        notation.Infra.refuse("the EventBridge rule $id needs a pattern with at least one field")
+    }
+    let rule = "eventbridge-pattern-rule:$id"
+    notation.Infra.declare(notation.Resource {
+        id: rule.clone(),
+        kind: "aws/eventBridge/rule",
+        group: .Some(notation.Group { kind: "aws/eventBridge/rule", id: id.text() }),
+        params: notation.params(RuleParams {
+            schedule_expression: .None,
+            event_bus_name: notation.value(notation.output(bus.resource(), "Name")),
+            event_pattern: .Some(std.json.encode(fields)),
+            state: .Some(if options.enabled { "ENABLED" } else { "DISABLED" }),
+            targets: [rule_target(function, options.retry)],
+        }),
+        fixed: ["EventBusName"],
+        generated_name: true,
+    })
+    allow_calls(
+        "eventbridge-pattern-permission:$id",
+        function,
+        "events.amazonaws.com",
+        notation.output(rule, "Arn"),
+    )
+}
+
+/// When a schedule calls its function.
+pub struct Schedule {
+    priv expression: str
+    /// What is wrong with the expression.
+    priv problem: Option<str> = .None
+}
+
+@derive(Copy)
+pub enum RateUnit {
+    Minute
+    Hour
+    Day
+}
+
+pub type RateValue = u64 where self > 0
+
+/// Every `value` minutes, hours or days, from when the schedule is deployed:
+///
+///     notation.aws.rate(1, .Day).subscribe(runtime.digest.lambda())
+pub fn rate(value: RateValue, unit: RateUnit) -> Schedule {
+    let name = match unit {
+        .Minute => "minute",
+        .Hour => "hour",
+        .Day => "day",
+    }
+    Schedule { expression: "rate(${count(value, name)})" }
+}
+
+/// `1 day` or `2 days`. AWS refuses `1 days` and `2 day`.
+priv fn count(number: u64, name: str) -> str {
+    if number == 1 { "1 $name" } else { "$number ${name}s" }
+}
+
+/// At the times of a cron expression, in UTC. AWS has a field for the year, and
+/// the day of the month or the day of the week has to be `?`:
+///
+///     notation.aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda())
+pub fn cron(expression: str) -> Schedule {
+    let fields = [field.clone() for field in expression.split(" ") if !field.is_empty()]
+    let problem: Option<str> = if fields.len() != 6 {
+        .Some("must have 6 fields: minutes, hours, day of the month, month, day of the week and year")
+    } else if (fields[2] == "?") == (fields[4] == "?") {
+        .Some("must have ? as the day of the month or as the day of the week, but not both")
+    } else {
+        .None
+    }
+    Schedule { expression: "cron(${std.text.join(fields, " ")})", problem }
+}
+
+/// A single minute, expressed in UTC as in toAwsScheduleExpression.
+pub fn once(at: std.time.Timestamp) -> Schedule {
+    let utc = std.time.utc(at)
+    let date = utc.date
+    let time = utc.time
+    let problem: Option<str> = if date.year < 1970 || date.year > 2199 {
+        .Some("must be between 1970 and 2199 UTC")
+    } else if time.second != 0 || time.nano != 0 {
+        .Some("must be a whole minute. Set seconds and fractions of a second to zero")
+    } else {
+        .None
+    }
+    Schedule {
+        expression: "cron(${time.minute.to_u64()} ${time.hour.to_u64()} ${date.day.to_u64()} ${date.month.to_u64()} ? ${date.year.to_i64()})",
+        problem,
+    }
+}
+
+/// What a schedule sends to its function.
+@derive(std.Json)
+pub struct Tick {
+    /// The event's ID. If the same tick is delivered twice, the ID is the same.
+    pub id: str
+    /// When the schedule was due, such as `2026-12-24T09:00:00Z`.
+    pub time: str
+}
+
+/// What a function can take if a schedule calls it: nothing, or a `Tick`.
+pub trait OnSchedule {}
+
+impl OnSchedule for () {}
+
+impl OnSchedule for Tick {}
+
+pub struct ScheduleOptions {
+    /// The schedule's ID. Without it, it is the function's ID, so a function with
+    /// two schedules needs it. Changing the ID replaces the schedule.
+    pub id: Option<str> = .None
+    /// A schedule that isn't enabled is deployed, but it doesn't call the function.
+    pub enabled: bool = true
+}
+
+/// Calls `function` on the schedule. If the function fails, Lambda calls it again
+/// up to twice.
+pub fn Schedule.subscribe<E: OnSchedule>(
+    schedule: Schedule,
+    function: Function<E>,
+    options: ScheduleOptions = ScheduleOptions {},
+) needs { Infra } {
+    let id = notation.checked_id("Schedule.subscribe", options.id.clone() ?? function.id.text())
+    if schedule.problem is .Some(problem) {
+        notation.Infra.refuse("the schedule $id is ${schedule.expression}, but it $problem")
+    }
+    let rule = "eventbridge-rule:$id"
+    notation.Infra.declare(notation.Resource {
+        id: rule.clone(),
+        kind: "aws/eventBridge/rule",
+        group: .Some(notation.Group { kind: "aws/eventBridge/schedule", id: id.text() }),
+        params: notation.params(RuleParams {
+            schedule_expression: .Some(schedule.expression.clone()),
+            // Only the account's own bus can have schedules.
+            event_bus_name: notation.value("default"),
+            event_pattern: .None,
+            state: if options.enabled { .None } else { .Some("DISABLED") },
+            targets: [rule_target(function.id, .None)],
+        }),
+        fixed: ["EventBusName"],
+        generated_name: true,
+    })
+    allow_calls(
+        "eventbridge-permission:$id",
+        function.id,
+        "events.amazonaws.com",
+        notation.output(rule, "Arn"),
+    )
+}

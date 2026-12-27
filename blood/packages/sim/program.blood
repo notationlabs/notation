@@ -1,0 +1,115 @@
+namespace notation.sim
+
+/// Builds one program per simulation. Each delivery has a fresh process,
+/// with a request and the current store on stdin.
+priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs, std.sys.Process } fails { SimError } {
+    let package = notation.host.package_name() ?? fail .Failed("package.blood has no name")
+    let dir = notation.host.PROGRAM_DIR
+    let name = "${package.replace("-", "_")}_sim"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/package.blood", """
+Package {
+    name: "$name"
+    entry: "$name.main"
+    deps: [Dep { name: "$package", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
+}
+""")?
+        std.sys.write_text("$dir/main.blood", program(name, manifest.functions))?
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "blood",
+            args: ["build", "--dev", "-o", "run.bin"],
+            cwd: dir.clone(),
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail .Failed("${output.stdout}${output.stderr}".trim()),
+        std.sys.IoError { .. } => fail .Failed("could not write $dir"),
+    }
+}
+
+priv fn program(name: str, functions: Vec<notation.Function>) -> str {
+    let out = """
+// Written by sim.
+namespace $name
+
+priv layer Environment: notation.cloudflare.Env needs { notation.Sim } {
+    fn invoke(binding: str, action: str, payload: str) -> str {
+        if action == "fetch" {
+            notation.cloudflare.begin_fetch(binding, payload)
+            return notation.cloudflare.end_fetch(dispatch())
+        }
+        if action == "rpc" {
+            notation.cloudflare.begin_rpc(binding, payload)
+            return notation.cloudflare.end_rpc(dispatch())
+        }
+        provide { notation.cloudflare.Env.Sim } {
+            notation.cloudflare.Env.invoke(binding, action, payload)
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { notation.Sim.Program(notation.Call.read()?) } {
+        notation.Sim.reply(dispatch())
+    }
+}
+
+priv fn dispatch() -> notation.Reply needs { notation.Sim } {
+    let call = notation.Sim.call()
+"""
+    for f in functions {
+        let run = "${f.path}.handle(call.request)"
+        if !f.needs.is_empty() {
+            let layers = std.text.join([if need == "notation.cloudflare.Env" { "Environment" } else { "$need.Sim" } for need in f.needs], ", ")
+            run = "provide { $layers } { $run }"
+        }
+        out.push("\n    if call.function == \"${f.id}\" {\n")
+        if f.method is .Some(method) && method.name != "tail" {
+            out.push("""
+        if notation.at(call.request.event, "args").len() != ${f.params.len()} {
+            return notation.failed(notation.BadRequest.UnreadableEvent)
+        }
+
+""")
+        }
+        out.push("        return $run\n    }")
+    }
+    out.push("\n")
+    out.push("""
+    notation.Sim.stop("No handler for $${call.function}")
+    .Failed(notation.Failure { error: "NoHandler", status: 0, fields: .Null })
+}
+""")
+    out
+}
+
+priv fn invoke(call: notation.Call) -> notation.Outcome needs { std.sys.Process } fails { SimError } {
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: "${notation.host.PROGRAM_DIR}/run.bin",
+        args: [],
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail .Failed("could not start ${call.function}"),
+    }
+    if !(try child.write_all(std.bytes.of_str(std.json.encode(call)))).is_ok() {
+        std.sys.IoChild.abort(move child)
+        fail .Failed("could not send a request to ${call.function}")
+    }
+    let output = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail .Failed("could not read the reply from ${call.function}"),
+    }
+    if !(output.status is .Code(0)) {
+        fail .Failed("${call.function} failed: ${output.stderr.trim()}")
+    }
+    let outcome = std.json.decode<notation.Outcome>(output.stdout.trim()) ?? fail .Failed("${call.function} printed no outcome")
+    if outcome.reply.is_none() {
+        fail .Failed("no Blood handler for ${call.function}")
+    }
+    outcome
+}

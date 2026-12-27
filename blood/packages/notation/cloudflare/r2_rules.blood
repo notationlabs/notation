@@ -1,0 +1,216 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/r2/{r2-cors-policy,r2-bucket-lock-configuration}.ts
+
+@derive(std.Json, Copy)
+pub enum CorsMethod {
+    GET
+    PUT
+    POST
+    DELETE
+    HEAD
+}
+
+pub struct CorsRule {
+    pub id: Option<str> = .None
+    pub methods: Vec<CorsMethod>
+    pub origins: Vec<str>
+    pub headers: Option<Vec<str>> = .None
+    pub expose_headers: Option<Vec<str>> = .None
+    pub max_age_seconds: Option<i64> = .None
+}
+
+priv fn browser_origin(origin: str) -> bool {
+    if origin == "*" { return true }
+    let parts = origin.split("://")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || origin.split("*").len() > 2 { return false }
+    let scheme = std.text.lower(parts[0])
+    if !std.text.is_ascii_alpha(scheme.byte(0)) { return false }
+    for i in 0..scheme.len() {
+        let c = scheme.byte(i)
+        if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) && c != '+' && c != '.' && c != '-' { return false }
+    }
+    let web = scheme == "http" || scheme == "https"
+    if web && !origin.contains("*") && origin != std.text.lower(origin) { return false }
+    let host = parts[1].clone()
+    for c in host.chars() {
+        if std.text.is_whitespace(c) || c == '/' || c == '?' || c == '#' || c == '@' || (web && c > 127) {
+            return false
+        }
+    }
+    let rest = if host.starts_with("[") {
+        let end = host.find("]") ?? return false
+        if end < 2 { return false }
+        for i in 1..end {
+            let c = host.byte(i)
+            if !std.text.is_ascii_hexdigit(c) && c != ':' && c != '.' { return false }
+        }
+        host[end + 1..host.len()].clone()
+    } else {
+        if host.contains("[") || host.contains("]") || host.starts_with(":") { return false }
+        let start = host.find(":") ?? host.len()
+        host[start..host.len()].clone()
+    }
+    if rest.is_empty() { return true }
+    if !rest.starts_with(":") || rest.starts_with(":0") || rest.len() < 2 || rest.len() > 6 { return false }
+    for i in 1..rest.len() {
+        if !std.text.is_ascii_digit(rest.byte(i)) { return false }
+    }
+    let port = std.num.parse_u64(rest[1..rest.len()]) ?? return false
+    port <= 65535 && !(scheme == "http" && port == 80) && !(scheme == "https" && port == 443)
+}
+
+priv fn cors_header(header: str) -> bool {
+    for c in header.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { continue }
+        match c {
+            '_' | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '.' | '^' | '`' | '|' | '~' | '-' => (),
+            _ => return false,
+        }
+    }
+    !header.is_empty()
+}
+
+priv fn cors_value(id: str, rule: CorsRule) -> std.json.Value needs { notation.Infra } {
+    if rule.methods.is_empty() || rule.origins.is_empty() {
+        notation.Infra.refuse("Give every CORS rule of $id at least one method and origin")
+    }
+    let seen: Set<str> = Set.new()
+    for origin in rule.origins {
+        if !browser_origin(origin) || !seen.insert(origin.clone()) {
+            notation.Infra.refuse("Use a distinct browser origin for $id, such as https://app.example.com without a trailing slash, or *")
+        }
+    }
+    for header in rule.headers ?? [] {
+        if !cors_header(header) || header.split("*").len() > 2 {
+            notation.Infra.refuse("Give $id an HTTP header name with at most one *")
+        }
+    }
+    for header in rule.expose_headers ?? [] {
+        if !cors_header(header) { notation.Infra.refuse("Give $id an HTTP header name to expose") }
+    }
+    if rule.max_age_seconds is .Some(n) && (n < -9007199254740991 || n > 9007199254740991) {
+        notation.Infra.refuse("Use a safe integer for the CORS max age of $id")
+    }
+    object([
+        ("Id", notation.value(rule.id)),
+        ("Allowed", object([
+            ("Methods", notation.value(rule.methods)), ("Origins", notation.value(rule.origins)),
+            ("Headers", notation.value(rule.headers)),
+        ])),
+        ("ExposeHeaders", notation.value(rule.expose_headers)),
+        ("MaxAgeSeconds", notation.value(rule.max_age_seconds)),
+    ])
+}
+
+/// Manages all of the bucket's CORS rules together. An omitted header
+/// list and a list with no headers are distinct policies.
+pub fn Bucket.cors(bucket: Bucket, id: str, rules: Vec<CorsRule>) needs { notation.Infra } {
+    if rules.is_empty() || rules.len() > 100 { notation.Infra.refuse("Give $id 1 to 100 CORS rules") }
+    let params = bucket_fields(bucket)
+    params.insert("Rules", notation.value([cors_value(id, rule) for rule in rules]))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2CorsPolicy", params, fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+}
+
+pub enum LockCondition {
+    Age(u64)
+    Date(str)
+    Indefinite
+}
+
+pub struct LockRule {
+    pub id: str
+    pub enabled: bool
+    pub prefix: Option<str> = .None
+    pub condition: LockCondition
+}
+
+/// Cloudflare stores the timestamp in UTC, including three fractional digits.
+priv fn lock_date(date: str) -> Option<str> {
+    if date.len() < 10 || date.len() > 29 { return .None }
+    for i in 0..date.len() {
+        if date.byte(i) > 127 { return .None }
+    }
+    let day = std.time.parse_date(date[0..10]) ?? return .None
+    if date.len() == 10 { return .Some("${date}T00:00:00.000Z") }
+    // A nanosecond timestamp cannot represent every four-digit year.
+    // Parse only the clock and offset at the epoch, then carry the day
+    // change into the original calendar date.
+    let text = "1970-01-01${date[10..date.len()]}"
+    if text.len() < 17 || text.byte(10) != 'T' { return .None }
+    let zone = if text.ends_with("Z") { text.len() - 1 } else { text.len() - 6 }
+    if zone < 16 || (text.byte(zone) != 'Z' && text.byte(zone) != '+' && text.byte(zone) != '-') { return .None }
+    if zone == 16 {
+        text = "${text[0..16]}:00${text[16..text.len()]}"
+    } else if zone != 19 && (zone < 21 || zone > 23 || text.byte(19) != '.') {
+        return .None
+    }
+    if text[17..19] == "60" { return .None }
+    if text[11..13] == "24" {
+        let end = if zone == 16 { 19 } else { zone }
+        let midnight = text[13..end]
+        if midnight != ":00:00" && midnight != ":00:00.0" && midnight != ":00:00.00" && midnight != ":00:00.000" {
+            return .None
+        }
+        day = std.time.add_days(day, 1)
+        text = "1970-01-01T00${text[13..text.len()]}"
+    }
+    let time = std.time.parse_rfc3339(text) ?? return .None
+    if time.ns < 0 { day = std.time.add_days(day, -1) }
+    if time.ns >= 86_400_000_000_000 { day = std.time.add_days(day, 1) }
+    let calendar = match day.year {
+        -1 => "-000001-12-31",
+        10000 => "+010000-01-01",
+        _ => std.time.format_date(day),
+    }
+    let utc = std.time.format_rfc3339(time)
+    let ms = "${1000u64 + std.time.utc(time).time.nano.to_u64() / 1000000}"
+    .Some("$calendar${utc[10..19]}.${ms[1..4]}Z")
+}
+
+priv fn lock_value(rule: LockRule) -> std.json.Value needs { notation.Infra } {
+    let condition = match rule.condition {
+        .Indefinite => object([("Type", notation.value("Indefinite"))]),
+        .Age(seconds) => {
+            if seconds == 0 || seconds > 9007199254740991 {
+                notation.Infra.refuse("Set a positive whole number of seconds for lock ${rule.id}")
+            }
+            object([("Type", notation.value("Age")), ("MaxAgeSeconds", notation.value(seconds))])
+        },
+        .Date(date) => {
+            let normalized = lock_date(date)
+            if normalized.is_none() {
+                notation.Infra.refuse("Use a calendar date or a timestamp with a time zone for lock ${rule.id}")
+            }
+            object([("Type", notation.value("Date")), ("Date", notation.value(normalized))])
+        },
+    }
+    object([
+        ("Id", notation.value(rule.id)), ("Enabled", notation.value(rule.enabled)),
+        ("Prefix", notation.value(rule.prefix)), ("Condition", condition),
+    ])
+}
+
+/// Removing a rule or disabling it releases the lock on its objects.
+pub fn Bucket.locks(bucket: Bucket, id: str, rules: Vec<LockRule>) needs { notation.Infra } {
+    if rules.is_empty() || rules.len() > 1000 { notation.Infra.refuse("Give $id 1 to 1000 lock rules") }
+    let ids: Set<str> = Set.new()
+    let prefixes: Set<str> = Set.new()
+    let values: Vec<std.json.Value> = []
+    for rule in rules {
+        if rule.id.is_empty() || std.utf16.utf8_to_utf16(rule.id).len() > 255 || !ids.insert(rule.id.clone()) {
+            notation.Infra.refuse("Give each lock rule of $id a distinct ID of 1 to 255 characters")
+        }
+        if !prefixes.insert(std.json.encode(rule.prefix)) {
+            notation.Infra.refuse("Give each lock rule of $id a distinct prefix")
+        }
+        values.push(lock_value(rule))
+    }
+    let params = bucket_fields(bucket)
+    params.insert("Rules", r2_policy.ordered(values))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2BucketLockConfiguration", params, fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+}

@@ -1,0 +1,93 @@
+namespace notation.cli
+
+// TypeScript: packages/{aws,cloudflare,build,std}/src/resources, deriveParams
+
+priv fn bucket_setting(kind: str) -> bool {
+    kind.starts_with("cloudflare/r2/") && kind != "cloudflare/r2/R2Bucket"
+}
+
+/// A provider reads these fields from the named dependencies. Blood
+/// expresses the same relationship with an output ref in the field.
+priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
+    match kind {
+        "aws/lambda/LambdaFunction" => [("role", "Role"), ("zipFile", "CodeFilePath")],
+        "aws/lambda/LambdaFunctionConcurrency" | "aws/lambda/LambdaPermission" => [("lambda", "FunctionName")],
+        "aws/lambda/LambdaRolePolicyAttachment" => [("role", "RoleName")],
+        "aws/apiGateway/Stage" | "aws/apiGateway/Authorizer" => [("api", "ApiId")],
+        "aws/apiGateway/LambdaIntegration" => [("api", "ApiId"), ("lambda", "IntegrationUri")],
+        "aws/apiGateway/Route" => [("api", "ApiId"), ("lambdaIntegration", "Target"), ("auth", "AuthorizerId")],
+        "cloudflare/containers/ContainerApplication" | "cloudflare/workers/WorkerSubdomain"
+            | "cloudflare/workflows/Workflow" | "cloudflare/workflows/WorkflowsScriptTriggers" => [("script", "ScriptName")],
+        "cloudflare/artifacts/ArtifactsRepository" => [("namespace", "Namespace")],
+        "cloudflare/vectorize/VectorizeMetadataIndex" => [("index", "IndexName")],
+        "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => [("namespace", "NamespaceId")],
+        _ if bucket_setting(kind) => [("bucket", "BucketName")],
+        "cloudflare/secrets-store/SecretsStoreSecret" => [("store", "StoreId")],
+        "cloudflare/workers/WorkerScript" => [("code", "CodeFilePath")],
+        _ => [],
+    }
+}
+
+/// Config is the input of deriveParams. Both engines keep that input
+/// separately from the params they sent to the provider.
+priv fn provider_config(resource: notation.Resource, mut config: Map<str, std.json.Value>) -> Map<str, str> {
+    let deps = resource.dependencies.clone()
+    if !resource.provider.is_empty() {
+        return deps
+    }
+    for (key, field) in dependency_fields(resource.kind) {
+        if resource.params.get_view(field) is .Some(value) {
+            let targets = notation.outputs_in(value)
+            if !targets.is_empty() && !deps.contains(key) {
+                deps.insert(key.clone(), targets[0].clone())
+            }
+        }
+        if deps.contains(key) {
+            let _ = config.remove(field)
+        }
+    }
+    if resource.kind.starts_with("cloudflare/") {
+        let _ = config.remove("AccountId")
+    }
+    let derived: Vec<str> = match resource.kind {
+        "aws/lambda/LambdaFunction" if deps.contains("zipFile") => ["CodeSha256"],
+        "aws/lambda/LambdaPermission" if deps.contains("lambda") => ["StatementId"],
+        "aws/lambda/LambdaRolePolicyAttachment" if deps.contains("role") => ["PolicyArn"],
+        "cloudflare/containers/ContainerApplication" if deps.contains("script") => ["ClassName"],
+        "cloudflare/containers/ContainerImage" => ["Tag"],
+        "cloudflare/workflows/Workflow" if deps.contains("script") => ["ScriptVersionId"],
+        "cloudflare/workers/WorkerScript" if deps.contains("code") => ["MainModule", "CodeSha256"],
+        "cloudflare/r2/R2Catalog" if deps.contains("bucket") => ["Jurisdiction", "Status"],
+        _ if bucket_setting(resource.kind) && deps.contains("bucket") => ["Jurisdiction"],
+        "build/bundle/Bundle" => ["FilePath", "FileSha256"],
+        "std/fs/Zip" => ["filePath", "sourceSha256"],
+        "std/fs/File" => ["sourceSha256"],
+        _ => [],
+    }
+    for field in derived {
+        let _ = config.remove(field)
+    }
+    deps
+}
+
+/// The TypeScript classes accept refs in config. They collect each
+/// contribution themselves, including the second pass of a cycle.
+priv fn provider_graph(wanted: notation.Manifest) -> notation.Manifest {
+    let graph = wanted.clone()
+    for resource in mut graph.resources {
+        let config = resource.params.clone()
+        if !wanted.stateless {
+            for name in resource.collected.keys_view() {
+                if resource.collected.get_view(name) is .Some(inputs) {
+                    match inputs.base {
+                        .None => { let _ = config.remove(name) },
+                        .Some(value) => config.insert(name.clone(), value.clone()),
+                    }
+                }
+            }
+        }
+        resource.dependencies = provider_config(resource, mut config)
+        resource.params = move config
+    }
+    graph
+}

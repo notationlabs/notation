@@ -10,7 +10,6 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workflows } from "src/api/workflows";
 import { inChangeQueue } from "src/resources/change-queue";
 import type { WorkerScriptInstance } from "src/resources/workers/worker-script";
-import { asValue } from "./as-value";
 import { Workflow } from "./workflow";
 
 type StoredTrigger = GetScriptTriggersOutput["triggers"][number];
@@ -278,7 +277,7 @@ export const WorkflowsScriptTriggers = workflowsScriptTriggersSchema
   .requireDependencies<WorkflowsScriptTriggersDependencies>()
   .deriveParams(({ deps }) => ({
     AccountId: accountId(),
-    ScriptName: asValue(deps.script.outputRef("ScriptName")),
+    ScriptName: deps.script.outputRef("ScriptName"),
   }));
 
 export type WorkflowsScriptTriggersInstance = InstanceType<

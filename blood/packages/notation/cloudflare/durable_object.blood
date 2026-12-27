@@ -1,0 +1,112 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/workers/durable-object.ts
+
+@derive(std.Json)
+pub struct DurableObjectOptions {
+    /// Keep this ID when the class changes its name or moves to another Worker.
+    pub id: str
+    pub class_name: str
+    /// Deploy with protect set to false before removing the namespace.
+    pub protect: bool = true
+    pub container: Option<Container> = .None
+}
+
+@derive(Copy)
+pub struct DurableObject {
+    pub id: notation.Id
+}
+
+/// The Worker that binds this namespace and exports its class hosts it.
+pub fn durable_object(options: DurableObjectOptions) -> DurableObject needs { notation.Infra } {
+    let id = notation.checked_id("cloudflare.durable_object", options.id)
+    if options.class_name.trim().is_empty() {
+        notation.Infra.refuse("Set class_name for the Durable Object namespace $id")
+    }
+    notation.Infra.add_namespace(options.clone())
+    DurableObject { id }
+}
+
+/// Declares the fetch method of an object hosted by a Blood Worker.
+@deriver(
+    derive_object,
+    attrs: notation.ParamAttrs,
+    outputs: ["fn {T}.object", "fn {T}.handle"],
+    uses: [
+        notation.Infra,
+        notation.Reply,
+        notation.Request,
+        notation.Request.text,
+        notation.Request.bytes,
+        notation.Response,
+        notation.responded,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
+        notation.replied,
+        notation.replied_nothing,
+        notation.failed,
+        notation.signature,
+        std.Option,
+        DurableObject,
+        Provider,
+        ObjectOptions,
+        declare_object,
+    ],
+)
+pub trait Object {}
+
+pub struct ObjectOptions {
+    pub id: str
+    pub class_name: str
+    pub host: str
+    pub methods: Vec<Method> = []
+    pub protect: bool = true
+    pub container: Option<Container> = .None
+}
+
+pub fn derive_object(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, .{
+            name: "object",
+            declare: "notation.cloudflare.declare_object",
+            handle: "notation.cloudflare.DurableObject",
+            typed_handle: false,
+            provider: "notation.cloudflare.Provider",
+            options: "notation.cloudflare.ObjectOptions",
+            services: ["notation.cloudflare.Env", "notation.cloudflare.Storage"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+pub fn declare_object(
+    _default_id: str, signature: notation.Signature, options: ObjectOptions,
+) -> DurableObject needs { Infra } {
+    declare_class(.Some(signature.clone()), options)
+}
+
+/// A Durable Object with RPC methods and no fetch handler.
+pub fn rpc_object(options: ObjectOptions) -> DurableObject needs { Infra } {
+    if options.methods.is_empty() {
+        notation.Infra.refuse("Give ${options.id} at least one RPC method")
+    }
+    declare_class(.None, options)
+}
+
+priv fn declare_class(fetch: Option<notation.Signature>, options: ObjectOptions) -> DurableObject needs { Infra } {
+    let ns = durable_object(
+        id: options.id.clone(), class_name: options.class_name.clone(), protect: options.protect,
+        container: options.container.clone(),
+    )
+    if options.class_name == "default" {
+        notation.Infra.refuse("The default export of ${options.host} is its fetch handler. Give ${ns.id} a different class name.")
+    }
+    notation.Infra.offer(notation.Offer { service: "notation.cloudflare.Storage", kind: "Worker", contributions: [] })
+    if fetch is .Some(signature) {
+        notation.Infra.add_function(signature.function("object:${ns.id}", "DurableObject", "worker:${options.host}"))
+    }
+    methods("object:${ns.id}", "worker:${options.host}", options.methods, true)
+    ns
+}

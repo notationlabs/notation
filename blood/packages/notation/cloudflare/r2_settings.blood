@@ -1,0 +1,85 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/r2/{r2-local-uploads,r2-bucket-tags,r2-catalog}.ts
+
+/// Cloudflare can write an upload near the client before copying it to
+/// the bucket. Removing this resource turns that behaviour off.
+pub fn Bucket.local_uploads(bucket: Bucket, id: str) needs { notation.Infra } {
+    if bucket.jurisdiction != .Default {
+        notation.Infra.refuse("Cloudflare allows local uploads only in the default jurisdiction. Remove $id.")
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2LocalUploads", params: bucket_fields(bucket),
+        fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+}
+
+priv fn tag_key(key: str) -> bool {
+    let n: u64 = 0
+    for c in key.chars() {
+        n += 1
+        if c != '_' && c != '.' && c != '-' && !std.text.is_alphanumeric(c) { return false }
+    }
+    n >= 1 && n <= 256
+}
+
+priv fn tag_value(value: str) -> bool {
+    let n: u64 = 0
+    for c in value.chars() {
+        if c == 0 { return false }
+        n += 1
+    }
+    n <= 1024
+}
+
+/// Replaces the bucket's entire set of tags. Cloudflare identifies the
+/// tagged bucket by name alone, without a jurisdiction.
+pub fn Bucket.tags(bucket: Bucket, id: str, tags: Vec<(str, str)>) needs { notation.Infra } {
+    if bucket.jurisdiction != .Default {
+        notation.Infra.refuse("Cloudflare allows bucket tags only in the default jurisdiction. Remove $id.")
+    }
+    if tags.is_empty() || tags.len() > 25 { notation.Infra.refuse("Give $id 1 to 25 tags") }
+    let fields: Map<str, str> = Map.new()
+    for (key, value) in tags {
+        if !tag_key(key) || fields.contains(key) {
+            notation.Infra.refuse("Give each tag of $id a distinct key of 1 to 256 letters, digits, underscores, periods or hyphens")
+        }
+        if !tag_value(value) { notation.Infra.refuse("A tag of $id can have up to 1024 characters and no null character") }
+        fields.insert(key.clone(), value.clone())
+    }
+    let params = bucket_fields(bucket)
+    let _ = params.remove("Jurisdiction")
+    params.insert("Tags", notation.value(fields))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2BucketTags", params, fixed: ["AccountId", "BucketName"],
+    })
+}
+
+pub struct Catalog {
+    pub name: notation.Output
+    pub uri: notation.Output
+    pub status: notation.Output
+}
+
+/// Enables the bucket's Iceberg catalog. Cloudflare can replace a stored
+/// maintenance token but cannot remove it from an existing catalog.
+pub fn Bucket.catalog(
+    bucket: Bucket, id: str, token: Option<notation.Credential> = .None,
+) -> Catalog needs { notation.Infra } {
+    if bucket.jurisdiction != .Default && bucket.jurisdiction != .Fedramp {
+        notation.Infra.refuse("Use the default or fedramp jurisdiction for catalog $id")
+    }
+    if bucket.jurisdiction == .Fedramp && token.is_none() {
+        notation.Infra.refuse("Set a maintenance token for catalog $id in the fedramp jurisdiction")
+    }
+    let params = bucket_fields(bucket)
+    params.insert("Status", notation.value("active"))
+    if token is .Some(secret) { params.insert("Token", notation.value(secret)) }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2Catalog", params, fixed: ["AccountId", "BucketName", "Jurisdiction"],
+    })
+    Catalog {
+        name: notation.output(id, "CatalogName"), uri: notation.output(id, "CatalogUri"),
+        status: notation.output(id, "Status"),
+    }
+}

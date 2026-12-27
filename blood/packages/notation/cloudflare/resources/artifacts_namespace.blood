@@ -1,0 +1,57 @@
+namespace notation.cloudflare.artifacts_namespace
+
+// TypeScript: packages/cloudflare/src/resources/artifacts/artifacts-namespace.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("Jurisdiction", notation.value("unrestricted"))
+    notation.Kind {
+        primary: "Namespace", secondary: ["AccountId"], fixed: ["Jurisdiction"], defaults,
+        protect: true,
+    }
+}
+
+priv fn collection(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/artifacts/namespaces"
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${collection(i)?}/${notation.cloudflare.segment(i.text("Namespace"))?}"
+}
+
+priv fn taken(i: notation.Instance) -> notation.Fault {
+    .Refused("An Artifacts namespace named ${i.text("Namespace")} already exists in this account. Choose another name. A change of case isn't enough.")
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    match (try read(i)) {
+        .Ok(_) => fail taken(i),
+        .Err(.NotFound(_)) => (),
+        .Err(fault) => fail .Refused(fault.message()),
+    }
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
+        method: "POST", path: collection(i)?,
+        body: notation.cloudflare.object([
+            ("namespace", notation.cloudflare.param(i, "Namespace")),
+            ("jurisdiction", notation.cloudflare.param(i, "Jurisdiction")),
+        ]).encode(),
+    }) catch {
+        notation.cloudflare.Failure { code: "10201", .. } => fail taken(i),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+        _ => ?,
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    notation.cloudflare.key_of(i, ["AccountId", "Namespace"])
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call { method: "DELETE", path: path(i)? }) catch {
+        notation.cloudflare.Failure { code: "10202", .. } => fail .Refused("The Artifacts namespace ${i.text("Namespace")} still has repositories. Cloudflare deletes only an empty namespace."),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+        _ => ?,
+    }
+}

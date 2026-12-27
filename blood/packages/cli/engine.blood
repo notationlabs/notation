@@ -1,0 +1,522 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/durable. The order in which deploy writes
+// a record and calls the cloud is the same, so that a stopped deploy can be run
+// again. The resource records are also the recovery points for this engine.
+
+/// What an engine uses.
+pub bundle Tools = { Cloud, FrontEnd, State, Credentials, Progress, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+
+pub struct DeployOptions {
+    /// Whether to read each unchanged resource, and put back what was changed
+    /// outside the code.
+    pub detect_drift: bool = true
+    pub concurrency: u64 = 10
+    pub replace: Vec<ReplaceTarget> = []
+    pub credentials: Vec<CredentialTarget> = []
+    pub override_loss_protection: Vec<str> = []
+}
+
+priv fn failed(i: notation.Instance, op: str, fault: notation.Fault) -> EngineError needs { Progress } {
+    operation(i, op, "error", error: fault.message())
+    EngineError { message: "${i.id} failed: ${fault.message()}" }
+}
+
+priv fn now() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+/// `<prefix><app>--<stage>--<id>-<8 hex digits><ending>`, cut to fit. The type
+/// at the start of the ID is left out
+/// (packages/resource/src/physical-name.ts).
+pub fn generated_name(
+    rule: notation.NameRule,
+    wanted: notation.Manifest,
+    id: str,
+) -> str needs { std.sys.Random } fails { EngineError } {
+    let bytes = std.sys.Random.bytes(4) catch {
+        std.os.Errno { .. } => fail EngineError { message: "could not get random bytes" },
+    }
+    let suffix = "-${std.enc.hex_str(bytes)}${rule.ending}"
+    let body = notation.name_body(rule, wanted.app, wanted.stage, id)
+    "$body$suffix"
+}
+
+/// A build or rollout can take several leases. The timer stops and joins
+/// before unlock. The next write still checks the holder inside its transaction.
+priv fn maintain_lease(lease: Option<std.time.Duration>) needs { State, std.tasks.Tasks } {
+    let .Some(interval) = lease else { return }
+    while (try std.tasks.sleep(interval)).is_ok() {
+        // Retry a failed heartbeat on the next tick, as the TypeScript CLI does.
+        if (try State.renew()).is_err() {
+            continue
+        }
+    }
+}
+
+@inline
+priv fn with_lock(body: () -> () fails E) needs { State, std.tasks.Tasks } fails { EngineError, E } {
+    let lease = State.lock()?
+    defer State.unlock()
+    scope {
+        let timer = fork { maintain_lease(lease) }
+        defer std.tasks.Task.cancel(move timer)
+        body()?
+    }
+}
+
+/// Makes the cloud match `wanted`.
+pub fn deploy(
+    wanted: notation.Manifest,
+    options: DeployOptions,
+) needs { Tools } fails { EngineError, PlanError } {
+    with_lock() { deploy_locked(wanted, options)? }?
+}
+
+priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
+    let records = State.records()?
+    let plan = make_plan(records, wanted, options, true)?
+    let rotate: Map<str, Vec<str>> = Map.new()
+    for node in plan.nodes {
+        if !node.rotates.is_empty() {
+            rotate.insert(node.id.clone(), node.rotates.clone())
+        }
+    }
+    let evaluation = snapshot(wanted, records, true)?
+    finish_state_reads(records, mut evaluation)?
+    prefetch_sources(wanted, evaluation)?
+    let blocked = cascades(records, wanted)
+    let units = ordered_units(wanted, blocked)?
+    let jobs = apply_jobs(units, wanted, records, blocked)?
+    run_jobs(jobs, options.concurrency, .Apply {
+        units: move units, wanted: wanted.clone(), options: options.clone(), evaluation: move evaluation, rotate,
+    })?
+    // Delete retired instances only after the dependents have moved.
+    cleanup(State.records()?, wanted, false, options.concurrency)?
+}
+
+/// Deletes everything in the deployment.
+pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
+    with_lock() { destroy_locked(wanted, limit)? }?
+}
+
+priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
+    let records = State.records()?
+    Cloud.prepare(records)?
+    check_records(records)?
+    cleanup(records, wanted, true, limit)?
+}
+
+/// Reads a resource that may not be there. It is `.None` for one that
+/// can't be looked for, because the cloud chose a part of its key.
+priv fn look(
+    i: notation.Instance,
+) -> Option<Map<str, std.json.Value>> needs { Cloud, Progress } fails { EngineError } {
+    let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
+    let target = i.clone()
+    let find = i.get(kind.primary).is_none() || kind.primary_keys.any({ key => i.get(key).is_none() })
+    if find && !kind.finds {
+        return .None
+    }
+    operation(i, "read", "start")
+    try {
+        if find {
+            for (name, value) in entries(Cloud.find(i)?) {
+                target.outputs.insert(name.clone(), value.clone())
+            }
+        }
+        let output = Cloud.read(target)?.output
+        operation(i, "read", "success")
+        .Some(output)
+    } catch {
+        notation.Fault.NotFound(_) => {
+            operation(i, "read", "success")
+            .None
+        },
+        fault => fail failed(i, "read", fault),
+    }
+}
+
+priv fn entries(map: Map<str, std.json.Value>) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    for name in map.keys_view() {
+        out.push((name.clone(), map.get_cloned(name) ?? .Null))
+    }
+    out
+}
+
+/// Returns true if the step made a new instance.
+priv fn apply(
+    resource: notation.Resource,
+    wanted: notation.Manifest,
+    options: DeployOptions,
+    evaluation: Evaluation,
+    full: bool,
+    just_created: bool,
+) -> bool needs { Tools } fails { EngineError, PlanError } {
+    let placeholder = !evaluation.exclude.is_empty()
+    let known: Map<str, notation.Instance> = Map.new()
+    let records = State.records()?
+    let previous = record_of(records, resource.id)
+    let observed: Option<Observation> = .None
+    for record in records {
+        if record.id == resource.id && record.needs_read {
+            let (read, observation) = finish_read(record, true)?
+            observed = move observation
+            known.insert(record.id.clone(), read.instance())
+            previous = .Some(move read)
+        } else {
+            known.insert(record.id.clone(), record.instance())
+        }
+    }
+    let inputs = FrontEnd.params(resource, known, evaluation)?
+    let raw = inputs.params
+    let config = inputs.config
+    let params = raw.clone()
+    for name in params.keys_view() {
+        if has_unknown(params.get_cloned(name) ?? .Null) {
+            fail EngineError {
+                message: "${resource.id} failed: $name refers to an output that isn't there",
+            }
+        }
+    }
+    if is_source(resource.kind) {
+        apply_source(wanted, resource, params, previous)?
+        return false
+    }
+    validate_params(notation.Instance {
+        id: resource.id.clone(), kind: resource.kind.clone(), params: params.clone(), outputs: Map.new(),
+    })?
+    let kind = kind_for(resource.id, resource.kind, params)?
+    check_names(kind, resource.id, params)?
+    let named = match previous {
+        .Some(record) => record.params,
+        .None => Map.new<str, std.json.Value>(),
+    }
+    assign_names(kind, wanted, resource.id, named, raw, mut params)?
+    FrontEnd.check(resource, params, placeholder)?
+    let took_over = false
+    if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
+        let retired = match previous {
+            .Some(prior) => prior.retired,
+            .None => [],
+        }
+        decision(resource, .Create, [], .None, placeholder)
+        previous = create(resource, config, params, retired, previous)?
+        took_over = true
+    }
+    while previous is .Some(current) {
+        let record = current.clone()
+        let change = decide(kind, record, params, Comparison {
+            requested: !took_over && !full && options.replaces(resource.id),
+            detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
+            observed: observed.clone(),
+            placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
+        })?
+        if record.needs_read {
+            // A resumed read left this flag set because the resource was absent.
+            change.decision = .DriftRecreate
+            change.replace_fields.clear()
+            change.order = .None
+        }
+        if (change.decision.replaces() || change.decision == .DriftRecreate) && options.credentials.any({ t => t.id == resource.id }) {
+            fail PlanError { message: "Cannot supply credentials when replacing ${resource.id}. A new instance issues new values." }
+        }
+        check_change(resource, kind, change, record, params, options, placeholder)?
+        if placeholder && (change.decision == .Noop || change.decision.updates()) {
+            // Keep the live bindings until all of their targets are ready.
+            return took_over
+        }
+        if full && (change.decision.replaces() || change.decision == .DriftRecreate) {
+            fail PlanError { message: "The second pass would replace the placeholder ${resource.id} after its peers used it" }
+        }
+        if change.decision == .DriftUpdate || change.decision == .DriftReplace {
+            Progress.event(Event {
+                event: "reconciler.drift.detected",
+                resource_id: resource.id.clone(),
+                resource_type: resource.kind.clone(),
+                diff: .Some(change.diff.clone()),
+            })
+        }
+        if change.decision != .Noop || !just_created {
+            decision(resource, change.decision, change.replace_fields, change.order, placeholder)
+        }
+        if change.decision == .Noop {
+            if !missing_outputs(record, kind).is_empty() {
+                if !kind.reads {
+                    assert_outputs(record, kind)?
+                }
+                let (finished, _) = finish_read(record)?
+                record = move finished
+            }
+            let provider = provider_of(resource.kind)
+            if !same_ids(record.depends_on, resource.depends_on)
+                || record.provider != provider
+                || record.group != resource.group {
+                record.depends_on = .Some(resource.depends_on.clone())
+                record.provider = move provider
+                record.group = resource.group.clone()
+                State.write(record)?
+            }
+            return took_over
+        }
+        if change.decision.updates() {
+            update(resource, record, config, params, change)?
+            return took_over
+        }
+        if change.decision == .DriftRecreate {
+            previous = create(resource, config, params, record.retired, .Some(record.clone()))?
+        } else {
+            if !kind.names.is_empty() {
+                assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
+                FrontEnd.check(resource, params, placeholder)?
+            }
+            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over, options, evaluation)?
+        }
+        took_over = true
+    }
+    true
+}
+
+priv fn replace(
+    resource: notation.Resource, wanted: notation.Manifest, record: Record,
+    config: Map<str, std.json.Value>, params: Map<str, std.json.Value>, order: ReplaceOrder, late: bool,
+    options: DeployOptions, evaluation: Evaluation,
+) -> Option<Record> needs { Tools } fails { EngineError, PlanError } {
+    if order == .CreateFirst {
+        let retired = [r.clone() for r in record.retired]
+        retired.push(Retired {
+            config: record.config.clone(),
+            params: record.params.clone(),
+            output: record.output.clone(),
+            depends_on: record.current_edges(declared_edges(wanted)),
+            retired_at: now(),
+        })
+        return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
+    }
+    let in_code = declared_edges(wanted)
+    delete_blockers(record, wanted, in_code, options, evaluation, late)?
+    delete_record(record, in_code, .Replace)?
+    let replaced = record.clone()
+    replaced.retired = []
+    create(resource, config, params, [], .None, .Some(move replaced))?
+}
+
+/// The package that has the type in TypeScript, which the record names.
+priv fn provider_of(kind: str) -> str needs { Cloud } {
+    if Cloud.kind(kind, Map.new()) is .Some(info) && !info.provider.is_empty() {
+        return info.provider.clone()
+    }
+    "@notation/${kind.split("/")[0]}/resources"
+}
+
+/// The params that a record keeps.
+priv fn saved(kind: str, params: Map<str, std.json.Value>) -> Map<str, std.json.Value> needs { Cloud } {
+    let out = params.clone()
+    if Cloud.kind(kind, params) is .Some(found) {
+        for name in found.hidden {
+            let _ = out.remove(name)
+        }
+    }
+    out
+}
+
+priv fn same_ids(a: Option<Vec<str>>, b: Vec<str>) -> bool {
+    if a is .Some(ids) && ids.len() == b.len() {
+        for i in 0..ids.len() {
+            if ids[i] != b[i] { return false }
+        }
+        return true
+    }
+    false
+}
+
+priv fn make_name(
+    kind: notation.Kind, rule: notation.NameRule, wanted: notation.Manifest, id: str, params: Map<str, std.json.Value>,
+) -> str needs { std.sys.Random, Cloud } fails { EngineError } {
+    if kind.provider.is_empty() {
+        return generated_name(rule, wanted, id)?
+    }
+    let bytes = std.sys.Random.bytes(4) catch {
+        std.os.Errno { .. } => fail EngineError { message: "Could not generate a name for $id" },
+    }
+    let reply = Cloud.provider(notation.value(ProviderName {
+        id: id.clone(), field: rule.param.clone(), suffix: std.enc.hex_str(bytes), params: params.clone(),
+    }))?
+    notation.at(reply, "name").as_str() ?? fail EngineError { message: "Missing physical name for $id" }
+}
+
+/// Each ending is calculated from the original params. A name generated
+/// for another field must not influence it.
+priv fn assign_names(
+    kind: notation.Kind,
+    wanted: notation.Manifest,
+    id: str,
+    before: Map<str, std.json.Value>,
+    raw: Map<str, std.json.Value>,
+    mut params: Map<str, std.json.Value>,
+) needs { std.sys.Random, Cloud } fails { EngineError } {
+    for rule in kind.names {
+        let name = match before.get_cloned(rule.param) {
+            .Some(name) => name,
+            .None => notation.value(make_name(kind, rule, wanted, id, raw)?),
+        }
+        params.insert(rule.param.clone(), name)
+    }
+    fill_names(raw, mut params)
+}
+
+/// See operation.create and durable/unfinished-read in the reconciler.
+const READS_AFTER_CREATE: u64 = 30
+
+priv fn missing_outputs(record: Record, kind: notation.Kind) -> Vec<str> {
+    [name.clone() for name in kind.required if !record.output.contains(name)]
+}
+
+priv fn assert_outputs(record: Record, kind: notation.Kind) fails { EngineError } {
+    let missing = missing_outputs(record, kind)
+    if !missing.is_empty() {
+        fail EngineError {
+            message: "${record.id} is missing required outputs: ${std.text.join(missing, ", ")}",
+        }
+    }
+}
+
+priv fn read_outputs(
+    i: notation.Instance, retry: bool,
+) -> Observation needs { Cloud, Progress, std.sys.Clock } fails { notation.Fault } {
+    operation(i, "read", "start")
+    let tries: u64 = 0
+    while true {
+        tries += 1
+        let outputs = Cloud.read(i) catch {
+            notation.Fault.NotFound(_) if retry && tries < READS_AFTER_CREATE => {
+                std.time.sleep(std.time.millis(2000))
+                continue
+            },
+            fault => fail fault,
+        }
+        operation(i, "read", "success")
+        return outputs
+    }
+    fail .Refused("The read of ${i.id} did not finish")
+}
+
+/// A failed read keeps the key and the immutable values from before an
+/// update. A successful read replaces those values before checking them.
+priv fn finish_read(
+    record: Record, resuming: bool = false,
+) -> (Record, Option<Observation>) needs { Tools } fails { EngineError } {
+    let i = record.instance()
+    let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
+    let next = record.clone()
+    let observed: Option<Observation> = .None
+    next.output = i.outputs.clone()
+    if !kind.reads {
+        if resuming {
+            fail EngineError { message: "Cannot finish the read of ${record.id}. Its class no longer has a read operation." }
+        }
+        for (name, value) in entries(record.params) {
+            next.output.insert(name.clone(), value.clone())
+        }
+        operation(i, "read", "skip", reason: "read-not-implemented")
+    } else {
+        let retry = kind.read_lags_create && record.last_operation == .Create
+        let result = read_outputs(i, retry) catch {
+            notation.Fault.NotFound(_) if resuming => {
+                operation(i, "read", "success")
+                return (record.clone(), .None)
+            },
+            fault => fail failed(i, "read", fault),
+        }
+        if resuming || record.last_operation == .Update {
+            next.output = planning_instance(record).outputs
+        }
+        for (name, value) in entries(record.params) {
+            next.output.insert(name.clone(), value.clone())
+        }
+        for (name, value) in entries(result.output) {
+            next.output.insert(name.clone(), value.clone())
+        }
+        if resuming {
+            observed = .Some(move result)
+        }
+    }
+    next.output = saved(record.kind, next.output)
+    assert_outputs(next, kind)?
+    next.needs_read = false
+    next.pending_update = .None
+    State.write(next)?
+    if record.last_operation == .Update {
+        for name in kind.stable {
+            if record.output.get_view(name) is .Some(before) &&
+                (!next.output.contains(name) || !notation.same(before, next.output.get_cloned(name) ?? .Null)) {
+                fail EngineError { message: "An update of ${record.id} changed its immutable output $name. State has the new value." }
+            }
+        }
+    }
+    (next, observed)
+}
+
+priv fn update(
+    resource: notation.Resource,
+    record: Record,
+    config: Map<str, std.json.Value>,
+    params: Map<str, std.json.Value>,
+    change: Change,
+) needs { Tools } fails { EngineError } {
+    let previous = before_write(record, change)
+    let fields = obtain_credentials(resource.kind, config, params, previous)?
+    let changed = change.names
+    let before = record.clone()
+    before.pending_update = .Some(PendingUpdate {
+        depends_on: resource.depends_on.clone(),
+        fields: changed.clone(),
+    })
+    let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
+    let output = saved(resource.kind, fields.params)
+    for name in kind.credentials {
+        output.insert(name.clone(), record.output.get_cloned(name) ?? token_marker(record.id, name, .None))
+    }
+    if kind.reads {
+        for name in kind.stable {
+            if change.observed.get_cloned(name) is .Some(value) {
+                output.insert(name.clone(), move value)
+            } else if record.output.get_cloned(name) is .Some(value) {
+                output.insert(name.clone(), move value)
+            }
+        }
+    } else {
+        for (name, value) in entries(record.output) {
+            if !record.params.contains(name) && !output.contains(name) {
+                output.insert(name.clone(), value.clone())
+            }
+        }
+    }
+    let next = Record {
+        id: resource.id.clone(),
+        kind: resource.kind.clone(),
+        provider: provider_of(resource.kind),
+        group: resource.group.clone(),
+        config: fields.config,
+        params: saved(resource.kind, fields.params),
+        output: move output,
+        depends_on: .Some(resource.depends_on.clone()),
+        last_operation: .Update,
+        last_operation_at: now(),
+        needs_read: kind.reads,
+        retired: record.retired.clone(),
+    }
+    let i = record.instance()
+    i.params = fields.params
+    let sent = for_write(i, previous)?
+    State.write(before)?
+    operation(i, "update", "start")
+    if generated_file(resource.kind) {
+        FrontEnd.write_file(resource, params)?
+    }
+    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent, i)) }
+    State.write(next)?
+    let _ = finish_read(next)?
+    operation(i, "update", "success")
+}

@@ -1,0 +1,40 @@
+namespace notation.aws.attachment
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-role-policy-attachment.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind { primary: "RoleName", secondary: ["PolicyArn"] }
+}
+
+priv fn key(i: notation.Instance) -> Map<str, std.json.Value> {
+    notation.pick(i.params, ["RoleName", "PolicyArn"])
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let _ = notation.aws.role.iam("AttachRolePolicy", key(i))?
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let params = notation.pick(i.params, ["RoleName"])
+    let arn = i.text("PolicyArn")
+    while true {
+        let xml = notation.aws.role.iam("ListAttachedRolePolicies", params)?
+        if xml.contains("<PolicyArn>$arn</PolicyArn>") {
+            return key(i)
+        }
+        if notation.aws.between(xml, "<IsTruncated>", "</IsTruncated>") != "true" {
+            break
+        }
+        let next = notation.aws.between(xml, "<Marker>", "</Marker>")
+        if next.is_empty() {
+            fail .Refused("IAM returned a truncated policy list without a marker")
+        }
+        params.insert("Marker", notation.value(next))
+    }
+    fail .NotFound("Role ${i.text("RoleName")} has no attached policy $arn")
+}
+
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
+    let _ = notation.aws.role.iam("DetachRolePolicy", key(i))?
+}

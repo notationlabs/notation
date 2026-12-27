@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, or `AccessPolicy` fails replacement checks rather than destroying live resources in another account.
+`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow` or `AccessPolicy` in the original account.
 
 ## Quickstart
 

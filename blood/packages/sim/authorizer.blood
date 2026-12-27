@@ -1,0 +1,93 @@
+namespace notation.sim
+
+// Simulate the claims that reach an API Gateway JWT authorizer. A real
+// Authorization header never gives a request any claims here.
+// https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html
+
+priv fn token_fields(text: str) -> Map<str, str> fails { SimError } {
+    let values = std.json.decode<Map<str, std.json.Value>>(text) ?? fail .Failed("--claims needs a JSON object")
+    let claims: Map<str, str> = Map.new()
+    for key in values.keys_view() {
+        let value = values.get_cloned(key) ?? .Null
+        match value {
+            .List { .. } => {
+                let words = std.json.decode<Vec<str>>(value.encode()) ?? fail .Failed("$key needs a list of text")
+                claims.insert(key.clone(), "[${std.text.join(words, " ")}]")
+            },
+            .Null | .Object { .. } => fail .Failed("$key needs text, a number, a boolean or a list of text"),
+            _ => claims.insert(key.clone(), value.as_str() ?? value.encode()),
+        }
+    }
+    claims
+}
+
+priv fn authorize(
+    manifest: notation.Manifest,
+    route: notation.Resource,
+    token: Option<str>,
+) -> Map<str, str> needs { std.sys.Clock } fails { SimError } {
+    let auth = route.params.get_cloned("AuthorizationType") ?? .Null
+    if auth.as_str() != .Some("JWT") {
+        if token.is_some() {
+            fail .Failed("this route has no JWT authorizer")
+        }
+        return Map.new()
+    }
+    let fields = token.clone() ?? fail .Unauthorized
+    let ids = notation.outputs_in(route.params.get_cloned("AuthorizerId") ?? .Null)
+    for resource in manifest.resources {
+        if resource.kind == "aws/apiGateway/Authorizer" && ids.contains(resource.id) {
+            let config = resource.params.get_cloned("JwtConfiguration") ?? .Null
+            let issuer = notation.at(config, "Issuer").as_str() ?? fail .Failed("missing issuer on ${resource.id}")
+            let audience = std.json.decode<Vec<str>>(notation.at(config, "Audience").encode()) ?? []
+            if audience.is_empty() {
+                fail .Failed("missing audience on ${resource.id}")
+            }
+            let claims = token_fields(fields)?
+            if !claims.contains("iss") {
+                claims.insert("iss", issuer.clone())
+            }
+            if !claims.contains("aud") && !claims.contains("client_id") {
+                claims.insert("aud", audience[0].clone())
+            }
+            let key = if claims.contains("aud") { "aud" } else { "client_id" }
+            let audiences = notation.aws.read_claim_list(claims, key)
+            if claims.get_cloned("iss") != .Some(issuer) || !intersects(audience, audiences) {
+                fail .Unauthorized
+            }
+            let now = std.sys.Clock.wall().ns / 1_000_000_000
+            for name in ["exp", "iat", "nbf"] {
+                if claims.get_cloned(name) is .Some(time) {
+                    let at = std.num.parse_i64(time) ?? fail .Unauthorized
+                    if (name == "exp" && at <= now) || (name != "exp" && at > now) {
+                        fail .Unauthorized
+                    }
+                }
+            }
+            let required = route.params.get_cloned("AuthorizationScopes") ?? .Null
+            let scopes = std.json.decode<Vec<str>>(required.encode()) ?? []
+            if !scopes.is_empty() && !intersects(scopes, token_scopes(claims)) {
+                fail .Forbidden
+            }
+            return claims
+        }
+    }
+    fail .Failed("the route ${route.id} has no authorizer")
+}
+
+priv fn token_scopes(claims: Map<str, str>) -> Vec<str> {
+    let scopes = notation.aws.read_claim_list(claims, "scope")
+    for item in notation.aws.read_claim_list(claims, "scp") {
+        scopes.push(item.clone())
+    }
+    scopes
+}
+
+priv fn intersects(a: Vec<str>, b: Vec<str>) -> bool {
+    for value in a {
+        if b.contains(value) {
+            return true
+        }
+    }
+    false
+}

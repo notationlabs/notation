@@ -1,0 +1,10 @@
+namespace notation.aws
+
+/// Infra code that declares AWS resources writes `needs { notation.aws.Infra }`.
+pub bundle Infra = { notation.Infra, Provider }
+
+/// The region isn't here, because only the engine will need it. The
+/// TypeScript planner doesn't read `AWS_REGION` either.
+pub service Provider {}
+
+pub layer Provider.Program: Provider {}

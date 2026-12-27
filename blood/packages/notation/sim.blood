@@ -1,0 +1,166 @@
+namespace notation
+
+/// A request to run one function of the app. `store` is what the key-value
+/// stores hold, by `<store id>/<key>`.
+@derive(std.Json, Eq)
+pub struct Call {
+    pub function: str
+    pub request: Request
+    pub store: Map<str, str>
+    /// IDs of resources bound to the function, by variable name.
+    pub bindings: Map<str, str> = Map.new()
+    pub env: Map<str, std.json.Value> = Map.new()
+    /// The bindings of the other handlers this request can reach.
+    @std.Json(omit_empty)
+    pub workers: Map<str, Map<str, std.json.Value>> = Map.new()
+}
+
+/// Something that a function did to a resource while it ran.
+@derive(std.Json, Eq)
+pub enum Effect {
+    Fetch { function: str, method: str, path: str }
+    Respond { function: str, status: u64 }
+    Read { resource: str, key: str }
+    Write { resource: str, key: str, value: str }
+    Delete { resource: str, key: str }
+    Send { resource: str, body: str }
+    Publish { resource: str, source: str, detail_type: str, detail: str }
+}
+
+@derive(std.Json)
+pub enum Reply {
+    Ok(str)
+    Http(Response)
+    Failed(Failure)
+}
+
+@derive(std.Json)
+pub struct Outcome {
+    pub reply: Option<Reply>
+    pub effects: Vec<Effect>
+}
+
+/// What the `Sim` layers of an app's services use in place of the cloud.
+pub service Sim {
+    /// The function to run, and what to call it with.
+    fn call() -> Call
+    fn enter(move function: str, move request: Request)
+    fn leave(status: u64)
+    fn reply(move reply: Reply)
+    fn effect(move effect: Effect)
+    /// The value that the store holds for `key`.
+    fn stored(store: str, key: str) -> Option<str>
+    /// Prints why the function can't go on, and ends the program.
+    fn stop(reason: str)
+}
+
+priv struct Caller {
+    priv function: str
+    priv request: Request
+    priv env: Map<str, std.json.Value>
+}
+
+priv struct SimRun {
+    priv call: Call
+    priv outcome: Outcome
+    priv workers: Map<str, Map<str, std.json.Value>>
+    priv callers: Vec<Caller> = []
+    priv calls: u64 = 0
+}
+
+pub fn Call.read() -> Call needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let bytes = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
+    std.json.decode<Call>((move bytes).into_str()?)?
+}
+
+priv fn sim_open(move call: Call) -> std.sync.Shared<std.sync.Mutex<SimRun>> {
+    let workers = std.mem.replace(mut call.workers, Map.new())
+    std.sync.Shared.new_mutex<SimRun>(SimRun {
+        call: move call,
+        workers,
+        outcome: Outcome { reply: .None, effects: [] },
+    })
+}
+
+priv fn sim_close(move shared: std.sync.Shared<std.sync.Mutex<SimRun>>) needs { std.sys.Stdio } {
+    let outcome = std.sync.Shared.with_mutex(shared) { mut r => r.outcome.clone() }
+    std.sync.Shared.release_mutex(move shared)
+    try {
+        std.sys.Stdio.write_out("${std.json.encode(outcome)}\n")?
+    } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the outcome"),
+    }
+}
+
+/// Runs a call and prints an `Outcome` as JSON.
+pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
+    let run: std.sync.Shared<std.sync.Mutex<SimRun>> = sim_open(move input)
+    defer sim_close(move run)
+
+    fn call() -> Call {
+        std.sync.Shared.with_mutex(run) { mut r => r.call.clone() }
+    }
+
+    fn enter(move function: str, move request: Request) {
+        let problem = std.sync.Shared.with_mutex(run) { mut r =>
+            if r.callers.len() >= 16 || r.calls >= 100 {
+                "Too many nested calls. Check for a cycle at $function"
+            } else if r.workers.get_cloned(function) is .Some(env) {
+                r.calls += 1
+                r.outcome.effects.push(.Fetch {
+                    function: function.clone(), method: request.method.clone(), path: request.raw_path.clone(),
+                })
+                r.callers.push(Caller {
+                    function: std.mem.replace(mut r.call.function, move function),
+                    request: std.mem.replace(mut r.call.request, move request),
+                    env: std.mem.replace(mut r.call.env, move env),
+                })
+                ""
+            } else {
+                "No Blood handler for $function. Use workerd to call an external service."
+            }
+        }
+        if !problem.is_empty() {
+            std.sys.Stdio.eprintln(problem)
+            assert false
+        }
+    }
+
+    fn leave(status: u64) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            if (try r.callers.pop()).ok() is .Some(previous) {
+                r.outcome.effects.push(.Respond { function: r.call.function.clone(), status })
+                r.call.function = previous.function
+                r.call.request = previous.request
+                r.call.env = previous.env
+            } else {
+                assert false
+            }
+        }
+    }
+
+    fn reply(move reply: Reply) {
+        std.sync.Shared.with_mutex(run) { mut r => r.outcome.reply = .Some(move reply) }
+    }
+
+    fn effect(move effect: Effect) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            // A later read in the same call sees the value.
+            if effect is .Write { resource, key, value } {
+                r.call.store.insert("$resource/$key", value.clone())
+            } else if effect is .Delete { resource, key } {
+                let _ = r.call.store.remove("$resource/$key")
+            }
+            r.outcome.effects.push(move effect)
+        }
+    }
+
+    fn stored(store: str, key: str) -> Option<str> {
+        std.sync.Shared.with_mutex(run) { mut r => r.call.store.get_cloned("$store/$key") }
+    }
+
+    fn stop(reason: str) {
+        std.sys.Stdio.eprintln(reason)
+        assert false
+    }
+}

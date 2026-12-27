@@ -1,0 +1,85 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/utils/paths.ts
+
+/// Stop at the first package boundary. From a subfolder, keep the same
+/// project root for the compiler, the provider files and the database.
+priv fn project_dir(config: Option<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
+    if config is .Some(file) {
+        if !(std.sys.Fs.exists(file) ?? false) {
+            fail .Failed("Config not found: $file")
+        }
+        let parent = std.path.parent(file) ?? return .None
+        if parent.is_empty() || parent == "." {
+            return .None
+        }
+        return .Some(parent)
+    }
+    let root = command("pwd", [])?.trim()
+    let dir = root.clone()
+    while true {
+        if (std.sys.Fs.exists("$dir/notation.config.ts") ?? false)
+            || (std.sys.Fs.exists("$dir/package.blood") ?? false) {
+            return if dir == root { .None } else { .Some(dir) }
+        }
+        if std.sys.Fs.exists("$dir/package.json") ?? false {
+            return .None
+        }
+        let parent = std.path.parent(dir) ?? return .None
+        if parent == dir {
+            return .None
+        }
+        dir = move parent
+    }
+    .None
+}
+
+priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process } fails { CliError, EngineError } {
+    let local = args.clone()
+    for i in 0..args.len() {
+        if args[i] == "--config" {
+            local[i + 1] = std.path.file_name(args[i + 1]) ?? fail .Usage("--config needs a file")
+        }
+    }
+    // A relative database override belongs to the caller's directory.
+    let env: Option<Vec<str>> = .None
+    if std.sys.Env.var("NOTATION_DATABASE_PATH") is .Some(db) && !std.path.is_abs(db) && db != ":memory:" {
+        let root = command("pwd", [])?.trim()
+        let vars: Vec<str> = []
+        for (name, value) in std.sys.Env.vars() {
+            if name == "NOTATION_DATABASE_PATH" {
+                vars.push("$name=$root/$db")
+            } else {
+                vars.push("$name=$value")
+            }
+        }
+        env = .Some(move vars)
+    }
+    try {
+        let result = foreground(std.sys.Command {
+            program: std.sys.Process.self_path()?,
+            args: move local,
+            cwd: dir.clone(),
+            env: move env,
+            stdout: .Inherit,
+            stderr: .Inherit,
+            timeout_ns: 0,
+        })?
+        match result {
+            .Code { code } => code,
+            _ => 1,
+        }
+    } catch {
+        std.sys.IoError { .. } => fail .Failed("could not start notation in $dir"),
+    }
+}
+
+/// Both the project subprocess and the app's CLI may serve graph requests
+/// on stdin. Process.run_status would give them end of input.
+priv fn foreground(command: std.sys.Command) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true,
+    })?
+    std.sys.IoChild.close_exit(move child)?
+}

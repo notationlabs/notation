@@ -1,0 +1,141 @@
+namespace notation.host
+
+// Command-line programs use this side of the protocol. `Infra.Program` and
+// `Sim.Program` are the other side.
+
+pub struct ProgramError {
+    /// What the compiler or the program printed.
+    pub message: str
+}
+
+/// pnpm links dependencies into node_modules. The Blood loader refuses
+/// symlinks anywhere under the package's source directory.
+pub fn compiler_message(output: str) -> str {
+    if output.contains("node_modules") && output.contains("is a symbolic link") {
+        return """
+${output.trim()}
+Move the Blood sources into a directory such as blood/ and set src: "blood" in package.blood. Keep package.blood and node_modules in the project root.
+""".trim()
+    }
+    output.trim()
+}
+
+/// Runs a package in `dir` or its compiled executable. The program writes its
+/// result to stdout and explains any invalid declarations on stderr.
+pub fn ask<T: std.Json>(
+    dir: str, env: Vec<str>, compiled: Option<str> = .None,
+) -> T needs { std.sys.Process } fails { ProgramError } {
+    let args = env.clone()
+    if compiled is .Some(program) {
+        args.push(program.clone())
+    } else {
+        args.push("blood")
+        args.push("run")
+        args.push("--dev")
+    }
+    let output = try {
+        std.sys.Process.run(std.sys.Command {
+            program: "env",
+            args: move args,
+            cwd: dir.clone(),
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: compiler_message("${output.stdout}${output.stderr}") },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
+    }
+    try {
+        std.json.decode<T>(output.stdout.trim())?
+    } catch {
+        std.json.Bad { .. } => fail ProgramError {
+            message: if output.stderr.trim().is_empty() {
+                "the program did not print what Notation expects"
+            } else {
+                output.stderr.trim()
+            },
+        },
+    }
+}
+
+/// Where `sim` writes the program that runs the app's functions. The workspace
+/// has to list it as a member, as `<app>/.notation/*`.
+pub const PROGRAM_DIR: str = ".notation/sim"
+
+/// Where `notation` writes the programs that it builds for Lambda.
+pub const LAMBDA_DIR: str = ".notation/lambda"
+
+/// The package that exports a Worker to WebAssembly.
+pub const WORKER_DIR: str = ".notation/worker"
+
+/// Deletes the programs that `sim` and `notation` wrote. If the app changes, a
+/// program that is left there can stop the app from compiling.
+pub fn clear_programs() needs { std.sys.Fs } fails { ProgramError } {
+    let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR, WORKER_DIR]
+    for dir in dirs {
+        try {
+            if std.sys.Fs.exists(dir)? {
+                std.sys.Fs.remove_tree(dir)?
+            }
+        } catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { .. } => fail ProgramError { message: "Could not clear the generated files in $dir" },
+        }
+    }
+}
+
+/// The name in the app's `package.blood`.
+pub fn package_name() -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("package.blood") ?? ""
+    for line in text.lines() {
+        if line.trim().starts_with("name:") {
+            let parts = line.split("\"")
+            if parts.len() > 1 {
+                return .Some(parts[1].clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Runs the infra program of the package in the working directory.
+pub fn manifest(
+    stage: Option<str>,
+    env: Vec<str> = [],
+) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { ProgramError } {
+    clear_programs()?
+    let settings = env.clone()
+    if stage is .Some(name) {
+        settings.push("NOTATION_STAGE=$name")
+    }
+    ask<notation.Manifest>("", settings)?
+}
+
+/// Compiles the app's functions and the services that they need. The infra
+/// program doesn't use all of them, so running it doesn't find their mistakes.
+pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fails { ProgramError } {
+    if manifest.functions.is_empty() {
+        return
+    }
+    let args: Vec<str> = ["check"]
+    for function in manifest.functions {
+        args.push("${function.path}.handle")
+        for need in function.needs {
+            args.push("$need.Sim")
+        }
+    }
+    try {
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "blood",
+            args: move args,
+            cwd: "",
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
+    }
+}

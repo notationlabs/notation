@@ -1,0 +1,52 @@
+namespace notation.sim
+
+priv fn environments(manifest: notation.Manifest, function: str) -> Map<str, Map<str, std.json.Value>> {
+    let workers: Map<str, Map<str, std.json.Value>> = Map.new()
+    if manifest.functions.any({ f => f.id == function && (f.kind == "Worker" || f.kind == "DurableObject") }) {
+        for f in manifest.functions {
+            if f.kind == "Worker" || f.kind == "DurableObject" {
+                workers.insert(f.id.clone(), worker_env(manifest, f.resource))
+            }
+        }
+    }
+    workers
+}
+
+priv fn worker_env(manifest: notation.Manifest, script: str) -> Map<str, std.json.Value> {
+    let result: Map<str, std.json.Value> = Map.new()
+    for resource in manifest.resources {
+        if resource.id != script {
+            continue
+        }
+        let items = resource.params.get_cloned("Bindings") ?? .Null
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            let .Some(name) = notation.at(item, "name").as_str() else { continue }
+            let kind = notation.at(item, "type").as_str() ?? ""
+            if kind == "kv_namespace" || kind == "json" || kind == "plain_text"
+                || kind == "service" || kind == "durable_object_namespace" {
+                result.insert(name, item.to_owned())
+            }
+        }
+    }
+    result
+}
+
+/// Seed declared KV entries once. Reapplying them on each request would
+/// bring back keys that a previous request deleted.
+priv fn initial_store(manifest: notation.Manifest) -> Map<str, str> {
+    let store: Map<str, str> = Map.new()
+    for r in manifest.resources {
+        if r.kind != "cloudflare/kv/KVValue" && r.kind != "cloudflare/kv/KVJsonValue" {
+            continue
+        }
+        let ids = notation.outputs_in(r.params.get_cloned("NamespaceId") ?? .Null)
+        let .Some(key) = (r.params.get_cloned("Key") ?? .Null).as_str() else { continue }
+        let .Some(value) = r.params.get_cloned("Value") else { continue }
+        if ids.len() == 1 && notation.outputs_in(value).is_empty() {
+            let raw = if r.kind == "cloudflare/kv/KVValue" { value.as_str() ?? "" } else { value.encode() }
+            store.insert("${ids[0]}/$key", raw)
+        }
+    }
+    store
+}

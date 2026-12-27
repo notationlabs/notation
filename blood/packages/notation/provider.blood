@@ -1,0 +1,102 @@
+namespace notation
+
+/// A resource class exported by an installed TypeScript provider.
+pub struct ResourceType {
+    pub provider: str
+    pub kind: str
+}
+
+/// A reference to a declaration. Its outputs are only known during deploy.
+pub struct ResourceRef {
+    pub id: str
+}
+
+pub struct ResourceOptions {
+    pub dependencies: Map<str, str> = Map.new()
+    pub depends_on: Vec<str> = []
+    pub group: Option<Group> = .None
+}
+
+pub fn ResourceType.declare<T: std.Json>(
+    resource: ResourceType,
+    id: str,
+    config: T,
+    options: ResourceOptions = ResourceOptions {},
+) -> ResourceRef needs { Infra } {
+    let fields = value(config)
+    if resource.provider.is_empty() || resource.kind.is_empty() || id.is_empty() {
+        Infra.refuse("A provider declaration needs the package, type and resource ID")
+    }
+    if !(fields is .Object { .. }) {
+        Infra.refuse("Give $id a config struct or map")
+    }
+    Infra.declare(Resource {
+        id: id.clone(), kind: resource.kind.clone(), provider: resource.provider.clone(),
+        params: members(fields), dependencies: options.dependencies.clone(),
+        depends_on: options.depends_on.clone(), group: options.group.clone(),
+    })
+    ResourceRef { id: id.clone() }
+}
+
+pub fn ResourceRef.output(ref: ResourceRef, field: str) -> Output {
+    output(ref.id, field)
+}
+
+pub fn ResourceRef.state_output(ref: ResourceRef, field: str) -> StateOutput {
+    state_output(ref.id, field)
+}
+
+pub fn ResourceRef.credential(ref: ResourceRef, field: str) -> Credential {
+    credential(ref.id, field)
+}
+
+/// The provider's collect operation combines the contributions to this field.
+pub fn ResourceRef.contribute<T: std.Json>(ref: ResourceRef, field: str, part: T) needs { Infra } {
+    Infra.contribute(ref.id, field, value(part))
+}
+
+/// Two stateless drivers can wrap the same resource type. Name the export
+/// that implements the desired operation, such as "sources.Field".
+pub struct StatelessType {
+    pub provider: str
+    pub kind: str
+    pub driver: str
+}
+
+pub struct StatelessOptions {
+    pub dependencies: Map<str, str> = Map.new()
+    pub identity: Option<Identity> = .None
+}
+
+pub struct StatelessRef {
+    pub id: str
+}
+
+pub fn StatelessType.declare<T: std.Json>(
+    resource: StatelessType,
+    id: str,
+    config: T,
+    options: StatelessOptions = StatelessOptions {},
+) -> StatelessRef needs { Infra } {
+    let fields = value(config)
+    if resource.provider.is_empty() || resource.kind.is_empty() || resource.driver.is_empty() || id.is_empty() {
+        Infra.refuse("A stateless declaration needs the package, type, driver and resource ID")
+    }
+    if !(fields is .Object { .. }) {
+        Infra.refuse("Give $id a config struct or map")
+    }
+    Infra.declare(Resource {
+        id: id.clone(), kind: resource.kind.clone(), provider: resource.provider.clone(),
+        driver: resource.driver.clone(), params: members(fields),
+        dependencies: options.dependencies.clone(), identity: options.identity.clone(),
+    })
+    StatelessRef { id: id.clone() }
+}
+
+pub fn StatelessRef.output(ref: StatelessRef, field: str) -> Output {
+    output(ref.id, field)
+}
+
+pub fn StatelessRef.credential(ref: StatelessRef, field: str) -> Credential {
+    credential(ref.id, field)
+}

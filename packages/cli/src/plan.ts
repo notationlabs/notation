@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   formatOverrides,
   planApp,
@@ -16,13 +17,16 @@ import { defaultLogger, type Logger } from "./logger";
 import { createPrettyRenderer, type OutputMode } from "./output";
 import { redirectStdoutToStderr } from "./stdio";
 
-export type PlanCommandOptions = {
+export type CommandTarget = {
+  config?: string;
+  viaBlood?: boolean;
+};
+
+export type PlanCommandOptions = CommandTarget & {
   output?: OutputMode;
   logger?: Logger;
   /** The replaces and credentials to plan, from `--replace` and `--credential`. */
   overrides?: Overrides;
-  /** The `--config` path, for the deploy command that the plan prints. */
-  config?: string;
 };
 
 const decisionSymbols: Record<PlanNode["decision"], string> = {
@@ -58,8 +62,10 @@ export async function plan(
     let result: Plan;
     const { restore } = redirectStdoutToStderr();
     try {
-      await compile(deployment, { logger });
-      result = await withDeployCommands(deployment, opts.config, () =>
+      if (!deployment.declare) {
+        await compile(deployment, { logger });
+      }
+      result = await withDeployCommands(deployment, opts, () =>
         planApp({ deployment, emit, overrides: opts.overrides }),
       );
     } finally {
@@ -70,15 +76,17 @@ export async function plan(
   }
 
   const emit = createPrettyRenderer(logger);
-  await compile(deployment, { logger });
+  if (!deployment.declare) {
+    await compile(deployment, { logger });
+  }
   logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
-  const result = await withDeployCommands(deployment, opts.config, () =>
+  const result = await withDeployCommands(deployment, opts, () =>
     planApp({ deployment, emit, overrides: opts.overrides }),
   );
   printPlanSummary(result, logger, opts.overrides);
   if (opts.overrides) {
     logger.info(
-      `\nTo deploy this plan:\n  notation deploy ${targetFlags(deployment, opts.config)} ${overrideFlags(result, opts.overrides)}`,
+      `\nTo deploy this plan:\n  notation deploy ${targetFlags(deployment, opts)} ${overrideFlags(result, opts.overrides)}`,
     );
   }
 }
@@ -91,7 +99,7 @@ export async function plan(
  */
 export async function withDeployCommands<T>(
   deployment: Deployment,
-  config: string | undefined,
+  target: CommandTarget,
   run: () => Promise<T>,
 ): Promise<T> {
   try {
@@ -105,18 +113,28 @@ export async function withDeployCommands<T>(
     throw new UnobtainableCredentialError(
       unobtainable.credentials,
       unobtainable.overrides,
-      `notation deploy ${targetFlags(deployment, config)}`,
+      `notation deploy ${targetFlags(deployment, target)}`,
       { cause: error },
     );
   }
 }
 
-/** `--config` when it is given, and `--stage`, for a printed command. */
-export function targetFlags(deployment: Deployment, config?: string): string {
+/** A suggested command must select the same app even in a directory
+ * with both a TypeScript config and a Blood package. */
+export function targetFlags(
+  deployment: Deployment,
+  target: CommandTarget,
+): string {
   const stage = `--stage ${shellQuote(deployment.stage)}`;
-  return config === undefined
+  if (deployment.declare || target.viaBlood) {
+    const config = deployment.declare
+      ? "package.blood"
+      : (target.config ?? "notation.config.ts");
+    return `--live --engine typescript --config ${shellQuote(path.resolve(config))} ${stage}`;
+  }
+  return target.config === undefined
     ? stage
-    : `--config ${shellQuote(config)} ${stage}`;
+    : `--config ${shellQuote(target.config)} ${stage}`;
 }
 
 function overrideFlags(result: Plan, overrides: Overrides): string {

@@ -1,0 +1,38 @@
+namespace notation.aws.role_policy
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-role-policy.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        updatable: ["PolicyDocument"],
+        primary: "RoleName", secondary: ["PolicyName"],
+    }
+}
+
+/// `PutRolePolicy` replaces the whole document.
+priv fn put(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
+    let params = notation.pick(i.params, ["RoleName", "PolicyName"])
+    let document = i.get("PolicyDocument") ?? .Null
+    params.insert("PolicyDocument", notation.value(document.encode()))
+    let _ = notation.aws.role.iam("PutRolePolicy", params)?
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    put(i)?
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let key = notation.pick(i.params, ["RoleName", "PolicyName"])
+    let xml = notation.aws.role.iam("GetRolePolicy", key)?
+    key.insert("PolicyDocument", notation.aws.role.document(xml, "PolicyDocument"))
+    key
+}
+
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
+    put(i)?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
+    let _ = notation.aws.role.iam("DeleteRolePolicy", notation.pick(i.params, ["RoleName", "PolicyName"]))?
+}

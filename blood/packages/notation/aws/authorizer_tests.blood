@@ -1,0 +1,73 @@
+namespace notation.aws
+
+@derive(Claims)
+priv struct TestUser {
+    priv sub: str
+    priv exp: u64
+    @Claims(name: "cognito:groups")
+    priv groups: Vec<str>
+    priv email: Option<str>
+}
+
+priv const TEST_REQUEST: str = """
+{
+  "requestContext": {
+    "http": { "method": "GET" },
+    "authorizer": { "jwt": {
+      "claims": { "sub": "u1", "exp": "1798102800", "cognito:groups": "[admin staff]" },
+      "scopes": null
+    } }
+  }
+}
+"""
+
+test "claims come from the token that API Gateway checked" {
+    let user = read_claims<TestUser>(turn_of("1", TEST_REQUEST).waiting[0])?
+    assert user.sub == "u1"
+    assert user.exp == 1798102800
+    assert user.groups == ["admin", "staff"]
+    assert user.email.is_none()
+    assert Claims.claims_type<TestUser>() == "notation.aws.TestUser"
+}
+
+test "a request without a token has no claims, wherever else they are" {
+    let request = notation.Request { body: "{\"sub\":\"u1\",\"exp\":1}" }
+    request.query.insert("sub", "u1")
+    request.headers.insert("sub", "u1")
+    let missing = try { read_claims<TestUser>(request)?.sub } catch {
+        notation.BadRequest.UnreadableClaim { name } => "no $name",
+        _ => ?
+    }
+    assert missing == "no sub"
+}
+
+test "a list of claims can be in brackets, separated by spaces, or missing" {
+    let claims: Map<str, str> = Map.new()
+    claims.insert("scope", "orders:read orders:write")
+    claims.insert("aud", "one")
+    claims.insert("groups", "[]")
+    assert read_claim_list(claims, "scope") == ["orders:read", "orders:write"]
+    assert read_claim_list(claims, "aud") == ["one"]
+    assert read_claim_list(claims, "groups").is_empty()
+    assert read_claim_list(claims, "roles").is_empty()
+}
+
+@derive(Claims)
+priv struct TestStaff {
+    priv sub: str
+}
+
+@derive(Lambda)
+priv fn test_admin(staff: TestStaff) -> str {
+    staff.sub.clone()
+}
+
+test "a route is refused if its authorizer gives other claims" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { Provider.Program, notation.Infra.Program(test_app()) } {
+            let users = api(id: "a").jwt_authorizer<TestUser>(id: "users", issuer: "https://a/", audience: ["a"])
+            users.get("/admin", test_admin.lambda())
+        }
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("the authorizer of the route GET /admin gives notation.aws.TestUser")
+    }
+}

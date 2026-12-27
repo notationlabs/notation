@@ -298,9 +298,9 @@ export const R2CorsPolicy = r2CorsPolicySchema
   })
   .requireDependencies<R2CorsPolicyDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.bucket.output.AccountId,
-    BucketName: deps.bucket.output.BucketName,
-    Jurisdiction: deps.bucket.output.Jurisdiction,
+    AccountId: deps.bucket.outputRef("AccountId"),
+    BucketName: deps.bucket.outputRef("BucketName"),
+    Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
   }));
 
 export type R2CorsPolicyInstance = InstanceType<typeof R2CorsPolicy>;

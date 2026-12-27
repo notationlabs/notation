@@ -23,7 +23,9 @@ export async function destroy(
   const logger = opts.logger ?? defaultLogger;
   const emit = createEventRenderer(opts.output ?? "pretty", logger);
 
-  await compile(deployment, { logger });
+  if (!deployment.declare) {
+    await compile(deployment, { logger });
+  }
   logger.info(`Destroying ${resolveDeploymentId(deployment)}\n`);
   const executionId = randomUUID();
   logger.info(`Execution ID ${executionId}`);

@@ -1,0 +1,74 @@
+namespace notation.cloudflare.r2_public_access
+
+// TypeScript: packages/cloudflare/src/resources/r2/r2-public-access.ts
+
+const PATH: str = "/domains/managed"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "BucketName",
+        required: ["Domain", "Url"],
+        stable: ["Domain", "Url"],
+        secondary: ["AccountId", "Jurisdiction"],
+        // A bucket that is created again has public access off.
+        blocks: ["cloudflare/r2/R2Bucket"],
+    }
+}
+
+/// After a change, Cloudflare can return `enabled` as it was for about 30
+/// seconds. This waits up to 40 seconds for `enabled`, and returns the last
+/// answer.
+priv fn wait_for(
+    i: notation.Instance,
+    enabled: bool,
+) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure, notation.Fault } {
+    let request = notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?
+    let domain = notation.cloudflare.r2_bucket.ask_new(request)?
+    for _ in 0..20 {
+        if notation.at(domain, "enabled").as_bool() == .Some(enabled) {
+            break
+        }
+        notation.cloudflare.Client.wait(2000)
+        domain = notation.cloudflare.r2_bucket.ask_new(request)?
+    }
+    domain
+}
+
+/// Refuses access that is on already. Something else turned it on, and a delete
+/// of this resource would turn it off.
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let before = wait_for(i, false) catch {
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+        _ => ?,
+    }
+    if notation.at(before, "enabled").as_bool() == .Some(true) {
+        fail .Refused("The bucket ${i.text("BucketName")} already has public access through ${notation.at(before, "domain").as_str() ?? "r2.dev"}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.")
+    }
+    let request = notation.cloudflare.r2_bucket.call(i, "PUT", PATH, notation.cloudflare.object([("enabled", notation.value(true))]))?
+    let _ = notation.cloudflare.r2_bucket.ask_new(request) catch {
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+    }
+    // So that the read after the create finds the access on.
+    let _ = wait_for(i, true) catch {
+        notation.cloudflare.Failure { fault, .. } => fail .Unknown(fault.message()),
+        _ => ?,
+    }
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?)?
+    if notation.at(found, "enabled").as_bool() != .Some(true) {
+        fail .NotFound("the r2.dev domain of the bucket ${i.text("BucketName")} isn't public")
+    }
+    let domain = notation.at(found, "domain").as_str() ?? ""
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+    out.insert("Domain", notation.value(domain))
+    out.insert("Url", notation.value("https://$domain"))
+    out
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let body = notation.cloudflare.object([("enabled", notation.value(false))])
+    let _ = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "PUT", PATH, body)?)?
+}

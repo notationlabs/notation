@@ -1,0 +1,306 @@
+namespace notation.sim
+
+/// The gateway can answer without invoking a function.
+priv enum First {
+    Invoke(Delivery)
+    Answer(Step)
+}
+
+priv fn gateway_reply(
+    move call: Delivery, status: u64, body: str = "",
+) -> First {
+    let reply = notation.Reply.Http(notation.Response { status, body: body.clone() })
+    .Answer(Step { call, outcome: notation.Outcome { reply: .Some(move reply), effects: [] }, after: .None })
+}
+
+const METHODS: [str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+
+pub fn is_method(word: str) -> bool {
+    for method in METHODS {
+        if method == word {
+            return true
+        }
+    }
+    false
+}
+
+/// Finds the function that answers a request. `target` is a path of the app's
+/// API, such as `/prices/tea?quantity=2`, or starts with the ID of a Worker,
+/// such as `views-count?page=home`.
+priv fn answerer(
+    manifest: notation.Manifest,
+    method: str,
+    target: str,
+    move request: notation.Request,
+    claims: Option<str>,
+    api: Option<str>,
+) -> First needs { std.sys.Clock } fails { SimError } {
+    let (path, query) = split_at(target, "?")
+    // API Gateway joins the values of a name that is there twice. A Worker
+    // that asks for a name gets the first value.
+    let to_api = path.starts_with("/")
+    request.method = method.clone()
+    request.raw_query = query.clone()
+    request.query = read_query(query, to_api)?
+    if !to_api {
+        if claims.is_some() {
+            fail .Failed("Workers have no API Gateway authorizer")
+        }
+        let (worker, _) = split_at(path, "/")
+        let object = worker.starts_with("object:")
+        let (id, name) = if object { split_at(worker[7..worker.len()], ":") } else { (worker.clone(), "") }
+        if object && name.is_empty() {
+            fail .Failed("Use object:<namespace>:<name> to choose an object")
+        }
+        let function = if object { "object:$id" } else { id.clone() }
+        let seen = target[worker.len()..target.len()].clone()
+        if !seen.starts_with("/") {
+            seen = "/$seen"
+        }
+        for f in manifest.functions {
+            if f.id == function && f.method.is_none() && (f.kind == "Worker" || f.kind == "DurableObject") {
+                request.raw_path = split_at(seen, "?").0
+                let event: Map<str, std.json.Value> = Map.new()
+                if object {
+                    event.insert("objectName", notation.value(name))
+                }
+                event.insert("url", notation.value("https://$id.local$seen"))
+                event.insert("method", notation.value(method))
+                event.insert("headers", notation.value(request.headers))
+                request.event = notation.value(event)
+                return .Invoke(Delivery { function, request, caller: .Http, line: "$method $seen" })
+            }
+        }
+        if object {
+            fail .Failed("there is no Blood handler for the namespace $id")
+        }
+        fail .Failed("there is no Worker called $worker. A path of an API starts with a slash")
+    }
+
+    if method == "OPTIONS" && selected_api(manifest, api)? is .Some(settings) {
+        if claims.is_some() {
+            fail .Failed("API Gateway answers a preflight without a token")
+        }
+        let headers = cors_headers(settings, request)
+        return gateway_reply(Delivery {
+            function: "gateway", request, caller: .Http, line: "$method $target", cors: .Some(move headers),
+        }, 204)
+    }
+    let best: Option<(u64, notation.Resource, Map<str, str>)> = .None
+    let tied = false
+    for r in manifest.resources {
+        if r.kind != "aws/apiGateway/Route" {
+            continue
+        }
+        if api is .Some(id) && !r.depends_on.contains("api:$id") {
+            continue
+        }
+        let (route_method, pattern) = split_at(route_key(r), " ")
+        if route_method != method {
+            continue
+        }
+        if match_path(pattern, path)? is .Some((score, params)) {
+            let highest = match best {
+                .Some((s, _, _)) => s,
+                .None => 0,
+            }
+            if best.is_some() && score == highest {
+                tied = true
+            } else if best.is_none() || score > highest {
+                tied = false
+                best = .Some((score, r.clone(), params.clone()))
+            }
+        }
+    }
+    if tied {
+        fail .Failed("more than one route matches $method $path. Choose an API with --api <id>.")
+    }
+    match best {
+        .Some((_, route, params)) => {
+            let headers: Option<Map<str, str>> = match route_cors(manifest, route)? {
+                .Some(policy) => .Some(cors_headers(policy, request)),
+                .None => .None,
+            }
+            let delivery = Delivery {
+                function: "gateway", request, caller: .Http, line: "$method $target", cors: headers,
+            }
+            let identity = authorize(manifest, route, claims) catch {
+                SimError.Unauthorized => return gateway_reply(move delivery, 401, r#"{"message":"Unauthorized"}"#),
+                SimError.Forbidden => return gateway_reply(move delivery, 403, r#"{"message":"Forbidden"}"#),
+                _ => ?,
+            }
+            delivery.request.path = params.clone()
+            delivery.request.raw_path = path.clone()
+            delivery.request.claims = move identity
+            if delivery.request.headers.get_cloned("cookie") is .Some(line) {
+                delivery.request.cookies = [part.trim() for part in line.split(";")]
+                let _ = delivery.request.headers.remove("cookie")
+            }
+            delivery.request.event = gateway_event(delivery.request, route_key(route))
+            let function = route_function(manifest, route)
+            if function.is_empty() {
+                fail .Failed("no Blood handler for ${route_key(route)}")
+            }
+            delivery.function = move function
+            .Invoke(move delivery)
+        },
+        .None => fail .Failed("no route matches $method $path"),
+    }
+}
+
+/// How to send a request to `function`, such as `GET /prices/{item}`.
+pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> str {
+    if function.method is .Some(method) {
+        if function.kind == "DurableObject" {
+            return "sim rpc:${method.owner}:name:${method.name} '[...]'"
+        }
+        return "sim ${function.id} '[...]'"
+    }
+    if function.kind == "DurableObject" {
+        return "sim GET '${function.id}:name/path'"
+    }
+    if function.kind == "Worker" {
+        let query = if function.params.is_empty() { "" } else { "?${function.params[0]}=.." }
+        return "sim GET '${function.id}$query'"
+    }
+    for r in manifest.resources {
+        if r.kind == "aws/apiGateway/Route" && route_function(manifest, r) == function.id {
+            return "sim ${route_key(r)}"
+        }
+    }
+    "a route of an API, but it doesn't have one"
+}
+
+/// The method and the path of a route, such as `GET /prices/{item}`.
+priv fn route_key(route: notation.Resource) -> str {
+    if route.params.get_view("RouteKey") is .Some(key) {
+        return key.as_str() ?? ""
+    }
+    ""
+}
+
+/// The ID of the function that a route calls, through its integration.
+priv fn route_function(manifest: notation.Manifest, route: notation.Resource) -> str {
+    for r in manifest.resources {
+        if r.kind == "aws/apiGateway/LambdaIntegration" && route.depends_on.contains(r.id) {
+            for f in manifest.functions {
+                if r.depends_on.contains(f.resource) {
+                    return f.id.clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Matches a path with a route's pattern. Returns the values of the names in
+/// `{}`, and a score that is higher for a route that API Gateway prefers.
+priv fn match_path(pattern: str, path: str) -> Option<(u64, Map<str, str>)> fails { SimError } {
+    let wanted = pattern.split("/")
+    let parts = path.split("/")
+    let params: Map<str, str> = Map.new()
+    let score: u64 = 0
+    for i in 0..parts.len() {
+        if i >= wanted.len() {
+            return .None
+        }
+        let want = wanted[i].clone()
+        if want.starts_with("{") && want.ends_with("+}") {
+            let rest = std.text.join(parts.slice(i, parts.len()), "/")
+            if rest.is_empty() {
+                return .None
+            }
+            params.insert(want[1..want.len() - 2].clone(), decoded(rest, false)?)
+            for _ in i..parts.len() {
+                score = score * 3
+            }
+            return .Some((score, params))
+        }
+        if want.starts_with("{") && want.ends_with("}") {
+            if parts[i].is_empty() {
+                return .None
+            }
+            params.insert(want[1..want.len() - 1].clone(), decoded(parts[i], false)?)
+            score = score * 3 + 1
+        } else if want == parts[i] {
+            score = score * 3 + 2
+        } else {
+            return .None
+        }
+    }
+    if wanted.len() == parts.len() { .Some((score, params)) } else { .None }
+}
+
+priv fn read_query(query: str, joined: bool) -> Map<str, str> fails { SimError } {
+    let values: Map<str, str> = Map.new()
+    for pair in query.split("&") {
+        if pair.is_empty() {
+            continue
+        }
+        let (raw_name, raw_value) = split_at(pair, "=")
+        let name = decoded(raw_name, true)?
+        let value = decoded(raw_value, true)?
+        match values.get_cloned(name) {
+            .Some(before) => {
+                if joined {
+                    values.insert(name, "$before,$value")
+                }
+            },
+            .None => values.insert(name, value),
+        }
+    }
+    values
+}
+
+/// Decodes `%20`, and in a query string also `+`.
+priv fn decoded(text: str, query: bool) -> str fails { SimError } {
+    try {
+        let bytes = if query {
+            std.enc.percent_decode_form_bytes(text)?
+        } else {
+            std.enc.percent_decode_bytes(text)?
+        }
+        std.text.from_utf8(bytes)?
+    } catch {
+        std.Malformed { .. } => fail .Failed("$text isn't encoded for a URL"),
+    }
+}
+
+/// The text before and after the first `sep`.
+priv fn split_at(text: str, sep: str) -> (str, str) {
+    let at = text.find(sep) ?? text.len()
+    let rest = if at == text.len() { at } else { at + sep.len() }
+    (text[0..at].clone(), text[rest..text.len()].clone())
+}
+
+priv fn gateway_event(request: notation.Request, route: str) -> std.json.Value {
+    let event: Map<str, std.json.Value> = Map.new()
+    event.insert("version", notation.value("2.0"))
+    event.insert("routeKey", notation.value(route))
+    event.insert("rawPath", notation.value(request.raw_path))
+    event.insert("rawQueryString", notation.value(request.raw_query))
+    event.insert("pathParameters", notation.value(request.path))
+    event.insert("queryStringParameters", notation.value(request.query))
+    event.insert("headers", notation.value(request.headers))
+    event.insert("cookies", notation.value(request.cookies))
+    event.insert("isBase64Encoded", notation.value(request.is_base64_encoded))
+    if !request.body.is_empty() {
+        event.insert("body", notation.value(request.body))
+    }
+    let http: Map<str, str> = Map.new()
+    http.insert("method", request.method.clone())
+    http.insert("path", request.raw_path.clone())
+    let context: Map<str, std.json.Value> = Map.new()
+    context.insert("http", notation.value(http))
+    context.insert("routeKey", notation.value(route))
+    if !request.claims.is_empty() {
+        let jwt: Map<str, std.json.Value> = Map.new()
+        jwt.insert("claims", notation.value(request.claims))
+        jwt.insert("scopes", notation.value(token_scopes(request.claims)))
+        let authorizer: Map<str, std.json.Value> = Map.new()
+        authorizer.insert("jwt", notation.value(jwt))
+        context.insert("authorizer", notation.value(authorizer))
+    }
+    event.insert("requestContext", notation.value(context))
+    notation.value(event)
+}

@@ -19,12 +19,15 @@ type ResourceGraph = {
  * names are not scoped, which only suits a graph that is not deployed.
  */
 export async function getResourceGraph(
-  entryPoint: string,
+  entryPoint: string | (() => Promise<void>),
   scope?: NameScope,
   // False for code that does not use config, such as destroy and viz, so
   // that config which fails its checks does not block it.
   opts: Omit<CollectOptions, "scope"> = {},
 ): Promise<ResourceGraph> {
+  if (typeof entryPoint === "function") {
+    return collectResourceGraph(entryPoint, { ...opts, scope });
+  }
   const outFilePath = filePaths.dist.infra(entryPoint);
 
   // todo: move into worker thread. this will cause memory leaks

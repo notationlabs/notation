@@ -249,6 +249,8 @@ Return an object literal with static keys (no spreads or computed keys) from `en
 
 When unit testing handlers that call `fn.env()`, pass `--conditions=notation-runtime` to your test runner. Notation also rejects deployments whose serialised environment variables exceed AWS Lambda's `4,096`-byte limit.
 
+With a [credential](../../core/secrets.md), state records the source and version. Changing a different variable preserves the current secret in Lambda. Drift detection can see that a key disappeared. It cannot tell that someone replaced the value under the same key. To restore that value, change the credential version and deploy again.
+
 ## IAM policies
 
 Every Lambda receives an execution role with the `lambda.amazonaws.com` assume-role trust policy and an inline policy that grants permission to write to the function's log group. The policy doesn't grant `logs:CreateLogGroup`: when a role granted it, the log group was sometimes created again a few seconds after destroy deleted it. Add least-privilege permissions in `policy: () => [...]` using `.grant()` helpers or explicit policy statements with `text` for dynamic ARNs.

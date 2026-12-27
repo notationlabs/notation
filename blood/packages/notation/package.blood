@@ -1,0 +1,4 @@
+Package {
+    name: "notation"
+    version: "0.39.1"
+}

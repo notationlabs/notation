@@ -1,0 +1,19 @@
+namespace orders
+
+pub fn infra() needs { notation.aws.Infra } {
+    routes()
+
+    let events = OrderEvents.event_bus()
+    events.order_placed.subscribe(runtime.fulfil.lambda())
+    events.order_placed
+        .matching(Order.pattern(total: .AtLeast(50000), address: Address.pattern(country: .IsNot("GB"))))
+        .subscribe(runtime.review.lambda(), retry: .Some(.{ attempts: 3 }))
+    events.order_shipped.subscribe(runtime.tell_customer.lambda())
+
+    // S3 sends this to the account's own bus.
+    let labels = notation.aws.default_event_bus().event<Label>(source: "aws.s3", detail_type: "Object Created")
+    labels.subscribe(runtime.print_label.lambda(), id: .Some("label-created"))
+
+    notation.aws.rate(1, .Day).subscribe(runtime.digest.lambda())
+    notation.aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda(), id: .Some("weekday-report"))
+}

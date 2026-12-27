@@ -1,0 +1,132 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/durable/{graph,apply,cleanup}.ts
+
+/// Jobs are in dependency order. A wait can order two operations without
+/// making a failure of the first block the second.
+priv struct Job {
+    priv id: str
+    priv after: Vec<u64> = []
+    priv required: Vec<u64> = []
+}
+
+priv fn wait_for_job(mut job: Job, before: u64, blocks: bool) {
+    if !job.after.contains(before) {
+        job.after.push(before)
+    }
+    if blocks && !job.required.contains(before) {
+        job.required.push(before)
+    }
+}
+
+priv enum Outcome {
+    Pending
+    Done
+    Failed(str)
+    Stopped(str)
+    Blocked(str)
+}
+
+priv struct Schedule {
+    priv left: u64
+    priv waiting: Vec<u64>
+    priv results: Vec<Outcome>
+    priv stopped: Option<str> = .None
+}
+
+priv fn Schedule.finish(
+    mut state: Schedule, ready: std.sync.Channel<u64>, next: Vec<u64>, index: u64, result: Outcome,
+) {
+    if state.stopped.is_some() {
+        return
+    }
+    if result is .Stopped(message) {
+        state.stopped = .Some(message.clone())
+    }
+    state.results[index] = result.clone()
+    state.left -= 1
+    if state.left == 0 || state.stopped.is_some() {
+        std.sync.Channel.close(ready)
+        return
+    }
+    for child in next {
+        state.waiting[child] -= 1
+        if state.waiting[child] == 0 {
+            let _ = ready.try_send(child)
+        }
+    }
+}
+
+priv fn report_jobs(jobs: Vec<Job>, state: Schedule) fails { EngineError } {
+    if state.stopped is .Some(message) {
+        fail EngineError { message: message.clone(), stop: true }
+    }
+    let errors: Vec<str> = []
+    let blocked: Vec<str> = []
+    for i in 0..jobs.len() {
+        match state.results[i] {
+            .Done => {},
+            .Failed(message) | .Stopped(message) => errors.push(message.clone()),
+            .Blocked(reason) => blocked.push("${jobs[i].id} blocked by $reason"),
+            .Pending => fail EngineError { message: "Deployment interrupted before ${jobs[i].id}" },
+        }
+    }
+    if !errors.is_empty() {
+        errors.append_move(move blocked)
+        fail EngineError { message: std.text.join(errors, "\n") }
+    }
+}
+
+/// Keep the queue locked only while publishing a result. A long build
+/// leaves other workers free to start dependents of completed jobs.
+priv fn run_jobs(
+    jobs: Vec<Job>, limit: u64, work: Work,
+) needs { Tools } fails { EngineError } {
+    if limit == 0 {
+        fail EngineError { message: "Concurrency must be at least 1" }
+    }
+    if jobs.is_empty() {
+        return
+    }
+    let next: Vec<Vec<u64>> = [[] for _ in jobs]
+    let ready = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move ready)
+    for i in 0..jobs.len() {
+        if jobs[i].after.is_empty() {
+            let _ = ready.try_send(i)
+        }
+        for before in jobs[i].after {
+            if before >= i {
+                fail EngineError { message: "Out of order dependency of ${jobs[i].id}" }
+            }
+            next[before].push(i)
+        }
+    }
+    let schedule = std.sync.Mutex.new(Schedule {
+        left: jobs.len(),
+        waiting: [job.after.len() for job in jobs],
+        results: [.Pending for _ in jobs],
+    })
+    let workers = if limit < jobs.len() { limit } else { jobs.len() }
+    std.tasks.for_n_unordered(workers, workers) { _ =>
+        while (try ready.recv()) is .Ok(i) {
+            let blocked = schedule.with { mut state =>
+                [jobs[n].id.clone() for n in jobs[i].required if !(state.results[n] is .Done)]
+            }
+            if schedule.with({ mut state => state.stopped.is_some() }) {
+                break
+            }
+            let outcome: Outcome = if !blocked.is_empty() {
+                .Blocked(std.text.join(blocked, ", "))
+            } else {
+                perform(work, i)
+            }
+            schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
+        }
+    }
+    let result = std.sync.Mutex.into_inner(move schedule)
+    if result.stopped.is_none() {
+        refresh_consumers(work, mut result)?
+    }
+    report_jobs(jobs, result)?
+}

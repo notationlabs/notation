@@ -616,6 +616,7 @@ function readPath(output: unknown, path: readonly string[]): unknown {
   let value = output;
   for (const key of path) {
     if (value === null || value === undefined) return undefined;
+    if (isUnknownAfterApply(value)) return value;
     value = (value as Record<string, unknown>)[key];
   }
   return value;
@@ -737,9 +738,16 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
       );
     }
     const missing = missingRequiredOutputs(dep, output);
-    if (missing.length === 0) return output;
+    // A planned update can leave an output present with an unknown value.
+    // Let deriveParams read its known siblings without computing on a marker.
+    const guarded = guardedReadView(
+      missing.length === 0 ? output : { ...output },
+      isUnknownAfterApply,
+      () => throwPending(dep),
+    ) as object;
+    if (missing.length === 0) return guarded;
     return Object.defineProperties(
-      { ...output },
+      guarded,
       Object.fromEntries(
         missing.map((key) => [
           key,

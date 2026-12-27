@@ -1,0 +1,119 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/vectorize
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum Distance {
+    Cosine
+    Euclidean
+    DotProduct
+}
+
+pub enum VectorConfig {
+    Dimensions { dimensions: u64, metric: Distance }
+    Preset(str)
+}
+
+pub struct VectorizeOptions {
+    pub id: str
+    pub name: str
+    pub config: VectorConfig
+    pub description: Option<str> = .None
+}
+
+@derive(Copy)
+pub struct VectorIndex {
+    pub id: notation.Id
+}
+
+priv fn vector_name(name: str) -> bool {
+    if name.len() < 2 || name.len() > 64 || name.ends_with("-") || name.ends_with("_") {
+        return false
+    }
+    let first = true
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z') && (first || !(c >= '0' && c <= '9') && c != '-' && c != '_') {
+            return false
+        }
+        first = false
+    }
+    true
+}
+
+priv fn vector_config(config: VectorConfig) -> std.json.Value needs { notation.Infra } {
+    match config {
+        .Dimensions { dimensions, metric } => {
+            if dimensions < 32 || dimensions > 1536 {
+                notation.Infra.refuse("A Vectorize index needs 32 to 1536 dimensions")
+            }
+            object([("dimensions", notation.value(dimensions)), ("metric", notation.value(metric))])
+        },
+        .Preset(name) => {
+            let known: Vec<str> = [
+                "@cf/baai/bge-small-en-v1.5", "@cf/baai/bge-base-en-v1.5", "@cf/baai/bge-large-en-v1.5",
+                "openai/text-embedding-ada-002", "cohere/embed-multilingual-v2.0",
+            ]
+            if !known.contains(name) {
+                notation.Infra.refuse("Unknown Vectorize preset $name")
+            }
+            object([("preset", notation.value(name))])
+        },
+    }
+}
+
+pub fn vectorize_index(options: VectorizeOptions) -> VectorIndex needs { Infra } {
+    let id = notation.resource_id("cloudflare.vectorize_index", options.id)
+    if !vector_name(options.name) {
+        notation.Infra.refuse("Invalid Vectorize name for $id. Use 2 to 64 lowercase letters, digits, hyphens or underscores. Start with a letter and end with a letter or digit.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("IndexName", notation.value(options.name))
+    params.insert("Config", vector_config(options.config))
+    if options.description is .Some(text) {
+        params.insert("Description", notation.value(text))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/vectorize/VectorizeIndex", params,
+        fixed: ["AccountId", "IndexName", "Description", "Config"],
+    })
+    VectorIndex { id }
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum IndexType {
+    String
+    Number
+    Boolean
+}
+
+pub struct MetadataOptions {
+    pub id: str
+    pub property: str
+    pub index_type: IndexType
+}
+
+pub fn VectorIndex.name(index: VectorIndex) -> notation.Output {
+    notation.output(index.id.text(), "IndexName")
+}
+
+/// Filters cover writes made after Cloudflare has indexed this property.
+pub fn VectorIndex.metadata(index: VectorIndex, options: MetadataOptions) needs { notation.Infra } {
+    let property = options.property
+    let path = property.split(".")
+    if property.is_empty() || property.len() > 512 || property.starts_with("$$") || property.contains("\"")
+        || path.len() > 2 || path.any({ field => field.is_empty() }) {
+        notation.Infra.refuse("Give ${options.id} a property of at most 512 bytes with no quote or leading dollar sign. Use at most one dot, as in product.category.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(notation.output(index.id.text(), "AccountId")))
+    params.insert("IndexName", notation.value(index.name()))
+    params.insert("PropertyName", notation.value(property))
+    params.insert("IndexType", notation.value(options.index_type))
+    notation.Infra.declare(notation.Resource {
+        id: options.id.clone(), kind: "cloudflare/vectorize/VectorizeMetadataIndex", params,
+        fixed: ["AccountId", "IndexName", "PropertyName", "IndexType"],
+    })
+}
