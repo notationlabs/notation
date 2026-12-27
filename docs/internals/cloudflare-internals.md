@@ -204,6 +204,12 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 `LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
+### CORS policy
+
+`R2CorsPolicy` (`packages/cloudflare/src/resources/r2/r2-cors-policy.ts`) manages the whole policy of a bucket. The PUT replaces a policy that exists, so `create` calls `getBucketCors` first and fails unless it answers `10059`, which means that the bucket has no policy. The check and the PUT run in `inBucketQueue`, so the second of two policies for one bucket fails too. The validator of `Rules` refuses what a read would return in another form, such as a repeated origin, and origins that Cloudflare stores but never matches.
+
+### Worker bindings
+
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 
 ## Vectorize
