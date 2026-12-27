@@ -214,6 +214,10 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 Cloudflare returns the rules ordered by ID. It compares IDs by UTF-16 code unit for buckets in `WEUR` and `ENAM`, and by UTF-8 byte in the other locations. `deriveParams` and `read` both order the rules by `Id` with JavaScript's `<`, so the order never counts as a change. `deriveParams` also converts each date to UTC with milliseconds, as Cloudflare returns it. The validator of `Rules` refuses two rules with the same ID, because outside `WEUR` and `ENAM` Cloudflare answers the PUT with 200 but stores only the last of them.
 
+### Local uploads
+
+`R2LocalUploads` (`packages/cloudflare/src/resources/r2/r2-local-uploads.ts`) exists while a bucket's local uploads are on. No call deletes the setting, so `delete` sends a PUT of `enabled: false`, and `read` throws `ResourceNotFoundError` when the setting is off. The PUT also succeeds when the setting is already on, so `create` calls `getLocalUploads` first and fails when it is. The check and the PUT run in `inBucketQueue`. `deriveParams` checks the jurisdiction in the bucket's config, because the output of a new bucket isn't known at plan.
+
 ### Worker bindings
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
