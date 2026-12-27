@@ -14,14 +14,14 @@ priv fn application_name(app: str, stage: str, id: str) -> str {
 /// namespace still owns the repository, application name and resource IDs.
 priv fn add_container(
     mut resources: Vec<notation.Resource>, script: notation.Resource,
-    app: str, stage: str, ns: cloudflare.DurableObjectOptions, container: cloudflare.Container,
+    app: str, stage: str, ns: notation.cloudflare.DurableObjectOptions, container: notation.cloudflare.Container,
 ) {
     let account = script.params.get_cloned("AccountId") ?? .Null
     let id = "container:${ns.id}"
     let base = notation.name_part(ns.id)
     let repo = if base.is_empty() { "namespace" } else { base.clone() }
     let image = container.image
-    let image_params = cloudflare.object([
+    let image_params = notation.cloudflare.object([
         ("AccountId", account.clone()),
         ("Repository", notation.value(image.repository.clone() ?? "$app--$stage--$repo")),
         ("Context", notation.value(image.context)),
@@ -35,18 +35,18 @@ priv fn add_container(
         params: notation.members(image_params),
         fixed: ["AccountId", "Repository", "Tag"],
     })
-    let configuration = cloudflare.object([
+    let configuration = notation.cloudflare.object([
         ("image", notation.value(notation.output("$id:image", "Image"))),
         ("instance_type", notation.value(container.instance_type)),
         ("vcpu", notation.value(container.vcpu)),
         ("memory_mib", notation.value(container.memory_mib)),
         ("disk", if container.disk_mb is .Some(size) {
-            cloudflare.object([("size_mb", notation.value(size))])
+            notation.cloudflare.object([("size_mb", notation.value(size))])
         } else { .Null }),
         ("environment_variables", notation.value(container.environment_variables)),
         ("network", notation.value(container.network)),
     ])
-    let params = cloudflare.object([
+    let params = notation.cloudflare.object([
         ("AccountId", account),
         ("Name", notation.value(application_name(app, stage, ns.id))),
         ("HostedNamespaceId", notation.value(ns.id)),
@@ -70,12 +70,12 @@ priv fn add_container(
 priv fn validate_container(i: notation.Instance) fails { notation.Fault } {
     match i.kind {
         "cloudflare/containers/ContainerImage" => {
-            if !cloudflare.container_image.valid_repository(i.text("Repository")) {
+            if !notation.cloudflare.container_image.valid_repository(i.text("Repository")) {
                 fail .Refused("Set Repository to a lowercase name of at most 255 characters, such as team/sandbox")
             }
         },
         "cloudflare/containers/ContainerRegistry" => {
-            cloudflare.container_registry.validate(i, !has_unknown(cloudflare.param(i, "Auth")))?
+            notation.cloudflare.container_registry.validate(i, !has_unknown(notation.cloudflare.param(i, "Auth")))?
         },
         "cloudflare/containers/ContainerApplication" => {
             let name = i.text("Name")
@@ -83,16 +83,16 @@ priv fn validate_container(i: notation.Instance) fails { notation.Fault } {
                 || name.contains("--") || (name.byte(0) >= 48 && name.byte(0) <= 57) {
                 fail .Refused("Invalid application name $name. Use 1 to 253 bytes, no leading digit, no leading or trailing dash and no double dash.")
             }
-            let limit = cloudflare.param(i, "MaxInstances")
+            let limit = notation.cloudflare.param(i, "MaxInstances")
             if !has_unknown(limit) && limit.as_u64().is_none() {
                 fail .Refused("Set MaxInstances to a non-negative integer")
             }
-            let config = cloudflare.param(i, "Configuration")
+            let config = notation.cloudflare.param(i, "Configuration")
             if config.get_view("$$unknown").is_none() {
-                cloudflare.container_application.validate_config(config, !has_unknown(config))?
+                notation.cloudflare.container_application.validate_config(config, !has_unknown(config))?
             }
             if i.params.get_view("Constraints") is .Some(limits) && !has_unknown(limits) {
-                cloudflare.container_application.validate_constraints(limits)?
+                notation.cloudflare.container_application.validate_constraints(limits)?
             }
         },
         _ => {},

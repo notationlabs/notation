@@ -3,13 +3,13 @@ namespace notation.sim
 // packages/aws/src/resources/api-gateway/api.ts
 // https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html
 
-priv fn settings(api: notation.Resource) -> Option<aws.Cors> fails { SimError } {
+priv fn settings(api: notation.Resource) -> Option<notation.aws.Cors> fails { SimError } {
     let value = api.params.get_view("CorsConfiguration") ?? return .None
-    let policy = std.json.decode<aws.Cors>(value.encode()) ?? fail .Failed("Invalid CORS settings on ${api.id}")
+    let policy = std.json.decode<notation.aws.Cors>(value.encode()) ?? fail .Failed("Invalid CORS settings on ${api.id}")
     .Some(move policy)
 }
 
-priv fn selected_api(manifest: notation.Manifest, id: Option<str>) -> Option<aws.Cors> fails { SimError } {
+priv fn selected_api(manifest: notation.Manifest, id: Option<str>) -> Option<notation.aws.Cors> fails { SimError } {
     let name = "api:${id.clone() ?? ""}"
     let matches = [r.clone() for r in manifest.resources if r.kind == "aws/apiGateway/Api" && (id.is_none() || r.id == name)]
     if matches.len() > 1 {
@@ -21,7 +21,7 @@ priv fn selected_api(manifest: notation.Manifest, id: Option<str>) -> Option<aws
     settings(matches[0])?
 }
 
-priv fn route_cors(manifest: notation.Manifest, route: notation.Resource) -> Option<aws.Cors> fails { SimError } {
+priv fn route_cors(manifest: notation.Manifest, route: notation.Resource) -> Option<notation.aws.Cors> fails { SimError } {
     for api in manifest.resources {
         if api.kind == "aws/apiGateway/Api" && route.depends_on.contains(api.id) {
             return settings(api)?
@@ -46,7 +46,7 @@ priv fn names(values: Option<Vec<str>>) -> Vec<str> {
 
 /// A rejected preflight still returns 204, without the allow headers.
 /// For a regular request the browser checks the origin of the response.
-priv fn cors_headers(cors: aws.Cors, request: notation.Request) -> Map<str, str> {
+priv fn cors_headers(cors: notation.aws.Cors, request: notation.Request) -> Map<str, str> {
     let result: Map<str, str> = Map.new()
     let origin = request.headers.get_cloned("origin") ?? return result
     let origins = cors.allow_origins.clone() ?? []

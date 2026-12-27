@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 @derive(Claims)
 priv struct TestUser {
@@ -27,7 +27,7 @@ test "claims come from the token that API Gateway checked" {
     assert user.exp == 1798102800
     assert user.groups == ["admin", "staff"]
     assert user.email.is_none()
-    assert Claims.claims_type<TestUser>() == "aws.TestUser"
+    assert Claims.claims_type<TestUser>() == "notation.aws.TestUser"
 }
 
 test "a request without a token has no claims, wherever else they are" {
@@ -68,6 +68,6 @@ test "a route is refused if its authorizer gives other claims" {
             let users = api(id: "a").jwt_authorizer<TestUser>(id: "users", issuer: "https://a/", audience: ["a"])
             users.get("/admin", test_admin.lambda())
         }
-        assert std.sys.Stdio.Capture.stderr_text()?.contains("the authorizer of the route GET /admin gives aws.TestUser")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("the authorizer of the route GET /admin gives notation.aws.TestUser")
     }
 }

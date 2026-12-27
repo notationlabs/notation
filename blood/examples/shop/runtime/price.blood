@@ -1,7 +1,7 @@
 namespace shop.runtime
 
 /// Returns what a number of the item costs.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn price(
     item: str,
     quantity: Option<u64>,

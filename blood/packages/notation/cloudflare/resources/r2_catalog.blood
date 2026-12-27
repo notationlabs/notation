@@ -1,4 +1,4 @@
-namespace cloudflare.r2_catalog
+namespace notation.cloudflare.r2_catalog
 
 // TypeScript: packages/cloudflare/src/resources/r2/r2-catalog.ts
 
@@ -10,35 +10,35 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.account_path(i)?}/basin-catalog/${cloudflare.segment(i.text("BucketName"))?}"
+    "${notation.cloudflare.account_path(i)?}/basin-catalog/${notation.cloudflare.segment(i.text("BucketName"))?}"
 }
 
-priv fn enable(i: notation.Instance, send_token: bool) -> cloudflare.Call fails { notation.Fault } {
+priv fn enable(i: notation.Instance, send_token: bool) -> notation.cloudflare.Call fails { notation.Fault } {
     let body: Map<str, std.json.Value> = Map.new()
-    body.insert("jurisdiction", cloudflare.param(i, "Jurisdiction"))
-    let token = cloudflare.param(i, "Token")
+    body.insert("jurisdiction", notation.cloudflare.param(i, "Jurisdiction"))
+    let token = notation.cloudflare.param(i, "Token")
     if send_token && !token.is_null() {
         if (token.as_str() ?? "").is_empty() { fail .Refused("Give ${i.id} a nonempty catalog token") }
-        body.insert("credential", cloudflare.object([("token", token)]))
+        body.insert("credential", notation.cloudflare.object([("token", token)]))
     }
-    cloudflare.Call { path: "${path(i)?}/enable", method: "POST", body: notation.value(body).encode() }
+    notation.cloudflare.Call { path: "${path(i)?}/enable", method: "POST", body: notation.value(body).encode() }
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    cloudflare.r2_bucket.claim(
-        cloudflare.Call { path: path(i)? }, enable(i, true)?,
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    notation.cloudflare.r2_bucket.claim(
+        notation.cloudflare.Call { path: path(i)? }, enable(i, true)?,
         "The bucket name ${i.text("BucketName")} already has a catalog. Cloudflare keeps catalogs after bucket deletion. Check the original deployment before changing the ID.",
         { _ => false }, ["40401"], "40406",
     )?
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let request = cloudflare.Call { path: path(i)? }
-    let data = cloudflare.ask(request) catch {
-        cloudflare.Failure { code: "40401", .. } => fail .NotFound("The bucket has no catalog"),
-        cloudflare.Failure { fault, .. } => fail fault,
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { path: path(i)? }
+    let data = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code: "40401", .. } => fail .NotFound("The bucket has no catalog"),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
-    let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
     for (param, field) in [("Status", "status"), ("CatalogName", "name"), ("CatalogUri", "catalog_uri")] {
         let value = notation.at(data, field)
         if value.as_str().is_none() { fail .Refused("Missing $field in the catalog of ${i.text("BucketName")}") }
@@ -46,7 +46,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     }
     // A catalog recreated outside Notation can lose its maintenance token.
     // Report the credential reference only while Cloudflare still has it.
-    let token = cloudflare.param(i, "Token")
+    let token = notation.cloudflare.param(i, "Token")
     if token.get_view("$$credential").is_some() {
         if notation.at(data, "credential_status").as_str() == .Some("present") {
             out.insert("Token", token)
@@ -57,17 +57,17 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     out
 }
 
-pub fn update(i: notation.Instance, changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let request = enable(i, changed.contains("Token"))?
-    let _ = cloudflare.r2_bucket.ask_new(request, "40406") catch { cloudflare.Failure { fault, .. } => fail fault }
+    let _ = notation.cloudflare.r2_bucket.ask_new(request, "40406") catch { notation.cloudflare.Failure { fault, .. } => fail fault }
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     // Cloudflare's force option can delete tables and namespaces.
-    let request = cloudflare.Call { path: "${path(i)?}/delete", method: "POST" }
-    let _ = cloudflare.ask(request) catch {
-        cloudflare.Failure { code: "40401", .. } => return,
-        cloudflare.Failure { code: "10409", .. } => fail .Refused("The catalog of ${i.text("BucketName")} still has tables or namespaces. Notation can only delete an empty catalog."),
-        cloudflare.Failure { fault, .. } => fail fault,
+    let request = notation.cloudflare.Call { path: "${path(i)?}/delete", method: "POST" }
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code: "40401", .. } => return,
+        notation.cloudflare.Failure { code: "10409", .. } => fail .Refused("The catalog of ${i.text("BucketName")} still has tables or namespaces. Notation can only delete an empty catalog."),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
 }

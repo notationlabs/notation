@@ -2,5 +2,5 @@ Package {
     name: "notation_sim"
     version: "0.1.0"
     entry: "notation.sim.main"
-    deps: [Dep { name: "notation", source: .Path { path: "../notation" } }]
+    deps: [Dep { name: "notation" }]
 }

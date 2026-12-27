@@ -22,12 +22,3 @@ export function setConfigApp(config: string, app: string) {
 
   return config.replaceAll(templateApp, app);
 }
-
-export function setBloodApp(source: string, app: string) {
-  if (!source.includes(`name: "${templateApp}"`)) {
-    throw new Error(
-      `The starter main.blood has no name: "${templateApp}" to replace`,
-    );
-  }
-  return source.replaceAll(templateApp, app);
-}

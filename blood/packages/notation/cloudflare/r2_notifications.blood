@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/r2/r2-event-notification.ts
 
@@ -33,7 +33,7 @@ priv fn notification_queue(target: NotificationTarget) -> std.json.Value needs {
     match target {
         .Queue(output) => {
             if output.of.name != "QueueId" {
-                notation.Infra.refuse("Pass the output of cloudflare.queue as the notification target")
+                notation.Infra.refuse("Pass the output of notation.cloudflare.queue as the notification target")
             }
             notation.value(output)
         },

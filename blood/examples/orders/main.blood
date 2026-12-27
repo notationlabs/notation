@@ -7,7 +7,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
         typescript_cli: "../../../packages/cli/dist/index.js",
     }
     provide {
-        aws.Provider.Program,
+        notation.aws.Provider.Program,
         notation.Infra.Program(app),
     } {
         infra()

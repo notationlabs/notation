@@ -9,7 +9,7 @@ test "a literal tag survives SQLite and a round trip through the provider" {
 }
 
 test "AWS dates stay dates and only undefined members disappear" {
-    let date = (try aws.date_value("2026-12-24T12:26:21.987654+01:00")).ok() ?? .Null
+    let date = (try notation.aws.date_value("2026-12-24T12:26:21.987654+01:00")).ok() ?? .Null
     let values: Map<str, std.json.Value> = Map.new()
     values.insert("created", date)
     values.insert("missing", (try std.json.Value.parse(r#"{"$type":"undefined"}"#)).ok() ?? .Null)

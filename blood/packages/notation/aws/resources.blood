@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // Finds the operations of a resource by its type.
 

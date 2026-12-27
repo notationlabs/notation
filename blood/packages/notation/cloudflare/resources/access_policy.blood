@@ -1,4 +1,4 @@
-namespace cloudflare.access_policy
+namespace notation.cloudflare.access_policy
 
 // TypeScript: packages/cloudflare/src/resources/access/{access-policy,access-rule}.ts
 
@@ -17,7 +17,7 @@ priv fn defaults() -> Map<str, std.json.Value> {
     for key in ["Exclude", "Require", "ApprovalGroups"] { out.insert(key.clone(), notation.value<Vec<str>>([])) }
     for key in ["SessionDuration", "PurposeJustificationPrompt"] { out.insert(key.clone(), notation.value("")) }
     for key in ["ApprovalRequired", "PurposeJustificationRequired"] { out.insert(key.clone(), notation.value(false)) }
-    out.insert("ConnectionRules", cloudflare.object([]))
+    out.insert("ConnectionRules", notation.cloudflare.object([]))
     out
 }
 
@@ -32,7 +32,7 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.account_path(i)?}/access/policies/${cloudflare.segment(i.text("PolicyId"))?}"
+    "${notation.cloudflare.account_path(i)?}/access/policies/${notation.cloudflare.segment(i.text("PolicyId"))?}"
 }
 
 priv fn body(i: notation.Instance, current: std.json.Value) -> str {
@@ -40,7 +40,7 @@ priv fn body(i: notation.Instance, current: std.json.Value) -> str {
     // managed outside Notation, including independent MFA.
     let values = notation.pick(notation.members(current), ["isolation_required", "mfa_config", "policy_resolution_account_id"])
     for (name, wire) in fields() {
-        let value = cloudflare.param(i, name)
+        let value = notation.cloudflare.param(i, name)
         if value.is_null() { continue }
         if (name == "SessionDuration" || name == "PurposeJustificationPrompt") && value.as_str() == .Some("") { continue }
         if name == "ConnectionRules" && value.len() == 0 { continue }
@@ -49,9 +49,9 @@ priv fn body(i: notation.Instance, current: std.json.Value) -> str {
     std.json.encode(values)
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let request = cloudflare.Call { method: "POST", path: "${cloudflare.account_path(i)?}/access/policies", body: body(i, .Null) }
-    let result = cloudflare.api(request)?
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { method: "POST", path: "${notation.cloudflare.account_path(i)?}/access/policies", body: body(i, .Null) }
+    let result = notation.cloudflare.api(request)?
     let id = notation.at(result, "id").as_str() ?? ""
     if id.is_empty() { fail .Unknown("Cloudflare returned no Access policy ID for ${i.id}") }
     let out: Map<str, std.json.Value> = Map.new()
@@ -59,11 +59,11 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
     out
 }
 
-priv fn get(i: notation.Instance) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
-    let request = cloudflare.Call { path: path(i)? }
-    let policy = cloudflare.ask(request) catch {
-        cloudflare.Failure { code: "12135", .. } => fail .NotFound("Access policy ${i.text("PolicyId")} was not found"),
-        cloudflare.Failure { fault, .. } => fail fault,
+priv fn get(i: notation.Instance) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { path: path(i)? }
+    let policy = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code: "12135", .. } => fail .NotFound("Access policy ${i.text("PolicyId")} was not found"),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
     if notation.at(policy, "id").as_str() != .Some(i.text("PolicyId"))
         || !notation.at(policy, "include").is_array() || notation.at(policy, "decision").as_str().is_none() {
@@ -124,7 +124,7 @@ priv fn connections(value: std.json.Value) -> std.json.Value {
     notation.value(out)
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let result = get(i)?
     let out = defaults()
     out.insert("AccountId", notation.value(i.text("AccountId")))
@@ -142,16 +142,16 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     out
 }
 
-pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let current = get(i)?
-    let _ = cloudflare.api(cloudflare.Call { method: "PUT", path: path(i)?, body: body(i, current) })?
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "PUT", path: path(i)?, body: body(i, current) })?
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let request = cloudflare.Call { method: "DELETE", path: path(i)? }
-    let _ = cloudflare.ask(request) catch {
-        cloudflare.Failure { code: "12135", .. } => return,
-        cloudflare.Failure { code: "12132", .. } => fail .Refused("An application still uses Access policy ${i.text("PolicyId")}. Remove it from its applications before deleting the policy."),
-        cloudflare.Failure { fault, .. } => fail fault,
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { method: "DELETE", path: path(i)? }
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code: "12135", .. } => return,
+        notation.cloudflare.Failure { code: "12132", .. } => fail .Refused("An application still uses Access policy ${i.text("PolicyId")}. Remove it from its applications before deleting the policy."),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
 }

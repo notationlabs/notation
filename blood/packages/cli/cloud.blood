@@ -48,10 +48,10 @@ pub shareable service Cloud {
 
 priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
     if kind.starts_with("aws/") {
-        return aws.kind_of(kind, params)
+        return notation.aws.kind_of(kind, params)
     }
     if kind.starts_with("cloudflare/") {
-        return cloudflare.kind_of(kind, params)
+        return notation.cloudflare.kind_of(kind, params)
     }
     match kind {
         "build/bundle/Bundle" => .Some(notation.Kind {
@@ -79,8 +79,8 @@ priv fn is_file(i: notation.Instance) -> bool {
 }
 
 /// The real cloud.
-pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud needs {
-    aws.Client, cloudflare.Client, std.sys.Fs, std.sys.Process
+pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths): Cloud needs {
+    notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process
 } {
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         kind_of(kind, params)
@@ -88,14 +88,14 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
 
     fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         if i.kind == TOKEN {
-            return cloudflare.account_token.derive(i)?
+            return notation.cloudflare.account_token.derive(i)?
         }
         i.params.clone()
     }
 
     fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
         if i.kind == TOKEN && name == "Value" {
-            return cloudflare.account_token.roll(i)?
+            return notation.cloudflare.account_token.roll(i)?
         }
         fail .Refused("${i.kind} can't rotate $name")
     }
@@ -104,55 +104,55 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
         let output = if is_file(i) {
             Map.new<str, std.json.Value>()
         } else if i.kind == "cloudflare/containers/ContainerImage" {
-            cloudflare.container_image.create(i, paths)?
+            notation.cloudflare.container_image.create(i, paths)?
         } else if is_cloudflare(i) {
-            cloudflare.create(provider_input(i))?
+            notation.cloudflare.create(provider_input(i))?
         } else {
-            aws.create(provider_input(i))?
+            notation.aws.create(provider_input(i))?
         }
         Created { output }
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
-        if is_cloudflare(i) { cloudflare.find(i)? } else { aws.find(i)? }
+        if is_cloudflare(i) { notation.cloudflare.find(i)? } else { notation.aws.find(i)? }
     }
 
     fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
         let output = if is_file(i) {
             read_file(i)?
         } else if i.kind == "cloudflare/containers/ContainerImage" {
-            cloudflare.container_image.read(i)?
+            notation.cloudflare.container_image.read(i)?
         } else if is_cloudflare(i) {
-            provider_output(i.kind, cloudflare.read(provider_input(i))?)
+            provider_output(i.kind, notation.cloudflare.read(provider_input(i))?)
         } else {
-            provider_output(i.kind, aws.read(provider_input(i))?)
+            provider_output(i.kind, notation.aws.read(provider_input(i))?)
         }
         Observation { output }
     }
 
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
         if is_cloudflare(i) {
-            cloudflare.update(provider_input(i), changed)?
+            notation.cloudflare.update(provider_input(i), changed)?
         } else if i.kind == "aws/lambda/LambdaFunction" && changed.contains("Environment") {
-            let sent = aws.function.inherit_environment(provider_input(i))?
-            aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent, i) }
+            let sent = notation.aws.function.inherit_environment(provider_input(i))?
+            notation.aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent, i) }
         } else if !is_file(i) {
-            aws.update(provider_input(i), changed)?
+            notation.aws.update(provider_input(i), changed)?
         }
     }
 
     fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, _retired: bool) fails { notation.Fault } {
         if is_cloudflare(i) {
-            cloudflare.delete(provider_input(i), dependents)?
+            notation.cloudflare.delete(provider_input(i), dependents)?
         } else if is_file(i) {
             delete_file(i)?
         } else {
-            aws.delete(provider_input(i))?
+            notation.aws.delete(provider_input(i))?
         }
     }
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
-        aws.output(i, name)
+        notation.aws.output(i, name)
     }
 }
 

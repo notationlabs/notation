@@ -113,7 +113,7 @@ priv fn hosts(
 
 priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.Value {
     let rule = notation.NameRule { param: "ScriptName", max: 54 }
-    let source = cloudflare.object([
+    let source = notation.cloudflare.object([
         ("namespaceId", notation.value(id)),
         ("workerId", notation.value(binder.replace("worker:", ""))),
         ("scriptName", notation.value(notation.state_output(binder, "ScriptName"))),
@@ -150,7 +150,7 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
             let fields = notation.members(item)
             let _ = fields.remove("$$namespace")
             fields.insert("class_name", notation.value(ns.class_name))
-            let description = cloudflare.object([("id", notation.value(id)), ("className", notation.value(ns.class_name))])
+            let description = notation.cloudflare.object([("id", notation.value(id)), ("className", notation.value(ns.class_name))])
             let first = seen.insert(id.clone())
             if use.host == script.id {
                 if first {
@@ -158,7 +158,7 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
                         fail EngineError { message: "${script.id} hosts two namespaces with the class ${ns.class_name}" }
                     }
                     if ns.container is .Some(container) {
-                        description = notation.merge(description, cloudflare.object([("container", notation.value(true))]))
+                        description = notation.merge(description, notation.cloudflare.object([("container", notation.value(true))]))
                         add_container(mut containers, script, wanted.app, wanted.stage, ns, container)
                     }
                     hosted.push(move description)
@@ -175,7 +175,7 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
                 let name = notation.value(notation.output(use.host, "ScriptName"))
                 fields.insert("script_name", name.clone())
                 if first {
-                    bound.push(notation.merge(description, cloudflare.object([("scriptName", name)])))
+                    bound.push(notation.merge(description, notation.cloudflare.object([("scriptName", name)])))
                 }
             }
             bindings.push(notation.value(fields))

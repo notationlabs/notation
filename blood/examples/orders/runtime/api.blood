@@ -1,13 +1,13 @@
 namespace orders.runtime
 
 /// Anyone can call this.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn status() -> str {
     "open"
 }
 
 /// Returns who the token is for.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn profile(customer: orders.Customer) -> orders.Profile {
     orders.Profile {
         name: customer.username.clone() ?? "customer ${customer.sub}",
@@ -16,7 +16,7 @@ pub fn profile(customer: orders.Customer) -> orders.Profile {
 }
 
 /// Takes an order, and tells the rest of the app about it.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn place(
     customer: orders.Customer,
     basket: orders.Basket,

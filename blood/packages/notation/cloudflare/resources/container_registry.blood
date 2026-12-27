@@ -1,4 +1,4 @@
-namespace cloudflare.container_registry
+namespace notation.cloudflare.container_registry
 
 // TypeScript: packages/cloudflare/src/resources/containers/container-registry.ts
 
@@ -9,40 +9,40 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.account_path(i)?}/containers/registries"
+    "${notation.cloudflare.account_path(i)?}/containers/registries"
 }
 
-priv fn registry(i: notation.Instance) -> Option<std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let list = cloudflare.api(cloudflare.Call { path: path(i)? })?
+priv fn registry(i: notation.Instance) -> Option<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let list = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
     notation.items(list).find { item => notation.at(item, "domain").as_str() == .Some(i.text("Domain")) }
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     // No create went out if the lookup failed. A recovery must never
     // mistake someone else's registry for the result of this attempt.
     let existing = registry(i) catch { fault => fail .Refused(fault.message()) }
     if existing.is_some() {
         fail .Refused("The account already has credentials for ${i.text("Domain")}. Delete them before Notation can manage them.")
     }
-    let body = cloudflare.object([
-        ("domain", cloudflare.param(i, "Domain")),
-        ("kind", cloudflare.param(i, "Kind")),
-        ("auth", cloudflare.param(i, "Auth")),
+    let body = notation.cloudflare.object([
+        ("domain", notation.cloudflare.param(i, "Domain")),
+        ("kind", notation.cloudflare.param(i, "Kind")),
+        ("auth", notation.cloudflare.param(i, "Auth")),
     ])
-    let _ = cloudflare.api(cloudflare.Call { path: path(i)?, method: "POST", body: body.encode() })?
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)?, method: "POST", body: body.encode() })?
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let item = registry(i)? ?? fail .NotFound("No credentials for ${i.text("Domain")}")
-    let out = cloudflare.key_of(i, ["AccountId", "Domain"])
+    let out = notation.cloudflare.key_of(i, ["AccountId", "Domain"])
     out.insert("Kind", notation.at(item, "kind"))
     out
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let url = "${path(i)?}/${cloudflare.segment(i.text("Domain"))?}"
-    let _ = cloudflare.api(cloudflare.Call { path: url.clone(), method: "DELETE" }) catch {
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let url = "${path(i)?}/${notation.cloudflare.segment(i.text("Domain"))?}"
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: url.clone(), method: "DELETE" }) catch {
         notation.Fault.NotFound(_) => return,
         _ => ?,
     }
@@ -64,14 +64,14 @@ priv struct PrivateCredential {
 
 pub fn validate(i: notation.Instance, resolved_auth: bool) fails { notation.Fault } {
     let domain = i.text("Domain")
-    if domain.len() > 253 || !domain.split(".").all({ part => cloudflare.valid_dns_label(part) }) {
+    if domain.len() > 253 || !domain.split(".").all({ part => notation.cloudflare.valid_dns_label(part) }) {
         fail .Refused("Domain must be a lowercase hostname, such as docker.io, with no scheme or path")
     }
     let kinds: Vec<str> = ["ECR", "DockerHub", "GAR"]
     if !kinds.contains(i.text("Kind")) {
         fail .Refused("Set Kind to ECR, DockerHub or GAR")
     }
-    if resolved_auth && (try std.json.decode<Auth>(cloudflare.param(i, "Auth").encode())).is_err() {
+    if resolved_auth && (try std.json.decode<Auth>(notation.cloudflare.param(i, "Auth").encode())).is_err() {
         fail .Refused("Set public_credential and the store_id and secret_name of private_credential in Auth")
     }
 }

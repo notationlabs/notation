@@ -1,4 +1,4 @@
-namespace cloudflare.container
+namespace notation.cloudflare.container
 
 // packages/cloudflare/test/workers/durable-object.e2e.test.ts, Sandbox.fetch
 
@@ -9,8 +9,8 @@ pub struct Unavailable {
     pub operation: str
 }
 
-priv fn call(operation: str, payload: str = "") -> str needs { cloudflare.Storage } fails { Unavailable } {
-    let reply = cloudflare.Storage.invoke("container-$operation", payload)
+priv fn call(operation: str, payload: str = "") -> str needs { notation.cloudflare.Storage } fails { Unavailable } {
+    let reply = notation.cloudflare.Storage.invoke("container-$operation", payload)
     if reply.is_empty() {
         fail Unavailable { operation: operation.clone() }
     }
@@ -18,7 +18,7 @@ priv fn call(operation: str, payload: str = "") -> str needs { cloudflare.Storag
 }
 
 /// A starting container counts as running, even while its port is closed.
-pub fn running() -> bool needs { cloudflare.Storage } fails { Unavailable } {
+pub fn running() -> bool needs { notation.cloudflare.Storage } fails { Unavailable } {
     call("running")? == "true"
 }
 
@@ -36,11 +36,11 @@ pub struct Start {
     pub labels: Map<str, str> = Map.new()
 }
 
-pub fn start(options: Start = Start {}) needs { cloudflare.Storage } fails { Unavailable } {
+pub fn start(options: Start = Start {}) needs { notation.cloudflare.Storage } fails { Unavailable } {
     let _ = call("start", std.json.encode(options))?
 }
 
-pub fn set_inactivity_timeout(milliseconds: u64) needs { cloudflare.Storage } fails { Unavailable } {
+pub fn set_inactivity_timeout(milliseconds: u64) needs { notation.cloudflare.Storage } fails { Unavailable } {
     let _ = call("timeout", std.json.encode(milliseconds))?
 }
 
@@ -48,9 +48,9 @@ pub fn set_inactivity_timeout(milliseconds: u64) needs { cloudflare.Storage } fa
 /// the host and path sent to the application listening on that port.
 pub fn fetch(
     port: u16, url: str, request: notation.Request = notation.Request {},
-) -> notation.Response needs { cloudflare.Storage } fails { Unavailable } {
-    let fields = cloudflare.request_payload(url, request, .None)
-    let payload = cloudflare.object([("port", notation.value(port)), ("request", fields)])
+) -> notation.Response needs { notation.cloudflare.Storage } fails { Unavailable } {
+    let fields = notation.cloudflare.request_payload(url, request, .None)
+    let payload = notation.cloudflare.object([("port", notation.value(port)), ("request", fields)])
     let reply = call("fetch", payload.encode())?
     std.json.decode<notation.Response>(reply) ?? fail Unavailable { operation: "fetch" }
 }
@@ -61,19 +61,19 @@ pub struct Info {
     pub labels: Map<str, str>
 }
 
-pub fn inspect() -> Option<Info> needs { cloudflare.Storage } fails { Unavailable } {
+pub fn inspect() -> Option<Info> needs { notation.cloudflare.Storage } fails { Unavailable } {
     std.json.decode<Option<Info>>(call("inspect")?) ?? fail Unavailable { operation: "inspect" }
 }
 
-pub fn signal(number: u32) needs { cloudflare.Storage } fails { Unavailable } {
+pub fn signal(number: u32) needs { notation.cloudflare.Storage } fails { Unavailable } {
     let _ = call("signal", std.json.encode(number))?
 }
 
 /// Wait for the current process to exit.
-pub fn monitor() needs { cloudflare.Storage } fails { Unavailable } {
+pub fn monitor() needs { notation.cloudflare.Storage } fails { Unavailable } {
     let _ = call("monitor")?
 }
 
-pub fn destroy() needs { cloudflare.Storage } fails { Unavailable } {
+pub fn destroy() needs { notation.cloudflare.Storage } fails { Unavailable } {
     let _ = call("destroy")?
 }

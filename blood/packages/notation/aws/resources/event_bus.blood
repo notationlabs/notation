@@ -1,4 +1,4 @@
-namespace aws.event_bus_resource
+namespace notation.aws.event_bus_resource
 
 // TypeScript: packages/aws/src/resources/event-bridge/event-bus.ts
 
@@ -24,25 +24,25 @@ pub fn default_kind() -> notation.Kind {
 pub fn events(
     operation: str,
     params: Map<str, std.json.Value>,
-) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
-    aws.json_call("events", "1.1", "AWSEvents.$operation", params)?
+) -> std.json.Value needs { notation.aws.Client } fails { notation.Fault } {
+    notation.aws.json_call("events", "1.1", "AWSEvents.$operation", params)?
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let _ = events("CreateEventBus", notation.pick(i.params, ["Name"]))?
     Map.new()
 }
 
-pub fn create_default(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn create_default(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let _ = read(i)?
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let found = events("DescribeEventBus", notation.pick(i.params, ["Name"]))?
     notation.pick(notation.members(found), ["Name", "Arn"])
 }
 
-pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let _ = events("DeleteEventBus", notation.pick(i.params, ["Name"]))?
 }

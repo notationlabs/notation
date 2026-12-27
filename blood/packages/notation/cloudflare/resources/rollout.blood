@@ -1,4 +1,4 @@
-namespace cloudflare.container_application
+namespace notation.cloudflare.container_application
 
 // TypeScript: packages/cloudflare/src/api/containers.ts
 
@@ -12,7 +12,7 @@ pub fn rollout_target(previous: std.json.Value, desired: std.json.Value) -> std.
         target.insert("environment_variables", notation.value(none))
     }
     if before.contains("network") && !target.contains("network") {
-        target.insert("network", cloudflare.object([]))
+        target.insert("network", notation.cloudflare.object([]))
     }
     if target.contains("instance_type") {
         return notation.value(target)
@@ -30,7 +30,7 @@ pub fn rollout_target(previous: std.json.Value, desired: std.json.Value) -> std.
         target.insert("memory_mib", notation.value(256u64))
     }
     if !target.contains("disk") && (before.contains("instance_type") || before.contains("disk")) {
-        target.insert("disk", cloudflare.object([("size_mb", notation.value(2000u64))]))
+        target.insert("disk", notation.cloudflare.object([("size_mb", notation.value(2000u64))]))
     }
     notation.value(target)
 }
@@ -50,12 +50,12 @@ pub fn network_mode(config: std.json.Value) -> str {
 @std.Json(deny_unknown_fields)
 priv struct Configuration {
     priv image: std.json.Value
-    priv instance_type: Option<cloudflare.InstanceType> = .None
+    priv instance_type: Option<notation.cloudflare.InstanceType> = .None
     priv vcpu: Option<f64> = .None
     priv memory_mib: Option<f64> = .None
     priv disk: Option<Disk> = .None
-    priv environment_variables: Vec<cloudflare.ContainerVariable> = []
-    priv network: Option<cloudflare.ContainerNetwork> = .None
+    priv environment_variables: Vec<notation.cloudflare.ContainerVariable> = []
+    priv network: Option<notation.cloudflare.ContainerNetwork> = .None
 }
 
 @derive(std.Json)
@@ -87,7 +87,7 @@ pub fn validate_config(value: std.json.Value, resolved: bool) fails { notation.F
 }
 
 pub fn validate_constraints(value: std.json.Value) fails { notation.Fault } {
-    let limits = (try std.json.decode<cloudflare.ContainerConstraints>(value.encode())).ok()
+    let limits = (try std.json.decode<notation.cloudflare.ContainerConstraints>(value.encode())).ok()
         ?? fail .Refused("Invalid container regions or jurisdiction")
     if limits.regions.is_empty() && value.get_view("regions").is_some() {
         fail .Refused("Set at least one region or leave regions out")

@@ -6,7 +6,7 @@ priv fn planned() -> notation.Manifest needs {
     std.sys.Stdio.CaptureControl,
     std.sys.Env,
 } fails { std.Malformed, std.json.Bad } {
-    provide { aws.Provider.Program, notation.Infra.Program(notation.App { name: "orders", default_stage: "dev" }) } {
+    provide { notation.aws.Provider.Program, notation.Infra.Program(notation.App { name: "orders", default_stage: "dev" }) } {
         infra()
     }
     std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: workerLoader() in packages/cloudflare/src/workers/worker-loader.ts.
 

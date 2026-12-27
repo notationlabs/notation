@@ -1,6 +1,6 @@
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     routes()
 
     let events = OrderEvents.event_bus()
@@ -11,9 +11,9 @@ pub fn infra() needs { aws.Infra } {
     events.order_shipped.subscribe(runtime.tell_customer.lambda())
 
     // S3 sends this to the account's own bus.
-    let labels = aws.default_event_bus().event<Label>(source: "aws.s3", detail_type: "Object Created")
+    let labels = notation.aws.default_event_bus().event<Label>(source: "aws.s3", detail_type: "Object Created")
     labels.subscribe(runtime.print_label.lambda(), id: .Some("label-created"))
 
-    aws.rate(1, .Day).subscribe(runtime.digest.lambda())
-    aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda(), id: .Some("weekday-report"))
+    notation.aws.rate(1, .Day).subscribe(runtime.digest.lambda())
+    notation.aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda(), id: .Some("weekday-report"))
 }

@@ -1,9 +1,9 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/api/client.ts
 
 /// Infra code that declares Cloudflare resources writes
-/// `needs { cloudflare.Infra }`.
+/// `needs { notation.cloudflare.Infra }`.
 pub bundle Infra = { notation.Infra, Provider }
 
 pub service Provider {

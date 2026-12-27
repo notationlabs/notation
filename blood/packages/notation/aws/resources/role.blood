@@ -1,4 +1,4 @@
-namespace aws.role
+namespace notation.aws.role
 
 // TypeScript: packages/aws/src/resources/lambda/lambda-role.ts
 
@@ -24,18 +24,18 @@ pub fn kind() -> notation.Kind {
 pub fn iam(
     operation: str,
     params: Map<str, std.json.Value>,
-) -> str needs { aws.Client } fails { notation.Fault } {
-    aws.form_call("iam", "2010-05-08", operation, params)?
+) -> str needs { notation.aws.Client } fails { notation.Fault } {
+    notation.aws.form_call("iam", "2010-05-08", operation, params)?
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let _ = iam("CreateRole", notation.pick(i.params, [
         "RoleName", "AssumeRolePolicyDocument", "Description", "MaxSessionDuration", "Path", "PermissionsBoundary",
     ]))?
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let xml = iam("GetRole", notation.pick(i.params, ["RoleName"]))?
     let out: Map<str, std.json.Value> = Map.new()
     let names: Vec<str> = ["RoleName", "Arn", "RoleId", "Description", "Path"]
@@ -44,7 +44,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     }
     let created = xml_text(xml, "CreateDate")
     if !created.is_empty() {
-        out.insert("CreateDate", aws.date_value(created)?)
+        out.insert("CreateDate", notation.aws.date_value(created)?)
     }
     let boundary = xml_text(xml, "PermissionsBoundaryArn")
     out.insert("PermissionsBoundary", if boundary.is_empty() { .Null } else { notation.value(boundary) })
@@ -52,34 +52,34 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     if !last.is_empty() {
         let used: Map<str, std.json.Value> = Map.new()
         if !xml_text(last, "LastUsedDate").is_empty() {
-            used.insert("LastUsedDate", aws.date_value(xml_text(last, "LastUsedDate"))?)
+            used.insert("LastUsedDate", notation.aws.date_value(xml_text(last, "LastUsedDate"))?)
         }
         if !xml_text(last, "Region").is_empty() {
             used.insert("Region", notation.value(xml_text(last, "Region")))
         }
         out.insert("RoleLastUsed", notation.value(used))
     }
-    let seconds = std.num.parse_u64(aws.between(xml, "<MaxSessionDuration>", "</MaxSessionDuration>")) ?? 3600
+    let seconds = std.num.parse_u64(notation.aws.between(xml, "<MaxSessionDuration>", "</MaxSessionDuration>")) ?? 3600
     out.insert("MaxSessionDuration", notation.value(seconds))
     out.insert("AssumeRolePolicyDocument", notation.value(document(xml, "AssumeRolePolicyDocument").encode()))
     out
 }
 
 priv fn xml_text(xml: str, name: str) -> str {
-    aws.between(xml, "<$name>", "</$name>")
+    notation.aws.between(xml, "<$name>", "</$name>")
         .replace("&quot;", "\"").replace("&apos;", "'")
         .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
 /// A policy document in the XML, which IAM encodes as in a URL.
 pub fn document(xml: str, name: str) -> std.json.Value {
-    let encoded = aws.between(xml, "<$name>", "</$name>")
+    let encoded = notation.aws.between(xml, "<$name>", "</$name>")
     let bytes = (try std.enc.percent_decode_bytes(encoded)).ok() ?? []
     let text = (try std.text.from_utf8(bytes)).ok() ?? ""
     (try std.json.Value.parse(text)).ok() ?? .Null
 }
 
-pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
     if changed.contains("Description") || changed.contains("MaxSessionDuration") {
         let params = notation.pick(i.params, ["RoleName"])
         for name in ["Description", "MaxSessionDuration"] {
@@ -106,6 +106,6 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fail
     }
 }
 
-pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let _ = iam("DeleteRole", notation.pick(i.params, ["RoleName"]))?
 }

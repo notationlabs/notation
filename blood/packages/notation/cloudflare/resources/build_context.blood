@@ -1,4 +1,4 @@
-namespace cloudflare.container_image
+namespace notation.cloudflare.container_image
 
 // TypeScript: packages/cloudflare/src/resources/containers/build-context.ts
 
@@ -31,7 +31,7 @@ priv fn arguments(value: std.json.Value) -> str {
     for key in args.keys_view() {
         pairs.push([key.clone(), (args.get_cloned(key) ?? .Null).as_str() ?? ""])
     }
-    pairs.sort_by { a, b => cloudflare.js_order(std.text.join(a, ","), std.text.join(b, ",")) }
+    pairs.sort_by { a, b => notation.cloudflare.js_order(std.text.join(a, ","), std.text.join(b, ",")) }
     std.json.encode(pairs)
 }
 
@@ -39,7 +39,7 @@ priv fn walk(
     mut hash: std.crypto.Sha256, directory: str, relative: str,
 ) needs { std.sys.Fs } fails { std.sys.IoError } {
     let files = std.sys.Fs.list(directory)?
-    files.sort_by { a, b => cloudflare.js_order(a.name, b.name) }
+    files.sort_by { a, b => notation.cloudflare.js_order(a.name, b.name) }
     for entry in files {
         if entry.name == ".git" {
             continue

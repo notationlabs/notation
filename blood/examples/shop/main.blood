@@ -1,14 +1,14 @@
 namespace shop
 
-pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { cloudflare.NoAccount } {
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.NoAccount } {
     let app = notation.App {
         name: "shop",
         default_stage: "dev",
         typescript_cli: "../../../packages/cli/dist/index.js",
     }
     provide {
-        aws.Provider.Program,
-        cloudflare.Provider.Program,
+        notation.aws.Provider.Program,
+        notation.cloudflare.Provider.Program,
         notation.Infra.Program(app),
     } {
         infra()

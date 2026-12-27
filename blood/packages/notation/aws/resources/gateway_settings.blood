@@ -1,4 +1,4 @@
-namespace aws.gateway
+namespace notation.aws.gateway
 
 // TypeScript: packages/aws/src/resources/api-gateway/{changes,stage,tags}.ts
 
@@ -46,25 +46,25 @@ priv fn set_tags(
     path: str,
     current: Map<str, std.json.Value>,
     desired: Map<str, std.json.Value>,
-) needs { aws.Client } fails { notation.Fault } {
-    let arn = "arn:aws:apigateway:${aws.Client.aws_region()}::/apis$path"
-    let url = "/v2/tags/${aws.percent(arn)}"
-    let keys = ["tagKeys=${aws.percent(key)}" for key in removed(current, desired)]
+) needs { notation.aws.Client } fails { notation.Fault } {
+    let arn = "arn:aws:apigateway:${notation.aws.Client.aws_region()}::/apis$path"
+    let url = "/v2/tags/${notation.aws.percent(arn)}"
+    let keys = ["tagKeys=${notation.aws.percent(key)}" for key in removed(current, desired)]
     if !keys.is_empty() {
-        let _ = aws.rest_call("apigateway", "DELETE", "$url?${std.text.join(keys, "&")}", Map.new())?
+        let _ = notation.aws.rest_call("apigateway", "DELETE", "$url?${std.text.join(keys, "&")}", Map.new())?
     }
     if !desired.is_empty() {
         let request: Map<str, std.json.Value> = Map.new()
         request.insert("tags", notation.value(desired))
-        let _ = aws.rest_call("apigateway", "POST", url, request)?
+        let _ = notation.aws.rest_call("apigateway", "POST", url, request)?
     }
 }
 
 /// APIs created by older versions carry a tag that belongs to Notation.
-priv fn api_settings(path: str) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+priv fn api_settings(path: str) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let out = call("GET", path, Map.new())?
     if out.get_cloned("CreatedDate") is .Some(date) && date.as_str() is .Some(iso) {
-        out.insert("CreatedDate", aws.date_value(iso)?)
+        out.insert("CreatedDate", notation.aws.date_value(iso)?)
     }
     let tags = object(out, "Tags")
     if tags.remove("notation:create-token").is_some() {
@@ -145,7 +145,7 @@ priv fn update_stage(
     current: Map<str, std.json.Value>,
     mut desired: Map<str, std.json.Value>,
     changed: Vec<str>,
-) needs { aws.Client } fails { notation.Fault } {
+) needs { notation.aws.Client } fails { notation.Fault } {
     if changed.contains("AccessLogSettings") && must_delete(current, desired, "AccessLogSettings") {
         let _ = call("DELETE", "$path/accesslogsettings", Map.new())?
     }
@@ -154,7 +154,7 @@ priv fn update_stage(
         let after = object(desired, "RouteSettings")
         for key in before.keys_view() {
             if must_delete(before, after, key) {
-                let _ = call("DELETE", "$path/routesettings/${aws.percent(key)}", Map.new())?
+                let _ = call("DELETE", "$path/routesettings/${notation.aws.percent(key)}", Map.new())?
             }
         }
     }

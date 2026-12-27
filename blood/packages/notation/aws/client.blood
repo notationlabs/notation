@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: the clients in @notation/blueprints-aws-*, and
 // packages/aws/src/resources/utils/{aws-clients,errors}.ts

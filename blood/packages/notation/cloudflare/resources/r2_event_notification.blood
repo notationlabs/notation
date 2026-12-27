@@ -1,4 +1,4 @@
-namespace cloudflare.r2_event_notification
+namespace notation.cloudflare.r2_event_notification
 
 // TypeScript: packages/cloudflare/src/resources/r2/r2-event-notification.ts
 
@@ -21,7 +21,7 @@ priv fn optional(text: str) -> std.json.Value {
 priv fn from_api(rule: std.json.Value) -> std.json.Value {
     let actions = [v.as_str() ?? "" for v in notation.items(notation.at(rule, "actions"))]
     actions.sort()
-    cloudflare.object([
+    notation.cloudflare.object([
         ("Actions", notation.value(actions)),
         ("Prefix", optional(notation.at(rule, "prefix").as_str() ?? "")),
         ("Suffix", optional(notation.at(rule, "suffix").as_str() ?? "")),
@@ -31,7 +31,7 @@ priv fn from_api(rule: std.json.Value) -> std.json.Value {
 
 priv fn ordered(rules: std.json.Value) -> std.json.Value {
     let list = [from_api(rule) for rule in notation.items(rules)]
-    list.sort_by { a, b => cloudflare.js_order(a.encode(), b.encode()) }
+    list.sort_by { a, b => notation.cloudflare.js_order(a.encode(), b.encode()) }
     notation.value(list)
 }
 
@@ -40,23 +40,23 @@ pub fn normalize(mut params: Map<str, std.json.Value>) {
         params.insert("QueueId", notation.value(queue_id(text)))
     }
     if params.get_cloned("Rules") is .Some(rules) && rules.is_array() {
-        params.insert("Rules", ordered(cloudflare.r2_bucket.renamed(rules, .Api)))
+        params.insert("Rules", ordered(notation.cloudflare.r2_bucket.renamed(rules, .Api)))
     }
 }
 
 priv fn call(
     i: notation.Instance, method: str, body: std.json.Value = .Null, list: bool = false,
-) -> cloudflare.Call fails { notation.Fault } {
-    let base = "${cloudflare.account_path(i)?}/event_notifications/r2/${cloudflare.segment(i.text("BucketName"))?}/configuration"
-    let path = if list { base } else { "$base/queues/${cloudflare.segment(i.text("QueueId"))?}" }
-    cloudflare.Call {
-        method: method.clone(), path, headers: [cloudflare.r2_bucket.jurisdiction(i)],
+) -> notation.cloudflare.Call fails { notation.Fault } {
+    let base = "${notation.cloudflare.account_path(i)?}/event_notifications/r2/${notation.cloudflare.segment(i.text("BucketName"))?}/configuration"
+    let path = if list { base } else { "$base/queues/${notation.cloudflare.segment(i.text("QueueId"))?}" }
+    notation.cloudflare.Call {
+        method: method.clone(), path, headers: [notation.cloudflare.r2_bucket.jurisdiction(i)],
         body: if body.is_null() { "" } else { body.encode() },
     }
 }
 
-priv fn add(i: notation.Instance, rules: std.json.Value) -> cloudflare.Call fails { notation.Fault } {
-    call(i, "PUT", cloudflare.object([("rules", cloudflare.r2_bucket.renamed(rules, .Api))]))?
+priv fn add(i: notation.Instance, rules: std.json.Value) -> notation.cloudflare.Call fails { notation.Fault } {
+    call(i, "PUT", notation.cloudflare.object([("rules", notation.cloudflare.r2_bucket.renamed(rules, .Api))]))?
 }
 
 priv fn empty(result: std.json.Value) -> bool {
@@ -64,24 +64,24 @@ priv fn empty(result: std.json.Value) -> bool {
     result is .Object { .. } && (rules.is_null() || (rules.is_array() && rules.len() == 0))
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    cloudflare.r2_bucket.claim(
-        call(i, "GET")?, add(i, cloudflare.param(i, "Rules"))?,
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    notation.cloudflare.r2_bucket.claim(
+        call(i, "GET")?, add(i, notation.cloudflare.param(i, "Rules"))?,
         "The bucket ${i.text("BucketName")} already has rules for the queue ${i.text("QueueId")}. Put them all in one notification.",
         empty, ["11015", "11011"], "10085",
     )?
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let request = call(i, "GET")?
-    let reply = cloudflare.ask(request) catch {
-        cloudflare.Failure { code, .. } if code == "10085" || code == "11015" || code == "11011" => fail .NotFound("The queue has no notification rules"),
-        cloudflare.Failure { fault, .. } => fail fault,
+    let reply = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code, .. } if code == "10085" || code == "11015" || code == "11011" => fail .NotFound("The queue has no notification rules"),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
     if empty(reply) { fail .NotFound("The queue has no notification rules") }
     let rules = notation.at(reply, "rules")
     if !rules.is_array() { fail .Refused("Cloudflare did not return the rules of ${i.id}") }
-    let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction", "QueueId"])
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction", "QueueId"])
     out.insert("Rules", ordered(rules))
     out
 }
@@ -89,13 +89,13 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
 /// R2 refuses overlapping rules. Check the bucket's limit before removing
 /// any rule, then replace only the ones that changed. A retry lists the
 /// rules again in case the delete succeeded and the add failed.
-pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let request = call(i, "GET", .Null, true)?
-    let response = cloudflare.ask(request) catch {
-        cloudflare.Failure { code, .. } if code == "11015" || code == "10085" => std.json.Value.Null,
-        cloudflare.Failure { fault, .. } => fail fault,
+    let response = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code, .. } if code == "11015" || code == "10085" => std.json.Value.Null,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
-    let wanted = notation.items(cloudflare.param(i, "Rules"))
+    let wanted = notation.items(notation.cloudflare.param(i, "Rules"))
     let kept: Set<u64> = Set.new()
     let obsolete: Vec<str> = []
     let count = wanted.len()
@@ -124,20 +124,20 @@ pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation
         fail .Refused("The bucket ${i.text("BucketName")} would have $count notification rules. Cloudflare allows at most 100 across all queues. The rules for ${i.id} are unchanged.")
     }
     if !obsolete.is_empty() {
-        let body = cloudflare.object([("ruleIds", notation.value(obsolete))])
-        let _ = cloudflare.api(call(i, "DELETE", body)?)?
+        let body = notation.cloudflare.object([("ruleIds", notation.value(obsolete))])
+        let _ = notation.cloudflare.api(call(i, "DELETE", body)?)?
     }
     let added = [wanted[n].clone() for n in 0..wanted.len() if !kept.contains(n)]
     if !added.is_empty() {
         let request = add(i, notation.value(added))?
-        let _ = cloudflare.r2_bucket.ask_new(request, "10085") catch { cloudflare.Failure { fault, .. } => fail fault }
+        let _ = notation.cloudflare.r2_bucket.ask_new(request, "10085") catch { notation.cloudflare.Failure { fault, .. } => fail fault }
     }
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let request = call(i, "DELETE")?
-    let _ = cloudflare.ask(request) catch {
-        cloudflare.Failure { code, .. } if code == "11000" || code == "10085" => return,
-        cloudflare.Failure { fault, .. } => fail fault,
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { code, .. } if code == "11000" || code == "10085" => return,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
 }

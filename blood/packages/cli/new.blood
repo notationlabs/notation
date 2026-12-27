@@ -1,0 +1,131 @@
+namespace notation.cli
+
+const DEFAULT_SOURCE: str = "url: \"https://github.com/notationlabs/notation.git\", branch: \"main\""
+
+/// Creates an app in the new folder `dir`, with an API, a Lambda function and a simulated service.
+priv fn new_app(dir: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { CliError } {
+    let app = std.path.file_name(dir) ?? fail .Usage("new needs a folder")
+    check_name(app, "app")?
+    let package = app.replace("-", "_")
+    let first = package.byte(0).to_u32()
+    if first < 'a' || first > 'z' {
+        fail .Failed("app \"$app\" has to start with a letter")
+    }
+    if std.sys.Fs.exists(dir) ?? false {
+        fail .Failed("$dir exists already")
+    }
+    try {
+        for (file, text) in starter_files(app, package, source()) {
+            let path = std.path.join(dir, file)
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+            std.sys.write_text(path, "${text.trim()}\n")?
+        }
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "blood",
+            args: ["pkg", "lock"],
+            cwd: dir.clone(),
+            stdout: .Capture,
+            stderr: .Capture,
+            timeout_ns: 0,
+        })?
+    } catch {
+        std.sys.Nonzero { output, .. } => fail .Failed("Created $dir, but blood pkg lock failed:\n${output.stdout}${output.stderr}".trim()),
+        std.sys.IoError { .. } => fail .Failed("could not write $dir"),
+    }
+    std.sys.Stdio.eprintln("Created $app. Try it without a cloud account:\n\n  cd $dir\n  sim GET /todos\n  notation plan")
+}
+
+/// `install.sh` writes the revision of the tools beside their folder. An app that uses the
+/// same revision has the same manifest format as its tools.
+priv fn source() -> str needs { std.sys.Process, std.sys.Fs } {
+    try {
+        let bin = std.path.parent(std.sys.Process.self_path()?)?
+        std.sys.Fs.read_text(std.path.join(std.path.parent(bin)?, "source"))?.trim()
+    } catch { _ => DEFAULT_SOURCE.clone() }
+}
+
+priv fn starter_files(app: str, package: str, source: str) -> Vec<(str, str)> {
+    [
+        (".gitignore", ".blood/\n.notation/\n.env"),
+        ("workspace.blood", "Workspace { members: [\".\", \".notation/*\"] }"),
+        ("package.blood", """
+Package {
+    name: "$package"
+    entry: "$package.main"
+    deps: [
+        Dep {
+            name: "notation"
+            source: .Git { $source, path: "blood/packages/notation" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+        }
+    ]
+}
+"""),
+        ("main.blood", """
+namespace $package
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let app = notation.App { name: "$app", default_stage: "dev" }
+    provide { notation.aws.Provider.Program, notation.Infra.Program(app) } {
+        infra()
+    }
+}
+"""),
+        ("infra/api.blood", """
+namespace $package
+
+pub fn infra() needs { notation.aws.Infra } {
+    notation.Infra.offer(notation.Offer {
+        service: "$package.Todos", kind: "Lambda", contributions: [],
+    })
+    let api = notation.aws.api(id: "todo-api")
+    api.get("/todos", runtime.todos.lambda_with(timeout: .Some(5)))
+}
+"""),
+        ("runtime/todos.blood", """
+namespace $package.runtime
+
+@derive(notation.aws.Lambda)
+pub fn todos() -> Vec<$package.Todo> needs { $package.Todos } fails { $package.Unavailable } {
+    $package.Todos.list()?
+}
+"""),
+        ("shared/todos.blood", """
+namespace $package
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Todo {
+    pub id: u64
+    pub user_id: u64
+    pub title: str
+    pub completed: bool
+}
+
+@derive(std.Json, notation.Error)
+@notation.Error(status: 502)
+pub struct Unavailable {}
+
+pub service Todos {
+    fn list() -> Vec<Todo> fails { Unavailable }
+}
+
+pub layer Todos.Live: Todos needs { std.sys.Process } {
+    fn list() -> Vec<Todo> fails { Unavailable } {
+        let reply = std.sys.Process.run(std.sys.Command {
+            program: "curl",
+            args: ["-q", "--fail", "--silent", "--max-time", "4", "https://jsonplaceholder.typicode.com/todos"],
+            cwd: "", stdout: .Capture, stderr: .Capture, timeout_ns: 0,
+        }) ?? fail Unavailable {}
+        std.json.decode<Vec<Todo>>(reply.stdout) ?? fail Unavailable {}
+    }
+}
+
+pub layer Todos.Sim: Todos {
+    fn list() -> Vec<Todo> fails { Unavailable } {
+        [Todo { id: 1, user_id: 1, title: "Try the simulator", completed: true }]
+    }
+}
+"""),
+    ]
+}

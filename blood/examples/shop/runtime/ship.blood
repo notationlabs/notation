@@ -1,7 +1,7 @@
 namespace shop.runtime
 
 /// Ships an order from the queue.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn ship(
     order: shop.Order,
 ) -> shop.Receipt fails { shop.TooHeavy } {

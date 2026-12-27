@@ -1,4 +1,4 @@
-namespace cloudflare.kv_value
+namespace notation.cloudflare.kv_value
 
 // TypeScript: packages/cloudflare/src/resources/kv/kv-operations.ts
 
@@ -24,11 +24,11 @@ const CHECKS: u64 = 30
 const PAUSE: u64 = 2000
 
 priv fn namespace_path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.account_path(i)?}/storage/kv/namespaces/${cloudflare.segment(i.text("NamespaceId"))?}"
+    "${notation.cloudflare.account_path(i)?}/storage/kv/namespaces/${notation.cloudflare.segment(i.text("NamespaceId"))?}"
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${namespace_path(i)?}/values/${cloudflare.segment(i.text("Key"))?}"
+    "${namespace_path(i)?}/values/${notation.cloudflare.segment(i.text("Key"))?}"
 }
 
 const MAX_BYTES: u64 = 25 * 1024 * 1024
@@ -66,7 +66,7 @@ pub fn validate(form: Form, id: str, value: std.json.Value) -> str fails { notat
             if problem(value) is .Some(issue) {
                 fail .Refused("Invalid Value for $id. $issue")
             }
-            cloudflare.sorted(value, false).encode()
+            notation.cloudflare.sorted(value, false).encode()
         },
         .Text => value.as_str() ?? fail .Refused("the Value of $id isn't text. Use KVJsonValue for JSON."),
     }
@@ -87,12 +87,12 @@ priv fn encoded(form: Form, i: notation.Instance) -> str fails { notation.Fault 
 priv fn is_there(
     keys: str,
     key: str,
-) -> bool needs { cloudflare.Client } fails { cloudflare.Failure } {
+) -> bool needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
     let cursor = ""
     while true {
-        let next = if cursor.is_empty() { "" } else { "&cursor=${cloudflare.percent(cursor)}" }
-        let page = cloudflare.ask_page(cloudflare.Call {
-            path: "$keys?prefix=${cloudflare.percent(key)}$next",
+        let next = if cursor.is_empty() { "" } else { "&cursor=${notation.cloudflare.percent(cursor)}" }
+        let page = notation.cloudflare.ask_page(notation.cloudflare.Call {
+            path: "$keys?prefix=${notation.cloudflare.percent(key)}$next",
         })?
         for item in notation.items(notation.at(page, "result")) {
             if notation.at(item, "name").as_str() == .Some(key.clone()) {
@@ -110,8 +110,8 @@ priv fn is_there(
 priv fn put(
     path: str,
     text: str,
-) needs { cloudflare.Client } fails { cloudflare.Failure } {
-    let _ = cloudflare.ask(cloudflare.Call {
+) needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
         method: "PUT",
         path: path.clone(),
         body: text.clone(),
@@ -119,15 +119,15 @@ priv fn put(
     })?
 }
 
-priv fn stored(path: str) -> str needs { cloudflare.Client } fails { cloudflare.Failure } {
-    cloudflare.ask_page(cloudflare.Call { path: path.clone(), raw: true })?.as_str() ?? ""
+priv fn stored(path: str) -> str needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
+    notation.cloudflare.ask_page(notation.cloudflare.Call { path: path.clone(), raw: true })?.as_str() ?? ""
 }
 
 /// Waits until a read returns the text that was written.
 priv fn confirm(
     i: notation.Instance,
     text: str,
-) needs { cloudflare.Client } fails { notation.Fault } {
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let path = path(i)?
     for _ in 0..CHECKS {
         match (try stored(path)) {
@@ -143,7 +143,7 @@ priv fn confirm(
                 }
             },
         }
-        cloudflare.Client.wait(PAUSE)
+        notation.cloudflare.Client.wait(PAUSE)
     }
     fail .Unknown("the KV key \"${i.text("Key")}\" doesn't return the value that was written. Something else, such as a Worker, may be writing the key.")
 }
@@ -154,7 +154,7 @@ priv fn put_new(
     path: str,
     keys: str,
     text: str,
-) -> bool needs { cloudflare.Client } fails { cloudflare.Failure } {
+) -> bool needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
     if is_there(keys, i.text("Key"))? {
         return true
     }
@@ -166,7 +166,7 @@ priv fn put_new(
 pub fn create(
     form: Form,
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let text = encoded(form, i)?
     let path = path(i)?
     let keys = "${namespace_path(i)?}/keys"
@@ -183,7 +183,7 @@ pub fn create(
                 }
             },
         }
-        cloudflare.Client.wait(PAUSE)
+        notation.cloudflare.Client.wait(PAUSE)
     }
     fail .Refused("Cloudflare doesn't find the KV namespace ${i.text("NamespaceId")}. It may have been deleted outside Notation.")
 }
@@ -191,12 +191,12 @@ pub fn create(
 pub fn read(
     form: Form,
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let path = path(i)?
     let text = stored(path) catch {
-        cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
-    let out = cloudflare.key_of(i, ["AccountId", "NamespaceId", "Key"])
+    let out = notation.cloudflare.key_of(i, ["AccountId", "NamespaceId", "Key"])
     out.insert("Value", decoded(form, i, text))
     out
 }
@@ -207,8 +207,8 @@ priv fn decoded(form: Form, i: notation.Instance, text: str) -> std.json.Value {
     if form == .Text {
         return notation.value(text)
     }
-    let declared = cloudflare.param(i, "Value")
-    if cloudflare.sorted(declared, false).encode() == text {
+    let declared = notation.cloudflare.param(i, "Value")
+    if notation.cloudflare.sorted(declared, false).encode() == text {
         return declared
     }
     if (try std.json.Value.parse(text)).ok() is .Some(parsed) && (try validate(.Json, i.id, parsed)).is_ok() {
@@ -227,18 +227,18 @@ pub fn update(
     form: Form,
     i: notation.Instance,
     changed: Vec<str>,
-) needs { cloudflare.Client } fails { notation.Fault } {
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
     if !changed.contains("Value") {
         return
     }
     let text = encoded(form, i)?
     let path = path(i)?
     put(path, text) catch {
-        cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
     confirm(i, text)?
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: path(i)? })?
 }

@@ -51,7 +51,7 @@ priv fn authorize(
                 claims.insert("aud", audience[0].clone())
             }
             let key = if claims.contains("aud") { "aud" } else { "client_id" }
-            let audiences = aws.read_claim_list(claims, key)
+            let audiences = notation.aws.read_claim_list(claims, key)
             if claims.get_cloned("iss") != .Some(issuer) || !intersects(audience, audiences) {
                 fail .Unauthorized
             }
@@ -76,8 +76,8 @@ priv fn authorize(
 }
 
 priv fn token_scopes(claims: Map<str, str>) -> Vec<str> {
-    let scopes = aws.read_claim_list(claims, "scope")
-    for item in aws.read_claim_list(claims, "scp") {
+    let scopes = notation.aws.read_claim_list(claims, "scope")
+    for item in notation.aws.read_claim_list(claims, "scp") {
         scopes.push(item.clone())
     }
     scopes

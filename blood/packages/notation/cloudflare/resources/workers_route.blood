@@ -1,4 +1,4 @@
-namespace cloudflare.workers_route
+namespace notation.cloudflare.workers_route
 
 // TypeScript: packages/cloudflare/src/resources/workers-routing/workers-route.ts
 
@@ -12,11 +12,11 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn routes(i: notation.Instance) -> str fails { notation.Fault } {
-    "/zones/${cloudflare.segment(i.text("ZoneId"))?}/workers/routes"
+    "/zones/${notation.cloudflare.segment(i.text("ZoneId"))?}/workers/routes"
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${routes(i)?}/${cloudflare.segment(i.text("RouteId"))?}"
+    "${routes(i)?}/${notation.cloudflare.segment(i.text("RouteId"))?}"
 }
 
 priv fn lower_host(pattern: str) -> str {
@@ -26,10 +26,10 @@ priv fn lower_host(pattern: str) -> str {
     "${std.text.lower(pattern[0..start + slash])}${pattern[start + slash..pattern.len()]}"
 }
 
-priv fn put(i: notation.Instance, creating: bool) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+priv fn put(i: notation.Instance, creating: bool) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
     let pattern = i.text("Pattern")
     let owned = if creating { "" } else { i.text("RouteId") }
-    let list = cloudflare.api(cloudflare.Call { path: routes(i)? }) catch {
+    let list = notation.cloudflare.api(notation.cloudflare.Call { path: routes(i)? }) catch {
         fault => fail .Refused(fault.message()),
     }
     if !(list is .List { .. }) { fail .Refused("Cloudflare returned no list of routes for ${i.id}") }
@@ -39,18 +39,18 @@ priv fn put(i: notation.Instance, creating: bool) -> std.json.Value needs { clou
             fail .Refused("The zone ${i.text("ZoneId")} already has a route with pattern $pattern and ID $id. Use another pattern or restore the original resource ID.")
         }
     }
-    let script = cloudflare.param(i, "Script").as_str() ?? ""
-    cloudflare.api(cloudflare.Call {
+    let script = notation.cloudflare.param(i, "Script").as_str() ?? ""
+    notation.cloudflare.api(notation.cloudflare.Call {
         method: if creating { "POST" } else { "PUT" },
         path: if creating { routes(i)? } else { path(i)? },
-        body: cloudflare.object([
+        body: notation.cloudflare.object([
             ("pattern", notation.value(pattern)),
             ("script", if script.is_empty() { .Null } else { notation.value(script) }),
         ]).encode(),
     })?
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let result = put(i, true)?
     let id = notation.at(result, "id").as_str() ?? fail .Unknown("Cloudflare returned no ID for route ${i.id}")
     let out: Map<str, std.json.Value> = Map.new()
@@ -58,18 +58,18 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
     out
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let route = cloudflare.api(cloudflare.Call { path: path(i)? })?
-    let out = cloudflare.key_of(i, ["ZoneId", "RouteId"])
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let route = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    let out = notation.cloudflare.key_of(i, ["ZoneId", "RouteId"])
     out.insert("Pattern", notation.at(route, "pattern"))
     out.insert("Script", notation.value(notation.at(route, "script").as_str() ?? ""))
     out
 }
 
-pub fn update(i: notation.Instance, _changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let _ = put(i, false)?
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: path(i)? })?
 }

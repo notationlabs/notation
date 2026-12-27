@@ -1,4 +1,4 @@
-namespace cloudflare.vectorize_index
+namespace notation.cloudflare.vectorize_index
 
 // TypeScript: packages/cloudflare/src/resources/vectorize/vectorize-index.ts
 
@@ -12,44 +12,44 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn collection(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.account_path(i)?}/vectorize/v2/indexes"
+    "${notation.cloudflare.account_path(i)?}/vectorize/v2/indexes"
 }
 
 pub fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${collection(i)?}/${cloudflare.segment(i.text("IndexName"))?}"
+    "${collection(i)?}/${notation.cloudflare.segment(i.text("IndexName"))?}"
 }
 
 priv fn taken(i: notation.Instance) -> notation.Fault {
     .Refused("A Vectorize index named ${i.text("IndexName")} already exists in this account. Give this index another name.")
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     match (try read(i)) {
         .Ok(_) => fail taken(i),
         .Err(.NotFound(_)) => (),
         .Err(fault) => fail .Refused(fault.message()),
     }
-    let _ = cloudflare.ask(cloudflare.Call {
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
         method: "POST", path: collection(i)?,
-        body: cloudflare.object([
-            ("name", cloudflare.param(i, "IndexName")),
-            ("description", cloudflare.param(i, "Description")),
-            ("config", cloudflare.param(i, "Config")),
+        body: notation.cloudflare.object([
+            ("name", notation.cloudflare.param(i, "IndexName")),
+            ("description", notation.cloudflare.param(i, "Description")),
+            ("config", notation.cloudflare.param(i, "Config")),
         ]).encode(),
     }) catch {
-        cloudflare.Failure { code: "3002", .. } => fail taken(i),
-        cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { code: "3002", .. } => fail taken(i),
+        notation.cloudflare.Failure { fault, .. } => fail fault,
         _ => ?,
     }
     Map.new()
 }
 
 // Returning the immutable config would allow a drift check to delete vectors.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let _ = cloudflare.api(cloudflare.Call { path: path(i)? })?
-    cloudflare.key_of(i, ["AccountId", "IndexName"])
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    notation.cloudflare.key_of(i, ["AccountId", "IndexName"])
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: path(i)? })?
 }

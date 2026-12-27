@@ -1,11 +1,11 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/sqs/queue.ts
 
 /// Makes a service an SQS queue. Its operation is `send`, which takes a message:
 ///
-///     @derive(aws.Queue)
-///     @aws.Queue(id: "orders")
+///     @derive(notation.aws.Queue)
+///     @notation.aws.Queue(id: "orders")
 ///     pub service Orders {
 ///         fn send(order: Order)
 ///     }
@@ -117,15 +117,15 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         fail std.meta.Refused { field: "", reason: "a queue can't be inside another service" }
     }
     let message_ty = ops[0].sig.params[0].ty
-    let id = notation.service_id(s, "aws.Queue")?
+    let id = notation.service_id(s, "notation.aws.Queue")?
 
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
-    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.Provider")?)
-    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.QueueOptions")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Provider")?)
+    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.QueueOptions")?)
     let node_ty = std.meta.push_ty(mut b, .Named {
-        def: std.meta.declared_use(s, "aws.QueueNode")?,
+        def: std.meta.declared_use(s, "notation.aws.QueueNode")?,
         args: [message_ty],
     })
 
@@ -133,25 +133,25 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     let path_e = std.meta.str_lit(mut b, info.path)
     let first = std.meta.param(mut b, 0)
     let send = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "aws.sim_send")?,
+        callee: std.meta.declared_use(s, "notation.aws.sim_send")?,
         type_args: [message_ty],
         has_member: false,
         member: "",
         args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
     })
     let live = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "aws.live_send")?,
+        callee: std.meta.declared_use(s, "notation.aws.live_send")?,
         type_args: [message_ty],
         has_member: false,
         member: "",
         args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
     })
     let live_needs: Vec<std.meta.Ty> = []
-    let service_names: Vec<str> = ["aws.Client", "std.sys.Clock", "std.sys.Env", "std.sys.Stdio"]
+    let service_names: Vec<str> = ["notation.aws.Client", "std.sys.Clock", "std.sys.Env", "std.sys.Stdio"]
     for name in service_names {
         live_needs.push(std.meta.named_ty(mut b, std.meta.declared_use(s, name)?))
     }
-    let declare_fn = std.meta.declared_use(s, "aws.declare_queue")?
+    let declare_fn = std.meta.declared_use(s, "notation.aws.declare_queue")?
     let with_options = std.meta.push_expr(mut b, .Call {
         callee: declare_fn,
         type_args: [message_ty],
@@ -159,7 +159,7 @@ priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
         member: "",
         args: [std.meta.read_arg(id_e), std.meta.read_arg(path_e), std.meta.read_arg(first)],
     })
-    let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.QueueOptions.default")?, [])
+    let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.QueueOptions.default")?, [])
     let plain = std.meta.push_expr(mut b, .Call {
         callee: declare_fn,
         type_args: [message_ty],

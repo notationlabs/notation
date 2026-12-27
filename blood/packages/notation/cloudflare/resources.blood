@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // Finds the operations of a resource by its type.
 

@@ -1,4 +1,4 @@
-namespace aws.function
+namespace notation.aws.function
 
 // TypeScript: packages/aws/src/resources/lambda/lambda.ts
 
@@ -46,8 +46,8 @@ pub fn lambda(
     method: str,
     path: str,
     params: Map<str, std.json.Value>,
-) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
-    aws.rest_call("lambda", method, path, params)?
+) -> std.json.Value needs { notation.aws.Client } fails { notation.Fault } {
+    notation.aws.rest_call("lambda", method, path, params)?
 }
 
 /// Check the file against the deployed hash before sending the code.
@@ -57,7 +57,7 @@ priv fn send_code(
     path: str,
     move params: Map<str, std.json.Value>,
     in_code: bool,
-) needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+) needs { notation.aws.Client, std.sys.Fs } fails { notation.Fault } {
     let zip = i.text("CodeFilePath")
     let bytes = std.sys.Fs.read(zip) catch {
         std.sys.IoError { .. } => fail .Refused("could not read $zip"),
@@ -73,7 +73,7 @@ priv fn send_code(
     } else {
         params.insert("ZipFile", notation.at(notation.value(code), "ZipFile"))
     }
-    let _ = aws.send(aws.Call {
+    let _ = notation.aws.send(notation.aws.Call {
         service: "lambda",
         method: method.clone(),
         path: path.clone(),
@@ -84,7 +84,7 @@ priv fn send_code(
 
 pub fn create(
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.aws.Client, std.sys.Fs } fails { notation.Fault } {
     let names = settings()
     names.push("FunctionName")
     names.push("PackageType")
@@ -98,11 +98,11 @@ pub fn create(
 }
 
 /// Waits until the function runs the last code and settings that it was given.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let name = i.text("FunctionName")
     for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
         if attempt > 1 {
-            aws.Client.wait(1000)
+            notation.aws.Client.wait(1000)
         }
         let result = lambda("GET", "$API/$name", Map.new())?
         let config = notation.at(result, "Configuration")
@@ -201,7 +201,7 @@ priv fn environment(values: Map<str, std.json.Value>) -> std.json.Value {
 
 // UpdateFunctionConfiguration replaces every variable. Copy unchanged
 // credentials from the function, inside the provider call only.
-pub fn inherit_environment(i: notation.Instance) -> notation.Instance needs { aws.Client } fails { notation.Fault } {
+pub fn inherit_environment(i: notation.Instance) -> notation.Instance needs { notation.aws.Client } fails { notation.Fault } {
     let values = notation.members(notation.at(i.params.get_cloned("Environment") ?? .Null, "Variables"))
     let keys = [key.clone() for key in values.keys_view() if (values.get_cloned(key) ?? .Null).get_view("$$credential").is_some()]
     if keys.is_empty() { return i.clone() }
@@ -237,13 +237,13 @@ priv fn read_vpc(current: std.json.Value, desired: std.json.Value) -> Option<std
     .Some(notation.value(notation.pick(notation.members(current), fields)))
 }
 
-priv fn set_tags(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+priv fn set_tags(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let result = lambda("GET", "$API/${i.text("FunctionName")}", Map.new())?
     let arn = notation.at(result, "Configuration.FunctionArn").as_str() ?? fail .Refused("Lambda returned no function ARN")
-    let path = "/2017-03-31/tags/${aws.percent(arn)}"
+    let path = "/2017-03-31/tags/${notation.aws.percent(arn)}"
     let current = notation.members(notation.at(result, "Tags"))
     let desired = notation.members(i.params.get_cloned("Tags") ?? .Null)
-    let removed = ["tagKeys=${aws.percent(key)}" for key in current.keys_view() if !desired.contains(key)]
+    let removed = ["tagKeys=${notation.aws.percent(key)}" for key in current.keys_view() if !desired.contains(key)]
     if !removed.is_empty() {
         let _ = lambda("DELETE", "$path?${std.text.join(removed, "&")}", Map.new())?
     }
@@ -255,7 +255,7 @@ priv fn set_tags(i: notation.Instance) needs { aws.Client } fails { notation.Fau
 pub fn update(
     i: notation.Instance,
     changed: Vec<str>,
-) needs { aws.Client, std.sys.Fs } fails { notation.Fault } {
+) needs { notation.aws.Client, std.sys.Fs } fails { notation.Fault } {
     let name = i.text("FunctionName")
     if changed.contains("Environment") {
         check_environment(i)?
@@ -297,6 +297,6 @@ pub fn update(
     }
 }
 
-pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let _ = lambda("DELETE", "$API/${i.text("FunctionName")}", Map.new())?
 }

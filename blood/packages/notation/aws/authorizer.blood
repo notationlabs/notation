@@ -1,13 +1,13 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/api-gateway/auth.ts
 
 /// Makes a struct the claims of a token:
 ///
-///     @derive(aws.Claims)
+///     @derive(notation.aws.Claims)
 ///     pub struct User {
 ///         pub sub: str
-///         @aws.Claims(name: "cognito:groups")
+///         @notation.aws.Claims(name: "cognito:groups")
 ///         pub groups: Vec<str>
 ///     }
 ///
@@ -20,7 +20,7 @@ namespace aws
 @deriver(
     derive_claims,
     attrs: ClaimsAttrs,
-    outputs: ["default", "impl aws.Lambda for {T}"],
+    outputs: ["default", "impl notation.aws.Lambda for {T}"],
     uses: [Lambda, std.Option, std.Vec, read_claim, read_claim_list],
 )
 pub trait Claims {
@@ -60,7 +60,7 @@ priv fn claims_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         let name_e = std.meta.str_lit(mut b, name)
         let is_list = std.meta.instance_item(s, f.ty, "std.Vec") is .Some(item) && std.meta.is_str(s, item)
         let read = if is_list {
-            std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.read_claim_list")?, [
+            std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.read_claim_list")?, [
                 std.meta.read_arg(claims),
                 std.meta.read_arg(name_e),
             ])
@@ -71,7 +71,7 @@ priv fn claims_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
             }
             let quoted_e = std.meta.bool_lit(mut b, quoted)
             let call = std.meta.push_expr(mut b, .Call {
-                callee: std.meta.declared_use(s, "aws.read_claim")?,
+                callee: std.meta.declared_use(s, "notation.aws.read_claim")?,
                 type_args: [f.ty],
                 has_member: false,
                 member: "",
@@ -93,7 +93,7 @@ priv fn claims_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
                 std.meta.ImplFn { name: "from_token", overflow: .Default, body: made },
             ],
         },
-        .Impl { trait_def: std.meta.declared_use(s, "aws.Lambda")?, self_type: self_ty, fns: [] },
+        .Impl { trait_def: std.meta.declared_use(s, "notation.aws.Lambda")?, self_type: self_ty, fns: [] },
     ])
 }
 

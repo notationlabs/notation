@@ -12,7 +12,7 @@ priv fn write_program(manifest: notation.Manifest) needs { std.sys.Fs, std.sys.P
 Package {
     name: "$name"
     entry: "$name.main"
-    deps: [Dep { name: "$package" }, Dep { name: "notation" }]
+    deps: [Dep { name: "$package", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
 }
 """)?
         std.sys.write_text("$dir/main.blood", program(name, manifest.functions))?
@@ -35,18 +35,18 @@ priv fn program(name: str, functions: Vec<notation.Function>) -> str {
 // Written by sim.
 namespace $name
 
-priv layer Environment: cloudflare.Env needs { notation.Sim } {
+priv layer Environment: notation.cloudflare.Env needs { notation.Sim } {
     fn invoke(binding: str, action: str, payload: str) -> str {
         if action == "fetch" {
-            cloudflare.begin_fetch(binding, payload)
-            return cloudflare.end_fetch(dispatch())
+            notation.cloudflare.begin_fetch(binding, payload)
+            return notation.cloudflare.end_fetch(dispatch())
         }
         if action == "rpc" {
-            cloudflare.begin_rpc(binding, payload)
-            return cloudflare.end_rpc(dispatch())
+            notation.cloudflare.begin_rpc(binding, payload)
+            return notation.cloudflare.end_rpc(dispatch())
         }
-        provide { cloudflare.Env.Sim } {
-            cloudflare.Env.invoke(binding, action, payload)
+        provide { notation.cloudflare.Env.Sim } {
+            notation.cloudflare.Env.invoke(binding, action, payload)
         }
     }
 }
@@ -63,7 +63,7 @@ priv fn dispatch() -> notation.Reply needs { notation.Sim } {
     for f in functions {
         let run = "${f.path}.handle(call.request)"
         if !f.needs.is_empty() {
-            let layers = std.text.join([if need == "cloudflare.Env" { "Environment" } else { "$need.Sim" } for need in f.needs], ", ")
+            let layers = std.text.join([if need == "notation.cloudflare.Env" { "Environment" } else { "$need.Sim" } for need in f.needs], ", ")
             run = "provide { $layers } { $run }"
         }
         out.push("\n    if call.function == \"${f.id}\" {\n")

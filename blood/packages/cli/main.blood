@@ -3,6 +3,7 @@ namespace notation.cli
 // TypeScript: packages/cli/src/index.ts
 
 const USAGE: str = """
+notation new <dir> create an app with an API and a Lambda function
 notation compile   build the app without deploying it
 notation graph     print the graph and answer requests for params
 notation viz       print a link to a diagram of the app
@@ -495,8 +496,8 @@ priv fn start(request: Request) needs {
             return
         }
         provide {
-            aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
-            Cloud.Live(cloudflare.container_image.docker_paths()), Cloud.Providers(true),
+            notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+            Cloud.Live(notation.cloudflare.container_image.docker_paths()), Cloud.Providers(true),
             FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy | .Destroy),
         } {
             once(request, declared()?)?
@@ -505,8 +506,8 @@ priv fn start(request: Request) needs {
     }
     if request.live || request.command is .Graph {
         provide {
-            aws.Client.Curl(aws.settings()), cloudflare.Client.Curl(cloudflare.has_token()),
-            Cloud.Live(cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode),
+            notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+            Cloud.Live(notation.cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode),
         } {
             blood_app(request)?
         }
@@ -527,6 +528,13 @@ pub fn main() -> u8 needs {
         let args = arguments(std.os.args())
         if args.contains("--help") || args.contains("-h") || args.get_cloned(0) is .Some("help") {
             print_line(USAGE.trim())
+            return 0
+        }
+        if args.get_cloned(0) is .Some("new") {
+            if args.len() != 2 || args[1].starts_with("-") {
+                fail CliError.Usage("new needs a folder")
+            }
+            new_app(args[1])?
             return 0
         }
         let request = parse(args)?
