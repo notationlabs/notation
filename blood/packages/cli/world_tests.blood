@@ -105,13 +105,15 @@ priv enum Trouble {
     LoseReply
     /// It doesn't happen, and there is no reply.
     LoseRequest
+    /// It happens, but from then on nothing gets through in either direction.
+    GoOffline
     /// The process stops just before the effect.
     StopBefore
     /// The process stops just after the effect.
     StopAfter
 }
 
-priv fn troubles() -> Vec<Trouble> { [.Refuse, .LoseReply, .LoseRequest, .StopBefore, .StopAfter] }
+priv fn troubles() -> Vec<Trouble> { [.Refuse, .LoseReply, .LoseRequest, .GoOffline, .StopBefore, .StopAfter] }
 
 priv struct World {
     priv things: Vec<Thing> = []
@@ -123,7 +125,19 @@ priv struct World {
     priv trouble: Option<(u64, Trouble)> = .None
     /// The process is gone. Nothing that it still tries has an effect.
     priv stopped: bool = false
-    priv locked: bool = false
+    priv offline: bool = false
+    /// How long a call to the cloud can take, in milliseconds.
+    priv latency: u64 = 0
+    /// How many calls are in progress, and the most that ever were.
+    priv busy: u64 = 0
+    priv busiest: u64 = 0
+    /// Whether the deploy holds a lease that it has to renew.
+    priv leased: bool = false
+    priv renewals: u64 = 0
+    /// The effect after which another deploy has the lease.
+    priv evicted_at: Option<u64> = .None
+    /// The changes that this deploy still made to the cloud after that.
+    priv late_calls: u64 = 0
     /// The changes to the cloud since the last `start`.
     priv calls: Vec<str> = []
     /// What a correct engine never asks for, whatever went wrong before.
@@ -208,14 +222,21 @@ priv fn next_effect(mut world: World) -> Option<Trouble> {
         if planned.1 == .StopBefore || planned.1 == .StopAfter {
             world.stopped = true
         }
+        if planned.1 == .GoOffline { world.offline = true }
         return .Some(planned.1)
     }
     .None
 }
 
-priv fn change_cloud(mut world: World, i: notation.Instance, call: CloudCall) -> Map<str, std.json.Value> fails { notation.Fault } {
+priv fn reach_cloud(world: World) fails { notation.Fault } {
     if world.stopped { fail .Refused("the process stopped") }
+    if world.offline { fail .Unknown("no network") }
+}
+
+priv fn change_cloud(mut world: World, i: notation.Instance, call: CloudCall) -> Map<str, std.json.Value> fails { notation.Fault } {
+    reach_cloud(world)?
     let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
+    if evicted(world) { world.late_calls += 1 }
     let trouble = next_effect(mut world)
     match trouble {
         .Some(.Refuse) => fail .Refused("the cloud refused ${i.id}"),
@@ -237,6 +258,10 @@ priv fn change_cloud(mut world: World, i: notation.Instance, call: CloudCall) ->
     output
 }
 
+priv fn evicted(world: World) -> bool {
+    world.evicted_at is .Some(at) && world.effects >= at
+}
+
 priv fn stopped_error() -> EngineError {
     EngineError { message: "the process stopped", stop: true }
 }
@@ -244,8 +269,10 @@ priv fn stopped_error() -> EngineError {
 /// State never half applies. A store that can't confirm a write stops the
 /// deploy, whether or not it wrote.
 priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { EngineError } {
-    if world.stopped { fail stopped_error() }
+    if world.stopped || evicted(world) { fail stopped_error() }
     let trouble = next_effect(mut world)
+    // The local store still works without a network.
+    if trouble is .Some(.GoOffline) { trouble = .None }
     if trouble is .Some(kind) && kind != .StopAfter && kind != .LoseReply {
         world.stopped = true
         fail stopped_error()
@@ -274,6 +301,8 @@ priv shareable service Lab {
     fn world() -> World
     fn put(world: World)
     fn draw(count: u64) -> Vec<u8>
+    fn enter(entering: bool)
+    fn renewed()
 }
 
 priv fn open_world() -> std.sync.Shared<std.sync.Mutex<World>> {
@@ -304,6 +333,17 @@ priv layer LabWorld(): Lab {
         std.sync.Shared.with_mutex(cell) { mut world => world = next.clone() }
     }
 
+    fn renewed() {
+        std.sync.Shared.with_mutex(cell) { mut world => world.renewals += 1 }
+    }
+
+    fn enter(entering: bool) {
+        std.sync.Shared.with_mutex(cell) { mut world =>
+            if entering { world.busy += 1 } else { world.busy -= 1 }
+            if world.busy > world.busiest { world.busiest = world.busy }
+        }
+    }
+
     fn draw(count: u64) -> Vec<u8> {
         std.sync.Shared.with_mutex(cell) { mut world =>
             world.drawn += 1
@@ -312,7 +352,17 @@ priv layer LabWorld(): Lab {
     }
 }
 
-priv layer SimulatedCloud: Cloud needs { Lab } {
+/// Waits for part of the time that a call takes, so that others can run.
+priv fn travel(starts: bool) needs { Lab, std.sys.Clock } {
+    let world = Lab.world()
+    if world.latency == 0 { return }
+    let delay = Lab.draw(1)[0].to_u64() * 7919 % world.latency
+    if starts { Lab.enter(true) }
+    std.time.sleep(std.time.millis(delay.to_i64()))
+    if !starts { Lab.enter(false) }
+}
+
+priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     fn kind(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         if shape_of(kind) is .Some(shape) { .Some(test_kind(shape)) } else { .None }
     }
@@ -320,6 +370,8 @@ priv layer SimulatedCloud: Cloud needs { Lab } {
     fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { i.params.clone() }
 
     fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
         Created { output: Lab.change(i, .Create)? }
     }
 
@@ -329,7 +381,7 @@ priv layer SimulatedCloud: Cloud needs { Lab } {
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         let world = Lab.world()
-        if world.stopped { fail .Refused("the process stopped") }
+        reach_cloud(world)?
         let found = world.things.find({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })
             ?? fail .NotFound("${i.id} isn't there")
         let key: Map<str, std.json.Value> = Map.new()
@@ -339,17 +391,21 @@ priv layer SimulatedCloud: Cloud needs { Lab } {
 
     fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
         let world = Lab.world()
-        if world.stopped { fail .Refused("the process stopped") }
+        reach_cloud(world)?
         let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
         let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
         Observation { output: world.things[at].outputs() }
     }
 
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
         let _ = Lab.change(i, .Update(changed.clone()))?
     }
 
     fn delete(i: notation.Instance, _dependents: Vec<notation.Dependent>, _retired: bool) fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
         let _ = Lab.change(i, .Delete)?
     }
 
@@ -364,9 +420,13 @@ priv layer SimulatedState: State needs { Lab } {
     }
     fn write(record: Record) fails { EngineError } { Lab.store(record.id, .Some(record.clone()))? }
     fn remove(id: str) fails { EngineError } { Lab.store(id, .None)? }
-    fn lock() -> Option<std.time.Duration> fails { EngineError } { .None }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        if Lab.world().leased { .Some(std.time.millis(RENEW_MILLIS)) } else { .None }
+    }
     fn renew() fails { EngineError } {
-        if Lab.world().stopped { fail stopped_error() }
+        let world = Lab.world()
+        if world.stopped || evicted(world) { fail stopped_error() }
+        Lab.renewed()
     }
     fn unlock() {}
 }
@@ -400,6 +460,39 @@ priv layer SilentProgress: Progress {
 
 priv layer DrawnBytes: std.sys.Random needs { Lab } {
     fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Lab.draw(n) }
+}
+
+/// Resolves the refs of a scenario without `resolve_params`, which can start
+/// a program to run the checks of an app. The VM runs no programs.
+priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
+    fn manifest() -> notation.Manifest fails { EngineError } { fail EngineError { message: "not used" } }
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } { wanted.clone() }
+    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {}
+    fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
+    fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { EngineError } {}
+    fn params(resource: notation.Resource, known: Map<str, notation.Instance>, _evaluation: Evaluation) -> Inputs fails { EngineError } {
+        let params: Map<str, std.json.Value> = Map.new()
+        for (name, value) in entries(resource.params) {
+            if !(value is .List { .. }) {
+                params.insert(name.clone(), value.clone())
+                continue
+            }
+            let resolved: Vec<std.json.Value> = []
+            for ref in notation.references(value, false) {
+                let found = known.get_cloned(ref.resource)
+                resolved.push(if found is .Some(i) { Cloud.output(i, ref.name) ?? unknown() } else { unknown() })
+            }
+            params.insert(name.clone(), notation.value(resolved))
+        }
+        Inputs { config: params.clone(), params }
+    }
+}
+
+/// The same, with tasks that take turns on virtual time. Only a test with a
+/// `std.Tape` parameter runs in the VM, where forks are fibers.
+priv layer ParallelSimulation = {
+    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, NoCredentials, SilentProgress, DrawnBytes,
+    std.tasks.SimClock, std.sys.Process.Test, std.tasks.Tasks.Deterministic
 }
 
 /// Everything that the engine needs. A test provides this once, and `Lab.put`

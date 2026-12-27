@@ -55,7 +55,7 @@ priv fn recovers(mut t: std.Tape) -> bool needs { Tools, Lab } {
     let refused = !run_deploy(next).is_empty()
     let effects = Lab.world().effects
     if refused || effects == 0 { return true }
-    let trouble = troubles()[t.pick(5)]
+    let trouble = troubles()[t.pick(6)]
     let at = 1 + t.pick(effects)
     let after = match t.pick(4) {
         3 => old.clone(),
@@ -74,7 +74,7 @@ priv fn recovers(mut t: std.Tape) -> bool needs { Tools, Lab } {
     if failure.contains("still exists at the same key") { after = next.clone() }
     if broken.is_empty() && t.pick(3) == 2 {
         // The deploy that recovers can go wrong too.
-        arm(.Some((1 + t.pick(8), troubles()[t.pick(5)])))
+        arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
         broken = damage(after, run_deploy(after))
     }
     let recovered = if broken.is_empty() { settle(after) } else { "" }
@@ -106,10 +106,10 @@ test "destroy leaves nothing behind, however often it is interrupted" (seed: u64
             if t.pick(2) == 1 {
                 // The deploy before it can leave unfinished and retired instances.
                 app = drawn_change(mut t, app)
-                arm(.Some((1 + t.pick(10), troubles()[t.pick(5)])))
+                arm(.Some((1 + t.pick(10), troubles()[t.pick(6)])))
                 let _ = run_deploy(app)
             }
-            arm(.Some((1 + t.pick(8), troubles()[t.pick(5)])))
+            arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
             let first = run_destroy(app)
             // Within a loop, destroy tries the next delete even after a refusal,
             // and relies on the cloud to refuse it too if it isn't safe.

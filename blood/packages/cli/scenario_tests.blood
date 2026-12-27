@@ -223,8 +223,14 @@ priv fn run_plan(app: Vec<Part>) -> Result<Vec<str>, str> needs { Tools } {
 priv fn arm(trouble: Option<(u64, Trouble)>) needs { Lab } {
     let world = Lab.world()
     world.effects = 0
-    world.trouble = trouble.clone()
+    world.trouble = trouble
+    world.evicted_at = .None
+    world.late_calls = 0
+    world.renewals = 0
+    world.busy = 0
+    world.busiest = 0
     world.stopped = false
+    world.offline = false
     world.calls = []
     Lab.put(world)
 }
