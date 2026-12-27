@@ -1,6 +1,6 @@
 # Notation in Blood
 
-Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Switching a deployed app](playground/docs/14-typescript.md#switching-a-deployed-app) before moving an existing deployment.
+Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Moving from TypeScript](docs/core/moving-from-typescript.md) before moving an existing deployment.
 
 ## Try the orders example
 
@@ -18,9 +18,9 @@ notation plan
 sim GET /status
 ```
 
-The [simulator](playground/docs/13-simulator.md) runs the handlers on your machine. A plain `notation deploy` writes to `.notation/fake`. Add `--live` to use your cloud account.
+The [simulator](docs/cli/sim.md) runs the handlers on your machine. A plain `notation deploy` writes to `.notation/fake`. Add `--live` to use your cloud account.
 
-For the interactive shop and the docs, run `node blood/playground/server.mjs` at the repository root and open [localhost:4700](http://localhost:4700).
+The [Blood quickstart](docs/core/quickstart.md) follows an order through the shop. On the Deploy documentation site, choose **Blood** or **TypeScript** to see the same topic in either language.
 
 ## Start an app from this checkout
 
@@ -39,14 +39,14 @@ pnpm run sim GET /todos
 
 Start with `app/infra/api.blood` for the route and `app/runtime/todos.blood` for the handler. The simulator supplies one example todo. The live handler fetches todos from JSONPlaceholder. Both use the service in `app/shared/todos.blood`.
 
-For a live deploy, install Clang, Zig and zip. Set your AWS credentials and `AWS_REGION`. The starter uses [shared state](playground/docs/11-config.md#shared-state) on Cloudflare, so set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` too. Run `pnpm run deploy --live`. The first deploy saves the state token in the ignored file `app/.env` and writes the store URL to `app/main.blood`. Keep the token private and commit the URL.
+For a live deploy, install Clang, Zig and zip. Set your AWS credentials and `AWS_REGION`. The starter uses [shared state](docs/core/state.md#shared-state) on Cloudflare, so set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` too. Run `pnpm run deploy --live`. The first deploy saves the state token in the ignored file `app/.env` and writes the store URL to `app/main.blood`. Keep the token private and commit the URL.
 
 Use `pnpm run notation plan --live --engine typescript` to check the deployment with the TypeScript engine. Run `pnpm run destroy --live` to remove the app's resources. The shared store remains available to other stages.
 
 ## Learn the model
 
-- [Declare a queue and an API](playground/docs/01-start.md)
-- [Configure stages, state and credentials](playground/docs/11-config.md)
-- [Use the CLI](playground/docs/12-cli.md)
-- [Compare the TypeScript and Blood APIs](playground/docs/14-typescript.md)
-- [Follow a declaration through the engine](playground/docs/15-seams.md)
+- [Declare a queue and an API](docs/core/declarations.md)
+- [Configure stages, state and credentials](docs/core/project-config.md)
+- [Use the CLI](docs/cli/overview.md)
+- [Move a deployment between languages](docs/core/moving-from-typescript.md)
+- [Follow a declaration through the engine](docs/internals/architecture.md)

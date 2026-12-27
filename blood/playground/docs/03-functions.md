@@ -75,6 +75,28 @@ runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256))
 | `memory` | Megabytes | 128 |
 | `concurrency` | Copies of the function that can run at the same time | No limit of its own |
 
+## Lambda environment and permissions
+
+A handler can read the variables you declare for it.
+
+```blood
+@derive(aws.Lambda)
+pub fn greeting() -> str needs { aws.Env } fails { aws.MissingVariable } {
+    let title = aws.Env.get("TITLE")?
+    "Welcome to $title"
+}
+```
+
+Give the handler a value when you declare it. You can add more entries to an existing handle.
+
+```blood
+let page = runtime.greeting.lambda_with(env: [("TITLE", .Text("Shop"))])
+page.add_env([("ORDER_URL", .Output(orders.url()))])
+page.add_policy([orders.grant([.SendMessage])])
+```
+
+Here `orders` is a queue. Use a queue service in `needs` to have Notation supply the URL and grant together. Use `.Secret(key)` for a [credential](/docs/config). The simulator can read a text binding. It stops if a function tries to read a credential or an output that needs a deployment.
+
 ## External Lambda code
 
 Pass `aws.lambda` a file or a ZIP from another build. The path starts in the app's folder.

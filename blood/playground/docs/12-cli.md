@@ -121,7 +121,7 @@ Sometimes the provider needs a dependent deleted first. For instance, replacing 
 
 When a provider can break references by deleting a resource, look for `brokenDependents` in the plan. It lists the resources whose references may stop working until deploy updates them.
 
-You can give `--replace` more than once. Replacing a KV namespace or an R2 bucket also requires `--override-loss-protection <id>` for that resource. The override only applies to a replacement you request explicitly. It doesn't allow a change to an immutable setting.
+You can give `--replace` more than once. Replacing a KV namespace, R2 bucket, Vectorize index, Workflow, Artifacts namespace or Git repository also requires `--override-loss-protection <id>` for that resource. The override only applies to a replacement you request explicitly. Replacing an Artifacts namespace also deletes the managed repositories in it. Name each repository in both flags to consent to losing its commits, branches and tags.
 
 ## Supplying a credential
 

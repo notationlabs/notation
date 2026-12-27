@@ -30,6 +30,8 @@ This page lists what each part of the Blood version replaces.
 | `lambda({ id, code, handler, runtime })` | `aws.lambda(id: .., code: .File(..), handler: .., runtime: ..)`, or `.Zip(..)` for an archive |
 | `bundle({ id, entry, platform })` | `notation.bundle(id: .., entry: .., platform: .Node)` for Lambda or `.Workerd` for a Worker |
 | `timeout`, `memory` and `concurrency` in `$lambda` | The options of `lambda_with` |
+| `env` and `fn.env()` | `env: [("TITLE", .Text("Shop"))]` and `aws.Env.get("TITLE")?` |
+| `policy` and `queue.grant(...)` | `policy: [orders.grant([.SendMessage])]`, or `fn.add_policy(...)` |
 | `eventBus({ id })` and `eventBridge.schema(detail)` | A service with `@derive(aws.EventBus)` and `@aws.EventBus(id: ..)`, declared with `OrderEvents.event_bus()` |
 | `rule({ pattern, target })` | `events.order_placed.matching(..).subscribe(..)` |
 | `schedule(..)` | `aws.rate(1, .Day).subscribe(..)`, `aws.cron(..)` and `aws.once(..)` |
@@ -41,6 +43,10 @@ This page lists what each part of the Blood version replaces.
 | `addBindings(api, { FRONT: front })` | `api.add_bindings([("FRONT", .Service("front"))])` |
 | `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |
 | `$durableObject({ id: "carts", class: Cart })` | `cloudflare.durable_object(id: "carts", class_name: "Cart")` and `.DurableObject(carts)` |
+| DNS records and Worker routes | `cloudflare.dns_record(...)` and `worker.route(...)` |
+| Workflows | `worker.workflow(...)` |
+| Vectorize indexes and metadata indexes | `cloudflare.vectorize_index(...)` and `index.metadata(...)` |
+| Artifacts namespaces and Git repositories | `cloudflare.artifacts_namespace(...)` and `source.repository(...)` |
 | `container` in `$durableObject` | [The `container` option](/docs/stores) of `durable_object` or `.object` |
 | `this.ctx.container.getTcpPort(8080).fetch(req)` | `cloudflare.container.fetch(8080, url, request)?` |
 | `bindings` in `$worker` | `WorkerOptions.bindings`, available to handlers that need `cloudflare.Env` |
@@ -80,7 +86,7 @@ The functions get new code, because they are now Blood programs. The zip files a
 
 For Workers, each local file changes from a JavaScript module to a pair of modules, JavaScript and WebAssembly. Deploy updates the Worker in place. The workers.dev URL stays the same, and both versions use the same KV namespace.
 
-Going back, the TypeScript CLI's `plan` can show `may force replacement` for integrations, routes, Workers and subdomains. It doesn't know all the params until it builds the files. Once it has them, it only updates the functions and their files.
+To go back, restore the TypeScript declarations and plan against the same stage. Both engines can keep a known field, such as the Lambda package type, even when the next code hash is unknown. Check `replaceFields` in the JSON plan before deploying.
 
 Use the same app name, stage and IDs in both versions. For local state, run both in the same folder or with the same `NOTATION_DATABASE_PATH`. For [shared state](/docs/config), use the same HTTPS origin.
 

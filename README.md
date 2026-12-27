@@ -13,7 +13,7 @@
   <a href="https://discord.gg/mGzDWShPzm"><img alt="Discord" src="https://img.shields.io/discord/1154880135678406676"></a>
 </h1>
 
-Notation Deploy lets you ship infrastructure and application code as one project in TypeScript or [Blood](blood/README.md).
+Notation Deploy lets you ship infrastructure and application code as one project in TypeScript or [Blood](blood/README.md). The [TypeScript quickstart](docs/core/quickstart.md) and [Blood quickstart](blood/docs/core/quickstart.md) are available from the language switch on the Deploy docs site.
 
 [Website](https://notation.dev)<sup>↗</sup>&nbsp;•&nbsp;
 [Quick Start](#quick-start)<sup>↓</sup>&nbsp;•&nbsp;
