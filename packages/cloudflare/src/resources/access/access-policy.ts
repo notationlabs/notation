@@ -44,7 +44,8 @@ const approvalGroupSchema = v.pipe(
     email_addresses: v.exactOptional(
       v.pipe(
         v.array(emailSchema),
-        // Cloudflare drops an empty list.
+        // Cloudflare drops an empty list when the group has a Gateway list, and
+        // refuses the group otherwise.
         v.minLength(1, "Leave the list out instead of leaving it empty."),
       ),
     ),
@@ -350,8 +351,8 @@ function storedParams(
       "has ApprovalRequired, which also needs PurposeJustificationRequired: true",
     );
   }
-  // Cloudflare accepts such groups, so nothing else would say that the policy
-  // doesn't require an approval.
+  // Cloudflare stores such groups without an error, so the user wouldn't learn
+  // that the policy doesn't require an approval.
   if (
     isKnown("ApprovalRequired", "ApprovalGroups") &&
     config.ApprovalGroups?.length &&

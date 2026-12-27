@@ -421,6 +421,7 @@ describe("the schema", () => {
     ["The Access rule okta is invalid", { okta: { name: "x" } }],
     ["start or end with a space", { auth_method: { auth_method: "mfa\n" } }],
     ["start or end with a space", { login_method: { id: " x" } }],
+    ["start or end with a space", { login_method: { id: "\u0085x" } }],
     [
       "The Access rule device_posture is invalid",
       { device_posture: { integration_uid: "x", account_id: undefined } },

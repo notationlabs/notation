@@ -155,6 +155,6 @@ It outputs `PolicyId`.
 
 `notation plan` finds a policy that was changed or deleted outside Notation, and the next deploy restores it. This also clears a parameter that your code doesn't set, such as a session duration that was set in the dashboard.
 
-`AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Set these in the dashboard. Deploy doesn't notice when they change, and keeps them when it updates the policy.
+`AccessPolicy` has no parameters for browser isolation, for the independent MFA of a policy, or for the account that resolves the policy's identities. Deploy doesn't notice when they change outside Notation, and keeps them when it updates the policy.
 
 Cloudflare rewrites some values when it stores them. For example, it stores the address `192.0.2.1` as `192.0.2.1/32`. Deploy makes the same change before it compares a policy with your code, so a rule in the plan can look different from your code.

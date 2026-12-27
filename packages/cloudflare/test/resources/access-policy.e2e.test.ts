@@ -50,7 +50,10 @@ describeE2e("AccessPolicy", () => {
       ApprovalRequired: true,
       ApprovalGroups: [
         { approvals_needed: 1, email_addresses: ["Lead@example.com"] },
-        { approvals_needed: 2, email_list_uuid: nobody },
+        {
+          approvals_needed: 2,
+          email_list_uuid: "ABCDEF00-0000-4000-8000-00000000ABCD",
+        },
       ],
       ConnectionRules: {
         ssh: { usernames: ["root"], capabilities: { shell: true } },
@@ -282,6 +285,56 @@ describeE2e("AccessPolicy", () => {
     ).toMatchObject({
       include: [{ ip: { ip: "::/32" } }, { login_method: { id: "x" } }],
     });
+
+    // Cloudflare removes U+0085 and keeps U+FEFF. `trim` does the opposite.
+    const loginMethods = ["\t\n\v\f\r x \u00a0\u2028\u3000", "\u0085x\u0085"];
+    expect(
+      await send({
+        include: [...loginMethods, "\ufeffx\ufeff"].map((id) => ({
+          login_method: { id },
+        })),
+      }),
+    ).toMatchObject({
+      include: ["x", "x", "\ufeffx\ufeff"].map((id) => ({
+        login_method: { id },
+      })),
+    });
+
+    const misread = [
+      { email_domain: { domain: "@example.com" } },
+      { email_domain: { domain: "*.example.com" } },
+      { email: { email: "not an address" } },
+    ];
+    expect(await send({ include: misread })).toMatchObject({
+      include: misread,
+    });
+
+    const approval_groups = [
+      { approvals_needed: 1, email_addresses: ["a@example.com"] },
+    ];
+    const withoutApproval = await send({ approval_groups });
+    expect(withoutApproval).toMatchObject({ approval_groups });
+    expect(withoutApproval).not.toHaveProperty("approval_required");
+    const approval = {
+      purpose_justification_required: true,
+      approval_required: true,
+    };
+    const list = {
+      approvals_needed: 1,
+      email_list_uuid: "ABCDEF00-0000-4000-8000-00000000ABCD",
+    };
+    expect(
+      await send({
+        ...approval,
+        approval_groups: [{ ...list, email_addresses: [] }],
+      }),
+    ).toHaveProperty("approval_groups", [list]);
+    expect(
+      await send({
+        ...approval,
+        approval_groups: [{ approvals_needed: 1, email_addresses: [] }],
+      }),
+    ).toContain("exactly one of email_list_uuid, email_addresses");
 
     await Promise.all(
       ["deny", "non_identity", "bypass"].map(async (decision) => {
