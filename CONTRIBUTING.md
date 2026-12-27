@@ -11,6 +11,7 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test watch` | Re-run tests on change                                      |
 | `pok test e2e`   | Build, then run the end-to-end tests, except the slow tests |
 | `pok test slow`  | Run the slow tests, except the end-to-end tests             |
+| `pok test blood` | Run the built Blood CLI against a fake cloud                |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
 | `pok playground` | Run the private Blood playground on localhost               |
@@ -28,6 +29,33 @@ blood test examples/orders
 blood test examples/shop
 blood lint packages
 ```
+
+Then test the built programs as a user runs them:
+
+```sh
+pok build
+pok test blood
+```
+
+The tests are in `blood/test`. The setup builds the CLI, the simulator and a small app, and builds them again only when their sources change. Each test runs the CLI in a temp directory with real files, SQLite and signals. The tests pass `--live`, but with fake credentials. `blood/test/helpers/bin/curl` sends every cloud call to a fake cloud in the test process, so no call leaves the machine.
+
+| File                 | What its tests cover                                                             |
+| -------------------- | -------------------------------------------------------------------------------- |
+| `lifecycle.test.ts`  | An app from its first deploy to its destroy, and that deploy does what plan said |
+| `interrupt.test.ts`  | A run that is killed at a call to the cloud, then run again                      |
+| `concurrent.test.ts` | Commands that run at the same time, leases and Ctrl-C                            |
+| `state.test.ts`      | State files that are damaged, or shared with other apps and programs             |
+| `agreement.test.ts`  | That `--engine blood` and `--engine typescript` plan and record the same         |
+| `flags.test.ts`      | Wrong flags, declarations and settings                                           |
+| `starter.test.ts`    | The app that `create-notation --blood` makes                                     |
+
+`pok test slow blood` kills runs at more points, and in the middle of reads. Run it when you change the order in which the engine calls the cloud and writes its state. To run one file, pass its name to Vitest:
+
+```sh
+pnpm exec vitest run --config vitest.blood.config.ts concurrent
+```
+
+CI has no Blood compiler, so it doesn't run these tests.
 
 `blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file from the repository root and run the Blood tests:
 

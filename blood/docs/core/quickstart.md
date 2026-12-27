@@ -133,6 +133,38 @@ pub fn infra() needs { aws.Infra } {
 }
 ```
 
+```blood [app/todos_tests.blood]
+namespace starter
+
+test "GET /todos returns the todos" {
+    provide { Todos.Sim } {
+        assert runtime.todos.handle(notation.Request {}) is .Ok(body) && body.contains("Try the simulator")
+    }
+}
+
+layer Todos.Down: Todos {
+    fn list() -> Vec<Todo> fails { Unavailable } {
+        fail Unavailable {}
+    }
+}
+
+test "GET /todos fails if the todos can't be fetched" {
+    provide { Todos.Down } {
+        assert runtime.todos.handle(notation.Request {}) is .Failed(_)
+    }
+}
+
+test "the app has a route for the todos" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { aws.Provider.Program, notation.Infra.Program(notation.App { name: "todos", default_stage: "dev" }) } {
+            infra()
+        }
+        let app = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert app.resources.any({ resource => resource.id == "api-route:todo-api:GET /todos" })
+    }
+}
+```
+
 ```blood [app/package.blood]
 Package {
     name: "starter"
@@ -153,6 +185,7 @@ Workspace {
   "name": "todos",
   "scripts": {
     "tools": "notation-build-tools",
+    "test": "blood test app",
     "notation": "cd app && ../.notation/sdk/bin/notation",
     "compile": "cd app && ../.notation/sdk/bin/notation compile",
     "plan": "cd app && ../.notation/sdk/bin/notation plan",
@@ -261,6 +294,12 @@ Save the file, wait for the redeploy to finish, and re-run `curl` against `/todo
 ## Simulate locally
 
 You can test handlers and preview resource changes locally without AWS or Cloudflare calls.
+
+Run the tests in `app/todos_tests.blood`. They call the handler with a layer in place of the real API, and check that the app declares the route:
+
+```sh [Terminal]
+@pm.run("test")
+```
 
 Run the route through the [simulator](../cli/sim.md), which supplies `Todos.Sim`:
 

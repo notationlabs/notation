@@ -58,7 +58,7 @@ Running `destroy --live` can delete the current instance even when a retired ins
 Before changing any resource, each live `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>`. The hold uses a 60-second lease renewed every 15 seconds while the command runs:
 
 - **Completed or failed run** – Clears the hold immediately.
-- **Ctrl-C** – Clears the hold before exiting so a re-run can start right away.
+- **Ctrl-C** – Starts no new changes, waits for the cloud calls that are running, records their results, and clears the hold. A re-run can start right away. Press Ctrl-C again after a second to exit without waiting; the lease then expires within 60 seconds.
 - **Hard crash** – Stops renewing, so the lease expires within 60 seconds.
 
 If a second command targets the same stage while a hold is active:

@@ -128,6 +128,7 @@ export async function scaffoldApp(
       return;
     }
     console.log(`\n➜ cd ${appName}`);
+    console.log(`➜ ${run} test`);
     console.log(`➜ ${run} plan`);
     const separator = packageManager === "npm" ? " --" : "";
     console.log(`➜ ${run} sim${separator} GET /todos`);
