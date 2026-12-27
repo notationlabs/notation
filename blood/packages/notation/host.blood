@@ -102,13 +102,30 @@ pub fn clear_programs() needs { std.sys.Fs } fails { ProgramError } {
 
 /// The name in the app's `package.blood`.
 pub fn package_name() -> Option<str> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("package.blood") ?? ""
+    name_in(std.sys.Fs.read_text("package.blood") ?? "")
+}
+
+/// The `name` of the package in the text of a `package.blood`, and not the
+/// `name` of one of its dependencies.
+priv fn name_in(text: str) -> Option<str> {
+    let depth: u64 = 0
+    let named = false
     for line in text.lines() {
-        if line.trim().starts_with("name:") {
-            let parts = line.split("\"")
-            if parts.len() > 1 {
-                return .Some(parts[1].clone())
+        // The parts at odd indexes are inside quotes.
+        let parts = line.split("\"")
+        for i in 0..parts.len() {
+            if i % 2 == 1 {
+                if named { return .Some(parts[i].clone()) }
+                continue
             }
+            let code = parts[i].split("//")[0].clone()
+            for c in code.chars() {
+                if c == '{' || c == '[' { depth += 1 }
+                if (c == '}' || c == ']') && depth > 0 { depth -= 1 }
+            }
+            let field = code.trim()
+            named = depth == 1 && (field == "name:" || [" name:", "{name:", ",name:"].any({ end => field.ends_with(end) }))
+            if code.len() < parts[i].len() { break }
         }
     }
     .None

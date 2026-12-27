@@ -81,3 +81,24 @@ jobs:
           blood test packages
           blood test examples/orders
           blood test examples/shop
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "^26.15.1"
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+
+      - name: Build
+        run: pnpm exec pok build
+
+      - name: Install local bin scripts
+        run: pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+
+      - name: Test the built CLI
+        run: pnpm exec pok test blood

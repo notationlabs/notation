@@ -1,0 +1,15 @@
+namespace notation.host
+
+test "the name of a package is found however package.blood is laid out" {
+    for text in [
+        "Package { name: \"shop\" }",
+        "Package {\n    name: \"shop\"\n    entry: \"shop.main\"\n}",
+        "Package { entry: \"main\", name: \"shop\" }",
+        "Package {\n    deps: [Dep { name: \"notation\", source: .Path { path: \"../sdk\" } }]\n    name: \"shop\"\n}",
+        "// name: \"old\"\nPackage {\n    name: \"shop\" // name: \"older\"\n}",
+    ] {
+        assert name_in(text) == .Some("shop")
+    }
+    assert name_in("Package { deps: [Dep { name: \"notation\" }] }") == .None
+    assert name_in("") == .None
+}

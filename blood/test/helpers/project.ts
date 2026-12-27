@@ -75,6 +75,11 @@ export class Running {
     });
   }
 
+  async [Symbol.asyncDispose](): Promise<void> {
+    this.signal("SIGKILL");
+    await this.exited;
+  }
+
   /** Signals the CLI and every program it started, as a terminal does. */
   signal(signal: NodeJS.Signals): void {
     try {

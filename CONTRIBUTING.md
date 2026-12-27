@@ -59,6 +59,7 @@ The tests are in `blood/test`. The setup builds the CLI, the simulator and a sma
 | `agreement.test.ts`  | That `--engine blood` and `--engine typescript` plan and record the same         |
 | `flags.test.ts`      | Wrong flags, declarations and settings                                           |
 | `starter.test.ts`    | The app that `create-notation --blood` makes                                     |
+| `watch.test.ts`      | `notation watch` on edits that work, an edit that doesn't, and Ctrl-C            |
 
 `pok test slow blood` kills runs at more points, and in the middle of reads. Run it when you change the order in which the engine calls the cloud and writes its state. To run one file, pass its name to Vitest:
 
@@ -66,7 +67,7 @@ The tests are in `blood/test`. The setup builds the CLI, the simulator and a sma
 pnpm exec vitest run --config vitest.blood.config.ts concurrent
 ```
 
-CI doesn't run these tests.
+CI runs these tests, but not the slow ones.
 
 `blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file from the repository root and run the Blood tests:
 
