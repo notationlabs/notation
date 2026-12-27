@@ -412,6 +412,8 @@ describe("the schema", () => {
     ],
     ["without an @ or a *", { email_domain: { domain: "@example.com" } }],
     ["without an @ or a *", { email_domain: { domain: "*.example.com" } }],
+    ["must be a domain", { email_domain: { domain: "example.com\u0085" } }],
+    ["must be an email", { email: { email: "a@example.com\u0085" } }],
     ["not as ::ffff:192.0.2.1", { ip: { ip: "::ffff:192.0.2.1" } }],
     ["two letters", { geo: { country_code: "GBR" } }],
     [
