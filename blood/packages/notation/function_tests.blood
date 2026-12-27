@@ -1,0 +1,66 @@
+namespace notation
+
+@derive(std.Json)
+priv struct Basket { priv items: Vec<str> }
+
+@derive(std.Json, Error)
+@Error(status: 409)
+pub struct Full { pub size: u64 }
+
+@derive(aws.Lambda)
+priv fn add_to(
+    basket: str, @aws.Lambda(header: "X-Count") count: Option<u64>, gift: Option<bool>, body: Basket,
+) -> str fails { Full } {
+    if body.items.len() > 2 {
+        fail Full { size: body.items.len() }
+    }
+    "$basket ${count ?? 1} ${gift ?? false} ${std.text.join(body.items, "+")}"
+}
+
+@derive(aws.Lambda)
+priv fn tidy() {}
+
+priv fn basket_request(body: str) -> Request {
+    let request = Request { body: body.clone() }
+    request.path.insert("basket", "b 1")
+    request
+}
+
+priv fn reply_of(request: Request) -> (u64, str) {
+    let response = add_to.handle(request).http_response()
+    (response.status, response.body)
+}
+
+test "a handler gets its arguments from the path, query, headers and body" {
+    let request = basket_request(r#"{"items":["tea","mug"]}"#)
+    assert reply_of(request) == (200, "\"b 1 1 false tea+mug\"")
+    request.headers.insert("x-count", "3")
+    request.query.insert("gift", "true")
+    assert reply_of(request) == (200, "\"b 1 3 true tea+mug\"")
+}
+
+test "a request that a handler can't read gets a 400 that says which part" {
+    let request = basket_request("{}")
+    assert reply_of(request) == (400, r#"{"error":"UnreadableEvent"}"#)
+    request.headers.insert("x-count", "-1")
+    assert reply_of(request) == (400, r#"{"error":"UnreadableParameter","name":"count"}"#)
+    assert reply_of(Request {}).1.contains("\"basket\"")
+}
+
+test "a handler's own error has its status, and nothing returned is null" {
+    assert reply_of(basket_request(r#"{"items":["a","b","c"]}"#)) == (409, r#"{"error":"Full","size":3}"#)
+    assert tidy.handle(Request {}) is .Ok("null")
+}
+
+test "the infrastructure knows what a function takes" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { aws.Provider.Program, Infra.Program(App { name: "shop", default_stage: "dev" }) } {
+            let node = add_to.lambda()
+            assert node.id.text() == "add_to"
+        }
+        let manifest = std.json.decode<Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        let function = manifest.functions[0].clone()
+        assert function.path == "notation.add_to" && function.kind == "Lambda"
+        assert function.params == ["basket", "gift"] && function.body == .Some("body")
+    }
+}
