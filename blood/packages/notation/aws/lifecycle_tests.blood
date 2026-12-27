@@ -1,0 +1,441 @@
+namespace aws
+
+// Every AWS type against a scripted account: what a read reports for a resource
+// that is there, and what each operation reports when a call of it gets no
+// answer. There are no calls to AWS.
+
+/// An answer to `route`: the operation of a JSON or form API, such as
+/// `CreateRole`, or the method and path of a REST API.
+priv struct Route {
+    priv route: str
+    priv status: u64 = 200
+    priv body: str
+}
+
+priv fn ok(route: str, body: str) -> Route {
+    Route { route: route.clone(), body: body.clone() }
+}
+
+priv fn missing(route: str, error: str) -> Route {
+    Route { route: route.clone(), status: 400, body: "{\"__type\":\"$error\",\"message\":\"no\"}" }
+}
+
+priv struct Scenario {
+    priv name: str
+    priv kind: str
+    /// What the code declares, with the refs resolved.
+    priv params: str
+    /// What AWS chose, which a read and a delete have in the state.
+    priv ids: str = "{}"
+    /// The account before a create.
+    priv empty: Vec<Route> = []
+    /// The account that has the resource.
+    priv there: Vec<Route> = []
+}
+
+@derive(Copy, Eq)
+priv enum Break {
+    NoAnswer
+    ServerError
+}
+
+priv struct Fake {
+    priv before: Vec<Route>
+    priv after: Vec<Route>
+    /// The number of the call that breaks, from 0.
+    priv at: u64
+    priv how: Break
+    priv calls: Vec<str> = []
+    /// Whether each call changes something.
+    priv writes: Vec<bool> = []
+    /// The calls that no route answers.
+    priv unknown: Vec<str> = []
+}
+
+priv fn route_of(call: Call) -> str {
+    for header in call.headers {
+        if header.starts_with("x-amz-target: ") {
+            let parts = header.split(".")
+            return parts[parts.len() - 1].clone()
+        }
+    }
+    if call.body.starts_with("Action=") {
+        let form = call.body.replace("Action=", "")
+        let parts = form.split("&")
+        return parts[0].clone()
+    }
+    "${call.method} ${call.path.split("?")[0]}"
+}
+
+priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault> {
+    let route = route_of(call)
+    let n = fake.calls.len()
+    let write = !call.query && call.method != "GET"
+    let routes = if fake.writes.contains(true) { fake.after.clone() } else { fake.before.clone() }
+    fake.calls.push(route.clone())
+    fake.writes.push(write)
+    if n == fake.at {
+        return match fake.how {
+            .NoAnswer => .Err(.Unknown("no answer")),
+            .ServerError => .Ok(Answer { status: 500, error: "", body: missing("", "Boom").body.clone() }),
+        }
+    }
+    for entry in routes {
+        if entry.route == route {
+            return .Ok(Answer { status: entry.status, error: "", body: entry.body.clone() })
+        }
+    }
+    if write {
+        return .Ok(Answer { status: 200, error: "", body: "{}" })
+    }
+    fake.unknown.push(route.clone())
+    .Ok(Answer { status: 400, error: "", body: missing("", "Unscripted").body.clone() })
+}
+
+priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Client {
+    fn aws_region() -> str { "eu-west-1" }
+
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        match (std.sync.Shared.with_mutex(fake) { mut f => f.answer(call) }) {
+            .Ok(answer) => Answer { status: answer.status, error: answer.error.clone(), body: answer.body.clone() },
+            .Err(fault) => fail fault.clone(),
+        }
+    }
+
+    fn wait(milliseconds: u64) {}
+}
+
+@derive(Copy, Eq)
+priv enum Op {
+    Create
+    Read
+    Update
+    Delete
+}
+
+priv struct Run {
+    /// `ok`, `NotFound`, `Exists`, `Unknown` or `Refused`.
+    priv result: str
+    priv message: str = ""
+    priv output: Map<str, std.json.Value> = Map.new()
+    priv calls: Vec<str>
+    priv writes: Vec<bool>
+    priv unknown: Vec<str>
+}
+
+priv fn fields(text: str) -> Map<str, std.json.Value> {
+    notation.members((try std.json.Value.parse(text)).ok() ?? .Null)
+}
+
+priv fn resource(s: Scenario, with_ids: bool) -> notation.Instance {
+    let params = fields(s.params)
+    let outputs = if with_ids { fields(s.ids) } else { Map.new<str, std.json.Value>() }
+    notation.Instance { id: "x", kind: "aws/${s.kind}", params, outputs }
+}
+
+priv fn fault_name(fault: notation.Fault) -> str {
+    match fault {
+        .NotFound(_) => "NotFound",
+        .Exists(_) => "Exists",
+        .Unknown(_) => "Unknown",
+        .Refused(_) => "Refused",
+    }
+}
+
+priv fn perform(
+    op: Op, i: notation.Instance,
+) -> Result<Map<str, std.json.Value>, notation.Fault> needs { Client, std.sys.Fs } {
+    try {
+        match op {
+            .Create => create(i)?,
+            .Read => read(i)?,
+            .Update => {
+                let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
+                update(i, kind.updatable)?
+                Map.new<str, std.json.Value>()
+            },
+            .Delete => {
+                delete(i)?
+                Map.new<str, std.json.Value>()
+            },
+        }
+    }
+}
+
+const ZIP: str = "not really a zip"
+
+priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer) -> Run needs { std.sys.Fs } {
+    std.sys.write_text("code.zip", ZIP) catch {
+        std.sys.IoError { .. } => assert false,
+    }
+    // A create starts from an empty account, and a write shows what is there.
+    let before = if op == .Create { s.empty.clone() } else { s.there.clone() }
+    let shared = std.sync.Shared.new_mutex(Fake { before, after: s.there.clone(), at, how })
+    let ran = Run { result: "ok", calls: [], writes: [], unknown: [] }
+    provide { Client.Scripted(std.sync.Shared.share(shared)) } {
+        match (perform(op, resource(s, op != .Create))) {
+            .Ok(output) => ran.output = output.clone(),
+            .Err(fault) => {
+                ran.result = fault_name(fault)
+                ran.message = fault.message()
+            },
+        }
+    }
+    std.sync.Shared.with_mutex(shared) { mut f =>
+        ran.calls = f.calls.clone()
+        ran.writes = f.writes.clone()
+        ran.unknown = f.unknown.clone()
+    }
+    std.sync.Shared.release_mutex(move shared)
+    ran
+}
+
+priv fn role_xml() -> str {
+    let trust = percent(TRUST)
+    "<GetRoleResponse><Role><Path>/</Path><RoleName>r</RoleName><RoleId>AROA1</RoleId><Arn>arn:aws:iam::1:role/r</Arn><CreateDate>2026-01-02T03:04:05Z</CreateDate><AssumeRolePolicyDocument>$trust</AssumeRolePolicyDocument><MaxSessionDuration>3600</MaxSessionDuration><Description>runs f</Description></Role></GetRoleResponse>"
+}
+
+const TRUST: str = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}"#
+const POLICY: str = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"logs:PutLogEvents","Resource":"*"}]}"#
+
+priv fn lambda_scenario() -> Scenario {
+    let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(ZIP)), .Standard)
+    let declared = "\"FunctionName\":\"f\",\"Role\":\"arn:aws:iam::1:role/r\",\"Handler\":\"index.handler\",\"Runtime\":\"nodejs22.x\",\"Timeout\":3,\"MemorySize\":128,\"CodeSha256\":\"$hash\",\"PackageType\":\"Zip\",\"Architectures\":[\"x86_64\"],\"Environment\":{\"Variables\":{\"A\":\"b\"}}"
+    let found = "{\"Configuration\":{$declared,\"FunctionArn\":\"arn:aws:lambda:eu-west-1:1:function:f\",\"RevisionId\":\"v\",\"State\":\"Active\",\"LastUpdateStatus\":\"Successful\",\"EphemeralStorage\":{\"Size\":512},\"TracingConfig\":{\"Mode\":\"PassThrough\"},\"SnapStart\":{\"ApplyOn\":\"None\",\"OptimizationStatus\":\"Off\"}},\"Tags\":{\"team\":\"api\"}}"
+    let there: Vec<Route> = [
+        ok("GET /2015-03-31/functions/f", found),
+        ok("GET /2020-06-30/functions/f/code-signing-config", "{\"FunctionName\":\"f\"}"),
+    ]
+    Scenario {
+        name: "function", kind: "lambda/LambdaFunction",
+        params: "{$declared,\"Tags\":{\"team\":\"api\"},\"CodeFilePath\":\"code.zip\"}",
+        empty: there.clone(), there,
+    }
+}
+
+priv fn part(
+    name: str, kind: str, params: str, key: str, id: str, collection: str, found: str,
+) -> Scenario {
+    let lower = "${std.text.lower(key[0..1])}${key[1..key.len()]}"
+    Scenario {
+        name: name.clone(), kind: "apiGateway/$kind", params: params.clone(),
+        ids: "{\"$key\":\"$id\"}",
+        empty: [ok("POST /v2/apis/a1/$collection", "{\"$lower\":\"$id\"}")],
+        there: [ok("GET /v2/apis/a1/$collection/$id", found)],
+    }
+}
+
+priv fn scenarios() -> Vec<Scenario> {
+    let out: Vec<Scenario> = []
+    out.push(Scenario {
+        name: "log group", kind: "lambda/LambdaLogGroup",
+        params: r#"{"logGroupName":"/aws/lambda/f","retentionInDays":7}"#,
+        there: [ok("DescribeLogGroups", r#"{"logGroups":[{"logGroupName":"/aws/lambda/f-other"},{"logGroupName":"/aws/lambda/f","retentionInDays":7,"arn":"arn:log:*"}]}"#)],
+    })
+    out.push(Scenario {
+        name: "role", kind: "lambda/LambdaIamRole",
+        params: "{\"RoleName\":\"r\",\"Description\":\"runs f\",\"MaxSessionDuration\":3600,\"AssumeRolePolicyDocument\":${notation.value(TRUST).encode()}}",
+        there: [ok("GetRole", role_xml())],
+    })
+    let encoded = percent(POLICY)
+    out.push(Scenario {
+        name: "role policy", kind: "lambda/LambdaRolePolicy",
+        params: "{\"RoleName\":\"r\",\"PolicyName\":\"p\",\"PolicyDocument\":$POLICY}",
+        there: [ok("GetRolePolicy", "<PolicyDocument>$encoded</PolicyDocument>")],
+    })
+    out.push(Scenario {
+        name: "policy attachment", kind: "lambda/LambdaRolePolicyAttachment",
+        params: r#"{"RoleName":"r","PolicyArn":"arn:aws:iam::aws:policy/P"}"#,
+        there: [ok("ListAttachedRolePolicies", "<member><PolicyArn>arn:aws:iam::aws:policy/P</PolicyArn></member><IsTruncated>false</IsTruncated>")],
+    })
+    out.push(lambda_scenario())
+    let statement = r#"{"Statement":[{"Sid":"s","Effect":"Allow","Principal":{"Service":"sqs.amazonaws.com"},"Action":"lambda:InvokeFunction","Condition":{"ArnLike":{"AWS:SourceArn":"arn:q"}}}]}"#
+    out.push(Scenario {
+        name: "permission", kind: "lambda/LambdaPermission",
+        params: r#"{"FunctionName":"f","StatementId":"s","Action":"lambda:InvokeFunction","Principal":"sqs.amazonaws.com","SourceArn":"arn:q"}"#,
+        there: [ok("GET /2015-03-31/functions/f/policy", "{\"Policy\":${notation.value(statement).encode()}}")],
+    })
+    out.push(Scenario {
+        name: "concurrency", kind: "lambda/LambdaFunctionConcurrency",
+        params: r#"{"FunctionName":"f","ReservedConcurrentExecutions":5}"#,
+        there: [ok("GET /2019-09-30/functions/f/concurrency", r#"{"ReservedConcurrentExecutions":5}"#)],
+    })
+    let source = "arn:aws:sqs:eu-west-1:1:q"
+    let mapping = "{\"UUID\":\"u1\",\"EventSourceArn\":\"$source\",\"FunctionArn\":\"arn:f\",\"BatchSize\":10,\"MaximumBatchingWindowInSeconds\":0,\"State\":\"Enabled\"}"
+    out.push(Scenario {
+        name: "event source mapping", kind: "lambda/LambdaEventSourceMapping",
+        params: "{\"EventSourceArn\":\"$source\",\"FunctionName\":\"f\",\"BatchSize\":10,\"MaximumBatchingWindowInSeconds\":0,\"Enabled\":true}",
+        ids: r#"{"UUID":"u1"}"#,
+        empty: [ok("POST /2015-03-31/event-source-mappings", mapping)],
+        there: [ok("GET /2015-03-31/event-source-mappings/u1", mapping)],
+    })
+    let url = "https://sqs.eu-west-1.amazonaws.com/1/q"
+    let redrive = "{\"deadLetterTargetArn\":\"arn:dlq\",\"maxReceiveCount\":3}"
+    out.push(Scenario {
+        name: "queue", kind: "sqs/Queue",
+        params: "{\"QueueName\":\"q\",\"VisibilityTimeout\":60,\"RedrivePolicy\":$redrive}",
+        ids: "{\"QueueUrl\":\"$url\"}",
+        empty: [
+            missing("GetQueueUrl", "com.amazonaws.sqs#QueueDoesNotExist"),
+            ok("CreateQueue", "{\"QueueUrl\":\"$url\"}"),
+        ],
+        there: [
+            ok("GetQueueUrl", "{\"QueueUrl\":\"$url\"}"),
+            ok("GetQueueAttributes", "{\"Attributes\":{\"QueueArn\":\"arn:q\",\"VisibilityTimeout\":\"60\",\"RedrivePolicy\":${notation.value(redrive).encode()},\"ApproximateNumberOfMessages\":\"4\"}}"),
+        ],
+    })
+    let api = r#"{"apiId":"a1","name":"n","protocolType":"HTTP","createdDate":"2026-01-01T00:00:00Z","apiEndpoint":"https://a1","corsConfiguration":{"allowOrigins":["*"],"maxAge":60},"tags":{"Team":"api"}}"#
+    out.push(Scenario {
+        name: "API", kind: "apiGateway/Api",
+        params: r#"{"Name":"n","ProtocolType":"HTTP","CorsConfiguration":{"AllowOrigins":["*"],"MaxAge":60},"Tags":{"Team":"api"}}"#,
+        ids: r#"{"ApiId":"a1"}"#,
+        empty: [ok("POST /v2/apis", api)],
+        there: [
+            ok("GET /v2/apis/a1", api),
+            ok("GetCallerIdentity", "<Account>1</Account>"),
+        ],
+    })
+    out.push(Scenario {
+        name: "stage", kind: "apiGateway/Stage",
+        params: r#"{"ApiId":"a1","StageName":"$default","AutoDeploy":true,"StageVariables":{"Name":"v"},"DefaultRouteSettings":{"ThrottlingBurstLimit":5}}"#,
+        there: [ok("GET /v2/apis/a1/stages/$$default", r#"{"stageName":"$default","autoDeploy":true,"stageVariables":{"Name":"v"},"defaultRouteSettings":{"throttlingBurstLimit":5,"throttlingRateLimit":100,"detailedMetricsEnabled":false},"createdDate":"2026-01-01T00:00:00Z"}"#)],
+    })
+    out.push(part(
+        "integration", "LambdaIntegration",
+        r#"{"ApiId":"a1","IntegrationType":"AWS_PROXY","IntegrationUri":"arn:f","PayloadFormatVersion":"2.0"}"#,
+        "IntegrationId", "i1", "integrations",
+        r#"{"integrationId":"i1","integrationType":"AWS_PROXY","integrationUri":"arn:f","payloadFormatVersion":"2.0","timeoutInMillis":30000}"#,
+    ))
+    out.push(part(
+        "route", "Route",
+        r#"{"ApiId":"a1","RouteKey":"GET /a","Target":"integrations/i1","AuthorizationType":"NONE","AuthorizationScopes":[]}"#,
+        "RouteId", "r1", "routes",
+        r#"{"routeId":"r1","routeKey":"GET /a","target":"integrations/i1","authorizationType":"NONE","authorizationScopes":[],"apiKeyRequired":false}"#,
+    ))
+    out.push(part(
+        "authorizer", "Authorizer",
+        r#"{"ApiId":"a1","Name":"jwt","AuthorizerType":"JWT","IdentitySource":["$request.header.Authorization"],"JwtConfiguration":{"Issuer":"https://i","Audience":["a"]}}"#,
+        "AuthorizerId", "z1", "authorizers",
+        r#"{"authorizerId":"z1","name":"jwt","authorizerType":"JWT","identitySource":["$request.header.Authorization"],"jwtConfiguration":{"issuer":"https://i","audience":["a"]}}"#,
+    ))
+    out.push(Scenario {
+        name: "event bus", kind: "eventBridge/EventBus",
+        params: r#"{"Name":"bus"}"#,
+        there: [ok("DescribeEventBus", r#"{"Name":"bus","Arn":"arn:bus"}"#)],
+    })
+    let targets = r#"[{"Id":"t","Arn":"arn:f"}]"#
+    out.push(Scenario {
+        name: "rule", kind: "eventBridge/rule",
+        params: "{\"Name\":\"r\",\"EventBusName\":\"default\",\"ScheduleExpression\":\"rate(1 hour)\",\"State\":\"ENABLED\",\"Targets\":$targets}",
+        empty: [missing("DescribeRule", "ResourceNotFoundException"), ok("ListTargetsByRule", "{\"Targets\":[]}")],
+        there: [
+            ok("DescribeRule", r#"{"Name":"r","Arn":"arn:r","EventBusName":"default","ScheduleExpression":"rate(1 hour)","State":"ENABLED"}"#),
+            ok("ListTargetsByRule", "{\"Targets\":$targets}"),
+        ],
+    })
+    out
+}
+
+priv fn chosen(s: Scenario, output: Map<str, std.json.Value>) -> bool {
+    let ids = fields(s.ids)
+    for key in ids.keys_view() {
+        if output.get_cloned(key) != ids.get_cloned(key) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn verb(op: Op) -> str {
+    match op {
+        .Create => "create",
+        .Read => "read",
+        .Update => "update",
+        .Delete => "delete",
+    }
+}
+
+test "a create returns the ID that AWS chose" {
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let ran = run(s, .Create)
+            std.test.assert_eq(s.name, "${ran.result} ${ran.message}", "ok ")
+            std.test.assert_eq("${s.name}: unscripted calls", std.text.join(ran.unknown, ", "), "")
+            assert chosen(s, ran.output)
+        }
+    }
+}
+
+test "a read of an unchanged resource reports what the code declares" {
+    let wrong: Vec<str> = []
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let ran = run(s, .Read)
+            if ran.result != "ok" || !ran.unknown.is_empty() {
+                wrong.push("${s.name}: ${ran.result} ${ran.message} ${std.text.join(ran.unknown, ", ")}")
+            }
+            let declared = fields(s.params)
+            for key in ran.output.keys_view() {
+                if declared.get_cloned(key) is .Some(value) {
+                    let found = ran.output.get_cloned(key) ?? .Null
+                    if !notation.same(value, found) {
+                        wrong.push("${s.name} $key: ${found.encode()}")
+                    }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        std.test.fail_msg(std.text.join(wrong, "\n"))
+    }
+}
+
+test "a create whose checks fail refuses, and one whose write is lost doesn't" {
+    let wrong: Vec<str> = []
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let count = run(s, .Create).calls.len()
+            for how in [Break.NoAnswer, Break.ServerError] {
+                for at in 0..count {
+                    let ran = run(s, .Create, at, how)
+                    let sent = ran.writes.slice(0, at + 1).contains(true)
+                    // A rule whose targets fail is deleted again, so nothing is left.
+                    let removed = ran.calls.contains("DeleteRule")
+                    let right = if !sent || removed {
+                        ran.result == "Refused"
+                    } else if ran.writes[at] {
+                        ran.result == "Unknown"
+                    } else {
+                        ran.result == "ok" || ran.result == "Unknown"
+                    }
+                    if !right { wrong.push("${s.name}, ${ran.calls[at]} broke: ${ran.result} ${ran.message}") }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        std.test.fail_msg(std.text.join(wrong, "\n"))
+    }
+}
+
+test "a read, update or delete that gets no answer says neither gone nor done" {
+    let wrong: Vec<str> = []
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            for op in [Op.Read, Op.Update, Op.Delete] {
+                let count = run(s, op).calls.len()
+                for how in [Break.NoAnswer, Break.ServerError] {
+                    for at in 0..count {
+                        let ran = run(s, op, at, how)
+                        if ran.result == "ok" || ran.result == "NotFound" {
+                            wrong.push("${s.name} ${verb(op)}, ${ran.calls[at]} broke: ${ran.result}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        std.test.fail_msg(std.text.join(wrong, "\n"))
+    }
+}

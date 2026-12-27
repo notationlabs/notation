@@ -73,7 +73,9 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Clie
     }
     // CreateQueue returns an existing matching queue as though it created it.
     let found = find(i) catch {
-        fault => if fault is .NotFound(_) { Map.new<str, std.json.Value>() } else { fail fault },
+        // Nothing is made yet. A lost answer to the check must not make the
+        // engine take over someone else's queue.
+        fault => if fault is .NotFound(_) { Map.new<str, std.json.Value>() } else { fail .Refused(fault.message()) },
     }
     if !found.is_empty() {
         fail .Exists("An SQS queue named ${i.text("QueueName")} already exists")

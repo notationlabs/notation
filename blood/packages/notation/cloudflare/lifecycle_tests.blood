@@ -1,0 +1,515 @@
+namespace cloudflare
+
+// Every Cloudflare type against a scripted account: what a read reports for a
+// resource that is there or isn't, and what each operation reports when a call
+// of it gets no answer. There are no calls to Cloudflare.
+
+/// An answer to `route`, such as `GET /accounts/a/queues`. The path has no
+/// query.
+priv struct Route {
+    priv route: str
+    priv status: u64 = 200
+    priv body: str
+}
+
+priv fn ok(route: str, result: str) -> Route {
+    Route { route: route.clone(), body: "{\"success\":true,\"errors\":[],\"result\":$result}" }
+}
+
+priv fn refused(route: str, status: u64, code: u64) -> Route {
+    Route { route: route.clone(), status, body: "{\"success\":false,\"errors\":[{\"code\":$code,\"message\":\"no\"}],\"result\":null}" }
+}
+
+/// The body of a KV value isn't in an envelope.
+priv fn raw(route: str, body: str) -> Route {
+    Route { route: route.clone(), body: body.clone() }
+}
+
+priv struct Scenario {
+    priv name: str
+    priv kind: str
+    /// What the code declares, with the refs resolved.
+    priv params: str
+    /// What Cloudflare chose, which a read and a delete have in the state.
+    priv ids: str = "{}"
+    /// The account before a create.
+    priv empty: Vec<Route> = []
+    /// The account that has the resource.
+    priv there: Vec<Route> = []
+}
+
+@derive(Copy, Eq)
+priv enum Break {
+    NoAnswer
+    ServerError
+}
+
+priv struct Fake {
+    priv before: Vec<Route>
+    priv after: Vec<Route>
+    /// The number of the call that breaks, from 0.
+    priv at: u64
+    priv how: Break
+    priv calls: Vec<str> = []
+    priv wrote: bool = false
+    /// The calls that no route answers.
+    priv unknown: Vec<str> = []
+}
+
+priv fn route_of(call: Call) -> str {
+    "${call.method} ${call.path.split("?")[0]}"
+}
+
+priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault> {
+    let route = route_of(call)
+    let n = fake.calls.len()
+    fake.calls.push(route.clone())
+    let write = call.method != "GET"
+    if n == fake.at {
+        fake.wrote = fake.wrote || write
+        return match fake.how {
+            .NoAnswer => .Err(.Unknown("no answer")),
+            .ServerError => .Ok(Answer { status: 500, body: refused("", 500, 0).body.clone() }),
+        }
+    }
+    let routes = if fake.wrote { fake.after.clone() } else { fake.before.clone() }
+    fake.wrote = fake.wrote || write
+    for entry in routes {
+        if entry.route == route {
+            return .Ok(Answer { status: entry.status, body: entry.body.clone() })
+        }
+    }
+    if write {
+        return .Ok(Answer { status: 200, body: ok("", "{}").body.clone() })
+    }
+    fake.unknown.push(route.clone())
+    .Ok(Answer { status: 404, body: refused("", 404, 7003).body.clone() })
+}
+
+priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Client {
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        match (std.sync.Shared.with_mutex(fake) { mut f => f.answer(call) }) {
+            .Ok(answer) => answer.clone(),
+            .Err(fault) => fail fault.clone(),
+        }
+    }
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+@derive(Copy, Eq)
+priv enum Op {
+    Create
+    Read
+    Update
+    Delete
+}
+
+priv struct Run {
+    /// `ok`, `NotFound`, `Exists`, `Unknown` or `Refused`.
+    priv result: str
+    priv message: str = ""
+    priv output: Map<str, std.json.Value> = Map.new()
+    priv calls: Vec<str>
+    priv unknown: Vec<str>
+}
+
+priv fn fields(text: str) -> Map<str, std.json.Value> {
+    notation.members((try std.json.Value.parse(text)).ok() ?? .Null)
+}
+
+priv fn resource(s: Scenario, with_ids: bool) -> notation.Instance {
+    let params = fields(s.params)
+    let outputs = if with_ids { fields(s.ids) } else { Map.new<str, std.json.Value>() }
+    notation.Instance { id: "x", kind: "cloudflare/${s.kind}", params, outputs }
+}
+
+priv fn fault_name(fault: notation.Fault) -> str {
+    match fault {
+        .NotFound(_) => "NotFound",
+        .Exists(_) => "Exists",
+        .Unknown(_) => "Unknown",
+        .Refused(_) => "Refused",
+    }
+}
+
+priv fn perform(
+    op: Op, i: notation.Instance,
+) -> Result<Map<str, std.json.Value>, notation.Fault> needs { Client, std.sys.Fs } {
+    try {
+        match op {
+            .Create => create(i)?,
+            .Read => read(i)?,
+            .Update => {
+                let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
+                update(i, kind.updatable)?
+                Map.new<str, std.json.Value>()
+            },
+            .Delete => {
+                delete(i)?
+                Map.new<str, std.json.Value>()
+            },
+        }
+    }
+}
+
+priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer) -> Run needs { std.sys.Fs } {
+    // A create starts from an empty account, and a write shows what is there.
+    let before = if op == .Create { s.empty.clone() } else { s.there.clone() }
+    let shared = std.sync.Shared.new_mutex(Fake { before, after: s.there.clone(), at, how })
+    std.sys.write_text("worker.js", CODE) catch {
+        std.sys.IoError { .. } => assert false,
+    }
+    let ran = Run { result: "ok", calls: [], unknown: [] }
+    provide { Client.Scripted(std.sync.Shared.share(shared)) } {
+        match perform(op, resource(s, op != .Create)) {
+            .Ok(output) => ran.output = output.clone(),
+            .Err(fault) => {
+                ran.result = fault_name(fault)
+                ran.message = fault.message()
+            },
+        }
+    }
+    std.sync.Shared.with_mutex(shared) { mut f =>
+        ran.calls = f.calls.clone()
+        ran.unknown = f.unknown.clone()
+    }
+    std.sync.Shared.release_mutex(move shared)
+    ran
+}
+
+const CODE: str = "export default {}"
+const A: str = "/accounts/a"
+const B: str = "/accounts/a/r2/buckets/b"
+
+priv fn bucket_child(name: str, kind: str, params: str, part: str, empty: Route, there: str) -> Scenario {
+    Scenario {
+        name: name.clone(),
+        kind: kind.clone(),
+        params: params.clone(),
+        empty: [empty.clone()],
+        there: [ok("GET $B$part", there)],
+    }
+}
+
+priv fn scenarios() -> Vec<Scenario> {
+    let out: Vec<Scenario> = []
+
+    out.push(Scenario {
+        name: "artifacts namespace", kind: "artifacts/ArtifactsNamespace",
+        params: r#"{"AccountId":"a","Namespace":"ns","Jurisdiction":"unrestricted"}"#,
+        empty: [refused("GET $A/artifacts/namespaces/ns", 404, 10200)],
+        there: [ok("GET $A/artifacts/namespaces/ns", r#"{"name":"ns"}"#)],
+    })
+    out.push(Scenario {
+        name: "artifacts repository", kind: "artifacts/ArtifactsRepository",
+        params: r#"{"AccountId":"a","Namespace":"ns","RepositoryName":"r","DefaultBranch":"main","ReadOnly":false}"#,
+        empty: [refused("GET $A/artifacts/namespaces/ns/repos/r", 404, 10200)],
+        there: [ok("GET $A/artifacts/namespaces/ns/repos/r", r#"{"name":"r","remote":"https://git"}"#)],
+    })
+    out.push(Scenario {
+        name: "vectorize index", kind: "vectorize/VectorizeIndex",
+        params: r#"{"AccountId":"a","IndexName":"v","Config":{"dimensions":3,"metric":"cosine"}}"#,
+        empty: [refused("GET $A/vectorize/v2/indexes/v", 404, 3000)],
+        there: [ok("GET $A/vectorize/v2/indexes/v", r#"{"name":"v"}"#)],
+    })
+    out.push(Scenario {
+        name: "metadata index", kind: "vectorize/VectorizeMetadataIndex",
+        params: r#"{"AccountId":"a","IndexName":"v","PropertyName":"p","IndexType":"string"}"#,
+        empty: [ok("GET $A/vectorize/v2/indexes/v/metadata_index/list", r#"{"metadataIndexes":[]}"#)],
+        there: [ok("GET $A/vectorize/v2/indexes/v/metadata_index/list", r#"{"metadataIndexes":[{"propertyName":"p","indexType":"String"}]}"#)],
+    })
+    out.push(Scenario {
+        name: "route", kind: "workers-routing/WorkersRoute",
+        params: r#"{"ZoneId":"z","Pattern":"example.com/*","Script":"w"}"#,
+        ids: r#"{"RouteId":"r1"}"#,
+        empty: [ok("GET /zones/z/workers/routes", "[]"), ok("POST /zones/z/workers/routes", r#"{"id":"r1"}"#)],
+        there: [
+            ok("GET /zones/z/workers/routes/r1", r#"{"id":"r1","pattern":"example.com/*","script":"w"}"#),
+        ],
+    })
+    out.push(Scenario {
+        name: "workflow", kind: "workflows/Workflow",
+        params: r#"{"AccountId":"a","WorkflowName":"f","ScriptName":"w","ClassName":"C","Schedules":[{"cron":"0 * * * *"},{"cron":"1 * * * *"}]}"#,
+        empty: [refused("GET $A/workflows/f", 404, 10200)],
+        there: [ok("GET $A/workflows/f", r#"{"script_name":"w","class_name":"C","schedules":[{"cron":"1 * * * *","next":"x"},{"cron":"0 * * * *"}]}"#)],
+    })
+    out.push(Scenario {
+        name: "workflow triggers", kind: "workflows/WorkflowsScriptTriggers",
+        params: r#"{"AccountId":"a","ScriptName":"w","Triggers":[{"Type":"push","Targets":[{"ScriptName":"w","WorkflowName":"f"}]}]}"#,
+        empty: [ok("GET $A/triggers/w", r#"{"triggers":[]}"#)],
+        there: [ok("GET $A/triggers/w", r#"{"triggers":[{"type":"push","filter":{},"targets":[{"type":"workflow","script_name":"w","workflow_name":"f"}]}]}"#)],
+    })
+    out.push(Scenario {
+        name: "queue", kind: "queues/Queue",
+        params: r#"{"AccountId":"a","QueueName":"q","DeliveryDelay":0,"DeliveryPaused":false}"#,
+        ids: r#"{"QueueId":"q1"}"#,
+        empty: [ok("GET $A/queues", "[]"), ok("POST $A/queues", r#"{"queue_id":"q1"}"#)],
+        there: [ok("GET $A/queues/q1", r#"{"queue_id":"q1","queue_name":"q","settings":{"delivery_delay":0,"delivery_paused":false,"message_retention_period":345600}}"#)],
+    })
+    out.push(Scenario {
+        name: "access policy", kind: "access/AccessPolicy",
+        params: r#"{"AccountId":"a","PolicyName":"Staff","Decision":"allow","Include":[{"email_domain":{"domain":"example.com"}}]}"#,
+        ids: r#"{"PolicyId":"p1"}"#,
+        empty: [ok("POST $A/access/policies", r#"{"id":"p1"}"#)],
+        there: [ok("GET $A/access/policies/p1", r#"{"id":"p1","name":"Staff","decision":"allow","include":[{"email_domain":{"domain":"example.com"}}],"created_at":"x"}"#)],
+    })
+    out.push(Scenario {
+        name: "DNS record", kind: "dns/DNSRecord",
+        params: r#"{"ZoneId":"z","Type":"A","RecordName":"api.example.com","Content":"192.0.2.1","Ttl":1,"Proxied":false,"Comment":""}"#,
+        ids: r#"{"RecordId":"d1"}"#,
+        empty: [
+            ok("GET /zones/z", r#"{"name":"example.com"}"#),
+            ok("GET /zones/z/dns_records", "[]"),
+            ok("POST /zones/z/dns_records", r#"{"id":"d1"}"#),
+        ],
+        there: [
+            ok("GET /zones/z/dns_records/d1", r#"{"id":"d1","type":"A","name":"api.example.com","content":"192.0.2.1","ttl":1,"proxied":false,"comment":null}"#),
+            ok("GET /zones/z/dns_records", r#"[{"id":"d1","type":"A","name":"api.example.com","content":"192.0.2.1"}]"#),
+        ],
+    })
+    out.push(Scenario {
+        name: "container registry", kind: "containers/ContainerRegistry",
+        params: r#"{"AccountId":"a","Domain":"docker.io","Kind":"DockerHub","Auth":{"public_credential":"u"}}"#,
+        empty: [ok("GET $A/containers/registries", "[]")],
+        there: [ok("GET $A/containers/registries", r#"[{"domain":"docker.io","kind":"DockerHub"}]"#)],
+    })
+    out.push(Scenario {
+        name: "container application", kind: "containers/ContainerApplication",
+        params: r#"{"AccountId":"a","Name":"app","ScriptName":"w","ClassName":"C","MaxInstances":2,"Configuration":{"image":"i"}}"#,
+        ids: r#"{"ApplicationId":"c1"}"#,
+        empty: [
+            ok("GET $A/workers/durable_objects/namespaces", r#"[{"id":"n","script":"w","class":"C"}]"#),
+            ok("POST $A/containers/applications", r#"{"id":"c1"}"#),
+        ],
+        there: [ok("GET $A/containers/applications/c1", r#"{"id":"c1","name":"app","max_instances":2,"durable_objects":{"namespace_id":"n"},"constraints":{"tiers":[1,2]},"configuration":{"image":"i","instance_type":"lite"}}"#)],
+    })
+    out.push(Scenario {
+        name: "KV namespace", kind: "kv/KVNamespace",
+        params: r#"{"AccountId":"a","Title":"t"}"#,
+        ids: r#"{"NamespaceId":"n1"}"#,
+        empty: [ok("GET $A/storage/kv/namespaces", "[]"), ok("POST $A/storage/kv/namespaces", r#"{"id":"n1"}"#)],
+        there: [ok("GET $A/storage/kv/namespaces/n1", r#"{"id":"n1","title":"t","supports_url_encoding":true}"#)],
+    })
+    let kv_keys = "GET $A/storage/kv/namespaces/n1/keys"
+    let kv_get = "GET $A/storage/kv/namespaces/n1/values/k"
+    out.push(Scenario {
+        name: "KV value", kind: "kv/KVValue",
+        params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":"hello"}"#,
+        empty: [ok(kv_keys, "[]")],
+        there: [raw(kv_get, "hello"), ok(kv_keys, r#"[{"name":"k"}]"#)],
+    })
+    out.push(Scenario {
+        name: "KV JSON value", kind: "kv/KVJsonValue",
+        params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":{"b":[2,1],"a":null}}"#,
+        empty: [ok(kv_keys, "[]")],
+        there: [raw(kv_get, r#"{"a":null,"b":[2,1]}"#), ok(kv_keys, r#"[{"name":"k"}]"#)],
+    })
+    out.push(Scenario {
+        name: "R2 bucket", kind: "r2/R2Bucket",
+        params: r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default","StorageClass":"Standard"}"#,
+        empty: [refused("GET $B", 404, 10006)],
+        there: [ok("GET $B", r#"{"name":"b","location":"WEUR","storage_class":"Standard"}"#)],
+    })
+    let base = r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default""#
+    let public = bucket_child(
+        "R2 public access", "r2/R2PublicAccess", "$base}", "/domains/managed",
+        ok("GET $B/domains/managed", r#"{"enabled":false,"domain":"pub.r2.dev"}"#),
+        r#"{"enabled":true,"domain":"pub.r2.dev"}"#,
+    )
+    out.push(move public)
+    out.push(bucket_child(
+        "R2 lifecycle rule", "r2/R2LifecycleRule",
+        "$base,\"RuleId\":\"mine\",\"Enabled\":true,\"DeleteObjectsTransition\":{\"Condition\":{\"Type\":\"Age\",\"MaxAge\":60}}}",
+        "/lifecycle",
+        ok("GET $B/lifecycle", r#"{"rules":[]}"#),
+        r#"{"rules":[{"id":"mine","enabled":true,"conditions":{},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}]}"#,
+    ))
+    out.push(bucket_child(
+        "R2 CORS policy", "r2/R2CorsPolicy",
+        "$base,\"Rules\":[{\"Allowed\":{\"Methods\":[\"GET\"],\"Origins\":[\"*\"]}}]}",
+        "/cors",
+        refused("GET $B/cors", 404, 10059),
+        r#"{"rules":[{"allowed":{"methods":["GET"],"origins":["*"]}}]}"#,
+    ))
+    out.push(bucket_child(
+        "R2 bucket lock", "r2/R2BucketLockConfiguration",
+        "$base,\"Rules\":[{\"Id\":\"logs\",\"Enabled\":true,\"Condition\":{\"Type\":\"Indefinite\"}}]}",
+        "/lock",
+        ok("GET $B/lock", r#"{"rules":[]}"#),
+        r#"{"rules":[{"id":"logs","enabled":true,"condition":{"type":"Indefinite"}}]}"#,
+    ))
+    out.push(bucket_child(
+        "R2 local uploads", "r2/R2LocalUploads", "$base}", "/local-uploads",
+        ok("GET $B/local-uploads", r#"{"enabled":false}"#),
+        r#"{"enabled":true}"#,
+    ))
+    out.push(Scenario {
+        name: "R2 bucket tags", kind: "r2/R2BucketTags",
+        params: r#"{"AccountId":"a","BucketName":"b","Tags":{"team":"api"}}"#,
+        empty: [ok("GET $A/tags", r#"{"tags":{},"etag":"v1"}"#)],
+        there: [ok("GET $A/tags", r#"{"tags":{"team":"api"},"etag":"v2"}"#)],
+    })
+    out.push(Scenario {
+        name: "R2 catalog", kind: "r2/R2Catalog",
+        params: r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default","Status":"active"}"#,
+        empty: [refused("GET $A/basin-catalog/b", 404, 40401)],
+        there: [ok("GET $A/basin-catalog/b", r#"{"status":"active","name":"c","catalog_uri":"https://c"}"#)],
+    })
+    let notices = "$A/event_notifications/r2/b/configuration"
+    out.push(Scenario {
+        name: "R2 event notification", kind: "r2/R2EventNotification",
+        params: r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default","QueueId":"q1","Rules":[{"Actions":["PutObject"]}]}"#,
+        empty: [refused("GET $notices/queues/q1", 404, 11015)],
+        there: [ok("GET $notices/queues/q1", r#"{"rules":[{"actions":["PutObject"],"prefix":"","suffix":"","ruleId":"r"}]}"#)],
+    })
+    let domain = r#"{"domain":"cdn.example.com","zoneId":"z","zoneName":"example.com","enabled":true,"minTLS":"1.2","status":{"ssl":"active","ownership":"active"}}"#
+    out.push(Scenario {
+        name: "R2 custom domain", kind: "r2/R2CustomDomain",
+        params: r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default","Domain":"cdn.example.com","ZoneId":"z","Enabled":true,"MinTLS":"1.2"}"#,
+        empty: [ok("GET $B/domains/custom/cdn.example.com", domain)],
+        there: [ok("GET $B/domains/custom/cdn.example.com", domain)],
+    })
+    let worker = "$A/workers/workers/w"
+    let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(CODE)), .Standard)
+    let script: Vec<Route> = [
+        ok("GET $worker", r#"{"logpush":false,"observability":{"enabled":false},"tail_consumers":[]}"#),
+        ok("GET $A/workers/scripts/w/deployments", r#"{"deployments":[{"versions":[{"version_id":"v1","percentage":100}]}]}"#),
+        ok("GET $worker/versions/v1", r#"{"compatibility_date":"2026-01-01","compatibility_flags":["b","a"],"bindings":[{"type":"secret_text","name":"KEY"}]}"#),
+        ok("POST $worker/versions", r#"{"id":"v1"}"#),
+        ok("GET $A/workers/durable_objects/namespaces", "[]"),
+    ]
+    out.push(Scenario {
+        name: "Worker", kind: "workers/WorkerScript",
+        // It moves a namespace, so a create looks for the Worker that has it.
+        params: "{\"AccountId\":\"a\",\"ScriptName\":\"w\",\"MainModule\":\"index.js\",\"CodeFilePath\":\"worker.js\",\"CodeSha256\":\"$hash\",\"CompatibilityDate\":\"2026-01-01\",\"CompatibilityFlags\":[\"a\",\"b\"],\"Secrets\":{\"KEY\":\"hunter2\"},\"DurableObjectNamespaces\":[{\"id\":\"carts\",\"className\":\"Cart\"}],\"DurableObjectTransferSources\":[{\"namespaceId\":\"carts\",\"scriptName\":\"old\"}]}",
+        empty: script.clone(),
+        there: script,
+    })
+    out.push(Scenario {
+        name: "Worker subdomain", kind: "workers/WorkerSubdomain",
+        params: r#"{"AccountId":"a","ScriptName":"w","PreviewsEnabled":true}"#,
+        empty: [ok("GET $worker", r#"{"subdomain":{"enabled":true,"previews_enabled":true}}"#)],
+        there: [
+            ok("GET $worker", r#"{"subdomain":{"enabled":true,"previews_enabled":true}}"#),
+            ok("GET $A/workers/subdomain", r#"{"subdomain":"me"}"#),
+        ],
+    })
+    out.push(Scenario {
+        name: "Secrets Store", kind: "secrets-store/SecretsStore",
+        params: r#"{"AccountId":"a"}"#,
+        ids: r#"{"StoreId":"s1"}"#,
+        empty: [ok("GET $A/secrets_store/stores", "[]"), ok("POST $A/secrets_store/stores", r#"{"id":"s1"}"#)],
+        there: [
+            ok("GET $A/secrets_store/stores", r#"[{"id":"s1"}]"#),
+            ok("GET $A/secrets_store/stores/s1", r#"{"id":"s1"}"#),
+        ],
+    })
+    let secrets = "$A/secrets_store/stores/s1/secrets"
+    out.push(Scenario {
+        name: "secret", kind: "secrets-store/SecretsStoreSecret",
+        params: r#"{"AccountId":"a","StoreId":"s1","Name":"n","Value":"hunter2"}"#,
+        empty: [ok("GET $secrets", "[]"), ok("POST $secrets", r#"[{"id":"x1","name":"n","status":"active"}]"#)],
+        there: [ok("GET $secrets", r#"[{"id":"x1","name":"n","status":"active"}]"#)],
+    })
+    out.push(Scenario {
+        name: "API token", kind: "tokens/AccountToken",
+        params: r#"{"AccountId":"a","Name":"app","Policies":[{"effect":"allow","permissionGroups":["g1"],"resources":{"com.cloudflare.api.account.a":"*"}}]}"#,
+        ids: r#"{"TokenId":"t1"}"#,
+        empty: [ok("POST $A/tokens", r#"{"id":"t1","value":"secret"}"#)],
+        there: [ok("GET $A/tokens/t1", r#"{"id":"t1","name":"app","status":"active","policies":[{"id":"p","effect":"allow","permission_groups":[{"id":"g1","name":"G"}],"resources":{"com.cloudflare.api.account.a":"*"}}]}"#)],
+    })
+    out
+}
+
+priv fn scenario(name: str) -> Scenario {
+    scenarios().find({ s => s.name == name }) ?? Scenario { name: "no such scenario", kind: "none", params: "{}" }
+}
+
+/// What a create returns for the part of the key that Cloudflare chose.
+priv fn chosen(s: Scenario, output: Map<str, std.json.Value>) -> bool {
+    let ids = fields(s.ids)
+    for key in ids.keys_view() {
+        if output.get_cloned(key) != ids.get_cloned(key) {
+            return false
+        }
+    }
+    true
+}
+
+test "a create returns the ID that Cloudflare chose" {
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let ran = run(s, .Create)
+            std.test.assert_eq(s.name, "${ran.result} ${ran.message}", "ok ")
+            std.test.assert_eq("${s.name}: unscripted calls", std.text.join(ran.unknown, ", "), "")
+            assert chosen(s, ran.output)
+        }
+    }
+}
+
+test "a read of an unchanged resource reports what the code declares" {
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let ran = run(s, .Read)
+            std.test.assert_eq(s.name, "${ran.result} ${ran.message}", "ok ")
+            std.test.assert_eq("${s.name}: unscripted calls", std.text.join(ran.unknown, ", "), "")
+            let declared = fields(s.params)
+            for key in ran.output.keys_view() {
+                if declared.get_cloned(key) is .Some(value) {
+                    let found = ran.output.get_cloned(key) ?? .Null
+                    std.test.assert_eq("${s.name} $key", "${notation.same(value, found)} ${found.encode()}", "true ${found.encode()}")
+                }
+            }
+        }
+    }
+}
+
+test "a create whose checks fail refuses, and one whose write is lost doesn't" {
+    let wrong: Vec<str> = []
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            let count = run(s, .Create).calls.len()
+            for how in [Break.NoAnswer, Break.ServerError] {
+                for at in 0..count {
+                    let ran = run(s, .Create, at, how)
+                    let sent = ran.calls.slice(0, at + 1).any({ call => !call.starts_with("GET ") })
+                    let label = "${s.name}, ${ran.calls[at]} broke: ${ran.result} ${ran.message}"
+                    // Before a write, anything but a refusal makes the engine look
+                    // for the resource, and take over one that is someone else's.
+                    // After one, the resource may be there, so its record has to stay.
+                    let right = if !sent { ran.result == "Refused" } else { ran.result == "ok" || ran.result == "Unknown" }
+                    // A write without an answer is only done if a later read shows
+                    // the resource, as it does for a DNS record.
+                    let guessed = ran.result == "ok" && !ran.calls[at].starts_with("GET ") && s.name != "DNS record"
+                    if !right || guessed { wrong.push(label.clone()) }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        std.test.fail_msg(std.text.join(wrong, "\n"))
+    }
+}
+
+test "a read, update or delete that gets no answer says neither gone nor done" {
+    provide { std.sys.MemFs } {
+        for s in scenarios() {
+            for op in [Op.Read, Op.Update, Op.Delete] {
+                let count = run(s, op).calls.len()
+                for how in [Break.NoAnswer, Break.ServerError] {
+                    for at in 0..count {
+                        let ran = run(s, op, at, how)
+                        let verb = match op { .Read => "read", .Update => "update", _ => "delete" }
+                        let label = "${s.name} $verb, ${ran.calls[at]} broke: ${ran.result}"
+                        // An update that has written can wait for the change to
+                        // show, and a slow wait doesn't fail it.
+                        let waiting = op == .Update && ran.calls[at].starts_with("GET ")
+                            && ran.calls.slice(0, at).any({ call => !call.starts_with("GET ") })
+                        std.test.assert_eq(label, "${ran.result == "ok" && !waiting || ran.result == "NotFound"}", "false")
+                    }
+                }
+            }
+        }
+    }
+}

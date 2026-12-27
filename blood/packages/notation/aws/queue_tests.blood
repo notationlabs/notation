@@ -1,0 +1,33 @@
+namespace aws.sqs_queue
+
+/// Keeps the bodies of the calls.
+priv layer Client.Kept(move bodies: std.sync.Shared<std.sync.Mutex<Vec<str>>>): aws.Client {
+    fn aws_region() -> str { "eu-west-1" }
+
+    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(bodies) { mut b => b.push(call.body.clone()) }
+        aws.Answer { status: 200, error: "", body: "{}" }
+    }
+
+    fn wait(milliseconds: u64) {}
+}
+
+priv fn updating(params: str, changed: Vec<str>) -> Vec<str> {
+    let fields = notation.members((try std.json.Value.parse(params)).ok() ?? .Null)
+    let i = notation.Instance { id: "x", kind: "aws/sqs/Queue", params: fields, outputs: Map.new() }
+    let shared = std.sync.Shared.new_mutex(Vec.new<str>())
+    provide { Client.Kept(std.sync.Shared.share(shared)) } {
+        assert (try update(i, changed)).is_ok()
+    }
+    let bodies = std.sync.Shared.with_mutex(shared) { mut b => b.clone() }
+    std.sync.Shared.release_mutex(move shared)
+    bodies
+}
+
+test "a setting that is taken out of the code goes back to its default" {
+    let sent = updating(r#"{"QueueName":"q"}"#, ["VisibilityTimeout", "RedrivePolicy", "ContentBasedDeduplication"])
+    assert sent.len() == 1
+    assert sent[0].contains(r#""VisibilityTimeout":"30""#) && sent[0].contains(r#""RedrivePolicy":"""#)
+    // SQS refuses a FIFO attribute on a queue that isn't FIFO.
+    assert !sent[0].contains("ContentBasedDeduplication")
+}
