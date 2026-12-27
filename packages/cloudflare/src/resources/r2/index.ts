@@ -2,3 +2,4 @@ export * from "./r2-bucket";
 export * from "./r2-public-access";
 export * from "./r2-lifecycle-rule";
 export * from "./r2-custom-domain";
+export * from "./r2-cors-policy";
