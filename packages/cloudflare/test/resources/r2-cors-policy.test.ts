@@ -242,12 +242,16 @@ describe("the validator of Rules", () => {
     "https://example.com:80",
     "http://localhost:3000",
     "http://192.168.*.1:3000",
+    "http://*:3000",
+    "http://localhost:65535",
+    "http://[::1]",
     "http://[::1]:3000",
     "https://xn--bcher-kva.example",
     // Cloudflare ignores case in an origin with a wildcard.
     "https://*.Example.com",
     "chrome-extension://abcdef",
     "capacitor://MyApp",
+    "capacitor://localhost:8080",
   ])("accepts the origin %s", (origin) => {
     expect(isValid([rule({ Origins: [origin] })])).toBe(true);
   });
@@ -273,6 +277,21 @@ describe("the validator of Rules", () => {
     "https://example.com:443",
     "https://*.example.com:443",
     "http://example.com:80",
+    "http://localhost:*",
+    "http://localhost:30*",
+    "https://example.com:*",
+    "http://[::1]:*",
+    "capacitor://localhost:*",
+    "https://example.com:abc",
+    "https://example.com:65536",
+    "https://example.com:1:2",
+    "http://::1:3000",
+    "http://[::1",
+    "http://:3000",
+    // Cloudflare stores these, but a browser sends the port in another form.
+    "https://example.com:",
+    "https://example.com:0443",
+    "https://example.com:08443",
   ])("refuses the origin %j", (origin) => {
     expect(isValid([rule({ Origins: [origin] })])).toBe(false);
   });

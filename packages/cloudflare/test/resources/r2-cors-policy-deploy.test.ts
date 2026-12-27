@@ -92,7 +92,11 @@ afterEach(async () => {
 
 async function run(
   workflowId: "deploy" | "destroy",
-  { origin = "https://ours.example", withPolicy = true } = {},
+  {
+    origin = "https://ours.example",
+    withPolicy = true,
+    policyId = "bucket:uploads:cors",
+  } = {},
 ) {
   const { resources } = await collectResourceGraph(
     () => {
@@ -104,7 +108,7 @@ async function run(
         },
       });
       if (!withPolicy) return;
-      new R2CorsPolicy("bucket:uploads:cors", {
+      new R2CorsPolicy(policyId, {
         config: {
           Rules: [{ Allowed: { Methods: ["GET"], Origins: [origin] } }],
         },
@@ -167,6 +171,19 @@ it("records a policy whose create lost its response, and deletes it when it is r
   await run("deploy", { withPolicy: false });
   expect(rules).toBeUndefined();
   expect(bucketExists).toBe(true);
+});
+
+it("moves a policy to a new id in two deploys, as one deploy creates before it deletes", async () => {
+  await run("deploy");
+
+  await expect(run("deploy", { policyId: "cors:new" })).rejects.toThrow(
+    "already has a CORS policy",
+  );
+  expect(rules).toEqual(rulesFor("https://ours.example"));
+
+  await run("deploy", { withPolicy: false });
+  await run("deploy", { policyId: "cors:new" });
+  expect(rules).toEqual(rulesFor("https://ours.example"));
 });
 
 it("deletes the policy and the bucket on destroy", async () => {
