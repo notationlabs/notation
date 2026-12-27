@@ -1,0 +1,177 @@
+/* The layout and the colors come from the composer in Notation Cloud. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #171717);
+  --panel: light-dark(#fafafa, #1c1c1c);
+  --text: light-dark(#262626, #e5e5e5);
+  --soft: light-dark(#525252, #b5b5b5);
+  --quiet: light-dark(#737373, #8f8f8f);
+  --faint: light-dark(#9ca3af, #6b6b6b);
+  --line: light-dark(#e5e7eb, #2e2e2e);
+  --dots: light-dark(#e1e3e8, #2a2a2a);
+  --node: light-dark(#fff, #212121);
+  --border: light-dark(#d4d7dd, #3b3b3b);
+  --hover: light-dark(#f0f1f3, #262626);
+  --tab: light-dark(#f2f2f2, #2a2a2a);
+  --open: light-dark(#047857, #34d399);
+  --blue: #3b82f6;
+  --chosen: light-dark(#bfdbfe, #1e3a5f);
+  --number: light-dark(#237893, #5a7f8c);
+  --number-on: light-dark(#0b216f, #c6c6c6);
+  --blood: light-dark(#b3001b, #ff5c6c);
+  --string: light-dark(#1f6f43, #7cc79a);
+  --mono: Menlo, ui-monospace, SFMono-Regular, monospace;
+}
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+body { height: 100dvh; display: grid; grid-template: minmax(0, 1fr) / 52px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+button { all: unset; box-sizing: border-box; cursor: pointer }
+:is(button, a, summary, .node):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+.glyph { flex: none; width: 20px; height: 20px }
+
+nav { padding: 8px 0 12px; display: grid; align-content: start; justify-items: center; gap: 4px; background: var(--panel); border-right: 1px solid var(--line) }
+nav a { padding: 8px; color: var(--faint) }
+nav .home { padding: 4px; margin-bottom: 6px; border-radius: 10px }
+nav img { display: block }
+nav a:hover, nav [aria-current] { color: var(--soft) }
+nav .glyph { display: block; width: 24px; height: 24px }
+
+.bar { flex: none; height: 42px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--soft) }
+aside { min-height: 0; overflow: auto; background: var(--panel); border-right: 1px solid var(--line) }
+
+#play { --code: .45; --graph: .72; min-height: 0; display: flex }
+#play aside { flex: none; width: clamp(198px, 20vw - 52px, 298px) }
+[role=separator] { position: relative; z-index: 1; outline: 0; touch-action: none }
+[role=separator]::before { content: ""; position: absolute; transition: background .15s }
+[aria-orientation=vertical]::before { inset: 0 -4px; cursor: col-resize }
+[aria-orientation=horizontal]::before { inset: -4px 0; cursor: row-resize }
+[aria-orientation=vertical]::before { background: linear-gradient(var(--blue), var(--blue)) center / 0 100% no-repeat }
+[aria-orientation=horizontal]::before { background: linear-gradient(var(--blue), var(--blue)) center / 100% 0 no-repeat }
+[aria-orientation=vertical]:is(:hover, :active, :focus-visible)::before { background-size: 2px 100% }
+[aria-orientation=horizontal]:is(:hover, :active, :focus-visible)::before { background-size: 100% 2px }
+#files { padding-bottom: 20px; font-size: 12px; line-height: 16px; color: var(--soft); user-select: none }
+#files :is(summary, button) { width: 100%; padding: 4px 12px 4px 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer }
+#files summary { list-style: none }
+#files summary::-webkit-details-marker { display: none }
+#files :is(summary, button):hover { background: var(--hover); color: var(--text) }
+#files summary .glyph { color: var(--blue) }
+#files [open] > summary .folder, #files :not([open]) > summary .folder-open { display: none }
+#files .blood { width: 16px; height: 16px; margin: 0 2px; padding: 1px; color: var(--blood) }
+#files button[aria-current=true] { background: var(--chosen); color: var(--text) }
+#files button:focus { outline: 1px solid var(--blue); outline-offset: -1px }
+
+#code { flex: var(--code) 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line) }
+#tabs { flex: none; height: 42px; margin-left: 8px; padding: 6px 0; display: flex; gap: 4px; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid var(--line) }
+#tabs div { flex: none; padding-right: 4px; display: flex; align-items: center; border-radius: 8px; font-size: 11.5px; color: var(--soft) }
+#tabs div.on { background: var(--tab); color: var(--open) }
+#tabs .preview { font-style: italic }
+#tabs button { height: 100%; padding: 0 4px 0 12px; display: flex; align-items: center; border-radius: 8px }
+#tabs button.close { width: 20px; height: 20px; padding: 3px; border-radius: 50%; color: var(--soft); opacity: 0 }
+#tabs svg { width: 14px; height: 14px }
+#tabs :is(.on, :hover) > button.close, #tabs button.close:focus-visible { opacity: 1 }
+#tabs button.close:hover { background: var(--line) }
+#editor { flex: 1; min-height: 0; display: flex; align-items: start; overflow: auto; font: 12px/18px var(--mono) }
+#editor pre { flex: 1 0 auto; min-height: 100%; padding: 20px 20px 60px 26px; outline: 0; font: inherit; tab-size: 4; white-space: pre }
+.numbers { position: sticky; left: 0; flex: none; width: 36px; min-height: 100%; padding: 20px 0 60px; background: var(--bg); color: var(--number); text-align: right; user-select: none }
+.numbers .on { color: var(--number-on) }
+
+#result { flex: calc(1 - var(--code)) 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column }
+#infrastructure { flex: var(--graph) 1 0; min-height: 0; display: flex; flex-direction: column }
+#views { height: 100%; display: flex; gap: 20px }
+#views button { display: flex; align-items: center; color: var(--quiet) }
+#views button:hover, #views [aria-selected=true] { color: var(--text) }
+#status { font-size: 12px; font-weight: 300; text-transform: none; white-space: nowrap; color: var(--quiet) }
+#graph, #problem { flex: 1; min-height: 0 }
+#graph { padding: 16px; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; border-top: 1px solid var(--line); background: radial-gradient(circle, var(--dots) 1px, transparent 1.25px) 0 0 / 20px 20px }
+#graph svg { width: 100%; height: 100%; overflow: visible; font: 12px system-ui, sans-serif; transition: opacity .15s }
+#graph.stale svg { opacity: .35 }
+#graph text { fill: var(--soft); dominant-baseline: central }
+.frame { color: var(--soft) }
+.frame rect { fill: var(--panel); stroke: var(--line) }
+.node rect { fill: var(--node); stroke: var(--border) }
+#graph .title { fill: var(--text); font-size: 13px; font-weight: 600 }
+#graph .mark { font: 12px var(--mono); text-anchor: middle }
+#graph .create .mark { fill: var(--string) }
+#graph :is(.update, .replace) .mark, #graph .delete-orphan text { fill: var(--blood) }
+.delete-orphan text:not(.mark) { text-decoration: line-through }
+.function { cursor: pointer }
+.function:hover rect { stroke: var(--quiet) }
+.run { fill: var(--faint) }
+.function:hover .run { fill: var(--text) }
+#graph .live rect { stroke: var(--blood); stroke-width: 2 }
+#graph .failed rect { fill: var(--blood) }
+#graph .failed .title { fill: var(--node) }
+.edge, marker path { fill: none; stroke: var(--faint) }
+.edge { stroke-width: 1.25 }
+.edge.dead-letters { stroke-dasharray: 4 4 }
+#dot { fill: var(--blood) }
+#problem { overflow: auto; padding: 16px; border-top: 1px solid var(--line); font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--blood) }
+#problem:empty, #problem:not(:empty) + #graph { display: none }
+
+/* The terminal is also dark in light mode. */
+#terminal { flex: calc(1 - var(--graph)) 1 0; color-scheme: dark; min-height: 0; overflow: auto; padding: 12px 14px; border-top: 1px solid var(--line); background: #0d0d0e; color: #d6d6d6; font: 12px/18px var(--mono); cursor: text }
+#terminal .log div, #terminal .shown, #terminal textarea, #terminal .ps1 { white-space: pre-wrap; overflow-wrap: anywhere }
+#terminal .log div { min-height: 18px }
+#terminal b { font-weight: 400; color: #5fd787 }
+#terminal .good { color: #5fd787 }
+#terminal .change { color: #e5c07b }
+#terminal .bad { color: #ff6b6b }
+#terminal .dim { color: #7a7a7a }
+#terminal form { position: relative; min-height: 18px }
+#terminal form .ps1 { position: absolute }
+#terminal .shown, #terminal textarea { text-indent: 7ch }
+#terminal textarea { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: transparent; font: inherit }
+#terminal textarea::selection { background: #3b82f680; color: transparent }
+#terminal .cursor { box-shadow: inset 0 0 0 1px #8a8a8a }
+#terminal form:focus-within .cursor { box-shadow: none; background: #d6d6d6; color: #0d0d0e; animation: blink 1.1s steps(1) infinite }
+#terminal .busy .ps1 { display: none }
+#terminal .busy .shown { text-indent: 0 }
+@keyframes blink { 50% { background: none; color: inherit } }
+@media (prefers-reduced-motion: reduce) { #terminal .cursor { animation: none !important } }
+
+.icon { width: 16px; height: 16px; vertical-align: -3px }
+.logo::before { content: ""; display: inline-block; width: 14px; height: 14px; margin: 0 4px 0 3px; vertical-align: -2px; background: var(--icon) center / contain no-repeat }
+.aws::before, .cloudflare::before { width: 20px }
+.aws { --icon: url(/icons/aws.svg) }
+.cloudflare { --icon: url(/icons/cloudflare.svg) }
+.lambda { --icon: url(/icons/lambda.svg) }
+.sqs { --icon: url(/icons/sqs.svg) }
+.api-gateway { --icon: url(/icons/api-gateway.svg) }
+.workers { --icon: url(/icons/workers.svg) }
+.kv { --icon: url(/icons/kv.svg) }
+@media (prefers-color-scheme: dark) { .aws { --icon: url(/icons/aws-dark.svg) } }
+.c { color: var(--quiet) } .s { color: var(--string) } .k { color: var(--blood) }
+
+#docs { min-height: 0; display: grid; grid-template-columns: clamp(198px, 20vw - 52px, 298px) minmax(0, 1fr) }
+#pages { padding-bottom: 20px }
+#pages a { padding: 4px 16px; display: block; font-size: 12px; line-height: 16px; color: var(--soft); text-decoration: none }
+#pages a:hover { background: var(--hover); color: var(--text) }
+#pages [aria-current] { background: var(--chosen); color: var(--text) }
+#page { overflow: auto; padding: 0 40px }
+article { max-width: 720px; padding: 32px 0 100px }
+article h1 { font-size: 26px; line-height: 1.3; margin-bottom: 16px }
+article h2 { font-size: 18px; margin: 36px 0 10px }
+article p, article ul, article table { margin: 12px 0 }
+article ul { padding-left: 20px }
+article a { color: inherit }
+article pre { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: auto; font: 12px/18px var(--mono) }
+article :is(h1, h2, td, p) .icon { margin-right: 8px }
+article h2 .icon { width: 20px; height: 20px; vertical-align: -4px }
+article h1 .icon { width: 24px; height: 24px }
+article code { font: .9em var(--mono) }
+article pre code { font: inherit }
+article th, article td { text-align: left; vertical-align: top; padding: 6px 20px 6px 0; border-bottom: 1px solid var(--line) }
+article table { border-collapse: collapse; width: 100% }
+
+@media (max-width: 800px) {
+  body { grid-template: 45px minmax(0, 1fr) / minmax(0, 1fr) }
+  nav { padding: 0 8px; display: flex; align-items: center; border: 0; border-bottom: 1px solid var(--line) }
+  nav .home { margin: 0 auto 0 0 }
+  [role=separator] { display: none }
+  #play, #docs { display: block; overflow: auto }
+  aside { border: 0; border-bottom: 1px solid var(--line) }
+  #code { height: 60dvh; border: 0; border-bottom: 1px solid var(--line) }
+  #play aside { width: auto }
+  #result { height: 90dvh }
+  #page { padding: 0 20px }
+}

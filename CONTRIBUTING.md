@@ -14,6 +14,7 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test blood` | Run the built Blood CLI against a fake cloud                |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
+| `pok playground` | Run the private Blood playground on localhost               |
 
 ## Developing the Blood SDK
 
@@ -92,9 +93,11 @@ npx vitest run packages/resource/test/blood-agreement.property.test.ts --update
 
 The [Blood README](blood/README.md#work-on-this-checkout) shows how to build the native CLI and simulator. Blood users install both with `blood/install.sh`, which builds the latest `v*` tag, and their apps fetch `blood/packages/notation` from the same tag. The npm packages contain no Blood code. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
 
-## Documentation
+## Documentation and playground
 
 `docs/site.ts` pairs the TypeScript pages in `docs/` with the Blood pages in `blood/docs/`. Give both pages the same path under their language root. When a topic has a different name, use `slugByLanguage` and `labelByLanguage` as in the migration guides.
+
+The playground and its guides in `blood/playground/` stay local. Run `pok playground` from the repository root and open [localhost:4700](http://localhost:4700). The editor saves changes to a copy of the shop in `blood/.out/playground/`. The terminal command `reset` discards those edits, the simulated data and the local deployment.
 
 ## Tests
 
