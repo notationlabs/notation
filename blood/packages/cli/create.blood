@@ -282,8 +282,13 @@ priv fn create(
                 fail failed(i, "create", scrub_fault(fault, sent, i))
             },
         }
+        let key = recorded_key(kind, result.output)
         record.output = creation_output(i, move result.output) catch {
-            fault => fail failed(i, "create", scrub_fault(fault, sent, i)),
+            fault => {
+                // The resource exists, so the next deploy has to find it.
+                State.write(with_key(record, key))?
+                fail failed(i, "create", scrub_fault(fault, sent, i))
+            },
         }
         for (name, value) in entries(record.params) {
             record.output.insert(name.clone(), value.clone())

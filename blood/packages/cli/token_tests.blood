@@ -100,3 +100,16 @@ test "a rotation whose reply was lost is noticed after the code is reverted" {
         }
     }
 }
+
+test "a token that came back without its value is not created twice" {
+    provide { Simulation } {
+        Lab.put(World { no_value: true })
+        let app = token_and(["a"])
+        assert run_deploy(app).contains("gave no value")
+        let world = Lab.world()
+        world.no_value = false
+        Lab.put(world)
+        assert settle(app) == ""
+        assert Lab.world().things.filter({ thing => thing.owner == "token" }).len() == 1
+    }
+}

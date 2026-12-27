@@ -151,6 +151,8 @@ priv enum Trouble {
 priv fn troubles() -> Vec<Trouble> { [.Refuse, .LoseReply, .LoseRequest, .GoOffline, .StopBefore, .StopAfter] }
 
 priv struct World {
+    /// Whether a new token comes back with its ID but without its value.
+    priv no_value: bool = false
     priv things: Vec<Thing> = []
     priv records: Vec<Record> = []
     priv made: u64 = 0
@@ -217,7 +219,7 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
     let thing = Thing { owner: i.id.clone(), shape, key, params: i.params.clone(), serial: world.made }
     let key_only: Map<str, std.json.Value> = Map.new()
     key_only.insert(key_field(shape), notation.value(thing.key))
-    if shape == .Token { key_only.insert("Value", notation.value(value_of(thing))) }
+    if shape == .Token { key_only.insert("Value", notation.value(if world.no_value { "" } else { value_of(thing) })) }
     world.things.push(move thing)
     world.calls.push("create ${i.id}")
     key_only
