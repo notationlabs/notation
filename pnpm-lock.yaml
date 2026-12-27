@@ -259,8 +259,8 @@ importers:
         specifier: ^0.3.0
         version: 0.3.0
       '@notation/blueprints-aws-eventbridge':
-        specifier: ^0.4.0
-        version: 0.4.0
+        specifier: ^0.5.0
+        version: 0.5.0
       '@notation/blueprints-aws-iam':
         specifier: ^0.2.0
         version: 0.2.0
@@ -1849,8 +1849,8 @@ packages:
   '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
     resolution: {integrity: sha512-ntcZNf2RFJRJGCoFv4eCibVVekRpC9dA7Sv+qSUmA2siYevvnGlwhGum9/q42rv99FOPnzxkcVYivKM5CLUt+Q==}
 
-  '@notation/blueprints-aws-eventbridge@0.4.0':
-    resolution: {integrity: sha512-tq7ZRyGF0/B/C/aKTpAGMwNQ0cXcnK4n9wKJ9w2LeFzlkpatEdJ6EmF8Df8bt0aEKU6lCn8VE3XYQGgQ+GfA4Q==}
+  '@notation/blueprints-aws-eventbridge@0.5.0':
+    resolution: {integrity: sha512-+vRZnLgA42cN8sxq+jlRAzMBBiMreRw0OnR9pyCIOTYIEGKwNoSqBW13NNRrgFYPzZWw6YLhAC6OnFnwn5R6CQ==}
 
   '@notation/blueprints-aws-iam@0.2.0':
     resolution: {integrity: sha512-HwrHtoht3ND47QKKdYfBOT0gQ8t0yWZi5qUS6Ya+7QYd1UbQlFQ0t7FBJidiknzwU/2WLvqdRiETTKTcP7s1LQ==}
@@ -5311,12 +5311,12 @@ snapshots:
 
   '@aws-sdk/core@3.981.0':
     dependencies:
-      '@aws-sdk/types': 3.975.1
+      '@aws-sdk/types': 3.975.2
       '@aws-sdk/xml-builder': 3.972.43
       '@aws/lambda-invoke-store': 0.3.0
-      '@smithy/core': 3.40.0
+      '@smithy/core': 3.42.0
       '@smithy/signature-v4': 5.7.5
-      '@smithy/types': 4.20.0
+      '@smithy/types': 4.21.0
       bowser: 2.15.0
       tslib: 2.9.1
 
@@ -5496,10 +5496,10 @@ snapshots:
       '@aws-sdk/credential-provider-process': 3.972.84
       '@aws-sdk/credential-provider-sso': 3.973.28
       '@aws-sdk/credential-provider-web-identity': 3.972.90
-      '@aws-sdk/types': 3.975.1
-      '@smithy/core': 3.40.0
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.42.0
       '@smithy/credential-provider-imds': 4.5.2
-      '@smithy/types': 4.20.0
+      '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-process@3.972.82':
@@ -5671,7 +5671,7 @@ snapshots:
 
   '@aws-sdk/types@3.975.1':
     dependencies:
-      '@smithy/types': 4.20.0
+      '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@aws-sdk/types@3.975.2':
@@ -6534,7 +6534,7 @@ snapshots:
       '@aws-sdk/client-cloudwatch-logs': 3.1164.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-eventbridge@0.4.0':
+  '@notation/blueprints-aws-eventbridge@0.5.0':
     dependencies:
       '@aws-sdk/client-eventbridge': 3.1187.0
       '@notation/blueprints-core': 0.2.2
@@ -7117,7 +7117,7 @@ snapshots:
 
   '@smithy/core@3.40.0':
     dependencies:
-      '@smithy/types': 4.20.0
+      '@smithy/types': 4.21.0
       tslib: 2.9.1
 
   '@smithy/core@3.42.0':
