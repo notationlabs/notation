@@ -332,7 +332,10 @@ export const deploy = {
         {
           heading: "Security",
           icon: "layers",
-          links: [{ label: "Secrets", slug: "providers/cloudflare/secrets" }],
+          links: [
+            { label: "Access", slug: "providers/cloudflare/access" },
+            { label: "Secrets", slug: "providers/cloudflare/secrets" },
+          ],
         },
       ],
     },

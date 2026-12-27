@@ -9,6 +9,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/access/application";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
+import type { AccessPolicyInstance } from "src/resources/access/access-policy";
 
 export type AccessApplicationKey = {
   AccountId: string;
@@ -134,6 +135,11 @@ export type AccessApplicationSchema = {
   ReadResult: AccessApplicationReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type AccessApplicationDependencies = {
+  policy: AccessPolicyInstance;
+};
+
 // TODO: The calls under `/zones/{zone_id}` and `/accounts/{account_id}` address
 //   the same applications with the same IDs. The zone's calls reach those whose
 //   hostnames are all in the zone, except the types `rdp` and `mcp`, which the
@@ -147,15 +153,12 @@ export type AccessApplicationSchema = {
 //   another application, so look one up with `exact` and check the `type`.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns ApplicationId.
-// TODO: depend on cloudflare/access/policy, which has no resource in the
-//   package yet.
 const accessApplication = resource<AccessApplicationSchema>({
   type: "cloudflare/access/AccessApplication",
   provider: "@notation/cloudflare/resources",
 });
 
 const accessApplicationItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the application. */
   AccountId: {
     propertyType: "param",
@@ -1257,6 +1260,10 @@ export const AccessApplication = accessApplication
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<AccessApplicationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.policy.output.AccountId,
+  }));
 
 export type AccessApplicationInstance = InstanceType<typeof AccessApplication>;

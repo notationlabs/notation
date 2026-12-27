@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, and `Workflow` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
 ## Workers
 
@@ -204,6 +204,48 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 `LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
+### CORS policy
+
+`R2CorsPolicy` (`packages/cloudflare/src/resources/r2/r2-cors-policy.ts`) manages the whole policy of a bucket. The PUT replaces a policy that exists, so `create` calls `getBucketCors` first and fails unless it answers `10059`, which means that the bucket has no policy. The check and the PUT run in `inBucketQueue`, so the second of two policies for one bucket fails too. The validator of `Rules` refuses what a read would return in another form, such as a repeated origin, and origins that Cloudflare stores but never matches.
+
+### Lock rules
+
+`R2BucketLockConfiguration` (`packages/cloudflare/src/resources/r2/r2-bucket-lock-configuration.ts`) manages all lock rules of a bucket. A bucket without rules answers `getBucketLock` with an empty list, so `create` fails when the list has a rule, and `read` throws `ResourceNotFoundError` when it has none. The check and the PUT run in `inBucketQueue`.
+
+Cloudflare returns the rules ordered by ID. It compares IDs by UTF-16 code unit for buckets in `WEUR` and `ENAM`, and by UTF-8 byte in the other locations. `deriveParams` and `read` both order the rules by `Id` with JavaScript's `<`, so the order never counts as a change. `deriveParams` also converts each date to UTC with milliseconds, as Cloudflare returns it. The validator of `Rules` refuses two rules with the same ID, because outside `WEUR` and `ENAM` Cloudflare answers the PUT with 200 but stores only the last of them.
+
+### Local uploads
+
+`R2LocalUploads` (`packages/cloudflare/src/resources/r2/r2-local-uploads.ts`) exists while a bucket's local uploads are on. No call deletes the setting, so `delete` sends a PUT of `enabled: false`, and `read` throws `ResourceNotFoundError` when the setting is off. The PUT also succeeds when the setting is already on, so `create` calls `getLocalUploads` first and fails when it is. The check and the PUT run in `inBucketQueue`. `deriveParams` checks the jurisdiction in the bucket's config, because the output of a new bucket isn't known at plan.
+
+### Tags
+
+`R2BucketTags` (`packages/cloudflare/src/resources/r2/r2-bucket-tags.ts`) manages all tags of a bucket through Cloudflare's Resource Tagging API, which stores them apart from the bucket. The calls name the bucket without its jurisdiction and reach only a bucket in the `default` one, so `deriveParams` refuses any other, as `R2LocalUploads` does. A bucket without tags, and a name without a bucket, answer `getBucketTags` with an empty record, so `read` throws `ResourceNotFoundError` when there are no tags.
+
+The PUT replaces tags that exist, so `create` calls `getBucketTags` first and fails when the bucket has tags. It sends the ETag of that answer as `If-Match`, so Cloudflare refuses the PUT with `1019` when the tags changed in between. Cloudflare can still accept two PUTs with the same ETag when they arrive at the same moment, so the check and the PUT also run in `inBucketQueue`.
+
+Cloudflare keeps the tags of a deleted bucket, and a new bucket with the name gets them. `blocksDeleteOf` makes deploy delete the tags before the bucket.
+
+### Event notifications
+
+`R2EventNotification` (`packages/cloudflare/src/resources/r2/r2-event-notification.ts`) manages all rules of a bucket for one queue. The PUT adds its rules to the rules that exist, so `create` calls `getEventNotificationRules` first and fails when the queue has rules for the bucket. `read` throws `ResourceNotFoundError` when it has none.
+
+Cloudflare can't change a rule, and refuses a new rule that overlaps an old one for the same queue. So `update` compares the stored rules with the config, deletes the rules that the config doesn't have by their `ruleId`, and then adds the missing ones. The validator of `Rules` refuses rules that overlap each other, because Cloudflare would refuse them only after `update` has deleted the old rules. For the same reason, `update` reads the rules of all queues with `listEventNotificationRules`, and fails before the delete when the bucket would have more than 100.
+
+`create`, `update` and `delete` run in `inBucketQueue`. When two PUTs for the same Cloudflare queue arrive at the same time, Cloudflare can fail one of them with `11010`. Writes for different Cloudflare queues of a bucket also wait for each other, as a precaution.
+
+Cloudflare returns the rules and their actions in the order in which they were added, and returns a missing prefix or suffix as an empty string. `deriveParams` and `read` both order them and leave out empty values, so neither counts as a change. `deriveParams` also writes `QueueId` in lower case without hyphens.
+
+### Catalog
+
+`R2Catalog` (`packages/cloudflare/src/resources/r2/r2-catalog.ts`) exists while a bucket name has a Basin Catalog. The enable call also succeeds when the catalog exists, so `create` calls `getCatalog` first and fails when there is one. The check and the call run in `inBucketQueue`. `delete` leaves out `force`, so Cloudflare refuses with `10409` while the catalog has namespaces. Cloudflare keeps the catalog of a deleted bucket, so `blocksDeleteOf` makes deploy delete the catalog before the bucket.
+
+`deriveParams` sets `Status` to `active`, and `read` returns the catalog's status. A catalog that was disabled outside notation therefore shows as drift, and `update` enables it again. `deriveParams` also checks the jurisdiction in the bucket's config, as `R2LocalUploads` does, and refuses a `fedramp` bucket when the config has no `Token`. It can't read a credential, so it checks only whether `Token` is set.
+
+Cloudflare returns only whether the catalog has a token. When the params have a `Token`, `read` returns it if `credential_status` is `present`, and `null` if not, so that deploy sends a token that Cloudflare lost. `update` sends the token only when the patch has it, because enable keeps a stored token. `rejectChange` refuses to remove `Token`, because no call removes a stored token.
+
+### Worker bindings
+
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
 
 ## Vectorize
@@ -269,6 +311,23 @@ Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name
 
 `update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
 
+## Access
+
+Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` (`packages/cloudflare/src/resources/access/access-policy.ts`) handles both, so that a read doesn't differ from the params:
+
+- `deriveParams` writes an IP address as a range, a country code in capitals and an email domain in lower case, and adds the SSH members that default to `false`.
+- `read` drops each member that config can't set, such as the empty `name` of an `azureAD` rule. It keeps a rule whose kind notation doesn't know, so that deploy notices the rule and removes it.
+
+The schema refuses an IPv4 address that is written as IPv6. Cloudflare stores `::ffff:192.0.2.1` as `::/32`, which is a much larger range.
+
+Cloudflare refuses some kinds of rules for some decisions, but its message doesn't name the rule. `deriveParams` checks the kinds, so the plan fails and names the rule. It doesn't read a value that plan doesn't know yet, such as the ID of a new resource. Plan would otherwise treat every derived param as unknown, `AccountId` too, and show a replace. When Cloudflare refuses a rule for another reason, the error includes the reason from the `error_chain` of the answer.
+
+Every optional param has a default, and `read` returns the default for a field that Cloudflare leaves out. Deploy therefore notices a field that was set outside notation, such as a longer session, and clears it.
+
+`update` sends a `PUT`, which removes what the request leaves out. `isolation_required`, `mfa_config` and `policy_resolution_account_id` need features that the test account lacks, so `AccessPolicy` doesn't manage them. `update` reads the policy first and sends these fields again, because a policy without them can protect an application less.
+
+The class has no `find`, because names aren't unique, and a policy with the same name can belong to something else. After a create with an unknown outcome, deploy creates the policy again. The first policy has no effect, because no application uses it.
+
 ## Workflows
 
 A Cloudflare workflow runs the version that its Worker had at the workflow's last `PUT`, so deploy has to send the `PUT` again after each new version of the Worker. The reconciler doesn't update a resource only because its dependency changed. `Workflow` (`packages/cloudflare/src/resources/workflows/workflow.ts`) therefore records the Worker's version in the param `ScriptVersionId`, which it takes from the output `VersionId` of `WorkerScript`. The `PUT` doesn't send the param.
@@ -282,6 +341,14 @@ The same `PUT` creates and updates a workflow, so Cloudflare never refuses a cre
 Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
 
 A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
+
+### Script triggers
+
+`WorkflowsScriptTriggers` (`packages/cloudflare/src/resources/workflows/workflows-script-triggers.ts`) manages all event triggers of a Worker. The PUT replaces the list, so `create` calls `getScriptTriggers` first and fails when the list has a trigger. The check and the PUT run in a queue for the Worker (`inChangeQueue`), so the second of two resources for one Worker fails too. Cloudflare answers with an empty list when there are no triggers, whether or not the Worker exists, so `read` then throws `ResourceNotFoundError`. Cloudflare keeps the triggers of a deleted Worker, so they have to be deleted on their own.
+
+Cloudflare orders the triggers, their filter keys and their targets, and joins triggers with the same type and filter. `read` compares an entry for each target of each trigger, and returns the config's list when both have the same entries. `deriveParams` doesn't put the config in Cloudflare's order. It would have to read the names of the targets, which plan doesn't know when their Worker is replaced, and then `AccountId` and `ScriptName` would be unknown too.
+
+Cloudflare keeps the triggers when a target workflow is deleted, also when a workflow is created again with the name. No test shows whether they start the new workflow, because Cloudflare bills for instances. `blocksDeleteOf` therefore makes a replace of a workflow delete the triggers first and set them again. This doesn't cover a workflow that was deleted outside notation. Deploy creates it again, and leaves the triggers as they are.
 
 ## Containers
 
