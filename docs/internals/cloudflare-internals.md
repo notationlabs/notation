@@ -208,6 +208,12 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 `R2CorsPolicy` (`packages/cloudflare/src/resources/r2/r2-cors-policy.ts`) manages the whole policy of a bucket. The PUT replaces a policy that exists, so `create` calls `getBucketCors` first and fails unless it answers `10059`, which means that the bucket has no policy. The check and the PUT run in `inBucketQueue`, so the second of two policies for one bucket fails too. The validator of `Rules` refuses what a read would return in another form, such as a repeated origin, and origins that Cloudflare stores but never matches.
 
+### Lock rules
+
+`R2BucketLockConfiguration` (`packages/cloudflare/src/resources/r2/r2-bucket-lock-configuration.ts`) manages all lock rules of a bucket. A bucket without rules answers `getBucketLock` with an empty list, so `create` fails when the list has a rule, and `read` throws `ResourceNotFoundError` when it has none. The check and the PUT run in `inBucketQueue`.
+
+Cloudflare returns the rules ordered by ID. It compares IDs by UTF-16 code unit for buckets in `WEUR` and `ENAM`, and by UTF-8 byte in the other locations. `deriveParams` and `read` both order the rules by `Id` with JavaScript's `<`, so the order never counts as a change. `deriveParams` also converts each date to UTC with milliseconds, as Cloudflare returns it. The validator of `Rules` refuses two rules with the same ID, because outside `WEUR` and `ENAM` Cloudflare answers the PUT with 200 but stores only the last of them.
+
 ### Worker bindings
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
