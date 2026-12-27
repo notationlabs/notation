@@ -1,19 +1,82 @@
 # Watch runner
 
-Watch runs a deployment and waits for edits. The language of the project determines which compiler knows the input files. The selected engine applies each completed build.
+Notation Deploy runs `notation watch` in two modes depending on the project front end. Native Blood packages use the file-watching loop in `blood/packages/cli/watch.blood`, while TypeScript configs delegate file watching and compilation to the TypeScript CLI.
 
-## Blood packages
+```mermaid [native watch loop]
+flowchart TD
+  PATHS["watch_paths() via blood pkg info"] --> OPEN["Watch.open (coalesce 200ms)"]
+  OPEN --> RUN["once(request, wanted)"]
+  RUN --> WAIT["next_batch(1000ms) + take_overflow()"]
+  WAIT --> EMPTY{"Events or overflow?"}
+  EMPTY -- "no" --> WAIT
+  EMPTY -- "yes" --> PKG{"package.blood touched?"}
+  PKG -- "yes" --> EXIT["Fail and require restart"]
+  PKG -- "no" --> RELOAD["declared()"]
+  RELOAD -- "compile error" --> LOG["Print error"] --> WAIT
+  RELOAD -- "ok" --> ID{"app/stage/state unchanged?"}
+  ID -- "no" --> EXIT
+  ID -- "yes" --> RUN
+```
 
-In `blood/packages/cli/watch.blood`, `watch_paths` locates the workspace and follows the app's package dependencies. Changes in an unrelated app should never deploy the watched stage.
+## Native Blood watch loop
 
-The watcher respects Git ignore rules and excludes dot paths, `node_modules`, `dist` and ZIP files. A 200 ms coalescing interval combines related writes. Generated files under `.notation` cannot trigger the next deployment.
+`watch_paths()` reads the root app name via `notation.host.package_name()` and walks upward looking for `workspace.blood`, falling back to `.` when no workspace file exists. From the root, it performs a breadth-first traversal calling `blood pkg info` for each package and attaches only workspace dependencies:
 
-`watch_app` records the initial app, stage, state and stateless setting. Each deployment finishes before the loop reads another batch. A buffer overflow also triggers reevaluation. If a saved file fails to compile, the watcher reports the failure and waits for a later edit. Changing `package.blood` or switching deployment identity requires restarting the watcher.
+```blood [blood/packages/cli/watch.blood]
+while i < names.len() {
+    let name = names[i].clone()
+    i += 1
+    let json = command("blood", ["pkg", "info", name.clone(), "--json"])?
+    let info = std.json.decode<PackageInfo>(json.trim()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "blood pkg info could not describe $name" },
+    }
+    if info.source.kind != "workspace" {
+        continue
+    }
+    paths.push("$root/${info.source.path}")
+    for dependency in info.deps {
+        if !names.contains(dependency) {
+            names.push(dependency.clone())
+        }
+    }
+}
+```
 
-## TypeScript projects
+Because non-workspace packages and unrelated workspace apps are never added to the queue, editing a sibling app does not redeploy the watched stage.
 
-The TypeScript watcher follows bundle inputs, including imports in linked packages. When the native engine is selected, it gives the TypeScript watcher its executable path. The watcher can then invoke that engine after a successful build. With the TypeScript engine selected, the installed CLI manages the deployment.
+`watch_app()` opens the OS file watcher with these `watch.Config` values:
 
-## Drift
+| Setting | Value |
+| :--- | :--- |
+| `ignore` | `.*`, `node_modules`, `dist`, and `*.zip` |
+| `coalesce_ms` | `200` ms event coalescing window |
+| `gitignore` | `true` to honor repository ignore rules |
 
-Watch disables routine drift detection to reduce remote reads while editing. A [live plan](../cli/plan.md) still compares the deployed stage with the cloud. Stop watch before switching a project between front ends so a queued edit cannot deploy the previous declarations.
+Dot-path exclusion covers `.notation`, preventing state-database writes and compiled artifacts from feeding back into another deploy. Between deploys, the loop polls `next_batch()` with a 1,000 ms timeout and checks `take_overflow()`.
+
+Each iteration executes `once(request, wanted)` to completion before reading the next batch, guaranteeing that two deploys never overlap. Errors from `once()` are printed without stopping the watcher. Buffer overflows reported by `take_overflow()` break out of the wait loop and trigger re-evaluation just like ordinary file events.
+
+## Restart boundaries
+
+Two edits cannot be applied safely inside a running watch session and force an exit:
+
+| Condition | Action |
+| :--- | :--- |
+| Package manifest edited | Exits immediately when any event path ends with `/package.blood` |
+| Deployment identity changed | Exits when `app`, `stage`, `state`, or `stateless` differs from the initial manifest |
+| Source compile failure | Prints the error and stays in the wait loop until a later edit succeeds |
+
+## TypeScript delegation and drift
+
+Deploy routes watch commands based on the active project config and `--engine` flag:
+
+| Mode | Command behavior |
+| :--- | :--- |
+| TypeScript config | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
+| Blood on TypeScript engine | `run_typescript()` pipes `provider_graph` output into `deploy --pretty --blood-manifest` when `--engine typescript` is set |
+| Native Blood stateful | Runs `once()` directly with `detect_drift` forced to `false` |
+| Native Blood stateless | Delegates to `FrontEnd.deploy_stateless()` on each change without opening state |
+
+For TypeScript configs, `watch_typescript()` passes `--stage` when set so the TypeScript watcher tracks Rolldown bundle inputs, including linked workspace packages, and spawns the Blood executable after each successful build. For Blood projects passing `--engine typescript`, `run_typescript()` appends `--no-drift-detection` unless the app is stateless.
+
+`main.blood` sets `options.detect_drift` to `false` for `watch` commands so routine remote drift reads do not slow down edit cycles. Running a live [plan](../cli/plan.md) still compares deployed state with the cloud. Stop watch before switching between front ends so queued edits cannot apply stale declarations.

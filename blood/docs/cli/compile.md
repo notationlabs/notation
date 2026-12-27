@@ -1,36 +1,83 @@
 # notation compile
 
-Build the deployment artifacts without deploying the app. The command runs the declaration program for the selected stage, so the environment it uses still matters.
+`notation compile` builds your deployment declarations and function artifacts without deploying them. Because Notation Deploy evaluates the declaration program for the selected stage, the active stage and environment still determine what gets built.
 
-## Build the shop
+## Usage
 
-Start in `blood/examples/shop`. For this local build use a placeholder account ID.
-
-```sh [Terminal]
-CLOUDFLARE_ACCOUNT_ID=local notation compile
-```
-
-| Target | What you need | What the build produces |
-| --- | --- | --- |
-| Infrastructure | Blood and a native C toolchain | A declaration program |
-| Blood Lambda | Clang and Zig for a Linux executable, zip for packaging | A `bootstrap` executable for each function |
-| Blood Worker | A WebAssembly linker such as `wasm-ld` | WebAssembly and a JavaScript module in a `.modules.json` file |
-| TypeScript bundle | Node and the installed TypeScript build tools | Modules for the selected runtime |
-
-Build files live in `.notation/build`. The deployment uses their contents to determine whether function code changed. A Worker and its hosted Durable Object classes share one module bundle.
-
-## Try the Workers locally
-
-With the repository's packages installed, use the shop's runtime check.
+Run `notation compile` from your project root:
 
 ```sh [Terminal]
-node workers.mjs
+@pm.run("notation", "compile")
 ```
 
-The check loads both compiled Workers in workerd through Miniflare, binds them to one local KV namespace and sends requests to both. It exercises the generated JavaScript and WebAssembly. [`sim`](./sim.md) runs Blood directly.
+Pass `--stage` or `--config` to compile for a non-default stage or project file:
 
-## Reuse a build
+```sh [Terminal]
+@pm.run("notation", "compile --stage dev")
+@pm.run("notation", "compile --config app/package.blood --stage prod")
+```
 
-For an app you have already compiled for its intended environment, run `notation graph --no-compile` or `notation deploy --live --no-compile`. The CLI runs the compiled declaration program again with the selected stage and looks for the required function artifacts. A missing file stops the command.
+## Options
 
-Rebuild after changing a handler or dependency. Do not start two builds in the same Blood workspace at once. If you add a package to a workspace, include its generated program directories as described under [Module boundaries](../reference/module-boundaries.md).
+| Option | Behavior |
+| :--- | :--- |
+| `--config <path>` | Load a specific `package.blood` or TypeScript config file |
+| `--stage <name>` | Evaluate declarations for the named stage |
+
+If neither `--stage` nor `default_stage` is set, `compile` exits with an error. `compile` does not accept `--json`, `--pretty`, `--no-compile`, `--concurrency`, `--no-drift-detection`, `--credential`, `--replace`, or `--override-loss-protection`.
+
+## Build targets
+
+`compile` builds each target declared by the app and writes generated file resources:
+
+| Target | Output |
+| :--- | :--- |
+| Infrastructure | Compiled declaration program `infra.bin` |
+| Blood Lambda | Linux executable `bootstrap` for each function |
+| Blood Worker | WebAssembly module and JavaScript wrapper in `.modules.json` |
+| Durable Object | Shared into the hosting Worker module bundle |
+| TypeScript bundle | Modules built by the installed TypeScript tooling |
+
+Building infrastructure requires Blood and a native C toolchain. Building a Blood Lambda cross-compiles for `aarch64-unknown-linux-gnu` using Clang and Zig via a generated linker script. Building a Blood Worker requires a WebAssembly linker such as `wasm-ld` and targets `wasm32-unknown-unknown`. Building TypeScript bundles requires Node and the `@notation/cli` package tools.
+
+## Generated files
+
+For a Blood project, `compile` writes its outputs under `.notation/build/`:
+
+```text [.notation/build/]
+.notation/build/
+├── infra.bin
+├── linux-cc
+├── <lambda-id>/
+│   └── bootstrap
+├── <worker-id>.wasm
+└── <worker-id>.modules.json
+```
+
+Temporary generated source directories under `.notation/` are removed once the build finishes. Deployments hash `bootstrap` and `.modules.json` with SHA-256 to detect code changes. A Lambda zip archive `<lambda-id>.zip` is written when deploy packages the function.
+
+Preview commands without `--live` write their declaration program to `.notation/inspect.bin` so a preview never overwrites the `infra.bin` used by `--no-compile`.
+
+## Reusing a build
+
+After compiling for the intended environment, reuse the build in [`notation graph`](./graph.md) or a live [`notation deploy`](./deploy.md):
+
+```sh [Terminal]
+@pm.run("notation", "compile --stage prod")
+@pm.run("notation", "deploy --stage prod --live --no-compile")
+```
+
+| Command | Behavior |
+| :--- | :--- |
+| `notation graph --no-compile` | Reuses `infra.bin` and runs it for the selected stage |
+| `notation deploy --live --no-compile` | Reuses `infra.bin` and existing function artifacts |
+| `notation plan` | Has no `--no-compile` flag |
+| `notation watch` | Rebuilds on every edit and has no `--no-compile` flag |
+
+If a required file under `.notation/build/` is missing, `--no-compile` exits with an error. Rebuild after editing any handler or dependency.
+
+## Workspace setup
+
+When Blood builds generated Lambda or Worker programs, your `workspace.blood` must include both the app folder and its generated program directories as members, as shown in [Module boundaries](../reference/module-boundaries.md). Do not run two builds in the same Blood workspace at the same time.
+
+If `--config` points to a TypeScript config file such as `notation.config.ts`, `notation compile` forwards the build to `@notation/cli`.

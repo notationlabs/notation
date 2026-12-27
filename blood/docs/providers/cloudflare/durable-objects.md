@@ -1,84 +1,251 @@
 # Durable Objects
 
-Use a Durable Object when several calls need to update the same state. This example gives each user their own visit counter. The Worker receives requests and uses the user's name to choose an object.
+Declare Durable Objects in Blood with `@derive(cloudflare.Object)` to colocate SQLite-backed state, request handlers, and typed RPC methods inside a hosting Worker. Notation Deploy manages storage migrations across class renames and host transfers and blocks accidental deletion by default.
 
-## Define the class and its host
+Durable Objects run inside [Workers](./workers.md) and require `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` (see [Cloudflare Overview](./overview.md)).
+
+## Define a class and its host
+
+Write an object handler that needs `cloudflare.Storage`, declare it on its hosting Worker with `.object(...)`, and bind the returned `DurableObject` handle on any Worker that calls it:
 
 ::code-group
 
-```blood [runtime/visits.blood]
-@derive(cloudflare.Object)
-pub fn visit() -> u64 needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
-    let count = (cloudflare.storage_get<u64>("visits")? ?? 0) + 1
-    cloudflare.storage_put("visits", count)
-    count
-}
+```blood [app/shared/cart.blood]
+namespace shop
 
-@derive(cloudflare.Worker)
-pub fn page(user: str) -> notation.Response needs { cloudflare.Env } fails { cloudflare.BadBinding } {
-    cloudflare.object_fetch("VISITS", user, "https://visits.local/")?
+@derive(std.Json)
+pub struct LineItem {
+    pub sku: str
+    pub quantity: u64
 }
 ```
 
-```blood [infra/visits.blood]
-let visits = visit.object(id: "visits", class_name: "Visits", host: "page")
-let _ = page.worker(
-    compatibility_date: .{ year: 2026, month: 10, day: 12 },
-    bindings: [("VISITS", .DurableObject(visits))],
-)
+```blood [app/runtime/cart.blood]
+namespace shop.runtime
+
+@derive(cloudflare.Object)
+pub fn add_item(item: shop.LineItem) -> u64
+    needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
+    let next = (cloudflare.storage_get<u64>(item.sku)? ?? 0) + item.quantity
+    cloudflare.storage_put(item.sku, next)
+    next
+}
+
+@derive(cloudflare.Worker)
+pub fn api(order_id: str, request: notation.Request) -> notation.Response
+    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    cloudflare.object_fetch("CARTS", order_id, "https://carts.local/", request)?
+}
+```
+
+```blood [app/infra/cart.blood]
+namespace shop
+
+pub fn infra() needs { cloudflare.Infra } {
+    let carts = runtime.add_item.object(
+        id: "carts",
+        class_name: "Cart",
+        host: "api",
+    )
+    let _ = runtime.api.worker(
+        id: .Some("api"),
+        compatibility_date: .{ year: 2026, month: 10, day: 12 },
+        bindings: [("CARTS", .DurableObject(carts))],
+    )
+}
 ```
 
 ::
 
-Here `visits` identifies the namespace in the deployment, `Visits` is the exported class and `page` is the ID of the hosting Worker. The binding name `VISITS` belongs to the Worker. The example uses a caller-supplied `user` for demonstration. For private counters, take the name from the authenticated identity.
+Here `carts` is the namespace ID tracked in deployment state, `Cart` is the exported class name, and `api` is the hosting Worker ID. The binding name `CARTS` belongs to each calling Worker.
 
-Other Workers can bind the same namespace. The class has access to the host's bindings. `cloudflare.object_name()` returns the current object's name if it has one.
+`api` has a public `workers.dev` URL by default, so validate caller identity before accepting writes to user-owned objects. Inside an object handler, `cloudflare.object_name()` returns the name passed to `object_fetch` or `send_to` as `Option<str>`.
 
-## Store values
+## Store key-value and SQLite data
 
-`storage_get<T>(key)?` returns `.None` for a missing key. If an old value cannot decode as `T`, the call fails with `cloudflare.BadStorage`. Use `storage_put(key, value)` to store a JSON value, `storage_delete(key)` to remove it and `storage_list<T>(prefix)?` to read matching values.
+Use key-value helpers for simple records stored by key:
 
-For a SQLite query, define the type of a row and bind the values for `?` in order.
+- `cloudflare.storage_get<T>(key)?` – Returns `Option<T>`, or fails with `cloudflare.BadStorage` if an existing value cannot decode as `T`
+- `cloudflare.storage_put(key, value)` – Stores a JSON-serializable value
+- `cloudflare.storage_delete(key)` – Deletes a key and returns whether it existed
+- `cloudflare.storage_list<T>(prefix)?` – Returns `Map<str, T>` matching an optional prefix
 
-```blood [runtime/visits.blood]
+Every namespace uses SQLite-backed storage. Define a row struct deriving `std.Json` and bind `?` parameters in order with `cloudflare.sql<T>`:
+
+```blood [app/runtime/cart.blood]
 @derive(std.Json)
-pub struct Entry {
+pub struct VisitRow {
     pub page: str
     pub hits: u64
 }
 
-pub fn popular(minimum: u64) -> Vec<Entry>
+pub fn popular_pages(minimum: u64) -> Vec<VisitRow>
     needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
-    cloudflare.sql<Entry>(
+    cloudflare.sql<VisitRow>(
         "SELECT page, hits FROM visits WHERE hits >= ? ORDER BY hits DESC",
         [notation.value(minimum)],
     )?
 }
 ```
 
-This assumes a table called `visits`. Storage keys and SQL tables are separate. See [SQLite-backed Durable Object storage](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/).
+Key-value entries and SQLite tables are separate inside the same Durable Object.
 
-## Call a method
+## Cross-Worker RPC
 
-Add a method to read the counter without incrementing it.
+Attach typed RPC methods to a Durable Object with `@derive(cloudflare.Rpc)` and pass them via `methods` on `.object(...)`. Any Worker binding the namespace can invoke those methods without re-exporting the class:
 
-```blood [runtime/visits.blood]
+::code-group
+
+```blood [app/runtime/cart.blood]
 @derive(cloudflare.Rpc)
-pub fn seen() -> u64 needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
-    cloudflare.storage_get<u64>("visits")? ?? 0
+pub fn quantity(sku: str) -> u64
+    needs { cloudflare.Storage } fails { cloudflare.BadStorage } {
+    cloudflare.storage_get<u64>(sku)? ?? 0
 }
 ```
 
-Pass `methods: [seen.rpc()]` to `visit.object`. A Worker with the binding can now call `seen.call().send_to("VISITS", "alice")?`. An object that only serves [RPC](./workers.md#service-rpc) can use `cloudflare.rpc_object(id: "visits", class_name: "Visits", host: "page", methods: [seen.rpc()])`.
+```blood [app/runtime/fulfillment.blood]
+namespace shop.runtime
 
-## Host an existing class
+@derive(cloudflare.Worker)
+pub fn stock_check(order_id: str, sku: str) -> u64
+    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    quantity.call(sku).send_to("CARTS", order_id)?
+}
+```
 
-Use `cloudflare.durable_object(id: "carts", class_name: "Cart")` and bind it to the Worker that exports `Cart`. For a JavaScript or TypeScript module the CLI reads the exports with the [build tools](../../authoring/bundles.md). For a class that runs a Docker image, set [`container`](./containers.md).
+```blood [app/infra/cart.blood]
+let carts = runtime.add_item.object(
+    id: "carts",
+    class_name: "Cart",
+    host: "api",
+    methods: [runtime.quantity.rpc()],
+)
+let _ = runtime.stock_check.worker(
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [("CARTS", .DurableObject(carts))],
+)
+```
 
-## Rename, transfer or remove a namespace
+::
 
-Keep the namespace ID when renaming the class. To move a namespace, first deploy its destination Worker. Then move the export to that Worker and keep the binding on both Workers. Deploy checks the previous host in state before transferring any objects. Rename and transfer in separate deploys.
+For an object that serves only RPC calls with no fetch handler, call `cloudflare.rpc_object` with at least one method in `methods`. Use `cloudflare.object_rpc<T>(binding, name, method, args)` when calling a method implemented in JavaScript.
 
-A namespace is protected by default. Deploy refuses to remove it or delete its host. First deploy `protect: false` while the class still exists, then remove the declaration in a later deploy.
+## Host an external class
 
-**[Destroy](../../cli/destroy.md) removes even protected namespaces and their objects.**
+Use `cloudflare.durable_object` for a Durable Object class exported from a JavaScript file or a [Workerd bundle](../../authoring/bundles.md):
+
+```blood [app/infra/carts.blood]
+let carts = cloudflare.durable_object(
+    id: "carts",
+    class_name: "Cart",
+)
+let _ = cloudflare.worker("carts-host", .File("external/carts.mjs"), .{
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [("CARTS", .DurableObject(carts))],
+})
+```
+
+The Worker that both binds `carts` and exports `Cart` by name becomes its host.
+
+## Class renames
+
+Rename a class without losing stored objects by keeping `id` unchanged and updating `class_name` in one deploy:
+
+```blood [app/infra/cart.blood]
+let carts = runtime.add_item.object(
+    id: "carts",
+    class_name: "ShoppingCart",
+    host: "api",
+)
+```
+
+Deploy emits the Cloudflare rename migration automatically. To reuse the previous class name for a different namespace ID, deploy the rename or removal first, then add the new namespace in a later deploy.
+
+## Deletion protection
+
+Namespaces are protected by default with `protect: true`. Plan and deploy refuse to remove a namespace, change its ID, or delete or replace its hosting Worker. To remove a namespace intentionally:
+
+1. Deploy `protect: false` while the hosting Worker still declares the namespace:
+
+```blood [app/infra/cart.blood]
+let carts = runtime.add_item.object(
+    id: "carts",
+    class_name: "Cart",
+    host: "api",
+    protect: false,
+)
+```
+
+2. Remove the namespace declaration and binding, then plan and deploy:
+
+```sh [Terminal]
+@pm.run("notation", "plan --live")
+@pm.run("notation", "deploy --live")
+```
+
+`notation destroy --live` removes the entire stage without running per-namespace protection checks (see [`notation destroy`](../../cli/destroy.md)).
+
+## Host transfers
+
+Move a live namespace and all stored objects to another existing Worker across two steps:
+
+1. Ensure the destination Worker is already deployed without the namespace.
+2. Move `host` or the exported class to the destination Worker while keeping the `.DurableObject(carts)` binding on the previous host.
+
+Deploy verifies the previous host in state and performs Cloudflare's transfer sequence before updating the old host. Transfer and rename in separate deploys, and do not rename or delete other namespaces on the target Worker during a transfer.
+
+## Attached containers
+
+Pass `container: .Some(cloudflare.Container { ... })` on `ObjectOptions` or `DurableObjectOptions` to attach a Linux container to each object instance (see [Containers](./containers.md)).
+
+## Reference
+
+### `DurableObjectOptions`
+
+Passed to `cloudflare.durable_object(options)`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Stable namespace identifier preserved across renames and transfers |
+| `class_name` | Exported Durable Object class name on the hosting Worker |
+| `protect` | Blocks accidental removal or host deletion during deploy |
+| `container` | Optional `cloudflare.Container` configuration |
+
+`protect` defaults to `true`. `id` accepts 1 to 64 letters, digits, underscores, or hyphens.
+
+### `ObjectOptions`
+
+Passed to `<fn>.object(options)` and `cloudflare.rpc_object(options)`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Stable namespace identifier preserved across renames and transfers |
+| `class_name` | Exported class name; cannot be `"default"` |
+| `host` | ID of the hosting Worker |
+| `methods` | Optional list of RPC `Method` handlers |
+| `protect` | Blocks accidental removal or host deletion during deploy |
+| `container` | Optional `cloudflare.Container` configuration |
+
+`protect` defaults to `true` and `methods` defaults to empty. `cloudflare.rpc_object` requires at least one entry in `methods`. Tail handlers cannot be attached to a Durable Object; declare them on the hosting Worker instead.
+
+### `cloudflare.Storage` runtime functions
+
+| Function | Description |
+| :--- | :--- |
+| `cloudflare.object_name()` | Returns the instance name passed by the caller as `Option<str>` |
+| `cloudflare.storage_get<T>(key)` | Decodes a stored value as `Option<T>` |
+| `cloudflare.storage_put(key, value)` | Persists a JSON-serializable value |
+| `cloudflare.storage_delete(key)` | Removes a key and returns whether it existed |
+| `cloudflare.storage_list<T>(prefix)` | Lists stored entries matching `prefix` as `Map<str, T>` |
+| `cloudflare.sql<T>(query, args)` | Executes SQLite with `?` placeholders and decodes rows as `Vec<T>` |
+
+`storage_get`, `storage_list`, and `sql` fail with `cloudflare.BadStorage` when decoding fails. `cloudflare.Storage` is available only to Durable Object fetch and RPC handlers, never directly to a Worker fetch handler.
+
+### Hosting and transfer rules
+
+- **Single host** – Exactly one Worker binds a namespace and exports its class by name.
+- **No duplicate class names** – One Worker cannot host two namespaces sharing the same `class_name`.
+- **No simultaneous rename and transfer** – Move the namespace first, then rename `class_name` in a later deploy.
+- **SQLite-only source Worker** – Transfers abort if the previous host owns any legacy non-SQLite namespace in Cloudflare.
+- **Retained previous host** – Keep the namespace bound on the old host during transfer; untracked source scripts matching the old host's name abort the deploy.

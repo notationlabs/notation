@@ -1,33 +1,110 @@
 # Recovery
 
-If deploy stops, keep the state store and rerun the command for the same stage. The state record tells the engine what was in progress. You can retry with either engine.
+When a live deploy or destroy stops partway, run the same command again. Notation Deploy records every in-progress create, update, and retired instance in the [configured store](./state.md), so the next run skips finished resources, takes over unfinished creates, and cleans up leftover instances.
 
-## A create stopped after the provider call
+## Re-running an interrupted run
 
-Suppose the CLI sent a request to create the shop queue and lost the connection. A timeout alone cannot tell you whether the queue exists.
+Re-run the same command for the same stage after fixing any underlying error:
 
-1. Before creating the queue, the engine records its intended key fields, including the generated name.
-2. The next deploy checks that name or uses the provider's lookup operation to find the key.
-3. If the resource exists, the engine reads its settings and reconciles the differences. If the provider confirms it is absent, creation can proceed.
+```sh [Terminal]
+@pm.run("notation", "deploy --stage prod --live")
+```
 
-Cloudflare [Queues](../providers/cloudflare/queues.md) and [KV](../providers/cloudflare/kv.md) check that the name is free before creating the resource. If the response goes missing, the same deploy can look up the new ID. A later deploy refuses to take ownership by name alone.
+Because both the Blood and TypeScript engines share the same state record format, you can retry an interrupted run with `--engine blood` or `--engine typescript`.
 
-If the provider assigns the ID and offers no reliable lookup, the next deploy warns and creates a new instance. This can happen with an [Access policy](../providers/cloudflare/access.md#change-or-delete-a-policy), an account token or a Lambda integration. Check the provider for an unused duplicate before deleting anything.
+| What the old run left | What the next run does |
+| :--- | :--- |
+| Finished resources | Reads their state records and skips them when they match the code |
+| An unfinished create | Looks up the saved physical name or key and takes over the live resource |
+| An unfinished update | Treats sent fields and both old and new dependencies as uncertain until confirmed |
+| Credentials | Reloads external sources and rotates rotatable tokens if a consumer needs them |
+| The deployment hold | Acquires it after the old run clears it or after its 60-second lease expires |
 
-## An update stopped
+## Unfinished creates
 
-A pending update records the fields being sent and the dependencies the new settings could use. Until the outcome is known, the resource might refer to the old targets or to the new ones. Notation keeps both sets in mind when scheduling deletions.
+Before sending a create request, Deploy saves a `creating` record with the resource's parameters and any generated physical name. If the process stops before recording the provider's response, the next run starts from that record:
 
-The next deploy can finish a missing read or reapply a field whose value is uncertain. A new consumer may need a [credential rotation](./secrets.md) if the original write included a one-time value.
+1. `plan --live` flags the unfinished create as recoverable for inspection.
+2. `deploy --live` checks whether the resource already exists. If found, it takes over the live resource into state and reconciles any remaining differences; otherwise, it creates the resource.
 
-## Both instances still exist
+How Deploy searches depends on where the resource's key comes from:
 
-A create-first replacement can leave an old instance in use. The plan lists it as `delete-retired`. Look at the provider's refusal and check the resources that still refer to the old instance, including resources outside the app.
+| Key origin | Recovery behavior |
+| :--- | :--- |
+| Parameter such as a name | Reads the resource directly at that key |
+| Provider-assigned with lookup | Calls the provider lookup using unique declared fields |
+| Provider-assigned without lookup | Warns and creates the resource again |
 
-Deploy tries the other retired instances too. It records each successful deletion. Destroy can delete the current instance even while a retired one remains. In that case the oldest survivor becomes current. A subsequent deploy reapplies the writable settings because the survivor may have changed.
+Cloudflare `DNSRecord`, `KVNamespace`, `Queue`, and `WorkersRoute` fail creation when the record, title, name, or route pattern already exists rather than creating a duplicate. If an earlier interrupted create made one of those resources, delete it in Cloudflare and deploy again.
 
-## Another deploy holds the lock
+Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
 
-Check the other process before retrying. An active deployment renews its lease. When a process dies, a new writer can acquire the lease after expiry. Deleting the database to clear the lock would also remove the records you need for recovery.
+## Unfinished updates
 
-See [State](./state.md) to check the database location and [plan](../cli/plan.md) to review what remains.
+When an update begins, Deploy records the fields being sent and the dependencies the new settings may reference. Until the update and its follow-up read finish, deletions respect both the old and new dependency sets.
+
+The next deploy finishes any missing read or reapplies fields whose remote state is uncertain. If a consumer needs a one-time credential from that write, Deploy rotates the issuing resource or asks for a replacement value.
+
+## Retired instances
+
+An interrupted create-first replacement can leave an older instance still tracked in state. `plan --live` lists it as `delete-retired`, and the next `deploy --live` retries deleting it after all dependents point to the new instance.
+
+If the provider refuses to delete a retired instance, check whether a resource inside or outside your app still references it. Deploy keeps every remaining refusal in state so later runs retry automatically.
+
+Running `destroy --live` can delete the current instance even when a retired instance cannot yet be removed. In that case, Deploy promotes the oldest surviving retired instance to current and marks its updatable fields for reconciliation so a later deploy or destroy can finish cleaning it up.
+
+## Deployment holds
+
+Before changing any resource, each live `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>`. The hold uses a 60-second lease renewed every 15 seconds while the command runs:
+
+- **Completed or failed run** – Clears the hold immediately.
+- **Ctrl-C** – Clears the hold before exiting so a re-run can start right away.
+- **Hard crash** – Stops renewing, so the lease expires within 60 seconds.
+
+If a second command targets the same stage while a hold is active:
+
+- **Local SQLite store** – Fails immediately and asks you to retry once the running deploy finishes. Deleting `.notation/workflows.db` to clear a hold would erase the records needed for recovery.
+- **Shared Cloudflare store** – Waits until the holder finishes or its lease expires, then proceeds with current state.
+
+If a running process loses its lease – for example after a laptop sleeps – it stops before its next state write rather than overwriting a newer deployment's changes. Re-run the command to reconcile from current state.
+
+## Forced replacements
+
+Use `--replace <id>@<hash>` to force replacement of an unchanged resource, adding `--override-loss-protection <id>` if the resource is protected. The 8-character lowercase hex instance hash prevents a command from targeting a different instance.
+
+Run [`notation plan`](../cli/plan.md) without `@<hash>` first to print the ready-to-run `deploy` command with the resolved hash:
+
+::code-group
+
+```sh [AWS]
+@pm.run("notation", "plan --stage prod --live --replace sqs-queue:orders")
+@pm.run("notation", "deploy --stage prod --live --replace sqs-queue:orders@3a7f9c12")
+```
+
+```sh [Cloudflare (protected resource)]
+@pm.run("notation", "plan --stage prod --live --replace kv:orders-kv")
+@pm.run("notation", "deploy --stage prod --live --replace kv:orders-kv@8e4d1b20 --override-loss-protection kv:orders-kv")
+```
+
+::
+
+## Manual credentials
+
+When a non-rotatable minted credential is required by a consumer in a new deploy process, `plan --live` and `deploy --live` fail pre-flight validation and print ready-to-run recovery commands.
+
+Supply a replacement value via an environment variable using `--credential <id>.<name>=<ENV_VAR>` with `plan`, then export the secret and apply with the resolved `@<hash>`:
+
+::code-group
+
+```sh [Preview with plan]
+@pm.run("notation", "plan --stage prod --live --credential webhook-key.secret=WEBHOOK_KEY_SECRET")
+```
+
+```sh [Apply with deploy]
+export WEBHOOK_KEY_SECRET="whsec_newly_issued_value"
+@pm.run("notation", "deploy --stage prod --live --credential webhook-key.secret@7b1e52c0=WEBHOOK_KEY_SECRET")
+```
+
+::
+
+You can also pass `--replace <id>@<hash>` on the credential-minting resource instead of `--credential` to re-mint a fresh secret and update consumers. You cannot pass `--credential` and `--replace` for the same resource in one deploy.

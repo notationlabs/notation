@@ -1,69 +1,150 @@
 # Artifacts
 
-An Artifacts namespace groups Git repositories and sets where Cloudflare stores and processes their data. Each repository's remote URL includes the namespace. The API token needs **Artifacts Edit**, also shown as **Artifacts Write**.
+Artifacts is Cloudflare's storage for Git repositories. A namespace groups repositories and sets where Cloudflare stores and processes their data. Notation Deploy creates and deletes namespaces and empty repositories, while you push commits with Git.
+
+Deploying either resource requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Artifacts: Edit** permission, which the API token settings can show as **Artifacts Write** (see [Cloudflare Overview](./overview.md)).
 
 ## Declare a namespace
 
+Declare a namespace with `cloudflare.artifacts_namespace` inside an infrastructure function that `needs { cloudflare.Infra }`:
+
 ```blood [infra/repositories.blood]
-let source = cloudflare.artifacts_namespace(
-    id: "artifacts:source",
-    name: "shop--dev--source",
-    jurisdiction: .Eu,
-)
+pub fn declare_repositories() needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let agents = cloudflare.artifacts_namespace(
+        id: "namespace:agents",
+        name: "$prefix--agents",
+        jurisdiction: .Eu,
+    )
+}
 ```
 
-`source.name()` is an [output](../../core/outputs-and-contributions.md) for the namespace name. The resource type is `cloudflare/artifacts/ArtifactsNamespace`.
+Include the app and stage in `name`, because Deploy fails when the account already has a namespace with that name. Cloudflare ignores case when comparing names, so `Agents` and `agents` cannot both exist.
 
-Pick a name unique in the account, ignoring case. Use 2 to 63 letters, digits, dots, underscores or hyphens. Start with a letter or digit and avoid consecutive dots and a final hyphen.
-
-`jurisdiction` accepts `.Unrestricted`, `.Eu`, `.Us` or `.Fedramp`. It defaults to `.Unrestricted`. Deploy the namespace before creating repositories in it. A repository created first can cause Cloudflare to create an unrestricted namespace and the name will already be taken.
+Call `agents.name()` to pass the namespace name as an [output](../../core/outputs-and-contributions.md) to other resources. Workers cannot bind an Artifacts namespace yet. Programs that create repositories dynamically can use [Cloudflare's REST API](https://developers.cloudflare.com/artifacts/).
 
 ## Declare a repository
 
+Call `repository` on the namespace handle to declare an empty repository and capture its Git remote URL, then push your first commit with a repository token:
+
+::code-group
+
 ```blood [infra/repositories.blood]
-let remote = source.repository(
-    id: "repo:stock",
-    name: "stock",
-    description: .Some("Stock for the shop"),
-    default_branch: .Some("production"),
-)
+pub fn declare_repositories() needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let agents = cloudflare.artifacts_namespace(
+        id: "namespace:agents",
+        name: "$prefix--agents",
+        jurisdiction: .Eu,
+    )
+    let prompts_remote = agents.repository(
+        id: "repository:prompts",
+        name: "prompts",
+        description: .Some("Prompts that every agent starts from"),
+        default_branch: .Some("main"),
+    )
+}
 ```
-
-The declaration returns the `Remote` output of `cloudflare/artifacts/ArtifactsRepository`. It holds the HTTPS URL for Git. You can pass it to a Worker or Lambda. Notation creates the namespace before the repository, even when you deploy both together.
-
-A new repository has no commits or branches. Push the branch you want Git to check out on a clone. The default is `main`. In this example, push `production`.
-
-| Option | Allowed values |
-| --- | --- |
-| `name` | 1 to 256 letters, digits, dots, underscores or hyphens. Begin with a letter or digit and avoid consecutive dots. The name must be unique within the namespace, ignoring case. |
-| `description` | Up to 1,024 characters |
-| `default_branch` | A valid branch name, up to 256 characters. Use the same characters as a repository name, plus slashes. |
-| `read_only` | Defaults to false. Cloudflare can still accept pushes with a write token. Give readers tokens with read scope. |
-
-## Change or delete a repository
-
-**Replacing or deleting a repository loses its commits, branches and tags.** Cloudflare requires replacement even to change a description. To keep the history, declare another repository with a new ID and name and push the commits to it first.
-
-To review a replacement, name the repository in both flags.
 
 ```sh [Terminal]
-notation plan --live --replace repo:stock --override-loss-protection repo:stock
+git -c http.extraHeader="Authorization: Bearer $ARTIFACTS_TOKEN" push "$REMOTE" main
 ```
 
-If you replace its namespace, also pass both flags for the namespace in the same command. Deploy waits for Cloudflare to release a deleted repository's name before creating it again.
+::
 
-Removing the repository from the app and deploying, or destroying the stage, deletes the repository directly. Replacement protection does not cover those operations. Plan detects a missing repository but skips remote changes to the description, default branch and read-only flag. If the repository disappears, deploy creates an empty one.
+Deploy creates the namespace before the repository, even when both appear in the same deployment. Deploy fails when the namespace already has a repository with the same name, ignoring case.
 
-## Change or delete a namespace
+The returned output holds the repository's `Remote` HTTPS URL, `https://<account ID>.artifacts.cloudflare.net/git/<namespace>/<repository>.git`. Deploy does not create Git tokens, so create one through [Cloudflare's REST API](https://developers.cloudflare.com/artifacts/) and push the initial commit to `default_branch`.
 
-The name and jurisdiction are fixed at creation. To keep the repositories, leave this namespace in place and declare a second one with a different ID and name.
+Setting `read_only: .Some(true)` only marks the repository as read-only. Cloudflare still accepts pushes from a token with the `write` scope, so give read-only clients a token with the `read` scope. Deploy cannot fork a repository or import one from another Git host.
 
-**Cloudflare deletes only empty namespaces.** Notation deletes the repositories it manages first. Repositories created outside Notation still block deletion. If the namespace is empty and you intend to replace it, review the replacement and the command printed by [plan](../../cli/plan.md).
+## Jurisdictions
+
+`jurisdiction` accepts `.Unrestricted`, `.Us`, `.Eu`, or `.Fedramp` and defaults to `.Unrestricted`.
+
+When a program creates repositories dynamically in a namespace, deploy the namespace first. If a repository is created in a namespace that does not exist yet, Cloudflare creates the namespace automatically as unrestricted, causing the later namespace deploy to fail because the name is taken.
+
+## Change a namespace
+
+Cloudflare cannot change a namespace after creation. Changing `name` or `jurisdiction` requires deleting and recreating the namespace, so `notation plan --live` and `notation deploy --live` fail to protect stored repositories.
+
+To keep existing repositories, leave the namespace in place and declare a second one with a new `id` and `name`. If you do not need the repositories, delete any unmanaged repositories in Cloudflare first, then plan the replacement:
 
 ```sh [Terminal]
-notation plan --live --replace artifacts:source --override-loss-protection artifacts:source
+notation plan --live --replace namespace:agents --override-loss-protection namespace:agents
 ```
 
-The override cannot move the namespace to another account. Removing the declaration or destroying the stage requests deletion directly.
+When your code also declares repositories in the namespace, pass `--replace` and `--override-loss-protection` for each repository too. The [plan](../../cli/plan.md) output prints the [`notation deploy`](../../cli/deploy.md) command for the recorded instance. Deploy deletes the repositories and their content, then recreates them empty.
 
-Plan detects a missing namespace. It compares only the key when reading an existing one, so it cannot detect a namespace recreated outside Notation in another jurisdiction.
+Changing `CLOUDFLARE_ACCOUNT_ID` always fails. Restore the account ID or deploy to another stage.
+
+## Change a repository
+
+Cloudflare cannot update a repository in place, not even its description. Changing any option on a repository fails during plan and deploy.
+
+To keep existing commits, declare another repository with a new `id` and `name` and push the commits to it. If you do not need the history, replace the repository in place:
+
+```sh [Terminal]
+notation plan --live --replace repository:prompts --override-loss-protection repository:prompts
+```
+
+Cloudflare holds a deleted repository's name briefly before releasing it. Deploy waits and retries before creating the replacement repository.
+
+## Delete a namespace or repository
+
+Removing a declaration and deploying, or running `notation destroy --live`, deletes the resource directly. Replacement protection does not apply to deletions, so inspect the plan before removing a declaration.
+
+- **Repository** – Deleting a repository removes all of its commits, branches, and tags.
+- **Namespace** – Cloudflare deletes only an empty namespace. Deploy and destroy delete managed repositories first, but fail if unmanaged repositories remain in the namespace.
+
+## Reference
+
+### ArtifactsNamespace
+
+`cloudflare.artifacts_namespace(options: ArtifactsOptions) -> ArtifactsNamespace` declares `cloudflare/artifacts/ArtifactsNamespace`. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and returns a handle with `ns.name()` exposing the `Namespace` output.
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state, 1 to 64 bytes |
+| `name` | Required immutable namespace name, unique in the account ignoring case |
+| `jurisdiction` | Optional immutable `ArtifactsJurisdiction` controlling data residency |
+
+`name` accepts 2 to 63 ASCII letters, digits, `.`, `_`, and `-`. It must start with a letter or digit, cannot end with `-`, and cannot contain `..`. `jurisdiction` defaults to `.Unrestricted`.
+
+`notation plan --live` detects a namespace deleted outside Notation and schedules recreation. Plan checks only the namespace key, so it does not detect a namespace recreated outside Notation in a different jurisdiction.
+
+### ArtifactsJurisdiction
+
+`cloudflare.ArtifactsJurisdiction` selects where Cloudflare stores and processes repository data:
+
+| Variant | Description |
+| :--- | :--- |
+| `.Unrestricted` | Default global storage and processing |
+| `.Us` | United States residency |
+| `.Eu` | European Union residency |
+| `.Fedramp` | FedRAMP residency |
+
+### ArtifactsRepository
+
+`ArtifactsNamespace.repository(options: RepositoryOptions) -> notation.Output` declares `cloudflare/artifacts/ArtifactsRepository`. It derives `AccountId` and `Namespace` from the parent namespace and returns the `Remote` HTTPS Git URL output.
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state, 1 to 64 bytes |
+| `name` | Required immutable repository name, unique in the namespace ignoring case |
+| `description` | Optional immutable description of up to 1,024 characters |
+| `default_branch` | Optional immutable branch checked out on clone |
+| `read_only` | Optional immutable read-only marker |
+
+`name` accepts 1 to 256 ASCII letters, digits, `.`, `_`, and `-`, starting with a letter or digit, with no `..`. `default_branch` defaults to `"main"` on Cloudflare and accepts 1 to 256 characters matching repository rules plus `/`, cannot be `"HEAD"`, cannot end with `.`, and cannot contain empty, dot-prefixed, or `.lock`-suffixed path segments. `read_only` defaults to `false` on Cloudflare.
+
+`notation plan --live` detects a missing repository and recreates it empty. Plan does not compare `description`, `default_branch`, or `read_only` with Cloudflare.
+
+### Permissions
+
+| Resource | Permission |
+| :--- | :--- |
+| `ArtifactsNamespace` | Artifacts: Edit |
+| `ArtifactsRepository` | Artifacts: Edit |
+
+API token settings can display **Artifacts: Edit** as **Artifacts Write**.

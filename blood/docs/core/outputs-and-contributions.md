@@ -1,67 +1,139 @@
 # Resource wiring
 
-A Worker needs the name of another Worker before it can call it. A Lambda needs a queue URL and an IAM policy before it can send a message. Both connections belong in the resource graph.
+Cloud endpoints, queue URLs, and ARNs only exist after deployment, while separate modules often need to contribute permissions, bindings, or environment variables to one shared resource. Notation Deploy wires deploy-time values across resources using typed output references, derived expressions, and collected contributions.
 
-## Pass an output
+## Passing outputs
 
-An output names a value that a provider supplies. Pass the reference while declaring the app and the CLI resolves it during deployment.
+High-level handles expose typed outputs such as `queue.url()`, `queue.arn()`, `api.endpoint()`, `worker.script_name()`, and `worker.url()`. Passing an output reference into another resource's options or a contribution orders the producer first and substitutes the real value during [`notation deploy`](../cli/deploy.md).
 
-```blood [infra/workers.blood]
-let date = std.time.Date { year: 2026, month: 10, day: 12 }
-let orders = cloudflare.worker("orders", .File("orders.mjs"),
-    compatibility_date: date, url: false,
-)
-let home = cloudflare.worker("home", .File("home.mjs"),
-    compatibility_date: date,
-    bindings: [
-        ("ORDERS", .Service("orders")),
-        ("SERVICE_NAME", .Output(orders.script_name())),
-    ],
-)
+Wire a dead-letter queue and pass queue outputs into `checkout`, or share a Worker's deployed script name with a second Worker.
+
+::code-group
+
+```blood [infra/orders.blood (AWS)]
+namespace orders
+
+pub fn infra() needs { aws.Infra } {
+    let failed = aws.queue<Order>(id: "orders-failed")
+    let queue = Orders.queue()
+    queue.dead_letters(failed, after: 3)
+
+    let checkout = runtime.checkout.lambda_with(
+        id: .Some("checkout"),
+        env: [("ORDER_QUEUE_URL", .Output(queue.url()))],
+        policy: [queue.grant([.SendMessage])],
+    )
+    let api = aws.api(id: "orders-api")
+    api.post("/orders", checkout)
+}
 ```
 
-The `ORDERS` binding lets the home Worker call the orders Worker. `SERVICE_NAME` is a string for diagnostics. Both come from the same declaration.
+```blood [infra/workers.blood (Cloudflare)]
+namespace orders
 
-If a plan cannot know a value yet, it reports that the value will be available after applying the change. Deploy resolves the value again when the producer is ready.
-
-## Transform an output
-
-Give `map` a function to run when the output is ready. The home Worker can keep a label for the service it calls.
-
-```blood [infra/workers.blood]
-let label = orders.script_name().map { name: str => "Orders from $name" }
-home.add_bindings([("ORDER_LABEL", .Derived(label))])
+pub fn infra() needs { cloudflare.Infra } {
+    let date = std.time.Date { year: 2026, month: 10, day: 12 }
+    let orders = cloudflare.worker("orders", .File("orders.mjs"),
+        compatibility_date: date,
+        url: false,
+    )
+    let _ = cloudflare.worker("receipts", .File("receipts.mjs"),
+        compatibility_date: date,
+        bindings: [
+            ("ORDERS", .Service("orders")),
+            ("ORDERS_SCRIPT", .Output(orders.script_name())),
+        ],
+    )
+}
 ```
 
-Use `notation.all` when one calculation needs several outputs. The inputs arrive in the order you gave them. In the shop, both the queue URL and its ARN are strings. To pass them to checkout, change the declaration of the order route.
+::
 
-```blood [infra/shop.blood]
-let details = notation.all([orders.url(), orders.arn()])
-let summary = details.map { fields: Vec<str> => "${fields[0]}|${fields[1]}" }
-let checkout = runtime.checkout.lambda_with(env: [("QUEUE_SUMMARY", .Derived(summary))])
-api.post("/orders", checkout)
+Before an upstream resource exists, [`notation plan`](../cli/plan.md) displays unresolved references as `{"$unknown": "after-apply"}`. Low-level resources can read arbitrary fields with `notation.output(resource_id, field)`, or `notation.optional_output(resource_id, field)` to omit the field when the producer does not return that output.
+
+Always pass an output reference whole – never interpolate it directly into a Blood string. For secrets, use a credential reference rather than `notation.output` so plaintext values stay out of state (see [Secrets](./secrets.md)).
+
+## Transforming outputs
+
+Use `.map` on an output, joined text, or derived value to compute a new value once the input resolves. Use `notation.all` when a calculation combines several outputs, and `notation.Joined` to concatenate literal text with outputs.
+
+Format a label from a Worker script name and a summary string from an SQS queue's URL and ARN:
+
+```blood [infra/orders.blood]
+namespace orders
+
+pub fn wire_summaries(
+    queue: aws.QueueNode<Order>,
+    checkout: aws.Function<Order>,
+) needs { aws.Infra } {
+    let details = notation.all([queue.url(), queue.arn()])
+    let summary = details.map { fields: Vec<str> => "${fields[0]}|${fields[1]}" }
+    checkout.add_env([("QUEUE_SUMMARY", .Derived(summary))])
+}
+
+pub fn wire_worker_label(
+    orders: cloudflare.Endpoint<()>,
+    receipts: cloudflare.Endpoint<()>,
+) needs { cloudflare.Infra } {
+    let label = orders.script_name().map { name: str => "Orders from $name" }
+    receipts.add_bindings([("ORDERS_LABEL", .Derived(label))])
+}
 ```
 
-Both engines can run the function during plan and again during deploy. It should compute the result from its inputs without performing any writes. See [References](../reference/references.md#derived-values) for supported values and restrictions.
+Deploy evaluates `map` callbacks during planning when upstream outputs are already in state, and shows `{"$unknown": "after-apply"}` otherwise. During deploy, it runs the callback again once every producer finishes.
 
-## Contribute to a resource
+Keep `map` callbacks pure – return plain data without performing writes and without returning nested output, credential, or state references. Credentials and state snapshot references cannot appear inside `notation.all`, `.map`, or `notation.Joined`.
 
-Another function can add configuration to an existing declaration. The shop could give the home page its own public URL.
+## State snapshots
 
-```blood [infra/workers.blood]
-home.add_bindings([("ORIGIN", .Output(home.url()))])
-```
+Sometimes a resource needs a value from another resource that already depends on it, where a normal output reference would create a dependency cycle.
 
-The Worker subdomain depends on the Worker. Now the Worker also needs the URL of the subdomain. Notation can create a Worker without an optional binding and add it later. If a missing field is required to create the resource or cannot be changed afterwards, the planner rejects the cycle.
-
-In the shop, `Orders.queue()` offers two contributions to a Lambda that needs `Orders`. One supplies the queue URL. The other grants the function's IAM role permission to send to the queue.
-
-## Read the previous value
-
-Sometimes a contribution needs to know which Worker hosted an object **before this deployment**. A state reference captures that value once. It creates no ordering dependency.
+Call `notation.state_output(resource_id, field)` inside a contribution to read that field from the pre-deploy state snapshot without adding a dependency edge:
 
 ```blood [infra/transfer.blood]
-let old_name = notation.state_output("worker:orders", "ScriptName")
+namespace orders
+
+pub fn record_previous_worker(audit: cloudflare.Document) needs { cloudflare.Infra } {
+    let old_name = notation.state_output("worker:orders", "ScriptName")
+    audit.contribute(AuditPatch { previous_worker: .Some(old_name) })
+}
 ```
 
-Use a state reference only in a contribution and only for a stable output. A newly declared target has no previous output. A replacement during this deploy leaves the snapshot unchanged. See [References](../reference/references.md) for the difference between state, output and credential references.
+A state snapshot reference has no value before the target exists in state, stays unchanged if the target is replaced during the same deploy, and is only valid inside a contribution.
+
+## Shared contributions
+
+Separate modules can attach IAM statements, environment variables, Worker bindings, or KV document fields to one shared resource. Service `needs` rows use the same mechanism: declaring `needs { orders.Orders }` on a Lambda contributes both the queue URL variable and the send permission to `lambda:checkout`.
+
+Attach environment variables and permissions to `checkout` from separate helpers:
+
+```blood [infra/orders.blood]
+namespace orders
+
+pub fn attach_orders_queue(
+    checkout: aws.Function<Order>,
+    queue: aws.QueueNode<Order>,
+) needs { aws.Infra } {
+    checkout.add_policy([queue.grant([.SendMessage])])
+}
+
+pub fn attach_orders_endpoint(
+    checkout: aws.Function<Order>,
+    api: aws.Api,
+) needs { aws.Infra } {
+    let endpoint = notation.Joined {
+        parts: [notation.value(api.endpoint()), notation.value("/orders")],
+    }
+    checkout.add_env([("ORDERS_ENDPOINT", .Joined(endpoint))])
+}
+```
+
+Deploy sorts and merges contributions deterministically regardless of module evaluation order. If two contributions assign different values to the same key – such as `Environment.Variables.WEBHOOK_MODE` – validation stops before deployment and names the conflicting field.
+
+Optional, non-replacing contributions on updatable resources such as Workers and Lambdas can break circular dependencies automatically during [Reconciliation](./reconciliation.md#replacement). For example, a Worker can bind its own public subdomain URL:
+
+```blood [infra/workers.blood]
+receipts.add_bindings([("ORIGIN", .Output(receipts.url()))])
+```
+
+Deploy creates `receipts` without the `ORIGIN` binding first, creates the subdomain, and then updates `receipts` with the resolved URL. If a required or immutable field closes a cycle, planning rejects the cycle before changing any resource.

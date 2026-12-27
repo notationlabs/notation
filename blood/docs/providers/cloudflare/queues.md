@@ -1,60 +1,108 @@
 # Queues
 
-A Cloudflare queue holds messages until a consumer processes them or the messages expire. For example, an R2 bucket can send a message for each upload so a consumer can generate a preview.
+A Cloudflare queue stores messages until a consumer processes them or they expire. Producers such as an R2 bucket or a Worker send messages to the queue. Notation Deploy creates the queue and manages its settings.
 
-Set `CLOUDFLARE_ACCOUNT_ID` and give `CLOUDFLARE_API_TOKEN` the **Queues Edit** permission. See [Cloudflare](./overview.md#credentials) for the additional permissions an R2 bucket needs.
+Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Queues: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
 ## Declare a queue
 
-Use `cloudflare.queue` in an infrastructure function that `needs { cloudflare.Infra }`. Include the app and stage in the name so that each deployment gets its own queue. This queue keeps each message for up to a day.
+Call `cloudflare.queue` inside an infrastructure function that `needs { cloudflare.Infra }`. Include the app and stage in `name` so each deployment gets its own queue:
 
 ```blood [infra/uploads.blood]
-let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-let events = cloudflare.queue(
-    id: "queue:uploads",
-    name: "$prefix--uploads",
-    message_retention_period: .Some(86_400),
-)
+pub fn declare_uploads() needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let upload_events = cloudflare.queue(
+        id: "queue:uploads",
+        name: "$prefix--uploads",
+        message_retention_period: .Some(86_400),
+    )
+}
 ```
 
-The return value is the `QueueId` output. When switching from TypeScript, keep the resource ID you passed to `new queues.Queue` and the same queue name.
+Deploy fails when the account already has a queue with the same name. `cloudflare.queue` returns the `QueueId` [output](../../core/outputs-and-contributions.md).
+
+Deploy does not declare queue consumers or Worker queue bindings yet. Configure consumers in the Cloudflare dashboard or with Wrangler.
 
 ## Send R2 events to a queue
 
-Pass `.Queue(events)` to [the bucket's notification](./r2.md#event-notifications). Notation creates the queue before adding the rules and removes the rules before deleting the queue.
+Pass `.Queue(upload_events)` to a bucket's [event notification](./r2.md#event-notifications) so Cloudflare sends a message whenever objects change:
 
 ```blood [infra/uploads.blood]
-let uploads = cloudflare.r2_bucket(id: "bucket:uploads", name: "$prefix--uploads")
-uploads.event_notification("uploads:notify", .Queue(events), [.{
-    actions: [.PutObject],
-}])
+pub fn declare_uploads() needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let upload_events = cloudflare.queue(
+        id: "queue:uploads",
+        name: "$prefix--uploads",
+        message_retention_period: .Some(86_400),
+    )
+    let uploads = cloudflare.r2_bucket(
+        id: "bucket:uploads",
+        name: "$prefix--uploads",
+    )
+    uploads.event_notification("uploads:notify", .Queue(upload_events), [.{
+        actions: [.PutObject],
+    }])
+}
 ```
 
-Configure a consumer through the Cloudflare dashboard or Wrangler. Notation doesn't yet declare queue consumers or Worker queue bindings.
+Deploy creates the queue before adding the bucket's notification rules, and [`notation destroy`](../../cli/destroy.md) removes the rules before deleting the queue.
 
 ## Pause delivery
 
-Add `delivery_paused: true` to the queue declaration and deploy. Cloudflare still accepts messages and expires old ones while delivery is paused. Remove the setting and deploy to resume delivery.
+Set `delivery_paused: true` to stop delivering messages to consumers while investigating a failing consumer:
+
+```blood [infra/uploads.blood]
+let upload_events = cloudflare.queue(
+    id: "queue:uploads",
+    name: "$prefix--uploads",
+    message_retention_period: .Some(86_400),
+    delivery_paused: true,
+)
+```
+
+The queue still accepts new messages while paused, and messages continue to expire. Remove `delivery_paused` and deploy to resume delivery.
 
 ## Change or delete a queue
 
-Renaming the queue keeps its ID and messages. Removing a setting restores its Cloudflare default. A shorter retention period can expire messages already in the queue.
+Renaming a queue or changing its delay, pause flag, or retention period updates the queue in place while keeping its `QueueId` and stored messages. Removing a setting restores its Cloudflare default. Shortening `message_retention_period` can expire messages already waiting in the queue.
 
-Cloudflare fixes the account and jurisdiction at creation. If either changes, plan and deploy stop to protect the messages. For a deliberate replacement in the same account and jurisdiction, use [`--replace` and `--override-loss-protection`](../../cli/deploy.md).
+Cloudflare sets the account and jurisdiction only when creating a queue. `notation plan --live` and `notation deploy --live` block changes to `jurisdiction` or `CLOUDFLARE_ACCOUNT_ID` because replacing the queue would delete its messages. To replace a queue deliberately in the same account and jurisdiction, pass `--replace` and `--override-loss-protection` (see [`notation deploy`](../../cli/deploy.md)):
 
-**Removing the declaration and deploying deletes the queue and its messages.** So does [destroy](../../cli/destroy.md). Cloudflare refuses the deletion while a Worker binding, another queue's dead-letter setting or an R2 notification still refers to the queue. Remove any references outside the deployment first.
+```sh [Terminal]
+notation plan --live --replace queue:uploads --override-loss-protection queue:uploads
+```
+
+Replacement protection does not cover deletions. Removing the declaration from code and deploying, or running `notation destroy --live`, deletes the queue and its messages directly.
+
+Cloudflare refuses to delete a queue when any of these references exist:
+
+- A Worker has a producer binding to the queue.
+- Another queue uses the queue as its dead-letter queue.
+- An R2 bucket has event notification rules pointing to the queue outside the same deployment.
 
 ## Reference
 
-| Argument | Meaning |
-| --- | --- |
-| `id` | Resource ID within the deployment |
-| `name` | Unique within the account, across jurisdictions. Use 1 to 63 lowercase letters, digits and internal hyphens |
-| `jurisdiction` | Optional `.Some(.Eu)`, `.Some(.Us)` or `.Some(.Fedramp)` |
-| `delivery_delay` | Seconds before delivery, from 0 to 86,400. Defaults to 0. A producer can override it for a message |
-| `delivery_paused` | Stop delivery to consumers. Defaults to `false` |
-| `message_retention_period` | Optional lifetime in seconds, from 60 to 1,209,600. The default depends on your Cloudflare plan |
+### Queue
 
-A live plan checks for a missing queue and changes to the name, delay and pause setting. It compares retention only when you set it. It skips the immutable jurisdiction.
+`cloudflare.queue(options: QueueOptions) -> notation.Output` declares `cloudflare/queues/Queue`, derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and returns the `QueueId` output.
 
-Deploy refuses to adopt a queue with the same name. If a deployment stopped while creating the queue, inspect the queue and its messages before deleting it and trying again. See [Recovery](../../core/recovery.md).
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state |
+| `name` | Required mutable queue name, unique in the account across jurisdictions |
+| `jurisdiction` | Optional immutable `QueueJurisdiction` for data residency |
+| `delivery_delay` | Optional delay in seconds before consumers receive new messages |
+| `delivery_paused` | Optional flag stopping delivery to consumers |
+| `message_retention_period` | Optional lifetime in seconds before messages expire |
+
+`name` must be 1 to 63 lowercase ASCII letters, digits, or internal hyphens. `QueueJurisdiction` accepts `.Eu`, `.Us`, or `.Fedramp`. `delivery_delay` accepts `0` to `86,400` and defaults to `0`; producers can override it per message. `delivery_paused` defaults to `false`. `message_retention_period` accepts `60` to `1,209,600` (14 days); Cloudflare defaults to `345,600` (4 days) on Workers Paid and `86,400` (1 day) on Workers Free.
+
+Deploy never adopts an existing queue with the same name. If a previous deploy stopped partway while creating the queue, inspect the queue and its messages in Cloudflare before deleting it and retrying (see [Recovery](../../core/recovery.md)).
+
+`notation plan --live` detects missing queues and drift in `name`, `delivery_delay`, and `delivery_paused`. Plan checks `message_retention_period` only when your code sets it, and does not compare `jurisdiction`.
+
+### Permissions
+
+| Resource | Permission |
+| :--- | :--- |
+| `Queue` | Queues: Edit |

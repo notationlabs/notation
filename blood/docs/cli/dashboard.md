@@ -1,31 +1,80 @@
 # notation dashboard
 
-The dashboard shows a stage's recorded resources as the deployment runs. The native command launches the dashboard provided by `@notation/cli`.
+`notation dashboard` launches a local web UI on `http://localhost:6682` to inspect a stage's recorded state in Notation Deploy. You can browse resources by group, follow AWS API Gateway URLs, and watch live state updates during deployments.
 
-## Inspect local records
+## Usage
 
-Build the repository's TypeScript packages as in the [quickstart](../core/quickstart.md). In one terminal, start the dashboard from `blood/examples/shop`.
-
-```sh [Terminal]
-CLOUDFLARE_ACCOUNT_ID=local notation dashboard --stage dev
-```
-
-Open [localhost:6682](http://localhost:6682). In another terminal in the same package, deploy to the local preview.
+Start the dashboard from your project root:
 
 ```sh [Terminal]
-CLOUDFLARE_ACCOUNT_ID=local notation deploy --stage dev
+@pm.run("notation", "dashboard")
 ```
 
-Both commands use the records under `.notation/fake`. A deployment that finishes before you open the dashboard is still visible in those records.
+When ready, the server prints the local URL:
 
-## Inspect a live stage
+```text [Terminal]
+Notation dashboard is running on:
 
-Use the same configuration and storage settings as the deployment.
+
+➜ http://localhost:6682
+```
+
+Open `http://localhost:6682` in your browser and press `Ctrl+C` in the terminal to stop the server.
+
+## Options
+
+| Option | Behavior |
+| :--- | :--- |
+| `--config <path>` | Load a specific `package.blood` or TypeScript config file |
+| `--stage <name>` | Inspect records for the named stage |
+| `--live` | Read the configured live state store instead of the local preview |
+
+If neither `--stage` nor `default_stage` is set, `dashboard` exits with an error. `dashboard` starts `@notation/dashboard` through the `typescript_cli` executable configured on your app.
+
+## Local preview records
+
+Without `--live`, a Blood project reads local preview records from `.notation/fake/<app>--<stage>.json`. Run the dashboard alongside [`notation deploy`](./deploy.md) or [`notation watch`](./watch.md) in two terminals:
+
+::code-group
+
+```sh [Terminal 1 (dashboard)]
+@pm.run("notation", "dashboard --stage dev")
+```
+
+```sh [Terminal 2 (deploy)]
+@pm.run("notation", "deploy --stage dev")
+```
+
+::
+
+Records from a deploy that finished before you opened the dashboard remain visible in `.notation/fake/`.
+
+## Live state records
+
+Pass `--live` to inspect real deployment state using the same app, stage, and storage settings as the deployment:
 
 ```sh [Terminal]
-notation dashboard --stage dev --live
+@pm.run("notation", "dashboard --stage dev --live")
 ```
 
-For shared state the client needs the original token. For local SQLite check `NOTATION_DATABASE_PATH`, particularly when inspecting an app from another checkout. A stateless app has no records to display.
+- For [shared state](../core/state.md#shared-state), the client connects read-only to the coordinator using the original state token.
+- For local SQLite state, the dashboard reads `.notation/workflows.db` or the path set in `NOTATION_DATABASE_PATH`.
+- Stateless apps exit with an error because they keep no state store.
 
-Use [plan](./plan.md) to compare what is recorded with what you have declared. Use [viz](./viz.md) to see dependencies even before the first deployment.
+Because the dashboard opens state read-only, it never acquires a deployment hold or blocks concurrent deploys.
+
+## Resource tree and details
+
+The left sidebar organizes every recorded resource by its group ancestry, and the right pane displays the selected resource:
+
+| Element | Behavior |
+| :--- | :--- |
+| Nested groups | Renders resource groups as `<group.type> <group.id>` headings |
+| Group sorting | Orders groups alphabetically at each level by type and ID |
+| Ungrouped section | Lists standalone resources under an `Ungrouped` heading |
+| Retired badges | Shows a retired count on resources with superseded instances |
+| Detail pane | Displays resource ID, type, and retired instance entries |
+
+On initial load, the UI selects the first API Gateway resource or falls back to the first resource in state. AWS API Gateway resources show an **Open in AWS console→** link and a clickable endpoint URL. Cloudflare `WorkerScript` resources also show the Worker script name.
+
+When a replacement leaves superseded instances awaiting cleanup, the detail pane lists each retired instance's timestamp and output JSON until the next deploy deletes it.

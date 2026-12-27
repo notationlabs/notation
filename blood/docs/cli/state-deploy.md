@@ -1,40 +1,77 @@
 # notation state deploy
 
-Provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md). This command runs separately from the app deployment. It can prepare the store before the first live plan.
+Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#shared-state) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
+
+## Before you start
+
+- Configure `state` with `notation.SharedState` using a non-empty Worker `name` and an explicit token source.
+- Install `@notation/cli` and `@notation/cloudflare` alongside the app on Node.js 22.13 or newer, and set `typescript_cli` in `app/main.blood`.
+- Set [Cloudflare credentials](../providers/cloudflare/overview.md) for the store account and verify the account has a `workers.dev` subdomain.
+- Keep the token private – anyone with the token can access deployments on that coordinator.
+
+`notation state deploy` requires `--live`. Omitting `--live` exits with usage error code `2`.
 
 ## Declare a managed store
 
-Choose a Worker name for the store and a source for the access token. The following configuration is for a new store.
+Projects created with `create-notation --blood` declare a managed store in `app/main.blood`:
 
-```blood [main.blood]
+```blood [app/main.blood]
 let store = notation.SharedState {
-    name: "shop-state",
+    name: "notation-starter-state",
     token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
 }
 ```
 
-Set `state: .Some(store)` on the app. Add `.env` to `.gitignore` and leave the file untracked. The path is relative to the package. The [starter](../core/quickstart.md) uses `app/.env`.
+Pass `state: .Some(store)` in `notation.App`. Ensure `app/.env` is ignored by Git before running the command so the CLI can write the generated token safely.
 
-The state client comes from `@notation/cli` and the Worker runtime from `@notation/cloudflare`. Install the packages together. Set the [Cloudflare credentials](../providers/cloudflare/overview.md) for the store account.
+## Create the store
 
-## Provision the Worker
-
-Run a single store deployment at a time. The coordinator provides the app lock, so setting up the coordinator itself is a stateless operation.
+Run the command once before your first `plan --live`:
 
 ```sh [Terminal]
-notation state deploy --live --stage dev
+@pm.run("notation", "state deploy --live --stage dev")
 ```
 
-The client looks up the Worker by name. On first creation it can initialise a missing token in the configured writable source. It verifies the store URL and writes the URL into `main.blood` when it finds a single `notation.SharedState` literal with `name` first. If you set `src: "blood"` in `package.blood`, the client edits `blood/main.blood`. For a computed store, add the URL it reports yourself.
+The CLI delegates provisioning to `typescript_cli` and looks up the Worker by name. On first creation, a writable token source saves a generated value. If the Worker already exists, supply its original token – a new value cannot rotate the secret on an existing Worker.
 
-Commit the URL. Keep the token private and accessible to the other machines that deploy this app. A stage selects the app settings. Several stages can use the same store.
+After verifying the endpoint, the CLI writes the `url` into `app/main.blood` when it recognizes a single `notation.SharedState` literal with `name` first (or `blood/main.blood` when `src: "blood"` is set in `package.blood`). For a computed store, add the printed URL to your `SharedState` declaration yourself. Commit the URL and keep the token in your configured secret source so other machines and CI can reach the same store.
 
-## Reuse or upgrade
+## Upgrade the runtime
 
-A live app deploy can provision a new store before the URL is pinned. Once you pin it, app commands connect to the origin. To upgrade the Worker code, install the intended provider version and rerun `notation state deploy --live`. Use `--json` to capture the verified `url`.
+Install the planned version of `@notation/cloudflare`, confirm the Worker name, URL, and token match the existing store, and rerun the same command:
 
-If the CLI reports that the store is too old, upgrade the existing Worker. A client using Durable 0.12 needs a coordinator that supports `heap.readHistory`. Keep the same URL and token so both engines continue to see the same resources. For an unmanaged store, ask the operator to upgrade it.
+```sh [Terminal]
+@pm.run("notation", "state deploy --live --stage dev")
+```
 
-For an existing store, supply the original token. A new token in your shell cannot rotate a secret on an existing Worker. If the endpoint is unavailable, check the original account and restore access before continuing.
+Regular app deploys connect directly to the pinned URL and never upgrade the store Worker. If the CLI reports that the store is too old, upgrade the existing Worker so clients using Durable 0.12 can read `heap.readHistory` from the same history.
 
-[Destroy](./destroy.md) leaves the coordinator in place. An app that only supplies an existing URL and token uses an unmanaged store and cannot upgrade it with this command.
+**Run only one store deployment at a time.** Bootstrapping the coordinator takes no app lock. `--stage` selects the project settings, and multiple stages can share one Worker.
+
+## Options
+
+`notation state deploy` accepts these flags:
+
+| Flag | Purpose |
+| :--- | :--- |
+| `--config <path>` | Selects `package.blood` or a TypeScript config file |
+| `--stage <stage>` | Selects the project stage settings |
+| `--live` | Provisions or upgrades the real Cloudflare Worker |
+| `--json` | Emits a JSON object containing the verified `url` |
+| `--pretty` | Forces readable terminal lines |
+
+For automation, run the native binary directly from `app/` with `--json` to capture the verified `{ "url": "..." }` object cleanly.
+
+## If the store is missing
+
+A configured `url` identifies an existing store. Verify the Cloudflare account, Worker name, origin, and token before retrying – pointing at an empty store leaves previous deployment history behind. Unmanaged stores configured only with `url` and `token` cannot be provisioned or upgraded with this command. [`notation destroy`](./destroy.md) removes tracked app resources and leaves the store Worker intact.
+
+## Exit codes
+
+`notation state deploy` exits with one of three status codes:
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | Store provisioned or upgraded and endpoint verified |
+| `1` | Missing `SharedState`, credential error, or provisioning failure |
+| `2` | Usage error such as missing `--live` or unsupported flag |

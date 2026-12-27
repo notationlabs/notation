@@ -1,17 +1,36 @@
-# EventBridge
+# Amazon EventBridge
 
-The orders app publishes an event once. Fulfilment needs every order. A reviewer only needs large international orders. EventBridge decides which subscribers to call.
+Route application and AWS service events with EventBridge buses and typed pattern rules, and invoke Lambda handlers on recurring or one-time schedules with Notation Deploy.
 
-## Publish a typed event
+For project setup, AWS credentials, and IAM deploy permissions, see [AWS Overview](./overview.md).
 
-The service declares the event names and the type of each event's detail.
+Declare an event bus service in `shared/`, a publisher and consumer Lambda in `runtime/`, and connect subscribers in `infra/`:
 
 ::code-group
 
 ```blood [shared/events.blood]
 namespace orders
 
-/// What happens to orders.
+@derive(std.Json, aws.Detail)
+@std.Json(rename_all: "camelCase")
+pub struct Address {
+    pub street: str
+    pub country: str
+}
+
+@derive(std.Json, aws.Detail)
+pub struct Order {
+    pub customer: str
+    pub total: u64
+    pub address: Address
+}
+
+@derive(std.Json)
+pub struct Shipment {
+    pub customer: str
+    pub carrier: str
+}
+
 @derive(aws.EventBus)
 @aws.EventBus(id: "order-events")
 pub service OrderEvents {
@@ -20,78 +39,121 @@ pub service OrderEvents {
 }
 ```
 
-```blood [runtime/api.blood]
-/// Takes an order, and tells the rest of the app about it.
+```blood [runtime/orders.blood]
+namespace orders.runtime
+
+/// Publishes an OrderPlaced event to the bus.
 @derive(aws.Lambda)
-pub fn place(
-    customer: orders.Customer,
-    basket: orders.Basket,
-) -> orders.Order needs { orders.OrderEvents } {
-    let order = orders.Order {
-        customer: customer.sub.clone(),
-        total: basket.total,
-        address: basket.address.clone(),
-    }
+pub fn place(order: orders.Order) -> orders.Order needs { orders.OrderEvents } {
     orders.OrderEvents.order_placed(order)
     order
+}
+
+/// Fulfils every placed order.
+@derive(aws.Lambda)
+pub fn fulfill(order: orders.Order) -> str {
+    "fulfill ${order.customer}"
+}
+
+/// Reviews large international orders.
+@derive(aws.Lambda)
+pub fn review(order: orders.Order) -> str {
+    "review ${order.customer} (${order.total})"
+}
+```
+
+```blood [infra/orders.blood]
+namespace orders
+
+pub fn infra() needs { aws.Infra } {
+    let events = OrderEvents.event_bus()
+    events.order_placed.subscribe(runtime.fulfill.lambda())
+    events.order_placed
+        .matching(Order.pattern(
+            total: .AtLeast(50000),
+            address: Address.pattern(country: .IsNot("GB")),
+        ))
+        .subscribe(
+            runtime.review.lambda(),
+            retry: .Some(.{ attempts: 3 }),
+        )
 }
 ```
 
 ::
 
-The call to `order_placed` publishes the source `orders` and the detail type `OrderPlaced`. Keep these values stable when other applications subscribe to the same events.
+Each service operation becomes an EventBridge event whose detail type is the PascalCase operation name – `order_placed` becomes `OrderPlaced` – and whose `source` is the first segment of the service's full path (`orders`). Keep both stable when external applications match the same events.
 
-## Subscribe
+Calling `OrderEvents.event_bus()` creates the custom bus and injects its name and `events:PutEvents` permission into every Lambda with `needs { orders.OrderEvents }`. Use `OrderEvents.default_event_bus()` instead to publish onto the account's built-in `"default"` bus.
 
-```blood [infra/orders.blood]
-let events = OrderEvents.event_bus()
-events.order_placed.subscribe(runtime.fulfil.lambda())
-events.order_placed
-    .matching(Order.pattern(total: .AtLeast(50000), address: Address.pattern(country: .IsNot("GB"))))
-    .subscribe(runtime.review.lambda(), retry: .Some(.{ attempts: 3 }))
-events.order_shipped.subscribe(runtime.tell_customer.lambda())
+When `OrderEvents.Live` encounters an empty bus name or an `ErrorCode` in `PutEvents`, it logs the error to stderr and aborts the invocation so Lambda reports the call as failed.
+
+## Filter events with typed patterns
+
+Deriving `aws.Detail` on a struct generates `{Struct}.Pattern` and `{Struct}.pattern(...)` constructors matching EventBridge content filters. Every field given in a pattern must match (AND), and items inside a matcher list match with OR.
+
+Deploy validates every field name against the struct's JSON encoding, checking `snake_case`, `camelCase`, `PascalCase`, and `kebab-case` as well as forwarded `@std.Json(rename: "...")` attributes. Unknown field names are refused before deployment because EventBridge would otherwise accept a rule that matches nothing.
+
+Call `.matching(...)` once per event handle; calling it twice on the same event is refused at plan time. Pass `enabled: false` on `subscribe()` to keep a rule deployed in `"DISABLED"` state. Set `id: .Some("review-abroad")` to assign a stable rule ID when several rules target the same Lambda.
+
+## Subscribe to AWS service events
+
+Call `aws.default_event_bus()` to read the account's built-in `"default"` event bus without modifying or deleting it. Declare a struct containing only the detail fields your handler reads, then subscribe with `.event<T>(...)`:
+
+```blood [infra/uploads.blood]
+namespace orders
+
+@derive(std.Json)
+pub struct Upload {
+    pub object: UploadObject
+}
+
+@derive(std.Json)
+pub struct UploadObject {
+    pub key: str
+}
+
+pub fn infra() needs { aws.Infra } {
+    let uploads = aws.default_event_bus().event<Upload>(
+        source: "aws.s3",
+        detail_type: "Object Created",
+    )
+    uploads.subscribe(runtime.process_upload.lambda(), id: .Some("upload-created"))
+}
 ```
 
-The first subscription delivers the detail to `fulfil`. The function must take an `Order`. Fulfilment publishes `OrderShipped`, which delivers a `Shipment` to `tell_customer`.
+Pass envelope filters such as `in_region: .Is("eu-west-2")` or `account: .Exists(true)` directly to `subscribe()`. When a rule must match multiple sources or detail types, pass a raw JSON pattern object to `bus.rule(function, pattern)`:
 
-`@derive(aws.Detail)` on the order and address types generates the pattern constructors. An order with a total of at least 50,000 and a country other than GB also goes to `review`. The retry option controls delivery to the target. A target can receive the same event more than once.
+```blood [infra/custom_rule.blood]
+namespace orders
 
-Set `enabled: false` to keep a rule without delivering events. Use an explicit `id: .Some("review-abroad")` to give a rule a stable name when several rules call the same function.
-
-## Receive an AWS event
-
-Use the default bus to listen for events from AWS services. Declare only the fields of the detail that the handler reads.
-
-```blood [infra/orders.blood]
-let labels = aws.default_event_bus().event<Label>(source: "aws.s3", detail_type: "Object Created")
-labels.subscribe(runtime.print_label.lambda(), id: .Some("label-created"))
+pub fn infra() needs { aws.Infra } {
+    let bus = aws.event_bus(id: "partner-events")
+    let pattern = std.json.Value.parse("""
+        {"source":["partner.a","partner.b"],"detail-type":["InvoiceIssued"]}
+    """) ?? .Null
+    bus.rule(runtime.ingest.lambda(), pattern, id: .Some("partner-invoices"))
+}
 ```
 
-A subscription can filter `event_id`, `version`, `time`, `account`, `in_region` and `resources`. For example, `in_region: .Is("eu-west-2")` selects the region. Use `.Exists(true)` to require a field. For a complete JSON pattern covering several sources or detail types, use `bus.rule(function, pattern)`.
-
-Try the rule locally in `blood/examples/orders`.
+Test a rule locally against the default bus with `sim`:
 
 ```sh [Terminal]
-sim event default '{"source":"aws.s3","detail-type":"Object Created","detail":{"object":{"key":"invoice.pdf"}}}'
+@pm.run("sim", "event default", "{\"source\":\"aws.s3\",\"detail-type\":\"Object Created\",\"detail\":{\"object\":{\"key\":\"invoice.pdf\"}}}")
 ```
 
 ## Schedules
 
-A schedule calls a function that takes no arguments or one `aws.Tick`. Its `id` identifies the event and its `time` gives the scheduled UTC time.
+Schedule a Lambda that takes no arguments or one `aws.Tick` parameter using `aws.rate()`, `aws.cron()`, or `aws.once()`:
 
 ::code-group
-
-```blood [infra/orders.blood]
-aws.rate(1, .Day).subscribe(runtime.digest.lambda())
-aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda(), id: .Some("weekday-report"))
-```
 
 ```blood [runtime/schedules.blood]
 namespace orders.runtime
 
 @derive(aws.Lambda)
 pub fn digest(tick: aws.Tick) -> str {
-    "the orders of the day before ${tick.time}"
+    "digest for ${tick.time}"
 }
 
 @derive(aws.Lambda)
@@ -100,10 +162,128 @@ pub fn report() -> str {
 }
 ```
 
+```blood [infra/schedules.blood]
+namespace orders
+
+pub fn infra() needs { aws.Infra } {
+    aws.rate(1, .Day).subscribe(runtime.digest.lambda())
+    aws.cron("0 9 ? * MON-FRI *").subscribe(
+        runtime.report.lambda(),
+        id: .Some("weekday-report"),
+    )
+}
+```
+
 ::
 
-`rate` counts intervals. `cron` takes six fields in UTC. Use `?` for either the day of the month or the day of the week. A function with two schedules needs distinct schedule IDs.
+Scheduled rules always live on the account's `"default"` event bus. When a single function has two schedules, give each schedule a distinct `id`.
 
-For one occurrence, use `aws.once(at).subscribe(runtime.report.lambda())`. Supply a `std.time.Timestamp` on a whole minute between 1970 and 2199 UTC. Both engines use an [EventBridge cron rule](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-scheduled-rule-pattern.html) with the year, month and day fixed. Remove the rule from your app when you no longer need it.
+For a one-time invocation, pass a `std.time.Timestamp` on a whole minute between 1970 and 2199 UTC to `aws.once(at)`. Deploy emits a cron rule with the year, month, and day fixed in UTC. Remove the declaration after the scheduled time to delete the rule on the next deploy.
 
-Run `sim tick digest 2030-12-24T09:00:00Z` to check the digest without waiting.
+Trigger a schedule locally without waiting:
+
+```sh [Terminal]
+@pm.run("sim", "tick digest 2030-12-24T09:00:00Z")
+```
+
+## Reference
+
+### Derive outputs
+
+`@derive(aws.EventBus)` with `@aws.EventBus(id: "...")` on a top-level service generates:
+
+| Item | Description |
+| :--- | :--- |
+| `{Service}.Bus` | Struct holding an `aws.Event<T>` field for each operation |
+| `{Service}.Sim` | Simulator layer emitting a `Publish` effect |
+| `{Service}.Live` | Live Lambda layer calling `AWSEvents.PutEvents` |
+| `{Service}.event_bus()` | Declares a custom bus and offers its name and `events:PutEvents` grant |
+| `{Service}.default_event_bus()` | Uses the account `"default"` bus and offers its name and `events:PutEvents` grant |
+
+Each operation must take exactly one struct parameter and return `()`. The live layer reads the bus name from the environment variable formed by replacing `-` with `_` in the bus `id`.
+
+### Bus constructors and methods
+
+`aws.event_bus(aws.EventBusOptions { id })` declares a custom bus, and `aws.default_event_bus()` returns the singleton handle for `"default"`. Both return `aws.Bus`:
+
+| Method | Description |
+| :--- | :--- |
+| `bus.arn()` | Output reference for the event bus `Arn` |
+| `bus.name()` | Output reference for the event bus `Name` |
+| `bus.grant_put_events()` | IAM `Allow` statement for `events:PutEvents` on the bus ARN |
+| `bus.event<T>(source, detail_type)` | Creates an `aws.Event<T>` handle for external or AWS events |
+| `bus.rule(function, pattern, options)` | Declares a rule from a raw JSON pattern object |
+
+### Event methods
+
+`aws.Event<T>` represents one typed event stream on a bus:
+
+| Method | Description |
+| :--- | :--- |
+| `event.matching(pattern)` | Attaches one `aws.Pattern<T>` filter on `detail` |
+| `event.subscribe(function, options)` | Creates the rule and `LambdaPermission` targeting `function` |
+
+### Rule and retry options
+
+`aws.RuleOptions` configures `event.subscribe()` and `bus.rule()`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Logical rule ID overriding the generated default |
+| `enabled` | Sets rule state to `"ENABLED"` when `true` or `"DISABLED"` when `false` |
+| `retry` | Optional `aws.RetryOptions` for delivery retries |
+| `event_id` | `aws.Text` filter on envelope `id` |
+| `version` | `aws.Text` filter on envelope `version` |
+| `time` | `aws.Text` filter on envelope `time` |
+| `account` | `aws.Text` filter on envelope `account` |
+| `in_region` | `aws.Text` filter on envelope `region` |
+| `resources` | `aws.Text` filter on envelope `resources` |
+
+Without `id`, `event.subscribe()` derives `<kebab-detail-type>-<function-id>`, and `bus.rule()` uses `<function-id>`. `enabled` defaults to `true`. `aws.RetryOptions` accepts `attempts` from `0` to `185` and `age` from `60` to `86400` seconds, defaulting to `185` attempts and `86400` seconds.
+
+### Detail pattern matchers
+
+`@derive(aws.Detail)` maps each supported struct field to a matcher type:
+
+| Field type | Matcher type |
+| :--- | :--- |
+| Text | `aws.Text` |
+| Numeric scalars | `aws.Number<T>` |
+| Booleans and unit-only enums | `aws.Choice<T>` |
+| Nested structs with Detail derive | `{Nested}.Pattern` |
+
+`Option<T>` and `Vec<T>` unwrap to the matcher for `T`. Maps and enums with payloads are skipped.
+
+Available variants across matcher enums:
+
+| Variant | Description |
+| :--- | :--- |
+| `.Any` | Matches any value and omits the field from the pattern |
+| `.Exists(bool)` | Matches presence or absence of the field |
+| `.Matches(values)` | Supplies raw EventBridge matcher JSON values |
+| `.Is(value)` | Matches equality on `Text`, `Number`, or `Choice` |
+| `.OneOf(values)` | Matches any value in the list |
+| `.IsNot(value)` | Excludes a single value via `anything-but` |
+| `.NoneOf(values)` | Excludes all values in the list via `anything-but` |
+| `.StartsWith(str)` | Prefix match on `Text` |
+| `.EndsWith(str)` | Suffix match on `Text` |
+| `.Like(str)` | Wildcard match on `Text` |
+| `.Above(n)` | Strict greater-than numeric comparison |
+| `.AtLeast(n)` | Greater-than-or-equal numeric comparison |
+| `.Below(n)` | Strict less-than numeric comparison |
+| `.AtMost(n)` | Less-than-or-equal numeric comparison |
+| `.Between { from, to }` | Inclusive numeric range comparison |
+
+### Schedule helpers
+
+Schedule builders return `aws.Schedule`, which subscribes functions taking `()` or `aws.Tick`:
+
+| Helper | Description |
+| :--- | :--- |
+| `aws.rate(value, unit)` | Builds `rate(...)` for `.Minute`, `.Hour`, or `.Day` |
+| `aws.cron(expression)` | Builds a 6-field UTC `cron(...)` expression |
+| `aws.once(timestamp)` | Builds a one-time UTC `cron(...)` expression |
+| `aws.Tick` | Payload struct with `id: str` and `time: str` |
+| `schedule.subscribe(function, options)` | Declares the scheduled rule on `"default"` |
+
+`value` in `aws.rate()` must be greater than `0`. `aws.cron()` requires six space-separated fields with `?` in exactly one of the day-of-month or day-of-week positions. `aws.once()` requires a whole minute between `1970` and `2199` UTC. `aws.ScheduleOptions` accepts `id: Option<str>` and `enabled: bool`, defaulting `enabled` to `true`.

@@ -1,27 +1,107 @@
 # Architecture
 
-A deployment has two independent choices. The front end evaluates the app in the language it was written in. The engine reads state, decides what to change and calls providers. This separation lets a team test a new engine on the old declarations before changing a handler.
+Notation Deploy separates the front end that evaluates declarations from the engine that reads state, plans changes, and calls providers. In Blood, effect services and layers in `blood/packages/cli/` enforce that separation so the same engine can reconcile Blood apps, TypeScript apps, and mixed-language extensions.
 
-## Follow one request
+## Service dependency graph
 
-In `blood/packages/cli/main.blood`, `start` selects the project and build mode. For a native plan or deploy, `once` chooses the store, `run` prepares any provider classes, and `run_with_credentials` opens the credential session. The command then calls the planner or the engine.
+`main.blood` wires five core effect services plus the optional `Provider` bridge before handing control to the planner or reconciler:
 
-| Service | Responsibility | Implementations to start with |
-| --- | --- | --- |
-| `FrontEnd` | Evaluate declarations, build code and resolve parameters with known outputs | `front_end.blood` |
-| `Cloud` | Describe types and carry out provider operations | `cloud.blood`, `providers.blood` |
-| `State` | Store records and hold the deployment lease | `sqlite.blood`, `shared_state.blood`, `state.blood` |
-| `Credentials` | Hold a credential version for one run and load a value for a write | `credentials.blood` |
-| `Progress` | Report decisions, operations and failures | `progress.blood` |
+```mermaid [Blood CLI service graph]
+flowchart TD
+  MAIN["main.blood (start / once / run)"] --> FE["FrontEnd"]
+  MAIN --> CLOUD["Cloud"]
+  MAIN --> STATE["State"]
+  MAIN --> CREDS["Credentials"]
+  MAIN --> PROG["Progress"]
+  FE --> FE_B["FrontEnd.Blood"]
+  FE --> FE_TS["FrontEnd.TypeScript"]
+  FE --> FE_EXT["FrontEnd.Extended"]
+  CLOUD --> C_LIVE["Cloud.Live"]
+  CLOUD --> C_FAKE["Cloud.Fake"]
+  CLOUD --> C_PROV["Cloud.Providers"]
+  STATE --> S_SQL["State.Sqlite"]
+  STATE --> S_SH["State.Shared"]
+  STATE --> S_FILE["State.File"]
+  FE_TS --> PROV["Provider (stdio child)"]
+  FE_EXT --> PROV
+  C_PROV --> PROV
+  C_LIVE --> AWS["blood/packages/notation/aws"]
+  C_LIVE --> CF["blood/packages/notation/cloudflare"]
+```
 
-Providers live under `blood/packages/notation`. The SDK declares what the app wants. Code in each provider's `resources/` directory works with resolved instances.
+Each service isolates one boundary of a deployment run:
 
-## Cross the language boundary
+| Service | Responsibility |
+| :--- | :--- |
+| `FrontEnd` | Evaluates declarations, builds function code, resolves parameters, and runs deferred checks |
+| `Cloud` | Exposes resource schemas and executes provider CRUD, find, derive, and rotate operations |
+| `State` | Stores deployment records and manages the deployment lease |
+| `Credentials` | Holds credential versions for one run and loads values during writes |
+| `Progress` | Serializes decisions, lifecycle events, warnings, and build diagnostics |
+| `Provider` | Relays JSON requests to an external TypeScript graph or provider subprocess |
 
-A TypeScript front end keeps a [graph server](./protocol.md) open. The native engine can ask it to evaluate a mapped output when an upstream resource finishes. A Blood front end can instead feed its manifest to the TypeScript engine. That path reconstructs the config, contributions and named dependencies that the TypeScript classes expect.
+Implementations live in `front_end.blood`, `cloud.blood`, `providers.blood`, `sqlite.blood`, `shared_state.blood`, `state.blood`, `credentials.blood`, and `progress.blood`. The SDK under `blood/packages/notation/` defines declarations (`Infra`, `Manifest`, `Resource`), while provider submodules under `aws/` and `cloudflare/` execute API calls against resolved `notation.Instance` values.
 
-These paths share a [state contract](./state-store.md). They do not need to agree on the implementation of a scheduler. They must agree on a resource's type, ID, key, recorded configuration, parameter values and outputs.
+## CLI dispatch and project scoping
 
-## Check a change
+`main()` calls `std.sys.Process.ignore_sigpipe()` first so a closed log reader cannot kill a process between a cloud write and its matching state write. It splits `--flag=value` flags with `arguments()` so assignments like `--credential=id.key@hash=VAR` survive unchanged, then resolves the project root with `project_dir()`.
 
-Use a fresh stage or a copy of a local fixture. Plan the same declarations with each engine. Apply with one and check that a live plan with the other sees no unexpected work. Then change one mutable field and repeat in reverse. This catches differences in normalization that comparing two empty-stage plans misses.
+When invoked from a subdirectory, `project_dir()` walks upward looking for `notation.config.ts` or `package.blood` and stops at `package.json`. If the root differs from the working directory, `in_project()` re-spawns `std.sys.Process.self_path()` inside that root using `foreground()` so `stdin` stays inherited for `graph` requests, and converts any relative `NOTATION_DATABASE_PATH` to an absolute path.
+
+`start()` selects a `BuildMode` from the command and flags before mounting layers:
+
+| Mode | Behavior |
+| :--- | :--- |
+| `.Inspect` | Compiles declarations to `.notation/inspect.bin` for previews without overwriting deployable output |
+| `.Compile` | Compiles declarations to `.notation/build/infra.bin` and builds function code |
+| `.Reuse` | Skips compilation and re-executes the existing `.notation/build/infra.bin` with the active stage |
+
+`choose_output()` runs before `start()` and sets pretty or JSON output for `plan`, `deploy`, `destroy`, and `state deploy`.
+
+## Execution paths
+
+`once()` selects the state store and engine, `run()` conditionally layers `FrontEnd.Extended` and `Cloud.Providers` for installed provider packages, `run_with_credentials()` opens `Credentials.Session`, and `execute()` runs the requested command:
+
+```mermaid [execution routing]
+flowchart TD
+  START["start()"] --> TS_CHK{"Config is TS?"}
+  TS_CHK -- "yes" --> TS_FE["FrontEnd.TypeScript + Cloud.Providers"]
+  TS_CHK -- "no" --> BL_FE["FrontEnd.Blood"]
+  BL_FE --> ONCE["once()"]
+  TS_FE --> ONCE
+  ONCE --> ENG{"--engine typescript?"}
+  ENG -- "yes" --> RUN_TS["run_typescript() via --blood-manifest"]
+  ENG -- "no" --> SL{"stateless?"}
+  SL -- "yes" --> SL_RUN["FrontEnd.deploy_stateless()"]
+  SL -- "no" --> ST{"State backend"}
+  ST -- "fake" --> S_FILE["State.File (.notation/fake/)"]
+  ST -- "shared" --> S_SH["State.Shared (state connect)"]
+  ST -- "sqlite" --> S_SQL["State.Sqlite (workflows.db)"]
+  S_FILE --> RUN["run, run_with_credentials, execute"]
+  S_SH --> RUN
+  S_SQL --> RUN
+```
+
+Four cross-language modes fall out of this wiring:
+
+- **Native Blood stateful** – `FrontEnd.Blood` builds code, `Cloud.Live` or `Cloud.Fake` handles built-in types, and the Blood engine reconciles against SQLite, shared state, or `.notation/fake/<app>--<stage>.json`.
+- **Blood with installed TypeScript providers** – `run()` detects resources with a non-empty `provider` field, or live orphan records whose `kind_of()` returns `.None`, and wraps `FrontEnd.Extended` and `Cloud.Providers` around `notation graph --blood-manifest --providers`.
+- **TypeScript app on the Blood engine** – `FrontEnd.TypeScript` keeps `notation graph --config ... --providers` open as a child process while the Blood engine plans and reconciles.
+- **Blood front end on the TypeScript engine** – Passing `--engine typescript` calls `run_typescript()` in `typescript.blood`, piping `provider_graph(wanted)` into `node_modules/.bin/notation <cmd> --blood-manifest`.
+
+Stateless apps skip `State` altogether and delegate `deploy` and `watch` to `FrontEnd.deploy_stateless()`, which invokes `notation graph --blood-stateless`.
+
+## Cross-language contracts
+
+Both engines exchange state and declarations through four shared contracts rather than matching scheduler internals:
+
+| Contract | Role |
+| :--- | :--- |
+| `Manifest` | Carries app, stage, state config, resources, functions, and Durable Object namespaces |
+| `Record` | Mirrors TypeScript `StateNode` JSON fields including `config`, `params`, `output`, and `retired` |
+| `provider_graph` | Strips derived fields and maps output refs into named `dependencies` for TypeScript classes |
+| `Hold` | Coordinates exclusive deploys in `notation/deployment-hold` with a 60s lease and 15s renewal |
+
+In `config.blood`, `provider_config()` uses `dependency_fields()` to pull output targets out of fields such as `Role`, `CodeFilePath`, and `BucketName`, then removes derived fields such as `CodeSha256`, `MainModule`, and `AccountId` so TypeScript `deriveParams` receives the original input config. `State.Sqlite` writes `blood:<id>` execution IDs into the same `notation/resource-state` and `notation/deployment-hold` rows that TypeScript reads (see [State Store](./state-store.md)).
+
+To verify parity after changing normalization or planning, plan the same declarations with both engines, apply with one, confirm a live plan with the other shows no unexpected changes, then edit one mutable field and repeat in reverse.

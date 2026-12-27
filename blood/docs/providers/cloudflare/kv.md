@@ -1,14 +1,18 @@
-# Workers KV
+# KV
 
-Use a service when a Worker owns the values. Declare individual keys when deploy owns the values. Keeping separate keys for each prevents the next deploy from overwriting a Worker's changes.
+Provision Cloudflare Workers KV namespaces, share typed key-value access across [Workers](./workers.md) with Blood services, manage deploy-owned keys and contributable JSON documents, and read decoded values in handlers.
+
+Deploying KV resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Workers KV Storage: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
 ## Share a namespace between Workers
 
-The shop gives one handler read and write access. The other can only read.
+Use `@derive(cloudflare.Kv)` when Workers own the keys at runtime. Here one handler records page visits while a second handler receives read-only access through a sibling service sharing the same namespace ID:
 
 ::code-group
 
 ```blood [shared/services.blood]
+namespace shop
+
 @derive(cloudflare.Kv)
 @cloudflare.Kv(id: "view-counts")
 pub service ViewCounts {
@@ -26,71 +30,257 @@ pub service ViewCounts.Read {
 ```blood [runtime/views.blood]
 namespace shop.runtime.views
 
-/// Adds a visit to the page's count.
 @derive(cloudflare.Worker)
-pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
-    let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
-    shop.ViewCounts.put(visit.page, total)
+pub fn record(page: str) -> u64 needs { shop.ViewCounts } {
+    let total = (shop.ViewCounts.get(page) ?? 0) + 1
+    shop.ViewCounts.put(page, total)
     total
 }
 
-/// Returns how many visits the page has had.
 @derive(cloudflare.Worker)
 pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
     shop.ViewCounts.Read.get(page) ?? 0
 }
 ```
 
-::
+```blood [infra/app.blood]
+namespace shop
 
-Call `ViewCounts.kv()` once in the same app as the Workers. Notation uses the ID in `@cloudflare.Kv` to declare one namespace and bind it on each Worker that needs the service. Here the ID is `view-counts` and the binding is `view_counts`.
-
-The service writes JSON. A missing key gives `.None`. Keep the same value type in both services. Blood can reject a call to `put` on `ViewCounts.Read`, but it cannot check the stored data in advance.
-
-The count is approximate. Two visits can overwrite each other, and [KV reads can lag behind writes](https://developers.cloudflare.com/kv/api/read-key-value-pairs/). For a count that must serialize updates, use a [Durable Object](./durable-objects.md).
-
-## Manage settings with deploy
-
-```blood [infra/settings.blood]
-let settings = cloudflare.kv_namespace(id: "settings", title: "shop--dev--settings")
-settings.value("currency", "display/currency", "GBP")
-settings.json_value<Vec<u64>>("prices", "display/prices", [5, 10, 20])
-```
-
-The first argument to each method is the resource ID. The second is the key inside the namespace. Bind `("SETTINGS", .Kv(settings))` on a Worker. A handler with `cloudflare.Env` can read `cloudflare.kv_get("SETTINGS", "display/currency")?` or `cloudflare.read_kv_json<Vec<u64>>("SETTINGS", "display/prices")?`. The JSON reader fails with `cloudflare.KvJsonError` if a present value cannot decode.
-
-## Assemble a JSON document
-
-A document collects contributions to one key. Here the shop supplies the currency and its pricing module can supply the prices later.
-
-::code-group
-
-```blood [shared/display.blood]
-@derive(std.Json)
-pub struct Display {
-    pub currency: str
-    pub prices: Vec<u64>
+pub fn declare_views(options: cloudflare.WorkerOptions) needs { cloudflare.Infra } {
+    runtime.views.record.worker(options)
+    runtime.views.count.worker(options)
+    ViewCounts.kv()
 }
 ```
 
-```blood [infra/settings.blood]
-let currency: Map<str, str> = Map.new()
-currency.insert("currency", "GBP")
-let page = settings.document<Display>(
-    id: "product", key: "display",
-    value: .Some(notation.value(currency)),
-)
-let prices: Map<str, Vec<u64>> = Map.new()
-prices.insert("prices", [5, 10, 20])
-page.contribute(prices)
+::
+
+Calling `ViewCounts.kv()` once declares one `cloudflare/kv/KVNamespace` titled `<app>--<stage>--view-counts` and binds it on every Worker that needs `ViewCounts` or `ViewCounts.Read`. The binding name replaces hyphens with underscores (`view_counts`).
+
+The derived `.Live` and `.Sim` layers encode values as JSON and return `.None` when a key is missing. Keep the same value type on both services. In simulation, invalid stored JSON stops the run; in a live Worker, invalid JSON or a failed read stops the request.
+
+Concurrent visit updates can overwrite each other, and KV reads can lag behind writes. Use a [Durable Object](./durable-objects.md) when updates must serialize.
+
+## Bind a KV namespace directly
+
+Declare a namespace with `cloudflare.kv_namespace` when you manage bindings manually or mix deploy-owned keys with runtime reads:
+
+::code-group
+
+```blood [runtime/orders.blood]
+namespace shop.runtime.orders
+
+@derive(cloudflare.Worker)
+pub fn cached_order(key: str) -> Option<str>
+    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    cloudflare.kv_get("ORDERS_KV", key)?
+}
+```
+
+```blood [infra/config.blood]
+namespace shop.infra
+
+pub fn declare_orders(options: cloudflare.WorkerOptions) needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let orders_kv = cloudflare.kv_namespace(
+        id: "orders-kv",
+        title: "$prefix--orders-config",
+    )
+    let api = runtime.orders.cached_order.worker(options)
+    api.add_bindings([("ORDERS_KV", .Kv(orders_kv))])
+}
 ```
 
 ::
 
-This declares `kv-json:product`, the same resource as TypeScript's `kvJson({ id: "product", … })`. [Contributions](../../core/outputs-and-contributions.md) merge object fields. Two different arrays for `prices` conflict. Plan checks the assembled `Display` when it has every value. Deploy checks it before writing if any outputs were unknown at plan time.
+Include the app and stage in `title`, because a second stage using the same title in the same account fails to deploy. Binding a `cloudflare.Namespace` automatically creates the deployment dependency so the namespace exists before the Worker uploads.
 
-## Change a namespace
+Removing the namespace declaration from code deletes the namespace and all of its keys on the next deploy.
 
-Give each namespace a distinct title in the account. Set `jurisdiction` at creation if needed. Its options are `.Some(.Eu)`, `.Some(.Us)` and `.Some(.Fedramp)`. A title change can keep the namespace. A jurisdiction change needs a different namespace.
+## Shared JSON documents
 
-Deleting a namespace removes every key, including values written by Workers. Check the [plan](../../cli/plan.md) for replacements before deploying.
+Use `Namespace.document<T>` to manage a single JSON document in one KV key while multiple infrastructure modules contribute fields to it. Notation Deploy validates the assembled value against `T` before writing:
+
+::code-group
+
+```blood [shared/orders.blood]
+namespace shop
+
+@derive(std.Json)
+pub struct Webhooks {
+    pub enabled: bool
+    pub endpoint_path: str
+}
+
+@derive(std.Json)
+pub struct OrdersConfig {
+    pub features: Map<str, bool>
+    pub webhooks: Webhooks
+}
+```
+
+```blood [infra/config.blood]
+namespace shop.infra
+
+pub fn declare_config() -> cloudflare.Document needs { cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let orders_kv = cloudflare.kv_namespace(
+        id: "orders-kv",
+        title: "$prefix--orders-config",
+    )
+    let features: Map<str, bool> = Map.new()
+    features.insert("checkout", true)
+    let initial: Map<str, std.json.Value> = Map.new()
+    initial.insert("features", notation.value(features))
+    orders_kv.document<shop.OrdersConfig>(
+        id: "orders-config",
+        key: "orders-config",
+        value: .Some(notation.value(initial)),
+    )
+}
+```
+
+```blood [infra/webhooks.blood]
+namespace shop.infra
+
+pub fn configure_webhooks(doc: cloudflare.Document) needs { notation.Infra } {
+    let features: Map<str, bool> = Map.new()
+    features.insert("webhook_retries", true)
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("features", notation.value(features))
+    fields.insert("webhooks", notation.value(shop.Webhooks {
+        enabled: true,
+        endpoint_path: "/webhooks/orders",
+    }))
+    doc.contribute(fields)
+}
+```
+
+```blood [runtime/orders.blood]
+namespace shop.runtime.orders
+
+@derive(cloudflare.Worker)
+pub fn config() -> Option<shop.OrdersConfig>
+    needs { cloudflare.Env } fails { cloudflare.BadBinding, cloudflare.KvJsonError } {
+    cloudflare.read_kv_json<shop.OrdersConfig>("ORDERS_KV", "orders-config", .Some(300))?
+}
+```
+
+::
+
+`document` declares a `cloudflare/kv/KVJsonValue` resource with ID `kv-json:<id>`, matching the resource identity used in TypeScript projects. [Contributions](../../core/outputs-and-contributions.md) merge nested object fields while keeping scalars and arrays whole. Two contributions assigning different values to the same scalar or array path cause a conflict error.
+
+Deploy validates the complete document against `T` during plan when all outputs are known, and during deploy once dynamic outputs resolve. Non-finite numbers, `__proto__` keys, and encoded payloads larger than 25 MiB are rejected.
+
+## Reading JSON in Workers
+
+Call `cloudflare.read_kv_json<T>(name, key, cache_ttl)` to fetch a key as text, parse it as JSON, and decode it as `T`:
+
+| Outcome | Behavior |
+| :--- | :--- |
+| Missing key | Returns `.None` |
+| Invalid JSON | Fails with `cloudflare.KvJsonError` |
+| Schema mismatch | Fails with `cloudflare.KvJsonError` |
+
+Pass `.Some(seconds)` as `cache_ttl` to enable edge caching on reads. When a key contains malformed JSON, `KvJsonError.message` is `"Expected JSON"`. When JSON does not match `T`, `KvJsonError.message` names the failing field and expected shape.
+
+## Raw key resources
+
+Use `Namespace.value` for plain UTF-8 text or `Namespace.json_value<T>` for a single-module JSON key owned by Deploy:
+
+```blood [infra/settings.blood]
+orders_kv.value("orders:routes", "routes/v1", "/orders\n/webhooks/orders\n")
+orders_kv.json_value<Vec<u64>>("orders:tiers", "pricing/tiers", [5, 10, 20])
+```
+
+The first argument is the resource ID, and the second is the KV key name. Keep deploy-owned keys separate from keys written by Workers so the next deploy does not overwrite runtime data.
+
+## Eventual consistency
+
+Cloudflare Workers KV propagates writes asynchronously across edge locations:
+
+- **Deploy-time confirmation** – Create and update check the key list to avoid cached misses, then poll Cloudflare up to 30 times at 2-second intervals until reads return the written value.
+- **Runtime windows** – Worker reads can miss new keys or observe stale values for up to roughly 60 seconds after writes.
+
+Cloudflare caps each KV value at 25 MiB. Store larger blobs in [R2](./r2.md).
+
+## Change or delete a namespace
+
+Updating `title` renames the namespace in place while keeping its `NamespaceId` and keys.
+
+Cloudflare fixes the account and jurisdiction at creation. Deploy refuses to adopt an existing namespace with the same title and blocks replacements that change `CLOUDFLARE_ACCOUNT_ID` or `jurisdiction`. To change the jurisdiction, remove the namespace declaration and deploy, then add it back and deploy again. Removing a namespace or running `notation destroy --live` deletes all keys, including values written by Workers.
+
+If a previous deploy stopped partway while creating the namespace, inspect the namespace in Cloudflare before deleting it and running deploy again.
+
+## Reference
+
+### Kv derive
+
+Attach `@derive(cloudflare.Kv)` and `@cloudflare.Kv(id: "<id>")` to a `pub service` whose operations are `fn get(key: str) -> Option<T>`, `fn put(key: str, value: T)`, or either one alone, where `T: std.Json`.
+
+| Generated item | Description |
+| :--- | :--- |
+| `{T}.Sim` | Layer implementing `get` and `put` against `notation.Sim` |
+| `{T}.Live` | Layer implementing `get` and `put` against `cloudflare.Env` |
+| `{T}.kv()` | Declares the namespace once and offers its binding to the service |
+
+The service `id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores. Sibling services nested inside the same outer service share the same namespace ID and binding name.
+
+### Namespace options
+
+`cloudflare.kv_namespace(options: NamespaceOptions) -> Namespace` declares `cloudflare/kv/KVNamespace`, deriving `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and computing `NamespaceId`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state, 1 to 64 bytes |
+| `title` | Required mutable namespace title, unique in the account |
+| `jurisdiction` | Optional immutable `KvJurisdiction` for data residency |
+
+`title` must be 1 to 512 Unicode code points and is case-sensitive. `KvJurisdiction` accepts `.Eu`, `.Fedramp`, or `.Us`. `notation plan --live` compares `title` and detects missing namespaces, skipping `jurisdiction` drift checks.
+
+### Key and document methods
+
+| Method | Description |
+| :--- | :--- |
+| `ns.value(id, key, text)` | Declares `cloudflare/kv/KVValue` with raw UTF-8 text |
+| `ns.json_value<T>(id, key, value)` | Declares `cloudflare/kv/KVJsonValue` with sorted-key JSON |
+| `ns.document<T>(options)` | Declares `kv-json:<id>` and validates the assembled `T` |
+| `doc.contribute<T>(fields)` | Merges partial object fields into the document's `Value` |
+
+`ns.document` accepts `KvJsonOptions`:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required ID suffix, 1 to 64 ASCII letters, digits, hyphens, or underscores |
+| `key` | Required immutable KV key name inside the namespace |
+| `value` | Optional initial `std.json.Value` document subset |
+
+Every KV key must be 1 to 512 bytes after URL percent-encoding, cannot contain NUL, LF, or CR, and cannot be `"."` or `".."`. Values are capped at 25 MiB. Create refuses to overwrite an existing key, and changing a key name or namespace creates the new key before deleting the old key.
+
+### Runtime helpers
+
+All runtime KV helpers require `needs { cloudflare.Env }`:
+
+| Function | Description |
+| :--- | :--- |
+| `cloudflare.kv_get(name, key, cache_ttl)` | Reads optional text; fails with `cloudflare.BadBinding` |
+| `cloudflare.kv_put(name, key, value)` | Writes a UTF-8 string value |
+| `cloudflare.kv_delete(name, key)` | Deletes a key from the namespace |
+| `cloudflare.read_kv_json<T>(name, key, cache_ttl)` | Reads and decodes JSON; fails with `BadBinding` or `KvJsonError` |
+
+`cache_ttl` is `Option<u64>` and defaults to `.None`. `cloudflare.KvJsonError` exposes two fields:
+
+| Field | Description |
+| :--- | :--- |
+| `key` | KV key that failed parsing or decoding |
+| `message` | Error message naming the JSON or field failure |
+
+`cloudflare.Env.Sim` supports `kv_get`, `kv_put`, and `kv_delete` on bound `kv_namespace` bindings during local simulation.
+
+### Permissions
+
+| Resource | Permission |
+| :--- | :--- |
+| `KVNamespace` | Workers KV Storage: Edit |
+| `KVValue` | Workers KV Storage: Edit |
+| `KVJsonValue` | Workers KV Storage: Edit |

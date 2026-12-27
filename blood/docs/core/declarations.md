@@ -1,20 +1,55 @@
 # Declarations
 
-Infrastructure code runs once to describe a graph. A call such as `Orders.queue()` adds a resource and returns a handle to it. The handle can refer to a queue that has never existed in AWS.
+In Notation Deploy, infrastructure code runs locally to register resources into a deployment graph. Calling a declaration function such as `Orders.queue()` or `runtime.checkout.lambda()` records a resource and returns a typed handle without running handler code or touching cloud APIs.
 
-## Connect a producer and a consumer
+## Colocated compute
 
-Start with the shop's queue. Checkout sends orders to it and shipping consumes them.
+Annotate functions in `runtime/` with `@derive(aws.Lambda)` or `@derive(cloudflare.Worker)` to generate declaration helpers alongside each handler's runtime entry point.
 
-```blood [shop.blood]
-pub fn infra() needs { aws.Infra, cloudflare.Infra } {
+### AWS Lambda
+
+`@derive(aws.Lambda)` generates `lambda()`, `lambda_with(options)`, and `handle(request)` for the function. Mount the returned handle onto an API Gateway route or queue subscription in `infra/`:
+
+::code-group
+
+```blood [runtime/checkout.blood]
+namespace shop.runtime
+
+@derive(aws.Lambda)
+pub fn checkout(
+    order: shop.Order,
+) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
+    if order.item == "cake" {
+        fail shop.SoldOut { item: order.item.clone() }
+    }
+    shop.Orders.send(order)
+    shop.Receipt { item: order.item.clone(), status: "accepted" }
+}
+```
+
+```blood [infra/shop.blood]
+namespace shop
+
+pub fn infra() needs { aws.Infra } {
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
-    consume(orders, runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256)))
-
     let api = aws.api(id: "shop")
     api.get("/prices/{item}", runtime.price.lambda())
-    api.post("/orders", runtime.checkout.lambda())
+    api.post("/orders", runtime.checkout.lambda_with(timeout: .Some(10), memory: .Some(256)))
+}
+```
 
+::
+
+Pass the returned `Function<E>` handle directly to `api.post` or `queue.subscribe`. The compiler checks that queue consumers accept the queue's message type.
+
+### Cloudflare Worker
+
+`@derive(cloudflare.Worker)` generates `worker(options)` for declaring a Worker with explicit `cloudflare.WorkerOptions`:
+
+```blood [infra/views.blood]
+namespace shop
+
+pub fn infra() needs { cloudflare.Infra } {
     let options = cloudflare.WorkerOptions {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     }
@@ -24,13 +59,15 @@ pub fn infra() needs { aws.Infra, cloudflare.Infra } {
 }
 ```
 
-`runtime.checkout.lambda()` declares the function. Its `needs { shop.Orders }` gives Notation the connection to the queue. `api.post` connects that same function to a route. Neither call takes an order or invokes the handler.
+When you omit `id` from `LambdaOptions` or `WorkerOptions`, Deploy derives the ID from the handler's namespace and name. Setting `id: .Some("custom-name")` overrides it.
 
-## Reuse a group of declarations
+## Reusable declarations
 
-The shop gives its consumer a dead-letter queue. This is the whole `consume` function.
+Write normal generic Blood functions in `infra/` to bundle recurring resource patterns. This helper attaches a dead-letter queue and subscribes a consumer to any queue:
 
-```blood [consume.blood]
+```blood [infra/consume.blood]
+namespace shop
+
 pub fn consume<T>(
     queue: aws.QueueNode<T>,
     handler: aws.Function<T>,
@@ -44,12 +81,67 @@ pub fn consume<T>(
 }
 ```
 
-The type parameter `T` ties the message type of both queues to the input of the Lambda. The function works for a second queue if you pass a different handle and a handler that accepts the new message type.
+The type parameter `T` guarantees that the source queue, dead-letter queue, and handler share the same message type. Calling `consume` twice with the same source queue declares `${queue.id}-failed` twice, which Deploy rejects when finalizing the graph.
 
-The new queue gets an ID based on the original one. With `orders` as input, the block declares `orders-failed`. Running the block twice for the same source would declare the same resource twice. Notation reports that when it collects the graph.
+## Graph wiring
 
-## Decide what belongs in the graph
+Each declaration registers resources and records the services required by any function it creates:
 
-Use normal Blood conditions and loops around declarations. Keep the IDs stable for the resources you want to keep. If a condition starts omitting a tracked resource, the next deploy can [delete it](./reconciliation.md).
+| Declaration | Description |
+| :--- | :--- |
+| Derived Lambda | Declares the Lambda function, IAM role, role policy, log group, and zip archive |
+| Derived Worker | Declares the Worker script, generated module bundle, and optional `workers.dev` subdomain |
+| Queue or KV service | Declares the underlying cloud resource and offers environment or binding contributions |
+| Trigger wiring | Attaches routes, subscriptions, or permissions pointing at a declared function handle |
 
-Values supplied by a provider become available later. To use a queue URL or a Worker name in another declaration, pass a [reference](./outputs-and-contributions.md).
+When a handler lists `needs { shop.Orders }`, Deploy matches that service against the offer registered by `Orders.queue()` at the end of graph collection. Because matching runs last, infrastructure code can declare resources and functions in any order.
+
+## Prebuilt bundles
+
+Use `aws.lambda` or `cloudflare.worker` in `infra/` when deploying JavaScript, TypeScript, zip archives, or externally built handlers:
+
+::code-group
+
+```blood [infra/external-lambda.blood (AWS)]
+let legacy_bundle = notation.bundle(
+    id: "legacy-orders",
+    platform: .Node,
+    entry: "external/legacy-orders.ts",
+)
+
+let legacy = aws.lambda(
+    id: "legacy-orders",
+    code: .Bundle(legacy_bundle),
+    timeout: .Some(15),
+)
+```
+
+```blood [infra/external-worker.blood (Cloudflare)]
+let webhooks_bundle = notation.bundle(
+    id: "webhooks-bundle",
+    platform: .Workerd,
+    entry: "external/webhooks.ts",
+)
+
+let webhooks = cloudflare.worker(
+    "webhooks",
+    .Bundle(webhooks_bundle),
+    cloudflare.WorkerOptions {
+        compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    },
+)
+```
+
+::
+
+`aws.lambda` also accepts `.File(path)` and `.Zip(path)`. `cloudflare.worker` also accepts `.File(path)` and `.Entrypoint` for Blood RPC Workers without a fetch handler.
+
+Use `add_env` and `add_policy` on AWS `Function` handles, or `add_bindings` on Cloudflare `Endpoint` handles, to contribute extra configuration after declaration.
+
+## Conditional declarations
+
+Use standard Blood `if` statements and `for` loops to vary declarations by stage or configuration. Keep resource IDs stable across runs. If a branch stops declaring a resource that exists in state, the next live deploy plans its deletion (see [Reconciliation](./reconciliation.md)).
+
+## Passing outputs into declarations
+
+Deploy-time outputs such as `orders.url()`, `orders.arn()`, or `worker.url()` are represented as `notation.Output` references rather than raw strings. Pass them into options like `env` or `bindings`, or transform them with `notation.all` and `.map` as shown in [Outputs and contributions](./outputs-and-contributions.md).

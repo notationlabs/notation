@@ -1,23 +1,83 @@
 # Modules
 
-Open `blood/examples/shop`. You can trace a request from the route to its handler in three directories.
+Notation Deploy separates a Blood application into **infra**, **runtime**, and **shared** directories so infrastructure declarations and deploy-time code stay distinct from compiled handler binaries and Workers.
 
-| Directory | Start here | What runs there |
-| --- | --- | --- |
-| `infra/` | `shop.blood` | Declares the API, handlers, queue and stores |
-| `runtime/` | `checkout.blood` | Accepts an order and sends a message |
-| `shared/` | `schema.blood` and `services.blood` | Defines the data and operations the other files use |
+This AWS example pairs shared types and a queue service with a handler in `runtime/` and resource wiring in `infra/`:
 
-## Follow a name
+::code-group
 
-Blood resolves names through namespaces. The infrastructure files use `namespace shop`. Checkout lives in `namespace shop.runtime`. From the infrastructure code, `runtime.checkout` names that function and `runtime.checkout.lambda()` declares a Lambda that runs it.
+```blood [runtime/checkout.blood]
+namespace shop.runtime
 
-Several files can share a namespace, and several handlers can share a file. The shop puts the two handlers that count visits together.
+@derive(aws.Lambda)
+pub fn checkout(
+    order: shop.Order,
+) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
+    if order.item == "cake" {
+        fail shop.SoldOut { item: order.item.clone() }
+    }
+    shop.Orders.send(order)
+    shop.Receipt { item: order.item.clone(), status: "accepted" }
+}
+```
 
-```blood [views.blood]
+```blood [infra/shop.blood]
+namespace shop
+
+pub fn infra() needs { aws.Infra } {
+    let orders = Orders.queue_with(visibility_timeout: .Some(60))
+    let api = aws.api(id: "shop")
+    api.post("/orders", runtime.checkout.lambda())
+}
+```
+
+```blood [shared/schema.blood]
+namespace shop
+
+@derive(std.Json)
+pub struct Order {
+    pub id: str
+    pub item: str
+}
+
+@derive(std.Json)
+pub struct Receipt {
+    pub item: str
+    pub status: str
+}
+```
+
+```blood [shared/services.blood]
+namespace shop
+
+@derive(aws.Queue)
+@aws.Queue(id: "orders")
+pub service Orders {
+    fn send(order: Order)
+}
+```
+
+::
+
+## Module roles
+
+Deploy organizes files by convention across three directories:
+
+| Directory | Description |
+| :--- | :--- |
+| `infra/` | Declares APIs, queues, namespaces, routes, and permissions using `aws.Infra` or `cloudflare.Infra` |
+| `runtime/` | Defines handler functions derived with `aws.Lambda` or `cloudflare.Worker` |
+| `shared/` | Holds JSON structs, error types, service interfaces, and pure helpers shared by both |
+
+## Namespaces and default IDs
+
+Blood resolves declarations by namespace rather than file path. Files in `infra/` typically declare the root app namespace such as `namespace shop`, and handlers live under `namespace shop.runtime` or nested namespaces below it.
+
+Multiple files can share a namespace, and multiple handlers can live in one file:
+
+```blood [runtime/views.blood]
 namespace shop.runtime.views
 
-/// Adds a visit to the page's count.
 @derive(cloudflare.Worker)
 pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
     let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
@@ -25,20 +85,21 @@ pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
     total
 }
 
-/// Returns how many visits the page has had.
 @derive(cloudflare.Worker)
 pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
     shop.ViewCounts.Read.get(page) ?? 0
 }
 ```
 
-Each handler becomes a separate Worker. The nested namespace gives them the default IDs `views-record` and `views-count`. Moving a file without changing its namespace leaves these names intact.
+Each derived function compiles to its own Worker. Deploy builds default resource IDs from the path segments after `runtime`, converting camel case to kebab case – so `shop.runtime.views.record` becomes `views-record` and `shop.runtime.views.count` becomes `views-count`. Moving a file without changing its namespace preserves those IDs.
 
-## Share an operation
+## Sharing a service across handlers
 
-Both Workers read the same store. Only `record` needs to write to it. A smaller service exposes just the operation that `count` needs.
+Several handlers can share the same backing resource while exposing narrower capabilities to each handler. For example, a read-only nested service restricts `count` from calling `put`:
 
-```blood [services.blood]
+```blood [shared/services.blood]
+namespace shop
+
 @derive(cloudflare.Kv)
 @cloudflare.Kv(id: "view-counts")
 pub service ViewCounts {
@@ -53,8 +114,60 @@ pub service ViewCounts.Read {
 }
 ```
 
-Declare the namespace once with `ViewCounts.kv()`. Both handlers get a binding. The compiler checks calls against the operations in each service. The Cloudflare binding itself still grants access to the namespace.
+Declare the namespace once with `ViewCounts.kv()`. Both handlers bind to the same `view-counts` namespace, while the Blood compiler enforces that `count` can only call `get`. The underlying Cloudflare KV binding itself still grants namespace access at runtime.
 
-## Where the code runs
+## Crossing boundaries
 
-The declaration program runs on the machine invoking the CLI. For an actual request the CLI has built a different program rooted at a handler. That program supplies the services listed in `needs`. The [module boundaries reference](../reference/module-boundaries.md) covers the allowed services and the generated entry points.
+The declaration program runs on the machine invoking the CLI and collects your resource graph. Each deployed Lambda or Worker is a separate compiled program rooted at its generated `<fn>.handle` entry point, providing live layers for every service listed in the handler's `needs` clause.
+
+Handlers can only request application services plus the runtime environment service for their platform (`aws.Env` for Lambda, `cloudflare.Env` for Workers). Infrastructure services such as `aws.Infra` or `cloudflare.Infra` cannot appear in a handler's `needs` clause.
+
+## Passing deploy values
+
+Values produced during deployment – such as queue URLs, Worker URLs, or secrets – do not exist until apply time. Project them into handler environments with `env` on Lambda or `bindings` on Workers:
+
+::code-group
+
+```blood [infra/orders.blood (AWS)]
+let orders = Orders.queue()
+let checkout = runtime.checkout.lambda_with(
+    env: [
+        ("ORDER_PREFIX", .Text("ord")),
+        ("ORDER_QUEUE_URL", .Output(orders.url())),
+    ],
+)
+```
+
+```blood [runtime/checkout.blood (AWS)]
+@derive(aws.Lambda)
+pub fn checkout(
+    order: shop.Order,
+) -> shop.Receipt needs { shop.Orders, aws.Env } fails { aws.MissingVariable } {
+    let prefix = aws.Env.get("ORDER_PREFIX")?
+    shop.Orders.send(order)
+    shop.Receipt { item: "$prefix-${order.item}", status: "accepted" }
+}
+```
+
+```blood [infra/api.blood (Cloudflare)]
+let cache = cloudflare.kv_namespace(id: "orders-cache", title: "orders-cache")
+let options = cloudflare.WorkerOptions {
+    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+    bindings: [
+        ("ORDERS_CACHE", .Kv(cache)),
+        ("MAX_RETRIES", .Json(notation.value(3))),
+    ],
+}
+runtime.api.worker(options)
+```
+
+```blood [runtime/api.blood (Cloudflare)]
+@derive(cloudflare.Worker)
+pub fn api(key: str) -> Option<str> needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    cloudflare.kv_get("ORDERS_CACHE", key)?
+}
+```
+
+::
+
+On AWS, `aws.Env.get` reads only variables declared for that function. During local simulation, `aws.Env.Sim` returns `.Text` values and stops if a handler requests an undeployed `.Output` value.

@@ -1,32 +1,139 @@
-# Project config
+# Project Config
 
-A Blood app starts at the entry in `package.blood`. Its `main` function gives Notation an app name, a default stage and the providers to use while the app declares resources.
+A Blood project for Notation Deploy uses `package.blood` to point at its entry module. That entry function builds a `notation.App` value describing the app name, default stage, and state storage, then passes it to `notation.Infra.Program`.
 
-## Choose an entry point
+## Entry point
 
-In the shop, the path to the Notation package is relative to `blood/examples/shop`.
+Projects scaffolded with `create-notation --blood` place the Blood package in `app/` and declare both `app/` and the generated SDK packages in `workspace.blood`:
 
-```blood [package.blood]
+::code-group
+
+```blood [app/package.blood]
 Package {
-    name: "shop"
-    entry: "shop.main"
-    deps: [Dep { name: "notation", source: .Path { path: "../../packages/notation" } }]
+    name: "starter"
+    entry: "starter.main"
+    deps: [Dep { name: "notation" }]
 }
 ```
 
-Run `notation plan` in the package directory or a subdirectory.
+```blood [workspace.blood]
+Workspace {
+    members: ["app", "app/.notation/*", ".notation/sdk/packages/notation"]
+}
+```
+
+::
+
+Run `notation plan --live` from the project root using your package manager's `notation` script, or invoke `.notation/sdk/bin/notation` from inside `app/`.
+
+## App configuration
+
+`app/main.blood` constructs `notation.App` and provides `notation.Infra.Program(app)` alongside each cloud provider layer your infrastructure uses:
+
+```blood [app/main.blood]
+namespace starter
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let store = notation.SharedState {
+        name: "todos-state",
+        token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
+    }
+    let app = notation.App {
+        name: "todos",
+        default_stage: "dev",
+        state: .Some(store),
+        typescript_cli: "../node_modules/.bin/notation",
+    }
+    provide { aws.Provider.Program, notation.Infra.Program(app) } {
+        infra()
+    }
+}
+```
+
+| Field | Description |
+| :--- | :--- |
+| `name` | Short lowercase identifier for the application |
+| `default_stage` | Stage used when `--stage` is omitted |
+| `stateless` | Uses stateless provider drivers with no deployment store |
+| `state` | Optional `notation.SharedState` for shared deployments |
+| `typescript_cli` | Path to the `@notation/cli` executable for dashboard and state access |
+
+`name` is required. Leaving `default_stage` empty makes `--stage` required on every CLI invocation. `stateless` defaults to `false`, `state` defaults to `.None` (local SQLite for live deploys), and `typescript_cli` defaults to `"node_modules/.bin/notation"`.
+
+## Naming constraints
+
+Both `name` and stage names accept 1 to 32 lowercase ASCII letters, digits, or single hyphens (`a-z`, `0-9`, `-`), with no leading, trailing, or double hyphens (`--`). Physical cloud names join values with `--` in `<app>--<stage>--<base>-<instance>` format, so forbidding double hyphens prevents collisions across apps and stages.
+
+## Deployment stages
+
+Deploy isolates each environment as `<app>:<stage>`, such as `todos:prod`. Pass `--stage` to target another environment without editing `main.blood`:
+
+```sh [Terminal]
+@pm.run("notation", "plan --live --stage prod")
+```
+
+> [!CAUTION]
+> **A new `name` creates a separate deployment**
+>
+> Resources created under the previous app name keep running in your cloud account. Run `notation destroy --live` while `name` still matches the old deployment before renaming it.
+
+### Reading the active stage
+
+Infrastructure code can call `notation.Infra.stage()` to adjust settings per stage:
+
+::code-group
+
+```blood [infra/orders.blood (AWS)]
+let seconds: u64 = if notation.Infra.stage() == "prod" { 1_209_600 } else { 3_600 }
+let orders = Orders.queue_with(message_retention_period: .Some(seconds))
+```
+
+```blood [infra/cache.blood (Cloudflare)]
+let app = notation.Infra.app()
+let stage = notation.Infra.stage()
+let cache = cloudflare.kv_namespace(
+    id: "orders-cache",
+    title: "$app--$stage--orders-cache",
+)
+```
+
+::
+
+## Provider layers
+
+Include only the provider layers your infrastructure declares inside `provide { ... }`:
+
+| Layer | Description |
+| :--- | :--- |
+| `notation.Infra.Program(app)` | Collects declarations and emits the deployment manifest |
+| `aws.Provider.Program` | Enables `aws.Infra` resource declarations |
+| `cloudflare.Provider.Program` | Reads `CLOUDFLARE_ACCOUNT_ID` and enables `cloudflare.Infra` declarations |
+
+An AWS-only app can omit `cloudflare.Provider.Program`. A managed Cloudflare state store on `notation.App` uses its own state client and does not require `cloudflare.Provider.Program` unless your infrastructure also declares Cloudflare resources.
+
+## State storage
+
+Live deploys use local SQLite at `.notation/workflows.db` when `state` is `.None`, or a [managed Cloudflare state store](./state.md) when `state` is `.Some(store)`. Switching from SQLite to a shared store does not migrate prior records.
+
+Set `stateless: true` and leave `state` unset only for bootstrap or stateless apps whose drivers identify targets directly without a deployment store.
 
 ## Keep both languages in the same project
 
-You can put `package.blood` beside `notation.config.ts`. Keep the Blood sources in their own directory. Blood checks every file under `src` and refuses symbolic links, including the ones pnpm creates under `node_modules`.
+You can keep `package.blood` beside an existing `notation.config.ts`. Place the Blood source files in their own directory such as `blood/` because Blood refuses symbolic links under `src`, including symlinks created by package managers under `node_modules`.
 
-For example, install the matching `@notation/blood` and `@notation/cli` packages in a TypeScript project and run `pnpm exec notation-build-tools`. The command builds the native tools in `.notation/sdk/bin` and copies the SDK sources into the workspace. Include the app, the generated function packages and the SDK.
+Install matching `@notation/blood` and `@notation/cli` packages, then build the native CLI and copy the SDK into `.notation/sdk`:
+
+```sh [Terminal]
+pnpm exec notation-build-tools
+```
+
+Update `workspace.blood` and `package.blood` to point `src` at `blood/`:
+
+::code-group
 
 ```blood [workspace.blood]
 Workspace { members: [".", ".notation/*", ".notation/sdk/packages/notation"] }
 ```
-
-Set `src` to the directory containing `main.blood` and the rest of the Blood code.
 
 ```blood [package.blood]
 Package {
@@ -37,9 +144,11 @@ Package {
 }
 ```
 
-Use `blood/main.blood` for the entry point. In this layout, omit `typescript_cli` from `notation.App`. The default points to the project's `node_modules/.bin/notation`. Paths to handlers, credentials and the SQLite database still start at the directory containing `package.blood`.
+::
 
-Keep the same app name, stage and store in both declarations. Use the native executable to compare them.
+Put your Blood entry module at `blood/main.blood`. In this layout, you can omit `typescript_cli` from `notation.App` because the default `"node_modules/.bin/notation"` resolves relative to the directory containing `package.blood`. Handler paths, credentials, and the default SQLite path also resolve from that directory.
+
+Keep the same app name, stage, and state store in both configs, then compare plans side by side:
 
 ```sh [Terminal]
 .notation/sdk/bin/notation plan --live --config notation.config.ts --stage dev
@@ -47,53 +156,14 @@ Keep the same app name, stage and store in both declarations. Use the native exe
 .notation/sdk/bin/notation plan --live --config package.blood --stage dev --engine typescript
 ```
 
-Without `--config`, the CLI chooses TypeScript when both files are present. See [Moving from TypeScript](./moving-from-typescript.md) before deploying.
+When `--config` is omitted and both files sit in the same directory, the CLI selects `notation.config.ts`.
 
-## Provide the services
+## Multiple configs
 
-The shop declares AWS and Cloudflare resources in `infra()`.
+Pass `--config` to target a specific `package.blood` or TypeScript config file from anywhere in a repository:
 
-```blood [main.blood]
-namespace shop
-
-pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { cloudflare.NoAccount } {
-    let app = notation.App {
-        name: "shop",
-        default_stage: "dev",
-        typescript_cli: "../../../packages/cli/dist/index.js",
-    }
-    provide {
-        aws.Provider.Program,
-        cloudflare.Provider.Program,
-        notation.Infra.Program(app),
-    } {
-        infra()
-    }
-}
+```sh [Terminal]
+.notation/sdk/bin/notation deploy --live --config apps/orders/package.blood --stage staging
 ```
 
-- `notation.Infra.Program` collects declarations and produces the graph.
-- `aws.Provider.Program` lets the app declare AWS resources.
-- `cloudflare.Provider.Program` reads `CLOUDFLARE_ACCOUNT_ID`. Even a local plan needs a value when you provide this layer. Use `local` for a local exercise.
-- `typescript_cli` points from this package to the TypeScript CLI in the checkout. A starter uses `../node_modules/.bin/notation` instead.
-
-An AWS-only app can omit `cloudflare.Provider.Program`. A Cloudflare store configured on `App` uses its own state client.
-
-## Pick a stage
-
-A stage is an independent deployment of the app. Set `default_stage` for ordinary development and pass `--stage prod` when you want the production deployment. Without a default, give the stage on the command line.
-
-Infrastructure code can vary the settings by stage.
-
-```blood [infra/shop.blood]
-let seconds: u64 = if notation.Infra.stage() == "prod" { 120 } else { 60 }
-let orders = Orders.queue_with(visibility_timeout: .Some(seconds))
-```
-
-Use 1–32 lowercase letters, digits and single hyphens for app and stage names. Start and finish with a letter or digit.
-
-## Choose where the records live
-
-The shop uses local SQLite for live deployments. Set `state: .Some(store)` to [share state](./state.md) between machines. Use `stateless: true` for a bootstrap app that can manage its targets without a deployment database.
-
-See [Project config reference](../reference/project-config.md) for every field.
+Without `--config`, the CLI walks upward from the current directory until it finds `notation.config.ts` or `package.blood`, stopping at the first `package.json` directory if neither file is present.
