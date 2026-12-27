@@ -202,7 +202,7 @@ priv fn create(
     }
     let i = record.instance()
     operation(i, "create", "start")
-    let search = kind.finds && !kind.find_on_recovery_only
+    let search = kind.finds
     if prior is .Some(old) && old.last_operation == .Creating {
         if can_recover(kind, old) {
             let previous = lookup(kind, old, false) catch { fault => fail failed(i, "create", fault) }
@@ -248,7 +248,7 @@ priv fn create(
         let result = Cloud.create(sent) catch {
             notation.Fault.Exists(text) => {
                 let restore_to = if replaced.is_some() { replaced.clone() } else { prior.clone() }
-                if !kind.find_on_recovery_only && can_recover(kind, record) {
+                if can_recover(kind, record) {
                     let existing = lookup(kind, record, false) catch {
                         fault => {
                             restore(i.id, restore_to)?

@@ -5,11 +5,7 @@ import type {
   PutWorkflowInput,
 } from "@notation/blueprints-cloudflare/workflows";
 import { values } from "@notation/blueprints-cloudflare/workflows/workflow";
-import {
-  resource,
-  ResourceNotFoundError,
-  type OutputRef,
-} from "@notation/resource";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workflows } from "src/api/workflows";
@@ -381,21 +377,8 @@ export const Workflow = workflowSchema
   .requireDependencies<WorkflowDependencies>()
   .deriveParams(({ deps }) => ({
     AccountId: accountId(),
-    ScriptName: asValue(deps.script.outputRef("ScriptName")),
-    ScriptVersionId: asValue(deps.script.outputRef("VersionId")),
+    ScriptName: deps.script.outputRef("ScriptName"),
+    ScriptVersionId: deps.script.outputRef("VersionId"),
   }));
-
-/**
- * Types a ref to an output of the Worker as its value, because the return type
- * of `deriveParams` has no refs. Deploy fills the ref in afterwards.
- *
- * Reading the output in `deriveParams` instead would go wrong for a Worker
- * that deploy replaces, because plan doesn't know its outputs. Plan would treat
- * every derived param as unknown, `AccountId` too, and refuse a replace of the
- * workflow that deploy never makes.
- */
-function asValue<T>(ref: OutputRef<T>): T {
-  return ref as unknown as T;
-}
 
 export type WorkflowInstance = InstanceType<typeof Workflow>;

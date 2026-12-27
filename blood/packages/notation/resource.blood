@@ -48,7 +48,6 @@ pub struct Kind {
     /// Whether the resource can be found without the part of its key that the
     /// cloud chooses.
     pub finds: bool = false
-    pub find_on_recovery_only: bool = false
     /// The types that can't be deleted while a resource of this type uses them.
     pub blocks: Vec<str> = []
     pub checks_changes: bool = false

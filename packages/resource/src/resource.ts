@@ -53,6 +53,7 @@ import {
   recordedLookup,
   stateOutputRef,
   type AnyOutputRef,
+  type Derived,
   type OutputReadListener,
   type CredentialRef,
   type DeepInputWith,
@@ -265,8 +266,6 @@ export interface BaseResource {
   readonly replaceCreatesFirst?: boolean;
   /** See `DefineResourceMeta.readLagsCreate`. */
   readonly readLagsCreate?: boolean;
-  /** See `DefineResourceMeta.findOnRecoveryOnly`. */
-  readonly findOnRecoveryOnly?: boolean;
   /** See `ResourceOperationsOptions.rejectChange`. */
   readonly rejectChange?: RejectChange<any>;
   /**
@@ -386,7 +385,6 @@ export abstract class Resource<
   declare readonly deleteTakesDependents?: boolean;
   declare readonly replaceCreatesFirst?: boolean;
   declare readonly readLagsCreate?: boolean;
-  declare readonly findOnRecoveryOnly?: boolean;
   abstract schema: Schema;
   abstract create: (
     params: T["params"],
@@ -1085,11 +1083,6 @@ export type DefineResourceMeta = {
    */
   readLagsCreate?: boolean;
   /**
-   * A match can recover a create with an unknown outcome. A fresh create
-   * must still run the provider's ownership check, even when a match exists.
-   */
-  findOnRecoveryOnly?: boolean;
-  /**
    * The package or package subpath that exports this class, such as
    * `@notation/aws/resources`. Stored in state, so the class can be loaded
    * after its type is removed from code.
@@ -1230,13 +1223,19 @@ export type ResourceOperationsOptions<
   rejectChange?: RejectChange<T["params"]>;
 };
 
+// A dependency can have an output that is unknown at plan. Returning its
+// ref lets the planner compute the other params independently.
+type DerivedParams<P> = {
+  [K in keyof P]?: P[K] | OutputRef<P[K]> | Derived<P[K]>;
+};
+
 export type ResourceDependenciesBuilder<
   T extends ResourceTypes,
   IntrinsicParams extends Partial<T["params"]>,
   Dependencies extends Record<string, BaseResource | void>,
   Operations = {},
 > = {
-  deriveParams: <DepAwareParams extends Partial<T["params"]>>(
+  deriveParams: <DepAwareParams extends DerivedParams<T["params"]>>(
     deriveParams: (opts: {
       id: string;
       config: T["params"];
@@ -1364,7 +1363,6 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             deleteTakesDependents = meta.deleteTakesDependents ?? false;
             replaceCreatesFirst = meta.replaceCreatesFirst ?? false;
             readLagsCreate = meta.readLagsCreate ?? false;
-            findOnRecoveryOnly = meta.findOnRecoveryOnly ?? false;
             static rejectChange = opts.rejectChange;
             get rejectChange() {
               return SimpleResource.rejectChange;
@@ -1406,7 +1404,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
               Dependencies extends Record<string, BaseResource | void>,
             >() {
               return {
-                deriveParams<DepAwareParams extends Partial<T["params"]>>(
+                deriveParams<DepAwareParams extends DerivedParams<T["params"]>>(
                   deriveParams: (opts: {
                     id: string;
                     config: T["params"];

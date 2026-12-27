@@ -366,7 +366,6 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     updatable: updatableParams(resource),
     reads: Boolean(resource.read),
     finds: Boolean(resource.find),
-    findOnRecoveryOnly: Boolean(resource.findOnRecoveryOnly),
     blocks: blocks ?? [],
     checksChanges: Boolean(resource.rejectChange),
     createFirst: Boolean(resource.replaceCreatesFirst || physical.length),

@@ -13,6 +13,7 @@ pub fn kind() -> notation.Kind {
         // has 63 at most.
         names: [notation.NameRule { param: "ScriptName", max: 54 }],
         primary: "ScriptName",
+        changing: ["VersionId"],
         read_lags_create: true,
         delete_takes_dependents: true,
         secondary: ["AccountId"],
@@ -218,7 +219,11 @@ priv fn is_behind(
     }
     let list = try cloudflare.ask(cloudflare.Call { path: "${path(i, "scripts")?}/deployments" })
     match list {
-        .Err(failure) => return created && failure.code == "10007",
+        .Err(failure) => {
+            // An update must see the new version before a Workflow can use it.
+            let missing = failure.code == "10007"
+            return if created { missing } else { !missing }
+        },
         .Ok(found) => {
             if serving(found) != version {
                 return true
@@ -356,6 +361,9 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     // `null`, which isn't what the code has, so a deploy updates it.
     let version = if id.is_empty() { std.json.Value.Null } else { version(i, id)? }
     let out = cloudflare.key_of(i, ["AccountId", "ScriptName"])
+    if !id.is_empty() {
+        out.insert("VersionId", notation.value(id))
+    }
     out.insert("CompatibilityDate", notation.at(version, "compatibility_date"))
     let flags = notation.value(notation.items(notation.at(version, "compatibility_flags")))
     out.insert("CompatibilityFlags", cloudflare.in_order_of(i, "CompatibilityFlags", flags))

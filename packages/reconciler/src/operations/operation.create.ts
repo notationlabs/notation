@@ -80,8 +80,8 @@ export const READ_AFTER_CREATE_RETRY_MS = 2_000;
  * caller compares the record with the desired params, as for any recorded
  * resource. A takeover happens in these cases:
  * 1. `find` finds the resource. This runs before every create of a class
- *    with `find`, unless the class reserves it for recovery. This avoids
- *    making a resource whose key the provider assigns a second time.
+ *    with `find`, so that a resource whose key the provider assigns is not
+ *    made a second time.
  * 2. The create starts from a "creating" record, and a read of the key in
  *    params finds the resource. This runs for a class with no `find`, whose
  *    key is made only of params and that has `read`. This is the same rule
@@ -161,7 +161,6 @@ export async function* createResourceOperation(
     }
     if (
       resource.find &&
-      !resource.findOnRecoveryOnly &&
       (!isCreatingRecord(prior) ||
         changedKeys(prior.params, resourceParams).length)
     ) {
@@ -195,10 +194,6 @@ export async function* createResourceOperation(
         if (!isOutcomeUnknown(error) && !isHoldLost(error)) {
           yield* restoreRecord(params);
         }
-        throw error;
-      }
-      if (resource.findOnRecoveryOnly) {
-        yield* restoreRecord(params, params.replaces ?? params.prior);
         throw error;
       }
       // The provider refused the create, so the create made nothing. When

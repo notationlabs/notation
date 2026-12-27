@@ -16,6 +16,7 @@ import {
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type OutputRef,
   type RejectChangeContext,
   type ResourceDeletion,
   type ResourceOperationContext,
@@ -580,17 +581,14 @@ export const WorkerScript = workerScriptSchema
   })
   .requireDependencies<WorkerScriptDependencies>()
   .deriveParams(async ({ deps }) => {
-    const { filePath, fileSha256 } = deps.code.output;
+    const file = deps.code.outputRef("filePath") as OutputRef<string>;
     return {
       AccountId: accountId(),
-      // Plan doesn't know the path of a bundle that deploy builds again.
-      MainModule: isUnknownAfterApply(filePath)
-        ? filePath
-        : filePath.endsWith(".modules.json")
-          ? "index.mjs"
-          : path.basename(filePath),
-      CodeFilePath: filePath,
-      CodeSha256: fileSha256,
+      MainModule: file.map((name) =>
+        name.endsWith(".modules.json") ? "index.mjs" : path.basename(name),
+      ),
+      CodeFilePath: file,
+      CodeSha256: deps.code.outputRef("fileSha256") as OutputRef<string>,
     };
   });
 

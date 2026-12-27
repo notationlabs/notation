@@ -58,7 +58,6 @@ pub fn create(
 pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
     match i.kind {
         "cloudflare/containers/ContainerApplication" => container_application.find(i)?,
-        "cloudflare/kv/KVNamespace" => kv_namespace.find(i)?,
         "cloudflare/secrets-store/SecretsStore" => secrets_store.find(i)?,
         _ => fail not_here(i),
     }

@@ -8,10 +8,8 @@ pub fn kind() -> notation.Kind {
         primary: "NamespaceId",
         required: ["NamespaceId"],
         stable: ["NamespaceId"],
-        find_on_recovery_only: true,
         secondary: ["AccountId"],
         fixed: ["Jurisdiction"],
-        finds: true,
         protect: true,
         keep: .Some("Replacing this KV namespace would delete it and its keys. A namespace can't move to another account or jurisdiction. If CLOUDFLARE_ACCOUNT_ID changed, set it back, or deploy to another stage. To change the jurisdiction, remove the namespace from your code and deploy, then add it back and deploy again."),
     }
@@ -59,22 +57,28 @@ priv fn with_title(
     found
 }
 
-pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let title = cloudflare.param(i, "Title").as_str() ?? ""
-    let .Some(id) = with_title(i, title)? else {
-        fail .NotFound("no KV namespace is titled \"$title\"")
+// Only this call knows the title was free before the POST. Looking it up
+// on a later deploy could take over someone else's namespace.
+priv fn after_lost_reply(
+    i: notation.Instance,
+    title: str,
+    move fault: notation.Fault,
+) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+    for attempt in 0..5 {
+        if attempt > 0 {
+            cloudflare.Client.wait(1000)
+        }
+        if (try with_title(i, title)) is .Ok(.Some(id)) {
+            return cloudflare.object([("id", notation.value(id))])
+        }
     }
-    let out: Map<str, std.json.Value> = Map.new()
-    out.insert("NamespaceId", notation.value(id))
-    out
+    fail fault
 }
 
 /// Refuses a title that is there already, and doesn't fail with `Exists`, as the
 /// namespace may belong to something that Notation doesn't manage.
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
     let title = cloudflare.param(i, "Title").as_str() ?? ""
-    // `find` takes any namespace with the title. This check comes first, so that
-    // `find` can only see one that this create made.
     if with_title(i, title)?.is_some() {
         fail taken(title)
     }
@@ -87,7 +91,15 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
             ("jurisdiction", cloudflare.param(i, "Jurisdiction")),
         ]).encode(),
     }) catch {
-        cloudflare.Failure { fault, code } => fail if code == "10014" { taken(title) } else { fault },
+        cloudflare.Failure { fault, code } => {
+            if code == "10014" {
+                fail taken(title)
+            }
+            if !(fault is .Unknown(_)) {
+                fail fault
+            }
+            after_lost_reply(i, title, move fault)?
+        },
     }
     let out: Map<str, std.json.Value> = Map.new()
     out.insert("NamespaceId", notation.at(made, "id"))

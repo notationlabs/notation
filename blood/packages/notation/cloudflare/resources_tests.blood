@@ -89,6 +89,7 @@ priv fn updating(i: notation.Instance, changed: Vec<str>) -> str needs { Client,
 
 test "a create refuses what is there already" {
     provide { Client.Echo, std.sys.MemFs } {
+        assert !kv_namespace.kind().finds
         let title = creating(instance("kv/KVNamespace", r#"{"AccountId":"a","Title":"taken"}"#))
         assert title.starts_with("Refused: The Cloudflare account already has a KV namespace")
         let key = creating(instance("kv/KVValue", r#"{"AccountId":"a","NamespaceId":"n1","Key":"taken key","Value":"v"}"#))
@@ -145,6 +146,7 @@ test "a read of a Worker never returns the value of a secret" {
     provide { Client.Echo } {
         let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w","Secrets":{"KEPT":"s1","LOST":"s2"},"TailConsumers":[{"service":"x"},{"service":"y"}]}"#)
         let found = notation.value(read(i)?).encode()
+        assert found.contains(r#""VersionId":"v1""#)
         assert found.contains(r#""Secrets":{"KEPT":null}"#)
         assert !found.contains("s1") && !found.contains("s2")
         assert found.contains(r#""TailConsumers":[{"service":"x"},{"service":"y"}]"#)
