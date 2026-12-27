@@ -33,6 +33,8 @@ Commit the URL. Keep the token private and accessible to the other machines that
 
 A live app deploy can provision a new store before the URL is pinned. Once you pin it, app commands connect to the origin. To upgrade the Worker code, install the intended provider version and rerun `notation state deploy --live`. Use `--json` to capture the verified `url`.
 
+If the CLI reports that the store is too old, upgrade the existing Worker. A client using Durable 0.12 needs a coordinator that supports `heap.readHistory`. Keep the same URL and token so both engines continue to see the same resources. For an unmanaged store, ask the operator to upgrade it.
+
 For an existing store, supply the original token. A new token in your shell cannot rotate a secret on an existing Worker. If the endpoint is unavailable, check the original account and restore access before continuing.
 
 [Destroy](./destroy.md) leaves the coordinator in place. An app that only supplies an existing URL and token uses an unmanaged store and cannot upgrade it with this command.

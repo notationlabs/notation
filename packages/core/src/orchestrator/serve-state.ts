@@ -32,8 +32,10 @@ export async function serveState(
     if (lease) {
       throw new Error(`Already deploying ${deploymentId}`);
     }
+    const executionId = randomUUID();
+    await runtime.checkRemoteStore(executionId, "notation state deploy --live");
     const next = keepDeploymentHold({
-      executionId: randomUUID(),
+      executionId,
       storeClient,
       deploymentId,
       clock,
