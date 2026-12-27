@@ -33,7 +33,7 @@ const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
 
 // While this is true, new issues don't start jobs, and the hub stops the jobs that are queued or running. To start a stopped
 // job again, set this to false and then apply the label to its issue again.
-const paused = true;
+const paused = false;
 
 if (!paused) {
   new Job("resource", {
