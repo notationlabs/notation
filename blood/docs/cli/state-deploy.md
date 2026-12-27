@@ -1,6 +1,6 @@
 # notation state deploy
 
-Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#shared-state) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
+Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#remote-state-managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
 
 ## Before you start
 

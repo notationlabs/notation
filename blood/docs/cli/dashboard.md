@@ -57,7 +57,7 @@ Pass `--live` to inspect real deployment state using the same app, stage, and st
 @pm.run("notation", "dashboard --stage dev --live")
 ```
 
-- For [shared state](../core/state.md#shared-state), the client connects read-only to the coordinator using the original state token.
+- For [shared state](../core/state.md#remote-state), the client connects read-only to the coordinator using the original state token.
 - For local SQLite state, the dashboard reads `.notation/workflows.db` or the path set in `NOTATION_DATABASE_PATH`.
 - Stateless apps exit with an error because they keep no state store.
 

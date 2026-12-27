@@ -18,7 +18,7 @@ The generated `package.json` includes a `notation` script that runs `cd app && .
 @pm.run("notation", "plan --stage prod --live")
 ```
 
-For apps using a [managed shared state store](../core/state.md#shared-state), run `notation state deploy --live` before your first `plan` so the store URL is recorded in `app/main.blood`. Do not run `npx notation` or `@pm.dlx("notation")` – the npm package named `notation` is a different project.
+For apps using a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first `plan` so the store URL is recorded in `app/main.blood`. Do not run `npx notation` or `@pm.dlx("notation")` – the npm package named `notation` is a different project.
 
 ## Commands
 
