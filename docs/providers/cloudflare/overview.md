@@ -252,7 +252,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `workersRouting` | `WorkersRoute` |
 | `workflows` | `Workflow` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2PublicAccess`, `R2CustomDomain` |
+| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2PublicAccess`, `R2CustomDomain` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `dns` | `DNSRecord` |

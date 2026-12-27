@@ -235,8 +235,9 @@ describe("R2EventNotification", () => {
   });
 
   it.each([
+    // Cloudflare gives the same two answers when the queue doesn't exist.
     ["the bucket has no rules", noRules],
-    ["the queue has no rules", noRulesForQueue],
+    ["the queue has no rules or is missing", noRulesForQueue],
     ["the bucket is missing", noSuchBucket],
     ["the list is empty", () => rules()],
   ])("reads as not found when %s", async (_, response) => {

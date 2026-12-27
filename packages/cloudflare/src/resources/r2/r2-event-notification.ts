@@ -208,7 +208,9 @@ const keyRequest = (key: R2EventNotificationKey) => ({
 });
 
 // The list is empty when the queue has no rules, and when the bucket or the
-// queue doesn't exist.
+// queue doesn't exist. For a missing queue, Cloudflare answers this GET as for
+// a queue without rules, with 11011 or 11015. Only the PUT and the DELETE
+// answer with 11000.
 async function getRules(key: R2EventNotificationKey): Promise<StoredRule[]> {
   try {
     return (await r2.getEventNotificationRules(keyRequest(key))).rules ?? [];
@@ -288,7 +290,7 @@ export const R2EventNotification = r2EventNotificationSchema
   .defineOperations({
     // Each operation that writes runs in the bucket's queue. When two calls
     // write the rules of one bucket at the same time, also for two queues,
-    // Cloudflare can fail one of them with 11010, 11014, 11018 or 11019.
+    // Cloudflare can fail one of them, such as with 11010.
     //
     // Check first, as the PUT adds its rules to the rules that exist.
     create: async (params) => {

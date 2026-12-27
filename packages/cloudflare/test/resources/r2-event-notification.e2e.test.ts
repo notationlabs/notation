@@ -240,6 +240,10 @@ describeE2e("R2EventNotification", () => {
   it("removes a resource whose queue was deleted outside notation", async () => {
     expect((await configuration("DELETE", uploads, "gone")).errors).toEqual([]);
     expect((await deleteQueue("gone")).errors).toEqual([]);
+    // The plan reads the rules of the missing queue.
+    expect(await decisions()).toMatchObject({
+      "notify:uploads:gone": "drift-recreate",
+    });
     writeProject([{ bucket: "uploads", queue: "jobs", rules: simple }]);
 
     await project.notation("deploy");
