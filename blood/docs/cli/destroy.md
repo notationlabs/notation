@@ -31,7 +31,7 @@ Destroying orders:dev
 ✓ delete sqs-queue:orders aws/sqs/Queue
 ```
 
-Without `--live`, Blood apps only clear local preview records in `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls. Add --live to use the real cloud.` at the end.
+Without `--live`, Blood apps only clear local preview records in `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
 
 **Destroying an app never deletes its state store.** There is no `notation state destroy` command. Apps with `stateless: true` reject `destroy` because they do not record resource IDs.
 
