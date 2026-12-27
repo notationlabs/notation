@@ -1,9 +1,10 @@
 Review the change between the commit `base.sha` in your input and `HEAD`. The change adds a resource for the blueprint that the issue names.
 
-Run this command before you run a test or a typecheck:
+Run these commands before you run a test or a typecheck, because the packages import each other's builds:
 
 ```sh
 pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+pok build
 ```
 
 Read the blueprint with `pok show <blueprint ID> --facts`, on its own and in full. The section "Reading a blueprint" of `skills/implementing-a-blueprint/SKILL.md` explains the output.

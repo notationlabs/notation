@@ -1,9 +1,10 @@
 Implement the blueprint that the issue names. Use the skill in `skills/implementing-a-blueprint/SKILL.md`.
 
-Run this command before you build or test:
+Run these commands before you run a test or a typecheck, because the packages import each other's builds:
 
 ```sh
 pnpm install --frozen-lockfile --filter '!@notation/docs-site'
+pok build
 ```
 
 You have no Cloudflare token. Programs that run on Node or Bun reach the Cloudflare API as usual, through a proxy that adds the token. For other programs, such as `curl`, use `http://cloudflare.factory/client/v4` in place of `https://api.cloudflare.com/client/v4`, and send no token.
