@@ -1,0 +1,1199 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateApplicationPolicyInput,
+  UpdateApplicationPolicyInput,
+  GetApplicationPolicyOutput,
+} from "@notation/blueprints-cloudflare/access";
+import { values } from "@notation/blueprints-cloudflare/access/application-policy";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { access } from "src/api/access";
+
+export type AccessApplicationPolicyKey = {
+  AccountId: string;
+  AppId: string;
+  ApplicationPolicyId: string;
+};
+
+export type AccessApplicationPolicyCreateParams = {
+  AccountId: string;
+  AppId: string;
+  Precedence?: number;
+  ApplicationPolicyName?: string;
+  Decision: (typeof values)["decision"][number];
+  Include: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Include"]["value"]
+  >;
+  Exclude?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Exclude"]["value"]
+  >;
+  Require?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Require"]["value"]
+  >;
+  SessionDuration?: string;
+  PurposeJustificationRequired?: boolean;
+  PurposeJustificationPrompt?: string;
+  ApprovalRequired?: boolean;
+  ApprovalGroups?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["ApprovalGroups"]["value"]
+  >;
+  ConnectionRules?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["ConnectionRules"]["value"]
+  >;
+  IsolationRequired?: boolean;
+  MfaConfig?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["MfaConfig"]["value"]
+  >;
+  PolicyResolutionAccountId?: string;
+};
+
+export type AccessApplicationPolicyUpdateParams = {
+  Precedence?: number;
+  ApplicationPolicyName?: string;
+  Decision: (typeof values)["decision"][number];
+  Include: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Include"]["value"]
+  >;
+  Exclude?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Exclude"]["value"]
+  >;
+  Require?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["Require"]["value"]
+  >;
+  SessionDuration?: string;
+  PurposeJustificationRequired?: boolean;
+  PurposeJustificationPrompt?: string;
+  ApprovalRequired?: boolean;
+  ApprovalGroups?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["ApprovalGroups"]["value"]
+  >;
+  ConnectionRules?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["ConnectionRules"]["value"]
+  >;
+  IsolationRequired?: boolean;
+  MfaConfig?: v.InferOutput<
+    (typeof accessApplicationPolicyItems)["MfaConfig"]["value"]
+  >;
+  PolicyResolutionAccountId?: string;
+};
+
+export type AccessApplicationPolicyReadResult = {
+  Reusable?: boolean;
+  Uid?: string;
+  CreatedAt?: string;
+  UpdatedAt?: string;
+};
+
+export type AccessApplicationPolicySchema = {
+  Key: AccessApplicationPolicyKey;
+  CreateParams: AccessApplicationPolicyCreateParams;
+  UpdateParams: AccessApplicationPolicyUpdateParams;
+  ReadResult: AccessApplicationPolicyReadResult;
+};
+
+// TODO: The application's `policies` changes the same policies. A PUT of the
+//   application with a list that leaves the policy out deletes it.
+// TODO: After `make_reusable`, the policy is the reusable policy `(account_id,
+//   id)`, and the calls for reusable policies change it.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns ApplicationPolicyId.
+// TODO: depend on cloudflare/access/application, which has no resource in the
+//   package yet.
+const accessApplicationPolicy = resource<AccessApplicationPolicySchema>({
+  type: "cloudflare/access/AccessApplicationPolicy",
+  provider: "@notation/cloudflare/resources",
+});
+
+const accessApplicationPolicyItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the application. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/access/application doesn't exist, Cloudflare
+  //   refuses the call with 11021 not found.
+  // TODO: derive AppId, or leave it a param that the user sets.
+  /** The application that owns the policy. */
+  AppId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The UUID that Cloudflare gives the policy. */
+  ApplicationPolicyId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/access/apps/{app_id}/policies, POST
+  //   /zones/{zone_id}/access/apps/{app_id}/policies with 12130 invalid input: a
+  //   precedence that another policy of the application has.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: a negative number.
+  // TODO: Without it, or with 0, the policy gets the highest precedence of the
+  //   application plus 1. That is also so for a PUT: send the current value to
+  //   keep the place.
+  // TODO: A PUT moves the policy to its new place, also a place that another
+  //   policy has. The policies between the old and the new place each move one
+  //   step towards the old one, so a PUT changes the `precedence` of other
+  //   policies.
+  /**
+   * The place of the policy among those of the application. Access evaluates the lowest first, within the groups that `decision` gives.
+   *
+   * Default: chosen by the provider.
+   */
+  Precedence: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: At most 150 characters.
+  // TODO: A policy without a name, or with an empty one, is created and
+  //   returned without `name`. Names are not unique.
+  /**
+   * The name of the policy.
+   *
+   * Constraint: At most 150 characters.
+   */
+  ApplicationPolicyName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: another value.
+  // TODO: `non_identity` lets in requests with a service token or another
+  //   credential that needs no login. `bypass` turns Access off for the request.
+  // TODO: `bypass` and `non_identity` policies are evaluated first, in the
+  //   order of `precedence`, and then `allow` and `deny` policies. A
+  //   `non_identity` policy lets a request in although a `deny` policy for
+  //   everyone has a lower precedence.
+  /** What Access does when a visitor matches the policy. The dashboard calls them Allow, Block, Service Auth and Bypass. */
+  Decision: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.decision),
+  },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: an empty list.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: a rule of an unknown kind, an `ip` that is not an
+  //   address, a `geo` that is not a country, or a `group`, `service_token`,
+  //   `linked_app_token`, `github-organization` or `gsuite` whose ID names
+  //   nothing.
+  // TODO: Cloudflare refuses when decision is non_identity or bypass in at
+  //   least one of the calls that set it with 12130 invalid input: a rule about
+  //   an identity, such as `email`, `login_method` or a `group` with such a rule,
+  //   in a `non_identity` or `bypass` policy, and `any_valid_service_token` or
+  //   `certificate` in a `bypass` policy.
+  // TODO: Cloudflare refuses when decision is unset in at least one of the
+  //   calls that set it with 12130 invalid input: `service_token_tag`.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: `auth_context`, which only `require` takes.
+  // TODO: A rule is an object with one member, which names its kind. An object
+  //   with two kinds is stored as two rules.
+  // TODO: An Access group or a service token that a rule names can't be deleted
+  //   while the policy has the rule.
+  // TODO: An `azureAD` rule is returned with an extra member `name`, which is
+  //   empty.
+  // TODO: An address without a prefix is returned with one, such as
+  //   `192.0.2.1/32`, and the host bits of a range are cleared. A country code is
+  //   returned in capitals and an email domain in lower case. An email address is
+  //   returned as sent.
+  // TODO: A rule that names a Gateway list, a device posture check, a login
+  //   method, or the identity provider of `azureAD`, `okta`, `saml`, `oidc` or
+  //   `auth_context` is accepted when that resource does not exist.
+  /** The rules of which a visitor must match at least one. */
+  Include: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** An Access group. */
+        group: v.optional(
+          v.object({
+            /** The ID of the Access group. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid service token of the account. An empty object. */
+        any_valid_service_token: v.optional(v.object({})),
+        /** An authentication context of Microsoft Entra ID. */
+        auth_context: v.optional(
+          v.object({
+            /** The ID of the authentication context. */
+            id: v.optional(v.string()),
+            /** The ACID of the authentication context. */
+            ac_id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An authentication method that the identity provider reports. */
+        auth_method: v.optional(
+          v.object({
+            /** A method of RFC 8176, such as `mfa`. */
+            auth_method: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Microsoft Entra ID. */
+        azureAD: v.optional(
+          v.object({
+            /** The ID of the group. */
+            id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid client certificate. An empty object. */
+        certificate: v.optional(v.object({})),
+        /** The common name of a client certificate. */
+        common_name: v.optional(
+          v.object({
+            /** The common name. */
+            common_name: v.optional(v.string()),
+          }),
+        ),
+        /** The country of the request. */
+        geo: v.optional(
+          v.object({
+            /** The two letters of the country. */
+            country_code: v.optional(v.string()),
+          }),
+        ),
+        /** A device posture check that passes. */
+        device_posture: v.optional(
+          v.object({
+            /** The ID of the posture check. */
+            integration_uid: v.optional(v.string()),
+            /** The account that owns the posture check. Another account must be one that the organization trusts. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+        /** The domain of the email address. */
+        email_domain: v.optional(
+          v.object({
+            /** The domain. */
+            domain: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of email addresses. */
+        email_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** One email address. */
+        email: v.optional(
+          v.object({
+            /** The address. */
+            email: v.optional(v.string()),
+          }),
+        ),
+        /** Everyone. An empty object. */
+        everyone: v.optional(v.object({})),
+        /** An API that decides for each login. */
+        external_evaluation: v.optional(
+          v.object({
+            /** The URL that gets the identity and answers. */
+            evaluate_url: v.optional(v.string()),
+            /** The URL of the keys that verify the answer. */
+            keys_url: v.optional(v.string()),
+          }),
+        ),
+        /** An organization, and optionally a team, of GitHub. */
+        "github-organization": v.optional(
+          v.object({
+            /** The organization. */
+            name: v.optional(v.string()),
+            /** The team. */
+            team: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Google Workspace. */
+        gsuite: v.optional(
+          v.object({
+            /** The address of the group. */
+            email: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An identity provider. */
+        login_method: v.optional(
+          v.object({
+            /** The ID of the identity provider. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of IP addresses. */
+        ip_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** An IP address or a range. */
+        ip: v.optional(
+          v.object({
+            /** The address or range in CIDR notation. */
+            ip: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Okta. */
+        okta: v.optional(
+          v.object({
+            /** The name of the group. */
+            name: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An attribute of a SAML identity. */
+        saml: v.optional(
+          v.object({
+            /** The name of the attribute. */
+            attribute_name: v.optional(v.string()),
+            /** The value. */
+            attribute_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A claim of an OIDC identity. */
+        oidc: v.optional(
+          v.object({
+            /** The name of the claim. */
+            claim_name: v.optional(v.string()),
+            /** The value. */
+            claim_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** One Access service token. */
+        service_token: v.optional(
+          v.object({
+            /** The ID of the service token. */
+            token_id: v.optional(v.string()),
+          }),
+        ),
+        /** Service tokens with a tag. */
+        service_token_tag: v.optional(
+          v.object({
+            /** The key of the tag. */
+            key: v.optional(v.string()),
+            /** The value of the tag. */
+            value: v.optional(v.string()),
+          }),
+        ),
+        /** An OAuth token that another Access application issued. */
+        linked_app_token: v.optional(
+          v.object({
+            /** The ID of the other application. */
+            app_uid: v.optional(v.string()),
+          }),
+        ),
+        /** The risk score of the user. */
+        user_risk_score: v.optional(
+          v.object({
+            /** The scores: `low`, `medium`, `high` or `unscored`. */
+            user_risk_score: v.optional(v.array(v.string())),
+          }),
+        ),
+        /** A member of a Cloudflare account. */
+        cloudflare_account_member: v.optional(
+          v.object({
+            /** The account. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: A match stops the policy from matching, whatever `include` and
+  //   `require` say.
+  /**
+   * The rules of which a visitor must match none.
+   *
+   * Default: `[]`.
+   */
+  Exclude: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** An Access group. */
+        group: v.optional(
+          v.object({
+            /** The ID of the Access group. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid service token of the account. An empty object. */
+        any_valid_service_token: v.optional(v.object({})),
+        /** An authentication context of Microsoft Entra ID. */
+        auth_context: v.optional(
+          v.object({
+            /** The ID of the authentication context. */
+            id: v.optional(v.string()),
+            /** The ACID of the authentication context. */
+            ac_id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An authentication method that the identity provider reports. */
+        auth_method: v.optional(
+          v.object({
+            /** A method of RFC 8176, such as `mfa`. */
+            auth_method: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Microsoft Entra ID. */
+        azureAD: v.optional(
+          v.object({
+            /** The ID of the group. */
+            id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid client certificate. An empty object. */
+        certificate: v.optional(v.object({})),
+        /** The common name of a client certificate. */
+        common_name: v.optional(
+          v.object({
+            /** The common name. */
+            common_name: v.optional(v.string()),
+          }),
+        ),
+        /** The country of the request. */
+        geo: v.optional(
+          v.object({
+            /** The two letters of the country. */
+            country_code: v.optional(v.string()),
+          }),
+        ),
+        /** A device posture check that passes. */
+        device_posture: v.optional(
+          v.object({
+            /** The ID of the posture check. */
+            integration_uid: v.optional(v.string()),
+            /** The account that owns the posture check. Another account must be one that the organization trusts. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+        /** The domain of the email address. */
+        email_domain: v.optional(
+          v.object({
+            /** The domain. */
+            domain: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of email addresses. */
+        email_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** One email address. */
+        email: v.optional(
+          v.object({
+            /** The address. */
+            email: v.optional(v.string()),
+          }),
+        ),
+        /** Everyone. An empty object. */
+        everyone: v.optional(v.object({})),
+        /** An API that decides for each login. */
+        external_evaluation: v.optional(
+          v.object({
+            /** The URL that gets the identity and answers. */
+            evaluate_url: v.optional(v.string()),
+            /** The URL of the keys that verify the answer. */
+            keys_url: v.optional(v.string()),
+          }),
+        ),
+        /** An organization, and optionally a team, of GitHub. */
+        "github-organization": v.optional(
+          v.object({
+            /** The organization. */
+            name: v.optional(v.string()),
+            /** The team. */
+            team: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Google Workspace. */
+        gsuite: v.optional(
+          v.object({
+            /** The address of the group. */
+            email: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An identity provider. */
+        login_method: v.optional(
+          v.object({
+            /** The ID of the identity provider. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of IP addresses. */
+        ip_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** An IP address or a range. */
+        ip: v.optional(
+          v.object({
+            /** The address or range in CIDR notation. */
+            ip: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Okta. */
+        okta: v.optional(
+          v.object({
+            /** The name of the group. */
+            name: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An attribute of a SAML identity. */
+        saml: v.optional(
+          v.object({
+            /** The name of the attribute. */
+            attribute_name: v.optional(v.string()),
+            /** The value. */
+            attribute_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A claim of an OIDC identity. */
+        oidc: v.optional(
+          v.object({
+            /** The name of the claim. */
+            claim_name: v.optional(v.string()),
+            /** The value. */
+            claim_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** One Access service token. */
+        service_token: v.optional(
+          v.object({
+            /** The ID of the service token. */
+            token_id: v.optional(v.string()),
+          }),
+        ),
+        /** Service tokens with a tag. */
+        service_token_tag: v.optional(
+          v.object({
+            /** The key of the tag. */
+            key: v.optional(v.string()),
+            /** The value of the tag. */
+            value: v.optional(v.string()),
+          }),
+        ),
+        /** An OAuth token that another Access application issued. */
+        linked_app_token: v.optional(
+          v.object({
+            /** The ID of the other application. */
+            app_uid: v.optional(v.string()),
+          }),
+        ),
+        /** The risk score of the user. */
+        user_risk_score: v.optional(
+          v.object({
+            /** The scores: `low`, `medium`, `high` or `unscored`. */
+            user_risk_score: v.optional(v.array(v.string())),
+          }),
+        ),
+        /** A member of a Cloudflare account. */
+        cloudflare_account_member: v.optional(
+          v.object({
+            /** The account. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: A visitor that misses one of them does not match the policy.
+  /**
+   * The rules of which a visitor must match all.
+   *
+   * Default: `[]`.
+   */
+  Require: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** An Access group. */
+        group: v.optional(
+          v.object({
+            /** The ID of the Access group. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid service token of the account. An empty object. */
+        any_valid_service_token: v.optional(v.object({})),
+        /** An authentication context of Microsoft Entra ID. */
+        auth_context: v.optional(
+          v.object({
+            /** The ID of the authentication context. */
+            id: v.optional(v.string()),
+            /** The ACID of the authentication context. */
+            ac_id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An authentication method that the identity provider reports. */
+        auth_method: v.optional(
+          v.object({
+            /** A method of RFC 8176, such as `mfa`. */
+            auth_method: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Microsoft Entra ID. */
+        azureAD: v.optional(
+          v.object({
+            /** The ID of the group. */
+            id: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** Any valid client certificate. An empty object. */
+        certificate: v.optional(v.object({})),
+        /** The common name of a client certificate. */
+        common_name: v.optional(
+          v.object({
+            /** The common name. */
+            common_name: v.optional(v.string()),
+          }),
+        ),
+        /** The country of the request. */
+        geo: v.optional(
+          v.object({
+            /** The two letters of the country. */
+            country_code: v.optional(v.string()),
+          }),
+        ),
+        /** A device posture check that passes. */
+        device_posture: v.optional(
+          v.object({
+            /** The ID of the posture check. */
+            integration_uid: v.optional(v.string()),
+            /** The account that owns the posture check. Another account must be one that the organization trusts. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+        /** The domain of the email address. */
+        email_domain: v.optional(
+          v.object({
+            /** The domain. */
+            domain: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of email addresses. */
+        email_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** One email address. */
+        email: v.optional(
+          v.object({
+            /** The address. */
+            email: v.optional(v.string()),
+          }),
+        ),
+        /** Everyone. An empty object. */
+        everyone: v.optional(v.object({})),
+        /** An API that decides for each login. */
+        external_evaluation: v.optional(
+          v.object({
+            /** The URL that gets the identity and answers. */
+            evaluate_url: v.optional(v.string()),
+            /** The URL of the keys that verify the answer. */
+            keys_url: v.optional(v.string()),
+          }),
+        ),
+        /** An organization, and optionally a team, of GitHub. */
+        "github-organization": v.optional(
+          v.object({
+            /** The organization. */
+            name: v.optional(v.string()),
+            /** The team. */
+            team: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Google Workspace. */
+        gsuite: v.optional(
+          v.object({
+            /** The address of the group. */
+            email: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An identity provider. */
+        login_method: v.optional(
+          v.object({
+            /** The ID of the identity provider. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** A Gateway list of IP addresses. */
+        ip_list: v.optional(
+          v.object({
+            /** The ID of the list. */
+            id: v.optional(v.string()),
+          }),
+        ),
+        /** An IP address or a range. */
+        ip: v.optional(
+          v.object({
+            /** The address or range in CIDR notation. */
+            ip: v.optional(v.string()),
+          }),
+        ),
+        /** A group of Okta. */
+        okta: v.optional(
+          v.object({
+            /** The name of the group. */
+            name: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** An attribute of a SAML identity. */
+        saml: v.optional(
+          v.object({
+            /** The name of the attribute. */
+            attribute_name: v.optional(v.string()),
+            /** The value. */
+            attribute_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** A claim of an OIDC identity. */
+        oidc: v.optional(
+          v.object({
+            /** The name of the claim. */
+            claim_name: v.optional(v.string()),
+            /** The value. */
+            claim_value: v.optional(v.string()),
+            /** The identity provider. */
+            identity_provider_id: v.optional(v.string()),
+          }),
+        ),
+        /** One Access service token. */
+        service_token: v.optional(
+          v.object({
+            /** The ID of the service token. */
+            token_id: v.optional(v.string()),
+          }),
+        ),
+        /** Service tokens with a tag. */
+        service_token_tag: v.optional(
+          v.object({
+            /** The key of the tag. */
+            key: v.optional(v.string()),
+            /** The value of the tag. */
+            value: v.optional(v.string()),
+          }),
+        ),
+        /** An OAuth token that another Access application issued. */
+        linked_app_token: v.optional(
+          v.object({
+            /** The ID of the other application. */
+            app_uid: v.optional(v.string()),
+          }),
+        ),
+        /** The risk score of the user. */
+        user_risk_score: v.optional(
+          v.object({
+            /** The scores: `low`, `medium`, `high` or `unscored`. */
+            user_risk_score: v.optional(v.array(v.string())),
+          }),
+        ),
+        /** A member of a Cloudflare account. */
+        cloudflare_account_member: v.optional(
+          v.object({
+            /** The account. */
+            account_id: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: A duration with the units `ns`, `us`, `ms`, `s`, `m` and `h`,
+  //   such as `30m` or `2h45m`.
+  /**
+   * How long the session of a visitor that matches the policy lasts. It replaces the application's `session_duration`.
+   *
+   * Constraint: A duration with the units `ns`, `us`, `ms`, `s`, `m` and `h`, such as `30m` or `2h45m`.
+   *
+   * Default: the read leaves it out.
+   */
+  SessionDuration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Whether a visitor must write a reason when they log in.
+   *
+   * Default: the read leaves it out.
+   */
+  PurposeJustificationRequired: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /**
+   * The text above the field for the reason.
+   *
+   * Default: the read leaves it out.
+   */
+  PurposeJustificationPrompt: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Whether an approver must let the visitor in for each session.
+   *
+   * Default: the read leaves it out.
+   */
+  ApprovalRequired: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+  //   doesn't return it.
+  /**
+   * Who can approve.
+   *
+   * Default: the read leaves it out.
+   */
+  ApprovalGroups: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** How many people of the group must approve. */
+        approvals_needed: v.optional(v.pipe(v.number(), v.integer())),
+        /** The addresses of the approvers. */
+        email_addresses: v.optional(v.array(v.string())),
+        /** A Gateway list of the addresses of approvers. */
+        email_list_uuid: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: connection_rules.ssh.capabilities: Cloudflare refuses in at least one
+  //   of the calls that set it with 12130 invalid input: an object in which no
+  //   member is `true`.
+  // TODO: connection_rules.ssh.capabilities: Without it, Access allows a shell,
+  //   commands and SFTP. A member that is left out of the object is `false`.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+  //   doesn't return it.
+  /**
+   * What a visitor can do on a target of the application.
+   *
+   * Default: the read leaves it out.
+   */
+  ConnectionRules: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Rules for SSH, which the policies of an infrastructure application need. */
+      ssh: v.optional(
+        v.object({
+          /** The Unix users that the visitor can log in as. */
+          usernames: v.optional(v.array(v.string())),
+          /**
+           * Whether the name before the `@` of the visitor's address is also allowed as a user.
+           *
+           * Default: `false`.
+           */
+          allow_email_alias: v.optional(v.boolean()),
+          /** What the visitor can do over SSH. */
+          capabilities: v.optional(
+            v.object({
+              /** Whether an interactive shell is allowed. */
+              shell: v.optional(v.boolean()),
+              /** Whether commands are allowed, also rsync and the old form of scp. */
+              exec: v.optional(v.boolean()),
+              /** Whether SFTP is allowed. */
+              sftp: v.optional(v.boolean()),
+              /** Whether `ssh -L` and `ssh -D` are allowed. */
+              local_port_forwarding: v.optional(v.boolean()),
+            }),
+          ),
+        }),
+      ),
+      /** Rules for RDP. */
+      rdp: v.optional(
+        v.object({
+          /** What can be pasted into the target: `text` and `file`. */
+          allowed_clipboard_local_to_remote_formats: v.optional(
+            v.array(v.string()),
+          ),
+          /** What can be copied from the target: `text` and `file`. */
+          allowed_clipboard_remote_to_local_formats: v.optional(
+            v.array(v.string()),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: With Clientless Web Isolation on, `true` is stored and the session
+  //   runs in an isolated browser.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+  //   doesn't return it.
+  /** Whether a visitor sees the application in an isolated browser. */
+  IsolationRequired: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: The configuration is stored and replaces the one of the application
+  //   and the organization.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+  //   doesn't return it.
+  /** The second factor that Access itself asks for. */
+  MfaConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** `totp`, `biometrics` and `security_key`. */
+      allowed_authenticators: v.optional(v.array(v.string())),
+      /** Turns the second factor off for the policy. */
+      mfa_disabled: v.optional(v.boolean()),
+      /** How long the second factor is remembered. */
+      session_duration: v.optional(v.string()),
+    }),
+  },
+  // TODO: The ID of a trusted account is stored.
+  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+  //   doesn't return it.
+  /** The account whose identities and lists the policy uses, for logins with the Cloudflare One Client of another account. */
+  PolicyResolutionAccountId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** `false` for the application's own policy, and `true` for a reusable policy that the list also returns. */
+  Reusable: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The same value as `id`. */
+  Uid: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the policy was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: It stays when a change to another policy moves this one.
+  /** When the policy was last changed. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AccessApplicationPolicyCreateParams,
+): CreateApplicationPolicyInput => ({
+  account_id: params.AccountId,
+  app_id: params.AppId,
+  precedence: params.Precedence,
+  name: params.ApplicationPolicyName,
+  decision: params.Decision,
+  include: params.Include,
+  exclude: params.Exclude,
+  require: params.Require,
+  session_duration: params.SessionDuration,
+  purpose_justification_required: params.PurposeJustificationRequired,
+  purpose_justification_prompt: params.PurposeJustificationPrompt,
+  approval_required: params.ApprovalRequired,
+  approval_groups: params.ApprovalGroups,
+  connection_rules: params.ConnectionRules,
+  isolation_required: params.IsolationRequired,
+  mfa_config: params.MfaConfig,
+  policy_resolution_account_id: params.PolicyResolutionAccountId,
+});
+
+const updateRequest = (
+  key: AccessApplicationPolicyKey,
+  params: AccessApplicationPolicyUpdateParams,
+): UpdateApplicationPolicyInput => ({
+  account_id: key.AccountId,
+  app_id: key.AppId,
+  policy_id: key.ApplicationPolicyId,
+  precedence: params.Precedence,
+  name: params.ApplicationPolicyName,
+  decision: params.Decision,
+  include: params.Include,
+  exclude: params.Exclude,
+  require: params.Require,
+  session_duration: params.SessionDuration,
+  purpose_justification_required: params.PurposeJustificationRequired,
+  purpose_justification_prompt: params.PurposeJustificationPrompt,
+  approval_required: params.ApprovalRequired,
+  approval_groups: params.ApprovalGroups,
+  connection_rules: params.ConnectionRules,
+  isolation_required: params.IsolationRequired,
+  mfa_config: params.MfaConfig,
+  policy_resolution_account_id: params.PolicyResolutionAccountId,
+});
+
+const keyRequest = (key: AccessApplicationPolicyKey) => ({
+  account_id: key.AccountId,
+  app_id: key.AppId,
+  policy_id: key.ApplicationPolicyId,
+});
+
+const readParams = (output: GetApplicationPolicyOutput) => ({
+  Precedence: output.precedence,
+  ApplicationPolicyName: output.name,
+  Decision: output.decision,
+  Include: output.include,
+  Exclude: output.exclude,
+  Require: output.require,
+  SessionDuration: output.session_duration,
+  PurposeJustificationRequired: output.purpose_justification_required,
+  PurposeJustificationPrompt: output.purpose_justification_prompt,
+  ApprovalRequired: output.approval_required,
+  Reusable: output.reusable,
+  Uid: output.uid,
+  CreatedAt: output.created_at,
+  UpdatedAt: output.updated_at,
+});
+
+/**
+ * Rules that decide who gets into one Access application, which no other
+ * application can use.
+ *
+ * Follows the blueprint `cloudflare/access/application-policy` at version 1.0.0.
+ */
+export const AccessApplicationPolicy = accessApplicationPolicy
+  .defineSchema(accessApplicationPolicyItems)
+  .defineOperations({
+    // TODO: POST /zones/{zone_id}/access/apps/{app_id}/policies can make the
+    //   step instead of POST
+    //   /accounts/{account_id}/access/apps/{app_id}/policies.
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "duplicate" and one with other input with "unknown".
+    create: async (params) => {
+      try {
+        const output = await access.createApplicationPolicy(
+          createRequest(params),
+        );
+        return { ApplicationPolicyId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GET /zones/{zone_id}/access/apps/{app_id}/policies/{policy_id} can
+    //   make the step instead of GET
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}.
+    read: async (key) => {
+      let output: GetApplicationPolicyOutput | undefined;
+      try {
+        output = await access.getApplicationPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.getApplicationPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AccessApplicationPolicy was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT /zones/{zone_id}/access/apps/{app_id}/policies/{policy_id} can
+    //   make the step instead of PUT
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}.
+    // TODO: make PUT
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id} only
+    //   when a member changes.
+    // TODO: after PUT
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}, make
+    //   PUT
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}/make_reusable
+    //   when the policy becomes reusable.
+    // TODO: A policy that became reusable can't become an application's own
+    //   again: PUT and DELETE through the application refuse it.
+    // TODO: The policy then stays when the application is deleted.
+    update: async (key, _patch, params) => {
+      try {
+        await access.updateApplicationPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DELETE /zones/{zone_id}/access/apps/{app_id}/policies/{policy_id}
+    //   can make the step instead of DELETE
+    //   /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}.
+    delete: async (key) => {
+      try {
+        await access.deleteApplicationPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, access.deleteApplicationPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AccessApplicationPolicyInstance = InstanceType<
+  typeof AccessApplicationPolicy
+>;

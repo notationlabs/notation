@@ -113,6 +113,50 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
+  it("rejects failed history reads before admitting a remote execution", async () => {
+    const database = createSqliteDb({ path: ":memory:" });
+    const store = Object.assign(new SqliteRuntime(database), {
+      wakes: { subscribe: () => () => {} },
+      readStepRecords: async () => new Map(),
+      closed: Promise.resolve(undefined),
+      close: () => database.close(),
+    });
+    const runtime = new NodeDurableRuntime(
+      {
+        deployment: {
+          ...testDeployment("prod"),
+          state: {
+            url: "https://state.example.com",
+            token: readOnlyToken("test"),
+          },
+        },
+      },
+      store,
+    );
+    const executionId = "remote-destroy";
+    const run = () => runtime.run({}, { workflowId: "destroy", executionId });
+    const offline = new Error("Connection lost");
+    const read = vi
+      .spyOn(store.heap, "readHistory")
+      .mockRejectedValueOnce(offline)
+      .mockRejectedValueOnce(
+        new Error(
+          'The runtime does not serve "heap.readHistory" to this caller',
+        ),
+      );
+
+    try {
+      await expect(run()).rejects.toBe(offline);
+      await expect(run()).rejects.toThrow(
+        /state store is too old.*store operator/,
+      );
+      expect(read).toHaveBeenCalledTimes(2);
+      await expect(runtime.execution(executionId)).resolves.toBeUndefined();
+    } finally {
+      runtime.close();
+    }
+  });
+
   it("stays resident across a provider delay and resumes the execution", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-runtime-"));
     const runtime = new NodeDurableRuntime({
@@ -290,6 +334,32 @@ describe("NodeDurableRuntime", () => {
       await expect(
         runtime.execution("unrelated-execution"),
       ).resolves.toMatchObject({ status: "admitted" });
+    } finally {
+      runtime.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects when a resumed execution does not repeat its recorded steps", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "notation-diverged-"));
+    let deliveries = 0;
+    const deploy = workflow(async function* (step) {
+      deliveries += 1;
+      if (deliveries === 1) yield* step.run("only-once", () => null);
+      yield* step.delay("wait", 50);
+      yield* step.run("after", () => null);
+    });
+    const runtime = new NodeDurableRuntime({
+      deployment: testDeployment("diverged"),
+      databasePath: path.join(directory, "workflows.db"),
+    });
+    try {
+      await expect(
+        runtime.run(createWorkflowRouter({ deploy }), {
+          workflowId: "deploy",
+          executionId: "diverged",
+        }),
+      ).rejects.toThrow('did not reach recorded step "only-once"');
     } finally {
       runtime.close();
       await rm(directory, { recursive: true, force: true });

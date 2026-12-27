@@ -95,9 +95,23 @@ export function holdsCredential(version: string | null): boolean {
   return version !== null && held.has(version);
 }
 
+// The version that replaced each version whose value was lost.
+const replacedBy = new Map<string, string>();
+
+/**
+ * Makes `revealCredentials` give the value of `next` for `version`, whose
+ * value was lost with an earlier process. An operation that the process had
+ * started with `version` can then finish. `holdsCredential` stays false for
+ * `version`, so that a replay still finds the rotation that made `next`.
+ */
+export function replaceLostCredential(version: string, next: string): void {
+  replacedBy.set(version, next);
+}
+
 /** Forgets every value. For tests. */
 export function clearHeldCredentials(): void {
   held.clear();
+  replacedBy.clear();
 }
 
 /**
@@ -215,7 +229,10 @@ export function revealCredentials<T>(
 ): T {
   return mapChangedCredentials(value, recorded, (marker) => {
     const { resource, name, version } = marker.$credential;
-    if (!holdsCredential(version)) {
+    const current = holdsCredential(version)
+      ? version
+      : (replacedBy.get(version!) ?? null);
+    if (!holdsCredential(current)) {
       throw (
         unobtainable.get(taker)?.get(`${resource}.${name}`) ??
         new Error(
@@ -223,7 +240,7 @@ export function revealCredentials<T>(
         )
       );
     }
-    return held.get(version!);
+    return held.get(current!);
   }) as T;
 }
 

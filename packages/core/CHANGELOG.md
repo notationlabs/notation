@@ -1,5 +1,44 @@
 # @notation/core
 
+## 0.39.1
+
+### Patch Changes
+
+- 7a55602: `notation deploy` and `notation destroy` now stop with an upgrade message when the remote state store cannot read workflow history. Previously, both commands could hang after printing the execution ID.
+
+  Notation 0.38.0 introduced this requirement. If you last deployed a managed store with an earlier version, update `@notation/cloudflare` to match the CLI and run `notation state deploy` before your next deploy or destroy.
+  - @notation/reconciler@0.39.1
+  - @notation/resource@0.39.1
+  - @notation/state@0.39.1
+  - @notation/utils@0.39.1
+
+## 0.39.0
+
+### Patch Changes
+
+- @notation/reconciler@0.39.0
+- @notation/resource@0.39.0
+- @notation/state@0.39.0
+- @notation/utils@0.39.0
+
+## 0.38.0
+
+### Minor Changes
+
+- 34fbf20: Notation runs on `@notation/durable` 0.12, which stops an execution that does not repeat its recorded steps when it resumes. Deploy now repeats the steps that obtain credentials, also when a new process resumes it.
+
+  - `NodeDurableRuntime.execution()` can return a `PrunedExecutionRecord`. Check for it before you read fields such as `params` or `outcome`.
+  - `NodeDurableRuntime.run()` rejects when durable stops the execution, instead of waiting forever.
+  - Let deploys that are running finish before you upgrade. An execution that an earlier version started can stop with an error when this version resumes it. A new deploy then finishes the work.
+
+### Patch Changes
+
+- Updated dependencies [34fbf20]
+  - @notation/reconciler@0.38.0
+  - @notation/resource@0.38.0
+  - @notation/state@0.38.0
+  - @notation/utils@0.38.0
+
 ## 0.37.0
 
 ### Minor Changes

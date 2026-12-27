@@ -490,7 +490,9 @@ describe("prefetch", () => {
     runtime.close();
   });
 
-  it("fails a resumed deploy when a source can no longer be fetched", async () => {
+  // Durable stops the execution, as it has recorded steps that the failed
+  // delivery did not reach. The message still says which source failed.
+  it("stops a resumed deploy when a source can no longer be fetched", async () => {
     const outside = createOutside();
     setValues(outside);
     const types = defineResources(outside);
@@ -507,7 +509,6 @@ describe("prefetch", () => {
       .nextProcess("first", declare(types))
       .catch((error: unknown) => error);
 
-    expect(SourcePrefetchError.is(error)).toBe(true);
     expect((error as Error).message).toContain(
       "a1 (test/prefetch/Alpha): A1 is not set",
     );

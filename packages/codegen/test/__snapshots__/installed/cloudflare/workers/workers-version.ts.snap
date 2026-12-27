@@ -9,6 +9,7 @@ import { values } from "@notation/blueprints-cloudflare/workers/version";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
 import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
 
 export type WorkersVersionKey = {
   AccountId: string;
@@ -68,6 +69,7 @@ export type WorkersVersionSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type WorkersVersionDependencies = {
   bucket: R2BucketInstance;
+  index: VectorizeIndexInstance;
 };
 
 // TODO: write find, which returns the key of the resource that a create with
@@ -1204,7 +1206,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.2.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.3.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)

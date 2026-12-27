@@ -34,6 +34,14 @@ class CrashAfterWriteHeap implements HeapClient {
     return this.inner.readStep(params);
   }
 
+  readHistory(params: Parameters<HeapClient["readHistory"]>[0]) {
+    return this.inner.readHistory(params);
+  }
+
+  deleteSteps(params: Parameters<HeapClient["deleteSteps"]>[0]) {
+    return this.inner.deleteSteps(params);
+  }
+
   recordCancellation(params: Parameters<HeapClient["recordCancellation"]>[0]) {
     return this.inner.recordCancellation(params);
   }
@@ -64,7 +72,7 @@ class CrashBeforeSettleEffects implements EffectClient {
 
   constructor(
     private readonly inner: EffectClient,
-    private readonly crashBeforeSettle: string,
+    private readonly crashBeforeSettle: string | RegExp,
     private readonly crash: ProcessCrash,
   ) {}
 
@@ -73,7 +81,12 @@ class CrashBeforeSettleEffects implements EffectClient {
   }
 
   async settle(params: Parameters<EffectClient["settle"]>[0]) {
-    if (!this.#crashed && params.effectId === this.crashBeforeSettle) {
+    if (
+      !this.#crashed &&
+      (typeof this.crashBeforeSettle === "string"
+        ? params.effectId === this.crashBeforeSettle
+        : this.crashBeforeSettle.test(params.effectId))
+    ) {
       this.#crashed = true;
       throw this.crash.crash();
     }
@@ -86,6 +99,10 @@ class CrashBeforeSettleEffects implements EffectClient {
 
   getEffect(effectId: string) {
     return this.inner.getEffect(effectId);
+  }
+
+  deleteWaitersForExecution(executionId: string) {
+    return this.inner.deleteWaitersForExecution(executionId);
   }
 }
 
@@ -105,8 +122,8 @@ export function createRuntime(
     crashAfterStep?: string | RegExp;
     /** How often it crashes after such a step. Once by default. */
     crashes?: number;
-    /** The ID of an effect whose settle fails once. */
-    crashBeforeSettle?: string;
+    /** The ID, or a pattern for the ID, of an effect whose settle fails once. */
+    crashBeforeSettle?: string | RegExp;
     driftDetection?: boolean;
     registry?: ResourceRegistry;
     /** The limit of nodes with a live step, as `--concurrency` sets it. */
@@ -143,6 +160,8 @@ export function createRuntime(
     ),
     stores: processes.wrap(sqliteRuntime.stores),
     joins: processes.wrap(sqliteRuntime.joins),
+    requireStepKeys: sqliteRuntime.requireStepKeys,
+    prune: (options) => sqliteRuntime.prune(options),
   };
   const state = new durable.DurableStateBackend(runtime.stores, "credentials");
   let resources: BaseResource[] = [];
@@ -245,6 +264,8 @@ export function createRuntime(
     }
     await runtime.executions.acknowledge({ lease, outcome });
     if (outcome.status === "failed") throw outcome.error;
+    // `NodeDurableRuntime.run` also rejects for a parked execution.
+    if (outcome.status === "diverged") throw new Error(outcome.message);
     return outcome;
   }
 

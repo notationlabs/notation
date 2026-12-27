@@ -98,20 +98,21 @@ pnpm exec vitest run --tags-filter slow packages/reconciler/test/credentials/cre
 `pok test e2e` deploys to real Cloudflare and AWS accounts. It reads these
 variables from the environment:
 
-| Variable                                                               | Used by                                                                                              |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`                        | The Cloudflare tests                                                                                 |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`             | The AWS tests, and the Cloudflare `ContainerRegistry` test                                           |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`                       | The Cloudflare `ContainerRegistry` test                                                              |
-| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`                   | The Cloudflare `ContainerRegistry` test                                                              |
-| `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` | The Cloudflare `R2CustomDomain` test. A zone in the test account. The test attaches a name under it. |
+| Variable                                                               | Used by                                                                                                              |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`                        | The Cloudflare tests                                                                                                 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`             | The AWS tests, and the Cloudflare `ContainerRegistry` test                                                           |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_ACCESS_KEY_ID`                       | The Cloudflare `ContainerRegistry` test                                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ECR_PULL_SECRET_ACCESS_KEY`                   | The Cloudflare `ContainerRegistry` test                                                                              |
+| `NOTATION_E2E_CLOUDFLARE_ZONE_NAME`, `NOTATION_E2E_CLOUDFLARE_ZONE_ID` | The Cloudflare `DNSRecord`, `R2CustomDomain` and `WorkersRoute` tests, which add names to this zone of your account. |
 
 A Cloudflare test is skipped when its variables are missing. An AWS test fails.
 
 `pok test e2e` leaves out the tests with the tag `slow`. Today they are the
 tests of the Cloudflare container resources, which build and push images and
-wait for rollouts, and the `R2CustomDomain` test, which waits for a
-certificate. Run them with `pok test slow e2e` when you change the code they
+wait for rollouts, the `R2CustomDomain` test, which waits for a certificate,
+and the `VectorizeMetadataIndex` test, which waits for Cloudflare to process
+each change. Run them with `pok test slow e2e` when you change the code they
 test.
 
 Both commands run a turbo task for each package that has end-to-end tests.
@@ -154,8 +155,9 @@ pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!slow && !benc
 The accounts need:
 
 - Cloudflare: a token with Edit on Workers Scripts, Workers R2 Storage, Workers
-  KV Storage, Containers, Secrets Store and Account API Tokens. The account
-  needs a workers.dev subdomain, a Secrets Store and the Workers Paid plan.
+  KV Storage, Containers, Secrets Store, Vectorize, Artifacts and Account API
+  Tokens, and on DNS and Workers Routes of the test zone. The account needs a
+  workers.dev subdomain, a Secrets Store and the Workers Paid plan.
 - AWS: an IAM user with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.

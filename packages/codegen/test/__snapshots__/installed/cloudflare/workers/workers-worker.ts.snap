@@ -77,6 +77,10 @@ export type WorkersWorkerSchema = {
 //   /accounts/{account_id}/workers/scripts/{script_name}/schedules.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
 //   package yet.
+// TODO: depend on cloudflare/workers-routing/custom-domain, which has no
+//   resource in the package yet.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
 const workersWorker = resource<WorkersWorkerSchema>({
   type: "cloudflare/workers/WorkersWorker",
   provider: "@notation/cloudflare/resources",
@@ -659,7 +663,7 @@ const readParams = (output: GetWorkerOutput) => ({
  * deployments, which holds the settings that apply to every version, such as
  * its workers.dev subdomain, logs and tail consumers.
  *
- * Follows the blueprint `cloudflare/workers/worker` at version 1.7.0.
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.7.1.
  */
 export const WorkersWorker = workersWorker
   .defineSchema(workersWorkerItems)

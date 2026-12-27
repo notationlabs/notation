@@ -1,0 +1,556 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateInstanceInput,
+  ChangeInstanceStatusInput,
+  GetInstanceOutput,
+} from "@notation/blueprints-cloudflare/workflows";
+import { values } from "@notation/blueprints-cloudflare/workflows/instance";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { workflows } from "src/api/workflows";
+
+export type WorkflowsInstanceKey = {
+  AccountId: string;
+  WorkflowName: string;
+  InstanceId: string;
+};
+
+export type WorkflowsInstanceCreateParams = {
+  AccountId: string;
+  WorkflowName: string;
+  InstanceId: string;
+  Params?: unknown;
+  InstanceRetention?: v.InferOutput<
+    (typeof workflowsInstanceItems)["InstanceRetention"]["value"]
+  >;
+  LocationHint?: (typeof values)["location_hint"][number];
+};
+
+export type WorkflowsInstanceUpdateParams = {};
+
+export type WorkflowsInstanceReadResult = {
+  WorkflowId?: string;
+  VersionId?: string;
+  Status?: (typeof values)["status"][number];
+  Trigger?: v.InferOutput<(typeof workflowsInstanceItems)["Trigger"]["value"]>;
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  StartedOn?: string;
+  EndedOn?: string;
+  Queued?: string;
+  Start?: string;
+  End?: string;
+  Success?: boolean;
+  Error?: v.InferOutput<(typeof workflowsInstanceItems)["Error"]["value"]>;
+  Output?: unknown;
+  Rollback?: v.InferOutput<
+    (typeof workflowsInstanceItems)["Rollback"]["value"]
+  >;
+  Schedule?: v.InferOutput<
+    (typeof workflowsInstanceItems)["Schedule"]["value"]
+  >;
+  StepCount?: number;
+  Steps?: v.InferOutput<(typeof workflowsInstanceItems)["Steps"]["value"]>;
+};
+
+export type WorkflowsInstanceSchema = {
+  Key: WorkflowsInstanceKey;
+  CreateParams: WorkflowsInstanceCreateParams;
+  UpdateParams: WorkflowsInstanceUpdateParams;
+  ReadResult: WorkflowsInstanceReadResult;
+};
+
+// TODO: A new launch can still fail with already_exists after Cloudflare
+//   acknowledges deletion. Poll detail until the instance is gone before reusing
+//   the ID. Retention expiry also freed the ID.
+// TODO: depend on cloudflare/workflows/workflow, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workflows/version, which has no resource in the
+//   package yet.
+const workflowsInstance = resource<WorkflowsInstanceSchema>({
+  type: "cloudflare/workflows/WorkflowsInstance",
+  provider: "@notation/cloudflare/resources",
+});
+
+const workflowsInstanceItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** Cloudflare account ID. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/workflows/workflow doesn't exist, Cloudflare
+  //   refuses the call with 10200 not found.
+  // TODO: derive WorkflowName, or leave it a param that the user sets.
+  WorkflowName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Supply 1 to 100 ASCII letters, digits, underscores or hyphens.
+  //   The first character cannot be a hyphen. System IDs may use other forms.
+  // TODO: Cloudflare refuses in every call that sets it with 10404 invalid
+  //   input: A leading hyphen, a period or more than 100 characters.
+  // TODO: Cloudflare refuses in every call that sets it with 10404 invalid
+  //   input: The reserved cf_ prefix followed by exactly 64 lowercase hexadecimal
+  //   characters.
+  // TODO: The API model also accepts historical IDs consisting of a hyphen
+  //   followed by 64 lowercase hexadecimal characters in the two batch ID lists.
+  /**
+   * Instance identifier within this workflow.
+   *
+   * Constraint: Supply 1 to 100 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen. System IDs may use other forms.
+   *
+   * Default: chosen by the provider.
+   */
+  InstanceId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Native JSON values reach the entrypoint intact. A string containing
+  //   JSON stays a string, as does ordinary text.
+  // TODO: Explicit null reached the Worker on both routes. With params omitted,
+  //   the API omitted the field and the Worker received undefined. A scheduled
+  //   run reported an empty object.
+  /** Input delivered to the entrypoint as event.payload. */
+  Params: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.unknown(),
+  },
+  // TODO: On a workflow configured for one day, a one-second success override
+  //   expired completed and terminated runs. A one-second error override expired
+  //   failed runs. In each case, changing just the other duration left the
+  //   control readable. Expiry is asynchronous.
+  // TODO: The API queued requests with -1, 0 and 80 days as error retention.
+  //   The test does not establish how long the service actually keeps failed
+  //   instances with those values.
+  // TODO: instance_retention.success_retention: Cloudflare refuses in every
+  //   call that sets it with 10002 invalid input: A string without a duration,
+  //   such as wrong or invalid.
+  // TODO: instance_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A string without a duration, such as
+  //   wrong or invalid.
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  /** Retention overrides for this instance. */
+  InstanceRetention: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Retention after completion or termination. Send milliseconds or a duration such as 5 minutes. */
+      success_retention: v.optional(v.unknown()),
+      /** Retention after failure. Send milliseconds or a duration such as 5 minutes. */
+      error_retention: v.optional(v.unknown()),
+    }),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
+  //   input: An unknown hint such as invalid.
+  // TODO: The preferred region is accepted as input but actual placement is
+  //   unknown.
+  // TODO: On an EU workflow, both launch routes accepted a wnam hint and the
+  //   workflow still reported eu. This observation establishes acceptance only.
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  /** Preferred region for this instance. */
+  LocationHint: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.location_hint),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  WorkflowId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: An instance waiting for an event finished on its original version
+  //   after a deployment and workflow PUT. A full restart of that instance ran
+  //   the new version.
+  // TODO: A launch immediately after a configuration PUT can still use the
+  //   previous version. Check the version in the receipt.
+  VersionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: while complete or terminated or errored, blocks POST
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/events/{event_type}.
+  // TODO: At a concurrency cap of one, the second launch stayed queued with no
+  //   start time until the first active step completed.
+  // TODO: A pending event wait still counted against the cap while the instance
+  //   reported running. The second launch queued until the first instance was
+  //   paused.
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  // TODO: trigger.event: The type, source and presence of trigger.event on an
+  //   event-triggered instance follow the API model and remain unverified.
+  Trigger: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      source: v.optional(v.picklist(values["trigger.source"])),
+      event: v.optional(
+        v.object({
+          source: v.optional(v.record(v.string(), v.unknown())),
+          type: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  StartedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  EndedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  Queued: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  Start: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  End: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  Success: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  Error: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      name: v.optional(v.string()),
+      message: v.optional(v.string()),
+    }),
+  },
+  // TODO: A completed execution can return structured JSON. The tested failed
+  //   execution omitted output.
+  Output: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.unknown(),
+  },
+  // TODO: After a workflow failure the rollback outcome and error are separate
+  //   from the original execution error.
+  Rollback: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      outcome: v.optional(v.picklist(values["rollback.outcome"])),
+      error: v.optional(
+        v.object({
+          name: v.optional(v.string()),
+          message: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: The Worker received the same cron expression and epoch milliseconds
+  //   as the detail response. The recorded time was at or after the planned
+  //   minute in the instance ID and no later than the end of the execution.
+  Schedule: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      cron: v.optional(v.string()),
+      scheduledTime: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: A sleep followed by a step.do reported two steps and completed under
+  //   a cap of one. Two step.do calls hit WorkflowFatalError after the first step
+  //   under that cap. Both completed when the execution version allowed two
+  //   steps.
+  StepCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Repeated calls with the same name use separate occurrence numbers.
+  //   Retries appear as attempts within a single step.
+  // TODO: steps[].attempts: An active attempt has a start time and null end,
+  //   success and error values.
+  // TODO: steps[].config: A step with no explicit configuration reported five
+  //   retries, a delay of 10,000 milliseconds, exponential backoff and a
+  //   ten-minute timeout. The retry fixture kept its configured duration strings.
+  // TODO: steps[].config.sensitive: With sensitive set to output, the Worker
+  //   received the original step value. The log and the full step read both
+  //   returned the string [REDACTED].
+  // TODO: steps[].output: The log displays structured JSON as text and can
+  //   truncate it. For a stream it reports the byte count. Read the step
+  //   separately for the full JSON or bytes.
+  // TODO: steps[].output: For null the log contained the text null and the full
+  //   step read returned JSON null. For undefined the log contained JSON null and
+  //   the full read omitted output.
+  // TODO: GET
+  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+  //   doesn't return it.
+  Steps: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        type: v.optional(v.picklist(values["steps[].type"])),
+        /** Name with its occurrence number, for example echo-1. */
+        name: v.optional(v.string()),
+        start: v.optional(v.string()),
+        end: v.optional(v.string()),
+        success: v.optional(v.boolean()),
+        attempts: v.optional(
+          v.array(
+            v.object({
+              start: v.optional(v.string()),
+              end: v.optional(v.string()),
+              success: v.optional(v.boolean()),
+              error: v.optional(
+                v.object({
+                  name: v.optional(v.string()),
+                  message: v.optional(v.string()),
+                }),
+              ),
+            }),
+          ),
+        ),
+        config: v.optional(
+          v.object({
+            retries: v.optional(
+              v.object({
+                limit: v.optional(v.pipe(v.number(), v.integer())),
+                /** Milliseconds or a duration string. */
+                delay: v.optional(v.unknown()),
+                backoff: v.optional(
+                  v.picklist(values["steps[].config.retries.backoff"]),
+                ),
+              }),
+            ),
+            /** Milliseconds or a duration string. */
+            timeout: v.optional(v.unknown()),
+            sensitive: v.optional(
+              v.picklist(values["steps[].config.sensitive"]),
+            ),
+          }),
+        ),
+        /** Step output as displayed in the log. */
+        output: v.optional(v.string()),
+        finished: v.optional(v.boolean()),
+        event_type: v.optional(v.string()),
+        error: v.optional(
+          v.object({
+            name: v.optional(v.string()),
+            message: v.optional(v.string()),
+          }),
+        ),
+        trigger: v.optional(
+          v.object({
+            source: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: WorkflowsInstanceCreateParams,
+): CreateInstanceInput => ({
+  account_id: params.AccountId,
+  workflow_name: params.WorkflowName,
+  instance_id: params.InstanceId,
+  params: params.Params,
+  instance_retention: params.InstanceRetention,
+  location_hint: params.LocationHint,
+});
+
+const updateRequest = (
+  key: WorkflowsInstanceKey,
+  params: WorkflowsInstanceUpdateParams,
+): ChangeInstanceStatusInput => ({
+  account_id: key.AccountId,
+  workflow_name: key.WorkflowName,
+  instance_id: key.InstanceId,
+});
+
+const keyRequest = (key: WorkflowsInstanceKey) => ({
+  account_id: key.AccountId,
+  workflow_name: key.WorkflowName,
+  instance_id: key.InstanceId,
+});
+
+const readParams = (output: GetInstanceOutput) => ({
+  Params: output.params,
+  VersionId: output.versionId,
+  Status: output.status,
+  Trigger: output.trigger,
+  Queued: output.queued,
+  Start: output.start,
+  End: output.end,
+  Success: output.success,
+  Error: output.error,
+  Output: output.output,
+  Rollback: output.rollback,
+  Schedule: output.schedule,
+  StepCount: output.step_count,
+});
+
+/**
+ * A single execution of a workflow, with its version, inputs, status, step log
+ * and result.
+ *
+ * Follows the blueprint `cloudflare/workflows/instance` at version 1.1.0.
+ */
+export const WorkflowsInstance = workflowsInstance
+  .defineSchema(workflowsInstanceItems)
+  .defineOperations({
+    // TODO: POST
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/batch can make
+    //   the step instead of POST
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances.
+    // TODO: A successful receipt means the instance was queued. Check detail
+    //   for execution errors. A missing class failed before its first step even
+    //   though an exported class on the same Worker ran successfully. After
+    //   deleting the Worker, both launch methods reported a missing workflow even
+    //   though workflow detail still showed the definition.
+    // TODO: A launch immediately after deployment returned queued and then
+    //   failed before its first step with the error “Worker not found.” A later
+    //   launch of the same version completed without a new deployment. The first
+    //   instance stayed errored.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await workflows.createInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+    //   leaves out simple, which no field maps. Use true for metadata without
+    //   step details. Defaults to false.
+    // TODO: the request of GET
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
+    //   leaves out order, which no field maps. Step order. Defaults to asc.
+    read: async (key) => {
+      let output: GetInstanceOutput | undefined;
+      try {
+        output = await workflows.getInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.getInstance);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("WorkflowsInstance was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: POST
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/batch/terminate
+    //   or POST
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/events/{event_type}
+    //   can make the step instead of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out status, which no field maps, though PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   requires it.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out rollback, which no field maps. Run rollback before
+    //   terminating.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out from, which no field maps. Choose a step for restart.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out from.name, which no field maps, though PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   requires it. Unsuffixed step name, 1 to 256 characters.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out from.type, which no field maps.
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
+    //   leaves out from.count, which no field maps. Occurrence starting at 1.
+    update: async (key, _patch, params) => {
+      try {
+        await workflows.changeInstanceStatus(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: POST
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/batch/delete
+    //   can make the step instead of DELETE
+    //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}.
+    delete: async (key) => {
+      try {
+        await workflows.deleteInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, workflows.deleteInstance);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type WorkflowsInstanceInstance = InstanceType<typeof WorkflowsInstance>;

@@ -277,15 +277,23 @@ export const deploy = {
             { label: "Workers", slug: "providers/cloudflare/workers" },
             { label: "Durable Objects", slug: "providers/cloudflare/durable-objects" },
             { label: "Containers", slug: "providers/cloudflare/containers" },
+            { label: "Workflows", slug: "providers/cloudflare/workflows" },
           ],
         },
         {
           heading: "Storage",
           icon: "database",
           links: [
+            { label: "Artifacts", slug: "providers/cloudflare/artifacts" },
             { label: "KV", slug: "providers/cloudflare/kv" },
             { label: "R2", slug: "providers/cloudflare/r2" },
+            { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
           ],
+        },
+        {
+          heading: "Networking",
+          icon: "cloud",
+          links: [{ label: "DNS", slug: "providers/cloudflare/dns" }],
         },
         {
           heading: "Security",

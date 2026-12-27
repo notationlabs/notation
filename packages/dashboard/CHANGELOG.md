@@ -1,5 +1,23 @@
 # @notation/dashboard
 
+## 0.39.1
+
+### Patch Changes
+
+- @notation/state@0.39.1
+
+## 0.39.0
+
+### Patch Changes
+
+- @notation/state@0.39.0
+
+## 0.38.0
+
+### Patch Changes
+
+- @notation/state@0.38.0
+
 ## 0.37.0
 
 ### Patch Changes

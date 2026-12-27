@@ -39,6 +39,8 @@ export default defineConfig({
 2. **Pin the origin:** The CLI saves the verified `url` in a simple inline `stateStore` call like the one above. If it can't edit the config safely, it prints the line to add manually. Commit the URL, not the token. In an interactive terminal the CLI may offer to commit the config change for you.
 3. **Upgrade:** Only `notation state deploy` updates the Worker code. It deploys the runtime bundled with your installed version of `@notation/cloudflare`, so check the package version before running it. Once you pin the URL, app commands connect directly.
 
+When upgrading from a version earlier than 0.38.0, update `@notation/cloudflare` to match the CLI and run `notation state deploy` before your next deploy or destroy. Both commands need the `heap.readHistory` method that Notation 0.38.0 added to the Worker.
+
 If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
 
 Changing `state` does not migrate your deployment history. If you switch from SQLite to a new remote store, Notation will treat your existing resources as new.

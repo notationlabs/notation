@@ -1,5 +1,51 @@
 # @notation/cloudflare
 
+## 0.39.1
+
+### Patch Changes
+
+- Updated dependencies [7a55602]
+  - @notation/core@0.39.1
+  - @notation/build@0.39.1
+  - @notation/std@0.39.1
+  - @notation/resource@0.39.1
+  - @notation/utils@0.39.1
+
+## 0.39.0
+
+### Minor Changes
+
+- 62ecf0f: Add `dns.DNSRecord` to `@notation/cloudflare/resources`, which creates, updates and deletes a DNS record of a Cloudflare zone. Deploy fails when the zone already has an identical record, and never takes that record over.
+- e97c610: Add `vectorize.VectorizeIndex` to `@notation/cloudflare/resources`, which creates and deletes a Cloudflare Vectorize index. Cloudflare can't change an index, so deploy fails when its name, description or config changes, unless you pass `--replace` and `--override-loss-protection`.
+- e197713: Add `vectorize.VectorizeMetadataIndex` to `@notation/cloudflare/resources`, which creates and deletes a metadata index of a Cloudflare Vectorize index, so that queries can filter by a metadata property. Deploy waits until Cloudflare has processed the change. It fails when the property or its type changes, unless you pass `--replace` and `--override-loss-protection`.
+- 6154baa: Add `workersRouting.WorkersRoute` to `@notation/cloudflare/resources`, which sends the requests for a URL pattern of a zone to a Worker. Deploy fails when the zone already has a route with the pattern.
+- 4b79c26: Add `workflows.Workflow` to `@notation/cloudflare/resources`, which creates, updates and deletes a Cloudflare workflow. Deploy updates the workflow whenever it deploys a new version of the workflow's Worker. A change of its name or jurisdiction would delete its instances, so deploy refuses it unless you pass `--replace` and `--override-loss-protection`. `WorkerScript` has a new output `VersionId`, the version that serves the Worker's traffic.
+
+### Patch Changes
+
+- a9679c8: Stop a first deploy from taking over an existing KV namespace that has the same title as a new `kv.KVNamespace`. A later `notation destroy` would have deleted that namespace and its keys. Deploy now fails, as the docs say.
+
+  If a deploy stops after Cloudflare creates a namespace and before notation records it, the next deploy also fails, and `notation destroy` doesn't delete the namespace. Delete it at Cloudflare and deploy again.
+
+- 4b79c26: Fix `notation plan` for a Worker whose code comes from `bundle()`. It failed with `The "path" argument must be of type string` when the bundle's source had changed.
+  - @notation/build@0.39.0
+  - @notation/core@0.39.0
+  - @notation/resource@0.39.0
+  - @notation/std@0.39.0
+  - @notation/utils@0.39.0
+
+## 0.38.0
+
+### Patch Changes
+
+- 4278629: `AccountToken` fails with Cloudflare's error when Cloudflare refuses to create the token, for example for an IP range that is not valid. It used to say that the token may have been created.
+- Updated dependencies [34fbf20]
+  - @notation/core@0.38.0
+  - @notation/build@0.38.0
+  - @notation/std@0.38.0
+  - @notation/resource@0.38.0
+  - @notation/utils@0.38.0
+
 ## 0.37.0
 
 ### Minor Changes

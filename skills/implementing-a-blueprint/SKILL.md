@@ -19,18 +19,76 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ## Implementing a blueprint
 
-1. Create a git worktree from the `main` branch of the notation repository. Do the work there.
+1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one. Read the blueprint without its proofs, which are a large part of the file. Each note keeps its `status`:
+
+   ```sh
+   jq 'walk(if type == "object" then del(.proof) else . end)' <blueprint JSON file>
+   ```
+
+   Then check that the token of the e2e tests can create and delete the resource. If it lacks a permission, tell the user at once, and go on with the rest of the work.
+
 2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` by throwing what one of the provider package's error mappers returns, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
    - Make the calls that the create makes after the resource exists, such as setting a log group's retention, in their own `try`, whose `catch` ends with `throw mapToCreatedError(error)`.
    - Check each list of values. The draft checks a value with `v.picklist(values.<field>)` from the blueprint's module. Accept a value that the provider accepts and the blueprint's type doesn't list, such as a lowercase region, in the resource.
+   - Remove from the read each immutable field that isn't a key, when a replace would lose data. See "Protecting data and live resources".
+   - Set the `default` of an optional field to the blueprint's `readWhenNeverSet` value. Otherwise, a change from no value to that value counts as a change.
+   - Write a field with a `requiredWhen` as a union of strict objects, so that a config that the provider refuses fails before deploy calls the provider.
+   - Remove the outputs that change by themselves, such as counts, and the outputs that need another call, unless a user needs them.
+   - Check one param against another in `deriveParams`, which runs at plan. The validator of a field sees only that field.
    - Delete the dependencies that the resource doesn't need.
-   - Export the resource from the service's `index.ts`, and document it in `docs/providers/<provider>`.
-4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap, following the proving-a-behaviour skill. Record each result in the blueprint, then change the resource by hand.
-5. Write unit tests, and an e2e test that deploys the resource: create, read, update and delete.
-6. Report each fact you needed that the blueprint lacked.
+   - Export the resource from the service's `index.ts`, and work through "Files to change with a new resource".
+4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap as soon as you find it, following the proving-a-behaviour skill, because live proofs can take longer than the resource. Record each result in the blueprint, then change the resource by hand. Have another subagent try to disprove the new facts, following the reviewing-a-blueprint skill, before you merge a resource that relies on them.
+5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, a change, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. The e2e tests are skipped without credentials and the run still passes, so check that they ran.
+6. When the e2e test passes, open the PR as a draft, so that CI runs the full suite while you review. On your machine, run only the tests that the change affects.
+7. Review and finish the PR as the execute-plan skill describes. If the resource changed after the last e2e run, run it again. Don't merge a resource whose e2e test hasn't passed.
+8. Report each fact you needed that the blueprint lacked, with the call, the response and the test that proves it. A claim about the provider in a comment or in the docs needs the same evidence, or a fact in the blueprint. Also report any blueprint work that is still running.
+
+### Working in a live account
+
+The test account may also run production. Don't change or delete anything that you didn't create, and delete everything that you did create. Don't create anything that is billed, and don't run tests with the tag `cost`. Give these rules to each subagent that calls the provider.
+
+The repository is public. Don't put the account's ID or the names of its other resources in code, commits or pull requests.
+
+### Protecting data and live resources
+
+Some resources store data, such as a bucket, or serve live traffic, such as a DNS record. Deploy must not delete or change one that it shouldn't:
+
+- **A replace that the config asks for.** Use `rejectReplace` on a field whose change must never replace the resource, such as the account. Use the resource's `rejectChange` for a replace that the user may allow with `--override-loss-protection`. `R2Bucket` shows both.
+- **A replace because of drift.** When a read returns an immutable field that differs from the config, deploy plans a replace, and calls neither `rejectReplace` nor `rejectChange`. Leave such a field out of the read, and say in the docs that deploy doesn't notice when it differs.
+- **An existing resource.** Deploy calls `find` before every create, and takes over what it returns. It also takes over the resource after a `ResourceAlreadyExistsError`. A later destroy then deletes a resource that deploy didn't create. To prevent that, write no `find`, look for the resource at the start of `create` and fail when it exists, and turn an `already exists` error into a plain error. `DNSRecord` shows this, and how `create` recovers when the outcome of its call is unknown.
+
+Test an existing resource with a whole deploy against a fake API, as `workers-route-deploy.test.ts` does. A test that calls `create` never runs `find`.
+
+### Values that the provider rewrites
+
+Some providers store a value in another form than the one they receive, such as a host name in lower case. The read then differs from the config, and each deploy plans a change. When the blueprint doesn't say how a field is stored, send unusual values to the provider before you write the schema, and read them back. Convert the config to the stored form in `deriveParams`, as `DNSRecord` does, and refuse a value that the provider accepts but misreads. In the e2e test, deploy such values twice, and check that the second plan has no changes.
+
+### A resource that follows another resource
+
+Deploy updates a resource only when one of its own params changes. When a resource also needs an update after a dependency changes, give the dependency an output that changes with it, and the resource a param that takes the output. `Workflow` follows the `VersionId` of `WorkerScript` in this way.
+
+Return the output from `deriveParams` as `deps.<name>.outputRef(...)`. When the dependency is replaced, `deps.<name>.output` isn't known at plan, and neither is any param that `deriveParams` returns. For the same reason, a `rejectChange` that compares params must skip unknown values, with `isUnknownAfterApply`.
+
+### Calls that the provider queues
+
+Some providers answer a create or delete before they apply it, so the operation has to wait for the change, as `VectorizeMetadataIndex` does. Before you write the wait, measure how long a change takes, and whether a read can return the old data again after the new data.
+
+Send the call once. Then throw a `ResourceOperationPendingError` with a callback context, and only read when the next attempt gets that context. `mapToStandardError` drops the context, so turn a failed read during the wait into a pending error that has it. Test a deploy that stops during the wait, and a create whose response is lost.
+
+### Files to change with a new resource
+
+- `src/resources/index.ts` in the provider package, and `src/api/<service>.ts` when the service has no client yet.
+- `packages/codegen/test/installed.test.ts`, which pins the drafts of all blueprints and their type errors. Update its snapshots with `pnpm exec vitest run packages/codegen/test/installed.test.ts -u`, and check that your resource explains each change.
+- The service's page in `docs/providers/<provider>`, with its entry in `docs/site.ts` when the page is new.
+- The lists of services and resources in `docs/providers/<provider>/overview.md`, `docs/core/introduction.md` and `docs/internals/<provider>-internals.md`.
+- `docs/core/recovery.md` and `docs/internals/durable-execution.md`, when the provider assigns the key and the class has no `find`.
+- `CONTRIBUTING.md`, when the e2e test needs another permission.
+- A changeset in `.changeset`.
+
+A Worker binding for the resource is separate work.
 
 ### Error mappers
 

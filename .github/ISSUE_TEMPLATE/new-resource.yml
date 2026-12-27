@@ -1,0 +1,18 @@
+name: New resource
+description: For maintainers. Agents build the resource from its blueprint, review it, test it and merge the PR.
+title: "New resource: "
+labels: ["new resource"]
+body:
+  - type: input
+    id: blueprint
+    attributes:
+      label: Blueprint
+      description: The ID of a blueprint in the installed Blueprints packages.
+      placeholder: cloudflare/workflows/script-triggers
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that the agent should know and that isn't in the blueprint.

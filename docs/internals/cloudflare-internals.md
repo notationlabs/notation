@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Durable Objects, KV, R2, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, KV, R2, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,kv,r2,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, and `R2Bucket` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, and `Workflow` block accidental account moves.
 
 ## Workers
 
@@ -100,7 +100,7 @@ Because `WorkerScript.Bindings` is optional and mutable, the cycle breaker ([Pla
 
 ### Eventual consistency
 
-After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
+After a create or an update deploys a version, `WorkerScript` waits until `listDeployments` lists that version as the latest deployment, and its read calls `getVersion` again while it answers `10071`. The blueprints record both lags: up to 2.2 seconds for `getVersion` and 2.1 seconds for `listDeployments`. After a create, the wait also goes on while `getWorker` or `listDeployments` answers `10007`. The blueprints don't record this lag of a new Worker: the wait is based on notation's soak tests, which saw `getWorker` answer `10007` for up to 8.8 seconds and the list of deployments lag for up to 14.3 seconds. A `10007` about a Worker that the deploy didn't create isn't waited for. After an update, the wait also goes on while `listDeployments` fails in any other way. Each wait ends 20 seconds after the first lagging read, with waits of 1, 2, 4 and then 8 seconds between tries.
 
 Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
 
@@ -192,7 +192,7 @@ The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudfla
 
 ### Namespace protection
 
-`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) resolves namespaces by title through `findByTitle`, which paginates `kv.listNamespaces` (`per_page: 1000`, `order: "id"`, `direction: "asc"`). `findByTitle` scans every page rather than stopping at the first match and throws `Ambiguous title: <title>` if more than one namespace shares `Title`. `create` checks `findByTitle` first (mapped via `mapToStandardError`) and converts `already exists` (`10014`) from `kv.createNamespace` and `kv.updateNamespace` into a plain `Error` so stateful deploy never adopts an unmanaged namespace. `read` omits `Jurisdiction` so immutable field differences never trigger replacement, and `rejectChange` uses `refuseReplace(...)`.
+`KVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.ts`) resolves namespaces by title through `findByTitle`, which paginates `kv.listNamespaces` (`per_page: 1000`, `order: "id"`, `direction: "asc"`). `findByTitle` scans every page rather than stopping at the first match and throws `Ambiguous title: <title>` if more than one namespace shares `Title`. `create` checks `findByTitle` first (mapped via `mapToStandardError`) and converts `already exists` (`10014`) from `kv.createNamespace` and `kv.updateNamespace` into a plain `Error`. The class has no `find`, because deploy calls `find` before every create and takes over what it returns, and a later destroy would delete a namespace that deploy didn't create. When the outcome of the create call is unknown, `create` looks for the title up to 5 times, a second apart, and treats a match as the namespace that it made. If it finds none, or if the process stops before deploy saves the ID, a namespace that Cloudflare created has no record. The next deploy then fails, `destroy` doesn't delete the namespace, and it has to be deleted by hand. `read` omits `Jurisdiction` so immutable field differences never trigger replacement, and `rejectChange` uses `refuseReplace(...)`.
 
 ## R2
 
@@ -205,6 +205,73 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 `LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
+
+## Vectorize
+
+Cloudflare has no call that updates an index, so `VectorizeIndex` (`packages/cloudflare/src/resources/vectorize/vectorize-index.ts`) has no `update`, and each of its params is immutable. A replace deletes the index with its vectors, so two rules keep a deploy from replacing it by accident:
+
+- `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow. The guard is not `rejectReplace`, except for `AccountId`, because the flag can't allow a change that `rejectReplace` refuses.
+- `read` returns only `AccountId` and `IndexName`. Drift in an immutable field plans a replace without calling `rejectChange`, so a `Config` or `Description` that `read` returned could delete the vectors of an index that was created again outside notation.
+
+`create` calls `getIndex` first, as `R2Bucket.create` calls `getBucket`, so that deploy doesn't take over an existing index after a create whose outcome is unknown. If the process stops after deploy records the create and before the check, the next deploy can still take over an index that has the name.
+
+### Metadata indexes
+
+Cloudflare queues each create and delete of a metadata index, and answers before it applies the change. `VectorizeMetadataIndex` (`packages/cloudflare/src/resources/vectorize/vectorize-metadata-index.ts`) sends the call on the first attempt of `create` or `delete`, and then throws a `ResourceOperationPendingError` with the callback context `{ Queued: true }`. Each later attempt only calls `listMetadataIndexes`, every 30 seconds, until two attempts in a row show the change. A single attempt isn't enough, because for up to 23 seconds after a change the call returns sometimes the old list and sometimes the new one. Both operations have to wait:
+
+- `create` has to wait, because Cloudflare drops some queued creates without an error. It keeps 10 metadata indexes for each index, and it keeps the first of several creates for the same property. `create` fails when the list has 10 others, or has the property with another type.
+- `delete` has to wait, because Cloudflare refuses a create for a property whose delete is queued, and a replace sends that create next.
+
+If deploy stops while a create is queued, the next deploy sends the create again. Cloudflare drops the second one. A change to the code before Cloudflare has processed an interrupted change can go wrong:
+
+- If the metadata index is removed or gets another `PropertyName` while its create is queued, the delete finds nothing, and the metadata index appears later without a record.
+- If the metadata index is put back while its delete is queued, deploy still finds it and changes nothing, and Cloudflare then deletes it. The deploy after that creates it again.
+
+A list call that fails while an operation waits doesn't fail the operation. The next attempt lists again.
+
+`rejectChange` and `read` protect a metadata index in the same way as an index, because a new metadata index doesn't cover the vectors that are already stored. `rejectChange` allows a replace that only follows from a replace of the index, which `blocksDeleteOf` causes, because the new index is empty.
+
+## Artifacts
+
+Cloudflare has no call that updates a namespace, so `ArtifactsNamespace` (`packages/cloudflare/src/resources/artifacts/artifacts-namespace.ts`) has no `update`. It follows the rules of `VectorizeIndex`: `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow, `create` calls `getNamespace` first, and `read` returns only `AccountId` and `Namespace`. A namespace that was created again outside notation in another `Jurisdiction` is therefore kept, and deploy doesn't notice the difference.
+
+Names are unique ignoring case, but `getNamespace` finds only the exact case. When `Team` exists, the check for `team` finds no namespace, and `createNamespace` then fails with `10201`. `create` turns that error into a plain error, so deploy doesn't take the namespace over.
+
+`delete` ignores a `not found` error and explains the `10202` error of a namespace that has repositories.
+
+## Workers routes
+
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but its error doesn't give the ID of the other route. It also accepts `example.com/*` beside `Example.com/*`, which the list check refuses. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+
+The schema refuses uppercase letters in the host name of `Pattern`. Cloudflare accepts them, but in our tests it then sent no requests to the route, although its docs say that the host name isn't case sensitive.
+
+`Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
+
+Cloudflare deletes a Worker's routes with the Worker. Deploy moves a route to another Worker before its cleanup deletes the old one, so the route keeps its ID. `WorkersRoute` also declares `blocksDeleteOf: [WorkerScript.type]`. This has no effect on a replace of a Worker today, because deploy creates the new Worker before it deletes the old one.
+
+## DNS
+
+Cloudflare rewrites the name and the value of a record when it stores them, and returns them in the new form. `DNSRecord` (`packages/cloudflare/src/resources/dns/dns-record.ts`) makes the same changes in `deriveParams`, with the functions in `stored-form.ts`. Otherwise a read would differ from the params, and every deploy would update the record. `deriveParams` also converts the target of HTTPS, SVCB and NAPTR records to lower case and Punycode, which Cloudflare doesn't do. `read` rounds the altitude of a `LOC` record, because Cloudflare returns 10.1 as 10.10000000000582. `deriveParams` also checks that the params fit the record's `Type`, so a param that doesn't fit fails the plan.
+
+`DNSRecord` has no `find`, because deploy takes over whatever `find` returns, even a record that it didn't create. Instead, `create` lists the zone's records with the same name and type before the create call, and fails when one is identical. When the outcome of the create call is unknown, `create` lists them again, and treats an identical record as the one that it made. If the process stops after Cloudflare creates the record and before deploy saves its ID, the next deploy fails and says that the record exists. The record then has to be deleted by hand.
+
+Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create`, and an `update` that changes `RecordName`, first read the zone and check that `RecordName` ends with the zone's name.
+
+`update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
+
+## Workflows
+
+A Cloudflare workflow runs the version that its Worker had at the workflow's last `PUT`, so deploy has to send the `PUT` again after each new version of the Worker. The reconciler doesn't update a resource only because its dependency changed. `Workflow` (`packages/cloudflare/src/resources/workflows/workflow.ts`) therefore records the Worker's version in the param `ScriptVersionId`, which it takes from the output `VersionId` of `WorkerScript`. The `PUT` doesn't send the param.
+
+`deriveParams` returns `ScriptName` and `ScriptVersionId` as output refs, and doesn't read the output. When a deploy replaces the Worker, plan doesn't know the new Worker's outputs. If `deriveParams` read one, every derived param would be unknown at plan. An unknown `AccountId` looks like a replace, so `rejectChange` would refuse the deploy.
+
+`VersionId` is optional, so the state of a Worker that was deployed before notation recorded it stays valid. The Worker's next update records it, and that update also changes `ScriptVersionId`. After an update, `WorkerScript` waits up to 20 seconds for Cloudflare to list the new version. If Cloudflare takes longer, state keeps the previous `VersionId`, and the workflow stays on the old version until the next update of the Worker or the workflow.
+
+The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
+
+Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
+
+A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
 
 ## Containers
 
@@ -277,13 +344,13 @@ During `deployStateless`, each driver receives a `StatelessDeployContext` (`unti
 
 ### Stateless KV recovery
 
-`KVNamespace` defines `find` and `read` directly. `KVValue` gets `read` and `update` from `kvOperations`. The resource builder preserves these methods in the instance type, so removing one breaks the corresponding driver at compile time.
+`KVNamespace` defines `read` directly. `KVValue` gets `read` and `update` from `kvOperations`. The resource builder preserves these methods in the instance type, so removing one breaks the corresponding driver at compile time.
 
 `StatelessKVNamespace` (`packages/cloudflare/src/resources/kv/kv-namespace.stateless.ts`) accepts only `Title` and reconciles by exact title lookup:
 
-- **Lookup and verification** – `read()` calls `resource.find(params)` (`findByTitle`, scanning every page and failing with `Ambiguous title` on duplicates), then calls `resource.read(key)` and checks `live.Title === Title` (throwing `Lookup mismatch: Title` if the namespace was renamed concurrently).
-- **Create and propagation** – When no matching namespace exists, `deploy` creates it inside `context.change("create", ...)` and polls `read(created.NamespaceId)` via `context.until`, throwing `ResourceOperationPendingError` (`retryAfterMs: 1000`) until Cloudflare lists and returns that ID. If `find` returns a different `NamespaceId` than `created.NamespaceId`, `deploy` aborts instead of adopting the wrong namespace.
-- **Ambiguous creates** – If `create` throws `ResourceCreationUnknownError`, the run stops without retrying the write; the next deploy finds and adopts the namespace by `Title`.
+- **Lookup and verification** – `read()` calls `findByTitle` (scanning every page and failing with `Ambiguous title` on duplicates), then calls `resource.read(key)` and checks `live.Title === Title` (throwing `Lookup mismatch: Title` if the namespace was renamed concurrently).
+- **Create and propagation** – When no matching namespace exists, `deploy` creates it inside `context.change("create", ...)` and polls `read(created.NamespaceId)` via `context.until`, throwing `ResourceOperationPendingError` (`retryAfterMs: 1000`) until Cloudflare lists and returns that ID. If `findByTitle` returns a different ID than `created.NamespaceId`, `deploy` aborts instead of adopting the wrong namespace.
+- **Ambiguous creates** – `create` looks for the title after a call with an unknown outcome. If no lookup finds the namespace, it throws `ResourceCreationUnknownError` and the run stops without retrying the write; the next deploy finds and adopts the namespace by `Title`.
 
 `StatelessKVValue` (`packages/cloudflare/src/resources/kv/kv-value.stateless.ts`) avoids negative-read caching and waits out new-namespace lag:
 

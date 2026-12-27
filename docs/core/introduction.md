@@ -140,7 +140,7 @@ On the first `notation deploy`, Notation creates the [managed state store](./sta
 
 `notation plan` compares your declarations with those records and the live resources. `notation deploy` locks the stage while it applies changes in dependency order.
 
-If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off (see [Recovery](./recovery.md)).
+If a network failure or crash interrupts a run, run the same command again. The new run skips the resources that finished and takes over a create that was cut off when it can identify the resource (see [Recovery](./recovery.md)).
 
 ## Supported providers
 
@@ -151,7 +151,7 @@ Each provider has its own package, so your project installs only the ones it use
 | Provider | Package | Used for |
 | :--- | :--- | :--- |
 | :logo{name=aws} [AWS](../providers/aws/overview.md) | `@notation/aws` | Lambda, API Gateway, SQS and EventBridge |
-| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Durable Objects, Containers, KV, R2 and Secrets |
+| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Workers routes, Durable Objects, Containers, Workflows, KV, R2, Vectorize, Artifacts, DNS and Secrets |
 | :logo{src="../logos/infisical.svg"} [Infisical](../providers/infisical/sources.md) | `@notation/infisical` | Secrets |
 | :logo{src="../logos/1password.svg"} [1Password](../providers/1password/sources.md) | `@notation/1password` | Secrets |
 

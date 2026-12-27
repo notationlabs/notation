@@ -39,14 +39,13 @@ export async function* runDeleteGraph(
   opts: Pick<DurableWorkflowOptions, "concurrency">,
   graph: DeleteGraphNode[],
   deleteRecord: (id: string) => AsyncGenerator<any, void, any>,
-  key = "notation:cleanup",
 ): AsyncGenerator<any, Map<string, NodeOutcome>, any> {
   // Every node captures this map, which rule 4 of `step.dag` allows only for
   // chained nodes. It is safe here because each node sets only its own
   // entry, and the map is read only after `step.dag` returns.
   const outcomes = new Map<string, NodeOutcome>();
   yield* step.dag(
-    key,
+    "notation:cleanup",
     (node) => {
       const nodes = new Map<string, DagNode<NodeOutcome>>();
       for (const { id, after } of graph) {
@@ -109,28 +108,12 @@ export async function* runDeleteGraph(
  *
  * A delete that fails blocks the deletes of the records it depends on. The
  * other deletes run, and the cleanup then throws for every failure.
- *
- * `changes` is the name that `apply` returned. A process can stop in the
- * cleanup, and the redelivery can then rotate a credential again and retire
- * more instances. The first cleanup listed state before that, so a replay of
- * its steps would not delete them. So a cleanup after other changes than
- * those that the first one followed has its own step keys. It lists state
- * again, and deletes what is left.
  */
 export async function* cleanup(
   step: DurableStep,
   opts: DurableWorkflowOptions,
-  changes: string,
 ): AsyncGenerator<any, void, any> {
-  const first = yield* step.run("notation:cleanup:changes", () => changes);
-  const again = first === changes ? undefined : `cleanup:${changes}`;
-  const scoped = (name: string) =>
-    scopeStep(
-      step,
-      again ? `notation:${again}:${name}` : `notation:${name}`,
-      again,
-    );
-  const scope = scoped("orphans");
+  const scope = scopeStep(step, "notation:orphans");
   const resourceById = new Map(
     opts.resources.map((resource) => [resource.id, resource]),
   );
@@ -173,7 +156,7 @@ export async function* cleanup(
       const { node, orphan, Resource } = deletes.get(id)!;
       if (!orphan) {
         yield* deleteRetiredOf(
-          scoped(`retired:${encodeURIComponent(id)}`),
+          scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
           opts,
           resourceById.get(id)!,
           Resource!,
@@ -190,7 +173,6 @@ export async function* cleanup(
         "deploy",
       );
     },
-    again && `notation:${again}`,
   );
   throwIfFailed(
     outcomes,
