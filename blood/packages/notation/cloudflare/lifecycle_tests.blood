@@ -101,6 +101,7 @@ priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Cl
 priv enum Op {
     Create
     Read
+    Update
     Delete
 }
 
@@ -139,6 +140,11 @@ priv fn perform(
         match op {
             .Create => create(i)?,
             .Read => read(i)?,
+            .Update => {
+                let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
+                update(i, kind.updatable)?
+                Map.new<str, std.json.Value>()
+            },
             .Delete => {
                 delete(i)?
                 Map.new<str, std.json.Value>()
@@ -486,16 +492,21 @@ test "a create whose checks fail refuses, and one whose write is lost doesn't" {
     }
 }
 
-test "a read or a delete that gets no answer says neither gone nor done" {
+test "a read, update or delete that gets no answer says neither gone nor done" {
     provide { std.sys.MemFs } {
         for s in scenarios() {
-            for op in [Op.Read, Op.Delete] {
+            for op in [Op.Read, Op.Update, Op.Delete] {
                 let count = run(s, op).calls.len()
                 for how in [Break.NoAnswer, Break.ServerError] {
                     for at in 0..count {
                         let ran = run(s, op, at, how)
-                        let label = "${s.name}, ${ran.calls[at]} broke: ${ran.result}"
-                        std.test.assert_eq(label, "${ran.result == "ok" || ran.result == "NotFound"}", "false")
+                        let verb = match op { .Read => "read", .Update => "update", _ => "delete" }
+                        let label = "${s.name} $verb, ${ran.calls[at]} broke: ${ran.result}"
+                        // An update that has written can wait for the change to
+                        // show, and a slow wait doesn't fail it.
+                        let waiting = op == .Update && ran.calls[at].starts_with("GET ")
+                            && ran.calls.slice(0, at).any({ call => !call.starts_with("GET ") })
+                        std.test.assert_eq(label, "${ran.result == "ok" && !waiting || ran.result == "NotFound"}", "false")
                     }
                 }
             }
