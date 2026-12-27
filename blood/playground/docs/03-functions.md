@@ -170,9 +170,34 @@ The reply keeps its status, headers, cookies and body. To call a named Durable O
 | --- | --- |
 | Text and Worker secrets | `text("TITLE")` |
 | JSON | `json<Vec<str>>("FLAGS")?` |
+| Version metadata | `version_metadata("VERSION")?` gives the ID, tag and upload timestamp |
 | Secrets Store | `store_secret("KEY")` |
 | KV | `kv_get("SETTINGS", key)?`, `kv_put("SETTINGS", key, value)`, `kv_delete("SETTINGS", key)` |
 | R2 | `r2_get("PHOTOS", key)?`, `r2_put("PHOTOS", key, bytes)?`, `r2_delete("PHOTOS", key)` |
 | R2 metadata | `r2_head("PHOTOS", key)?`, `r2_list("PHOTOS", prefix: "tea/")?` |
 
 KV reads return optional text. R2 reads return optional bytes. A missing key gives `.None`. A binding error fails the request.
+
+## Load a Worker at runtime
+
+Give a Worker the binding `("LOADER", .WorkerLoader)`. The handler can then run another Worker from source code.
+
+```blood
+@derive(cloudflare.Worker)
+pub fn preview() -> notation.Response
+    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    let modules: Map<str, str> = Map.new()
+    modules.insert("main.js", r#"export default {
+        fetch() { return new Response("Preview") }
+    }"#)
+    let page = cloudflare.DynamicWorker {
+        compatibility_date: .{ year: 2026, month: 10, day: 12 },
+        main_module: "main.js", modules,
+    }
+    page.fetch("LOADER", "https://preview.local/")?
+}
+```
+
+The loaded Worker gets only the JSON values you put in `env`. Its outbound network access is off. Set `outbound: .Service("PROXY")` to route outgoing requests through a service binding of the parent, or `.Internet` to inherit the parent's network access.
+
+Each call loads a fresh Worker unless you set `cache_id: .Some("preview-v1")`. Change the ID when the code or settings change. You can select a named `entrypoint`, set `compatibility_flags`, and set limits with `cpu_ms` and `sub_requests`. See the [Worker Loader API](https://developers.cloudflare.com/dynamic-workers/api-reference/) for the runtime behavior.

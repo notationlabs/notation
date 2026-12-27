@@ -42,6 +42,7 @@ This page lists what each part of the Blood version replaces.
 | `container` in `$durableObject` | [The `container` option](/docs/stores) of `durable_object` or `.object` |
 | `this.ctx.container.getTcpPort(8080).fetch(req)` | `cloudflare.container.fetch(8080, url, request)?` |
 | `bindings` in `$worker` | `WorkerOptions.bindings`, available to handlers that need `cloudflare.Env` |
+| `workerLoader()` and `env.LOADER.get(...).getEntrypoint().fetch(request)` | [`.WorkerLoader` and `cloudflare.DynamicWorker.fetch`](/docs/functions) |
 | `compatibilityDate: "2026-10-12"` in `$worker` | `compatibility_date` in the options of `.worker` |
 | `compatibilityFlags`, `url`, `observability`, `logpush` | `compatibility_flags`, `url`, `observability`, `logpush` |
 | `PreviewsEnabled` on `WorkerSubdomain` | `previews_enabled: .Some(false)` to turn off preview URLs |

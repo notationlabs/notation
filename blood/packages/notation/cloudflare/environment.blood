@@ -25,6 +25,17 @@ pub fn json<T: std.Json>(name: str) -> T needs { Env } fails { BadBinding } {
     result<T>(name, "json")?
 }
 
+@derive(std.Json)
+pub struct VersionMetadata {
+    pub id: str
+    pub tag: str
+    pub timestamp: str
+}
+
+pub fn version_metadata(name: str) -> VersionMetadata needs { Env } fails { BadBinding } {
+    json<VersionMetadata>(name)?
+}
+
 pub fn store_secret(name: str) -> str needs { Env } {
     Env.invoke(name, "secret", "")
 }
