@@ -133,10 +133,12 @@ priv fn lock_date(date: str) -> Option<str> {
     for i in 0..date.len() {
         if date.byte(i) > 127 { return .None }
     }
-    if (try std.time.parse_date(date[0..10])).is_err() {
-        return .None
-    }
-    let text = if date.len() == 10 { "${date}T00:00:00Z" } else { date.clone() }
+    let day = std.time.parse_date(date[0..10]) ?? return .None
+    if date.len() == 10 { return .Some("${date}T00:00:00.000Z") }
+    // A nanosecond timestamp cannot represent every four-digit year.
+    // Parse only the clock and offset at the epoch, then carry the day
+    // change into the original calendar date.
+    let text = "1970-01-01${date[10..date.len()]}"
     if text.len() < 17 || text.byte(10) != 'T' { return .None }
     let zone = if text.ends_with("Z") { text.len() - 1 } else { text.len() - 6 }
     if zone < 16 || (text.byte(zone) != 'Z' && text.byte(zone) != '+' && text.byte(zone) != '-') { return .None }
@@ -145,10 +147,27 @@ priv fn lock_date(date: str) -> Option<str> {
     } else if zone != 19 && (zone < 21 || zone > 23 || text.byte(19) != '.') {
         return .None
     }
+    if text[17..19] == "60" { return .None }
+    if text[11..13] == "24" {
+        let end = if zone == 16 { 19 } else { zone }
+        let midnight = text[13..end]
+        if midnight != ":00:00" && midnight != ":00:00.0" && midnight != ":00:00.00" && midnight != ":00:00.000" {
+            return .None
+        }
+        day = std.time.add_days(day, 1)
+        text = "1970-01-01T00${text[13..text.len()]}"
+    }
     let time = std.time.parse_rfc3339(text) ?? return .None
+    if time.ns < 0 { day = std.time.add_days(day, -1) }
+    if time.ns >= 86_400_000_000_000 { day = std.time.add_days(day, 1) }
+    let calendar = match day.year {
+        -1 => "-000001-12-31",
+        10000 => "+010000-01-01",
+        _ => std.time.format_date(day),
+    }
     let utc = std.time.format_rfc3339(time)
     let ms = "${1000u64 + std.time.utc(time).time.nano.to_u64() / 1000000}"
-    .Some("${utc[0..19]}.${ms[1..4]}Z")
+    .Some("$calendar${utc[10..19]}.${ms[1..4]}Z")
 }
 
 priv fn lock_value(rule: LockRule) -> std.json.Value needs { notation.Infra } {

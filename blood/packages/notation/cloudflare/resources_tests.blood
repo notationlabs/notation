@@ -121,6 +121,13 @@ test "CORS and lock policies keep their distinct empty and date representations"
     assert !browser_origin("https://EXAMPLE.COM")
     assert !browser_origin("https://a.*.example.*")
     assert lock_date("2031-06-15T01:00+01:00") == .Some("2031-06-15T00:00:00.000Z")
+    assert lock_date("9998-12-31T23:30:00.5-02:00") == .Some("9999-01-01T01:30:00.500Z")
+    assert lock_date("1500-03-01T00:15+01:00") == .Some("1500-02-28T23:15:00.000Z")
+    assert lock_date("2032-02-29T24:00Z") == .Some("2032-03-01T00:00:00.000Z")
+    assert lock_date("0000-01-01T00:00+05:00") == .Some("-000001-12-31T19:00:00.000Z")
+    assert lock_date("9999-12-31T24:00Z") == .Some("+010000-01-01T00:00:00.000Z")
+    assert lock_date("2032-02-29T24:00:00.001Z").is_none()
+    assert lock_date("2032-02-29T23:59:60Z").is_none()
     assert lock_date("2031-02-29").is_none()
     provide { Client.Echo, std.sys.MemFs } {
         let locks = instance("r2/R2BucketLockConfiguration", r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default"}"#)
