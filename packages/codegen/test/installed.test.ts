@@ -66,13 +66,7 @@ const typeErrors: Record<string, string[]> = {
     "TS2307 Cannot find module 'src/api/access'",
   ],
   "cloudflare/access/policy": ["TS2307 Cannot find module 'src/api/access'"],
-  "cloudflare/artifacts/namespace": [
-    "TS2307 Cannot find module 'src/api/artifacts'",
-  ],
-  "cloudflare/artifacts/repository": [
-    "TS2307 Cannot find module 'src/api/artifacts'",
-    "TS2322 Type '(key: ",
-  ],
+  "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],

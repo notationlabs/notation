@@ -1,3 +1,4 @@
+export * as artifacts from "./artifacts";
 export * as containers from "./containers";
 export * as dns from "./dns";
 export * as r2 from "./r2";

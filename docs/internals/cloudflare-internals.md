@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, and `Workflow` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, and `Workflow` block accidental account moves.
 
 ## Workers
 
@@ -230,6 +230,14 @@ If deploy stops while a create is queued, the next deploy sends the create again
 A list call that fails while an operation waits doesn't fail the operation. The next attempt lists again.
 
 `rejectChange` and `read` protect a metadata index in the same way as an index, because a new metadata index doesn't cover the vectors that are already stored. `rejectChange` allows a replace that only follows from a replace of the index, which `blocksDeleteOf` causes, because the new index is empty.
+
+## Artifacts
+
+Cloudflare has no call that updates a namespace, so `ArtifactsNamespace` (`packages/cloudflare/src/resources/artifacts/artifacts-namespace.ts`) has no `update`. It follows the rules of `VectorizeIndex`: `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow, `create` calls `getNamespace` first, and `read` returns only `AccountId` and `Namespace`. A namespace that was created again outside notation in another `Jurisdiction` is therefore kept, and deploy doesn't notice the difference.
+
+Names are unique ignoring case, but `getNamespace` finds only the exact case. When `Team` exists, the check for `team` finds no namespace, and `createNamespace` then fails with `10201`. `create` turns that error into a plain error, so deploy doesn't take the namespace over.
+
+`delete` ignores a `not found` error and explains the `10202` error of a namespace that has repositories.
 
 ## Workers routes
 

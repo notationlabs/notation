@@ -8,6 +8,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/artifacts/repository";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { artifacts } from "src/api/artifacts";
+import type { ArtifactsNamespaceInstance } from "src/resources/artifacts/artifacts-namespace";
 
 export type ArtifactsRepositoryKey = {
   AccountId: string;
@@ -44,6 +45,11 @@ export type ArtifactsRepositorySchema = {
   ReadResult: ArtifactsRepositoryReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type ArtifactsRepositoryDependencies = {
+  namespace: ArtifactsNamespaceInstance;
+};
+
 // TODO: Names are unique in a namespace ignoring case. A create of `app` is
 //   refused when `App` exists. A read of `app` then returns the repository `App`,
 //   with the name as stored.
@@ -57,15 +63,12 @@ export type ArtifactsRepositorySchema = {
 //   different `description`, `default_branch` or `read_only` needs a new
 //   repository. A PATCH or PUT on a repository answers 401 with code 10000, as it
 //   does for a path that does not exist.
-// TODO: depend on cloudflare/artifacts/namespace, which has no resource in the
-//   package yet.
 const artifactsRepository = resource<ArtifactsRepositorySchema>({
   type: "cloudflare/artifacts/ArtifactsRepository",
   provider: "@notation/cloudflare/resources",
 });
 
 const artifactsRepositoryItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the repository. */
   AccountId: {
     propertyType: "param",
@@ -78,7 +81,6 @@ const artifactsRepositoryItems = {
   //   accepts the call.
   // TODO: A create or import in a missing namespace creates the namespace. A
   //   list in a missing namespace answers an empty list.
-  // TODO: derive Namespace, or leave it a param that the user sets.
   /** The namespace of the repository. */
   Namespace: {
     propertyType: "param",
@@ -377,7 +379,12 @@ export const ArtifactsRepository = artifactsRepository
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<ArtifactsRepositoryDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.namespace.output.AccountId,
+    Namespace: deps.namespace.output.Namespace,
+  }));
 
 export type ArtifactsRepositoryInstance = InstanceType<
   typeof ArtifactsRepository
