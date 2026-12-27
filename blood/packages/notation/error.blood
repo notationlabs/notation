@@ -1,0 +1,222 @@
+namespace notation
+
+// TypeScript has nothing like this. A handler there throws, or it returns
+// `{ statusCode, body }` or `{ batchItemFailures }` itself.
+
+/// Lets a function fail with a struct or an enum.
+///
+///     @derive(std.Json, notation.Error)
+///     @notation.Error(status: 409)
+///     pub struct SoldOut { pub item: str }
+///
+/// An error with a status is part of the function's HTTP API, so its fields are
+/// sent to the caller. An error without one is private, and the caller gets a
+/// 500. In an enum, each variant can have its own status.
+@deriver(derive_error, attrs: ErrorAttrs)
+pub trait Error {
+    fn name(e: Self) -> str
+    /// The HTTP status, or 0 if the error is private.
+    fn status(e: Self) -> u64
+}
+
+@derive(Copy)
+pub struct ErrorAttrs {
+    pub status: u64 = 0
+}
+
+/// How a call failed.
+@derive(std.Json)
+pub struct Failure {
+    /// The error's name, such as `SoldOut`.
+    pub error: str
+    /// The error's fields, as an object.
+    pub fields: std.json.Value
+    /// The HTTP status, or 0 if the error is private.
+    pub status: u64
+}
+
+pub fn Failure.http_status(f: Failure) -> u64 {
+    if f.status == 0 { 500 } else { f.status }
+}
+
+/// The body that an HTTP caller gets, such as `{"error":"SoldOut","item":"tea"}`.
+pub fn Failure.http_body(f: Failure) -> str {
+    if f.status == 0 {
+        // API Gateway sends this when a Lambda function throws.
+        return "{\"message\":\"Internal Server Error\"}"
+    }
+    let name: Map<str, str> = Map.new()
+    name.insert("error", f.error.clone())
+    merge(value(name), f.fields).encode()
+}
+
+/// Generated `<fn>.handle` functions call this with an error of the function.
+pub fn failed<E: Error + std.Json>(e: E) -> Reply {
+    let name = Error.name(e)
+    .Failed(Failure { fields: fields_of(value(e), name), error: name, status: Error.status(e) })
+}
+
+/// The fields of an error, from its JSON. `std.Json` puts the fields of an enum
+/// variant under the variant's name, and writes a variant without fields as text.
+priv fn fields_of(encoded: std.json.Value, name: str) -> std.json.Value {
+    if encoded.get_view(name) is .Some(inside) && inside is .Object { .. } {
+        return inside.to_owned()
+    }
+    if encoded is .Object { .. } { encoded.clone() } else { no_fields() }
+}
+
+priv fn no_fields() -> std.json.Value {
+    value(Map.new<str, str>())
+}
+
+pub fn derive_error(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { error_fns(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn status_of(attrs: Vec<std.meta.AttrArg>, field: str, inherited: u64) -> u64 fails { std.meta.Refused } {
+    let status = std.meta.attr_int(attrs, "status", inherited.to_i64())?.to_u64()
+    if status != 0 && (status < 400 || status > 599) {
+        fail std.meta.Refused { field: field.clone(), reason: "the status of an error is from 400 to 599" }
+    }
+    status
+}
+
+priv fn check_error_fields(fields: Vec<std.meta.Field>) fails { std.meta.Refused } {
+    for f in fields {
+        if f.name == "error" {
+            fail std.meta.Refused { field: "error", reason: "the response has the error's name in `error`, so a field can't use it" }
+        }
+    }
+}
+
+priv fn error_fns(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let status = status_of(std.meta.def_attrs(s, s.target), "", 0)?
+    let b = std.meta.builder(s)
+    let (name, code) = match info.shape {
+        .Struct { fields, .. } => {
+            check_error_fields(fields)?
+            (std.meta.str_lit(mut b, info.name), std.meta.push_expr(mut b, .LitU64 { value: status }))
+        },
+        .Enum { variants, .. } => {
+            let names: Vec<std.meta.MatchArm> = []
+            let codes: Vec<std.meta.MatchArm> = []
+            for v in variants {
+                check_error_fields(v.fields)?
+                let fields: Vec<std.meta.PatField> = []
+                for f in v.fields {
+                    let any = std.meta.wild_pat(mut b)
+                    fields.push(std.meta.PatField { name: f.name.clone(), pat: any })
+                }
+                let pat = std.meta.push_pat(mut b, .Variant { ty: s.target, variant: v.name.clone(), fields })
+                let name = std.meta.str_lit(mut b, v.name)
+                let code = std.meta.push_expr(mut b, .LitU64 { value: status_of(v.attrs, v.name, status)? })
+                names.push(std.meta.arm(mut b, pat, name))
+                codes.push(std.meta.arm(mut b, pat, code))
+            }
+            let e = std.meta.param(mut b, 0)
+            (std.meta.match_expr(mut b, e, names), std.meta.match_expr(mut b, e, codes))
+        },
+        _ => fail std.meta.Refused { field: "", reason: "this derive goes on a struct or an enum" },
+    }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "name", overflow: .Default, body: name },
+        std.meta.ImplFn { name: "status", overflow: .Default, body: code },
+    ])
+}
+
+/// Writes `try { <body> } catch { .. }`, which replies with `failed(e)` for each
+/// error in `errors`.
+pub fn catch_errors(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    body: std.meta.Expr,
+    errors: Vec<std.meta.Def>,
+) -> std.meta.Expr fails { std.meta.Refused } {
+    if errors.is_empty() {
+        return body
+    }
+    let arms: Vec<std.meta.MatchArm> = []
+    for i in 0..errors.len() {
+        let info = std.meta.def_info(s, errors[i])
+        let ty = std.meta.named_ty(mut b, errors[i])
+        if i + 1 == errors.len() {
+            // The other arms name their types, so this can only be the last one.
+            let pat = std.meta.bind_pat(mut b, "__error")
+            let e = std.meta.local(mut b, "__error")
+            arms.push(failed_arm(s, mut b, pat, ty, e)?)
+            continue
+        }
+        match info.shape {
+            .Struct { fields, .. } => {
+                let (pats, e) = rebuild(mut b, errors[i], .None, fields)
+                let pat = std.meta.push_pat(mut b, .Struct { ty: errors[i], fields: pats })
+                arms.push(failed_arm(s, mut b, pat, ty, e)?)
+            },
+            .Enum { variants, .. } => {
+                for v in variants {
+                    let (pats, e) = rebuild(mut b, errors[i], .Some(v.name.clone()), v.fields)
+                    let pat = std.meta.push_pat(mut b, .Variant { ty: errors[i], variant: v.name.clone(), fields: pats })
+                    arms.push(failed_arm(s, mut b, pat, ty, e)?)
+                }
+            },
+            _ => fail std.meta.Refused { field: "", reason: "${info.path} isn't a struct or an enum" },
+        }
+    }
+    std.meta.push_expr(mut b, .Try { body, arms, pass_on: false })
+}
+
+priv fn failed_arm(
+    s: std.meta.Schema,
+    mut b: std.meta.Builder,
+    pat: std.meta.Pat,
+    ty: std.meta.Ty,
+    e: std.meta.Expr,
+) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let reply = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.failed")?,
+        type_args: [ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(e)],
+    })
+    std.meta.arm(mut b, pat, reply)
+}
+
+/// A `catch` arm can't name an error as a whole and also check its type. So the
+/// arm takes the fields out, and this puts them back together.
+priv fn rebuild(
+    mut b: std.meta.Builder,
+    ty: std.meta.Def,
+    variant: Option<str>,
+    fields: Vec<std.meta.Field>,
+) -> (Vec<std.meta.PatField>, std.meta.Expr) {
+    let pats: Vec<std.meta.PatField> = []
+    let inits: Vec<std.meta.FieldInit> = []
+    let args: Vec<std.meta.CallArg> = []
+    for f in fields {
+        let bound = "__field_${f.name}"
+        let pat = std.meta.bind_pat(mut b, bound)
+        let value = std.meta.local(mut b, bound)
+        pats.push(std.meta.PatField { name: f.name.clone(), pat })
+        inits.push(std.meta.FieldInit { name: f.name.clone(), value })
+        args.push(std.meta.CallArg { convention: .Move, value })
+    }
+    // The fields of `Odd(str)` are called `0`, `1` and so on. It is made with a
+    // call, like in code.
+    let unnamed = !fields.is_empty() && fields[0].name == "0"
+    let made = if unnamed {
+        std.meta.push_expr(mut b, .Call {
+            callee: ty,
+            type_args: [],
+            has_member: variant.is_some(),
+            member: variant.clone() ?? "",
+            args,
+        })
+    } else if variant is .Some(name) {
+        std.meta.push_expr(mut b, .EnumInit { ty, type_args: [], variant: name.clone(), fields: inits })
+    } else {
+        std.meta.push_expr(mut b, .StructInit { ty, type_args: [], fields: inits })
+    }
+    (pats, made)
+}

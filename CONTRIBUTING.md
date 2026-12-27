@@ -14,6 +14,25 @@ the commands, or `pok <command> --help` for one of them.
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
 
+## Developing the Blood SDK
+
+Install Blood 0.0.23 and a C compiler. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
+
+```sh
+blood pkg fetch
+blood check blood/packages
+blood test blood/packages
+blood test blood/examples/orders
+blood test blood/examples/shop
+blood lint blood/packages
+```
+
+The [Blood README](blood/README.md#work-on-this-checkout) shows how to build the native CLI and simulator. Blood users install both with `blood/install.sh`, which builds the latest `v*` tag, and their apps fetch `blood/packages/notation` from the same tag. The npm packages contain no Blood code. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
+
+## Documentation
+
+`docs/site.ts` pairs the TypeScript pages in `docs/` with the Blood pages in `blood/docs/`. Give both pages the same path under their language root. When a topic has a different name, use `slugByLanguage` and `labelByLanguage` as in the migration guides.
+
 ## Tests
 
 The tests of a provider mirror its source. Each resource or construct has two
@@ -191,6 +210,8 @@ From the main branch, consolidate changesets, bumping the versions of affected p
 ```
 pok version
 ```
+
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
 
 Then publish every version that isn't on the NPM registry yet:
 

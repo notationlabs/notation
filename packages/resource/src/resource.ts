@@ -53,6 +53,7 @@ import {
   recordedLookup,
   stateOutputRef,
   type AnyOutputRef,
+  type Derived,
   type OutputReadListener,
   type CredentialRef,
   type DeepInputWith,
@@ -1222,13 +1223,19 @@ export type ResourceOperationsOptions<
   rejectChange?: RejectChange<T["params"]>;
 };
 
+// A dependency can have an output that is unknown at plan. Returning its
+// ref lets the planner compute the other params independently.
+type DerivedParams<P> = {
+  [K in keyof P]?: P[K] | OutputRef<P[K]> | Derived<P[K]>;
+};
+
 export type ResourceDependenciesBuilder<
   T extends ResourceTypes,
   IntrinsicParams extends Partial<T["params"]>,
   Dependencies extends Record<string, BaseResource | void>,
   Operations = {},
 > = {
-  deriveParams: <DepAwareParams extends Partial<T["params"]>>(
+  deriveParams: <DepAwareParams extends DerivedParams<T["params"]>>(
     deriveParams: (opts: {
       id: string;
       config: T["params"];
@@ -1397,7 +1404,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
               Dependencies extends Record<string, BaseResource | void>,
             >() {
               return {
-                deriveParams<DepAwareParams extends Partial<T["params"]>>(
+                deriveParams<DepAwareParams extends DerivedParams<T["params"]>>(
                   deriveParams: (opts: {
                     id: string;
                     config: T["params"];

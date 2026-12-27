@@ -360,7 +360,7 @@ describe("the params of R2EventNotification", () => {
     notification.deriveParams({
       id: notification.id,
       config,
-      deps: { bucket: { output: key } },
+      deps: { bucket: { outputRef: (name: keyof typeof key) => key[name] } },
     } as any) as Promise<unknown>;
 
   it("have the queue ID and the rules in the standard form", async () => {

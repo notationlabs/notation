@@ -245,13 +245,14 @@ export const Route = routeSchema
   .requireDependencies<RouteDependencies>()
   .deriveParams(({ deps }) => {
     const authConfig = deps.auth
-      ? { AuthorizerId: deps.auth.output.AuthorizerId }
+      ? { AuthorizerId: deps.auth.outputRef("AuthorizerId") }
       : {};
 
     return {
-      ApiId: deps.api.output.ApiId,
-      // todo: this is too opinionated, should be somewhere else
-      Target: `integrations/${deps.lambdaIntegration.output.IntegrationId}`,
+      ApiId: deps.api.outputRef("ApiId"),
+      Target: deps.lambdaIntegration
+        .outputRef("IntegrationId")
+        .map((id) => `integrations/${id}`),
       ...authConfig,
     };
   });

@@ -1,0 +1,87 @@
+namespace notation.cloudflare.queue
+
+// TypeScript: packages/cloudflare/src/resources/queues/queue.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("DeliveryDelay", notation.value(0u64))
+    defaults.insert("DeliveryPaused", notation.value(false))
+    notation.Kind {
+        primary: "QueueId", secondary: ["AccountId"], required: ["QueueId"], stable: ["QueueId"],
+        updatable: ["QueueName", "DeliveryDelay", "DeliveryPaused", "MessageRetentionPeriod"], defaults,
+        fixed: ["Jurisdiction"], protect: true,
+        keep: .Some("Replacing this queue would delete its messages. A queue can't move to another account or jurisdiction. Restore CLOUDFLARE_ACCOUNT_ID and the original jurisdiction, or deploy to a different stage."),
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/queues"
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "${path(i)?}/${notation.cloudflare.segment(i.text("QueueId"))?}"
+}
+
+priv fn body(i: notation.Instance, creating: bool) -> str {
+    let settings = notation.cloudflare.object([
+        ("delivery_delay", notation.cloudflare.param(i, "DeliveryDelay")),
+        ("delivery_paused", notation.cloudflare.param(i, "DeliveryPaused")),
+        ("message_retention_period", notation.cloudflare.param(i, "MessageRetentionPeriod")),
+    ])
+    notation.cloudflare.object([
+        ("queue_name", notation.cloudflare.param(i, "QueueName")),
+        ("settings", settings),
+        ("jurisdiction", if creating { notation.cloudflare.param(i, "Jurisdiction") } else { .Null }),
+    ]).encode()
+}
+
+priv fn taken(i: notation.Instance) -> notation.Fault {
+    .Refused("The Cloudflare account ${i.text("AccountId")} already has a queue named ${i.text("QueueName")}. Give this queue another name. If a previous deploy stopped while creating it, check the queue and its messages before deleting it.")
+}
+
+priv fn with_name(i: notation.Instance) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let name = i.text("QueueName")
+    let queues = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i)?}?name=${notation.cloudflare.percent(name)}" })?
+    if !queues.is_array() { fail .Refused("Cloudflare did not return the queue list") }
+    for item in notation.items(queues) {
+        if notation.at(item, "queue_name").as_str() == .Some(name.clone()) {
+            let id = notation.at(item, "queue_id").as_str() ?? ""
+            if id.is_empty() { fail taken(i) }
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let call = notation.cloudflare.Call { method: "POST", path: path(i)?, body: body(i, true) }
+    let id = notation.cloudflare.create_named(call, "queue_id", "11009", taken(i)) { try with_name(i) }?
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("QueueId", notation.value(id))
+    out
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.Call { path: one(i)? })?
+    let settings = notation.at(found, "settings")
+    // Cloudflare can omit the jurisdiction or return a different spelling.
+    // Comparing it as drift could replace a queue that still has messages.
+    let out = notation.cloudflare.key_of(i, ["AccountId", "QueueId"])
+    out.insert("QueueName", notation.at(found, "queue_name"))
+    out.insert("DeliveryDelay", notation.at(settings, "delivery_delay"))
+    out.insert("DeliveryPaused", notation.value(notation.at(settings, "delivery_paused").as_bool() ?? false))
+    out.insert("MessageRetentionPeriod", notation.at(settings, "message_retention_period"))
+    out
+}
+
+pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    // PUT restores the defaults of settings removed from the declaration.
+    let call = notation.cloudflare.Call { method: "PUT", path: one(i)?, body: body(i, false) }
+    let _ = notation.cloudflare.ask(call) catch {
+        notation.cloudflare.Failure { fault, code } => fail if code == "11009" { taken(i) } else { fault },
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: one(i)? })?
+}

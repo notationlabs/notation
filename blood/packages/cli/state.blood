@@ -1,0 +1,269 @@
+namespace notation.cli
+
+// TypeScript: packages/state/src/state.ts
+
+/// What deploy last did to a resource. This is TypeScript's `StateNode`, with
+/// the same names, so that either version can deploy what the other one did.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Record {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    @std.Json(omit_empty, rename: "kind")
+    pub category: str = ""
+    /// The package that has the type.
+    pub provider: str
+    pub group: Option<notation.Group>
+    /// The params that the code gives, without a generated name. TypeScript
+    /// makes the resource from this when the code no longer has it.
+    pub config: Map<str, std.json.Value>
+    /// The params that the resource was given, with every output resolved.
+    pub params: Map<str, std.json.Value>
+    /// What the cloud returned.
+    pub output: Map<str, std.json.Value> = Map.new()
+    /// Older records may omit the field. An explicit empty list means
+    /// the deployed resource has no dependencies.
+    @std.Json(omit_empty)
+    pub depends_on: Option<Vec<str>> = .None
+    /// An update that started. The cloud may have the old or the new values.
+    @std.Json(omit_empty)
+    pub pending_update: Option<PendingUpdate> = .None
+    /// The resource was made or changed, but not read after that.
+    pub needs_read: bool = false
+    pub last_operation: Operation = .Create
+    pub last_operation_at: str = ""
+    /// The old instances that a replacement left, which deploy still has to
+    /// delete.
+    @std.Json(omit_empty)
+    pub retired: Vec<Retired> = []
+}
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum Operation {
+    /// A create started. The resource may be there or not.
+    Creating
+    Create
+    Update
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct PendingUpdate {
+    pub depends_on: Vec<str>
+    /// The params that change.
+    pub fields: Vec<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Retired {
+    pub config: Map<str, std.json.Value>
+    pub params: Map<str, std.json.Value>
+    pub output: Map<str, std.json.Value>
+    pub depends_on: Vec<str>
+    pub retired_at: str
+}
+
+/// A later create can take back a retired instance's key. Deleting that
+/// instance would then delete the live resource (TypeScript: otherInstances).
+pub fn Retired.has_key(
+    old: Retired,
+    kind: notation.Kind,
+    output: Map<str, std.json.Value>,
+) -> bool {
+    let .Some(key) = output.get_cloned(kind.primary) else { return false }
+    if key.is_null() || has_unknown(key) || old.output.get_cloned(kind.primary) != .Some(key.clone()) {
+        return false
+    }
+    for field in kind.secondary {
+        if old.output.get_cloned(field) != output.get_cloned(field) {
+            return false
+        }
+    }
+    true
+}
+
+/// The records of a deployment.
+pub shareable service State {
+    fn records() -> Vec<Record> fails { EngineError }
+    /// Adds the record, or replaces the one with the same ID.
+    fn write(record: Record) fails { EngineError }
+    fn remove(id: str) fails { EngineError }
+    /// Stops other deploys of the same deployment until `unlock`.
+    /// A lease with a renewal interval needs a timer until the last write.
+    fn lock() -> Option<std.time.Duration> fails { EngineError }
+    /// Check ownership before a cloud operation that has no preceding write.
+    fn renew() fails { EngineError }
+    fn unlock()
+}
+
+pub struct EngineError {
+    pub message: str
+    /// Losing the state store stops every branch of a deployment.
+    pub stop: bool = false
+}
+
+@derive(std.Json)
+priv struct StateFile {
+    priv resources: Vec<Record>
+}
+
+/// Keeps the records in the JSON file at `path`, for the fake cloud.
+pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
+    let file: str = same_text(path)
+
+    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    defer close_gate(move access)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            load(file)?
+        }
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            let records = load(file)?
+            let found = false
+            for i in 0..records.len() {
+                if records[i].id == record.id {
+                    records[i] = record.clone()
+                    found = true
+                }
+            }
+            if !found {
+                records.push(record.clone())
+            }
+            save(file, move records)?
+        }
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            save(file, [r.clone() for r in load(file)? if r.id != id])?
+        }
+    }
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
+            std.sys.Fs.close(std.sys.Fs.open("$file.lock", .CreateNew)?)?
+        } catch {
+            std.sys.IoError { kind: .Exists, .. } => fail EngineError {
+                message: "Another deploy is running. If it isn't, because it was stopped, delete $file.lock",
+            },
+            std.sys.IoError { .. } => fail EngineError { message: "Could not create $file.lock. Check directory permissions." },
+        }
+        .None
+    }
+
+    fn renew() fails { EngineError } {}
+
+    fn unlock() {
+        if (try std.sys.Fs.remove("$file.lock")).is_err() {
+            Progress.line("Could not remove $file.lock. Check the permissions before the next deploy.")
+        }
+    }
+}
+
+priv fn same_text(text: str) -> str {
+    text.clone()
+}
+
+priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError } {
+    if !(std.sys.Fs.exists(path) ?? true) {
+        return []
+    }
+    // A file that can't be read must not look like an empty one, because deploy
+    // would then make every resource again.
+    let state = try {
+        std.json.decode<StateFile>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => fail EngineError {
+            stop: true, message: "could not read the state in $path",
+        },
+    }
+    state.resources
+}
+
+/// Replaces the file in one step, so that it is never half written.
+priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { EngineError } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text("$path.new", std.json.encode(StateFile { resources: move records }))?
+        std.sys.Fs.rename("$path.new", path)?
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not write the state to $path" },
+    }
+}
+
+pub fn Record.instance(r: Record) -> notation.Instance needs { Cloud } {
+    let outputs = r.output.clone()
+    if Cloud.kind(r.kind, r.params) is .Some(schema) && !schema.source {
+        for name in schema.credentials {
+            if !outputs.contains(name) {
+                outputs.insert(name.clone(), token_marker(r.id, name, .None))
+            }
+        }
+    }
+    notation.Instance {
+        id: r.id.clone(),
+        kind: r.kind.clone(),
+        config: r.config.clone(),
+        params: r.params.clone(),
+        outputs,
+    }
+}
+
+priv fn declared_edges(wanted: notation.Manifest) -> Map<str, Vec<str>> {
+    let edges: Map<str, Vec<str>> = Map.new()
+    for resource in wanted.resources {
+        edges.insert(resource.id.clone(), resource.depends_on.clone())
+    }
+    edges
+}
+
+/// During an interrupted update either set of dependencies may be in use.
+pub fn Record.current_edges(r: Record, declared: Map<str, Vec<str>>) -> Vec<str> {
+    let out = r.depends_on.clone() ?? declared.get_cloned(r.id) ?? []
+    if r.pending_update is .Some(update) {
+        for id in update.depends_on {
+            if !out.contains(id) {
+                out.push(id.clone())
+            }
+        }
+        out.sort()
+    }
+    out
+}
+
+/// The resources used by the current and retired instances.
+pub fn Record.needs(r: Record, declared: Map<str, Vec<str>> = Map.new()) -> Vec<str> {
+    let out = r.current_edges(declared)
+    for old in r.retired {
+        for id in old.depends_on {
+            out.push(id.clone())
+        }
+    }
+    out
+}
+
+/// The record with the ID.
+pub fn record_of(records: Vec<Record>, id: str) -> Option<Record> {
+    for record in records {
+        if record.id == id {
+            return .Some(record.clone())
+        }
+    }
+    .None
+}
+
+priv fn new_gate() -> std.sync.Shared<std.sync.Mutex<()>> {
+    std.sync.Shared.new_mutex(())
+}
+
+priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
+    std.sync.Shared.release_mutex(move access)
+}

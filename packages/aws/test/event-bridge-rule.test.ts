@@ -9,6 +9,7 @@ import {
 import {
   defaultEventBus,
   eventBus,
+  once,
   rate,
   rule,
   RuleGroup,
@@ -23,6 +24,7 @@ import {
   type LambdaHandler,
   sqs,
 } from "src/lambda";
+import { toAwsScheduleExpression } from "src/event-bridge/aws-conversions";
 import * as runtime from "src/lambda/runtime";
 import { inModule, lambdaGroup, Unknown } from "./declare";
 
@@ -62,6 +64,15 @@ const event = (detail: unknown) =>
     source: "shop",
     detail,
   }) as EventBridgeEvent<string, unknown>;
+
+test("once() fixes a single UTC minute in a PutRule schedule", () => {
+  expect(
+    toAwsScheduleExpression(once(new Date("2031-01-01T01:04:00+02:00"))),
+  ).toEqual("cron(4 23 31 12 ? 2030)");
+  expect(() =>
+    toAwsScheduleExpression(once(new Date("2031-01-01T01:04:00.005Z"))),
+  ).toThrow("whole minute");
+});
 
 test("eventBus() declares a bus keyed by the id", async () => {
   let orders!: ReturnType<typeof eventBus>;

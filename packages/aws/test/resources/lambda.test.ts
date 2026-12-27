@@ -19,6 +19,7 @@ import {
 } from "src/resources/lambda/lambda";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import {
+  credentialMarker,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -719,7 +720,7 @@ describe("Lambda environment", () => {
     mockLambda({ getFunction: () => settled({ Environment: { Variables } }) });
   }
 
-  it("reads the variables as AWS reports them", async () => {
+  it("withholds values when the read has no declaration", async () => {
     mockRead({ STAGE: "prod" });
 
     const result: any = await createLambda().read!(
@@ -727,12 +728,44 @@ describe("Lambda environment", () => {
       {} as any,
     );
 
-    expect(result.Environment).toEqual({ Variables: { STAGE: "prod" } });
+    expect(result.Environment).toEqual({
+      Variables: { STAGE: "[undeclared]" },
+    });
+  });
+
+  it("keeps only markers for credentials present in a read", async () => {
+    const token = credentialMarker("source", "value", "v1");
+    mockRead({ TITLE: "tea", TOKEN: "private", OLD_TOKEN: "old-private" });
+    const result = await createLambda().read!({ FunctionName: "app" }, {}, {
+      Environment: { Variables: { TITLE: "tea", TOKEN: token, LOST: token } },
+    } as any);
+
+    expect(result).toHaveProperty("Environment", {
+      Variables: { TITLE: "tea", TOKEN: token, OLD_TOKEN: "[undeclared]" },
+    });
+  });
+
+  it("keeps an unchanged credential when replacing the environment", async () => {
+    const calls = mockLambda({
+      getFunction: () =>
+        settled({
+          Environment: { Variables: { TOKEN: "kept", OLD: "removed" } },
+        }),
+    });
+    await createLambda().update!(
+      { FunctionName: "app" },
+      { Environment: { Variables: { TOKEN: undefined, TITLE: "tea" } } } as any,
+      {} as any,
+      {} as any,
+    );
+    expect(calls[1]!.input.Environment).toEqual({
+      Variables: { TITLE: "tea", TOKEN: "kept" },
+    });
   });
 
   async function driftDecision(lambda: LambdaFunctionInstance) {
     const params = await lambda.getParams();
-    const output = await lambda.read!({ FunctionName: "app" }, {} as any);
+    const output = await lambda.read!({ FunctionName: "app" }, {}, params);
     return decideDriftAction({
       resource: lambda,
       params,

@@ -1,0 +1,125 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/workflows/workflow.ts
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum WorkflowJurisdiction {
+    Eu
+    Us
+    Fedramp
+}
+
+pub enum Retention {
+    Milliseconds(u64)
+    Duration(str)
+}
+
+pub struct WorkflowOptions {
+    pub id: str
+    pub name: str
+    pub class_name: str
+    pub jurisdiction: Option<WorkflowJurisdiction> = .None
+    pub schedules: Vec<str> = []
+    pub steps: Option<u64> = .None
+    pub concurrency: Option<u64> = .None
+    pub success_retention: Option<Retention> = .None
+    pub error_retention: Option<Retention> = .None
+}
+
+priv fn valid_duration(text: str) -> bool {
+    let words = text.split(" ")
+    if words.len() != 2 || words[0].is_empty() || words[0].starts_with(".") || words[0].ends_with(".") {
+        return false
+    }
+    for c in words[0].chars() {
+        if c != '.' && !(c >= '0' && c <= '9') { return false }
+    }
+    let value = std.num.parse_f64(words[0]) ?? return false
+    let ms = value * match words[1] {
+        "second" | "seconds" => 1000.0,
+        "minute" | "minutes" => 60_000.0,
+        "hour" | "hours" => 3_600_000.0,
+        "day" | "days" => 86_400_000.0,
+        "week" | "weeks" => 604_800_000.0,
+        "month" | "months" => 2_592_000_000.0,
+        _ => return false,
+    }
+    ms >= 1.0 && ms <= 2_592_000_000.0
+}
+
+priv fn retention(period: Option<Retention>) -> std.json.Value needs { notation.Infra } {
+    match period {
+        .None => .Null,
+        .Some(.Milliseconds(n)) if n >= 1 && n <= 2_592_000_000 => notation.value(n),
+        .Some(.Duration(text)) if valid_duration(text) => notation.value(text),
+        _ => {
+            notation.Infra.refuse("Use a workflow retention period from 1 millisecond to 30 days, such as 12 hours")
+            .Null
+        },
+    }
+}
+
+priv fn valid_workflow(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with("-") { return false }
+    for c in name.chars() {
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        if !letter && !(c >= '0' && c <= '9') && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+pub fn Endpoint.version_id<E>(worker: Endpoint<E>) -> notation.Output {
+    notation.optional_output("worker:${worker.id}", "VersionId")
+}
+
+/// Registers a WorkflowEntrypoint exported by the Worker's module.
+pub fn Endpoint.workflow<E>(worker: Endpoint<E>, options: WorkflowOptions) -> notation.Output needs { Infra } {
+    let id = notation.resource_id("cloudflare.workflow", options.id)
+    if !valid_workflow(options.name) {
+        notation.Infra.refuse("Name workflow $id with 1 to 64 letters, digits, underscores or hyphens, without a leading hyphen")
+    }
+    if options.class_name.is_empty() || options.class_name.len() > 255 {
+        notation.Infra.refuse("Give $id a workflow class name of 1 to 255 characters")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("WorkflowName", notation.value(options.name))
+    params.insert("ClassName", notation.value(options.class_name))
+    params.insert("ScriptName", notation.value(worker.script_name()))
+    params.insert("ScriptVersionId", notation.value(worker.version_id()))
+    if options.jurisdiction is .Some(area) {
+        params.insert("Jurisdiction", notation.value(area))
+    }
+    if !options.schedules.is_empty() {
+        let crons: Vec<std.json.Value> = []
+        let seen: Set<str> = Set.new()
+        for cron in options.schedules {
+            if cron.trim() != cron || cron.len() > 256 || std.text.split_whitespace(cron).len() != 5
+                || !seen.insert(cron.clone()) || crons.len() >= 100 {
+                notation.Infra.refuse("Give $id up to 100 distinct five-field cron expressions, each up to 256 characters")
+            }
+            crons.push(object([("cron", notation.value(cron))]))
+        }
+        params.insert("Schedules", notation.value(crons))
+    }
+    if options.steps is .Some(n) {
+        if n < 1 || n > 25_000 { notation.Infra.refuse("Use 1 to 25000 steps for $id") }
+        params.insert("Limits", object([("steps", notation.value(n))]))
+    }
+    if options.concurrency is .Some(n) {
+        if n < 1 || n > 50_000 { notation.Infra.refuse("Use a concurrency of 1 to 50000 for $id") }
+        params.insert("Concurrency", object([("limit", notation.value(n))]))
+    }
+    if options.success_retention.is_some() || options.error_retention.is_some() {
+        params.insert("DefaultRetention", object([
+            ("success_retention", retention(options.success_retention)),
+            ("error_retention", retention(options.error_retention)),
+        ]))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/workflows/Workflow", params,
+        fixed: ["AccountId", "WorkflowName", "Jurisdiction"],
+    })
+    notation.output(id.text(), "WorkflowName")
+}

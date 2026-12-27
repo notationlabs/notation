@@ -87,4 +87,8 @@ Thumbs.db
 # notation
 .notation
 
+# blood
+.blood
+blood/.out
+
 .explainers

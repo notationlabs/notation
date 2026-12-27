@@ -1,6 +1,8 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { serveState } from "src/orchestrator/serve-state";
 import * as durable from "@notation/reconciler/durable";
 import * as remote from "@notation/durable/remote";
 import { scrubSecretValues } from "@notation/utils";
@@ -150,7 +152,16 @@ describe("NodeDurableRuntime", () => {
       await expect(run()).rejects.toThrow(
         /state store is too old.*store operator/,
       );
-      expect(read).toHaveBeenCalledTimes(2);
+      read.mockRejectedValueOnce(offline);
+      const replies: string[] = [];
+      await serveState(runtime, {
+        input: Readable.from(['{"op":"lock"}\n']),
+        write: (line) => replies.push(line),
+      });
+      expect(JSON.parse(replies[1])).toEqual({
+        error: scrubSecretValues(offline.message),
+      });
+      expect(read).toHaveBeenCalledTimes(3);
       await expect(runtime.execution(executionId)).resolves.toBeUndefined();
     } finally {
       runtime.close();

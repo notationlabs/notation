@@ -1,0 +1,443 @@
+namespace notation.aws
+
+// TypeScript: packages/aws/src/lambda/lambda.ts
+
+/// Lets infra code declare a function as an AWS Lambda function.
+///
+/// The derive of `Claims` implements this for its type too. That is how this
+/// derive sees that a parameter is claims.
+@deriver(
+    derive_lambda,
+    attrs: notation.ParamAttrs,
+    outputs: ["fn {T}.lambda", "fn {T}.lambda_with", "fn {T}.handle"],
+    uses: [
+        notation.Infra,
+        notation.Reply,
+        notation.Request,
+        notation.Request.text,
+        notation.Request.bytes,
+        notation.Response,
+        notation.responded,
+        notation.BadRequest,
+        notation.read_param,
+        notation.read_body,
+        notation.replied,
+        notation.replied_nothing,
+        notation.failed,
+        notation.signature,
+        std.Option,
+        Function,
+        Provider,
+        LambdaOptions,
+        LambdaOptions.default,
+        declare_lambda,
+        read_claims,
+    ],
+)
+pub trait Lambda {}
+
+/// A declared Lambda function. `E` is the type of its body, `()` if it takes
+/// nothing, or `notation.Request` if it also takes something else from a request.
+/// `C` is the type of the claims that it takes, or `()`.
+@derive(Copy)
+pub struct Function<E, C = ()> {
+    pub id: notation.Id
+    pub event: Option<fn(E) -> ()> = .None
+    pub claims: Option<fn(C) -> ()> = .None
+}
+
+pub struct LambdaOptions {
+    /// The function's ID. Without it, the ID comes from the function's name, as
+    /// `views-count` for `runtime.views.count`. Changing it replaces the function.
+    pub id: Option<str> = .None
+    /// Seconds that the function may run for each event. Lambda's default is 3.
+    pub timeout: Option<u64> = .None
+    /// Megabytes of memory. Lambda's default is 128.
+    pub memory: Option<u64> = .None
+    /// How many copies of the function can run at the same time. AWS keeps them
+    /// free for this function. `0` stops the function from running.
+    pub concurrency: Option<u64> = .None
+    pub env: Vec<(str, Variable)> = []
+    pub policy: Vec<std.json.Value> = []
+}
+
+pub fn LambdaOptions.default() -> LambdaOptions {
+    LambdaOptions {}
+}
+
+pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        notation.derive_function(s, .{
+            name: "lambda",
+            declare: "notation.aws.declare_lambda",
+            handle: "notation.aws.Function",
+            provider: "notation.aws.Provider",
+            options: "notation.aws.LambdaOptions",
+            default_options: .Some("notation.aws.LambdaOptions.default"),
+            claims: .Some("notation.aws.read_claims"),
+            services: ["notation.aws.Env"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+pub fn lambda_resource(id: notation.Id) -> str {
+    "lambda:${id.text()}"
+}
+
+@derive(std.Json)
+priv struct PolicyParams {
+    @std.Json(rename: "RoleName")
+    priv role_name: notation.Output
+    @std.Json(rename: "PolicyName")
+    priv policy_name: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Policy {
+    priv version: str
+    priv statement: Vec<std.json.Value>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct Statement {
+    priv effect: str
+    priv action: Vec<str>
+    priv resource: std.json.Value
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct FunctionParams {
+    priv role: notation.Output
+    priv package_type: str
+    priv code_file_path: notation.Output
+    @std.Json(rename: "CodeSha256")
+    priv code_sha256: notation.Output
+    priv runtime: str
+    priv handler: str
+    @std.Json(omit_empty)
+    priv architectures: Option<Vec<str>>
+    @std.Json(omit_empty)
+    priv timeout: Option<u64>
+    @std.Json(omit_empty)
+    priv memory_size: Option<u64>
+    priv logging_config: LoggingConfig
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct RoleParams {
+    priv assume_role_policy_document: str
+}
+
+/// Lets Lambda use the role.
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct TrustPolicy {
+    priv version: str
+    priv statement: Vec<TrustStatement>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct TrustStatement {
+    priv sid: str
+    priv effect: str
+    priv principal: ServicePrincipal
+    priv action: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ServicePrincipal {
+    priv service: str
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct LoggingConfig {
+    priv log_format: str
+    priv log_group: notation.Output
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct LogGroupParams {
+    priv retention_in_days: u64
+}
+
+priv fn add_statements(id: str, statements: Vec<std.json.Value>) needs { notation.Infra } {
+    if statements.is_empty() { return }
+    let policy: Map<str, Vec<std.json.Value>> = Map.new()
+    policy.insert("Statement", statements.clone())
+    notation.Infra.contribute("$id:role-policy", "PolicyDocument", notation.value(policy))
+}
+
+pub fn Function.add_policy<E, C>(function: Function<E, C>, statements: Vec<std.json.Value>) needs { notation.Infra } {
+    add_statements(lambda_resource(function.id), statements)
+}
+
+pub fn Function.arn<E, C>(function: Function<E, C>) -> notation.Output {
+    notation.output(lambda_resource(function.id), "FunctionArn")
+}
+
+pub fn Function.name<E, C>(function: Function<E, C>) -> notation.Output {
+    notation.output(lambda_resource(function.id), "FunctionName")
+}
+
+pub fn grant<R: std.Json>(actions: Vec<str>, target: R) -> std.json.Value {
+    notation.value(Statement { effect: "Allow", action: actions.clone(), resource: notation.value(target) })
+}
+
+/// A policy that allows `actions` on `target`, an ARN.
+pub fn policy<R: std.Json>(actions: Vec<str>, target: R) -> std.json.Value {
+    notation.value(Policy {
+        version: "2012-10-17",
+        statement: [grant(actions, target)],
+    })
+}
+
+/// Allows the function `actions` on `target`, an ARN.
+pub fn allow<R: std.Json>(function: notation.Id, actions: Vec<str>, target: R) needs { Infra } {
+    notation.Infra.contribute(
+        "${lambda_resource(function)}:role-policy",
+        "PolicyDocument",
+        policy(actions, target),
+    )
+}
+
+/// Gives a function that needs `service` the environment variable `name`, and
+/// allows it `actions` on `arn`.
+pub fn offer_to_lambda(
+    service: str,
+    name: str,
+    value: notation.Output,
+    actions: Vec<str>,
+    arn: notation.Output,
+) needs { Infra } {
+    let variables: Map<str, notation.Output> = Map.new()
+    variables.insert(name.clone(), value.clone())
+    let environment: Map<str, Map<str, notation.Output>> = Map.new()
+    environment.insert("Variables", variables)
+    notation.Infra.offer(notation.Offer {
+        service: service.clone(),
+        kind: "Lambda",
+        contributions: [
+            notation.Contribution { suffix: "", param: "Environment", value: notation.value(environment) },
+            notation.Contribution { suffix: ":role-policy", param: "PolicyDocument", value: policy(actions, arn) },
+        ],
+    })
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct PermissionParams {
+    priv function_name: notation.Output
+    priv statement_id: str
+    priv action: str
+    priv principal: str
+    priv source_arn: notation.Output
+}
+
+/// Lets the AWS service `principal` call the function for `source`, an ARN. `id`
+/// is the ID of the permission.
+priv fn allow_calls(id: str, function: notation.Id, principal: str, source: notation.Output) needs { Infra } {
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(),
+        kind: "aws/lambda/LambdaPermission",
+        group: .Some(notation.Group { kind: "Lambda", id: function.text() }),
+        params: notation.params(PermissionParams {
+            function_name: notation.output(lambda_resource(function), "FunctionName"),
+            statement_id: statement_id(id),
+            action: "lambda:InvokeFunction",
+            principal: principal.clone(),
+            source_arn: source.clone(),
+        }),
+        depends_on: [lambda_resource(function)],
+        // A permission has no update, so any change replaces it.
+        fixed: ["Action", "Principal", "SourceArn"],
+    })
+}
+
+/// Declares a Lambda function, with its role, policy, log group and code.
+/// Generated `<fn>.lambda` and `<fn>.lambda_with` functions call this.
+///
+/// The `notation` command builds the code, and gives the zip file its params.
+pub fn declare_lambda<E, C>(
+    default_id: str,
+    signature: notation.Signature,
+    options: LambdaOptions,
+) -> Function<E, C> needs { Infra } {
+    let name = options.id.clone() ?? default_id.clone()
+    let id = notation.checked_id("a function", name)
+    notation.Infra.offer(notation.Offer { service: "notation.aws.Env", kind: "Lambda", contributions: [] })
+    declare_function(id, options, Code.Bootstrap)
+    notation.Infra.add_function(signature.function(name, "Lambda", lambda_resource(id)))
+    Function { id }
+}
+
+priv enum Code {
+    Bootstrap
+    External(ExternalLambda)
+}
+
+priv fn declare_function(id: notation.Id, options: LambdaOptions, code: Code) needs { Infra } {
+    let name = id.text()
+    let function = lambda_resource(id)
+    let group: Option<notation.Group> = .Some(notation.Group { kind: "Lambda", id: name.clone() })
+    let log_group = notation.output("$function:log-group", "logGroupName")
+    check_range("the function $name", "timeout", options.timeout, 1, 900)
+    check_range("the function $name", "memory", options.memory, 128, 10240)
+
+    notation.Infra.declare(notation.Resource {
+        id: "$function:role",
+        kind: "aws/lambda/LambdaIamRole",
+        group: group.clone(),
+        params: notation.params(RoleParams {
+            assume_role_policy_document: notation.value(TrustPolicy {
+                version: "2012-10-17",
+                statement: [TrustStatement {
+                    sid: "AllowAssumeRole",
+                    effect: "Allow",
+                    principal: ServicePrincipal { service: "lambda.amazonaws.com" },
+                    action: "sts:AssumeRole",
+                }],
+            }).encode(),
+        }),
+        generated_name: true,
+    })
+    notation.Infra.declare(notation.Resource {
+        id: "$function:log-group",
+        kind: "aws/lambda/LambdaLogGroup",
+        group: group.clone(),
+        params: notation.params(LogGroupParams { retention_in_days: 30 }),
+        generated_name: true,
+    })
+    notation.Infra.declare(notation.Resource {
+        id: "$function:role-policy",
+        kind: "aws/lambda/LambdaRolePolicy",
+        group: group.clone(),
+        params: notation.params(PolicyParams {
+            role_name: notation.output("$function:role", "RoleName"),
+            policy_name: "$name-role-policy",
+        }),
+        fixed: ["RoleName", "PolicyName"],
+    })
+    allow(id, ["logs:CreateLogStream", "logs:PutLogEvents"], notation.Joined {
+        parts: [
+            notation.value("arn:aws:logs:*:*:log-group:"),
+            notation.value(log_group),
+            notation.value(":*"),
+        ],
+    })
+    let file = "$function:zip"
+    let runtime = "provided.al2023"
+    let handler = "bootstrap"
+    let architectures: Option<Vec<str>> = .Some(["arm64"])
+    match code {
+        .Bootstrap => notation.Infra.declare(notation.Resource {
+            id: file.clone(),
+            kind: "std/fs/Zip",
+            group: group.clone(),
+            params: Map.new(),
+        }),
+        .External(source) => {
+            runtime = source.runtime.clone()
+            architectures = .None
+            let module = match source.code {
+                .File(path) => {
+                    notation.zip(file, path, group)
+                    file_name(path)
+                },
+                .Zip(path) => {
+                    notation.file(file, path, group)
+                    file_name(path)
+                },
+                .Bundle(bundle) => {
+                    if bundle.platform != .Node {
+                        notation.Infra.refuse("$name needs a bundle for .Node")
+                    }
+                    file = bundle.resource()
+                    "index"
+                },
+            }
+            handler = "$module.${source.handler}"
+        },
+    }
+    notation.Infra.declare(notation.Resource {
+        id: function.clone(),
+        kind: "aws/lambda/LambdaFunction",
+        group: group.clone(),
+        params: notation.params(FunctionParams {
+            role: notation.output("$function:role", "Arn"),
+            package_type: "Zip",
+            code_file_path: notation.output(file, "filePath"),
+            code_sha256: notation.output(file, "fileSha256"),
+            runtime,
+            handler,
+            architectures,
+            timeout: options.timeout,
+            memory_size: options.memory,
+            logging_config: LoggingConfig { log_format: "Text", log_group },
+        }),
+        depends_on: ["$function:role", file, "$function:role-policy"],
+        generated_name: true,
+    })
+    add_variables(function, options.env)
+    add_statements(function, options.policy)
+    if options.concurrency is .Some(reserved) {
+        notation.Infra.declare(notation.Resource {
+            id: "$function:concurrency",
+            kind: "aws/lambda/LambdaFunctionConcurrency",
+            group: group.clone(),
+            params: notation.params(ConcurrencyParams {
+                function_name: notation.output(function, "FunctionName"),
+                reserved_concurrent_executions: reserved,
+            }),
+        })
+    }
+}
+
+/// Refuses a value that AWS would refuse. `owner` is what has the option.
+pub fn check_range(
+    owner: str,
+    option: str,
+    value: Option<u64>,
+    lowest: u64,
+    highest: u64,
+) needs { Infra } {
+    if value is .Some(given) && (given < lowest || given > highest) {
+        notation.Infra.refuse("$owner has $option: $given, but it must be from $lowest to $highest")
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ConcurrencyParams {
+    priv function_name: notation.Output
+    priv reserved_concurrent_executions: u64
+}
+
+/// The ID of a permission's statement, from the ID of its resource. Lambda only
+/// allows letters, digits, `-` and `_` in it, and 100 characters
+/// (packages/aws/src/resources/utils/statement-id.ts).
+pub fn statement_id(id: str) -> str {
+    let safe = std.bytes.Bytes.new()
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        let kept = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        safe.push_byte(if kept { c } else { '_' })
+    }
+    let text = safe.to_str() ?? ""
+    if text == id && id.len() <= 100 {
+        return text
+    }
+    let hash = std.crypto.sha256(std.bytes.of_str(id))
+    let end = std.enc.hex_str(hash)
+    let start = if text.len() > 87 { text[0..87].clone() } else { text }
+    "$start-${end[0..12]}"
+}

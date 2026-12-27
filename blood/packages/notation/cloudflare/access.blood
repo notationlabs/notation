@@ -1,0 +1,179 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/access/access-policy.ts
+
+@derive(std.Json, Copy, Eq)
+@std.Json(rename_all: "kebab-case")
+pub enum AccessDecision {
+    Allow
+    Deny
+    @std.Json(rename: "non_identity")
+    NonIdentity
+    Bypass
+}
+
+pub enum Approvers {
+    Emails(Vec<str>)
+    EmailList(str)
+}
+
+pub struct ApprovalGroup {
+    pub approvals_needed: u64
+    pub approvers: Approvers
+}
+
+@derive(std.Json)
+pub struct SshCapabilities {
+    pub shell: bool = false
+    pub exec: bool = false
+    pub sftp: bool = false
+    pub local_port_forwarding: bool = false
+}
+
+@derive(std.Json)
+pub struct SshRules {
+    @std.Json(omit_empty)
+    pub usernames: Vec<str> = []
+    pub allow_email_alias: bool = false
+    @std.Json(omit_empty)
+    pub capabilities: Option<SshCapabilities> = .None
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum ClipboardFormat {
+    Text
+    File
+}
+
+@derive(std.Json)
+pub struct RdpRules {
+    @std.Json(omit_empty)
+    pub allowed_clipboard_local_to_remote_formats: Vec<ClipboardFormat> = []
+    @std.Json(omit_empty)
+    pub allowed_clipboard_remote_to_local_formats: Vec<ClipboardFormat> = []
+}
+
+pub struct AccessPolicyOptions {
+    pub id: str
+    pub name: str
+    pub decision: AccessDecision
+    pub include: Vec<AccessRule>
+    pub exclude: Vec<AccessRule> = []
+    pub require: Vec<AccessRule> = []
+    pub session_duration: Option<str> = .None
+    pub purpose_justification_required: bool = false
+    pub purpose_justification_prompt: Option<str> = .None
+    pub approval_required: bool = false
+    pub approval_groups: Vec<ApprovalGroup> = []
+    pub ssh: Option<SshRules> = .None
+    pub rdp: Option<RdpRules> = .None
+}
+
+priv fn access_duration(text: str) -> bool {
+    let pos: u64 = 0
+    while pos < text.len() {
+        if !std.text.is_ascii_digit(text.byte(pos)) { return false }
+        while pos < text.len() && std.text.is_ascii_digit(text.byte(pos)) { pos += 1 }
+        if pos < text.len() && text.byte(pos) == '.' {
+            pos += 1
+            if pos == text.len() || !std.text.is_ascii_digit(text.byte(pos)) { return false }
+            while pos < text.len() && std.text.is_ascii_digit(text.byte(pos)) { pos += 1 }
+        }
+        if pos == text.len() { return false }
+        let unit = text.byte(pos)
+        pos += 1
+        if (unit == 'n' || unit == 'u' || unit == 'm') && pos < text.len() && text.byte(pos) == 's' {
+            pos += 1
+        } else if unit != 'h' && unit != 'm' && unit != 's' {
+            return false
+        }
+    }
+    true
+}
+
+priv fn access_list_id(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if text.byte(i) != '-' { return false }
+        } else if !std.text.is_ascii_hexdigit(text.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn approval_group(group: ApprovalGroup) -> std.json.Value needs { notation.Infra } {
+    let count = group.approvals_needed
+    if count == 0 { notation.Infra.refuse("An Access approval group needs at least one approval") }
+    let (key, value) = match group.approvers {
+        .Emails(emails) => {
+            if count > emails.len() || emails.is_empty() || emails.any({ email => !access_email(email) }) {
+                notation.Infra.refuse("Give the approval group at least $count valid email addresses")
+            }
+            ("email_addresses", notation.value(emails))
+        },
+        .EmailList(id) => {
+            if !access_list_id(id) { notation.Infra.refuse("Give the approval group the UUID of a Gateway email list") }
+            ("email_list_uuid", notation.value(id))
+        },
+    }
+    object([("approvals_needed", notation.value(count)), (key, value)])
+}
+
+priv fn connection_rules(ssh: Option<SshRules>, rdp: Option<RdpRules>) -> std.json.Value needs { notation.Infra } {
+    if ssh is .Some(rules) {
+        if (rules.usernames.is_empty() && !rules.allow_email_alias) || rules.usernames.any({ name => name.is_empty() }) {
+            notation.Infra.refuse("Give the SSH rule a Unix username or allow the visitor's email alias")
+        }
+        if rules.capabilities is .Some(c) && !c.shell && !c.exec && !c.sftp && !c.local_port_forwarding {
+            notation.Infra.refuse("Enable at least one SSH capability")
+        }
+    }
+    object([("ssh", notation.value(ssh)), ("rdp", notation.value(rdp))])
+}
+
+/// Declares a reusable Access policy. The result is its Cloudflare policy
+/// ID. A policy takes effect when an Access application uses it.
+pub fn access_policy(options: AccessPolicyOptions) -> notation.Output needs { Infra } {
+    let id = options.id.clone()
+    if options.name.trim().is_empty() || options.name.len() > 150 {
+        notation.Infra.refuse("Give $id a nonblank policy name of up to 150 UTF-8 bytes")
+    }
+    if options.include.is_empty() { notation.Infra.refuse("Give $id at least one include rule") }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("PolicyName", notation.value(options.name))
+    params.insert("Decision", notation.value(options.decision))
+    for (key, rules) in [("Include", options.include.clone()), ("Exclude", options.exclude.clone()), ("Require", options.require.clone())] {
+        if !rules.is_empty() {
+            params.insert(key.clone(), notation.value([access_rule(options.decision, key, rule) for rule in rules]))
+        }
+    }
+    if options.session_duration is .Some(duration) {
+        if !access_duration(duration) { notation.Infra.refuse("Give $id a session duration such as 2h45m") }
+        params.insert("SessionDuration", notation.value(duration))
+    }
+    if options.purpose_justification_required {
+        if options.decision != .Allow { notation.Infra.refuse("Only an allow policy can require a reason for access") }
+        params.insert("PurposeJustificationRequired", notation.value(true))
+    }
+    if options.purpose_justification_prompt is .Some(prompt) {
+        if prompt.len() > 500 { notation.Infra.refuse("Use up to 500 UTF-8 bytes in the justification prompt of $id") }
+        params.insert("PurposeJustificationPrompt", notation.value(prompt))
+    }
+    if options.approval_required {
+        if !options.purpose_justification_required { notation.Infra.refuse("Require a reason before requiring approval for $id") }
+        params.insert("ApprovalRequired", notation.value(true))
+    }
+    if !options.approval_groups.is_empty() {
+        if !options.approval_required { notation.Infra.refuse("Set approval_required to true for the approval groups of $id") }
+        params.insert("ApprovalGroups", notation.value([approval_group(group) for group in options.approval_groups]))
+    }
+    if options.ssh.is_some() || options.rdp.is_some() {
+        params.insert("ConnectionRules", connection_rules(options.ssh, options.rdp))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/access/AccessPolicy", params, fixed: ["AccountId"],
+    })
+    notation.output(id, "PolicyId")
+}

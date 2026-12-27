@@ -47,15 +47,17 @@ The `notation` binary exposes these commands:
 | Command | Purpose |
 | :--- | :--- |
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and creates, updates and deletes resources to match your code |
-| [`notation state deploy`](../core/state.md#remote-state-managed-cloudflare-store) | Provisions or upgrades a managed state store without deploying the app |
+| [`notation state deploy`](./state-deploy.md) | Provisions or upgrades a managed state store without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying infrastructure |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse dependency order |
 | [`notation watch`](./watch.md) | Watches project files and automatically rebuilds and redeploys changes |
 | [`notation compile`](./compile.md) | Bundles infrastructure and runtime modules into `dist/` without resolving a stage |
+| [Testing locally](./testing.md) | Runs a handler test and checks the declarations |
+| [`notation graph`](./graph.md) | Exposes the evaluated graph and resolves parameters for tools |
 | [`notation dashboard`](./dashboard.md) | Starts a local web UI on port `6682` to inspect live stage state |
 | [`notation viz`](./viz.md) | Evaluates the infrastructure graph for a stage and prints a Mermaid Live Editor URL |
 
-Remote stores require a [state token](../core/state.md#remote-state-state-token). With `state: false`, only `compile`, `deploy`, `watch`, and `viz` work.
+Remote stores require a [state token](../core/state.md#remote-state-state-token). With `state: false`, only `compile`, `deploy`, `watch`, `graph`, and `viz` work.
 
 ## Shared flags
 

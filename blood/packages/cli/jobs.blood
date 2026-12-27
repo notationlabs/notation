@@ -1,0 +1,234 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/{apply-graph,delete-graph}.ts
+
+/// A bucket setting or a Worker's triggers can require a read before a
+/// write. Serialize the check and write together for each name. A computed
+/// name could match any earlier one, so its write waits for all of them.
+priv struct SettingChanges {
+    priv field: str
+    priv last: Map<str, u64> = Map.new()
+    priv computed: Option<u64> = .None
+}
+
+priv fn SettingChanges.chain(
+    mut queue: SettingChanges, mut job: Job, index: u64, params: Map<str, std.json.Value>,
+) {
+    if queue.computed is .Some(earlier) && earlier != index {
+        wait_for_job(mut job, earlier, false)
+    }
+    let .Some(name) = (params.get_cloned(queue.field) ?? .Null).as_str() else {
+        for name in queue.last.keys_view() {
+            if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
+                wait_for_job(mut job, earlier, false)
+            }
+        }
+        queue.last = Map.new()
+        queue.computed = .Some(index)
+        return
+    }
+    if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
+        wait_for_job(mut job, earlier, false)
+    }
+    queue.last.insert(name, index)
+}
+
+priv fn SettingChanges.previous(mut queue: SettingChanges, mut job: Job, index: u64, record: Record) {
+    queue.chain(mut job, index, record.params)
+    for old in record.retired {
+        queue.chain(mut job, index, old.params)
+    }
+}
+
+priv fn apply_jobs(
+    units: Vec<Unit>, wanted: notation.Manifest, records: Vec<Record>, blocked: Map<str, Vec<str>>,
+) -> Vec<Job> needs { Cloud } fails { PlanError } {
+    let index: Map<str, u64> = Map.new()
+    let jobs: Vec<Job> = []
+    let buckets = SettingChanges { field: "BucketName" }
+    let triggers = SettingChanges { field: "ScriptName" }
+    let changes: Map<str, u64> = Map.new()
+    let tokens: Set<str> = Set.new()
+    for resource in wanted.resources {
+        if Cloud.kind(resource.kind, resource.params) is .Some(kind) && !kind.source && !kind.credentials.is_empty() {
+            tokens.insert(resource.id.clone())
+        }
+    }
+    let consumers: Map<str, u64> = Map.new()
+    for i in 0..units.len() {
+        let job = Job { id: std.text.join(units[i].members, ", ") }
+        for id in units[i].members {
+            let resource = declaration(wanted, id)?
+            for parent in resource.depends_on {
+                if index.get_cloned(parent) is .Some(earlier) {
+                    wait_for_job(mut job, earlier, true)
+                }
+                // A new consumer or drift can require a rotation. The next
+                // consumer of that token must see the new version.
+                if tokens.contains(parent) {
+                    if consumers.get_cloned(parent) is .Some(earlier) && earlier != i {
+                        wait_for_job(mut job, earlier, false)
+                    }
+                    consumers.insert(parent.clone(), i)
+                }
+            }
+            if bucket_setting(resource.kind) {
+                buckets.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    buckets.previous(mut job, i, old)
+                }
+            } else if resource.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
+                triggers.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    triggers.previous(mut job, i, old)
+                }
+            }
+            // Two replacements can both need to delete the same route.
+            let writes = blocked.get_cloned(id) ?? []
+            writes.push(id.clone())
+            for record in writes {
+                if changes.get_cloned(record) is .Some(earlier) && earlier != i {
+                    wait_for_job(mut job, earlier, index.contains(record))
+                }
+                changes.insert(record.clone(), i)
+            }
+        }
+        for id in units[i].members {
+            index.insert(id.clone(), i)
+        }
+        jobs.push(move job)
+    }
+    jobs
+}
+
+/// Each member runs twice only if it needs a placeholder. Keep both passes
+/// together so a resource outside the cycle sees the finished outputs.
+priv fn apply_unit(
+    unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>>,
+) needs { Tools } fails { EngineError, PlanError } {
+    let created: Set<str> = Set.new()
+    let first = evaluation.clone()
+    first.placeholders = unit.placeholders.clone()
+    for id in unit.members {
+        let resource = declaration(wanted, id)?
+        let placeholder = unit.placeholders.contains(id)
+        first.exclude = if placeholder { unit.members.clone() } else { [] }
+        if placeholder {
+            resource.depends_on = first_edges(resource, unit.members)
+        }
+        if apply(resource, wanted, options, first, false, false)? && placeholder {
+            created.insert(id.clone())
+        }
+        if rotate.get_cloned(id) is .Some(names) {
+            for name in names {
+                let _ = obtain_token(Credential { id: id.clone(), name: name.clone() })?
+            }
+        }
+    }
+    first.exclude = []
+    for id in unit.placeholders {
+        let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
+    }
+}
+
+priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
+    let links = [Link { id: r.id.clone(), depends_on: edges.get_cloned(r.id) ?? [] } for r in order]
+    let loops: Map<str, u64> = Map.new()
+    let groups = components(links)
+    for i in 0..groups.len() {
+        for id in groups[i] {
+            loops.insert(id.clone(), i)
+        }
+    }
+    let jobs: Vec<Job> = []
+    let buckets = SettingChanges { field: "BucketName" }
+    let triggers = SettingChanges { field: "ScriptName" }
+    let index: Map<str, u64> = Map.new()
+    let previous: Map<u64, u64> = Map.new()
+    for i in 0..order.len() {
+        let record = order[i]
+        let job = Job { id: record.id.clone() }
+        if loops.get_cloned(record.id) is .Some(group) {
+            if previous.get_cloned(group) is .Some(earlier) {
+                wait_for_job(mut job, earlier, false)
+            }
+            previous.insert(group, i)
+        }
+        if bucket_setting(record.kind) {
+            buckets.previous(mut job, i, record)
+        } else if record.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
+            triggers.previous(mut job, i, record)
+        }
+        index.insert(record.id.clone(), i)
+        jobs.push(move job)
+    }
+    // The serial order has already broken each loop. Within one loop try
+    // the next deletion even when the provider refused the previous one.
+    for i in 0..links.len() {
+        let link = links[i]
+        for parent in link.depends_on {
+            if index.get_cloned(parent) is .Some(later) && later > i {
+                let blocks = loops.get_cloned(parent) != loops.get_cloned(link.id)
+                wait_for_job(mut jobs[later], i, blocks)
+            }
+        }
+    }
+    jobs
+}
+
+priv enum Work {
+    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>> }
+    Delete { order: Vec<Record>, in_code: Map<str, Vec<str>>, destroying: bool }
+}
+
+priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
+    try {
+        match work {
+            .Apply { units, wanted, options, evaluation, rotate } => apply_unit(units[i], wanted, options, evaluation, rotate)?,
+            .Delete { order, in_code, destroying } => {
+                let record = order[i]
+                let reason: Removal = if destroying {
+                    .Destroy
+                } else if in_code.contains(record.id) {
+                    .Retired
+                } else {
+                    check_namespace_loss(record, Map.new(), false)?
+                    .Orphan
+                }
+                delete_record(record, in_code, reason)?
+            },
+        }
+        Outcome.Done
+    } catch {
+        EngineError { message, stop } => if stop { .Stopped(message) } else { .Failed(message) },
+        PlanError { message } => .Failed(message),
+    }
+}
+
+priv fn cleanup(
+    records: Vec<Record>, wanted: notation.Manifest, destroying: bool, limit: u64,
+) needs { Tools } fails { EngineError, PlanError } {
+    let in_code: Set<str> = Set.new()
+    if !destroying {
+        for resource in wanted.resources {
+            in_code.insert(resource.id.clone())
+        }
+    }
+    let pending = sweep(records, in_code, destroying, wanted)?
+    let order: Vec<Record> = []
+    for record in pending.order {
+        if pending.missing.get_cloned(record.id) is .Some(kept) {
+            Progress.event(Event {
+                level: "warn", event: "reconciler.orphan-deletion.skipped",
+                reason: "resource-type-not-registered",
+                workflow: if destroying { "destroy" } else { "deploy" },
+                resource_id: record.id.clone(), resource_type: record.kind.clone(),
+                kept_dependencies: .Some(move kept),
+            })
+        } else if !pending.kept.contains(record.id) {
+            order.push(record.clone())
+        }
+    }
+    let jobs = delete_jobs(order, pending.edges)
+    run_jobs(jobs, limit, .Delete { order: move order, in_code: declared_edges(wanted), destroying })?
+}

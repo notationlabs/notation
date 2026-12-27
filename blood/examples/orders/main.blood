@@ -1,0 +1,15 @@
+namespace orders
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let app = notation.App {
+        name: "orders",
+        default_stage: "dev",
+        typescript_cli: "../../../packages/cli/dist/index.js",
+    }
+    provide {
+        notation.aws.Provider.Program,
+        notation.Infra.Program(app),
+    } {
+        infra()
+    }
+}

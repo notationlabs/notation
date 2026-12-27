@@ -1,0 +1,133 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/workers/worker.ts, resolveBindings
+
+pub enum Binding {
+    Text(str)
+    Output(notation.Output)
+    Joined(notation.Joined)
+    Derived(notation.Derived)
+    Json(std.json.Value)
+    Secret(notation.Credential)
+    /// A stateless Worker uses this value when it first takes ownership.
+    InitialSecret(notation.Credential)
+    /// The Worker initializes a deferred writer during installation.
+    GenerateSecret { destination: notation.Credential, bytes: u64 }
+    Service(str)
+    DurableObject(DurableObject)
+    Kv(Namespace)
+    R2(Bucket)
+    StoreSecret(StoredSecret)
+    WorkerLoader
+    VersionMetadata
+}
+
+priv struct Resolved {
+    priv bindings: Vec<std.json.Value> = []
+    priv text: Vec<std.json.Value> = []
+    priv services: Vec<std.json.Value> = []
+    priv secrets: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn binding(kind: str, name: str, properties: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("type", notation.value(kind))
+    fields.insert("name", notation.value(name))
+    for (key, value) in properties {
+        fields.insert(key.clone(), value.clone())
+    }
+    notation.value(fields)
+}
+
+priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notation.Infra } {
+    let result = Resolved {}
+    let names: Set<str> = Set.new()
+    for (name, value) in items {
+        if name.is_empty() || !names.insert(name.clone()) {
+            notation.Infra.refuse("Each Worker binding needs a distinct name. Check \"$name\".")
+            continue
+        }
+        match value {
+            .Text(text) => result.bindings.push(binding("plain_text", name, [("text", notation.value(text))])),
+            .Json(json) => result.bindings.push(binding("json", name, [("json", json.clone())])),
+            .Output(ref) => result.text.push(binding("plain_text", name, [("text", notation.value(ref))])),
+            .Joined(parts) => result.text.push(binding("plain_text", name, [("text", notation.value(parts))])),
+            .Derived(mapped) => result.text.push(binding("plain_text", name, [("text", notation.value(mapped))])),
+            .Secret(ref) => result.secrets.insert(name.clone(), notation.value(ref)),
+            .InitialSecret(ref) => result.secrets.insert(name.clone(), object([("secret", notation.value(ref))])),
+            .GenerateSecret { destination, bytes } => result.secrets.insert(name.clone(), object([
+                ("secret", notation.value(destination)),
+                ("initialValue", notation.random_value(bytes)),
+            ])),
+            .Service(id) => result.services.push(binding("service", name, [
+                ("service", notation.value(notation.output("worker:$id", "ScriptName"))),
+            ])),
+            .DurableObject(ns) => result.bindings.push(binding("durable_object_namespace", name, [
+                ("$$namespace", notation.value(ns.id.text())),
+            ])),
+            .Kv(ns) => result.bindings.push(binding("kv_namespace", name, [
+                ("namespace_id", notation.value(notation.output(ns.id.text(), "NamespaceId"))),
+            ])),
+            .R2(bucket) => {
+                let fields: Vec<(str, std.json.Value)> = [
+                    ("bucket_name", notation.value(notation.output(bucket.id.text(), "BucketName"))),
+                ]
+                if bucket.jurisdiction != .Default {
+                    fields.push(("jurisdiction", notation.value(bucket.jurisdiction)))
+                }
+                result.bindings.push(binding("r2_bucket", name, fields))
+            },
+            .StoreSecret(secret) => result.bindings.push(binding("secrets_store_secret", name, [
+                ("store_id", notation.value(notation.output(secret.id.text(), "StoreId"))),
+                ("secret_name", notation.value(notation.output(secret.id.text(), "Name"))),
+            ])),
+            .WorkerLoader => result.bindings.push(binding("worker_loader", name, [])),
+            .VersionMetadata => result.bindings.push(binding("version_metadata", name, [])),
+        }
+    }
+    result
+}
+
+priv fn contribute_bindings(script: str, resolved: Resolved) needs { notation.Infra } {
+    if !resolved.text.is_empty() {
+        notation.Infra.append(script, "Bindings", notation.value(resolved.text), .Together)
+    }
+    for item in resolved.services {
+        let items: Vec<std.json.Value> = [item.clone()]
+        notation.Infra.contribute(script, "Bindings", notation.value(items))
+    }
+}
+
+pub fn Endpoint.script_name<E>(worker: Endpoint<E>) -> notation.Output {
+    notation.output("worker:${worker.id}", "ScriptName")
+}
+
+pub fn Endpoint.url<E>(worker: Endpoint<E>) -> notation.Output {
+    notation.output("worker:${worker.id}:subdomain", "Url")
+}
+
+/// Other infra code can add bindings once the Worker is declared.
+pub fn Endpoint.add_bindings<E>(worker: Endpoint<E>, items: Vec<(str, Binding)>) needs { notation.Infra } {
+    let script = "worker:${worker.id}"
+    let resolved = resolved_bindings(items)
+    if !resolved.bindings.is_empty() {
+        notation.Infra.append(script, "Bindings", notation.value(resolved.bindings), .Config)
+    }
+    if !resolved.secrets.is_empty() {
+        notation.Infra.contribute(script, "Secrets", notation.value(resolved.secrets))
+    }
+    contribute_bindings(script, resolved)
+}
+
+priv fn tail_consumers(id: str, consumers: Vec<str>) needs { notation.Infra } {
+    let seen: Set<str> = Set.new()
+    for other in consumers {
+        if id == other {
+            notation.Infra.refuse("$id cannot receive its own tail events")
+        } else if seen.insert(other.clone()) {
+            let entry = object([("service", notation.value(notation.output("worker:$other", "ScriptName")))])
+            let items: Vec<std.json.Value> = [entry]
+            notation.Infra.contribute("worker:$id", "TailConsumers", notation.value(items))
+        }
+    }
+}
