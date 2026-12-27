@@ -115,7 +115,11 @@ To replace a resource even when its code hasn't changed, plan the replacement fi
 notation plan --live --replace sqs-queue:orders
 ```
 
-The plan shows the resources that depend on the queue and prints a deploy command. It includes a short hash, such as `--replace sqs-queue:orders@6df051bc`. Use the command from your plan. Deploy checks the hash while it holds the lock. If someone has replaced the queue since you made the plan, deploy stops.
+The readable plan shows the resources that depend on the queue and prints a deploy command. It includes a short hash, such as `--replace sqs-queue:orders@6df051bc`. Use the command from your plan. Deploy checks the hash while it holds the lock. If someone has replaced the queue since you made the plan, deploy stops.
+
+Sometimes the provider needs a dependent deleted first. For instance, replacing an integration can require deleting a route and creating it again. The route's `replacedDependency` in the JSON plan names the resource that caused the replacement. Deploy checks the whole group for data loss before deleting any member.
+
+When a provider can break references by deleting a resource, look for `brokenDependents` in the plan. It lists the resources whose references may stop working until deploy updates them.
 
 You can give `--replace` more than once. Replacing a KV namespace or an R2 bucket also requires `--override-loss-protection <id>` for that resource. The override only applies to a replacement you request explicitly. It doesn't allow a change to an immutable setting.
 

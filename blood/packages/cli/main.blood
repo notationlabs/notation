@@ -336,7 +336,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
                     Progress.line(std.json.encode(plan))
                 } else {
                     Progress.line("Planning $deployment\n")
-                    Progress.line(show_plan(plan))
+                    Progress.line(show_plan(plan, request.options.credentials))
                     if !request.options.replace.is_empty() || !request.options.credentials.is_empty() {
                         Progress.line("\nTo deploy this plan:\n  ${override_command(request, wanted.stage, .Some(plan.clone()))?}")
                     }

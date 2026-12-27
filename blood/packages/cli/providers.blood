@@ -160,6 +160,14 @@ priv struct ProviderChange {
 }
 
 @derive(std.Json)
+priv struct ProviderCascade {
+    priv op: str = "cascade"
+    priv id: str
+    priv previous: Map<str, std.json.Value>
+    priv params: Map<str, std.json.Value>
+}
+
+@derive(std.Json)
 priv struct ProviderOrphan {
     priv op: str = "orphan"
     priv record: Record

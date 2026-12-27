@@ -19,6 +19,7 @@ import {
 } from "@notation/resource";
 import {
   addCredentialMarkers,
+  assertChangeAllowed,
   assertOrphanDeleteAllowed,
   assertOverrides,
   getChangedCredentials,
@@ -95,6 +96,12 @@ export type ProviderRequest =
   | { op: "bind"; marker: CredentialMarker; value: string }
   | { op: "reveal"; marker: CredentialMarker }
   | { op: "orphan"; record: StateNode }
+  | {
+      op: "cascade";
+      id: string;
+      previous: DurableObject;
+      params: DurableObject;
+    }
   | { op: "placeholder"; id: string; peers: string[] }
   | {
       op: "name";
@@ -214,6 +221,13 @@ export function providerSession(
     }
     if (request.op === "orphan") {
       assertOrphanDeleteAllowed(registry, request.record);
+      return {};
+    }
+    if (request.op === "cascade") {
+      const { id, previous, params } = request;
+      assertChangeAllowed(id, inCode(id).rejectChange, previous, params, {
+        replace: true,
+      });
       return {};
     }
     if (request.op === "name") {
@@ -350,6 +364,7 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     finds: Boolean(resource.find),
     findOnRecoveryOnly: Boolean(resource.findOnRecoveryOnly),
     blocks: blocks ?? [],
+    checksChanges: Boolean(resource.rejectChange),
     createFirst: Boolean(resource.replaceCreatesFirst || physical.length),
     deleteTakesDependents: Boolean(resource.deleteTakesDependents),
     readLagsCreate: Boolean(resource.readLagsCreate),

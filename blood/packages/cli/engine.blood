@@ -85,7 +85,7 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
     let evaluation = snapshot(wanted, records, true)?
     finish_state_reads(records, mut evaluation)?
     prefetch_sources(wanted, evaluation)?
-    let blocked = cascades(records)
+    let blocked = cascades(records, wanted)
     let units = ordered_units(wanted, blocked)?
     let jobs = apply_jobs(units, wanted, records, blocked)?
     run_jobs(jobs, options.concurrency, .Apply {
@@ -107,7 +107,7 @@ priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fa
     cleanup(records, wanted, true, limit)?
 }
 
-priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } fails { EngineError } {
+priv fn delete_retired(record: Record, in_code: Map<str, Vec<str>>) needs { Tools } fails { EngineError } {
     if record.retired.is_empty() {
         return
     }
@@ -128,7 +128,7 @@ priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } f
             outputs: old.output.clone(),
         }
         operation(i, "delete", "start", reason: "retired")
-        delete_instance(i, in_code)?
+        delete_instance(i, in_code, true)?
         State.write(left)?
         operation(i, "delete", "success", reason: "retired")
     }
@@ -136,7 +136,7 @@ priv fn delete_retired(record: Record, in_code: Vec<str> = []) needs { Tools } f
 
 /// For a retired instance, the resources still in code have already
 /// moved to the replacement. Retired peers can still refer to it.
-priv fn dependents_of(i: notation.Instance, moved: Vec<str>) -> Vec<notation.Instance> needs { Cloud, State } fails { EngineError } {
+priv fn dependents_of(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Instance> needs { Cloud, State } fails { EngineError } {
     let out: Vec<notation.Instance> = []
     let kind = Cloud.kind(i.kind, i.params) ?? return out
     if !kind.delete_takes_dependents {
@@ -146,8 +146,7 @@ priv fn dependents_of(i: notation.Instance, moved: Vec<str>) -> Vec<notation.Ins
         if record.id == i.id {
             continue
         }
-        let pending = record.pending_update is .Some(change) && change.depends_on.contains(i.id)
-        if !moved.contains(record.id) && (record.depends_on.contains(i.id) || pending) {
+        if !(retired && in_code.contains(record.id)) && record.current_edges(in_code).contains(i.id) {
             out.push(record.instance())
         }
         for old in record.retired {
@@ -162,8 +161,8 @@ priv fn dependents_of(i: notation.Instance, moved: Vec<str>) -> Vec<notation.Ins
     out
 }
 
-priv fn delete_instance(i: notation.Instance, moved: Vec<str> = []) needs { Cloud, State, Progress } fails { EngineError } {
-    let dependents = dependents_of(i, moved)?
+priv fn delete_instance(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool = false) needs { Cloud, State, Progress } fails { EngineError } {
+    let dependents = dependents_of(i, in_code, retired)?
     State.renew()?
     try { Cloud.delete(i, dependents)? } catch {
         // It is gone already.
@@ -172,7 +171,7 @@ priv fn delete_instance(i: notation.Instance, moved: Vec<str> = []) needs { Clou
     }
 }
 
-priv fn delete_record(record: Record, dependency: str = "") needs { Tools } fails { EngineError } {
+priv fn delete_record(record: Record, in_code: Map<str, Vec<str>>, dependency: str = "") needs { Tools } fails { EngineError } {
     if record.category == "credential-source" {
         State.remove(record.id)?
         return
@@ -201,10 +200,8 @@ priv fn delete_record(record: Record, dependency: str = "") needs { Tools } fail
             operation(i, "delete", "skip", reason: "key-unknown")
             return
         }
-        delete_instance(i)?
-    } else {
-        delete_instance(i)?
     }
+    delete_instance(i, in_code)?
     State.remove(i.id)?
     operation(i, "delete", "success", detail)
 }
@@ -355,7 +352,7 @@ priv fn apply(
             if !same_ids(record.depends_on, resource.depends_on)
                 || record.provider != provider
                 || record.group != resource.group {
-                record.depends_on = resource.depends_on.clone()
+                record.depends_on = .Some(resource.depends_on.clone())
                 record.provider = move provider
                 record.group = resource.group.clone()
                 State.write(record)?
@@ -373,7 +370,7 @@ priv fn apply(
                 assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
                 FrontEnd.check(resource, params, placeholder)?
             }
-            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over)?
+            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over, options, evaluation)?
         }
         took_over = true
     }
@@ -383,25 +380,23 @@ priv fn apply(
 priv fn replace(
     resource: notation.Resource, wanted: notation.Manifest, record: Record,
     config: Map<str, std.json.Value>, params: Map<str, std.json.Value>, order: ReplaceOrder, late: bool,
-) -> Option<Record> needs { Tools } fails { EngineError } {
+    options: DeployOptions, evaluation: Evaluation,
+) -> Option<Record> needs { Tools } fails { EngineError, PlanError } {
     if order == .CreateFirst {
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
             config: record.config.clone(),
             params: record.params.clone(),
             output: record.output.clone(),
-            depends_on: record.needs(),
+            depends_on: record.current_edges(declared_edges(wanted)),
             retired_at: now(),
         })
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
-    if late && cascades(State.records()?).contains(record.id) {
-        fail EngineError { message: "Cannot replace ${record.id} after takeover. Its dependents block deletion." }
-    }
-    let in_code = [r.id.clone() for r in wanted.resources]
-    delete_blockers(record, in_code)?
+    let in_code = declared_edges(wanted)
+    delete_blockers(record, wanted, in_code, options, evaluation, late)?
     delete_retired(record, in_code)?
-    delete_record(record)?
+    delete_record(record, in_code)?
     let replaced = record.clone()
     replaced.retired = []
     create(resource, config, params, [], .None, .Some(move replaced))?
@@ -426,8 +421,14 @@ priv fn saved(kind: str, params: Map<str, std.json.Value>) -> Map<str, std.json.
     out
 }
 
-priv fn same_ids(a: Vec<str>, b: Vec<str>) -> bool {
-    std.text.join(a, "\n") == std.text.join(b, "\n")
+priv fn same_ids(a: Option<Vec<str>>, b: Vec<str>) -> bool {
+    if a is .Some(ids) && ids.len() == b.len() {
+        for i in 0..ids.len() {
+            if ids[i] != b[i] { return false }
+        }
+        return true
+    }
+    false
 }
 
 priv fn make_name(
@@ -463,28 +464,6 @@ priv fn assign_names(
         params.insert(rule.param.clone(), name)
     }
     fill_names(raw, mut params)
-}
-
-/// Deletes the resources that the cloud doesn't let `record` be deleted before.
-/// Deploy comes to them later, and makes them again.
-priv fn delete_blockers(record: Record, in_code: Vec<str>) needs { Tools } fails { EngineError } {
-    for other in State.records()? {
-        if other.category == "credential-source" {
-            continue
-        }
-        let kind = Cloud.kind(other.kind, other.params) ?? fail EngineError { message: "Unknown type ${other.kind} of ${other.id}" }
-        if !kind.blocks.contains(record.kind) || !other.needs().contains(record.id) {
-            continue
-        }
-        let pending = other.pending_update is .Some(update) && update.depends_on.contains(record.id)
-        if other.depends_on.contains(record.id) || pending {
-            delete_blockers(other, in_code)?
-            delete_retired(other, in_code)?
-            delete_record(other, record.id)?
-        } else {
-            delete_retired(other, in_code)?
-        }
-    }
 }
 
 /// See operation.create and durable/unfinished-read in the reconciler.
@@ -622,7 +601,7 @@ priv fn update(
         config: fields.config,
         params: saved(resource.kind, fields.params),
         output: move output,
-        depends_on: resource.depends_on.clone(),
+        depends_on: .Some(resource.depends_on.clone()),
         last_operation: .Update,
         last_operation_at: now(),
         needs_read: kind.reads,

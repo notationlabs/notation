@@ -167,7 +167,7 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
 
 priv enum Work {
     Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>> }
-    Delete { order: Vec<Record>, in_code: Vec<str>, destroying: bool }
+    Delete { order: Vec<Record>, in_code: Map<str, Vec<str>>, destroying: bool }
 }
 
 priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
@@ -177,11 +177,11 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
             .Delete { order, in_code, destroying } => {
                 let record = order[i]
                 delete_retired(record, in_code)?
-                if !in_code.contains(record.id) {
+                if destroying || !in_code.contains(record.id) {
                     if !destroying {
                         check_namespace_loss(record, Map.new(), false)?
                     }
-                    delete_record(record)?
+                    delete_record(record, in_code)?
                 }
             },
         }
@@ -217,6 +217,5 @@ priv fn cleanup(
         }
     }
     let jobs = delete_jobs(order, pending.edges)
-    let moved = [id.clone() for id in in_code.items_view()]
-    run_jobs(jobs, limit, .Delete { order: move order, in_code: move moved, destroying })?
+    run_jobs(jobs, limit, .Delete { order: move order, in_code: declared_edges(wanted), destroying })?
 }

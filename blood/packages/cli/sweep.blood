@@ -32,10 +32,11 @@ priv fn sweep(
     records: Vec<Record>, in_code: Set<str>, destroying: bool, wanted: notation.Manifest,
 ) -> Sweep needs { Cloud } fails { PlanError } {
     let edges: Map<str, Vec<str>> = Map.new()
+    let declared = declared_edges(wanted)
     let swept: Vec<Record> = []
     for record in records {
         if destroying || !in_code.contains(record.id) {
-            edges.insert(record.id.clone(), record.needs())
+            edges.insert(record.id.clone(), record.needs(declared))
         } else if !record.retired.is_empty() {
             let dependencies: Vec<str> = []
             for old in record.retired {

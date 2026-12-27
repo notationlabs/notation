@@ -22,7 +22,10 @@ pub struct Record {
     pub params: Map<str, std.json.Value>
     /// What the cloud returned.
     pub output: Map<str, std.json.Value> = Map.new()
-    pub depends_on: Vec<str> = []
+    /// Older records may omit the field. An explicit empty list means
+    /// the deployed resource has no dependencies.
+    @std.Json(omit_empty)
+    pub depends_on: Option<Vec<str>> = .None
     /// An update that started. The cloud may have the old or the new values.
     @std.Json(omit_empty)
     pub pending_update: Option<PendingUpdate> = .None
@@ -214,15 +217,31 @@ pub fn Record.instance(r: Record) -> notation.Instance needs { Cloud } {
     }
 }
 
-/// The resources that this one may use, with those of an update that didn't
-/// finish and of the old instances.
-pub fn Record.needs(r: Record) -> Vec<str> {
-    let out = r.depends_on.clone()
+priv fn declared_edges(wanted: notation.Manifest) -> Map<str, Vec<str>> {
+    let edges: Map<str, Vec<str>> = Map.new()
+    for resource in wanted.resources {
+        edges.insert(resource.id.clone(), resource.depends_on.clone())
+    }
+    edges
+}
+
+/// During an interrupted update either set of dependencies may be in use.
+pub fn Record.current_edges(r: Record, declared: Map<str, Vec<str>>) -> Vec<str> {
+    let out = r.depends_on.clone() ?? declared.get_cloned(r.id) ?? []
     if r.pending_update is .Some(update) {
         for id in update.depends_on {
-            out.push(id.clone())
+            if !out.contains(id) {
+                out.push(id.clone())
+            }
         }
+        out.sort()
     }
+    out
+}
+
+/// The resources used by the current and retired instances.
+pub fn Record.needs(r: Record, declared: Map<str, Vec<str>> = Map.new()) -> Vec<str> {
+    let out = r.current_edges(declared)
     for old in r.retired {
         for id in old.depends_on {
             out.push(id.clone())

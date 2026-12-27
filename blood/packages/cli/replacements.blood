@@ -2,46 +2,157 @@ namespace notation.cli
 
 // TypeScript: packages/reconciler/src/{apply-graph,delete-cascade}.ts
 
-/// All records a delete-first replacement might need to delete, including
-/// retired instances and the edges of an interrupted update.
-priv fn cascades(records: Vec<Record>) -> Map<str, Vec<str>> needs { Cloud } {
+/// An update can move a route off its old integration. A retired route
+/// can still block deletion of that integration until the sweep.
+priv struct UseGraph {
+    priv current: Map<str, Vec<str>> = Map.new()
+    priv retired: Map<str, Vec<str>> = Map.new()
+    priv types: Map<str, str> = Map.new()
+    priv blocks: Map<str, Vec<str>> = Map.new()
+}
+
+priv fn uses(records: Vec<Record>, declared: Map<str, Vec<str>>) -> UseGraph needs { Cloud } {
+    let graph = UseGraph {}
+    for record in records {
+        graph.types.insert(record.id.clone(), record.kind.clone())
+        graph.current.insert(record.id.clone(), record.current_edges(declared))
+        if !record.retired.is_empty() {
+            let old: Vec<str> = []
+            for instance in record.retired {
+                old.append_cloned(instance.depends_on)
+            }
+            graph.retired.insert(record.id.clone(), move old)
+        }
+        if record.category != "credential-source" && Cloud.kind(record.kind, record.params) is .Some(kind)
+            && !kind.blocks.is_empty() {
+            graph.blocks.insert(record.id.clone(), kind.blocks.clone())
+        }
+    }
+    graph
+}
+
+priv fn record_use(mut graph: UseGraph, node: PlanNode) {
+    if node.replace_order == .Some(.CreateFirst) {
+        let old = graph.retired.get_cloned(node.id) ?? []
+        old.append_move(graph.current.get_cloned(node.id) ?? [])
+        graph.retired.insert(node.id.clone(), move old)
+    } else if node.replace_order == .Some(.DeleteFirst) {
+        let _ = graph.retired.remove(node.id)
+    }
+    graph.current.insert(node.id.clone(), node.depends_on.clone())
+}
+
+priv fn restrictions(graph: UseGraph, retired: bool) -> Map<str, Vec<str>> {
     let direct: Map<str, Vec<str>> = Map.new()
-    let types: Map<str, str> = Map.new()
-    for record in records {
-        types.insert(record.id.clone(), record.kind.clone())
-    }
-    for record in records {
-        let .Some(kind) = Cloud.kind(record.kind, record.params) else { continue }
-        if kind.blocks.is_empty() {
-            continue
+    for id in graph.blocks.keys_view() {
+        let kinds = graph.blocks.get_cloned(id) ?? []
+        let edges = graph.current.get_cloned(id) ?? []
+        if retired && graph.retired.get_view(id) is .Some(old) {
+            edges.append_cloned(old)
         }
-        for id in record.needs() {
-            if types.get_cloned(id) is .Some(parent) && kind.blocks.contains(parent) {
-                let list = direct.get_cloned(id) ?? []
-                if !list.contains(record.id) {
-                    list.push(record.id.clone())
-                    direct.insert(id.clone(), move list)
+        for parent in edges {
+            if parent != id && graph.types.get_cloned(parent) is .Some(kind) && kinds.contains(kind) {
+                let list = direct.get_cloned(parent) ?? []
+                if !list.contains(id) {
+                    list.push(id.clone())
+                    direct.insert(parent.clone(), move list)
                 }
             }
         }
     }
-    let all = direct.clone()
+    direct
+}
+
+priv fn blocked_by(id: str, direct: Map<str, Vec<str>>) -> Vec<str> {
+    let list = direct.get_cloned(id) ?? []
+    let i: u64 = 0
+    while i < list.len() {
+        if direct.get_cloned(list[i]) is .Some(dependents) {
+            for other in dependents {
+                if !list.contains(other) {
+                    list.push(other.clone())
+                }
+            }
+        }
+        i += 1
+    }
+    list
+}
+
+/// All records a replacement might write. Two jobs that could both delete
+/// the same dependent must run in sequence.
+priv fn cascades(records: Vec<Record>, wanted: notation.Manifest) -> Map<str, Vec<str>> needs { Cloud } {
+    let direct = restrictions(uses(records, declared_edges(wanted)), true)
+    let all: Map<str, Vec<str>> = Map.new()
     for id in direct.keys_view() {
-        let list = direct.get_cloned(id) ?? []
-        let i: u64 = 0
-        while i < list.len() {
-            if direct.get_cloned(list[i]) is .Some(dependents) {
-                for other in dependents {
-                    if !list.contains(other) {
-                        list.push(other.clone())
-                    }
-                }
-            }
-            i += 1
-        }
-        all.insert(id.clone(), move list)
+        all.insert(id.clone(), blocked_by(id, direct))
     }
     all
+}
+
+priv struct Blocker {
+    priv id: str
+    priv retired_only: bool
+}
+
+/// Follow each blocking edge once. A diamond deletes its shared dependent
+/// once, and an impossible order fails before the first delete.
+priv fn blockers(graph: UseGraph, id: str) -> Vec<Blocker> fails { PlanError } {
+    let direct = restrictions(graph, true)
+    let all = blocked_by(id, direct)
+    if all.is_empty() { return [] }
+    let live = blocked_by(id, restrictions(graph, false))
+    let links: Vec<Link> = []
+    for name in all {
+        links.push(Link { id: name.clone(), depends_on: direct.get_cloned(name) ?? [] })
+    }
+    let order = in_order(links)?
+    [Blocker { id: name.clone(), retired_only: !live.contains(name) } for name in order]
+}
+
+/// The apply order may move a dependent ahead of a replacement. TypeScript
+/// prints the plan in dependency order and reports the references at the
+/// replacement decision, before that move.
+priv fn display_order(
+    wanted: notation.Manifest, records: Vec<Record>, nodes: Vec<PlanNode>,
+) -> Vec<PlanNode> needs { Cloud } fails { PlanError } {
+    let index: Map<str, u64> = Map.new()
+    let declared = declared_edges(wanted)
+    let edges: Map<str, Vec<str>> = Map.new()
+    for record in records {
+        if declared.contains(record.id) {
+            edges.insert(record.id.clone(), record.current_edges(declared))
+        }
+    }
+    for i in 0..nodes.len() {
+        index.insert(nodes[i].id.clone(), i)
+    }
+    let out: Vec<PlanNode> = []
+    for resource in wanted_in_order(wanted)? {
+        let at = index.get_cloned(resource.id) ?? fail PlanError { message: "No plan for ${resource.id}" }
+        let node = nodes[at].clone()
+        if node.replace_order == .Some(.DeleteFirst) {
+            if record_of(records, node.id) is .Some(record) {
+                plan_retired(record, mut out)?
+            }
+            for other in nodes {
+                if other.replaced_dependency is .Some(parent) && parent == node.id {
+                    let _ = edges.remove(other.id)
+                }
+            }
+            if !node.replace_fields.is_empty() && Cloud.kind(node.kind, node.params) is .Some(kind) && kind.delete_takes_dependents {
+                for name in edges.keys_view() {
+                    if name != node.id && edges.get_view(name) is .Some(used) && used.contains(node.id) {
+                        node.broken_dependents.push(name.clone())
+                    }
+                }
+                node.broken_dependents.sort()
+            }
+        }
+        edges.insert(node.id.clone(), node.depends_on.clone())
+        out.push(move node)
+    }
+    out
 }
 
 priv fn reaches(links: Map<str, Vec<str>>, start: str, target: str) -> bool {
@@ -120,4 +231,71 @@ priv fn ordered_units(
         out.push(units.find({ u => u.members[0] == root }) ?? fail PlanError { message: "Missing deployment unit for $root" })
     }
     out
+}
+
+
+priv fn check_cascade(
+    record: Record, kind: notation.Kind, params: Map<str, std.json.Value>, options: DeployOptions,
+) needs { Cloud } fails { PlanError } {
+    if options.credentials.any({ t => t.id == record.id }) {
+        fail PlanError { message: "Cannot supply credentials when replacing ${record.id}. A new instance issues new values." }
+    }
+    if options.replaces(record.id) { return }
+    if kind.checks_changes {
+        let _ = provider_check(ProviderCascade {
+            id: record.id.clone(), previous: record.params.clone(), params: params.clone(),
+        })?
+    }
+    check_namespace_loss(record, Map.new(), false)?
+}
+
+/// Recheck the whole cascade before deleting anything. A drift read or a
+/// resolved output can turn a possible replacement into a certain one.
+priv fn delete_blockers(
+    root: Record, wanted: notation.Manifest, in_code: Map<str, Vec<str>>,
+    options: DeployOptions, evaluation: Evaluation, late: bool,
+) needs { Tools } fails { EngineError, PlanError } {
+    let records = State.records()?
+    let cascade = blockers(uses(records, in_code), root.id)?
+    if cascade.is_empty() { return }
+    if late {
+        fail EngineError { message: "Cannot replace ${root.id} after takeover. Its dependents block deletion." }
+    }
+    let known: Map<str, notation.Instance> = Map.new()
+    for record in records {
+        if record.id != root.id && !cascade.any({ b => b.id == record.id && !b.retired_only }) {
+            known.insert(record.id.clone(), record.instance())
+        }
+    }
+    let preview = Evaluation { apply: false, recorded_outputs: evaluation.recorded_outputs.clone() }
+    for blocker in cascade {
+        if blocker.retired_only { continue }
+        let record = record_of(records, blocker.id) ?? fail PlanError { message: "Missing state for ${blocker.id}" }
+        let kind = kind_for(record.id, record.kind, record.params)?
+        if !in_code.contains(record.id) {
+            if !kind.provider.is_empty() {
+                let _ = provider_check(ProviderOrphan { record: record.clone() })?
+            }
+            check_namespace_loss(record, Map.new(), false)?
+            continue
+        }
+        let params: Map<str, std.json.Value> = Map.new()
+        if kind.checks_changes && !options.replaces(record.id) {
+            let declared = declaration(wanted, record.id)?
+            let raw = FrontEnd.params(declared, known, preview)?.params
+            params = raw.clone()
+            for rule in kind.names {
+                params.insert(rule.param.clone(), unknown())
+            }
+            fill_names(raw, mut params)
+        }
+        check_cascade(record, kind, params, options)?
+    }
+    for blocker in cascade {
+        let record = record_of(records, blocker.id) ?? fail PlanError { message: "Missing state for ${blocker.id}" }
+        delete_retired(record, in_code)?
+        if !blocker.retired_only {
+            delete_record(record, in_code, root.id)?
+        }
+    }
 }

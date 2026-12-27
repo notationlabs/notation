@@ -295,7 +295,7 @@ priv struct Step {
 
 priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> needs { Cloud } fails { PlanError } {
     let out: Vec<Step> = []
-    for unit in ordered_units(wanted, cascades(records))? {
+    for unit in ordered_units(wanted, cascades(records, wanted))? {
         for id in unit.members {
             out.push(Step { id: id.clone(), unit: unit.clone() })
         }

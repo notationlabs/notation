@@ -50,6 +50,7 @@ pub struct Kind {
     pub find_on_recovery_only: bool = false
     /// The types that can't be deleted while a resource of this type uses them.
     pub blocks: Vec<str> = []
+    pub checks_changes: bool = false
     /// Whether delete needs the instances that still refer to this one.
     pub delete_takes_dependents: bool = false
     /// Why a change of a fixed param must never replace the resource.

@@ -67,6 +67,8 @@ pub struct PlanNode {
     @std.Json(omit_empty)
     pub replaced_dependency: Option<str> = .None
     @std.Json(omit_empty)
+    pub broken_dependents: Vec<str> = []
+    @std.Json(omit_empty)
     pub cycle: Option<Vec<str>> = .None
     @std.Json(omit_empty)
     pub placeholder: Option<bool> = .None
@@ -631,6 +633,10 @@ pub fn make_plan(
     let known: Map<str, notation.Instance> = Map.new()
     let in_code: Set<str> = Set.new()
     let delete_first: Set<str> = Set.new()
+    let declared = declared_edges(wanted)
+    let graph = uses(records, declared)
+    let removed: Map<str, str> = Map.new()
+    let certain: Set<str> = Set.new()
     let rotate: Map<str, Vec<str>> = Map.new()
     for target in options.credentials {
         require_value(mut rotate, Credential { id: target.id.clone(), name: target.name.clone() })
@@ -719,25 +725,50 @@ pub fn make_plan(
                 node.replace_fields = change.replace_fields
                 node.replace_order = change.order
             }
-            for dependency in record.needs() {
-                if delete_first.contains(dependency) && record_of(records, dependency) is .Some(parent)
-                    && kind.blocks.contains(parent.kind) {
-                    node.replaced_dependency = .Some(dependency.clone())
-                    node.replace_order = .Some(.DeleteFirst)
-                    if !node.decision.replaces() {
-                        node.decision = .Replace
-                        node.diff = .None
-                        node.may_take_over = .None
-                    }
-                    break
+            node.replaced_dependency = removed.get_cloned(record.id)
+            let cause = node.replaced_dependency.clone() ?? record.id.clone()
+            if node.replaced_dependency.is_some() {
+                node.replace_order = .Some(.DeleteFirst)
+                if !node.decision.replaces() {
+                    node.decision = .Replace
+                    node.diff = .None
+                    node.may_take_over = .None
                 }
             }
             if !recovering && !kind.reads && !node.decision.replaces() {
                 assert_outputs(record, kind)?
             }
-            if !recovering && node.replace_order == .Some(.DeleteFirst) {
-                plan_retired(record, mut nodes)?
-                delete_first.insert(record.id.clone())
+            if node.replace_order == .Some(.DeleteFirst) {
+                if node.replace_fields.any({ f => f.known }) {
+                    certain.insert(node.id.clone())
+                }
+                if !recovering {
+                    delete_first.insert(record.id.clone())
+                    if !node.replace_fields.is_empty() {
+                        let cascade = blockers(graph, node.id) catch {
+                            PlanError { message } => {
+                                if certain.contains(node.id) {
+                                    fail PlanError { message }
+                                }
+                                []
+                            },
+                        }
+                        for other in cascade {
+                            if other.retired_only { continue }
+                            if in_code.contains(other.id) && certain.contains(node.id) {
+                                fail PlanError { message: "Cannot replace ${node.id}. It would delete ${other.id} after applying it." }
+                            }
+                            if removed.get_cloned(other.id) is .Some(first)
+                                && (certain.contains(first) || !certain.contains(node.id)) {
+                                continue
+                            }
+                            removed.insert(other.id.clone(), node.id.clone())
+                        }
+                    }
+                }
+                if node.replaced_dependency.is_some() && certain.contains(cause) {
+                    certain.insert(node.id.clone())
+                }
             }
         }
         if previous.is_none() || node.decision.replaces() {
@@ -775,7 +806,13 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
-        let renewed = node.decision == .DriftRecreate || node.replaced_dependency.is_some()
+        if node.replaced_dependency.is_some() && node.replace_fields.is_empty() && certain.contains(node.id)
+            && previous is .Some(record) {
+            check_cascade(record, kind, node.params, options)?
+        }
+        record_use(mut graph, node)
+        let _ = removed.remove(node.id)
+        let renewed = node.decision == .DriftRecreate || certain.contains(node.id)
             || node.replace_fields.any({ f => f.known })
         if renewed && options.credentials.any({ t => t.id == node.id }) {
             fail PlanError { message: "Cannot supply credentials when replacing ${node.id}. A new instance issues new values." }
@@ -789,6 +826,7 @@ pub fn make_plan(
             nodes.push(move node)
         }
     }
+    nodes = display_order(wanted, records, nodes)?
     plan_rotations(mut nodes, records, rotate)?
     let pending = sweep(records, in_code, false, wanted)?
     for record in pending.order {
@@ -810,7 +848,7 @@ pub fn make_plan(
             replace_fields: [],
             replace_order: .None,
             params: record.params.clone(),
-            depends_on: record.depends_on.clone(),
+            depends_on: record.depends_on.clone() ?? [],
         })
     }
     Plan { created_at: now(), nodes: move nodes }
@@ -842,8 +880,22 @@ pub fn decision_name(decision: Decision) -> str {
     }
 }
 
+priv fn certain_replace(plan: Plan, id: str) -> bool {
+    plan.nodes.any { n => n.id == id && n.replace_fields.any({ f => f.known }) }
+}
+
+priv fn retired_delete_time(plan: Plan, id: str) -> str {
+    let replacement = plan.nodes.find({ n => n.id == id && n.replace_order == .Some(.DeleteFirst) })
+        ?? return "deleted at the end of the deploy"
+    if certain_replace(plan, replacement.replaced_dependency.clone() ?? id.clone()) {
+        "deleted before the resource is replaced"
+    } else {
+        "deleted before the resource is replaced, or at the end of the deploy if it is kept"
+    }
+}
+
 /// Prints a plan as TypeScript does (packages/cli/src/plan.ts).
-pub fn show_plan(plan: Plan) -> str {
+pub fn show_plan(plan: Plan, credentials: Vec<CredentialTarget> = []) -> str {
     let out = ""
     for node in plan.nodes {
         if node.decision == .Noop && node.rotates.is_empty() {
@@ -862,16 +914,26 @@ pub fn show_plan(plan: Plan) -> str {
             .Some(order) => " (${order_name(order)})",
             .None => "",
         }
-        let label = if node.decision == .Noop { "rotate" } else { decision_name(node.decision) }
+        let passed = [name.clone() for name in node.rotates
+            if credentials.any({ t => t.id == node.id && t.name == name })]
+        let label = if node.decision != .Noop {
+            decision_name(node.decision)
+        } else if node.rotates.len() == passed.len() {
+            "pass"
+        } else { "rotate" }
         out.push("$symbol $label ${node.kind} ${node.id}$order\n")
         if node.decision == .KeepOrphan {
             out.push("    This resource or one of its dependents has no registered provider.\n")
         }
         for name in node.rotates {
-            out.push("    $name gets a new value for its consumers\n")
+            if passed.contains(name) {
+                out.push("    $name gets the value that --credential passes\n")
+            } else {
+                out.push("    $name gets a new value for its consumers\n")
+            }
         }
         if node.retired_at is .Some(at) {
-            out.push("    retired at $at\n")
+            out.push("    retired at $at, ${retired_delete_time(plan, node.id)}\n")
         }
         for field in node.replace_fields {
             if field.requested.is_some() {
@@ -889,14 +951,23 @@ pub fn show_plan(plan: Plan) -> str {
             }
             out.push("    ${field.name} $reason\n")
         }
+        if !node.broken_dependents.is_empty() {
+            let condition = if certain_replace(plan, node.id) { "" } else { ", if it is replaced" }
+            out.push("    the references from ${std.text.join(node.broken_dependents, ", ")} are broken until deploy updates them$condition\n")
+        }
         if node.may_take_over.is_some() {
-            out.push("    recovers a create that an earlier deploy did not finish\n")
+            out.push("    recovers a create that an earlier deploy did not finish")
+            if node.decision == .Replace {
+                out.push(". Deploy replaces an instance it recovers only if the fields above differ")
+            }
+            out.push("\n")
         }
         if node.placeholder.is_some() {
             out.push("    created first without the contributions that refer to ${std.text.join(node.cycle.clone() ?? [], ", ")}\n")
         }
         if node.replaced_dependency is .Some(id) {
-            out.push("    deleted if $id is replaced\n")
+            let when = if certain_replace(plan, id) { "before" } else { "if" }
+            out.push("    deleted $when $id is replaced\n")
         }
     }
     if !out.is_empty() {

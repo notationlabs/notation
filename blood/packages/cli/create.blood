@@ -195,7 +195,7 @@ priv fn create(
         config: config.clone(),
         params: saved(resource.kind, params),
         output: recorded_key(kind, params),
-        depends_on: resource.depends_on.clone(),
+        depends_on: .Some(resource.depends_on.clone()),
         last_operation: .Creating,
         last_operation_at: now(),
         retired: retired.clone(),
