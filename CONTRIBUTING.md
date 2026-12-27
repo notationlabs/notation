@@ -157,7 +157,7 @@ The accounts need:
 - Cloudflare: a token with Edit on Workers Scripts, Workers R2 Storage, Workers
   KV Storage, Containers, Secrets Store, Vectorize, Artifacts, Access: Policies
   and Account API Tokens, and on DNS and Workers Routes of the test zone. It
-  also needs Tag Write, for the tags of R2 buckets, Queues Edit and
+  also needs Tag Write, for the tags of R2 buckets and queues, Queues Edit and
   D1 Edit, for queues, for D1 databases and for the check for leftovers of both
   that ends every test file, and Workers R2 Data Catalog Write, for the
   `R2Catalog` test. The account needs a workers.dev subdomain, a Secrets Store,

@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `D1Database`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
@@ -217,6 +217,12 @@ The blueprint lists the error `11009` (the name is taken) only for the create ca
 `blocksDeleteOf` lists `Queue.type` and `WorkerScript.type`. Cloudflare deletes a consumer with its queue. It refuses to delete a queue that is the dead-letter queue of a consumer (`11005`), and a Worker that has a consumer (`10064`).
 
 A `DELETE` for a consumer whose queue is gone answers `11000`, which the blueprint doesn't list for that call. `isMissingQueue` therefore reads the code of the error.
+
+### Tags of a queue
+
+`QueueTags` (`packages/cloudflare/src/resources/queues/queue-tags.ts`) manages all tags of a queue through the same API as [`R2BucketTags`](#tags), and both validate `Tags` with `tagsSchema` (`packages/cloudflare/src/resources/tags.ts`). `create` checks for tags in the same way and sends the ETag of the check with the PUT. The check and the PUT run in `inChangeQueue`.
+
+Tags belong to the queue's ID, so a queue that is created again with the same name has no tags. Cloudflare keeps the tags of a deleted queue under its old ID. The class therefore lists `Queue.type` in `blocksDeleteOf`, and deploy deletes the tags before the queue.
 
 ## D1
 
