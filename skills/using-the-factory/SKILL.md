@@ -33,4 +33,4 @@ gh issue edit <number> -R notationlabs/notation --remove-label "new resource"
 gh issue edit <number> -R notationlabs/notation --add-label "new resource"
 ```
 
-If the blueprint lacked a fact, the pull request's description has it. Record it in the blueprints repository, following its proving-a-behaviour skill.
+If the blueprint lacked a fact, the pull request's description has it in the section "Blueprint facts". The job's agents can't write to GitHub, so create the issue in `notationlabs/blueprints` yourself, as step 9 of the skill implementing-a-blueprint describes.
