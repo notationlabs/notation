@@ -16,6 +16,7 @@ minimumReleaseAgeExclude:
   - '@notation/durable'
   - '@notation/blueprints-schema'
   - '@notation/blueprints-core'
+  - '@notation/blueprints-viewer'
   - '@notation/blueprints-cloudflare'
   - '@notation/blueprints-aws-cloudwatch-logs'
   - '@notation/blueprints-aws-apigatewayv2'

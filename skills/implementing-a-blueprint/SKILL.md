@@ -41,10 +41,10 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ### Reading a blueprint
 
-Read the draft and the facts in one command, before you change the draft:
+Read the draft, then the facts, before you change the draft. Run this command on its own, because a tool can cut off a long output. If it's still cut off, write it to a file outside the repository and read all of the file:
 
 ```sh
-cat packages/cloudflare/src/resources/r2/r2-bucket.ts; pok show cloudflare/r2/bucket --facts
+pok show cloudflare/r2/bucket --facts
 ```
 
 The draft has the types, the requests and a `TODO` for most behaviours. If the generator refuses the blueprint, write the module by hand from the facts. The facts have everything that the blueprint records about the resource, except the sources and tests that prove it. Go through the facts from top to bottom, and decide what each one means for the resource:

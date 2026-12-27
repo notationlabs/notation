@@ -6,6 +6,8 @@ Run this command before you run a test or a typecheck:
 pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 ```
 
+Read the blueprint with `pok show <blueprint ID> --facts`, on its own and in full. The section "Reading a blueprint" of `skills/implementing-a-blueprint/SKILL.md` explains the output.
+
 Reply with `fix` if:
 
 - The change has a bug.
