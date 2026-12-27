@@ -10,7 +10,7 @@ Suppose the CLI sent a request to create the shop queue and lost the connection.
 2. The next deploy checks that name or uses the provider's lookup operation to find the key.
 3. If the resource exists, the engine reads its settings and reconciles the differences. If the provider confirms it is absent, creation can proceed.
 
-Some providers permit a lookup only during recovery. For example, a new KV declaration does not establish ownership of an unrelated namespace with the same title.
+Cloudflare [Queues](../providers/cloudflare/queues.md) and [KV](../providers/cloudflare/kv.md) check that the name is free before creating the resource. If the response goes missing, the same deploy can look up the new ID. A later deploy refuses to take ownership by name alone.
 
 If the provider assigns the ID and offers no reliable lookup, the next deploy warns and creates a new instance. This can happen with an [Access policy](../providers/cloudflare/access.md#change-or-delete-a-policy), an account token or a Lambda integration. Check the provider for an unused duplicate before deleting anything.
 

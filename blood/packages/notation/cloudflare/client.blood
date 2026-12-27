@@ -127,6 +127,8 @@ priv fn is_missing(code: str) -> bool {
     let codes: Vec<str> = [
         // A KV key and a KV namespace.
         "10009", "10013",
+        // A queue.
+        "11000",
         // A DNS record, an Artifacts namespace or repository, and a Vectorize index.
         "81044", "10200", "3000",
         // An R2 bucket and a custom domain.

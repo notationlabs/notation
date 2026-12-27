@@ -46,6 +46,7 @@ For a live plan, deploy or destroy, use the real account ID and set `CLOUDFLARE_
 | --- | --- |
 | [Workers](./workers.md), [Durable Objects](./durable-objects.md), [Workflows](./workflows.md) and [managed state](../../cli/state-deploy.md) | Workers Scripts Edit |
 | [Workers KV](./kv.md) | Workers KV Storage Edit |
+| [Queues](./queues.md) | Queues Edit |
 | [R2](./r2.md) | Workers R2 Storage Edit |
 | [R2 tags](./r2.md#local-uploads-and-tags) | Tag Write |
 | [Basin Catalog](./r2.md#basin-catalog) | Workers R2 Data Catalog Write |

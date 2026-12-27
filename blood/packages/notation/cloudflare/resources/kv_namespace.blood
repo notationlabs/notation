@@ -39,15 +39,19 @@ priv fn with_title(
     let page: u64 = 0
     while true {
         page += 1
-        let list = notation.items(cloudflare.api(cloudflare.Call {
+        let reply = cloudflare.api(cloudflare.Call {
             path: "${path(i)?}?page=$page&per_page=$PAGE&order=id&direction=asc",
-        })?)
+        })?
+        if !reply.is_array() { fail .Refused("Cloudflare did not return the KV namespace list") }
+        let list = notation.items(reply)
         for item in list {
             if notation.at(item, "title").as_str() == .Some(title.clone()) {
                 if found.is_some() {
                     fail .Refused("more than one KV namespace is titled \"$title\"")
                 }
-                found = notation.at(item, "id").as_str()
+                let id = notation.at(item, "id").as_str() ?? ""
+                if id.is_empty() { fail taken(title) }
+                found = .Some(id)
             }
         }
         if list.len() < PAGE {
@@ -57,52 +61,18 @@ priv fn with_title(
     found
 }
 
-// Only this call knows the title was free before the POST. Looking it up
-// on a later deploy could take over someone else's namespace.
-priv fn after_lost_reply(
-    i: notation.Instance,
-    title: str,
-    move fault: notation.Fault,
-) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
-    for attempt in 0..5 {
-        if attempt > 0 {
-            cloudflare.Client.wait(1000)
-        }
-        if (try with_title(i, title)) is .Ok(.Some(id)) {
-            return cloudflare.object([("id", notation.value(id))])
-        }
-    }
-    fail fault
-}
-
-/// Refuses a title that is there already, and doesn't fail with `Exists`, as the
-/// namespace may belong to something that Notation doesn't manage.
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
     let title = cloudflare.param(i, "Title").as_str() ?? ""
-    if with_title(i, title)?.is_some() {
-        fail taken(title)
-    }
-    let path = path(i)?
-    let made = cloudflare.ask(cloudflare.Call {
-        method: "POST",
-        path,
+    let call = cloudflare.Call {
+        method: "POST", path: path(i)?,
         body: cloudflare.object([
             ("title", notation.value(title)),
             ("jurisdiction", cloudflare.param(i, "Jurisdiction")),
         ]).encode(),
-    }) catch {
-        cloudflare.Failure { fault, code } => {
-            if code == "10014" {
-                fail taken(title)
-            }
-            if !(fault is .Unknown(_)) {
-                fail fault
-            }
-            after_lost_reply(i, title, move fault)?
-        },
     }
+    let id = cloudflare.create_named(call, "id", "10014", taken(title)) { try with_title(i, title) }?
     let out: Map<str, std.json.Value> = Map.new()
-    out.insert("NamespaceId", notation.at(made, "id"))
+    out.insert("NamespaceId", notation.value(id))
     out
 }
 

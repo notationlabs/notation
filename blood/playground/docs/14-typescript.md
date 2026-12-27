@@ -42,9 +42,14 @@ This page lists what each part of the Blood version replaces.
 | `worker({ id, code })` | `cloudflare.worker("api", .File("api.mjs"), ..)` or `.Bundle(code)` |
 | `addBindings(api, { FRONT: front })` | `api.add_bindings([("FRONT", .Service("front"))])` |
 | `new r2.R2Bucket(id, ..)` | `cloudflare.r2_bucket(id: .., name: ..)` |
+| R2 CORS, locks, tags and local uploads | `bucket.cors(...)`, `bucket.locks(...)`, `bucket.tags(...)` and `bucket.local_uploads(...)` |
+| `new r2.R2Catalog(id, ..)` | `bucket.catalog(id, .Some(token))` |
+| `new queues.Queue(id, ..)` | `let events = cloudflare.queue(id: .., name: ..)` |
+| `new r2.R2EventNotification(id, ..)` | `bucket.event_notification(id, .Queue(events), rules)` |
+| `new access.AccessPolicy(id, ..)` | `cloudflare.access_policy(id: .., name: .., decision: .Allow, include: ..)` |
 | `$durableObject({ id: "carts", class: Cart })` | `cloudflare.durable_object(id: "carts", class_name: "Cart")` and `.DurableObject(carts)` |
 | DNS records and Worker routes | `cloudflare.dns_record(...)` and `worker.route(...)` |
-| Workflows | `worker.workflow(...)` |
+| Workflows and event triggers | `worker.workflow(...)` and `worker.triggers(...)` |
 | Vectorize indexes and metadata indexes | `cloudflare.vectorize_index(...)` and `index.metadata(...)` |
 | Artifacts namespaces and Git repositories | `cloudflare.artifacts_namespace(...)` and `source.repository(...)` |
 | `container` in `$durableObject` | [The `container` option](/docs/stores) of `durable_object` or `.object` |

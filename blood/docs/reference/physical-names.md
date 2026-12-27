@@ -27,7 +27,7 @@ The formatter reserves space for the ending, the final hyphen and the eight hex 
 | Cloudflare account token | `Name` | 120 |
 | Secrets Store secret | `Name` | 255 |
 
-The limits include prefixes and endings. These rules apply to fields marked for generated names. Other declarations take an explicit provider name, for example an [R2 bucket](../providers/cloudflare/r2.md) or [Artifacts repository](../providers/cloudflare/artifacts.md). Follow that provider's uniqueness and replacement rules.
+The limits include prefixes and endings. These rules apply to fields marked for generated names. Other declarations take an explicit provider name, for example a [Cloudflare queue](../providers/cloudflare/queues.md), an [R2 bucket](../providers/cloudflare/r2.md) or an [Artifacts repository](../providers/cloudflare/artifacts.md). Follow that provider's uniqueness and replacement rules.
 
 ## Keep a name across a migration
 

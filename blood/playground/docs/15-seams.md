@@ -66,7 +66,7 @@ The shop's `ViewCounts.Live` calls the Worker's `view_counts` binding. The JavaS
 
 The **plan** has a decision for each resource, such as `create` or `replace`. Deploy can start a resource as soon as its dependencies are ready. It checks both the code and the state. For example, when a route changes to use a different integration, deploy points the route at its new target before replacing the old integration.
 
-Before creating a resource, the CLI records its key fields. If the process stops, either engine can use the key or the provider's `find` operation to look for the resource. If it exists, deploy compares the settings it can read with the app and applies the changes. A KV namespace can only recover by title during the create call that checked the title was free. A later deploy refuses to take over a namespace by title.
+Before creating a resource, the CLI records its key fields. If the process stops, either engine can use the key or the provider's `find` operation to look for the resource. If it exists, deploy compares the settings it can read with the app and applies the changes. Cloudflare queues and KV namespaces can recover by name only during the create call that checked the name was free. A later deploy refuses to take over either resource by name.
 
 Two Workers can bind each other. Deploy creates the first Worker without the binding, creates the second with the name of the first, then adds the binding to the first. Plan marks that first Worker as a `placeholder` and lists its peers in `cycle`. An existing Worker keeps its bindings until its peers are ready.
 

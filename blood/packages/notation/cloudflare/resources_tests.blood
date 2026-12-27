@@ -33,6 +33,10 @@ priv fn echo(call: Call) -> Answer {
         return bad(400, 1, call.body)
     }
     match call.path.split("?")[0] {
+        "/accounts/busy/queues" | "/accounts/busy/storage/kv/namespaces" => bad(502, 0, "lookup failed"),
+        "/accounts/a/queues" => good(r#"[{"queue_name":"taken","queue_id":"q"}]"#),
+        "/accounts/a/queues/q" => good(r#"{"queue_name":"jobs","jurisdiction":"eu","settings":{"delivery_delay":0,"message_retention_period":345600}}"#),
+        "/accounts/a/queues/missing" => bad(404, 11000, "missing queue"),
         "/accounts/a/storage/kv/namespaces" => good(r#"[{"id":"n1","title":"taken"}]"#),
         "/accounts/a/storage/kv/namespaces/n1/keys" => good(r#"[{"name":"taken key"}]"#),
         "/accounts/a/storage/kv/namespaces/n1/values/taken%20key" => Answer { status: 200, body: r#"{"a":1,"b":2}"# },
@@ -209,9 +213,36 @@ test "Access keeps authentication settings managed outside the policy declaratio
     }
 }
 
-test "types with data are never replaced" {
-    for name in ["KVNamespace", "R2Bucket"] {
-        let kind = kind_of(if name == "R2Bucket" { "cloudflare/r2/R2Bucket" } else { "cloudflare/kv/KVNamespace" }, Map.new())
+test "a queue refuses an occupied name and resets settings omitted on update" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let taken = instance("queues/Queue", r#"{"AccountId":"a","QueueName":"taken"}"#)
+        assert creating(taken).contains("already has a queue named taken")
+        let jobs = instance("queues/Queue", r#"{"AccountId":"a","QueueName":"jobs","QueueId":"q","Jurisdiction":"eu"}"#)
+        let fields = read(jobs) ?? Map.new()
+        assert !fields.contains("Jurisdiction")
+        assert fields.get_cloned("DeliveryPaused") == .Some(notation.value(false))
+        let sent = updating(jobs, ["DeliveryPaused"])
+        assert sent.contains(r#""settings":{}"#) && !sent.contains("jurisdiction")
+        let missing = instance("queues/Queue", r#"{"AccountId":"a","QueueId":"missing"}"#)
+        assert (try read(missing)).err() is .Some(.NotFound(_))
+        assert r2_event_notification.kind().blocks.contains("cloudflare/queues/Queue")
+    }
+}
+
+test "an unsuccessful name lookup leaves no uncertain create" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let q = instance("queues/Queue", r#"{"AccountId":"busy","QueueName":"jobs"}"#)
+        let kv = instance("kv/KVNamespace", r#"{"AccountId":"busy","Title":"counts"}"#)
+        for item in [q, kv] {
+            let reason = creating(item)
+            assert reason.starts_with("Refused: GET") && reason.contains("lookup failed")
+        }
+    }
+}
+
+test "types with data reject a change of account" {
+    for name in ["kv/KVNamespace", "r2/R2Bucket", "queues/Queue"] {
+        let kind = kind_of("cloudflare/$name", Map.new())
         assert kind is .Some(found) && found.keep.is_some()
     }
 }

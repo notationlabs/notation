@@ -2,7 +2,7 @@ namespace cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/r2/r2-event-notification.ts
 
-@derive(std.Json, Copy, Eq)
+@derive(std.Json, std.Show, Copy, Eq)
 pub enum ObjectAction {
     PutObject
     CopyObject
@@ -12,11 +12,41 @@ pub enum ObjectAction {
     LifecycleDeletion
 }
 
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
 pub struct NotificationRule {
     pub actions: Vec<ObjectAction>
+    @std.Json(omit_empty)
     pub prefix: str = ""
+    @std.Json(omit_empty)
     pub suffix: str = ""
+    @std.Json(omit_empty)
     pub description: str = ""
+}
+
+pub enum NotificationTarget {
+    Queue(notation.Output)
+    Id(str)
+}
+
+priv fn notification_queue(target: NotificationTarget) -> std.json.Value needs { notation.Infra } {
+    match target {
+        .Queue(output) => {
+            if output.of.name != "QueueId" {
+                notation.Infra.refuse("Pass the output of cloudflare.queue as the notification target")
+            }
+            notation.value(output)
+        },
+        .Id(id) => {
+            let queue = r2_event_notification.queue_id(id)
+            let valid = queue.len() == 32
+            for i in 0..queue.len() {
+                if !std.text.is_ascii_hexdigit(queue.byte(i)) { valid = false }
+            }
+            if !valid { notation.Infra.refuse("Give the 32 hexadecimal digits of the Cloudflare queue ID") }
+            notation.value(id)
+        },
+    }
 }
 
 priv fn overlap(a: NotificationRule, b: NotificationRule) -> bool {
@@ -28,27 +58,18 @@ priv fn overlap(a: NotificationRule, b: NotificationRule) -> bool {
 /// Manages all of the bucket's notifications to a single Cloudflare queue.
 /// Give each queue its own resource. The limit of 100 spans all queues.
 pub fn Bucket.event_notification(
-    bucket: Bucket, id: str, queue_id: str, rules: Vec<NotificationRule>,
+    bucket: Bucket, id: str, target: NotificationTarget, rules: Vec<NotificationRule>,
 ) needs { notation.Infra } {
-    let queue = r2_event_notification.queue_id(queue_id)
-    let valid = queue.len() == 32
-    for i in 0..queue.len() {
-        if !std.text.is_ascii_hexdigit(queue.byte(i)) { valid = false }
-    }
-    if !valid {
-        notation.Infra.refuse("Give $id the 32 hexadecimal digits of the Cloudflare queue ID")
-    }
+    let queue = notification_queue(target)
     if rules.is_empty() || rules.len() > 100 {
         notation.Infra.refuse("Give $id 1 to 100 event notification rules")
     }
-    let values: Vec<std.json.Value> = []
     for i in 0..rules.len() {
         let rule = rules[i].clone()
-        let actions: Vec<str> = []
+        let actions: Vec<ObjectAction> = []
         for action in rule.actions {
-            let name = notation.value(action).as_str() ?? ""
-            if actions.contains(name) { notation.Infra.refuse("An event notification rule of $id repeats $name") }
-            actions.push(name)
+            if actions.contains(action) { notation.Infra.refuse("An event notification rule of $id repeats $action") }
+            actions.push(action)
         }
         if actions.is_empty() { notation.Infra.refuse("Give each rule of $id at least one action") }
         if rule.prefix.len() > 1024 || rule.suffix.len() > 1024 || rule.description.len() > 1024 {
@@ -57,11 +78,10 @@ pub fn Bucket.event_notification(
         for j in 0..i {
             if overlap(rule, rules[j]) { notation.Infra.refuse("Two rules of $id match the same event. Use different prefixes or suffixes.") }
         }
-        values.push(r2_event_notification.standard(actions, rule.prefix, rule.suffix, rule.description))
     }
     let params = bucket_fields(bucket)
-    params.insert("QueueId", notation.value(queue))
-    params.insert("Rules", r2_event_notification.ordered(values))
+    params.insert("QueueId", queue)
+    params.insert("Rules", notation.value(rules))
     notation.Infra.declare(notation.Resource {
         id: id.clone(), kind: "cloudflare/r2/R2EventNotification", params,
         fixed: ["AccountId", "BucketName", "Jurisdiction", "QueueId"],

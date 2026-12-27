@@ -5,7 +5,7 @@ namespace cloudflare.r2_event_notification
 pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "QueueId", secondary: ["AccountId", "BucketName", "Jurisdiction"],
-        updatable: ["Rules"], blocks: ["cloudflare/r2/R2Bucket"],
+        updatable: ["Rules"], blocks: ["cloudflare/r2/R2Bucket", "cloudflare/queues/Queue"],
     }
 }
 
@@ -18,27 +18,30 @@ priv fn optional(text: str) -> std.json.Value {
     if text.is_empty() { .Null } else { notation.value(text) }
 }
 
-pub fn standard(actions: Vec<str>, prefix: str, suffix: str, description: str) -> std.json.Value {
-    let sorted = actions.clone()
-    sorted.sort()
+priv fn from_api(rule: std.json.Value) -> std.json.Value {
+    let actions = [v.as_str() ?? "" for v in notation.items(notation.at(rule, "actions"))]
+    actions.sort()
     cloudflare.object([
-        ("Actions", notation.value(sorted)), ("Prefix", optional(prefix)), ("Suffix", optional(suffix)),
-        ("Description", optional(description)),
+        ("Actions", notation.value(actions)),
+        ("Prefix", optional(notation.at(rule, "prefix").as_str() ?? "")),
+        ("Suffix", optional(notation.at(rule, "suffix").as_str() ?? "")),
+        ("Description", optional(notation.at(rule, "description").as_str() ?? "")),
     ])
 }
 
-pub fn ordered(rules: Vec<std.json.Value>) -> std.json.Value {
-    let list = rules.clone()
+priv fn ordered(rules: std.json.Value) -> std.json.Value {
+    let list = [from_api(rule) for rule in notation.items(rules)]
     list.sort_by { a, b => cloudflare.js_order(a.encode(), b.encode()) }
     notation.value(list)
 }
 
-priv fn from_api(rule: std.json.Value) -> std.json.Value {
-    let actions = [v.as_str() ?? "" for v in notation.items(notation.at(rule, "actions"))]
-    standard(
-        actions, notation.at(rule, "prefix").as_str() ?? "", notation.at(rule, "suffix").as_str() ?? "",
-        notation.at(rule, "description").as_str() ?? "",
-    )
+pub fn normalize(mut params: Map<str, std.json.Value>) {
+    if params.get_cloned("QueueId") is .Some(id) && id.as_str() is .Some(text) {
+        params.insert("QueueId", notation.value(queue_id(text)))
+    }
+    if params.get_cloned("Rules") is .Some(rules) && rules.is_array() {
+        params.insert("Rules", ordered(cloudflare.r2_bucket.renamed(rules, .Api)))
+    }
 }
 
 priv fn call(
@@ -79,7 +82,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     let rules = notation.at(reply, "rules")
     if !rules.is_array() { fail .Refused("Cloudflare did not return the rules of ${i.id}") }
     let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction", "QueueId"])
-    out.insert("Rules", ordered([from_api(rule) for rule in notation.items(rules)]))
+    out.insert("Rules", ordered(rules))
     out
 }
 

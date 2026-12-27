@@ -282,6 +282,17 @@ pub fn resolve_params(
     if resource.kind == "cloudflare/dns/DNSRecord" {
         cloudflare.dns.normalize(mut out)
     }
+    if resource.kind == "cloudflare/r2/R2EventNotification" {
+        // TypeScript reads QueueId before deriving any params. While the ID
+        // is pending, plan shows the original rules and no derived values.
+        if has_unknown(out.get_cloned("QueueId") ?? .Null) {
+            for name in ["AccountId", "BucketName", "Jurisdiction"] {
+                out.insert(name.clone(), unknown())
+            }
+        } else {
+            cloudflare.r2_event_notification.normalize(mut out)
+        }
+    }
     if resource.kind == TOKEN && !has_unknown(notation.value(out)) {
         out = Cloud.derive(notation.Instance {
             id: resource.id.clone(), kind: resource.kind.clone(), params: out.clone(), outputs: Map.new(),
