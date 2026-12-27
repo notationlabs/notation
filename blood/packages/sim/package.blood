@@ -1,6 +1,6 @@
 Package {
     name: "notation_sim"
-    version: "0.39.1"
+    version: "0.40.0"
     entry: "notation.sim.main"
     deps: [Dep { name: "notation" }]
 }

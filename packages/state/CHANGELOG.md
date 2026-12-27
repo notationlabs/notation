@@ -1,5 +1,13 @@
 # @notation/state
 
+## 0.40.0
+
+### Patch Changes
+
+- Updated dependencies [74d0ea4]
+- Updated dependencies [e037054]
+  - @notation/resource@0.40.0
+
 ## 0.39.1
 
 ### Patch Changes
