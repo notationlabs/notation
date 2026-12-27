@@ -103,6 +103,17 @@ export async function writeDotenv(
       cwd: projectRoot(),
     });
 
+    if (git.error) {
+      throw new Error(
+        `Install Git. Notation uses it to check that ${path} is ignored.`,
+      );
+    }
+    // 1 means that the file isn't ignored, and 128 that there is no repository.
+    if (git.status !== 0 && git.status !== 1) {
+      throw new Error(
+        `${path} would contain a credential, so it must be ignored by a Git repository, and this project isn't in one. Run git init, then try again.`,
+      );
+    }
     if (git.status !== 0) {
       throw new Error(`${path} must be untracked and ignored by Git`);
     }
