@@ -1,8 +1,8 @@
 # Workflows
 
-A Cloudflare workflow runs a function in steps. Cloudflare saves the result of each step, so a run that fails or waits for days continues from its last finished step. The function is the `run` method of a class that a Worker exports, and each run of it is called an instance. Notation connects a workflow to its Worker and sets its schedules and limits.
+A Cloudflare workflow runs a function in steps. Cloudflare saves the result of each step, so a run that fails or waits for days continues from its last finished step. The function is the `run` method of a class that a Worker exports, and each run of it is called an instance. Notation connects a workflow to its Worker, and sets its schedules, limits and event triggers.
 
-Deploying a workflow requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Workers Scripts: Edit** permission (see [Cloudflare Overview](./overview.md)).
+Deploying a workflow or its triggers requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Workers Scripts: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
 ## Declare a workflow
 
@@ -70,6 +70,38 @@ npx wrangler workflows trigger shop--prod--order-report
 
 Wait about a minute after the first deploy of the Worker. An instance that starts before Cloudflare can find the new Worker fails with `Worker not found.`
 
+## Start an instance on an event
+
+A trigger names a type of event in your Cloudflare account and the workflows to start when it happens. This example adds a trigger to the project from [Declare a workflow](#declare-a-workflow). The trigger is for pushes to the `api` repository in the `shop` namespace of [Artifacts](./artifacts.md):
+
+```ts [infra/orders.ts]
+new workflows.WorkflowsScriptTriggers("triggers:orders", {
+  config: {
+    Triggers: [
+      {
+        Type: "cf.artifacts.repo.pushed",
+        Filter: { namespace: "shop", repo_name: "api" },
+        Targets: [
+          {
+            ScriptName: orderReport.outputRef("ScriptName"),
+            WorkflowName: orderReport.outputRef("WorkflowName"),
+          },
+        ],
+      },
+    ],
+  },
+  dependencies: { script },
+});
+```
+
+- Put all triggers of a Worker in one `WorkflowsScriptTriggers`. Cloudflare stores them as one list, and an update replaces the list.
+- Set `Filter`. A trigger without one isn't limited to a namespace or a repository, and Cloudflare bills for each instance that starts.
+- Take the names of a target from its `Workflow`, as in the example, so that deploy creates the workflow before the trigger.
+
+Deploy fails when the Worker already has triggers that Notation didn't set. It also fails when you change the ID of the `WorkflowsScriptTriggers`. In that case, deploy without the resource first, then add it with the new ID and deploy again.
+
+When Cloudflare refuses a trigger, deploy fails and the previous triggers stay as they were.
+
 ## Limits and retention
 
 These parameters limit the instances of a workflow, and set how long Cloudflare keeps the ones that ended:
@@ -135,3 +167,27 @@ The Workers Free plan has lower limits, such as 1,024 steps. When a value is ove
 Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, where most cron tools use 0 for Sunday. Use names such as `MON` to avoid a mistake.
 
 `notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare. When something other than Notation deploys the Worker, such as Wrangler, the workflow keeps running the previous version. It gets the Worker's current version the next time that Notation updates the workflow or deploys the Worker.
+
+### `WorkflowsScriptTriggers`
+
+`workflows.WorkflowsScriptTriggers` (`cloudflare/workflows/WorkflowsScriptTriggers`) requires `dependencies: { script }`, the Worker that owns the triggers. It takes `ScriptName` from that Worker, and `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. It accepts the config parameter `Triggers`, a list of 1 to 100 triggers. Each trigger has these properties:
+
+| Property | Description |
+| :--- | :--- |
+| `Type` | Required type of the event |
+| `Filter` | Optional values that the event must have. Each is a number, a boolean or a string of up to 1,024 characters. The keys depend on `Type` |
+| `Targets` | Required list of 1 to 100 workflows, each as `{ ScriptName, WorkflowName }`. `ScriptName` is the Worker of the workflow, which can be another one than the owner |
+
+Cloudflare accepts these types for repositories in Artifacts, with the filter keys `namespace` and `repo_name`, whose values are strings:
+
+- `cf.artifacts.repo.created`, `cf.artifacts.repo.deleted`, `cf.artifacts.repo.forked` and `cf.artifacts.repo.imported`
+- `cf.artifacts.repo.pushed`, `cf.artifacts.repo.cloned` and `cf.artifacts.repo.fetched`
+- `cf.artifacts.repo.token.created` and `cf.artifacts.repo.token.revoked`
+
+A Worker can have up to 5 triggers of the same type with different filters. Cloudflare doesn't document this limit, so Notation doesn't check it before deploy.
+
+`notation plan` finds triggers that were changed or deleted outside Notation. The order of triggers and targets doesn't matter.
+
+When a deploy replaces a target workflow, it deletes the triggers before the workflow and sets them again after it. Cloudflare has no triggers for the Worker in between, so an event in that time doesn't start an instance. If the deploy fails in between, the triggers are missing until the next deploy that succeeds.
+
+When a target workflow was deleted outside Notation, deploy creates it again, but doesn't set the triggers again. It isn't known whether the old triggers start the new workflow. To set them again, replace the `WorkflowsScriptTriggers` with [`--replace`](../../cli/deploy.md).

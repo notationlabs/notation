@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
@@ -341,6 +341,14 @@ The same `PUT` creates and updates a workflow, so Cloudflare never refuses a cre
 Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
 
 A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
+
+### Script triggers
+
+`WorkflowsScriptTriggers` (`packages/cloudflare/src/resources/workflows/workflows-script-triggers.ts`) manages all event triggers of a Worker. The PUT replaces the list, so `create` calls `getScriptTriggers` first and fails when the list has a trigger. The check and the PUT run in a queue for the Worker (`inChangeQueue`), so the second of two resources for one Worker fails too. Cloudflare answers with an empty list when there are no triggers, whether or not the Worker exists, so `read` then throws `ResourceNotFoundError`. Cloudflare keeps the triggers of a deleted Worker, so they have to be deleted on their own.
+
+Cloudflare orders the triggers, their filter keys and their targets, and joins triggers with the same type and filter. `read` compares an entry for each target of each trigger, and returns the config's list when both have the same entries. `deriveParams` doesn't put the config in Cloudflare's order. It would have to read the names of the targets, which plan doesn't know when their Worker is replaced, and then `AccountId` and `ScriptName` would be unknown too.
+
+Cloudflare keeps the triggers when a target workflow is deleted, also when a workflow is created again with the name. No test shows whether they start the new workflow, because Cloudflare bills for instances. `blocksDeleteOf` therefore makes a replace of a workflow delete the triggers first and set them again. This doesn't cover a workflow that was deleted outside notation. Deploy creates it again, and leaves the triggers as they are.
 
 ## Containers
 
