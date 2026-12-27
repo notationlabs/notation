@@ -147,7 +147,7 @@ const readParams = (output: GetScriptTriggersOutput) => ({
  * The event declarations owned by a Worker script, with filters and target
  * workflows.
  *
- * Follows the blueprint `cloudflare/workflows/script-triggers` at version 1.0.1.
+ * Follows the blueprint `cloudflare/workflows/script-triggers` at version 1.1.0.
  */
 export const WorkflowsScriptTriggers = workflowsScriptTriggers
   .defineSchema(workflowsScriptTriggersItems)

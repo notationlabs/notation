@@ -280,7 +280,7 @@ const readParams = (output: GetValueOutput) => ({
  * A value stored under a key of a Workers KV namespace, with its metadata and
  * expiry.
  *
- * Follows the blueprint `cloudflare/kv/value` at version 1.3.0.
+ * Follows the blueprint `cloudflare/kv/value` at version 1.3.3.
  */
 export const KVValue = kvValue
   .defineSchema(kvValueItems)

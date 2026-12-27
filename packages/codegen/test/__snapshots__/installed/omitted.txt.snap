@@ -36,6 +36,16 @@ cloudflare/containers/application update: PATCH /accounts/{account_id}/container
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.wrangler_ssh, since the param is immutable
 cloudflare/containers/registry create: POST /accounts/{account_id}/containers/registries leaves out is_public, which no field maps. Only `false`, the default: a public registry needs no configuration.
 cloudflare/dns/record read: GET /zones/{zone_id}/dns_records/{dns_record_id} leaves out include_shadow_metadata, which no field maps. Whether `meta` says which NS records hide a record.
+cloudflare/r2/bucket-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/r2/bucket-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/r2/bucket-tags read: GET /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/r2/bucket-tags delete: DELETE /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/r2/bucket-tags delete: DELETE /accounts/{account_id}/tags leaves out If-Match, since the request is built from the key
+cloudflare/r2/bucket-tags update: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/r2/bucket-tags update: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/r2/catalog delete: POST /accounts/{account_id}/basin-catalog/{bucket_name}/delete leaves out force, which no field maps
+cloudflare/r2/catalog update: POST /accounts/{account_id}/basin-catalog/{bucket_name}/enable leaves out jurisdiction, since the param is immutable, and POST /accounts/{account_id}/basin-catalog/{bucket_name}/enable doesn't change it
+cloudflare/r2/event-notification delete: DELETE /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id} leaves out ruleIds[], since the request is built from the key
 cloudflare/secrets-store/store delete: DELETE /accounts/{account_id}/secrets_store/stores/{store_id} leaves out force, which no field maps. Deletes the store's secrets with the store.
 cloudflare/workers/deployment create: POST /accounts/{account_id}/workers/scripts/{script_name}/deployments leaves out force, which no field maps. Creates the deployment even when Cloudflare would block it, such as a rollback to a version from before a secret changed.
 cloudflare/workers/version create: POST /accounts/{account_id}/workers/workers/{worker_id}/versions leaves out deploy, which no field maps. Deploys the version to all of the Worker's traffic, with a new deployment.

@@ -28,6 +28,14 @@ const refused: Record<string, string> = {
   "cloudflare/email-sending/message": "The blueprint has no delete operation",
   "cloudflare/email-sending/sending-domain":
     "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
+  "cloudflare/r2/catalog-maintenance": "The blueprint has no delete operation",
+  "cloudflare/r2/job": "The blueprint has no delete operation",
+  "cloudflare/r2/lifecycle":
+    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle sends rules, which the request can't set",
+  "cloudflare/r2/local-uploads":
+    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/local-uploads sends enabled, which the request can't set",
+  "cloudflare/r2/managed-domain":
+    "PUT /accounts/{account_id}/r2/buckets/{bucket_name}/domains/managed sends enabled, which the request can't set",
   "cloudflare/vectorize/vector":
     "POST /accounts/{account_id}/vectorize/v2/indexes/{index_name}/upsert sends body[].id, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "cloudflare/workers-builds/build": "The blueprint has no delete operation",
@@ -69,6 +77,37 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
+  ],
+  "cloudflare/r2/catalog": [
+    "TS2322 Type '{ token: string; } | undefined' is not assignable",
+    "TS2322 Type '{ token: string; } | undefined' is not assignable",
+  ],
+  "cloudflare/r2/event-notification": [
+    "TS2339 Property 'ruleId' does not exist",
+  ],
+  "cloudflare/r2/sippy": [
+    "TS2339 Property 'bucket' does not exist",
+    "TS2339 Property 'region' does not exist",
+    "TS2339 Property 'bucketUrl' does not exist",
+    "TS2339 Property 'accessKeyId' does not exist",
+    "TS2339 Property 'secretAccessKey' does not exist",
+    "TS2339 Property 'accountName' does not exist",
+    "TS2339 Property 'container' does not exist",
+    "TS2339 Property 'accountKey' does not exist",
+    "TS2339 Property 'sasToken' does not exist",
+    "TS2339 Property 'clientEmail' does not exist",
+    "TS2339 Property 'privateKey' does not exist",
+    "TS2339 Property 'bucket' does not exist",
+    "TS2339 Property 'region' does not exist",
+    "TS2339 Property 'bucketUrl' does not exist",
+    "TS2339 Property 'accessKeyId' does not exist",
+    "TS2339 Property 'secretAccessKey' does not exist",
+    "TS2339 Property 'accountName' does not exist",
+    "TS2339 Property 'container' does not exist",
+    "TS2339 Property 'accountKey' does not exist",
+    "TS2339 Property 'sasToken' does not exist",
+    "TS2339 Property 'clientEmail' does not exist",
+    "TS2339 Property 'privateKey' does not exist",
   ],
   "cloudflare/tokens/account-token": ["TS2322 Type '(key: "],
   "cloudflare/tokens/user-token": ["TS2322 Type '(key: "],
@@ -138,8 +177,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 64 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(64);
+  it("are the 75 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(75);
   });
 
   it("include each refused blueprint", () => {

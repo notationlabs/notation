@@ -23,7 +23,7 @@
     "dev": "tsdown --watch"
   },
   "dependencies": {
-    "@notation/blueprints-core": "^0.2.1",
+    "@notation/blueprints-core": "^0.2.2",
     "@notation/durable": "0.12.0",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",

@@ -3,7 +3,7 @@ import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
   values,
-  type BucketLocation,
+  type BucketLocationHint,
 } from "@notation/blueprints-cloudflare/r2/bucket";
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
@@ -17,12 +17,12 @@ import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 // left out.
 const locationHintSchema = v.picklist(
   [
+    // The regions in uppercase, as Cloudflare returns them.
     ...values.location,
-    ...values.location.map(
-      (location) => location.toLowerCase() as Lowercase<BucketLocation>,
-    ),
+    // The regions in lowercase, and `auto`.
+    ...values.locationHint,
   ],
-  `Invalid location hint: expected one of ${values.location.filter((location) => location !== "auto").join(", ")} in uppercase or lowercase, or auto`,
+  `Invalid location hint: expected one of ${values.location.join(", ")} in uppercase or lowercase, or auto`,
 );
 
 type LocationHint = v.InferOutput<typeof locationHintSchema>;
@@ -152,13 +152,9 @@ export const R2Bucket = r2BucketSchema.defineOperations({
         account_id: params.AccountId,
         "cf-r2-jurisdiction": params.Jurisdiction,
         name: params.BucketName,
-        // The client types the regions in uppercase, as Cloudflare returns
-        // them.
-        locationHint:
-          params.LocationHint === "auto"
-            ? "auto"
-            : (params.LocationHint?.toUpperCase() as
-                BucketLocation | undefined),
+        // The client types the hint in lowercase.
+        locationHint: params.LocationHint?.toLowerCase() as
+          BucketLocationHint | undefined,
         storageClass: params.StorageClass,
       });
     } catch (error) {

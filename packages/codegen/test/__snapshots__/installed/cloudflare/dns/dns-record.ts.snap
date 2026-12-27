@@ -93,8 +93,11 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
   //   /zones/{zone_id}/dns_records/{dns_record_id} with 9002 invalid input:
   //   another type.
-  // TODO: A PATCH or a PUT can change the type. The response then has a message
-  //   that says that this is deprecated.
+  // TODO: A PATCH or a PUT can still change the type, although the docs say
+  //   that this isn't supported after 2026-06-30. The `messages` of the response
+  //   then have an entry without a code, with the message `DNS record type update
+  //   is deprecated` and a `documentation_url` of
+  //   `https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2026-01-23`.
   /** The record's type. */
   Type: {
     propertyType: "param",
@@ -107,10 +110,10 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
   //   /zones/{zone_id}/dns_records/{dns_record_id} with 9000 invalid input: a
   //   name with a label of more than 63 characters, or with a space.
-  // TODO: A name without the zone's name at its end gets it. So a name in
-  //   another zone isn't refused: `a.example.com` becomes `a.example.com.{zone}`.
-  // TODO: The name is stored in lower case and in Punycode, without a dot at
-  //   its end. A list or a later read has to look for the stored name.
+  // TODO: Cloudflare appends the zone name if missing, even for a name in
+  //   another zone. For example, `a.example.com` becomes `a.example.com.{zone}`.
+  //   For lookups, use the stored name in lowercase Punycode without a trailing
+  //   dot.
   /**
    * The whole name, with the zone.
    *
@@ -125,12 +128,21 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
   //   /zones/{zone_id}/dns_records/{dns_record_id} with 9005 invalid input: in an
   //   A record, a value that isn't an IPv4 address.
-  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9007
-  //   invalid input: an empty TXT record.
-  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9015
-  //   invalid input: a TXT record of more than 4096 bytes in the wire format,
-  //   which has another byte for every 255 characters: 4081 characters without
-  //   quotes.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9007 invalid input: an
+  //   empty TXT record.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9007 invalid input: a TXT
+  //   record that starts and ends with `"`, when a quote stays open (`"a" b"` or
+  //   `"\"`), all the strings are empty (`""`), a `;` or a line break is outside
+  //   the quotes (`"a";"b"`), or a parenthesis outside the quotes has no other
+  //   half. A line break between parentheses is accepted.
+  // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9015 invalid input: a TXT
+  //   record of more than 4096 bytes in the wire format, which has another byte
+  //   for every 255 characters: 4081 characters without quotes.
   // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records with 9039
   //   invalid input: in a CNAME record, its own name.
   // TODO: Cloudflare refuses in POST /zones/{zone_id}/dns_records, PUT
@@ -139,12 +151,34 @@ const dnsRecordItems = {
   //   proxied A record, a private address such as `10.0.0.1`.
   // TODO: required when type is A or AAAA or CNAME or MX or NS or OPENPGPKEY or
   //   PTR or TXT, which the schema may not check.
-  // TODO: A host name is stored in lower case without a dot at its end, and an
-  //   IPv6 address in its short form.
-  // TODO: A TXT record is stored as it is sent, with quotes or without them. A
-  //   text sent without quotes is read back without them.
+  // TODO: The host name of a CNAME, MX, NS or PTR record is stored in lower
+  //   case and Punycode, without a dot at its end. `BÜCHER.Example.com.` becomes
+  //   `xn--bcher-kva.example.com`, and `faß` becomes `xn--fa-hia`.
+  // TODO: An IPv6 address is stored in lower case and in its short form. An
+  //   IPv4-mapped address is stored with its last 32 bits as an IPv4 address, so
+  //   `::ffff:c000:201` becomes `::ffff:192.0.2.1`. Other addresses are stored in
+  //   hexadecimal only, so `64:ff9b::192.0.2.33` becomes `64:ff9b::c000:221`.
+  // TODO: The white space around the content of a TXT record is removed. When
+  //   the rest doesn't both start and end with `"`, or is a single `"`, it is
+  //   stored as it is sent, with its backslashes, quotes, line breaks, non-ASCII
+  //   characters and more than 255 characters. Such contents are `a\b`, `"a" b`,
+  //   `("a" "b")` and `ünï`.
+  // TODO: When the content of a TXT record starts and ends with `"`, Cloudflare
+  //   reads it as a zone file does and writes it anew as quoted strings. A word
+  //   outside the quotes becomes a string too, so `"a" b "c"` and `"a"b"c"`
+  //   become `"a" "b" "c"`, and parentheses outside the quotes are removed. There
+  //   is one space between two strings, so `"a""b"` becomes `"a" "b"`. Only `"`
+  //   and `\` keep a backslash, so `"a\;b"` becomes `"a;b"`. A byte that isn't
+  //   printable ASCII becomes a backslash and three decimal digits, so `"é"`
+  //   becomes `"\195\169"`. A string of more than 255 bytes is split after each
+  //   255 bytes, even inside a character.
+  // TODO: A TXT record of `"x"` and one of `x` can have the same name, because
+  //   their contents differ.
   // TODO: A PATCH of a TXT record with an empty string doesn't change the
   //   content.
+  // TODO: The content that a read returns stays the same when it is sent back.
+  //   The tests send it in the `puts` of a batch, for AAAA, CNAME, MX, NS, PTR
+  //   and TXT records.
   /** The record's value, such as an IP address or a host name. Cloudflare builds it from `data` for a type that has `data`. */
   Content: {
     propertyType: "param",
@@ -154,47 +188,154 @@ const dnsRecordItems = {
   // TODO: required when type is CAA or CERT or DNSKEY or DS or HTTPS or LOC or
   //   NAPTR or SMIMEA or SRV or SSHFP or SVCB or TLSA or URI, which the schema
   //   may not check.
-  // TODO: Cloudflare builds the `content` of a CAA record from `data`, and
-  //   ignores the `content` that a request sends. Other structured types weren't
-  //   tested with both.
-  // TODO: A PATCH of a CAA record can change some members of `data`, and keeps
-  //   those that it omits. A PUT needs them all. Other types weren't tested.
-  // TODO: An A record ignores `data`.
+  // TODO: For CAA, send `data`. Cloudflare builds `content` from it and ignores
+  //   explicit `content`. PATCH keeps omitted members of `data`, while PUT
+  //   requires all members. These precedence and update rules were tested only
+  //   for CAA.
+  // TODO: Cloudflare writes some members anew, as their notes say. The `data`
+  //   that a read returns stays the same when it is sent back. The tests send it
+  //   in the `puts` of a batch, for CAA, HTTPS, LOC, NAPTR, SMIMEA, SRV, SVCB,
+  //   TLSA and URI records.
   // TODO: A DNSKEY record that is accepted wasn't tested.
-  // TODO: data.tag: Another tag is accepted.
+  // TODO: data.value: Cloudflare refuses when type is HTTPS or SVCB in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9012 invalid input:
+  //   service parameters with a key that is unknown or in upper case, a port that
+  //   isn't a number, or an IPv4-mapped address in `ipv6hint`.
+  // TODO: data.value: Cloudflare refuses when type is CAA or HTTPS or SVCB in
+  //   POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9333 invalid input: a
+  //   value with a control character, such as a tab or a line break. Its escape,
+  //   such as `\009`, is accepted.
+  // TODO: data.value: In a CAA record: Cloudflare reads it as the text of a
+  //   quoted string in a zone file and writes it anew. A quote gets a backslash,
+  //   so `a"b` becomes `a\"b`. A backslash before another character is removed,
+  //   so `a\b` becomes `ab`, and `a\\b` stays. A backslash and three decimal
+  //   digits become the byte's character when it is printable ASCII, so `a\065b`
+  //   becomes `aAb`. Each byte of a non-ASCII character becomes a backslash and
+  //   three decimal digits, so `ü` becomes `\195\188`. Case and spaces stay.
+  // TODO: data.value: In an HTTPS or SVCB record, Cloudflare writes the
+  //   parameters anew in the order sent, with one space between them and quotes
+  //   around each value. `no-default-alpn alpn=h2` becomes `no-default-alpn=""
+  //   alpn="h2"`. An IPv6 hint becomes its short form, a port loses its leading
+  //   zeros, and in an unknown key such as `key65333` a space becomes `\ ` and
+  //   each byte of a non-ASCII character becomes a backslash and three decimal
+  //   digits.
   // TODO: data.priority: check: From 0 to 65535.
   // TODO: data.weight: check: From 0 to 65535.
   // TODO: data.port: check: From 0 to 65535.
+  // TODO: data.target: Cloudflare refuses when type is URI in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9333 invalid input: a
+  //   value with a control character, such as a tab or a line break. Its escape,
+  //   such as `\009`, is accepted.
+  // TODO: data.target: In an SRV record, it is stored in lower case and
+  //   Punycode, without a dot at its end. The root stays `.`.
+  // TODO: data.target: In an HTTPS or SVCB record, it keeps its case and gets a
+  //   dot at its end. It isn't turned into Punycode. Each byte that isn't ASCII
+  //   becomes a backslash and three decimal digits, so `Bücher.Example.com`
+  //   becomes `B\195\188cher.Example.com.`. An empty string becomes `.`.
+  // TODO: data.target: In a URI record: Cloudflare reads it as the text of a
+  //   quoted string in a zone file and writes it anew. A quote gets a backslash,
+  //   so `a"b` becomes `a\"b`. A backslash before another character is removed,
+  //   so `a\b` becomes `ab`, and `a\\b` stays. A backslash and three decimal
+  //   digits become the byte's character when it is printable ASCII, so `a\065b`
+  //   becomes `aAb`. Each byte of a non-ASCII character becomes a backslash and
+  //   three decimal digits, so `ü` becomes `\195\188`. Case and spaces stay.
   // TODO: data.algorithm: check: From 0 to 255.
+  // TODO: data.certificate: Cloudflare refuses when type is SMIMEA or TLSA in
+  //   POST /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9215 invalid input: a
+  //   value that isn't pairs of hexadecimal digits, such as one with a space.
+  // TODO: data.certificate: Cloudflare refuses when type is CERT in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9216 invalid input: a
+  //   value that isn't Base64 with its padding, such as `AQIDBA` or one with a
+  //   space.
+  // TODO: data.certificate: In a TLSA or SMIMEA record, it keeps its case.
   // TODO: data.key_tag: check: From 0 to 65535.
   // TODO: data.protocol: check: From 0 to 255.
-  // TODO: data.digest: It is stored in upper case.
+  // TODO: data.digest: Cloudflare refuses in POST /zones/{zone_id}/dns_records,
+  //   PUT /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9215 invalid input: a
+  //   value that isn't pairs of hexadecimal digits, such as one with a space.
   // TODO: data.digest_type: check: From 0 to 255.
-  // TODO: data.fingerprint: It is stored in upper case.
+  // TODO: data.fingerprint: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9215 invalid input: a
+  //   value that isn't pairs of hexadecimal digits, such as one with a space.
   // TODO: data.usage: check: From 0 to 255.
   // TODO: data.selector: check: From 0 to 255.
   // TODO: data.matching_type: check: From 0 to 255.
   // TODO: data.order: check: From 0 to 65535.
   // TODO: data.preference: check: From 0 to 65535.
-  // TODO: data.replacement: It is stored with a dot at its end.
+  // TODO: data.regex: It is stored as it is sent, with its backslashes and
+  //   non-ASCII characters.
+  // TODO: data.replacement: It keeps its case and gets a dot at its end. It
+  //   isn't turned into Punycode or escaped, so `Bücher.Example.com` becomes
+  //   `Bücher.Example.com.`. An empty string becomes `.`.
   // TODO: data.lat_degrees: check: From 0 to 90.
   // TODO: data.lat_minutes: check: From 0 to 59.
   // TODO: data.lat_seconds: check: From 0 to 59.999.
+  // TODO: data.lat_seconds: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9007 invalid input: a
+  //   value below 60 that is rounded to 60, such as `59.9996`.
+  // TODO: data.lat_seconds: It is rounded to three decimals, and some values
+  //   are then stored 0.001 lower. `12.3456` becomes `12.346` and `12.001` stays,
+  //   but `1.005` becomes `1.004` and `2.01` becomes `2.009`.
+  // TODO: data.lat_seconds: The values stored 0.001 lower are those whose
+  //   product with 1000 is below a whole number in floating point, such as `1.005
+  //   * 1000`, because Cloudflare drops the fraction of the product.
   // TODO: data.long_degrees: check: From 0 to 180.
   // TODO: data.long_minutes: check: From 0 to 59.
   // TODO: data.long_seconds: check: From 0 to 59.999.
+  // TODO: data.long_seconds: Cloudflare refuses in POST
+  //   /zones/{zone_id}/dns_records, PUT
+  //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
+  //   /zones/{zone_id}/dns_records/{dns_record_id} with 9007 invalid input: a
+  //   value below 60 that is rounded to 60, such as `59.9996`.
+  // TODO: data.long_seconds: It is rounded to three decimals, and some values
+  //   are then stored 0.001 lower. `12.3456` becomes `12.346` and `12.001` stays,
+  //   but `1.005` becomes `1.004` and `2.01` becomes `2.009`.
+  // TODO: data.long_seconds: The values stored 0.001 lower are those whose
+  //   product with 1000 is below a whole number in floating point, such as `1.005
+  //   * 1000`, because Cloudflare drops the fraction of the product.
   // TODO: data.altitude: check: From -100000 to 42849672.95.
+  // TODO: data.altitude: It is rounded to two decimals, and most values are
+  //   read back with a floating-point error. `10.1` is read as
+  //   `10.10000000000582`, and `10.126` as `10.130000000004657`. Round it to two
+  //   decimals to compare it.
   // TODO: data.size: check: From 0 to 90000000.
+  // TODO: data.size: It is rounded to two decimals. Cloudflare then keeps the
+  //   first digit that isn't zero, and sets the digits after it to zero. `1.9`
+  //   becomes `1`, `99` becomes `90`, `0.29` becomes `0.2` and `0.055` becomes
+  //   `0.06`.
   // TODO: data.precision_horz: check: From 0 to 90000000.
+  // TODO: data.precision_horz: It is rounded to two decimals. Cloudflare then
+  //   keeps the first digit that isn't zero, and sets the digits after it to
+  //   zero. `1.9` becomes `1`, `99` becomes `90`, `0.29` becomes `0.2` and
+  //   `0.055` becomes `0.06`.
   // TODO: data.precision_vert: check: From 0 to 90000000.
-  /** The parts of a record of a structured type. */
+  // TODO: data.precision_vert: It is rounded to two decimals. Cloudflare then
+  //   keeps the first digit that isn't zero, and sets the digits after it to
+  //   zero. `1.9` becomes `1`, `99` becomes `90`, `0.29` becomes `0.2` and
+  //   `0.055` becomes `0.06`.
+  /** The parts of a record of a structured type. A records ignore this field. */
   Data: {
     propertyType: "param",
     presence: "optional",
     value: v.object({
       /** The record's flags: a number in a CAA or DNSKEY record, and a string in a NAPTR record. For CAA, DNSKEY and NAPTR records. */
       flags: v.optional(v.unknown()),
-      /** The property, such as `issue`, `issuewild` or `iodef`. For CAA records. */
+      /** The property, such as `issue`, `issuewild` or `iodef`. For CAA records. Cloudflare also accepts other tags. */
       tag: v.optional(v.string()),
       /** The property's value, or the service parameters, such as `alpn="h3,h2"`. For CAA, HTTPS and SVCB records. */
       value: v.optional(v.string()),
@@ -242,7 +383,7 @@ const dnsRecordItems = {
       protocol: v.optional(v.pipe(v.number(), v.integer())),
       /** The public key, in Base64. For DNSKEY records. */
       public_key: v.optional(v.string()),
-      /** The key's digest, in hexadecimal. For DS records. */
+      /** The key's digest, in hexadecimal. For DS records. DS digests were returned in uppercase. */
       digest: v.optional(v.string()),
       /**
        * The digest's algorithm. For DS records.
@@ -250,7 +391,7 @@ const dnsRecordItems = {
        * Constraint: From 0 to 255.
        */
       digest_type: v.optional(v.pipe(v.number(), v.integer())),
-      /** The key's fingerprint, in hexadecimal. For SSHFP records. */
+      /** The key's fingerprint, in hexadecimal. For SSHFP records. SSHFP fingerprints were returned in uppercase. */
       fingerprint: v.optional(v.string()),
       /**
        * How the certificate is used. For SMIMEA and TLSA records.
@@ -356,10 +497,8 @@ const dnsRecordItems = {
   },
   // TODO: check: From 0 to 65535.
   // TODO: required when type is MX or URI, which the schema may not check.
-  // TODO: An A record ignores it.
-  // TODO: An SRV record returns its `data.priority` here too.
   /**
-   * The priority of an MX or URI record. Lower is preferred.
+   * The priority of an MX or URI record. Lower is preferred. A records ignore it. SRV records also return `data.priority` here.
    *
    * Constraint: From 0 to 65535.
    */
@@ -374,12 +513,11 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
   //   /zones/{zone_id}/dns_records/{dns_record_id} with 9021 invalid input: from
   //   2 to 59, or more than 86400.
-  // TODO: 0 is stored as 1.
   // TODO: A proxied record has the TTL 1, and ignores the one that is sent.
   //   When it stops being proxied it keeps 1, and doesn't return to an earlier
   //   TTL.
   /**
-   * How long resolvers keep the record, in seconds. 1 means automatic.
+   * How long resolvers keep the record, in seconds. 1 means automatic. Cloudflare stores 0 as 1.
    *
    * Constraint: 1, or from 60 to 86400. The docs give 30 as the least value on an Enterprise zone.
    *
@@ -418,6 +556,8 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, PATCH
   //   /zones/{zone_id}/dns_records/{dns_record_id} with 9311 invalid input: a
   //   comment with a line break.
+  // TODO: The white space around it is removed. An empty or blank comment is
+  //   stored as null.
   /**
    * A comment. It isn't in DNS answers.
    *
@@ -430,9 +570,8 @@ const dnsRecordItems = {
     presence: "optional",
     value: v.string(),
   },
-  // TODO: It is returned only while the record has a comment.
   /**
-   * When the comment was last changed.
+   * When the comment was last changed. Cloudflare returns it only while the comment exists.
    *
    * Default: the read leaves it out.
    */
@@ -506,12 +645,9 @@ const dnsRecordItems = {
   //   /zones/{zone_id}/dns_records/{dns_record_id}, DELETE
   //   /zones/{zone_id}/dns_records/{dns_record_id}, POST
   //   /zones/{zone_id}/dns_records/batch.
-  // TODO: meta.read_only: The record of a Workers custom domain and the records
-  //   of a sending domain, other than its DMARC record, have it.
-  // TODO: meta.origin_worker_id: Only the record of a custom domain has it.
-  // TODO: meta.email_routing: Only such a record has it.
-  // TODO: meta.shadowed_by: It is returned only for a request with
-  //   `include_shadow_metadata`.
+  // TODO: meta.read_only: Workers custom domain records and the MX, SPF and
+  //   DKIM records created for a sending domain are read-only. The DMARC record
+  //   had no read-only flag and the DNS API allowed deletion.
   /** Facts about the record. */
   Meta: {
     propertyType: "computed",
@@ -519,11 +655,11 @@ const dnsRecordItems = {
     value: v.object({
       /** Whether another Cloudflare product manages the record. The DNS API then refuses to change or delete it. */
       read_only: v.optional(v.boolean()),
-      /** The id of the Workers custom domain that the record belongs to. */
+      /** The Workers custom domain ID. Only custom domain records returned this field in the tests. */
       origin_worker_id: v.optional(v.string()),
-      /** Whether the record belongs to a sending domain or to Email Routing. */
+      /** Whether the record belongs to a sending domain or Email Routing. Cloudflare set this flag on the managed sending domain records, excluding DMARC. */
       email_routing: v.optional(v.boolean()),
-      /** The ids of the NS records that hide the record from DNS answers. */
+      /** The ids of the NS records that hide the record from DNS answers. Cloudflare returned shadowed_by only with include_shadow_metadata. */
       shadowed_by: v.optional(v.array(v.string())),
       /** How many records an NS record hides. */
       shadowed_records_count: v.optional(v.pipe(v.number(), v.integer())),
@@ -535,8 +671,7 @@ const dnsRecordItems = {
     presence: "optional",
     value: v.string(),
   },
-  // TODO: A PATCH that changes nothing keeps it.
-  /** When the record was last changed. */
+  /** When the record was last changed. A no-op PATCH leaves this timestamp unchanged. */
   ModifiedOn: {
     propertyType: "computed",
     presence: "optional",
@@ -604,7 +739,7 @@ const readParams = (output: GetRecordOutput) => ({
  * A DNS record of a Cloudflare zone, which Cloudflare answers with its content
  * or, when proxied, with its own addresses.
  *
- * Follows the blueprint `cloudflare/dns/record` at version 1.0.0.
+ * Follows the blueprint `cloudflare/dns/record` at version 1.1.2.
  */
 export const DNSRecord = dnsRecord
   .defineSchema(dnsRecordItems)

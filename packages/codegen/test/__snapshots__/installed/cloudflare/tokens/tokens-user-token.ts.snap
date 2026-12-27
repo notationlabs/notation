@@ -345,8 +345,6 @@ const tokensUserTokenItems = {
     value: v.string(),
   },
   // TODO: check: 53 characters, starting with `cfut_`.
-  // TODO: Only the create and the roll return the value. GET and the list never
-  //   do.
   // TODO: Within seconds of a roll, Cloudflare accepts the new value and
   //   refuses the old one.
   // TODO: A PUT keeps the value.
@@ -388,8 +386,8 @@ const tokensUserTokenItems = {
     value: v.string(),
   },
   // TODO: Every PUT that succeeds sets it, also one that changes nothing, such
-  //   as a PUT with an empty body. A roll sets it too. The time has a resolution
-  //   of one second.
+  //   as a PUT with an empty body. A roll sets it too.
+  // TODO: `modified_on` has a resolution of one second.
   /** The time at which the token was last changed. */
   ModifiedOn: {
     propertyType: "computed",
@@ -439,7 +437,7 @@ const readParams = (output: GetUserTokenOutput) => ({
  * groups on the user's accounts, zones or the user itself, and a secret value
  * that authenticates calls to Cloudflare's API.
  *
- * Follows the blueprint `cloudflare/tokens/user-token` at version 1.0.0.
+ * Follows the blueprint `cloudflare/tokens/user-token` at version 1.0.4.
  */
 export const TokensUserToken = tokensUserToken
   .defineSchema(tokensUserTokenItems)

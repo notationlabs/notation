@@ -115,9 +115,15 @@ const workflowsWorkflowItems = {
   //   input: An empty string.
   // TODO: when the cloudflare/workers/worker doesn't exist, Cloudflare refuses
   //   the call with 10001 unknown.
+  // TODO: A PUT fails with 500 10001, as for a missing Worker, when the Worker
+  //   exists but has no deployed version. This includes a Worker with a version
+  //   that was uploaded and not deployed.
   // TODO: After a Worker rename, an instance finished on the same version.
   //   Workflow detail and search picked up the new name without another PUT.
   // TODO: A workflow cannot use a script in a Workers for Platforms namespace.
+  // TODO: After a Worker is deleted, a workflow stays marked script_deleted
+  //   even when a new Worker with the same name is deployed. The next PUT
+  //   succeeds, keeps the workflow's ID and clears the flag.
   /**
    * Worker that exports the entrypoint.
    *
@@ -171,9 +177,27 @@ const workflowsWorkflowItems = {
   // TODO: a change removes the entries that it leaves out.
   // TODO: Omitting schedules from PUT also clears all cron expressions. GET and
   //   list omit schedules after clearing.
+  // TODO: GET and list return the schedules sorted by the text of their cron
+  //   expressions, so 10 4 2 5 * comes before 5 9 11 5 *. A PUT with the same
+  //   schedules in another order reuses the workflow version.
+  // TODO: The sort is by bytes, so MAY comes before may.
   // TODO: schedules[].cron: check: 1 to 256 characters.
   // TODO: schedules[].cron: Cloudflare refuses in every call that sets it with
   //   10002 invalid input: An invalid cron expression such as bad.
+  // TODO: schedules[].cron: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: A day of the week outside 1 to 7, such as 0, 8 or 0-5.
+  // TODO: schedules[].cron: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: An expression with a space at its start or end.
+  // TODO: schedules[].cron: The expression is stored and returned exactly as
+  //   sent, including repeated spaces, tabs, leading zeros and the case of month
+  //   names. Expressions that mean the same but differ in their text are separate
+  //   schedules.
+  // TODO: schedules[].cron: The days of the week are numbered from 1 for Sunday
+  //   to 7 for Saturday. The names SUN to SAT also work, in upper or lower case.
+  // TODO: schedules[].cron: A tab at the start or end of the expression is
+  //   refused with 400 10002, as a space is. A line feed or carriage return in
+  //   the expression or at its end makes the PUT fail with 500 10001. The stored
+  //   schedules stay as they were.
   // TODO: schedules[].next_instance: an output inside an input value, left out.
   // TODO: schedules[].next_instance: The ID joins the cron expression and the
   //   planned UTC minute in epoch milliseconds with a hyphen. After this instance
@@ -235,19 +259,57 @@ const workflowsWorkflowItems = {
   },
   // TODO: Cloudflare refuses in every call that sets it with 10002 invalid
   //   input: JSON null.
-  // TODO: Both account durations were 30 days. With an empty retention object
-  //   the new version reported 30 days for each duration. With a single override
-  //   the omitted duration also matched 30 days.
-  // TODO: default_retention.success_retention: Cloudflare refuses in every call
-  //   that sets it with 10002 invalid input: 31 days on the tested paid account.
+  // TODO: With an empty retention object, or with only one duration, the new
+  //   version reports the account setting for each omitted duration.
+  // TODO: Both account durations on the test account were 30 days. The tests
+  //   compare with the account settings and don't assert 30 days, which is the
+  //   value that the account returned during the runs.
+  // TODO: A duration string is a number, one or more spaces and a unit. The
+  //   units are second, minute, hour, day, week, month and year, in lower case,
+  //   with or without an s at the end. A month is 30 days and a year is 365.25
+  //   days. The number can also be a decimal such as 1.5, although the API
+  //   model's pattern allows only whole numbers. The pattern also allows a tab in
+  //   place of the spaces, but Cloudflare refuses it.
+  // TODO: Another word of ASCII letters is accepted as the unit, although the
+  //   API model's pattern refuses it. The number is then stored as milliseconds,
+  //   so 10 h becomes 10 ms and 1 HOUR becomes 1 ms. A numeric string without a
+  //   unit, such as 5000, is also milliseconds. Check the unit before sending the
+  //   duration.
+  // TODO: Fractions of a millisecond are dropped, so the number 1.9 is stored
+  //   as 1. A value between 0 and 1 ms is stored as 0, although 0 itself is
+  //   refused.
+  // TODO: Both settings refuse zero and negative numbers, with or without a
+  //   unit, and infinite numbers. A unit can also have digits and underscores,
+  //   but a letter such as é is refused. A number without a unit can have spaces
+  //   around it. The limit of 30 days applies after the fraction of a millisecond
+  //   is dropped.
   // TODO: default_retention.success_retention: Cloudflare refuses in every call
   //   that sets it with 10002 invalid input: Zero milliseconds or 0 seconds.
-  // TODO: default_retention.error_retention: Cloudflare refuses in every call
-  //   that sets it with 10002 invalid input: A duration without a number and
-  //   unit, such as tomorrow.
+  // TODO: default_retention.success_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A string that is neither a number
+  //   nor a number and a word with spaces between them. Examples are 1hour, 10h,
+  //   1 hour 30 minutes, one hour, P1D, an empty string, 1 hour with a tab in
+  //   place of the space, and 1 hour with a space before or after it.
+  // TODO: default_retention.success_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A negative number with a unit, such
+  //   as -1 hours.
+  // TODO: default_retention.success_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: More than 30 days on the tested paid
+  //   account, such as 2592000001, 30.5 days or 1 year.
   // TODO: default_retention.error_retention: Cloudflare refuses in every call
   //   that sets it with 10002 invalid input: A negative millisecond count such as
   //   -1.
+  // TODO: default_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A string that is neither a number
+  //   nor a number and a word with spaces between them. Examples are 1hour, 10h,
+  //   1 hour 30 minutes, one hour, P1D, an empty string, 1 hour with a tab in
+  //   place of the space, and 1 hour with a space before or after it.
+  // TODO: default_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: A negative number with a unit, such
+  //   as -1 hours.
+  // TODO: default_retention.error_retention: Cloudflare refuses in every call
+  //   that sets it with 10002 invalid input: More than 30 days on the tested paid
+  //   account, such as 2592000001, 30.5 days or 1 year.
   // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
   //   it.
   DefaultRetention: {
@@ -260,12 +322,26 @@ const workflowsWorkflowItems = {
       error_retention: v.optional(v.unknown()),
     }),
   },
-  // TODO: An unchanged Worker and identical PUT reuse the version. Changing the
-  //   class, host, schedules or execution settings produced a new version.
-  //   Reissue PUT after deploying new Worker code to publish that code as a
-  //   workflow version.
+  // TODO: An identical PUT reuses the version while the Worker has no new
+  //   version. Changing the class, host, set of schedules or execution settings
+  //   produces a new version. Reissue PUT after deploying new Worker code to
+  //   publish that code as a workflow version.
+  // TODO: After each new version of the Worker, the next identical PUT creates
+  //   a workflow version. This happens when the Worker version changes only a
+  //   binding, changes nothing, or is uploaded and not deployed. Changing only
+  //   the Worker's logpush setting doesn't have this effect.
   // TODO: A new version can appear in history before new launches use it. Check
   //   version_id in the launch receipt when the distinction matters.
+  // TODO: Retention durations are compared in milliseconds, so changing 1 hour
+  //   to 3600000 reuses the version. Going back to earlier settings produces a
+  //   new version.
+  // TODO: The graph of a new workflow version shows the code of the newest
+  //   Worker version, even when an older one is deployed. Deploying that newest
+  //   version later, or going back to an older one, doesn't make an identical PUT
+  //   create a workflow version.
+  // TODO: The newest Worker version can differ from the deployed one. Which of
+  //   them runs the instances of a workflow version created in that state isn't
+  //   known.
   // TODO: GET /accounts/{account_id}/workflows/{workflow_name} doesn't return
   //   it.
   /** Workflow version selected by this PUT. */
@@ -376,7 +452,7 @@ const readParams = (output: GetWorkflowOutput) => ({
  * A named Worker entrypoint that runs durable instances with versioned limits,
  * retention and schedules.
  *
- * Follows the blueprint `cloudflare/workflows/workflow` at version 1.0.1.
+ * Follows the blueprint `cloudflare/workflows/workflow` at version 1.2.2.
  */
 export const WorkflowsWorkflow = workflowsWorkflow
   .defineSchema(workflowsWorkflowItems)
