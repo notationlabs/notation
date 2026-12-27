@@ -8,6 +8,18 @@ pub struct ProgramError {
     pub message: str
 }
 
+/// pnpm links dependencies into node_modules. The Blood loader refuses
+/// symlinks anywhere under the package's source directory.
+pub fn compiler_message(output: str) -> str {
+    if output.contains("node_modules") && output.contains("is a symbolic link") {
+        return """
+${output.trim()}
+Move the Blood sources into a directory such as blood/ and set src: "blood" in package.blood. Keep package.blood and node_modules in the project root.
+""".trim()
+    }
+    output.trim()
+}
+
 /// Runs a package in `dir` or its compiled executable. The program writes its
 /// result to stdout and explains any invalid declarations on stderr.
 pub fn ask<T: std.Json>(
@@ -31,7 +43,7 @@ pub fn ask<T: std.Json>(
             timeout_ns: 0,
         })?
     } catch {
-        std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: compiler_message("${output.stdout}${output.stderr}") },
         std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
     }
     try {

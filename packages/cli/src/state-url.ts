@@ -138,13 +138,40 @@ function insertUrl(
   );
 }
 
+function bloodTokens(source: string) {
+  if (/\/\*|"""|r#+"|\$\{/.test(source)) return;
+  return [
+    ...source.matchAll(/\/\/[^\r\n]*|"(?:\\.|[^"\\\r\n])*"|[\w]+|[^\s]/g),
+  ].filter(([text]) => !text.startsWith("//"));
+}
+
+// Keep credentials and the database relative to package.blood. Only the
+// source edit belongs under src, which can exclude pnpm's symlinks.
+export function bloodStateFile(file: string, manifest: string) {
+  const tokens = bloodTokens(manifest);
+  if (!tokens) return;
+  const fields = tokens.flatMap(([text], i) => (text === "src" ? [i] : []));
+  const [at] = fields;
+  let dir = dirname(file);
+  if (fields.length) {
+    if (fields.length !== 1 || tokens[at + 1]?.[0] !== ":") return;
+    const src = tokens[at + 2]?.[0].match(/^"([^"\\$]+)"$/)?.[1];
+    if (!src) return;
+    for (const part of src.split("/")) {
+      if (!part || part === ".." || part.includes(":")) return;
+      dir = join(dir, part);
+      // Do not follow a source directory symlink to edit another project.
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+    }
+  }
+  return join(dir, "main.blood");
+}
+
 // Blood config can be arbitrary code. Only pin a single SharedState literal
 // whose name is the first field. Leave computed and ambiguous stores alone.
 function insertBloodUrl(source: string, name: string, url: string) {
-  if (/\/\*|"""|r#+"|\$\{/.test(source)) return;
-  const tokens = [
-    ...source.matchAll(/\/\/[^\r\n]*|"(?:\\.|[^"\\\r\n])*"|[\w]+|[^\s]/g),
-  ].filter(([text]) => !text.startsWith("//"));
+  const tokens = bloodTokens(source);
+  if (!tokens) return;
   const at = tokens.findIndex(([text]) => text === "SharedState");
   if (
     at < 2 ||

@@ -86,7 +86,7 @@ export async function fromBlood(
   manifest: Manifest,
   stage?: string,
 ): Promise<Deployment> {
-  setConfigFile("main.blood");
+  setConfigFile("package.blood");
   const { app, state, stateless } = manifest;
   if (stateless && state) {
     throw new Error("A stateless app cannot use a shared store");
@@ -104,7 +104,7 @@ export async function fromBlood(
   return {
     app,
     stage: manifest.stage,
-    entryPoint: fromProjectRoot("main.blood"),
+    entryPoint: fromProjectRoot("package.blood"),
     files: {},
     state: stateless ? false : state ? await bloodState(state) : "sqlite",
     declare: () =>

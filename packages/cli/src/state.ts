@@ -12,7 +12,7 @@ import {
   type RemoteStateStore,
 } from "@notation/core";
 import { bloodState } from "./blood-state";
-import { saveStateUrl } from "./state-url";
+import { bloodStateFile, saveStateUrl } from "./state-url";
 import { redirectStdoutToStderr } from "./stdio";
 
 type Connection = DeploymentIdentity & {
@@ -71,14 +71,19 @@ export async function deployStateStore(
   const interactive = Boolean(
     pretty && process.stdin.isTTY && process.stderr.isTTY && !process.env.CI,
   );
-  const file = configPath();
-  const original = store.url
-    ? ""
-    : await readFile(file, "utf8").catch((error) => {
-        // A Blood package can put the declaration in any source file.
-        if (file.endsWith(".blood") && error.code === "ENOENT") return "";
-        throw error;
-      });
+  const config = configPath();
+  const file =
+    !store.url && config.endsWith(".blood")
+      ? bloodStateFile(config, await readFile(config, "utf8"))
+      : config;
+  const original =
+    store.url || !file
+      ? ""
+      : await readFile(file, "utf8").catch((error) => {
+          // A Blood package can put the declaration in any source file.
+          if (file.endsWith(".blood") && error.code === "ENOENT") return "";
+          throw error;
+        });
 
   if (interactive && !store.url) {
     const prompt = createInterface({
@@ -109,12 +114,18 @@ export async function deployStateStore(
 
   if (!store.url) {
     try {
-      await saveStateUrl(
-        file,
-        original,
-        { name: store.name, url },
-        interactive,
-      );
+      if (file) {
+        await saveStateUrl(
+          file,
+          original,
+          { name: store.name, url },
+          interactive,
+        );
+      } else {
+        console.error(
+          `Add url: ${JSON.stringify(url)} to the SharedState declaration in your Blood package.`,
+        );
+      }
     } catch (error) {
       runtime.close();
       throw error;

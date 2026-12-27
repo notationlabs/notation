@@ -13,7 +13,7 @@ notation plan --live --config notation.config.ts --stage dev --json > new-plan.j
 
 Here `pnpm exec notation` runs the installed TypeScript CLI. The second command runs the Blood binary on your path. Blood asks the TypeScript process for a graph and for the parameters it computes when an output becomes known. This lets you check the engine before porting the declarations.
 
-If you use SQLite and the two projects have different roots, set `NOTATION_DATABASE_PATH` to the **absolute path of the original database** for both. For shared state, use the existing HTTPS origin and original token. Stop any watch process before switching writers.
+You can [keep both declarations in the same project](./project-config.md#keep-both-languages-in-the-same-project). If you use SQLite and the two projects have different roots, set `NOTATION_DATABASE_PATH` to the **absolute path of the original database** for both. For shared state, use the existing HTTPS origin and original token. Stop any watch process before switching writers.
 
 ## Keep the identity of each resource
 

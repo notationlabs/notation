@@ -25,7 +25,7 @@ Run a single store deployment at a time. The coordinator provides the app lock, 
 notation state deploy --live --stage dev
 ```
 
-The client looks up the Worker by name. On first creation it can initialise a missing token in the configured writable source. It verifies the store URL and writes the URL into `main.blood` when it finds a single `notation.SharedState` literal with `name` first. For a computed store, add the URL it reports yourself.
+The client looks up the Worker by name. On first creation it can initialise a missing token in the configured writable source. It verifies the store URL and writes the URL into `main.blood` when it finds a single `notation.SharedState` literal with `name` first. If you set `src: "blood"` in `package.blood`, the client edits `blood/main.blood`. For a computed store, add the URL it reports yourself.
 
 Commit the URL. Keep the token private and accessible to the other machines that deploy this app. A stage selects the app settings. Several stages can use the same store.
 

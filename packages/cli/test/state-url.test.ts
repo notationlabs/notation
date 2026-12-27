@@ -4,12 +4,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveStateUrl } from "../src/state-url";
+import { bloodStateFile, saveStateUrl } from "../src/state-url";
 
 const question = vi.fn<() => Promise<string>>();
 const write = vi.fn();
@@ -56,6 +57,25 @@ export default { state: store({
   await saveStateUrl(file, original, store, false);
   expect(read()).toBe(original.replace('"app",', `"app",\r\n  url: "${url}",`));
   expect(question).not.toHaveBeenCalled();
+});
+
+it("only pins a Blood store inside the package's source directory", () => {
+  const root = join(dir, "app");
+  const pkg = join(root, "package.blood");
+  mkdirSync(join(root, "blood"));
+  symlinkSync(dir, join(root, "elsewhere"), "junction");
+  const manifest = (src: string) => `Package {
+    name: "shop" // src: "elsewhere"
+    ${src}
+    deps: [Dep { name: "notation" }]
+  }`;
+  expect(bloodStateFile(pkg, manifest(""))).toBe(join(root, "main.blood"));
+  expect(bloodStateFile(pkg, manifest('src: "blood"'))).toBe(
+    join(root, "blood", "main.blood"),
+  );
+  for (const src of ["..", "elsewhere", "/tmp", "blood/.."]) {
+    expect(bloodStateFile(pkg, manifest(`src: "${src}"`))).toBeUndefined();
+  }
 });
 
 it("pins a literal Blood store and leaves an existing or computed URL alone", async () => {

@@ -77,7 +77,7 @@ async function stateCredential(
 }
 
 export async function bloodState(state: BloodState): Promise<RemoteStateStore> {
-  setConfigFile("main.blood");
+  setConfigFile("package.blood");
   const { name, url } = state;
   const token = await stateCredential(state.token);
   if (name) {

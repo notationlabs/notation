@@ -14,7 +14,40 @@ Package {
 }
 ```
 
-Run `notation plan` in the package directory or a subdirectory. If the same directory also has a TypeScript configuration, use `notation plan --config package.blood` to select the Blood app.
+Run `notation plan` in the package directory or a subdirectory.
+
+## Keep both languages in the same project
+
+You can put `package.blood` beside `notation.config.ts`. Keep the Blood sources in their own directory. Blood checks every file under `src` and refuses symbolic links, including the ones pnpm creates under `node_modules`.
+
+For example, install the matching `@notation/blood` and `@notation/cli` packages in a TypeScript project and run `pnpm exec notation-build-tools`. The command builds the native tools in `.notation/sdk/bin` and copies the SDK sources into the workspace. Include the app, the generated function packages and the SDK.
+
+```blood [workspace.blood]
+Workspace { members: [".", ".notation/*", ".notation/sdk/packages/notation"] }
+```
+
+Set `src` to the directory containing `main.blood` and the rest of the Blood code.
+
+```blood [package.blood]
+Package {
+    name: "shop"
+    src: "blood"
+    entry: "shop.main"
+    deps: [Dep { name: "notation" }]
+}
+```
+
+Use `blood/main.blood` for the entry point. In this layout, omit `typescript_cli` from `notation.App`. The default points to the project's `node_modules/.bin/notation`. Paths to handlers, credentials and the SQLite database still start at the directory containing `package.blood`.
+
+Keep the same app name, stage and store in both declarations. Use the native executable to compare them.
+
+```sh [Terminal]
+.notation/sdk/bin/notation plan --live --config notation.config.ts --stage dev
+.notation/sdk/bin/notation plan --live --config package.blood --stage dev
+.notation/sdk/bin/notation plan --live --config package.blood --stage dev --engine typescript
+```
+
+Without `--config`, the CLI chooses TypeScript when both files are present. See [Moving from TypeScript](./moving-from-typescript.md) before deploying.
 
 ## Provide the services
 

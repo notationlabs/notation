@@ -4,6 +4,8 @@ You can move a deployment in two steps. First keep your TypeScript app and run i
 
 **Keep the app name, stage and store together.** A second SQLite file or a new store starts with an empty history. Creating resources there can leave two deployments managing the same cloud account.
 
+You can [keep both languages in the same project](../../blood/docs/core/project-config.md#keep-both-languages-in-the-same-project). Put `package.blood` beside `notation.config.ts` and set `src: "blood"` so the compiler reads the code in `blood/` and skips the symlinks in `node_modules`.
+
 ## Try the other engine
 
 Build the native CLI from the same Notation checkout as the TypeScript packages. Follow the [Blood quickstart](../../blood/docs/core/quickstart.md) and put the binary on your path as `notation`. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.

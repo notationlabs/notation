@@ -219,7 +219,7 @@ priv fn command(program: str, args: Vec<str>) -> str needs { std.sys.Process } f
                     message: "Blood can't find the programs that notation writes. Add the app's folder, followed by /.notation/*, to members in workspace.blood",
                 }
             }
-            fail EngineError { message: printed.trim() }
+            fail EngineError { message: notation.host.compiler_message(printed) }
         },
         std.sys.IoError { .. } => fail EngineError { message: "could not run $program" },
     }

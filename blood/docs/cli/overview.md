@@ -23,7 +23,7 @@ The [quickstart](../core/quickstart.md) puts the binary on your path. If you als
 
 ## Choose the project
 
-The CLI looks for the package containing your working directory. When it finds both project files, it selects `notation.config.ts`. Use `--config package.blood` to select Blood explicitly. A path to a TypeScript config can have a custom filename.
+The CLI looks for the package containing your working directory. When it finds [both project files](../core/project-config.md#keep-both-languages-in-the-same-project), it selects `notation.config.ts`. Use `--config package.blood` to select Blood explicitly. A path to a TypeScript config can have a custom filename.
 
 Supply `--stage dev` or set `default_stage` on the app. `--stage=dev` has the same meaning.
 
