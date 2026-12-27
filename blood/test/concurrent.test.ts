@@ -157,13 +157,13 @@ describe.concurrent("the lease of a killed deploy", () => {
     async (signal) => {
       await using project = await Project.create();
       const { cloud } = project;
+      // The call that the signal interrupts only looks for a resource.
       cloud.delay = 1000;
-      const first = project.start(deploy);
-      // The first call of each resource only looks for it.
+      const first = project.start([...deploy, "--concurrency", "1"]);
       await cloud.received(1);
       first.signal(signal);
-      cloud.delay = 0;
       const stopped = await first.done;
+      cloud.delay = 0;
       expect(stopped.code).toBe(signal === "SIGINT" ? 130 : 143);
       expect(project.holder()).toBeNull();
       expect((await project.run(deploy)).code).toBe(0);
