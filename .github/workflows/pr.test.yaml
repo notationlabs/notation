@@ -42,3 +42,42 @@ jobs:
 
       - name: Test
         run: pnpm exec pok test run
+
+  blood-tests:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: "read"
+
+    env:
+      BLOOD_VERSION: "0.0.23"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Blood
+        run: |
+          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
+          mkdir -p "$RUNNER_TEMP/blood" && cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$archive" && curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  $archive\$" SHA256SUMS.txt | sha256sum -c
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - name: Fetch dependencies
+        working-directory: blood
+        run: blood pkg fetch
+
+      # The tests don't reach all of the CLI, so they can pass without this.
+      - name: Check
+        working-directory: blood
+        run: blood check
+
+      - name: Test
+        working-directory: blood
+        run: |
+          blood test packages
+          blood test examples/orders
+          blood test examples/shop

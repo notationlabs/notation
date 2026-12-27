@@ -29,6 +29,17 @@ blood test examples/shop
 blood lint packages
 ```
 
+`blood test` compiles only what the tests reach, so `blood check packages` can fail when the tests pass. Run both.
+
+The tests of the deploy engine run it against a simulated cloud and state store (`blood/packages/cli/world_tests.blood`). They draw random apps, change them, and make one call go wrong. By default they try 8 seeds. After a change to the engine, search more of them:
+
+```sh
+cd blood
+blood test packages/cli/engine_tests.blood packages/cli/token_tests.blood --release --seeds 1000:400
+```
+
+A failure prints the app, the change and what went wrong, with a command that replays it.
+
 `blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file from the repository root and run the Blood tests:
 
 ```sh

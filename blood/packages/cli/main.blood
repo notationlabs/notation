@@ -27,7 +27,7 @@ notation state deploy --live   provision or upgrade the app's managed store
 --no-drift-detection              skip reads of unchanged resources on deploy
 """
 
-const FAKE: str = "This made no cloud calls. Add --live to use the real cloud."
+const FAKE: str = "This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud."
 
 pub enum CliError {
     Usage(str)

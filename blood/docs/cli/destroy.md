@@ -18,7 +18,7 @@ Pass `--config` to target a project in another directory:
 @pm.run("notation", "destroy --config apps/orders/package.blood --stage staging --live")
 ```
 
-Unlike TypeScript, the Blood CLI runs `destroy` in inspect mode without compiling handlers first, so broken handler builds do not block teardown. It acquires an exclusive hold on `<app>:<stage>` and prints deletion progress:
+Unlike TypeScript, the Blood CLI runs `destroy` in inspect mode without packaging handlers for Lambda or Workers first. It still compiles the app to find its resources, so fix any compile error before you destroy. It acquires an exclusive hold on `<app>:<stage>` and prints deletion progress:
 
 ```text [Terminal]
 Destroying orders:dev
