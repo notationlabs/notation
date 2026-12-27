@@ -12,4 +12,10 @@ The proxy only lets you use resources whose names start with `ne2e-` or `bp-`, a
 
 Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
 
+Your subagents and commands can't run in the background. You continue when all the tool calls of a message have finished, so start the subagents that prove or check facts in the same message, together with other work that takes long.
+
 Write the `summary` of your final reply as a pull request description. Use the `pr` skill. You can't push to the blueprints repository, so add a section "Blueprint facts" with the facts that the blueprint lacked and their evidence, although the `pr` skill leaves such details out.
+
+The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint or in your summary.
+
+If your input has `findings`, the change already has a pull request. Read its description and comments first. The reviewer only sees your new summary, so repeat in it every fact and its evidence from the earlier ones that the change still relies on.
