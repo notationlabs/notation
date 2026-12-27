@@ -35,7 +35,26 @@ cloudflare/containers/application create: POST /accounts/{account_id}/containers
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.authorized_keys, since the param is immutable
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.wrangler_ssh, since the param is immutable
 cloudflare/containers/registry create: POST /accounts/{account_id}/containers/registries leaves out is_public, which no field maps. Only `false`, the default: a public registry needs no configuration.
+cloudflare/d1/database-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/d1/database-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/d1/database-tags read: GET /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/d1/database-tags delete: DELETE /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/d1/database-tags delete: DELETE /accounts/{account_id}/tags leaves out If-Match, since the request is built from the key
+cloudflare/d1/database-tags update: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/d1/database-tags update: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/d1/database read: GET /accounts/{account_id}/d1/database/{database_id} leaves out fields, which no field maps
 cloudflare/dns/record read: GET /zones/{zone_id}/dns_records/{dns_record_id} leaves out include_shadow_metadata, which no field maps. Whether `meta` says which NS records hide a record.
+cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/queues/queue-tags read: GET /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/queues/queue-tags delete: DELETE /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/queues/queue-tags delete: DELETE /accounts/{account_id}/tags leaves out If-Match, since the request is built from the key
+cloudflare/queues/queue-tags update: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
+cloudflare/queues/queue-tags update: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
+cloudflare/queues/queue update: PUT /accounts/{account_id}/queues/{queue_id} leaves out jurisdiction, which no field maps. The model accepts this property on the wire. Jurisdiction is documented as create-only.
+cloudflare/queues/queue update: PUT /accounts/{account_id}/queues/{queue_id} leaves out settings.delivery_delay, since the param is immutable
+cloudflare/queues/queue update: PUT /accounts/{account_id}/queues/{queue_id} leaves out settings.delivery_paused, since the param is immutable
+cloudflare/queues/queue update: PUT /accounts/{account_id}/queues/{queue_id} leaves out settings.message_retention_period, since the param is immutable
 cloudflare/r2/bucket-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
 cloudflare/r2/bucket-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
 cloudflare/r2/bucket-tags read: GET /accounts/{account_id}/tags leaves out resource_type, which no field maps

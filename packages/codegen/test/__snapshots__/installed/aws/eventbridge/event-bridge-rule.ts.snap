@@ -296,7 +296,7 @@ const readParams = (output: DescribeRuleOutput) => ({
  * on the default bus, fires on a schedule, and sends them to the rule's
  * targets.
  *
- * Follows the blueprint `aws/eventbridge/rule` at version 2.3.0.
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.4.1.
  */
 export const EventBridgeRule = eventBridgeRule
   .defineSchema(eventBridgeRuleItems)

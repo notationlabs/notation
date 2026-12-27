@@ -193,8 +193,9 @@ const eventBridgeEventBusItems = {
       Arn: v.string(),
     }),
   },
-  // TODO: No call removes LogConfig once it is set. Level OFF and IncludeDetail
-  //   NONE stop the logs, and DescribeEventBus then returns them.
+  // TODO: UpdateEventBus with Level OFF and IncludeDetail NONE doesn't remove
+  //   LogConfig, and DescribeEventBus then returns those values. Level OFF stops
+  //   the logs.
   // TODO: LogConfig doesn't name where the logs go. The destinations are
   //   CloudWatch Logs vended log deliveries of the bus, which need
   //   events:AllowVendedLogDeliveryForResource on the bus.
@@ -316,7 +317,7 @@ const readParams = (output: DescribeEventBusOutput) => ({
  * A bus that receives events and sends each one to the targets of the bus's
  * rules that match it.
  *
- * Follows the blueprint `aws/eventbridge/event-bus` at version 2.2.0.
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.3.1.
  */
 export const EventBridgeEventBus = eventBridgeEventBus
   .defineSchema(eventBridgeEventBusItems)

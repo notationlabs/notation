@@ -1,0 +1,257 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDatabaseInput,
+  UpdateDatabaseInput,
+  GetDatabaseOutput,
+} from "@notation/blueprints-cloudflare/d1";
+import { values } from "@notation/blueprints-cloudflare/d1/database";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { d1 } from "src/api/d1";
+
+export type D1DatabaseKey = {
+  AccountId: string;
+  Uuid: string;
+};
+
+export type D1DatabaseCreateParams = {
+  AccountId: string;
+  DatabaseName: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  PrimaryLocationHint?: (typeof values)["primary_location_hint"][number];
+  ReadReplication: v.InferOutput<
+    (typeof d1DatabaseItems)["ReadReplication"]["value"]
+  >;
+};
+
+export type D1DatabaseUpdateParams = {
+  ReadReplication: v.InferOutput<
+    (typeof d1DatabaseItems)["ReadReplication"]["value"]
+  >;
+};
+
+export type D1DatabaseReadResult = {
+  CreatedAt?: string;
+  Version?: (typeof values)["version"][number];
+  NumTables?: number;
+  FileSize?: number;
+  RecommendationCount?: number;
+};
+
+export type D1DatabaseSchema = {
+  Key: D1DatabaseKey;
+  CreateParams: D1DatabaseCreateParams;
+  UpdateParams: D1DatabaseUpdateParams;
+  ReadResult: D1DatabaseReadResult;
+};
+
+// TODO: Cross-account name and UUID behaviour remains untested.
+// TODO: A distinct database can have a UUID-shaped name matching another
+//   database UUID. GET resolves that ambiguous path to the UUID owner. A filtered
+//   List finds the database with the UUID-shaped name.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns Uuid.
+const d1Database = resource<D1DatabaseSchema>({
+  type: "cloudflare/d1/D1Database",
+  provider: "@notation/cloudflare/resources",
+});
+
+const d1DatabaseItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account identifier in the path. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The database UUID. The database_id path parameter normally uses this value. GET also accepts the name. */
+  Uuid: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$.
+  /**
+   * The database name. Recovery can use new_name to restore under a different name.
+   *
+   * Constraint: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$.
+   */
+  DatabaseName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Restricts where the database runs and persists data. A jurisdiction takes precedence over the primary location hint. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: GET /accounts/{account_id}/d1/database/{database_id} doesn't return
+  //   it.
+  /** Best-effort primary placement preference. If omitted, Cloudflare places the primary as close to the caller as possible. */
+  PrimaryLocationHint: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.primary_location_hint),
+  },
+  // TODO: required, since PUT /accounts/{account_id}/d1/database/{database_id}
+  //   refuses a request without it, though POST
+  //   /accounts/{account_id}/d1/database accepts one.
+  /** Read replica configuration. */
+  ReadReplication: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * auto lets D1 place read replicas. disabled stops using replicas, which may take time to stop serving.
+       *
+       * Default: `disabled`.
+       */
+      mode: v.picklist(values["read_replication.mode"]),
+    }),
+  },
+  /** The creation timestamp in ISO 8601 format. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The database storage backend version. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.version),
+  },
+  /** Deprecated table count. Cloudflare says it is inaccurate. */
+  NumTables: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** The database size in bytes. */
+  FileSize: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  // TODO: GET /accounts/{account_id}/d1/database/{database_id} doesn't return
+  //   it.
+  /** Current index recommendation count. Request this field explicitly. Missing means unknown, including if Insights is off or the count is unavailable. */
+  RecommendationCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: D1DatabaseCreateParams,
+): CreateDatabaseInput => ({
+  account_id: params.AccountId,
+  name: params.DatabaseName,
+  jurisdiction: params.Jurisdiction,
+  primary_location_hint: params.PrimaryLocationHint,
+  read_replication: params.ReadReplication,
+});
+
+const updateRequest = (
+  key: D1DatabaseKey,
+  params: D1DatabaseUpdateParams,
+): UpdateDatabaseInput => ({
+  account_id: key.AccountId,
+  database_id: key.Uuid,
+  read_replication: params.ReadReplication,
+});
+
+const keyRequest = (key: D1DatabaseKey) => ({
+  account_id: key.AccountId,
+  database_id: key.Uuid,
+});
+
+const readParams = (output: GetDatabaseOutput) => ({
+  DatabaseName: output.name,
+  Jurisdiction: output.jurisdiction,
+  ReadReplication: output.read_replication,
+  CreatedAt: output.created_at,
+  Version: output.version,
+  NumTables: output.num_tables,
+  FileSize: output.file_size,
+});
+
+/**
+ * A managed SQLite database with read replication, undelete and Insights.
+ *
+ * Follows the blueprint `cloudflare/d1/database` at version 1.0.0.
+ */
+export const D1Database = d1Database
+  .defineSchema(d1DatabaseItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 7502
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await d1.createDatabase(createRequest(params));
+        return { Uuid: output.uuid };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/d1/database/{database_id}
+    //   leaves out fields, which no field maps.
+    read: async (key) => {
+      let output: GetDatabaseOutput | undefined;
+      try {
+        output = await d1.getDatabase(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, d1.getDatabase);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("D1Database was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/d1/database/{database_id} can make the
+    //   step instead of PUT /accounts/{account_id}/d1/database/{database_id}.
+    // TODO: The read-replication guide says replicas may take up to 24 hours to
+    //   stop processing requests after disabling replication. Sessions is
+    //   available only through the Worker binding, and queries without Sessions
+    //   run on the primary.
+    // TODO: Cross-region replica routing and the disable wind-down remain
+    //   untested.
+    update: async (key, _patch, params) => {
+      try {
+        await d1.updateDatabase(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await d1.deleteDatabase(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, d1.deleteDatabase);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type D1DatabaseInstance = InstanceType<typeof D1Database>;
