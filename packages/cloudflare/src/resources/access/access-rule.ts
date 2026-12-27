@@ -9,8 +9,9 @@ import { storedIpRange } from "./ip-range";
 const text = v.pipe(v.string(), v.nonEmpty("It can't be empty."));
 
 /**
- * Text that Cloudflare stores without its outer spaces. JavaScript's `trim`
- * doesn't remove the same characters, so the schema refuses them.
+ * Text that Cloudflare stores without its outer spaces and line breaks. It
+ * also removes U+0085, which JavaScript's `trim` and `\s` leave out, and it
+ * keeps U+FEFF, which they include. The schema refuses all of them.
  */
 const trimmedText = v.pipe(
   text,
@@ -20,7 +21,10 @@ const trimmedText = v.pipe(
   ),
 );
 
-/** An email address. Cloudflare also accepts text that isn't an address. */
+/**
+ * An email address. In an `email` rule, Cloudflare also accepts text that isn't
+ * an address.
+ */
 export const emailSchema = v.pipe(
   v.string(),
   v.regex(/^[^\s@]+@[^\s@]+$/, "It must be an email address."),
@@ -52,7 +56,8 @@ const ruleKinds = {
   email_domain: v.strictObject({
     domain: v.pipe(
       v.string(),
-      // Cloudflare also accepts `@example.com` and `*.example.com`.
+      // Cloudflare also accepts `@example.com` and `*.example.com`, and stores
+      // them as they are.
       v.regex(
         /^[^\s@*.]+(\.[^\s@*.]+)*$/,
         "It must be a domain, such as example.com, without an @ or a *.",
