@@ -181,7 +181,7 @@ pub fn seen() -> u64 needs { cloudflare.Storage } fails { cloudflare.BadStorage 
 }
 ```
 
-Add `methods: [seen.rpc()]` to `visit.object` above. To expose just the methods, use `cloudflare.rpc_object(id: "visits", class_name: "Visits", host: "page", methods: [seen.rpc()])`. A Worker with the binding calls `cloudflare.object_rpc<u64>("VISITS", "alice", "seen")?`.
+Add `methods: [seen.rpc()]` to `visit.object` above. To expose just the methods, use `cloudflare.rpc_object(id: "visits", class_name: "Visits", host: "page", methods: [seen.rpc()])`. A Worker with the binding calls `seen.call().send_to("VISITS", "alice")?`. If the method is defined in JavaScript, call it by name with `cloudflare.object_rpc<u64>("VISITS", "alice", "seen")?`.
 
 ### Containers
 

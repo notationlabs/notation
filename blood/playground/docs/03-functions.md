@@ -197,11 +197,13 @@ let _ = cloudflare.worker("service", .Entrypoint,
 )
 ```
 
-Give the caller `("OPS", .Service("service"))`. In JavaScript the call is `await env.OPS.add(20, 22)`. In a Blood handler that needs `cloudflare.Env`, use `cloudflare.rpc<u64>("OPS", "add", [notation.value(20u64), notation.value(22u64)])?`.
+Give the caller `("OPS", .Service("service"))`. In JavaScript the call is `await env.OPS.add(20, 22)`. In a Blood handler that needs `cloudflare.Env`, use `add.call(20, 22).send("OPS")?`. The compiler checks the arguments against `add` and knows that the result is a `u64`.
+
+To call a method defined in JavaScript, give its name, arguments and result type explicitly with `cloudflare.rpc<u64>("OPS", "add", [notation.value(20u64), notation.value(22u64)])?`.
 
 The arguments and result travel as JSON. The receiver checks the number and type of the arguments. The caller gets `cloudflare.BadBinding` if the method fails or the result has the wrong type. For streams or RPC references, use a JavaScript or TypeScript module.
 
-A Worker with a fetch handler takes the same `methods` option on `.worker`. To keep the method name that callers use when you rename the function, write `total.rpc_with(name: .Some("add"))`.
+A Worker with a fetch handler takes the same `methods` option on `.worker`. To keep the method name that callers use when you rename the function, write `total.rpc_with(name: .Some("add"))`. Its Blood caller uses `total.call(20, 22).named("add").send("OPS")?`.
 
 ## Receive trace events
 

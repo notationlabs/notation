@@ -100,12 +100,19 @@ pub fn derive_function(
     s: std.meta.Schema,
     node: FunctionNode,
 ) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let items = function_items(s, node, mut b)?
+    std.meta.items(b, items)
+}
+
+pub fn function_items(
+    s: std.meta.Schema, node: FunctionNode, mut b: std.meta.Builder,
+) -> Vec<std.meta.Item> fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
     let sig = match info.shape {
         .Fn { sig, .. } => sig,
         _ => fail std.meta.Refused { field: "", reason: "this derive goes on a function" },
     }
-    let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, node.provider)?)
     let request_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Request")?)
@@ -334,7 +341,7 @@ pub fn derive_function(
             body: declared_plain,
         })
     }
-    std.meta.items(b, items)
+    items
 }
 
 priv fn read_call(
