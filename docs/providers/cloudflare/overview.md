@@ -250,7 +250,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | :--- | :--- |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |
-| `workflows` | `Workflow` |
+| `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
