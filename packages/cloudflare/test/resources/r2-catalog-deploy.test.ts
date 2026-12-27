@@ -113,7 +113,8 @@ async function run(
     withCatalog = true,
     withToken = false,
     id = "bucket:lake:catalog",
-    Jurisdiction = "default" as "default" | "eu",
+    Jurisdiction = "default" as "default" | "eu" | "fedramp",
+    nullToken = false,
   } = {},
 ) {
   const { resources } = await collectResourceGraph(
@@ -126,7 +127,11 @@ async function run(
         withToken &&
         new TestSource("catalog-token", { config: { key: "CATALOG_TOKEN" } });
       new R2Catalog(id, {
-        config: source ? { Token: source.credentials.value } : {},
+        config: source
+          ? { Token: source.credentials.value }
+          : nullToken
+            ? { Token: null }
+            : {},
         dependencies: { bucket },
       });
     },
@@ -240,6 +245,29 @@ it("refuses a bucket outside the default and fedramp jurisdictions before it cre
   );
 
   expect(bucketExists).toBe(false);
+});
+
+it("refuses a fedramp bucket without a token before it creates the bucket", async () => {
+  for (const nullToken of [false, true]) {
+    await expect(
+      run("deploy", { Jurisdiction: "fedramp", nullToken }),
+    ).rejects.toThrow(
+      "bucket:lake is in the fedramp jurisdiction, and Cloudflare enables a catalog there only with an API token. Set Token in the config of bucket:lake:catalog.",
+    );
+  }
+
+  expect(bucketExists).toBe(false);
+  expect(enables()).toEqual([]);
+});
+
+it("enables the catalog of a fedramp bucket with its token, and sends a rotated one", async () => {
+  await run("deploy", { Jurisdiction: "fedramp", withToken: true });
+  await run("deploy", { Jurisdiction: "fedramp", withToken: true });
+  expect(enables()).toEqual(["first-token"]);
+
+  setToken("second-token");
+  await run("deploy", { Jurisdiction: "fedramp", withToken: true });
+  expect(enables()).toEqual(["first-token", "second-token"]);
 });
 
 it("deletes the catalog before the bucket on destroy, and keeps both when the catalog has namespaces", async () => {

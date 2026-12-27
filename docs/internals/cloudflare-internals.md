@@ -240,7 +240,7 @@ Cloudflare returns the rules and their actions in the order in which they were a
 
 `R2Catalog` (`packages/cloudflare/src/resources/r2/r2-catalog.ts`) exists while a bucket name has a Basin Catalog. The enable call also succeeds when the catalog exists, so `create` calls `getCatalog` first and fails when there is one. The check and the call run in `inBucketQueue`. `delete` leaves out `force`, so Cloudflare refuses with `10409` while the catalog has namespaces. Cloudflare keeps the catalog of a deleted bucket, so `blocksDeleteOf` makes deploy delete the catalog before the bucket.
 
-`deriveParams` sets `Status` to `active`, and `read` returns the catalog's status. A catalog that was disabled outside notation therefore shows as drift, and `update` enables it again. `deriveParams` also checks the jurisdiction in the bucket's config, as `R2LocalUploads` does.
+`deriveParams` sets `Status` to `active`, and `read` returns the catalog's status. A catalog that was disabled outside notation therefore shows as drift, and `update` enables it again. `deriveParams` also checks the jurisdiction in the bucket's config, as `R2LocalUploads` does, and refuses a `fedramp` bucket when the config has no `Token`. It can't read a credential, so it checks only whether `Token` is set.
 
 Cloudflare returns only whether the catalog has a token. When the params have a `Token`, `read` returns it if `credential_status` is `present`, and `null` if not, so that deploy sends a token that Cloudflare lost. `update` sends the token only when the patch has it, because enable keeps a stored token. `rejectChange` refuses to remove `Token`, because no call removes a stored token.
 

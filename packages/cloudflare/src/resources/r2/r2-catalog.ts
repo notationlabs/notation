@@ -83,7 +83,8 @@ const r2CatalogSchema = r2Catalog.defineSchema({
    * The Cloudflare API token with which Cloudflare maintains the catalog's
    * tables, such as by compacting them. It needs read and write permission for
    * both R2 storage and Basin Catalog. Without it, or with `null`, deploy
-   * stores no token. Cloudflare can't remove a token once it is stored.
+   * stores no token. The catalog of a bucket in the `fedramp` jurisdiction
+   * requires it. Cloudflare can't remove a token once it is stored.
    */
   Token: {
     propertyType: "param",
@@ -154,9 +155,20 @@ async function enable(
 }
 
 /**
+ * Whether the config sets a token. `deriveParams` can't read a credential, or
+ * a value that plan doesn't know yet. Its config has a getter that throws in
+ * place of each, so a getter counts as a token.
+ */
+function hasToken(config: object): boolean {
+  const token = Object.getOwnPropertyDescriptor(config, "Token");
+  return Boolean(token?.get ?? token?.value);
+}
+
+/**
  * The Basin Catalog of an R2 bucket: an Apache Iceberg REST catalog, through
  * which query engines read and write tables in the bucket. Cloudflare allows
- * one only for a bucket in the `default` or `fedramp` jurisdiction.
+ * one only for a bucket in the `default` or `fedramp` jurisdiction, and
+ * requires a `Token` in `fedramp`.
  *
  * Create fails when the bucket name already has a catalog, so a catalog that
  * was enabled elsewhere isn't deleted by a later destroy. Cloudflare deletes
@@ -231,13 +243,18 @@ export const R2Catalog = r2CatalogSchema
         : undefined,
   })
   .requireDependencies<R2CatalogDependencies>()
-  .deriveParams(async ({ deps }) => {
+  .deriveParams(async ({ id, config, deps }) => {
     // Read from the config, as plan doesn't know the output of a new bucket.
-    // The check then fails before deploy creates the bucket.
+    // The checks then fail before deploy creates the bucket.
     const { Jurisdiction } = deps.bucket.config;
     if (!v.is(jurisdictionSchema, Jurisdiction)) {
       throw new Error(
         `${deps.bucket.id} is in the ${Jurisdiction} jurisdiction, and Cloudflare allows a catalog only for a bucket in the default or fedramp jurisdiction. Remove the R2Catalog resource.`,
+      );
+    }
+    if (Jurisdiction === "fedramp" && !hasToken(config)) {
+      throw new Error(
+        `${deps.bucket.id} is in the fedramp jurisdiction, and Cloudflare enables a catalog there only with an API token. Set Token in the config of ${id}.`,
       );
     }
     return {
