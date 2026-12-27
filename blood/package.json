@@ -1,6 +1,13 @@
 {
   "name": "@notation/blood",
   "version": "0.39.1",
+  "description": "Declare and deploy Notation apps in Blood with the native CLI and simulator.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "blood"
+  },
   "type": "module",
   "files": [
     "build-tools.mjs",
