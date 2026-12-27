@@ -42,10 +42,18 @@ new Job("resource", {
   resume: issues.issue({ actions: ["unlabeled"], labels: ["paused"], from }),
   container: dev,
   secrets,
+  issueRepos: ["notationlabs/blueprints"],
   run: reviewedPullRequest({
     // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
     maxParallel: 2,
     requiredChecks: ["integration-tests"],
+    // After the merge, the hub creates an issue from the builder's notes. The agents get no GitHub token.
+    followUp: {
+      repo: "notationlabs/blueprints",
+      title: "Missing Cloudflare facts",
+      notes:
+        "The facts about Cloudflare that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
+    },
     workflow: (node) => {
       const build = node("build", {
         agent: agent("resource-builder"),
