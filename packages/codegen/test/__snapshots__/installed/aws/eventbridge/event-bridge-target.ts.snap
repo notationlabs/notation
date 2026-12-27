@@ -911,7 +911,7 @@ const readParams = (
  * function, an SQS queue or another event bus, with the input and retries to
  * send them with.
  *
- * Follows the blueprint `aws/eventbridge/target` at version 2.2.0.
+ * Follows the blueprint `aws/eventbridge/target` at version 2.3.1.
  */
 export const EventBridgeTarget = eventBridgeTarget
   .defineSchema(eventBridgeTargetItems)
