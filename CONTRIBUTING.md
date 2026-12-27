@@ -203,20 +203,29 @@ Delete a repository in the Cloudflare registry with
 
 ## Publishing Packages
 
-Create a changeset, when a change should result in a version bump:
+Create a changeset for each change that needs a version bump.
 
-```
+```sh
 pok changeset
 ```
 
-From the main branch, consolidate changesets, bumping the versions of affected packages:
+On `main`, apply the changesets to the affected packages.
 
-```
+```sh
 pok version
 ```
 
-Then publish every version that isn't on the NPM registry yet:
+When a starter needs a new framework package, publish the framework first.
+For example, `create-notation` 0.6.0 installs `@notation/blood` when someone
+passes `--blood`. The release tool can't infer this dependency from the
+starter's manifest.
 
-```
+```sh
+pok publish --packages framework
 pok publish
 ```
+
+Wait for the first command to confirm that npm serves the framework packages.
+The second publishes the remaining versions, including `create-notation`.
+For releases where either group can go first, `pok publish` alone publishes
+every version missing from npm.
