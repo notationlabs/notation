@@ -114,8 +114,8 @@ export const deriveKVKeyParams = async ({
 }: {
   deps: ResolvedDependencies<KVKeyDependencies>;
 }) => ({
-  AccountId: deps.namespace.output.AccountId,
-  NamespaceId: deps.namespace.output.NamespaceId,
+  AccountId: deps.namespace.outputRef("AccountId"),
+  NamespaceId: deps.namespace.outputRef("NamespaceId"),
 });
 
 /** How a class stores its `Value` as the text of a key. */

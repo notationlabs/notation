@@ -261,8 +261,8 @@ export const ArtifactsRepository = artifactsRepositorySchema
   })
   .requireDependencies<ArtifactsRepositoryDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.namespace.output.AccountId,
-    Namespace: deps.namespace.output.Namespace,
+    AccountId: deps.namespace.outputRef("AccountId"),
+    Namespace: deps.namespace.outputRef("Namespace"),
   }));
 
 export type ArtifactsRepositoryInstance = InstanceType<

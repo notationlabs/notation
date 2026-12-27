@@ -5,6 +5,7 @@ import {
   resource,
   ResourceNotFoundError,
   ResourceOperationPendingError,
+  type OutputRef,
   type UnknownAfterApply,
 } from "@notation/resource";
 import { recordSecretValue } from "@notation/utils";
@@ -459,12 +460,15 @@ export const LambdaFunction = lambdaFunctionSchema
     },
   })
   .requireDependencies<LambdaDependencies>()
-  .deriveParams(async ({ deps }) => ({
-    PackageType: "Zip",
-    CodeFilePath: deps.zipFile.output.filePath,
-    CodeSha256: deps.zipFile.output.fileSha256,
-    Role: deps.role.output.Arn,
-  }));
+  .deriveParams(({ deps }) => {
+    const code: Pick<BundleLike, "outputRef"> = deps.zipFile;
+    return {
+      PackageType: "Zip",
+      CodeFilePath: code.outputRef("filePath") as OutputRef<string>,
+      CodeSha256: code.outputRef("fileSha256") as OutputRef<string>,
+      Role: deps.role.outputRef("Arn"),
+    };
+  });
 
 export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;
 

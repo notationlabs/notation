@@ -236,10 +236,12 @@ export const LambdaIntegration = integrationSchema
   })
   .requireDependencies<LambdaIntegrationDependencies>()
   .deriveParams(({ deps }) => ({
-    ApiId: deps.api.output.ApiId,
+    ApiId: deps.api.outputRef("ApiId"),
     IntegrationType: "AWS_PROXY",
     IntegrationMethod: "POST",
-    IntegrationUri: getLambdaInvocationUri(deps.lambda.output.FunctionArn!),
+    IntegrationUri: deps.lambda
+      .outputRef("FunctionArn")
+      .map((arn) => getLambdaInvocationUri(arn!)),
     PayloadFormatVersion: "2.0",
     PassthroughBehavior: "WHEN_NO_MATCH",
     ConnectionType: "INTERNET",
