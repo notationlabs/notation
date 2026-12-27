@@ -1,0 +1,59 @@
+# Moving to Blood
+
+You can move a deployment in two steps. First keep your TypeScript app and run it with the Blood CLI. Then rewrite the declarations or handlers you want to move. Both engines can still read the same deployment.
+
+**Keep the app name, stage and store together.** A second SQLite file or a new store starts with an empty history. Creating resources there can leave two deployments managing the same cloud account.
+
+## Try the other engine
+
+Build the native CLI from the same Notation checkout as the TypeScript packages. Follow the [Blood quickstart](../../blood/docs/core/quickstart.md) and put the binary on your path as `notation`. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
+
+From a TypeScript project, save two plans for the same stage.
+
+```sh [Terminal]
+pnpm exec notation plan --stage dev --json > typescript-plan.json
+notation plan --config notation.config.ts --stage dev --live --json > blood-plan.json
+```
+
+The native CLI asks the installed TypeScript CLI for the [graph](../cli/graph.md). Your TypeScript code still computes the parameters, including mapped outputs, and the same credential sources supply the secrets. The native CLI reconciles the graph. A plan can read the deployment and the providers. It does not update them.
+
+Compare resource IDs, types, dependencies and decisions. A value known only after a build can make the preview conditional. Check each proposed replacement before deploying.
+
+## Move a declaration
+
+The shop calls its queue `orders`. It has the resource ID `sqs-queue:orders` in either language.
+
+::code-group
+
+```ts [infra/orders.ts]
+import { queue } from "@notation/aws/sqs";
+import { Order } from "shared/schema";
+
+export const orders = queue({
+  id: "orders",
+  schema: Order,
+  visibilityTimeout: 60,
+});
+```
+
+```blood [shared/services.blood]
+@derive(aws.Queue)
+@aws.Queue(id: "orders")
+pub service Orders {
+    fn send(order: Order)
+}
+```
+
+```blood [infra/shop.blood]
+let orders = Orders.queue_with(visibility_timeout: .Some(60))
+```
+
+::
+
+The declarations refer to the same queue when the app, stage, store and configuration agree. Keep the fields and wire format of the messages too. Existing messages may still be waiting when the new consumer starts.
+
+## Switch back
+
+Reopen the original project with the same deployment settings. Run `pnpm exec notation plan --stage dev` before deploying. Switching the handler language can change the build artifacts and the Lambda runtime. Check that the queue, API and data stores keep their IDs.
+
+For the full sequence, see [Moving from TypeScript](../../blood/docs/core/moving-from-typescript.md).
