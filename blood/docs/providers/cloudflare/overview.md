@@ -50,6 +50,7 @@ For a live plan, deploy or destroy, use the real account ID and set `CLOUDFLARE_
 | [R2 tags](./r2.md#local-uploads-and-tags) | Tag Write |
 | [Basin Catalog](./r2.md#basin-catalog) | Workers R2 Data Catalog Write |
 | [Worker routes](./workers.md#routes) | Workers Routes Edit on the zone |
+| [Access policies](./access.md) | Access Policies Write |
 | [DNS](./dns.md) | DNS Edit on the zone |
 
 [Containers](./containers.md), [Vectorize](./vectorize.md), [Artifacts](./artifacts.md) and [Secrets](./secrets.md) list their own permissions. Confirm that the account has a workers.dev subdomain if you want public Worker URLs.

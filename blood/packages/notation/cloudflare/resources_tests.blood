@@ -45,6 +45,7 @@ priv fn echo(call: Call) -> Answer {
         "/accounts/a/event_notifications/r2/b/configuration" => good(r#"{"queues":[{"queueId":"01-23","rules":[{"actions":["PutObject","CopyObject"],"prefix":"","ruleId":"keep"},{"actions":["DeleteObject"],"ruleId":"remove"}]},{"queueId":"45","rules":[{"ruleId":"other"}]}]}"#),
         "/accounts/a/r2/buckets/b/lock" => good(r#"{"rules":[{"id":"logs","condition":{"type":"Date","date":"2031-06-15T00:00:00.000Z"},"enabled":true}]}"#),
         "/accounts/a/tokens/t1" => good(TOKEN),
+        "/accounts/a/access/policies/p" => good(r#"{"id":"p","name":"Team","decision":"allow","include":[{"azureAD":{"name":"","id":"group","identity_provider_id":"provider"}}],"connection_rules":{"ssh":{"usernames":null,"allow_email_alias":true}},"mfa_config":{"allowed_authenticators":["totp"]},"isolation_required":true,"policy_resolution_account_id":"other"}"#),
         "/accounts/a/triggers/w" => good(r#"{"triggers":[{"type":"push","filter":{"count":1,"repo":"shop"},"targets":[{"script_name":"other","workflow_name":"b"},{"script_name":"w","workflow_name":"a"}]}]}"#),
         "/accounts/a/workers/workers/w" => good(r#"{"logpush":true,"observability":{"enabled":false},"tail_consumers":[{"name":"y"},{"name":"x"}]}"#),
         "/accounts/a/workers/scripts/w/deployments" => good(DEPLOYMENTS),
@@ -177,6 +178,27 @@ test "a Worker can return several triggers as one" {
         let drift = read(changed) ?? Map.new()
         assert drift.get_cloned("Triggers") != changed.params.get_cloned("Triggers")
         assert updating(changed, ["Triggers"]).contains(r#""filter":{}"#)
+    }
+}
+
+test "Access keeps authentication settings managed outside the policy declaration" {
+    assert !access_policy.kind().finds
+    assert access_duration("2h45m0.1s")
+    assert !access_duration("1h 3m")
+    assert !allowed_rule(.Bypass, "Include", "email")
+    assert !allowed_rule(.Allow, "Include", "auth_context")
+    assert allowed_rule(.Allow, "Require", "auth_context")
+    assert allowed_rule(.NonIdentity, "Require", "service_token_tag")
+    provide { Client.Echo, std.sys.MemFs } {
+        let p = instance("access/AccessPolicy", r#"{"AccountId":"a","PolicyId":"p","PolicyName":"Staff","Decision":"deny","Include":[{"everyone":{}}]}"#)
+        let fields = read(p) ?? Map.new()
+        assert fields.get_cloned("ApprovalRequired") == .Some(notation.value(false))
+        assert !(fields.get_cloned("Include") ?? .Null).encode().contains("name")
+        assert !(fields.get_cloned("ConnectionRules") ?? .Null).encode().contains("usernames")
+        let sent = updating(p, ["PolicyName", "Decision"])
+        assert sent.contains(r#""name":"Staff""#) && sent.contains(r#""decision":"deny""#)
+        assert sent.contains(r#""isolation_required":true"#) && sent.contains("totp")
+        assert sent.contains(r#""policy_resolution_account_id":"other""#)
     }
 }
 

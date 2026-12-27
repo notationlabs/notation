@@ -12,6 +12,8 @@ Suppose the CLI sent a request to create the shop queue and lost the connection.
 
 Some providers permit a lookup only during recovery. For example, a new KV declaration does not establish ownership of an unrelated namespace with the same title.
 
+If the provider assigns the ID and offers no reliable lookup, the next deploy warns and creates a new instance. This can happen with an [Access policy](../providers/cloudflare/access.md#change-or-delete-a-policy), an account token or a Lambda integration. Check the provider for an unused duplicate before deleting anything.
+
 ## An update stopped
 
 A pending update records the fields being sent and the dependencies the new settings could use. Until the outcome is known, the resource might refer to the old targets or to the new ones. Notation keeps both sets in mind when scheduling deletions.

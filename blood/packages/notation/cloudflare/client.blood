@@ -212,7 +212,17 @@ priv fn error_of(json: std.json.Value, status: u64) -> (str, str) {
     }
     let code = notation.at(errors[0], "code")
     let text = if code.is_null() { "" } else { code.as_str() ?? code.encode() }
-    (text, notation.at(errors[0], "message").as_str() ?? "HTTP $status")
+    let message = notation.at(errors[0], "message").as_str() ?? "HTTP $status"
+    if text == "12130" {
+        let reasons: Vec<str> = []
+        for error in errors {
+            for entry in notation.items(notation.at(error, "error_chain")) {
+                if notation.at(entry, "message").as_str() is .Some(reason) { reasons.push(reason) }
+            }
+        }
+        if !reasons.is_empty() { message = "$message (${std.text.join(reasons, ": ")})" }
+    }
+    (text, message)
 }
 
 /// Makes the call as `ask_page` does, and returns the `result`.
