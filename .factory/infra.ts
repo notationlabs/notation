@@ -1,6 +1,7 @@
 import { Container, Job } from "@notation/factory";
 import * as claude from "@notation/factory-claude";
 import * as github from "@notation/factory-github";
+import { reviewedPullRequest } from "@notation/factory/workflows";
 
 const issues = github.Connection.get("gh").channel({ id: "issues" });
 
@@ -35,13 +36,21 @@ new Job("resource", {
   // djgrant's account can start a job. The ID stays the same if the login changes.
   event: issues.issue({ labels: ["new resource"], from: github.user(1670902) }),
   container: dev,
-  requiredChecks: ["integration-tests"],
-  workflow: (node) => {
-    const build = node("build", { agent: agent("resource-builder"), secrets });
-    return node("review", [build], {
-      agent: agent("resource-reviewer"),
-      check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
-      secrets,
-    });
-  },
+  secrets,
+  run: reviewedPullRequest({
+    // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
+    maxParallel: 2,
+    requiredChecks: ["integration-tests"],
+    workflow: (node) => {
+      const build = node("build", {
+        agent: agent("resource-builder"),
+        secrets,
+      });
+      return node("review", [build], {
+        agent: agent("resource-reviewer"),
+        check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
+        secrets,
+      });
+    },
+  }),
 });
