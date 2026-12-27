@@ -14,7 +14,7 @@ const dev = new Container("dev", {
 const agent = (id: string) =>
   new claude.Agent(id, {
     model: "claude-opus-5-6",
-    effort: "medium",
+    effort: "high",
     systemPrompt: `./prompts/${id}.md`,
     settings: {
       env: {
