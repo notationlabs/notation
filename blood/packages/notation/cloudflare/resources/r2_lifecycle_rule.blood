@@ -7,7 +7,6 @@ namespace cloudflare.r2_lifecycle_rule
 // operations on rules of the same bucket at the same time.
 
 const PATH: str = "/lifecycle"
-const MIDNIGHT: str = "T00:00:00.000Z"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
@@ -26,31 +25,6 @@ priv fn transitions() -> Vec<str> {
     ["DeleteObjectsTransition", "AbortMultipartUploadsTransition", "StorageClassTransitions"]
 }
 
-/// Changes the first letter of every name in the value. The API's names start
-/// with a small letter, and the params, like those in TypeScript, with a capital
-/// one.
-priv fn renamed(value: std.json.Value, capital: bool) -> std.json.Value {
-    match value {
-        .List { .. } => notation.value([renamed(item, capital) for item in notation.items(value)]),
-        .Object { .. } => {
-            let from = notation.members(value)
-            let out: Map<str, std.json.Value> = Map.new()
-            for name in from.keys_view() {
-                let first = name[0..1]
-                let start = if capital { std.text.upper(first) } else { std.text.lower(first) }
-                let member = renamed(from.get_cloned(name) ?? .Null, capital)
-                // Cloudflare returns a day as its midnight.
-                if capital && name == "date" && member.as_str() is .Some(date) && date.ends_with(MIDNIGHT) {
-                    member = notation.value(date.replace(MIDNIGHT, ""))
-                }
-                out.insert("$start${name[1..name.len()]}", member)
-            }
-            notation.value(out)
-        },
-        _ => value.clone(),
-    }
-}
-
 priv fn to_rule(i: notation.Instance) -> std.json.Value fails { notation.Fault } {
     let rule: Map<str, std.json.Value> = Map.new()
     rule.insert("id", notation.value(i.text("RuleId")))
@@ -65,7 +39,7 @@ priv fn to_rule(i: notation.Instance) -> std.json.Value fails { notation.Fault }
         // Cloudflare takes an empty list as a transition, but such a rule does
         // nothing.
         acts = acts || !value.is_array() || value.len() > 0
-        rule.insert("${std.text.lower(name[0..1])}${name[1..name.len()]}", renamed(value, false))
+        rule.insert("${std.text.lower(name[0..1])}${name[1..name.len()]}", cloudflare.r2_bucket.renamed(value, false))
     }
     if !acts {
         fail .Refused("The lifecycle rule \"${i.text("RuleId")}\" of the bucket ${i.text("BucketName")} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.")
@@ -121,7 +95,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
         if !prefix.is_null() {
             out.insert("Prefix", prefix)
         }
-        let settings = notation.members(renamed(rule, true))
+        let settings = notation.members(cloudflare.r2_bucket.renamed(rule, true, true))
         for name in transitions() {
             if settings.get_cloned(name) is .Some(value) && !value.is_null() {
                 out.insert(name.clone(), value)

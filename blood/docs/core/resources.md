@@ -25,6 +25,8 @@ let checkout = runtime.checkout.lambda_with(id: .Some("checkout"))
 
 Queue and KV services declare their own IDs in attributes. If you remove `orders` and add `purchases`, the next plan treats the old queue and the new queue as separate resources. Renaming a declaration cannot move its messages.
 
+Removing a resource from your code can delete its data on the next deploy or save in watch mode. Review the [plan](../cli/plan.md) first. [Durable Objects](../providers/cloudflare/durable-objects.md) have deletion protection by default. Cloudflare also refuses to delete a nonempty [R2 bucket or catalog](../providers/cloudflare/r2.md#remove-a-bucket).
+
 ## Configuration and outputs
 
 | Value | Example | When you can use it |

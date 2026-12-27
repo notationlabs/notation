@@ -27,6 +27,7 @@ The engine takes the stage lock and uses the recorded dependencies to remove con
 ## What remains
 
 - A shared state Worker can hold many deployments. Removing one stage leaves the store running.
+- Cloudflare refuses to delete an [R2 catalog](../providers/cloudflare/r2.md#basin-catalog) with tables or namespaces, or a bucket with objects. Destroy can already have removed the bucket's lock rules by this point.
 - A secret read from an external source remains with its owner. A token created as an app resource can be deleted.
 - A missing provider class can leave a resource and its dependencies in state. Reinstall the package that exports the class and retry.
 - A stateless app has no record of everything it provisioned, so it has no destroy command.

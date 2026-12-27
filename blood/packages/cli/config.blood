@@ -2,6 +2,10 @@ namespace notation.cli
 
 // TypeScript: packages/{aws,cloudflare,build,std}/src/resources, deriveParams
 
+priv fn bucket_setting(kind: str) -> bool {
+    kind.starts_with("cloudflare/r2/") && kind != "cloudflare/r2/R2Bucket"
+}
+
 /// A provider reads these fields from the named dependencies. Blood
 /// expresses the same relationship with an output ref in the field.
 priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
@@ -17,7 +21,7 @@ priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
         "cloudflare/artifacts/ArtifactsRepository" => [("namespace", "Namespace")],
         "cloudflare/vectorize/VectorizeMetadataIndex" => [("index", "IndexName")],
         "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => [("namespace", "NamespaceId")],
-        "cloudflare/r2/R2CustomDomain" | "cloudflare/r2/R2PublicAccess" | "cloudflare/r2/R2LifecycleRule" => [("bucket", "BucketName")],
+        _ if bucket_setting(kind) => [("bucket", "BucketName")],
         "cloudflare/secrets-store/SecretsStoreSecret" => [("store", "StoreId")],
         "cloudflare/workers/WorkerScript" => [("code", "CodeFilePath")],
         _ => [],
@@ -53,8 +57,8 @@ priv fn provider_config(resource: notation.Resource, mut config: Map<str, std.js
         "cloudflare/containers/ContainerImage" => ["Tag"],
         "cloudflare/workflows/Workflow" if deps.contains("script") => ["ScriptVersionId"],
         "cloudflare/workers/WorkerScript" if deps.contains("code") => ["MainModule", "CodeSha256"],
-        "cloudflare/r2/R2CustomDomain" | "cloudflare/r2/R2PublicAccess" | "cloudflare/r2/R2LifecycleRule"
-            if deps.contains("bucket") => ["Jurisdiction"],
+        "cloudflare/r2/R2Catalog" if deps.contains("bucket") => ["Jurisdiction", "Status"],
+        _ if bucket_setting(resource.kind) && deps.contains("bucket") => ["Jurisdiction"],
         "build/bundle/Bundle" => ["FilePath", "FileSha256"],
         "std/fs/Zip" => ["filePath", "sourceSha256"],
         "std/fs/File" => ["sourceSha256"],

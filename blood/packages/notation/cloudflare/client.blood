@@ -325,3 +325,8 @@ pub fn valid_dns_label(name: str) -> bool {
     }
     true
 }
+
+/// The order of strings in JavaScript, including non-BMP characters.
+pub fn js_order(a: str, b: str) -> std.Ordering {
+    std.slice.cmp(std.utf16.utf8_to_utf16(a), std.utf16.utf8_to_utf16(b))
+}

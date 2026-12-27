@@ -368,9 +368,9 @@ export const R2EventNotification = r2EventNotificationSchema
   .requireDependencies<R2EventNotificationDependencies>()
   .deriveParams(async ({ config, deps }) => {
     const key = {
-      AccountId: deps.bucket.output.AccountId,
-      BucketName: deps.bucket.output.BucketName,
-      Jurisdiction: deps.bucket.output.Jurisdiction,
+      AccountId: deps.bucket.outputRef("AccountId"),
+      BucketName: deps.bucket.outputRef("BucketName"),
+      Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
     };
     const { QueueId, Rules } = config;
     // The validators report invalid values after `deriveParams`. The type of

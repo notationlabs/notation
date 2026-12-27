@@ -25,6 +25,10 @@ const TOKEN: str = r#"{"id":"t1","name":"app","expires_on":"2031-01-01T00:00:00Z
 const DEPLOYMENTS: str = r#"{"deployments":[{"versions":[{"version_id":"v1","percentage":90},{"version_id":"v2","percentage":10}]}]}"#
 
 priv fn echo(call: Call) -> Answer {
+    if call.method == "PUT" && call.path == "/accounts/a/tags" {
+        if call.headers.contains("If-Match: v1") { return bad(412, 1019, "changed") }
+        return bad(400, 1, "Missing If-Match")
+    }
     if call.method != "GET" {
         return bad(400, 1, call.body)
     }
@@ -34,6 +38,12 @@ priv fn echo(call: Call) -> Answer {
         "/accounts/a/storage/kv/namespaces/n1/values/taken%20key" => Answer { status: 200, body: r#"{"a":1,"b":2}"# },
         "/accounts/a/r2/buckets/taken" => good(r#"{"name":"taken"}"#),
         "/accounts/a/r2/buckets/b/lifecycle" => good(RULES),
+        "/accounts/a/r2/buckets/b/cors" => bad(404, 10059, "CORS policy missing"),
+        "/accounts/a/r2/buckets/b/local-uploads" => good(r#"{"enabled":false}"#),
+        "/accounts/a/tags" => good(r#"{"tags":{},"etag":"v1"}"#),
+        "/accounts/a/basin-catalog/b" => good(r#"{"name":"warehouse","status":"active","catalog_uri":"https://example.com","credential_status":"absent"}"#),
+        "/accounts/a/event_notifications/r2/b/configuration" => good(r#"{"queues":[{"queueId":"01-23","rules":[{"actions":["PutObject","CopyObject"],"prefix":"","ruleId":"keep"},{"actions":["DeleteObject"],"ruleId":"remove"}]},{"queueId":"45","rules":[{"ruleId":"other"}]}]}"#),
+        "/accounts/a/r2/buckets/b/lock" => good(r#"{"rules":[{"id":"logs","condition":{"type":"Date","date":"2031-06-15T00:00:00.000Z"},"enabled":true}]}"#),
         "/accounts/a/tokens/t1" => good(TOKEN),
         "/accounts/a/workers/workers/w" => good(r#"{"logpush":true,"observability":{"enabled":false},"tail_consumers":[{"name":"y"},{"name":"x"}]}"#),
         "/accounts/a/workers/scripts/w/deployments" => good(DEPLOYMENTS),
@@ -98,6 +108,58 @@ test "a create refuses what is there already" {
         assert bucket.starts_with("Refused: A bucket named taken already exists")
         let rule = creating(instance("r2/R2LifecycleRule", r#"{"AccountId":"a","BucketName":"b","RuleId":"mine","Enabled":true,"AbortMultipartUploadsTransition":{"Condition":{"Type":"Age","MaxAge":1}}}"#))
         assert rule.starts_with("Refused: The bucket b already has a lifecycle rule")
+    }
+}
+
+test "CORS and lock policies keep their distinct empty and date representations" {
+    assert browser_origin("https://*.example.com")
+    assert browser_origin("http://[::1]:8080")
+    assert !browser_origin("https://example.com/")
+    assert !browser_origin("http://example.com:80")
+    assert !browser_origin("https://EXAMPLE.COM")
+    assert !browser_origin("https://a.*.example.*")
+    assert lock_date("2031-06-15T01:00+01:00") == .Some("2031-06-15T00:00:00.000Z")
+    assert lock_date("2031-02-29").is_none()
+    provide { Client.Echo, std.sys.MemFs } {
+        let locks = instance("r2/R2BucketLockConfiguration", r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default"}"#)
+        assert creating(locks).contains("already has lock rules")
+        let fields = read(locks) ?? Map.new()
+        assert (fields.get_cloned("Rules") ?? .Null).encode().contains("2031-06-15T00:00:00.000Z")
+        let cors = instance("r2/R2CorsPolicy", r#"{"AccountId":"a","BucketName":"b","Rules":[{"Allowed":{"Methods":["GET"],"Origins":["*"]},"MaxAgeSeconds":0}]}"#)
+        assert (try read(cors)) is .Err(.NotFound(_))
+        assert creating(cors).contains(r#""maxAgeSeconds":0"#)
+    }
+}
+
+test "R2 settings respect concurrent tags and a missing catalog token" {
+    assert tag_key("team.name")
+    assert !tag_key("team name")
+    provide { Client.Echo, std.sys.MemFs } {
+        let tags = instance("r2/R2BucketTags", r#"{"AccountId":"a","BucketName":"b","Tags":{"team":"api"}}"#)
+        assert (try read(tags)) is .Err(.NotFound(_))
+        assert creating(tags).contains("already has tags")
+        let local = instance("r2/R2LocalUploads", r#"{"AccountId":"a","BucketName":"b"}"#)
+        assert (try read(local)) is .Err(.NotFound(_))
+        assert creating(local).contains(r#""enabled":true"#)
+        let catalog = instance("r2/R2Catalog", r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default","Token":{"$credential":{"resource":"token","name":"Value"}}}"#)
+        let fields = read(catalog) ?? Map.new()
+        assert fields.get_cloned("Token") is .Some(.Null)
+        assert !updating(catalog, ["Status"]).contains("credential")
+        let _ = catalog.params.remove("Token")
+        assert creating(catalog).contains("already has a catalog")
+    }
+}
+
+test "a notification update keeps unchanged rules and checks the whole bucket first" {
+    assert overlap(.{ actions: [.PutObject], prefix: "a/" }, .{ actions: [.PutObject], prefix: "a/b/" })
+    assert !overlap(.{ actions: [.PutObject], suffix: ".png" }, .{ actions: [.PutObject], suffix: ".jpg" })
+    provide { Client.Echo, std.sys.MemFs } {
+        let n = instance("r2/R2EventNotification", r#"{"AccountId":"a","BucketName":"b","QueueId":"0123","Rules":[{"Actions":["CopyObject","PutObject"]}]}"#)
+        let result = updating(n, ["Rules"])
+        assert result.contains(r#"{"ruleIds":["remove"]}"#)
+        let reasons = [notation.value(index) for index in 0..100]
+        n.params.insert("Rules", notation.value(reasons))
+        assert updating(n, ["Rules"]).contains("would have 101")
     }
 }
 

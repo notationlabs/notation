@@ -576,6 +576,11 @@ pub fn check_change(
     if kind.protect && fixed.contains("AccountId") {
         fail PlanError { message: "${resource.id} cannot move to another Cloudflare account. Set CLOUDFLARE_ACCOUNT_ID back or deploy to a different stage." }
     }
+    if !replace && !partial && record.kind == "cloudflare/r2/R2Catalog"
+        && !(record.params.get_cloned("Token") ?? .Null).is_null()
+        && (params.get_cloned("Token") ?? .Null).is_null() {
+        fail PlanError { message: "Cloudflare can't remove the API token from ${resource.id}. Keep the token or replace it with another one. You can turn off compaction and snapshot expiration in Cloudflare." }
+    }
     if !replace && record.kind == "cloudflare/containers/ContainerApplication"
         && record.params.get_view("Configuration") is .Some(previous)
         && params.get_view("Configuration") is .Some(desired) && !has_unknown(desired) {

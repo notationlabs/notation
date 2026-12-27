@@ -2,15 +2,16 @@ namespace notation.cli
 
 // TypeScript: packages/reconciler/src/{apply-graph,delete-graph}.ts
 
-/// Cloudflare stores all the rules of a bucket in a single list. A
-/// computed name can refer to any bucket, so its write waits for them all.
-priv struct Rules {
+/// A bucket setting can require a read before a write. Serialize the whole
+/// operation, including the check for a setting owned by someone else.
+/// A computed name can refer to any bucket, so its write waits for them all.
+priv struct BucketChanges {
     priv last: Map<str, u64> = Map.new()
     priv computed: Option<u64> = .None
 }
 
-priv fn Rules.chain(
-    mut rules: Rules, mut job: Job, index: u64, params: Map<str, std.json.Value>,
+priv fn BucketChanges.chain(
+    mut rules: BucketChanges, mut job: Job, index: u64, params: Map<str, std.json.Value>,
 ) {
     if rules.computed is .Some(earlier) && earlier != index {
         wait_for_job(mut job, earlier, false)
@@ -31,7 +32,7 @@ priv fn Rules.chain(
     rules.last.insert(bucket, index)
 }
 
-priv fn Rules.previous(mut rules: Rules, mut job: Job, index: u64, record: Record) {
+priv fn BucketChanges.previous(mut rules: BucketChanges, mut job: Job, index: u64, record: Record) {
     rules.chain(mut job, index, record.params)
     for old in record.retired {
         rules.chain(mut job, index, old.params)
@@ -43,7 +44,7 @@ priv fn apply_jobs(
 ) -> Vec<Job> needs { Cloud } fails { PlanError } {
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
-    let rules = Rules {}
+    let rules = BucketChanges {}
     let changes: Map<str, u64> = Map.new()
     let tokens: Set<str> = Set.new()
     for resource in wanted.resources {
@@ -69,7 +70,7 @@ priv fn apply_jobs(
                     consumers.insert(parent.clone(), i)
                 }
             }
-            if resource.kind == "cloudflare/r2/R2LifecycleRule" {
+            if bucket_setting(resource.kind) {
                 rules.chain(mut job, i, resource.params)
                 if record_of(records, id) is .Some(old) {
                     rules.previous(mut job, i, old)
@@ -133,7 +134,7 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
         }
     }
     let jobs: Vec<Job> = []
-    let rules = Rules {}
+    let rules = BucketChanges {}
     let index: Map<str, u64> = Map.new()
     let previous: Map<u64, u64> = Map.new()
     for i in 0..order.len() {
@@ -145,7 +146,7 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
             }
             previous.insert(group, i)
         }
-        if record.kind == "cloudflare/r2/R2LifecycleRule" {
+        if bucket_setting(record.kind) {
             rules.previous(mut job, i, record)
         }
         index.insert(record.id.clone(), i)

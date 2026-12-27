@@ -139,9 +139,9 @@ export const R2LocalUploads = r2LocalUploadsSchema
       );
     }
     return {
-      AccountId: deps.bucket.output.AccountId,
-      BucketName: deps.bucket.output.BucketName,
-      Jurisdiction: deps.bucket.output.Jurisdiction,
+      AccountId: deps.bucket.outputRef("AccountId"),
+      BucketName: deps.bucket.outputRef("BucketName"),
+      Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
     };
   });
 

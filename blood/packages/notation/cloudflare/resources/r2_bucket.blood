@@ -15,7 +15,7 @@ pub fn kind() -> notation.Kind {
 
 /// The header that every call for a bucket has. The same name in two
 /// jurisdictions is two buckets.
-priv fn jurisdiction(i: notation.Instance) -> str {
+pub fn jurisdiction(i: notation.Instance) -> str {
     let name = i.text("Jurisdiction")
     "cf-r2-jurisdiction: ${if name.is_empty() { "default" } else { name }}"
 }
@@ -39,12 +39,12 @@ pub fn call(
 /// Makes a call for a part of a bucket that can be new. For some seconds after
 /// the bucket's create, Cloudflare can answer that it doesn't exist. Such a call
 /// changed nothing, so this makes it again for about a minute.
-pub fn ask_new(call: cloudflare.Call) -> std.json.Value needs { cloudflare.Client } fails { cloudflare.Failure } {
-    for _ in 0..30 {
+pub fn ask_new(call: cloudflare.Call, pending: str = "10006") -> std.json.Value needs { cloudflare.Client } fails { cloudflare.Failure } {
+    for _ in 1..notation.MAX_OPERATION_ATTEMPTS {
         match (try cloudflare.ask(call)) {
             .Ok(result) => return result.clone(),
             .Err(failure) => {
-                if failure.code != "10006" {
+                if failure.code != pending {
                     fail failure.clone()
                 }
             },
@@ -119,4 +119,79 @@ pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation
             fault
         },
     }
+}
+
+const MIDNIGHT: str = "T00:00:00.000Z"
+
+/// Changes the first letter of every name in the value. The API's names start
+/// with a small letter, and the params, like those in TypeScript, with a capital
+/// one.
+pub fn renamed(value: std.json.Value, capital: bool, lifecycle: bool = false) -> std.json.Value {
+    match value {
+        .List { .. } => notation.value([renamed(item, capital, lifecycle) for item in notation.items(value)]),
+        .Object { .. } => {
+            let from = notation.members(value)
+            let out: Map<str, std.json.Value> = Map.new()
+            for name in from.keys_view() {
+                if name.is_empty() || !name.is_char_boundary(1) { continue }
+                let first = name[0..1]
+                let start = if capital { std.text.upper(first) } else { std.text.lower(first) }
+                let member = renamed(from.get_cloned(name) ?? .Null, capital, lifecycle)
+                // Cloudflare returns a day as its midnight.
+                if lifecycle && capital && name == "date" && member.as_str() is .Some(date) && date.ends_with(MIDNIGHT) {
+                    member = notation.value(date.replace(MIDNIGHT, ""))
+                }
+                out.insert("$start${name[1..name.len()]}", member)
+            }
+            notation.value(out)
+        },
+        _ => value.clone(),
+    }
+}
+
+/// The PUTs that create bucket settings can also overwrite someone else's
+/// settings. Check ownership on every attempt, including after propagation
+/// delays. An unanswered GET cannot have created the resource.
+pub fn claim(
+    check: cloudflare.Call,
+    change: cloudflare.Call,
+    conflict: str,
+    empty: fn(std.json.Value) -> bool,
+    missing: Vec<str> = [],
+    pending: str = "10006",
+    match_etag: bool = false,
+) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    for attempt in 0..notation.MAX_OPERATION_ATTEMPTS {
+        let retry = attempt + 1 < notation.MAX_OPERATION_ATTEMPTS
+        let request = change.clone()
+        let previous: Option<std.json.Value> = match (try cloudflare.ask(check)) {
+            .Ok(value) => .Some(value.clone()),
+            .Err(error) if missing.contains(error.code) => .None,
+            .Err(error) if error.code == pending && retry => {
+                cloudflare.Client.wait(2000)
+                continue
+            },
+            .Err(error) => fail .Refused(error.fault.message()),
+        }
+        if previous is .Some(value) {
+            if !empty(value) { fail .Refused(conflict.clone()) }
+            if match_etag {
+                let etag = notation.at(value, "etag").as_str() ?? ""
+                if etag.is_empty() || etag.contains("\r") || etag.contains("\n") {
+                    fail .Refused("Cloudflare did not return a valid ETag for the bucket tags")
+                }
+                request.headers.push("If-Match: $etag")
+            }
+        }
+        let _ = cloudflare.ask(request) catch {
+            cloudflare.Failure { code, .. } if code == pending && retry => {
+                cloudflare.Client.wait(2000)
+                continue
+            },
+            cloudflare.Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
+            cloudflare.Failure { fault, .. } => fail fault,
+        }
+        return Map.new()
+    }
+    fail .Refused("The bucket is unavailable")
 }
