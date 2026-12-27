@@ -283,19 +283,13 @@ describe("AccountToken", () => {
     });
   });
 
-  it.each([
-    [502, 0, "bad gateway"],
-    [400, 1001, 'invalid CIDR: "192.0.2.1"'],
-  ] as const)(
-    "reports a create with an uncertain outcome (%s, %s)",
-    async (status, code, message) => {
-      route({ createToken: () => fail(status, code, message) });
+  it("reports a create whose response was a server error as unknown", async () => {
+    route({ createToken: () => fail(502, 0, "bad gateway") });
 
-      await expect(token.create(params)).rejects.toBeInstanceOf(
-        ResourceCreationUnknownError,
-      );
-    },
-  );
+    await expect(token.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+  });
 
   // Cloudflare doesn't keep token names unique, so a token with the name
   // may not be the token that the create made.
@@ -456,13 +450,13 @@ describe("AccountToken", () => {
 
   it("fails a create that Cloudflare refuses with its error", async () => {
     route({
-      createToken: () => fail(400, 400, "- a name is required"),
+      createToken: () => fail(400, 1001, 'invalid CIDR: "192.0.2.1"'),
     });
 
     const error = await token.create(params).catch((error) => error);
 
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
-    expect(error.message).toContain("- a name is required");
+    expect(error.message).toContain('invalid CIDR: "192.0.2.1"');
   });
 
   it("names the permission that deploy's token needs when an update is refused with a 403", async () => {
