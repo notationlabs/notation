@@ -47,23 +47,27 @@ Read the draft and the facts in one command, before you change the draft:
 cat packages/cloudflare/src/resources/r2/r2-bucket.ts; pok show cloudflare/r2/bucket --facts
 ```
 
-The draft has the types, the requests and a `TODO` for most behaviours. The facts add what the draft leaves out: the errors of each call, the limits, the status of each note and the claims that sources disagree about. Go through the facts from top to bottom, and decide what each one means for the resource:
+The draft has the types, the requests and a `TODO` for most behaviours. If the generator refuses the blueprint, write the module by hand from the facts. The facts have everything that the blueprint records about the resource, except the sources and tests that prove it. Go through the facts from top to bottom, and decide what each one means for the resource:
 
-| In the facts                               | What to do                                                                                                                               |
-| :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| `! verified`                               | Rely on it. Handle it in the resource, tell the user about it in the docs, or decide that it doesn't matter to this resource             |
-| `! assumed`, `! unverified`                | Don't rely on it. If the resource needs it, it's a gap, as step 4 describes                                                              |
-| `? disputed`                               | Follow what a test observed, not what the documentation says. The text after the reason gives both sides                                 |
-| `x`                                        | Refuse the input in the schema, when a validator can express it, so that the config fails before deploy calls the provider               |
-| `constraints`, `limits`                    | Add the ones that apply to a field's value to its validator. Put a limit on the account in the docs only if users are likely to reach it |
-| `readWhenNeverSet`, `clearRequest`         | Use them for the field's `default`, and for what an update sends when a field is removed from the config                                 |
-| `references`, `whenMissing`, `whenDeleted` | Use them for the order of deletes and for the dependencies                                                                               |
-| Errors                                     | Check which calls return each error, and copy its full message into the mocks                                                            |
+| In the facts                               | What to do                                                                                                                                                             |
+| :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `! verified`                               | Rely on it. Handle it in the resource, tell the user about it in the docs, or decide that it doesn't matter to this resource                                           |
+| `! assumed`, `! unverified`                | Don't rely on it. If the resource needs it, it's a gap, as step 4 describes                                                                                            |
+| `? disputed`                               | Follow what a test observed, not what the documentation says. The text after the reason gives both sides                                                               |
+| `+ tested`                                 | Rely on it as on a verified note. Look here for behaviour that would make the resource report something false, such as an update that the provider accepts and ignores |
+| `+ documented`                             | Use it, but expect that the provider can behave differently                                                                                                            |
+| `x`                                        | Refuse the input in the schema, when a validator can express it, so that the config fails before deploy calls the provider                                             |
+| `constraints`, `limits`                    | Add the ones that apply to a field's value to its validator. Put a limit on the account in the docs only if users are likely to reach it                               |
+| `readWhenNeverSet`, `clearRequest`         | Use them for the field's `default`, and for what an update sends when a field is removed from the config                                                               |
+| `references`, `whenMissing`, `whenDeleted` | Use them for the order of deletes and for the dependencies                                                                                                             |
+| Errors                                     | Check which calls return each error, and copy its full message into the mocks                                                                                          |
 
-The facts are usually all that you need. Open an item in full only to answer a question that they leave open, such as `--call` for the exact response of a call, or `@ID --details` for the evidence of a claim that looks wrong. Put all the items that you need in one command, because every turn reads your whole context again:
+The inputs and outputs of the calls are types in the client, such as `dist/r2.d.ts` in the folder of the Blueprints package. Read the ones that the resource uses there.
+
+The facts and these types are all that you need to write the resource. Open an item with `--details` only when you doubt a claim and want to see its test. Put everything that you need in one command, because every turn reads your whole context again:
 
 ```sh
-pok show cloudflare/r2/bucket --call "PUT /accounts/{account_id}/r2/buckets/{bucket_name}"; pok show cloudflare/r2/bucket --field storage_class
+pok show cloudflare/r2/bucket --field storage_class --details; pok show cloudflare/r2/bucket --operation delete --details
 ```
 
 Don't read the JSON file or use `--full`. They repeat the facts with their evidence, at several times the size. Give a subagent the command to run, not a copy of the output.
