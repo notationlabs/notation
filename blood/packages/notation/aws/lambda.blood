@@ -57,6 +57,8 @@ pub struct LambdaOptions {
     /// How many copies of the function can run at the same time. AWS keeps them
     /// free for this function. `0` stops the function from running.
     pub concurrency: Option<u64> = .None
+    pub env: Vec<(str, Variable)> = []
+    pub policy: Vec<std.json.Value> = []
 }
 
 pub fn LambdaOptions.default() -> LambdaOptions {
@@ -73,6 +75,7 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
             options: "aws.LambdaOptions",
             default_options: .Some("aws.LambdaOptions.default"),
             claims: .Some("aws.read_claims"),
+            services: ["aws.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -95,7 +98,7 @@ priv struct PolicyParams {
 @std.Json(rename_all: "PascalCase")
 priv struct Policy {
     priv version: str
-    priv statement: Vec<Statement>
+    priv statement: Vec<std.json.Value>
 }
 
 @derive(std.Json)
@@ -167,15 +170,34 @@ priv struct LogGroupParams {
     priv retention_in_days: u64
 }
 
+priv fn add_statements(id: str, statements: Vec<std.json.Value>) needs { notation.Infra } {
+    if statements.is_empty() { return }
+    let policy: Map<str, Vec<std.json.Value>> = Map.new()
+    policy.insert("Statement", statements.clone())
+    notation.Infra.contribute("$id:role-policy", "PolicyDocument", notation.value(policy))
+}
+
+pub fn Function.add_policy<E, C>(function: Function<E, C>, statements: Vec<std.json.Value>) needs { notation.Infra } {
+    add_statements(lambda_resource(function.id), statements)
+}
+
+pub fn Function.arn<E, C>(function: Function<E, C>) -> notation.Output {
+    notation.output(lambda_resource(function.id), "FunctionArn")
+}
+
+pub fn Function.name<E, C>(function: Function<E, C>) -> notation.Output {
+    notation.output(lambda_resource(function.id), "FunctionName")
+}
+
+pub fn grant<R: std.Json>(actions: Vec<str>, target: R) -> std.json.Value {
+    notation.value(Statement { effect: "Allow", action: actions.clone(), resource: notation.value(target) })
+}
+
 /// A policy that allows `actions` on `target`, an ARN.
 pub fn policy<R: std.Json>(actions: Vec<str>, target: R) -> std.json.Value {
     notation.value(Policy {
         version: "2012-10-17",
-        statement: [Statement {
-            effect: "Allow",
-            action: actions.clone(),
-            resource: notation.value(target),
-        }],
+        statement: [grant(actions, target)],
     })
 }
 
@@ -252,6 +274,7 @@ pub fn declare_lambda<E, C>(
 ) -> Function<E, C> needs { Infra } {
     let name = options.id.clone() ?? default_id.clone()
     let id = notation.checked_id("a function", name)
+    notation.Infra.offer(notation.Offer { service: "aws.Env", kind: "Lambda", contributions: [] })
     declare_function(id, options, Code.Bootstrap)
     notation.Infra.add_function(signature.function(name, "Lambda", lambda_resource(id)))
     Function { id }
@@ -364,6 +387,8 @@ priv fn declare_function(id: notation.Id, options: LambdaOptions, code: Code) ne
         depends_on: ["$function:role", file, "$function:role-policy"],
         generated_name: true,
     })
+    add_variables(function, options.env)
+    add_statements(function, options.policy)
     if options.concurrency is .Some(reserved) {
         notation.Infra.declare(notation.Resource {
             id: "$function:concurrency",

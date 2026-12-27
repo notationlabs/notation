@@ -1,0 +1,87 @@
+namespace aws
+
+// TypeScript: packages/aws/src/lambda/{lambda-declaration,declaration}.ts
+
+pub enum Variable {
+    Text(str)
+    Output(notation.Output)
+    Joined(notation.Joined)
+    Secret(notation.Credential)
+}
+
+@derive(std.Json, notation.Error)
+pub struct MissingVariable {
+    pub name: str
+}
+
+/// A handler can read its declared variables. The Lambda process also
+/// has AWS credentials, which belong to the clients that sign requests.
+pub service Env {
+    fn get(name: str) -> str fails { MissingVariable }
+}
+
+pub layer Env.Live(move names: Vec<str>): Env needs { std.sys.Env } {
+    let allowed: Vec<str> = move names
+
+    fn get(name: str) -> str fails { MissingVariable } {
+        if !allowed.contains(name) {
+            fail MissingVariable { name: name.clone() }
+        }
+        std.sys.Env.var(name) ?? fail MissingVariable { name: name.clone() }
+    }
+}
+
+pub layer Env.Sim: Env needs { notation.Sim } {
+    fn get(name: str) -> str fails { MissingVariable } {
+        let call = notation.Sim.call()
+        let value = call.env.get_cloned(name) ?? fail MissingVariable { name: name.clone() }
+        if value.as_str() is .Some(text) { return text }
+        notation.Sim.stop("${call.function} needs a deployed value for $name. Give it a text binding to simulate it.")
+        fail MissingVariable { name: name.clone() }
+    }
+}
+
+pub fn variables(manifest: notation.Manifest, id: str) -> Map<str, std.json.Value> {
+    for resource in manifest.resources {
+        if resource.id == "lambda:$id" {
+            let env = resource.params.get_cloned("Environment") ?? .Null
+            return notation.members(notation.at(env, "Variables"))
+        }
+    }
+    Map.new()
+}
+
+pub fn valid_variable(name: str) -> bool {
+    if name.len() < 2 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        if !letter && (i == 0 || (c != '_' && (c < '0' || c > '9'))) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn add_variables(id: str, entries: Vec<(str, Variable)>) needs { notation.Infra } {
+    if entries.is_empty() { return }
+    let values: Map<str, std.json.Value> = Map.new()
+    for (name, variable) in entries {
+        if !valid_variable(name) || values.contains(name) {
+            notation.Infra.refuse("Give $id distinct variable names with at least two letters, digits or underscores, starting with a letter. Check \"$name\".")
+        }
+        values.insert(name.clone(), match variable {
+            .Text(text) => notation.value(text),
+            .Output(ref) => notation.value(ref),
+            .Joined(parts) => notation.value(parts),
+            .Secret(secret) => notation.value(secret),
+        })
+    }
+    let environment: Map<str, Map<str, std.json.Value>> = Map.new()
+    environment.insert("Variables", move values)
+    notation.Infra.contribute(id, "Environment", notation.value(environment))
+}
+
+pub fn Function.add_env<E, C>(function: Function<E, C>, entries: Vec<(str, Variable)>) needs { notation.Infra } {
+    add_variables(lambda_resource(function.id), entries)
+}

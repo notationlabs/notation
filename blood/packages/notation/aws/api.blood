@@ -164,6 +164,10 @@ pub fn api(options: ApiOptions) -> Api needs { Infra } {
     Api { id }
 }
 
+pub fn Api.endpoint(api: Api) -> notation.Output {
+    notation.output("api:${api.id}", "ApiEndpoint")
+}
+
 pub fn Api.get<E>(api: Api, path: str, function: Function<E>) needs { Infra } {
     route(api, "GET", path, function.id)
 }

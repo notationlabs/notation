@@ -100,7 +100,7 @@ Package {
 }
 """)?
         for function in functions {
-            std.sys.write_text("$dir/${function.id}.blood", lambda_program(name, function))?
+            std.sys.write_text("$dir/${function.id}.blood", lambda_program(name, function, wanted))?
         }
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
@@ -169,13 +169,20 @@ priv fn module(function: notation.Function) -> str {
 
 /// Blood gives a program the machine's sockets and files only in `main`, so each
 /// function has its own.
-priv fn lambda_program(name: str, function: notation.Function) -> str {
+priv fn lambda_program(name: str, function: notation.Function, wanted: notation.Manifest) -> str {
     let layers: Vec<str> = ["aws.Events.Lambda"]
-    if !function.needs.is_empty() {
+    if function.needs.any({ need => need != "aws.Env" }) {
         layers.push("aws.Client.Curl(aws.settings())")
     }
     for need in function.needs {
-        layers.push("$need.Live")
+        if need == "aws.Env" {
+            let variables = aws.variables(wanted, function.id)
+            let names = [key.clone() for key in variables.keys_view() if aws.valid_variable(key)]
+            names.sort()
+            layers.push("aws.Env.Live(${std.json.encode(names)})")
+        } else {
+            layers.push("$need.Live")
+        }
     }
     """
 // Written by `notation`.

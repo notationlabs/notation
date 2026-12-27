@@ -2,19 +2,12 @@ namespace notation.sim
 
 /// The resource behind a variable comes from the same output as its value
 /// on Lambda. A service can publish to a named bus or to the default bus.
-priv fn bindings(manifest: notation.Manifest, function: str) -> Map<str, str> {
+priv fn bindings(variables: Map<str, std.json.Value>) -> Map<str, str> {
     let result: Map<str, str> = Map.new()
-    for resource in manifest.resources {
-        if resource.id != "lambda:$function" {
-            continue
-        }
-        let env = resource.params.get_cloned("Environment") ?? .Null
-        let variables = notation.members(notation.at(env, "Variables"))
-        for name in variables.keys_view() {
-            let ids = notation.outputs_in(variables.get_cloned(name) ?? .Null)
-            if ids.len() == 1 {
-                result.insert(name.clone(), ids[0].clone())
-            }
+    for name in variables.keys_view() {
+        let ids = notation.outputs_in(variables.get_cloned(name) ?? .Null)
+        if ids.len() == 1 {
+            result.insert(name.clone(), ids[0].clone())
         }
     }
     result

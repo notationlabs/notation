@@ -271,6 +271,40 @@ priv struct RedrivePolicy {
     priv max_receive_count: u64
 }
 
+pub fn QueueNode.url<T>(queue: QueueNode<T>) -> notation.Output {
+    notation.output(queue_resource(queue.id), "QueueUrl")
+}
+
+pub fn QueueNode.arn<T>(queue: QueueNode<T>) -> notation.Output {
+    notation.output(queue_resource(queue.id), "QueueArn")
+}
+
+pub enum SqsAction {
+    SendMessage
+    ReceiveMessage
+    DeleteMessage
+    ChangeMessageVisibility
+    GetQueueAttributes
+    GetQueueUrl
+    PurgeQueue
+}
+
+priv fn SqsAction.name(action: SqsAction) -> str {
+    match action {
+        .SendMessage => "sqs:SendMessage",
+        .ReceiveMessage => "sqs:ReceiveMessage",
+        .DeleteMessage => "sqs:DeleteMessage",
+        .ChangeMessageVisibility => "sqs:ChangeMessageVisibility",
+        .GetQueueAttributes => "sqs:GetQueueAttributes",
+        .GetQueueUrl => "sqs:GetQueueUrl",
+        .PurgeQueue => "sqs:PurgeQueue",
+    }
+}
+
+pub fn QueueNode.grant<T>(queue: QueueNode<T>, actions: Vec<SqsAction>) -> std.json.Value {
+    grant([action.name() for action in actions], queue.arn())
+}
+
 priv fn queue_resource(id: notation.Id) -> str {
     "sqs-queue:${id.text()}"
 }

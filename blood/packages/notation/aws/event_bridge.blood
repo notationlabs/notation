@@ -326,6 +326,18 @@ priv fn Bus.resource(bus: Bus) -> str {
     if bus.is_default { DEFAULT_BUS } else { bus_resource(bus.id) }
 }
 
+pub fn Bus.arn(bus: Bus) -> notation.Output {
+    notation.output(bus.resource(), "Arn")
+}
+
+pub fn Bus.name(bus: Bus) -> notation.Output {
+    notation.output(bus.resource(), "Name")
+}
+
+pub fn Bus.grant_put_events(bus: Bus) -> std.json.Value {
+    grant(["events:PutEvents"], bus.arn())
+}
+
 /// The environment variable with the name of the bus that a service is on.
 priv fn bus_variable(id: str) -> str {
     id.replace("-", "_")

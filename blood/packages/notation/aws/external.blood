@@ -18,6 +18,8 @@ pub struct ExternalLambda {
     pub timeout: Option<u64> = .None
     pub memory: Option<u64> = .None
     pub concurrency: Option<u64> = .None
+    pub env: Vec<(str, Variable)> = []
+    pub policy: Vec<std.json.Value> = []
 }
 
 /// Declares a function written in another language.
@@ -32,6 +34,7 @@ pub fn lambda_for<E>(options: ExternalLambda) -> Function<E> needs { Infra } {
         timeout: options.timeout,
         memory: options.memory,
         concurrency: options.concurrency,
+        env: options.env.clone(), policy: options.policy.clone(),
     }, .External(options.clone()))
     Function { id }
 }
