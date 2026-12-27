@@ -230,6 +230,9 @@ pub fn resolve_params(
         cautious_worker_params(resource.kind, mut out)
     }
     let _ = provider_config(resource, mut config)
+    if resource.kind == "cloudflare/dns/DNSRecord" {
+        cloudflare.dns.normalize(mut out)
+    }
     if resource.kind == TOKEN && !has_unknown(notation.value(out)) {
         out = Cloud.derive(notation.Instance {
             id: resource.id.clone(), kind: resource.kind.clone(), params: out.clone(), outputs: Map.new(),

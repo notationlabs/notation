@@ -208,3 +208,10 @@ test "a rate limit is an answer that changed nothing" {
         assert (try delete(i)).err() is .Some(fault) && fault is .Refused(text) && text.ends_with("Please wait (971)")
     }
 }
+
+test "DNS values use the spelling returned by Cloudflare" {
+    assert dns.host("Bücher.Example.com.") == "xn--bcher-kva.example.com"
+    assert dns.txt(r#""a" é\;\ b "c""#) == r#""a" "\195\169; b" "c""#
+    assert dns.ipv6("::ffff:192.0.2.1") == "::ffff:192.0.2.1"
+    assert dns.service_params("alpn=h2 ipv6hint=2001:DB8::1") == r#"alpn="h2" ipv6hint="2001:db8::1""#
+}

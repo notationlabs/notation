@@ -42,6 +42,7 @@ priv fn expected(i: notation.Instance) -> str fails { notation.Fault } {
 // require two consecutive reads and never post the mutation a second time.
 priv fn wait_for(i: notation.Instance, present: bool) needs { cloudflare.Client } fails { notation.Fault } {
     let seen = false
+    let message = "Cloudflare hasn't confirmed the metadata index change for ${i.id}"
     for _ in 1..notation.MAX_OPERATION_ATTEMPTS {
         cloudflare.Client.wait(30_000)
         let stored = list(i) catch {
@@ -49,11 +50,13 @@ priv fn wait_for(i: notation.Instance, present: bool) needs { cloudflare.Client 
                 if !present { return }
                 fail .Refused("Cloudflare deleted the Vectorize index while creating ${i.id}")
             },
-            _ => {
+            fault => {
+                message = "Could not verify the metadata index change for ${i.id}. ${fault.message()}"
                 seen = false
                 continue
             },
         }
+        message = "Cloudflare hasn't confirmed the metadata index change for ${i.id}"
         let found = lookup(i, stored)
         if present && found is .Some(entry) && notation.at(entry, "indexType").as_str() != .Some(expected(i)?) {
             fail .Refused("The metadata index ${i.id} already exists with another type")
@@ -68,7 +71,7 @@ priv fn wait_for(i: notation.Instance, present: bool) needs { cloudflare.Client 
             seen = false
         }
     }
-    fail .Unknown("Cloudflare hasn't confirmed the metadata index change for ${i.id}")
+    fail .Unknown(message)
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {

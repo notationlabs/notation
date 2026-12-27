@@ -1,0 +1,204 @@
+namespace cloudflare.dns
+
+// TypeScript: packages/cloudflare/src/resources/dns/stored-form.ts
+
+pub fn host(name: str) -> str {
+    let text = std.text.lower(name.trim())
+    if text.len() > 1 && text.ends_with(".") {
+        text = text[0..text.len() - 1].clone()
+    }
+    for i in 0..text.len() {
+        if text.byte(i) >= 128 {
+            return std.url.domain_to_ascii(text) ?? text
+        }
+    }
+    text
+}
+
+pub fn rooted(name: str) -> str {
+    let saved = host(name)
+    if saved == "." { saved } else { "$saved." }
+}
+
+pub fn ipv6(address: str) -> str {
+    let text = address.trim()
+    let ip = std.sys.Ipv6Addr.parse(text) ?? return text
+    let bytes = ip.octets()
+    let mapped = bytes[10] == 255 && bytes[11] == 255
+    for i in 0..10 {
+        if bytes[i] != 0 { mapped = false }
+    }
+    if mapped {
+        return "::ffff:${bytes[12]}.${bytes[13]}.${bytes[14]}.${bytes[15]}"
+    }
+    ip.text()
+}
+
+priv fn digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+/// DNS escapes use decimal byte values, including the bytes of UTF-8.
+priv fn escaped(text: str, quoted: bool) -> str {
+    let out = ""
+    let i: u64 = 0
+    let length: u64 = 0
+    while i < text.len() {
+        if quoted && length == 255 {
+            out.push("\" \"")
+            length = 0
+        }
+        let b = text.byte(i).to_u64()
+        i += 1
+        if b == 92 && i < text.len() {
+            if i + 2 < text.len() && digit(text.byte(i)) && digit(text.byte(i + 1)) && digit(text.byte(i + 2)) {
+                b = (text.byte(i) - 48).to_u64() * 100
+                    + (text.byte(i + 1) - 48).to_u64() * 10 + (text.byte(i + 2) - 48).to_u64()
+                i += 3
+            } else {
+                b = text.byte(i).to_u64()
+                i += 1
+            }
+        }
+        if b < 32 || b > 126 {
+            out.push("\\")
+            out.push_u64_pad_start(b, 3, std.text.Char(48))
+        } else {
+            if b == 34 || b == 92 { out.push("\\") }
+            out.push_scalar(b.to_u32())
+        }
+        length += 1
+    }
+    out
+}
+
+pub fn character_string(text: str) -> str {
+    escaped(text, false)
+}
+
+priv fn space(b: u8) -> bool {
+    b == 32 || b == 9 || b == 13 || b == 10
+}
+
+priv fn end_of_string(text: str, start: u64, quoted: bool) -> Option<u64> {
+    let i = start
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 34 || (!quoted && (space(b) || b == 40 || b == 41 || b == 59)) {
+            return .Some(i)
+        }
+        if b == 92 {
+            i += 1
+            if i == text.len() { return .None }
+        }
+        i += 1
+    }
+    if quoted { .None } else { .Some(i) }
+}
+
+/// Split complete quoted TXT values. Cloudflare sees malformed input as
+/// supplied, so it can report the original error.
+pub fn txt(content: str) -> str {
+    let text = content.trim()
+    if text.len() < 2 || !text.starts_with("\"") || !text.ends_with("\"") {
+        return text
+    }
+    let parts: Vec<str> = []
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 40 {
+            depth += 1
+        } else if b == 41 {
+            if depth == 0 { return text }
+            depth -= 1
+        } else if !space(b) {
+            let quoted = b == 34
+            if quoted { i += 1 }
+            let end = end_of_string(text, i, quoted) ?? return text
+            if end == i && !quoted { return text }
+            parts.push("\"${escaped(text[i..end], true)}\"")
+            i = end
+            if !quoted { continue }
+        }
+        i += 1
+    }
+    if depth > 0 { text } else { std.text.join(parts, " ") }
+}
+
+/// Cloudflare quotes even empty SVCB and HTTPS parameter values.
+pub fn service_params(params: str) -> str {
+    let text = params.trim()
+    let stored: Vec<str> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let start = i
+        while i < text.len() && !space(text.byte(i)) && text.byte(i) != 61 && text.byte(i) != 34 {
+            i += 1
+        }
+        if i == start { return text }
+        let key = text[start..i].clone()
+        let value = ""
+        if i < text.len() && text.byte(i) == 61 {
+            i += 1
+            if i < text.len() && text.byte(i) == 34 {
+                i += 1
+                let end = end_of_string(text, i, true) ?? return text
+                value = text[i..end].clone()
+                i = end + 1
+            } else {
+                let from = i
+                while i < text.len() && !space(text.byte(i)) && text.byte(i) != 34 {
+                    i += 1
+                }
+                value = text[from..i].clone()
+            }
+        }
+        if i < text.len() && !space(text.byte(i)) { return text }
+        if key == "ipv6hint" {
+            value = std.text.join([ipv6(address) for address in value.split(",")], ",")
+        }
+        stored.push("$key=\"$value\"")
+        while i < text.len() && space(text.byte(i)) { i += 1 }
+    }
+    std.text.join(stored, " ")
+}
+
+pub fn altitude(metres: f64) -> f64 {
+    (metres * 100.0 + 0.5).floor() / 100.0
+}
+
+// TypeScript: packages/cloudflare/src/resources/dns/record-data.ts
+
+priv fn update_text(mut data: Map<str, std.json.Value>, key: str, transform: fn(str) -> str) {
+    if data.get_cloned(key) is .Some(value) && value.as_str() is .Some(text) {
+        data.insert(key.clone(), notation.value(transform(text)))
+    }
+}
+
+pub fn normalize(mut params: Map<str, std.json.Value>) {
+    let kind = (params.get_cloned("Type") ?? .Null).as_str() ?? return
+    update_text(mut params, "RecordName", host)
+    update_text(mut params, "Comment", std.text.trim)
+    match kind {
+        "AAAA" => update_text(mut params, "Content", ipv6),
+        "CNAME" | "MX" | "NS" | "PTR" => update_text(mut params, "Content", host),
+        "TXT" => update_text(mut params, "Content", txt),
+        _ => update_text(mut params, "Content", std.text.trim),
+    }
+    let .Some(raw) = params.get_cloned("Data") else { return }
+    let data = notation.members(raw)
+    match kind {
+        "CAA" => update_text(mut data, "value", character_string),
+        "DS" => update_text(mut data, "digest", std.text.upper),
+        "HTTPS" | "SVCB" => {
+            update_text(mut data, "target", rooted)
+            update_text(mut data, "value", service_params)
+        },
+        "NAPTR" => update_text(mut data, "replacement", rooted),
+        "SRV" => update_text(mut data, "target", host),
+        "SSHFP" => update_text(mut data, "fingerprint", std.text.upper),
+        "URI" => update_text(mut data, "target", character_string),
+        _ => (),
+    }
+    params.insert("Data", notation.value(data))
+}

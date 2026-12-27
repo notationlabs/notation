@@ -1,0 +1,213 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/dns/{dns-record,record-data}.ts
+
+@derive(std.Json)
+pub struct DnsLocation {
+    pub lat_degrees: u8
+    pub lat_minutes: u8
+    pub lat_seconds: f64
+    pub lat_direction: str
+    pub long_degrees: u8
+    pub long_minutes: u8
+    pub long_seconds: f64
+    pub long_direction: str
+    pub altitude: f64
+    pub size: f64
+    pub precision_horz: f64
+    pub precision_vert: f64
+}
+
+@derive(std.Json)
+pub struct DnsService {
+    pub priority: u16
+    pub target: str
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct DnsCertificate {
+    pub usage: u8
+    pub selector: u8
+    pub matching_type: u8
+    pub certificate: str
+}
+
+/// A record's type determines its data and where the priority goes.
+pub enum DnsValue {
+    A(str)
+    Aaaa(str)
+    Caa { flags: u8, tag: str, value: str }
+    Cert { kind: u16, key_tag: u16, algorithm: u8, certificate: str }
+    Cname(str)
+    CnameOutput(notation.Output)
+    Dnskey { flags: u16, protocol: u8, algorithm: u8, public_key: str }
+    Ds { key_tag: u16, algorithm: u8, digest_type: u8, digest: str }
+    Https(DnsService)
+    Loc(DnsLocation)
+    Mx { priority: u16, host: str }
+    Naptr { order: u16, preference: u16, flags: str, service_name: str, regex: str, replacement: str }
+    Ns(str)
+    Openpgpkey(str)
+    Ptr(str)
+    Smimea(DnsCertificate)
+    Srv { priority: u16, weight: u16, port: u16, target: str }
+    Sshfp { algorithm: u8, kind: u8, fingerprint: str }
+    Svcb(DnsService)
+    Tlsa(DnsCertificate)
+    Txt(str)
+    TxtOutput(notation.Output)
+    Uri { priority: u16, weight: u16, target: str }
+}
+
+pub struct DnsOptions {
+    pub id: str
+    pub zone_id: str
+    pub name: str
+    pub value: DnsValue
+    pub ttl: Option<u64> = .None
+    pub proxied: Option<bool> = .None
+    pub comment: Option<str> = .None
+}
+
+priv fn dns_content(kind: str, content: str) -> (str, str, std.json.Value) needs { notation.Infra } {
+    if content.trim().is_empty() {
+        notation.Infra.refuse("Give the $kind record a non-empty value")
+    }
+    (kind.clone(), "Content", notation.value(content))
+}
+
+priv fn dns_data(kind: str, data: std.json.Value) -> (str, str, std.json.Value) {
+    (kind.clone(), "Data", data.clone())
+}
+
+priv fn dns_fields(value: DnsValue) -> (str, str, std.json.Value) needs { notation.Infra } {
+    match value {
+        .A(ip) => dns_content("A", ip),
+        .Aaaa(ip) => dns_content("AAAA", ip),
+        .Cname(name) => dns_content("CNAME", name),
+        .CnameOutput(ref) => ("CNAME", "Content", notation.value(ref)),
+        .Mx { host, .. } => dns_content("MX", host),
+        .Ns(name) => dns_content("NS", name),
+        .Openpgpkey(key) => dns_content("OPENPGPKEY", key),
+        .Ptr(name) => dns_content("PTR", name),
+        .Txt(text) => dns_content("TXT", text),
+        .TxtOutput(ref) => ("TXT", "Content", notation.value(ref)),
+        .Https(data) => dns_data("HTTPS", notation.value(data)),
+        .Svcb(data) => dns_data("SVCB", notation.value(data)),
+        .Tlsa(data) => dns_data("TLSA", notation.value(data)),
+        .Smimea(data) => dns_data("SMIMEA", notation.value(data)),
+        .Loc(data) => {
+            check_location(data)
+            dns_data("LOC", notation.value(data))
+        },
+        .Caa { flags, tag, value: text } => dns_data("CAA", object([
+            ("flags", notation.value(flags)), ("tag", notation.value(tag)), ("value", notation.value(text)),
+        ])),
+        .Cert { kind, key_tag, algorithm, certificate } => dns_data("CERT", object([
+            ("type", notation.value(kind)), ("key_tag", notation.value(key_tag)),
+            ("algorithm", notation.value(algorithm)), ("certificate", notation.value(certificate)),
+        ])),
+        .Dnskey { flags, protocol, algorithm, public_key } => dns_data("DNSKEY", object([
+            ("flags", notation.value(flags)), ("protocol", notation.value(protocol)),
+            ("algorithm", notation.value(algorithm)), ("public_key", notation.value(public_key)),
+        ])),
+        .Ds { key_tag, algorithm, digest_type, digest } => dns_data("DS", object([
+            ("key_tag", notation.value(key_tag)), ("algorithm", notation.value(algorithm)),
+            ("digest_type", notation.value(digest_type)), ("digest", notation.value(digest)),
+        ])),
+        .Naptr { order, preference, flags, service_name, regex, replacement } => dns_data("NAPTR", object([
+            ("order", notation.value(order)), ("preference", notation.value(preference)),
+            ("flags", notation.value(flags)), ("service", notation.value(service_name)),
+            ("regex", notation.value(regex)), ("replacement", notation.value(replacement)),
+        ])),
+        .Srv { priority, weight, port, target } => dns_data("SRV", object([
+            ("priority", notation.value(priority)), ("weight", notation.value(weight)),
+            ("port", notation.value(port)), ("target", notation.value(target)),
+        ])),
+        .Sshfp { algorithm, kind, fingerprint } => dns_data("SSHFP", object([
+            ("algorithm", notation.value(algorithm)), ("type", notation.value(kind)),
+            ("fingerprint", notation.value(fingerprint)),
+        ])),
+        .Uri { weight, target, .. } => dns_data("URI", object([
+            ("weight", notation.value(weight)), ("target", notation.value(target)),
+        ])),
+    }
+}
+
+priv fn exact_metres(n: f64) -> bool {
+    if n == 0.0 { return true }
+    if !n.is_finite() || n < 0.01 || n > 90_000_000.0 { return false }
+    let scale = 1.0
+    for _ in 0..10 {
+        for digit in 1..10 {
+            if (digit.to_f64() * scale) / 100.0 == n { return true }
+        }
+        scale *= 10.0
+    }
+    false
+}
+
+priv fn check_location(loc: DnsLocation) needs { notation.Infra } {
+    if loc.lat_degrees > 90 || loc.long_degrees > 180 || loc.lat_minutes > 59 || loc.long_minutes > 59
+        || (loc.lat_direction != "N" && loc.lat_direction != "S")
+        || (loc.long_direction != "E" && loc.long_direction != "W") {
+        notation.Infra.refuse("Invalid LOC coordinates. Check latitude, longitude, minutes and compass directions.")
+    }
+    for n in [loc.lat_seconds, loc.long_seconds] {
+        if !n.is_finite() || n < 0.0 || n > 59.999 || (n * 1000.0).trunc() / 1000.0 != n {
+            notation.Infra.refuse("LOC seconds must be representable in thousandths from 0 to 59.999")
+        }
+    }
+    if !loc.altitude.is_finite() || loc.altitude < -100_000.0 || loc.altitude > 42_849_672.95
+        || loc.altitude != dns.altitude(loc.altitude) {
+        notation.Infra.refuse("Give the LOC altitude in metres to the nearest centimetre")
+    }
+    for n in [loc.size, loc.precision_horz, loc.precision_vert] {
+        if !exact_metres(n) {
+            notation.Infra.refuse("LOC size and precision take a single significant digit, such as 0.5, 1 or 20 metres")
+        }
+    }
+}
+
+pub fn dns_record(options: DnsOptions) -> notation.Output needs { notation.Infra } {
+    let id = notation.resource_id("cloudflare.dns_record", options.id)
+    let (kind, key, value) = dns_fields(options.value)
+    if options.zone_id.is_empty() || dns.host(options.name).is_empty() {
+        notation.Infra.refuse("Give $id a zone ID and the full record name")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("ZoneId", notation.value(options.zone_id))
+    params.insert("Type", notation.value(kind))
+    params.insert("RecordName", notation.value(options.name))
+    params.insert(move key, move value)
+    match options.value {
+        .Mx { priority, .. } | .Uri { priority, .. } => params.insert("Priority", notation.value(priority)),
+        _ => (),
+    }
+    if options.ttl is .Some(n) {
+        if n != 1 && (n < 30 || n > 86_400) {
+            notation.Infra.refuse("Use TTL 1 for automatic or 30 to 86400 seconds for $id")
+        }
+        params.insert("Ttl", notation.value(n))
+    }
+    if options.proxied is .Some(enabled) {
+        if enabled && ((kind != "A" && kind != "AAAA" && kind != "CNAME") || (options.ttl ?? 1) != 1) {
+            notation.Infra.refuse("Only A, AAAA and CNAME records with automatic TTL can be proxied")
+        }
+        params.insert("Proxied", notation.value(enabled))
+    }
+    if options.comment is .Some(comment) {
+        let length: u64 = 0
+        for _ in comment.chars() { length += 1 }
+        if length > 500 || comment.contains("\n") || comment.contains("\r") {
+            notation.Infra.refuse("Keep the comment for $id on one line of up to 500 characters")
+        }
+        params.insert("Comment", notation.value(comment))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/dns/DNSRecord", params,
+        fixed: ["ZoneId", "Type"],
+    })
+    notation.output(id.text(), "RecordId")
+}
