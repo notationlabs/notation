@@ -98,15 +98,15 @@ describe("R2Bucket", () => {
     ]);
     expect(calls[1]!.body).toEqual({
       name: "app--dev--uploads",
-      locationHint: "WEUR",
+      locationHint: "weur",
       storageClass: "Standard",
     });
     expect(calls[1]!.headers["cf-r2-jurisdiction"]).toBe("default");
   });
 
   it.each([
-    ["wnam", "WNAM"],
-    ["WNAM", "WNAM"],
+    ["wnam", "wnam"],
+    ["WNAM", "wnam"],
     ["auto", "auto"],
   ] as const)(
     "sends the location hint %s as %s",

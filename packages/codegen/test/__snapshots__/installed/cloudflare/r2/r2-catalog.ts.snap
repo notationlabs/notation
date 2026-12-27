@@ -1,0 +1,304 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  EnableCatalogInput,
+  GetCatalogOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/catalog";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2CatalogKey = {
+  AccountId: string;
+  BucketName: string;
+};
+
+export type R2CatalogCreateParams = {
+  AccountId: string;
+  BucketName: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  Credential?: v.InferOutput<(typeof r2CatalogItems)["Credential"]["value"]>;
+};
+
+export type R2CatalogUpdateParams = {
+  Credential?: v.InferOutput<(typeof r2CatalogItems)["Credential"]["value"]>;
+};
+
+export type R2CatalogReadResult = {
+  CatalogId?: string;
+  CatalogName?: string;
+  CatalogUri?: string;
+  Status?: (typeof values)["status"][number];
+  CredentialStatus?: (typeof values)["credential_status"][number];
+  MaintenanceConfig?: v.InferOutput<
+    (typeof r2CatalogItems)["MaintenanceConfig"]["value"]
+  >;
+};
+
+export type R2CatalogSchema = {
+  Key: R2CatalogKey;
+  CreateParams: R2CatalogCreateParams;
+  UpdateParams: R2CatalogUpdateParams;
+  ReadResult: R2CatalogReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2CatalogDependencies = {
+  bucket: R2BucketInstance;
+};
+
+const r2Catalog = resource<R2CatalogSchema>({
+  type: "cloudflare/r2/R2Catalog",
+  provider: "@notation/cloudflare/resources",
+  // Deleting the bucket keeps its catalog, which stays listed and active. A
+  // bucket recreated under the name has the same catalog.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const r2CatalogItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 40406 not found.
+  /** The bucket that the configuration belongs to. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: The ID stays through disable and enable, and a catalog enabled after
+  //   a delete gets a new one.
+  /** The catalog's ID. */
+  CatalogId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The catalog's name, which is the account ID and the bucket name. Iceberg clients send it as the warehouse. */
+  CatalogName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The URL of the Iceberg REST catalog. */
+  CatalogUri: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether the catalog serves requests. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  // TODO: POST /accounts/{account_id}/basin-catalog/{bucket_name}/enable sends
+  //   it, and the update leaves it out, since POST
+  //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable doesn't change
+  //   it.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable with 40018
+  //   invalid input: a value other than `default` and `fedramp`, such as `eu`.
+  // TODO: A `fedramp` catalog, and the 409 when the catalog exists in another
+  //   jurisdiction.
+  // TODO: A name has at most one catalog across all jurisdictions, although
+  //   buckets of that name can exist in several.
+  /**
+   * The jurisdiction of the catalog, which must be the bucket's.
+   *
+   * Default: `default`.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: Enable stores the same maintenance credential as the
+  //   catalog-maintenance credential call, on a new catalog and on an enabled
+  //   one.
+  // TODO: The first enable of a `fedramp` catalog requires `credential`.
+  // TODO: credential.token: Cloudflare refuses in POST
+  //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable with 30004
+  //   invalid input: a string that isn't a valid token.
+  // TODO: credential.token: The token needs read and write permission for both
+  //   R2 storage and Basin Catalog.
+  // TODO: GET /accounts/{account_id}/basin-catalog/{bucket_name} doesn't return
+  //   it.
+  /** The credential that table maintenance uses. */
+  Credential: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A Cloudflare API token with access to the bucket and the catalog. */
+      token: v.string(),
+    }),
+  },
+  /** Whether a credential is stored. */
+  CredentialStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.credential_status),
+  },
+  // TODO: GET /accounts/{account_id}/basin-catalog/{bucket_name} doesn't return
+  //   it.
+  /** The table maintenance settings. */
+  MaintenanceConfig: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** How often maintenance runs. */
+      interval: v.optional(v.string()),
+      /** Compaction settings. */
+      compaction: v.optional(
+        v.object({
+          /** On or off. */
+          state: v.optional(v.string()),
+          /** The target file size. */
+          target_size_mb: v.optional(v.string()),
+        }),
+      ),
+      /** Snapshot expiration settings. */
+      snapshot_expiration: v.optional(
+        v.object({
+          /** On or off. */
+          state: v.optional(v.string()),
+          /** Snapshots that are always kept. */
+          min_snapshots_to_keep: v.optional(v.pipe(v.number(), v.integer())),
+          /** The age at which snapshots expire. */
+          max_snapshot_age: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (params: R2CatalogCreateParams): EnableCatalogInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  jurisdiction: params.Jurisdiction,
+  credential: params.Credential && { token: params.Credential.token },
+});
+
+const updateRequest = (
+  key: R2CatalogKey,
+  params: R2CatalogUpdateParams,
+): EnableCatalogInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  credential: params.Credential && { token: params.Credential.token },
+});
+
+const keyRequest = (key: R2CatalogKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+});
+
+const readParams = (output: GetCatalogOutput) => ({
+  CatalogId: output.id,
+  CatalogName: output.name,
+  CatalogUri: output.catalog_uri,
+  Status: output.status,
+  Jurisdiction: output.jurisdiction,
+  CredentialStatus: output.credential_status,
+});
+
+/**
+ * An Apache Iceberg REST catalog on an R2 bucket.
+ *
+ * Follows the blueprint `cloudflare/r2/catalog` at version 1.0.0.
+ */
+export const R2Catalog = r2Catalog
+  .defineSchema(r2CatalogItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "unknown".
+    // TODO: A new catalog has compaction on with a 128 MB target and snapshot
+    //   expiration off, keeping 100 snapshots and a maximum age of 7 days.
+    // TODO: Basin Catalog needs an active R2 subscription and a payment card on
+    //   the account. Catalog operations and compaction are billed beyond the
+    //   included amounts, and a new catalog has compaction on.
+    // TODO: Change or delete the catalog's tables only through the catalog.
+    //   Changing or deleting their files in the bucket directly can corrupt the
+    //   catalog.
+    create: async (params) => {
+      try {
+        await r2.enableCatalog(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCatalogOutput | undefined;
+      try {
+        output = await r2.getCatalog(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getCatalog);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2Catalog was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make POST /accounts/{account_id}/basin-catalog/{bucket_name}/enable
+    //   only when the catalog is turned on or a credential is stored.
+    // TODO: before POST
+    //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable, make POST
+    //   /accounts/{account_id}/basin-catalog/{bucket_name}/disable when the
+    //   catalog is turned off.
+    // TODO: Disable keeps the catalog and its settings' values but turns
+    //   compaction and snapshot expiration off, and enable doesn't turn them on
+    //   again.
+    // TODO: A disabled catalog stops serving its Iceberg REST API at once, so
+    //   its tables can't be reached until it is enabled again.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable leaves out
+    //   jurisdiction, since the param is immutable, and POST
+    //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable doesn't change
+    //   it.
+    update: async (key, _patch, params) => {
+      try {
+        await r2.enableCatalog(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete removes the catalog, whether it is enabled or disabled, and
+    //   keeps the bucket's objects.
+    // TODO: A catalog with a namespace is deleted only with `force=true`.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/basin-catalog/{bucket_name}/delete leaves out
+    //   force, which no field maps.
+    delete: async (key) => {
+      try {
+        await r2.deleteCatalog(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteCatalog);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2CatalogDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2CatalogInstance = InstanceType<typeof R2Catalog>;

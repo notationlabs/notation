@@ -1,0 +1,224 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutBucketTagsInput,
+  GetBucketTagsOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2BucketTagsKey = {
+  AccountId: string;
+  BucketName: string;
+};
+
+export type R2BucketTagsCreateParams = {
+  AccountId: string;
+  BucketName: string;
+  Tags?: Record<string, string>;
+};
+
+export type R2BucketTagsUpdateParams = {
+  Tags?: Record<string, string>;
+};
+
+export type R2BucketTagsReadResult = {
+  BucketTagsName?: string;
+  Etag?: string;
+  TagsUpdatedAt?: string;
+};
+
+export type R2BucketTagsSchema = {
+  Key: R2BucketTagsKey;
+  CreateParams: R2BucketTagsCreateParams;
+  UpdateParams: R2BucketTagsUpdateParams;
+  ReadResult: R2BucketTagsReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2BucketTagsDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: The tags belong to the bucket name, not to one bucket: they stay when
+//   the bucket is deleted.
+const r2BucketTags = resource<R2BucketTagsSchema>({
+  type: "cloudflare/r2/R2BucketTags",
+  provider: "@notation/cloudflare/resources",
+  // The tags stay. They can be read, listed and deleted but not set, and a new
+  // bucket with the name has them.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const r2BucketTagsItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 1008 not found.
+  // TODO: A bucket in the `eu` or `us` jurisdiction cannot be tagged.
+  /** The bucket that has the tags, sent as `resource_id` with `resource_type: r2_bucket`. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: At most 25 pairs. Keys: 1 to 256 Unicode letters, digits, `_`,
+  //   `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1014
+  //   invalid input: an empty key, or a key with a space or `:`.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1002
+  //   invalid input: a value that is not a string.
+  // TODO: a change removes the entries that it leaves out.
+  /**
+   * Key-value pairs on the bucket.
+   *
+   * Constraint: At most 25 pairs. Keys: 1 to 256 Unicode letters, digits, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The bucket's name as the tag store holds it. Empty when the bucket has no tags. */
+  BucketTagsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a precondition of PUT /accounts/{account_id}/tags, DELETE
+  //   /accounts/{account_id}/tags.
+  /** A hash of the tags, for conditional writes. */
+  Etag: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * When the tags were last set.
+   *
+   * Default: the read leaves it out.
+   */
+  TagsUpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: R2BucketTagsCreateParams,
+): PutBucketTagsInput => ({
+  account_id: params.AccountId,
+  resource_id: params.BucketName,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: R2BucketTagsKey,
+  params: R2BucketTagsUpdateParams,
+): PutBucketTagsInput => ({
+  account_id: key.AccountId,
+  resource_id: key.BucketName,
+  tags: params.Tags,
+});
+
+const keyRequest = (key: R2BucketTagsKey) => ({
+  account_id: key.AccountId,
+  resource_id: key.BucketName,
+});
+
+const readParams = (output: GetBucketTagsOutput) => ({
+  Tags: output.tags,
+  BucketTagsName: output.name,
+  Etag: output.etag,
+  TagsUpdatedAt: output.tags_updated_at,
+});
+
+/**
+ * The resource tags of an R2 bucket, held by Resource Tagging separately from
+ * the bucket.
+ *
+ * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.0.0.
+ */
+export const R2BucketTags = r2BucketTags
+  .defineSchema(r2BucketTagsItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    // TODO: Setting tags needs a token with tag write permission. The
+    //   documentation also asks for a user with the Super Administrator, Workers
+    //   Admin or Tag Admin role.
+    // TODO: The account may get an API token named `Cloudflare Resource Tagging
+    //   System - Read Only`, which Cloudflare manages. Leave it out of the tokens
+    //   you manage.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    create: async (params) => {
+      try {
+        await r2.putBucketTags(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    read: async (key) => {
+      let output: GetBucketTagsOutput | undefined;
+      try {
+        output = await r2.getBucketTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2BucketTags was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      try {
+        await r2.putBucketTags(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete the tags before deleting the bucket, or a new bucket with
+    //   the name gets them.
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   If-Match, since the request is built from the key.
+    delete: async (key) => {
+      try {
+        await r2.deleteBucketTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<R2BucketTagsDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2BucketTagsInstance = InstanceType<typeof R2BucketTags>;

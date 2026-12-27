@@ -19,10 +19,10 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ## Implementing a blueprint
 
-1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one. Read the blueprint without its proofs, which are a large part of the file. Each note keeps its `status`:
+1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one. Read the blueprint without its evidence, which is a large part of the file. Each note keeps its `status`:
 
    ```sh
-   jq 'walk(if type == "object" then del(.proof) else . end)' <blueprint JSON file>
+   jq 'walk(if type == "object" then del(.claims, .sources, .tests) else . end)' <blueprint JSON file>
    ```
 
    Then check that the token of the e2e tests can create and delete the resource. If it lacks a permission, tell the user at once, and go on with the rest of the work.

@@ -67,9 +67,8 @@ export type WorkersWorkerSchema = {
 // TODO: The `worker_id` path parameter takes the Worker's `id` or its `name`. A
 //   `worker_id` with an upper-case letter is refused with error 10003, as if it
 //   were missing.
-// TODO: A PATCH with a new `name` renames the Worker. It keeps its `id`,
-//   versions and schedules; the old name is then not found, and the
-//   `/workers/scripts` calls take the new name.
+// TODO: After a rename, use the new name for `/workers/scripts` calls. The old
+//   name stops resolving. The Worker keeps its ID, versions and schedules.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns WorkerId.
 // TODO: schedules is not a param, since POST
@@ -104,8 +103,9 @@ const workersWorkerItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: Lower-case letters, digits, underscores and dashes, not
-  //   starting with a dash; 1 to 256 characters. Unique in the account.
+  // TODO: check: Use 1 to 256 lowercase letters, digits, underscores or dashes.
+  //   A dash may end the name but cannot start it. Names must be unique in the
+  //   account. OpenAPI specifies no length limit.
   // TODO: Cloudflare refuses in POST /accounts/{account_id}/workers/workers,
   //   PATCH /accounts/{account_id}/workers/workers/{worker_id} with 10016 invalid
   //   input: a name with an upper-case letter, a dot or a space, a name that
@@ -114,12 +114,10 @@ const workersWorkerItems = {
   //   /accounts/{account_id}/workers/workers/{worker_id}, PUT
   //   /accounts/{account_id}/workers/workers/{worker_id} with 10040 already
   //   exists: the name of another Worker of the account.
-  // TODO: An underscore and a trailing dash are accepted. The OpenAPI model
-  //   gives no length limit.
   /**
    * The name of the Worker. The `/workers/scripts` calls address the Worker by this name.
    *
-   * Constraint: Lower-case letters, digits, underscores and dashes, not starting with a dash; 1 to 256 characters. Unique in the account.
+   * Constraint: Use 1 to 256 lowercase letters, digits, underscores or dashes. A dash may end the name but cannot start it. Names must be unique in the account. OpenAPI specifies no length limit.
    */
   WorkerName: {
     propertyType: "param",
@@ -135,10 +133,6 @@ const workersWorkerItems = {
   //   characters.
   // TODO: subdomain.preview_url_suffix: an output inside an input value, left
   //   out.
-  // TODO: subdomain.preview_url_suffix: Returned also while `previews_enabled`
-  //   is false.
-  // TODO: subdomain.preview_url_suffix: A read leaves `preview_url_suffix` out
-  //   only when the account has no workers.dev subdomain.
   // TODO: subdomain.previews_enabled: Cloudflare refuses in every call that
   //   sets it with 100315 invalid input: `true` for a Worker whose name is longer
   //   than 54 characters.
@@ -146,11 +140,6 @@ const workersWorkerItems = {
   //   on create and by a PATCH. A PATCH whose `subdomain` leaves out
   //   `previews_enabled` keeps it.
   // TODO: subdomain.url: an output inside an input value, left out.
-  // TODO: subdomain.url: `https://<name>.<account subdomain>.workers.dev`, also
-  //   while the subdomain is disabled. The account subdomain is the one that `GET
-  //   /accounts/{account_id}/workers/subdomain` returns.
-  // TODO: subdomain.url: A read leaves `url` out only when the account has no
-  //   workers.dev subdomain.
   /** Subdomain settings for the Worker. */
   Subdomain: {
     propertyType: "param",
@@ -180,9 +169,9 @@ const workersWorkerItems = {
     presence: "optional",
     value: v.boolean(),
   },
-  // TODO: A PATCH ignores `traces` (also an out-of-range rate in it) and
-  //   `logs.persist`, which only create and PUT set. A PATCH that sets `enabled:
-  //   true` without `logs` turns `logs.enabled` on too.
+  // TODO: Use POST or PUT for `traces` and `logs.persist`. PATCH ignores both,
+  //   even an invalid trace sampling rate. A PATCH that enables observability
+  //   without specifying `logs` also enables logging.
   // TODO: observability.head_sampling_rate: check: 0 to 1, such as 0.1 for 10%.
   // TODO: observability.head_sampling_rate: Cloudflare refuses in at least one
   //   of the calls that set it with 100308 invalid input: a rate below 0 or above
@@ -329,21 +318,17 @@ const workersWorkerItems = {
       }),
     ),
   },
-  // TODO: check: At most 10 tags, without `,` or `&`. Duplicates and empty tags
-  //   are kept.
+  // TODO: check: At most 10 tags, counting duplicates. Tags cannot contain `,`
+  //   or `&`. Cloudflare preserves order, duplicates and empty tags.
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   100103 quota: more than 10 tags, duplicates included.
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   100134 invalid input: a tag with `,` or `&`.
   // TODO: a change removes the entries that it leaves out.
-  // TODO: A Worker has at most 10 tags, counting duplicates: 10 are accepted
-  //   and 11 are refused with error 100103, whose message also says 10. The model
-  //   says at most 8, as a set. Tags are read back as sent, in order and with
-  //   duplicates.
   /**
    * Tags associated with the Worker.
    *
-   * Constraint: At most 10 tags, without `,` or `&`. Duplicates and empty tags are kept.
+   * Constraint: At most 10 tags, counting duplicates. Tags cannot contain `,` or `&`. Cloudflare preserves order, duplicates and empty tags.
    *
    * Default: `[]`.
    */
@@ -601,8 +586,8 @@ const workersWorkerItems = {
     presence: "optional",
     value: v.string(),
   },
-  // TODO: A deployed version sets it; a version that isn't deployed doesn't.
-  //   `updated_on` changes with a PATCH, not with a version.
+  // TODO: Deploying a version sets `deployed_on`. Uploading it alone does not.
+  //   PATCH changes `updated_on`, which deployment leaves unchanged.
   /**
    * When the Worker's most recent deployment was created.
    *
@@ -663,7 +648,7 @@ const readParams = (output: GetWorkerOutput) => ({
  * deployments, which holds the settings that apply to every version, such as
  * its workers.dev subdomain, logs and tail consumers.
  *
- * Follows the blueprint `cloudflare/workers/worker` at version 1.7.1.
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.8.1.
  */
 export const WorkersWorker = workersWorker
   .defineSchema(workersWorkerItems)
@@ -704,10 +689,10 @@ export const WorkersWorker = workersWorker
     // TODO: after PATCH /accounts/{account_id}/workers/workers/{worker_id},
     //   make PUT /accounts/{account_id}/workers/scripts/{script_name}/schedules
     //   when schedules change.
-    // TODO: A version, deployed or not, doesn't carry the Worker's settings
-    //   (`subdomain`, `logpush`, `observability`, `tail_consumers`, `tags`), and
-    //   a deployed version leaves them as they were. Only the Worker's PATCH and
-    //   PUT change them.
+    // TODO: Deploying a version preserved `subdomain.enabled`, `logpush`,
+    //   `observability.enabled` and the configured tail consumer in the test. The
+    //   test did not check tags. The script settings API can also change Worker
+    //   settings.
     update: async (key, _patch, params) => {
       try {
         await workers.editWorker(updateRequest(key, params));
@@ -716,12 +701,11 @@ export const WorkersWorker = workersWorker
       }
     },
 
-    // TODO: Deleting a Worker deletes the Durable Object namespaces that it
-    //   hosts, with their objects. The delete refuses a Worker that other Workers
-    //   bind with a service binding (error 10142) or a Durable Object binding
-    //   (error 10064), or name in their `tail_consumers` (error 100109);
-    //   `force=true` deletes it anyway, and removes it from those Workers'
-    //   `tail_consumers`.
+    // TODO: Deleting a Worker destroys its Durable Object namespaces and their
+    //   objects. Deletion fails if another Worker uses a service binding (10142),
+    //   binds a hosted Durable Object (10064) or lists this Worker in
+    //   `tail_consumers` (100109). `force=true` bypasses these checks and removes
+    //   the deleted Worker from producers’ `tail_consumers` lists.
     // TODO: the request of DELETE
     //   /accounts/{account_id}/workers/workers/{worker_id} leaves out force,
     //   which no field maps. Deletes the Worker even when other Workers still

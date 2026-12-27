@@ -1,0 +1,366 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutSippyInput,
+  GetSippyOutput,
+} from "@notation/blueprints-cloudflare/r2";
+import { values } from "@notation/blueprints-cloudflare/r2/sippy";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { r2 } from "src/api/r2";
+import { R2Bucket, type R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type R2SippyKey = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+};
+
+export type R2SippyCreateParams = {
+  AccountId: string;
+  Jurisdiction: (typeof values)["jurisdiction"][number];
+  BucketName: string;
+  Source: v.InferOutput<(typeof r2SippyItems)["Source"]["value"]>;
+  Destination: v.InferOutput<(typeof r2SippyItems)["Destination"]["value"]>;
+};
+
+export type R2SippyUpdateParams = {
+  Source: v.InferOutput<(typeof r2SippyItems)["Source"]["value"]>;
+  Destination: v.InferOutput<(typeof r2SippyItems)["Destination"]["value"]>;
+};
+
+export type R2SippyReadResult = {
+  Enabled?: boolean;
+};
+
+export type R2SippySchema = {
+  Key: R2SippyKey;
+  CreateParams: R2SippyCreateParams;
+  UpdateParams: R2SippyUpdateParams;
+  ReadResult: R2SippyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type R2SippyDependencies = {
+  bucket: R2BucketInstance;
+};
+
+const r2Sippy = resource<R2SippySchema>({
+  type: "cloudflare/r2/R2Sippy",
+  provider: "@notation/cloudflare/resources",
+  // A bucket recreated under the name of a deleted bucket has Sippy off.
+  blocksDeleteOf: [R2Bucket.type],
+});
+
+const r2SippyItems = {
+  /** The account that owns the bucket. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The jurisdiction of the bucket, sent in the `cf-r2-jurisdiction` header. */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: when the cloudflare/r2/bucket doesn't exist, Cloudflare refuses the
+  //   call with 10006 not found.
+  /** The bucket that the configuration belongs to. */
+  BucketName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Whether Sippy is on.
+   *
+   * Default: `false`.
+   */
+  Enabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Sippy checks both credentials when it is enabled and refuses a wrong
+  //   one, so a refused PUT leaves the old configuration.
+  // TODO: A source key that stops working later isn't shown by reads: they
+  //   still return `enabled: true`. S3 reads of objects that weren't copied fail
+  //   with 403.
+  // TODO: For Amazon S3 the key needs `s3:ListBucket*` and `s3:GetObject*`. PUT
+  //   checks that it can list, but not that it can read: a key without read
+  //   permission is accepted and reads of uncopied objects fail with 403.
+  // TODO: A Google Cloud Storage source needs a service account with read
+  //   access, such as the `Storage Object Viewer` role.
+  // TODO: An Azure source key or token needs read and list permission on the
+  //   container.
+  // TODO: source.provider: Copying from Google Cloud Storage or Azure Blob
+  //   Storage. The tests only check which properties PUT requires for them.
+  // TODO: source.bucket: required when source.provider is aws or gcs, which the
+  //   schema may not check.
+  // TODO: source.bucket: accepted only when source.provider is aws or gcs.
+  // TODO: source.region: required when source.provider is aws, which the schema
+  //   may not check.
+  // TODO: source.region: accepted only when source.provider is aws.
+  // TODO: source.bucketUrl: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/sippy with 10040 invalid
+  //   input: a URL that contains `cloudflarestorage.com`.
+  // TODO: source.bucketUrl: required when source.provider is s3, which the
+  //   schema may not check.
+  // TODO: source.bucketUrl: accepted only when source.provider is s3.
+  // TODO: source.accessKeyId: required when source.provider is aws or s3, which
+  //   the schema may not check.
+  // TODO: source.accessKeyId: accepted only when source.provider is aws or s3.
+  // TODO: source.secretAccessKey: required when source.provider is aws or s3,
+  //   which the schema may not check.
+  // TODO: source.secretAccessKey: accepted only when source.provider is aws or
+  //   s3.
+  // TODO: source.accountName: required when source.provider is azure, which the
+  //   schema may not check.
+  // TODO: source.accountName: accepted only when source.provider is azure.
+  // TODO: source.container: required when source.provider is azure, which the
+  //   schema may not check.
+  // TODO: source.container: accepted only when source.provider is azure.
+  // TODO: source.accountKey: accepted only when source.provider is azure.
+  // TODO: source.accountKey: An Azure source needs exactly one of `accountKey`
+  //   and `sasToken`. A PUT with neither or both fails with 10040.
+  // TODO: source.sasToken: accepted only when source.provider is azure.
+  // TODO: source.sasToken: An Azure source needs exactly one of `accountKey`
+  //   and `sasToken`. A PUT with neither or both fails with 10040.
+  // TODO: source.clientEmail: required when source.provider is gcs, which the
+  //   schema may not check.
+  // TODO: source.clientEmail: accepted only when source.provider is gcs.
+  // TODO: source.privateKey: required when source.provider is gcs, which the
+  //   schema may not check.
+  // TODO: source.privateKey: accepted only when source.provider is gcs.
+  // TODO: GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy doesn't
+  //   return it.
+  /**
+   * The bucket to copy objects from.
+   *
+   * Default: the read leaves it out.
+   */
+  Source: {
+    propertyType: "param",
+    presence: "required",
+    value: v.variant("provider", [
+      v.object({
+        /** The kind of source. */
+        provider: v.literal("aws"),
+        /** The name of the bucket (AWS and GCS). */
+        bucket: v.string(),
+        /** The region of the bucket (AWS). */
+        region: v.string(),
+        /** The ID of the source access key (AWS and S3-compatible). */
+        accessKeyId: v.string(),
+        /** The secret of the source access key (AWS and S3-compatible). */
+        secretAccessKey: v.string(),
+      }),
+      v.object({
+        /** The kind of source. */
+        provider: v.literal("gcs"),
+        /** The name of the bucket (AWS and GCS). */
+        bucket: v.string(),
+        /** The service account's email (GCS). */
+        clientEmail: v.string(),
+        /** The service account's private key (GCS). */
+        privateKey: v.string(),
+      }),
+      v.object({
+        /** The kind of source. */
+        provider: v.literal("s3"),
+        /** The URL of the bucket's S3 API (other S3-compatible providers). */
+        bucketUrl: v.string(),
+        /** The ID of the source access key (AWS and S3-compatible). */
+        accessKeyId: v.string(),
+        /** The secret of the source access key (AWS and S3-compatible). */
+        secretAccessKey: v.string(),
+      }),
+      v.object({
+        /** The kind of source. */
+        provider: v.literal("azure"),
+        /** The storage account (Azure). */
+        accountName: v.string(),
+        /** The container (Azure). */
+        container: v.string(),
+        /** The storage account's access key (Azure). Exclusive with `sasToken`. */
+        accountKey: v.optional(v.string()),
+        /** A shared access signature (Azure). Exclusive with `accountKey`. */
+        sasToken: v.optional(v.string()),
+      }),
+    ]),
+  },
+  // TODO: PUT needs both `destination` and `source`, although the API model
+  //   lists them as optional.
+  // TODO: The destination R2 access key needs read and write permission.
+  // TODO: destination.accessKeyId: The access key ID is the `id` of a
+  //   Cloudflare API token, and the secret access key is the SHA-256 hash, in
+  //   hexadecimal, of the token's `value`.
+  // TODO: destination.account: an output inside an input value, left out.
+  // TODO: destination.bucket: an output inside an input value, left out.
+  // TODO: GET /accounts/{account_id}/r2/buckets/{bucket_name}/sippy doesn't
+  //   return it.
+  /**
+   * The credential with which Sippy writes to the bucket.
+   *
+   * Default: the read leaves it out.
+   */
+  Destination: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Always `r2`. */
+      provider: v.picklist(values["destination.provider"]),
+      /** The ID of a Cloudflare API token with write access to the bucket. */
+      accessKeyId: v.string(),
+      /** The S3 secret of that token, which is the SHA-256 of its value. */
+      secretAccessKey: v.string(),
+    }),
+  },
+} as const;
+
+const createRequest = (params: R2SippyCreateParams): PutSippyInput => ({
+  account_id: params.AccountId,
+  bucket_name: params.BucketName,
+  "cf-r2-jurisdiction": params.Jurisdiction,
+  source: params.Source && {
+    provider: params.Source.provider,
+    bucket: params.Source.bucket,
+    region: params.Source.region,
+    bucketUrl: params.Source.bucketUrl,
+    accessKeyId: params.Source.accessKeyId,
+    secretAccessKey: params.Source.secretAccessKey,
+    accountName: params.Source.accountName,
+    container: params.Source.container,
+    accountKey: params.Source.accountKey,
+    sasToken: params.Source.sasToken,
+    clientEmail: params.Source.clientEmail,
+    privateKey: params.Source.privateKey,
+  },
+  destination: params.Destination && {
+    provider: params.Destination.provider,
+    accessKeyId: params.Destination.accessKeyId,
+    secretAccessKey: params.Destination.secretAccessKey,
+  },
+});
+
+const updateRequest = (
+  key: R2SippyKey,
+  params: R2SippyUpdateParams,
+): PutSippyInput => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+  source: params.Source && {
+    provider: params.Source.provider,
+    bucket: params.Source.bucket,
+    region: params.Source.region,
+    bucketUrl: params.Source.bucketUrl,
+    accessKeyId: params.Source.accessKeyId,
+    secretAccessKey: params.Source.secretAccessKey,
+    accountName: params.Source.accountName,
+    container: params.Source.container,
+    accountKey: params.Source.accountKey,
+    sasToken: params.Source.sasToken,
+    clientEmail: params.Source.clientEmail,
+    privateKey: params.Source.privateKey,
+  },
+  destination: params.Destination && {
+    provider: params.Destination.provider,
+    accessKeyId: params.Destination.accessKeyId,
+    secretAccessKey: params.Destination.secretAccessKey,
+  },
+});
+
+const keyRequest = (key: R2SippyKey) => ({
+  account_id: key.AccountId,
+  bucket_name: key.BucketName,
+  "cf-r2-jurisdiction": key.Jurisdiction,
+});
+
+const readParams = (output: GetSippyOutput) => ({
+  Enabled: output.enabled,
+});
+
+/**
+ * Copies an object into a bucket from another storage provider when the object
+ * is first read.
+ *
+ * Follows the blueprint `cloudflare/r2/sippy` at version 1.0.0.
+ */
+export const R2Sippy = r2Sippy
+  .defineSchema(r2SippyItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "kept" and one with other input with "changed".
+    // TODO: A GetObject of an object that the bucket lacks returns it from the
+    //   source and copies it. HeadObject doesn't copy.
+    // TODO: An object that is deleted from the bucket is copied again on its
+    //   next read while the source still has it.
+    // TODO: Reads through Workers, the S3 API and public buckets copy missing
+    //   objects.
+    // TODO: A copied object isn't updated when the source object changes.
+    // TODO: A copy keeps the object's `Content-Type`, `Cache-Control`,
+    //   `Content-Disposition` and `x-amz-meta-` metadata.
+    // TODO: Listing the bucket shows only objects that were uploaded or already
+    //   copied, so an empty listing doesn't mean that the source is empty.
+    create: async (params) => {
+      try {
+        await r2.putSippy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSippyOutput | undefined;
+      try {
+        output = await r2.getSippy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.getSippy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("R2Sippy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await r2.putSippy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Copied objects stay in the bucket, and other objects are no longer
+    //   fetched.
+    // TODO: DELETE succeeds when Sippy is already off.
+    delete: async (key) => {
+      try {
+        await r2.deleteSippy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, r2.deleteSippy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<R2SippyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+    Jurisdiction: deps.bucket.output.Jurisdiction,
+    BucketName: deps.bucket.output.BucketName,
+  }));
+
+export type R2SippyInstance = InstanceType<typeof R2Sippy>;

@@ -8,6 +8,7 @@ import {
   loadBlueprint,
   type Blueprint,
   type CallRef,
+  type Claim,
   type Field,
   type RejectedInput,
 } from "../src/blueprint.ts";
@@ -32,6 +33,8 @@ function options(files: string[] = []): DraftOptions {
     exists: (file) => files.includes(file),
   };
 }
+
+const claim: Claim = { statement: "A claim that a test needs." };
 
 const formatted = (code: string) => format(code, { parser: "typescript" });
 
@@ -753,10 +756,7 @@ describe("an update call that sends an immutable param", () => {
     blueprint.fields.find((field) => field.name === "Tags")!.ignoredOnUpdateBy =
       {
         calls,
-        proof: {
-          source:
-            "https://docs.aws.amazon.com/eventbridge/latest/APIReference/API_PutRule.html",
-        },
+        claims: { ignored: claim },
       };
     return blueprint;
   };
@@ -1236,9 +1236,9 @@ describe("a value that the provider refuses", () => {
   });
 
   it("says that every call that sets the field refuses it, when the blueprint proves it", () => {
-    expect(
-      todo({ everySetter: { proof: { source: "https://example.com" } } }),
-    ).toContain("refuses in every call that sets it with");
+    expect(todo({ everySetter: { claims: { refused: claim } } })).toContain(
+      "refuses in every call that sets it with",
+    );
   });
 
   it("says that at least one call refuses it, when the blueprint doesn't record which", () => {
@@ -1251,7 +1251,7 @@ describe("a value that the provider refuses", () => {
 describe("an output that only a replace changes", () => {
   const proved = {
     note: "No update changes it.",
-    proof: { source: "https://example.com" },
+    claims: { immutable: claim },
   };
   // The draft of the log group, with `logGroupArn` and `creationTime`, typed
   // as a timestamp, marked immutable, and the draft from the item of `name`.
