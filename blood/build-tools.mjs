@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -42,9 +43,17 @@ try {
   ]) {
     cpSync(join(import.meta.dirname, name), join(next, name), {
       recursive: true,
-      filter: (file) => !basename(file).startsWith("."),
+      filter: (file) =>
+        !basename(file).startsWith(".") && !file.endsWith("_tests.blood"),
     });
   }
+  // `notation` joins the app's workspace, which would otherwise have to lock
+  // the packages that only the SDK's own tests use.
+  const manifest = join(next, "packages/notation/package.blood");
+  writeFileSync(
+    manifest,
+    readFileSync(manifest, "utf8").replace(/^ *test_deps:.*\n/m, ""),
+  );
   blood("pkg", "fetch");
   blood("build", "notation.cli.main", "-o", "bin/notation");
   blood("build", "notation.sim.main", "-o", "bin/sim");

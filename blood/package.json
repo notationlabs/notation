@@ -13,6 +13,7 @@
     "build-tools.mjs",
     "package.lock",
     "packages/*/**/*.blood",
+    "!packages/**/*_tests.blood",
     "workspace.blood"
   ],
   "bin": {

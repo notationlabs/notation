@@ -116,7 +116,7 @@ priv fn Turn.next(mut turn: Turn) -> Option<notation.Request> {
     turn.waiting.get_cloned(turn.handled)
 }
 
-priv fn Turn.replied(mut turn: Turn, move reply: notation.Reply) {
+priv fn take_reply(mut turn: Turn, move reply: notation.Reply) {
     if turn.source is .Queue | .FifoQueue && reply is .Failed(_) {
         turn.failed.push(FailedItem { item_identifier: turn.messages[turn.handled].clone() })
     }
@@ -124,7 +124,7 @@ priv fn Turn.replied(mut turn: Turn, move reply: notation.Reply) {
     turn.handled += 1
 }
 
-priv fn Turn.answer(turn: Turn) -> EventAnswer {
+priv fn answer_of(turn: Turn) -> EventAnswer {
     if turn.source is .Queue | .FifoQueue {
         return .Result(std.json.encode(BatchAnswer {
             batch_item_failures: [FailedItem { item_identifier: f.item_identifier.clone() } for f in turn.failed],
@@ -193,7 +193,7 @@ pub layer Events.Lambda: Events needs { std.sys.Env, std.sys.Net, std.sys.Stdio 
             // The caller doesn't see a private error, so it goes to the log.
             std.sys.Stdio.eprintln("${failure.error} ${failure.fields.encode()}")
         }
-        std.sync.Shared.with_mutex(run) { mut r => r.turn.replied(move reply) }
+        std.sync.Shared.with_mutex(run) { mut r => take_reply(mut r.turn, move reply) }
     }
 }
 
@@ -203,7 +203,7 @@ priv fn receive(address: str) -> Turn needs { std.sys.Net } fails { HostError } 
 }
 
 priv fn send_answer(address: str, turn: Turn) needs { std.sys.Net } fails { HostError } {
-    match turn.answer() {
+    match answer_of(turn) {
         .Result(body) => { let _ = runtime_call(address, "POST", "${turn.id}/response", body)? },
         .Crash(failure) => {
             let body = std.json.encode(CrashBody {
@@ -306,59 +306,4 @@ priv fn runtime_call(
         headers.insert(std.text.lower(line[0..colon]), line[colon + 1..line.len()].trim())
     }
     RuntimeReply { headers, body: text[end + 4..text.len()].clone() }
-}
-
-@derive(Lambda)
-priv fn upload(
-    request: notation.Request,
-    @Lambda(cookie: "sid") session: str,
-    @Lambda(bytes: true) content: Vec<u8>,
-) -> notation.Response {
-    let response = notation.Response.binary(content, status: 201)
-    response.headers.insert("location", request.raw_path.clone())
-    response.cookies.push("sid=$session; HttpOnly")
-    response
-}
-
-test "API Gateway passes cookies and arbitrary bytes in both directions" {
-    let turn = turn_of("1", """
-    {
-      "requestContext": {"http": {"method":"POST"}},
-      "rawPath": "/files/a",
-      "cookies": ["a=1", "sid=ab=="],
-      "body": "AP8=",
-      "isBase64Encoded": true
-    }
-    """)
-    let request = turn.waiting[0].clone()
-    assert request.method == "POST"
-    assert (try request.text()).ok().is_none()
-    turn.replied(upload.handle(request))
-    let raw = match turn.answer() {
-        .Result(text) => text.clone(),
-        .Crash(_) => "",
-    }
-    let sent = std.json.Value.parse(raw)?
-    assert notation.at(sent, "statusCode").encode() == "201"
-    assert notation.at(sent, "isBase64Encoded").as_bool() == .Some(true)
-    assert text_at(sent, "body") == "AP8="
-    assert text_at(notation.at(sent, "headers"), "location") == "/files/a"
-    assert notation.at(sent, "cookies").encode() == "[\"sid=ab==; HttpOnly\"]"
-}
-
-@derive(Lambda)
-priv fn quantity(@Lambda(body: true) count: u64, request: notation.Request) -> str {
-    "${text_at(request.event, "messageId")}=$count"
-}
-
-test "a scalar message is JSON and carries its original SQS record" {
-    let turn = turn_of("1", """
-    {"Records":[{"messageId":"m","body":"12"},{"messageId":"n","body":"bad"}]}
-    """)
-    let first = quantity.handle(turn.waiting[0])
-    assert first is .Ok("\"m=12\"")
-    turn.replied(move first)
-    let second = quantity.handle(turn.waiting[1])
-    turn.replied(move second)
-    assert turn.answer() is .Result("{\"batchItemFailures\":[{\"itemIdentifier\":\"n\"}]}")
 }

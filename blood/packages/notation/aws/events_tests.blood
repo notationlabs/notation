@@ -1,0 +1,56 @@
+namespace aws
+
+@derive(Lambda)
+priv fn upload(
+    request: notation.Request,
+    @Lambda(cookie: "sid") session: str,
+    @Lambda(bytes: true) content: Vec<u8>,
+) -> notation.Response {
+    let response = notation.Response.binary(content, status: 201)
+    response.headers.insert("location", request.raw_path.clone())
+    response.cookies.push("sid=$session; HttpOnly")
+    response
+}
+
+test "API Gateway passes cookies and arbitrary bytes in both directions" {
+    let turn = turn_of("1", """
+    {
+      "requestContext": {"http": {"method":"POST"}},
+      "rawPath": "/files/a",
+      "cookies": ["a=1", "sid=ab=="],
+      "body": "AP8=",
+      "isBase64Encoded": true
+    }
+    """)
+    let request = turn.waiting[0].clone()
+    assert request.method == "POST"
+    assert (try request.text()).ok().is_none()
+    take_reply(mut turn, upload.handle(request))
+    let raw = match answer_of(turn) {
+        .Result(text) => text.clone(),
+        .Crash(_) => "",
+    }
+    let sent = std.json.Value.parse(raw)?
+    assert notation.at(sent, "statusCode").encode() == "201"
+    assert notation.at(sent, "isBase64Encoded").as_bool() == .Some(true)
+    assert text_at(sent, "body") == "AP8="
+    assert text_at(notation.at(sent, "headers"), "location") == "/files/a"
+    assert notation.at(sent, "cookies").encode() == "[\"sid=ab==; HttpOnly\"]"
+}
+
+@derive(Lambda)
+priv fn quantity(@Lambda(body: true) count: u64, request: notation.Request) -> str {
+    "${text_at(request.event, "messageId")}=$count"
+}
+
+test "a scalar message is JSON and carries its original SQS record" {
+    let turn = turn_of("1", """
+    {"Records":[{"messageId":"m","body":"12"},{"messageId":"n","body":"bad"}]}
+    """)
+    let first = quantity.handle(turn.waiting[0])
+    assert first is .Ok("\"m=12\"")
+    take_reply(mut turn, move first)
+    let second = quantity.handle(turn.waiting[1])
+    take_reply(mut turn, move second)
+    assert answer_of(turn) is .Result("{\"batchItemFailures\":[{\"itemIdentifier\":\"n\"}]}")
+}

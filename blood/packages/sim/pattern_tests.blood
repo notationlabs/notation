@@ -1,0 +1,24 @@
+namespace notation.sim
+
+test "a rule combines metadata, alternatives and nested event fields" {
+    let pattern = std.json.Value.parse("""
+    {
+        "resources": [{"wildcard": "arn:*:bucket/order-*.json"}],
+        "detail": {
+            "$$or": [{"attempt": [{"numeric": [">=", 2, "<", 5]}]}, {"manual": [true]}],
+            "cancelled": [{"exists": false}],
+            "country": [{"anything-but": {"equals-ignore-case": "GB"}}],
+            "address": [{"cidr": "192.0.2.0/25"}]
+        }
+    }
+    """)?
+    let event = """
+    {"resources":["other","arn:aws:bucket/order-5.json"],"detail":{"attempt":2,"country":"FR","address":"192.0.2.7"}}
+    """
+    assert matches_event(pattern, std.json.Value.parse(event)?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("FR", "gb"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace(":2,", ":5,"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("192.0.2.7", "192.0.2.129"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("attempt", "cancelled"))?)?
+    assert matches_event(pattern, std.json.Value.parse(event.replace("\"attempt\":2", "\"manual\":true"))?)?
+}
