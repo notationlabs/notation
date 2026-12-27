@@ -196,6 +196,36 @@ describe("killed at a call to the cloud, then run again", () => {
   test("the native engine finishes what the TypeScript engine started", () =>
     killAtCalls(change, toBlood, afterWrites));
 
+  // The code and the state are the same again, so only the state's note of the
+  // unfinished update tells deploy to send the old values.
+  test("an update that the user then takes back", async () => {
+    await using before = await deployed("");
+    const app = "visibility=60 delay=9 greeting=changed";
+    await using whole = await before.clone();
+    await whole.deploy(app, "--concurrency", "1");
+    const cuts = afterWrites(whole.cloud.requests);
+    expect(cuts).toHaveLength(3);
+    await forEach(
+      cuts,
+      ({ at }) => `call ${at + 1}, ${whole.cloud.requests[at]!.name}`,
+      async (cut) => {
+        await using project = await before.clone();
+        project.cloud.intercept({
+          ...cut,
+          then: () => running.signal("SIGKILL"),
+        });
+        const running = project.start(
+          ["deploy", "--live", "--no-compile", "--concurrency", "1"],
+          { app },
+        );
+        expect((await running.done).code).toBeNull();
+        project.expireLease();
+        await project.deploy("", "--no-drift-detection");
+        await expectSettled(project);
+      },
+    );
+  });
+
   test("the first deploy, one call at a time", slow, () =>
     killAtCalls(create, native, aroundWrites),
   );
