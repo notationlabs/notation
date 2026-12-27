@@ -230,7 +230,7 @@ describe.concurrent("without --live", () => {
       expect(await plan(app), `after ${name}`).toEqual([]);
     }
     const { stdout } = await project.ok(["destroy", "--pretty"], { env });
-    expect(stdout).toContain("This made no cloud calls.");
+    expect(stdout).toContain("This made no cloud calls");
     expect(await project.fakeState()).toEqual([]);
     expect(cloud.requests).toEqual([]);
     expect(await readdir(join(project.dir, ".notation"))).not.toContain(
