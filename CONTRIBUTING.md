@@ -29,11 +29,10 @@ blood test examples/shop
 blood lint packages
 ```
 
-`blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file and run the Blood tests:
+`blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file from the repository root and run the Blood tests:
 
 ```sh
-cd packages/resource
-npx vitest run test/blood-agreement.property.test.ts --update
+npx vitest run packages/resource/test/blood-agreement.property.test.ts --update
 ```
 
 The [Blood quickstart](blood/docs/core/quickstart.md) builds the native CLI and simulator. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
