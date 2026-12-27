@@ -131,10 +131,15 @@ priv fn apply_unit(
     }
 }
 
-priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
+/// `edges` gives the order. It can include edges of code that was never
+/// deployed, so only those that `in_code` fills in for an old record count as a
+/// loop in the cloud.
+priv fn delete_jobs(
+    order: Vec<Record>, edges: Map<str, Vec<str>>, in_code: Map<str, Vec<str>>, destroying: bool,
+) -> Vec<Job> needs { Cloud } {
     let links = [Link { id: r.id.clone(), depends_on: edges.get_cloned(r.id) ?? [] } for r in order]
     let loops: Map<str, u64> = Map.new()
-    let groups = components(links)
+    let groups = components([Link { id: r.id.clone(), depends_on: r.needs(in_code) } for r in order])
     for i in 0..groups.len() {
         for id in groups[i] {
             loops.insert(id.clone(), i)
@@ -162,13 +167,17 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
         index.insert(record.id.clone(), i)
         jobs.push(move job)
     }
-    // The serial order has already broken each loop. Within one loop try
-    // the next deletion even when the provider refused the previous one.
+    // The serial order has already broken each loop. Within one loop, destroy
+    // tries the next deletion even when the provider refused the previous one.
+    // Deploy does so only if the provider refuses to delete what is in use.
     for i in 0..links.len() {
         let link = links[i]
         for parent in link.depends_on {
             if index.get_cloned(parent) is .Some(later) && later > i {
-                let blocks = loops.get_cloned(parent) != loops.get_cloned(link.id)
+                let same_loop = loops.get_cloned(parent) == loops.get_cloned(link.id)
+                let guarded = destroying || (Cloud.kind(order[i].kind, order[i].params)
+                    .map({ move kind => kind.blocks.contains(order[later].kind) }) ?? false)
+                let blocks = !(same_loop && guarded)
                 wait_for_job(mut jobs[later], i, blocks)
             }
         }
@@ -229,6 +238,6 @@ priv fn cleanup(
             order.push(record.clone())
         }
     }
-    let jobs = delete_jobs(order, pending.edges)
+    let jobs = delete_jobs(order, pending.edges, declared_edges(wanted), destroying)
     run_jobs(jobs, limit, .Delete { order: move order, in_code: declared_edges(wanted), destroying })?
 }

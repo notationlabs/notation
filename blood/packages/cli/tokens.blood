@@ -335,7 +335,8 @@ priv fn plan_rotations(
 
 /// A later drift read can make a token roll after an earlier consumer
 /// has finished. Bring those consumers up to date even when the write
-/// that needed the rotation failed.
+/// that needed the rotation failed. That can change their outputs, or delete
+/// what blocks a replacement, so everything that depends on them follows.
 priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
@@ -352,18 +353,19 @@ priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fail
     if versions.is_empty() {
         return
     }
+    let refreshed: Set<str> = Set.new()
     for i in 0..units.len() {
         if !(result.results[i] is .Done) {
             continue
         }
         for id in units[i].members {
-            let .Some(record) = record_of(records, id) else { continue }
-            let fields = record.params.clone()
-            if !set_versions(mut fields, versions) {
-                continue
-            }
             try {
                 let resource = declaration(wanted, id)?
+                let fields = (record_of(records, id).map({ move record => record.params })) ?? Map.new()
+                if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
+                    continue
+                }
+                let _ = refreshed.insert(id.clone())
                 let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, false, false)?
             } catch {
                 PlanError { message } => result.results[i] = .Failed(message),
