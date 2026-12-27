@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { camel, importLines, literal } from "../src/code.ts";
+import { camel, importLines, literal, wordsToKey } from "../src/code.ts";
 
 describe("literal", () => {
   it("builds objects from dotted paths", () => {
@@ -178,5 +178,16 @@ describe("camel", () => {
     expect(camel("SQS")).toBe("sqs");
     expect(camel("APIGatewayV2")).toBe("apiGatewayV2");
     expect(camel("S3Bucket")).toBe("s3Bucket");
+  });
+});
+
+describe("wordsToKey", () => {
+  it("makes a key of a name with spaces", () => {
+    expect(wordsToKey("D1 Database")).toBe("d1Database");
+    expect(wordsToKey("User API token")).toBe("userAPIToken");
+  });
+
+  it("keeps the words of a name without spaces", () => {
+    expect(wordsToKey("LogGroup")).toBe("logGroup");
   });
 });

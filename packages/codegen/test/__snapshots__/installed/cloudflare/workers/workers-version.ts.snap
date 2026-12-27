@@ -76,6 +76,8 @@ export type WorkersVersionDependencies = {
 //   the params makes, since Cloudflare assigns VersionId.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
 //   package yet.
+// TODO: depend on cloudflare/flagship/app, which has no resource in the package
+//   yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
 // TODO: bindings[].key_jwk: optional, since the validator can't check that it
@@ -361,9 +363,20 @@ const workersVersionItems = {
   //   secrets_store_secret, which the schema may not check.
   // TODO: bindings[].store_id: accepted only when bindings[].type is
   //   secrets_store_secret.
+  // TODO: bindings[].app_id: Cloudflare refuses in every call that sets it with
+  //   10021 invalid input: a value that isn't an app id, such as the app's name.
+  // TODO: bindings[].app_id: Cloudflare refuses in every call that sets it with
+  //   10363 invalid input: an empty string.
+  // TODO: bindings[].app_id: Cloudflare refuses in every call that sets it with
+  //   10363 invalid input: more than 128 characters.
   // TODO: bindings[].app_id: required when bindings[].type is flagship, which
   //   the schema may not check.
   // TODO: bindings[].app_id: accepted only when bindings[].type is flagship.
+  // TODO: bindings[].app_id: when the cloudflare/flagship/app doesn't exist,
+  //   Cloudflare refuses the call with 10364 invalid input.
+  // TODO: bindings[].app_id: The caller needs no Flagship permission to bind an
+  //   app: a token with only Workers Scripts Write can bind any app of the
+  //   account.
   // TODO: bindings[].algorithm: Cloudflare refuses in POST
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
   //   invalid input: the string `"HMAC"`.
@@ -1185,7 +1198,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.4.1.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.5.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)
