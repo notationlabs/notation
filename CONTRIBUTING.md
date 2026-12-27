@@ -211,6 +211,8 @@ From the main branch, consolidate changesets, bumping the versions of affected p
 pok version
 ```
 
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
+
 Then publish every version that isn't on the NPM registry yet:
 
 ```

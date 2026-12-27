@@ -1,6 +1,6 @@
 Package {
     name: "notation_cli"
-    version: "0.1.0"
+    version: "0.39.1"
     entry: "notation.cli.main"
     ffi: Ffi { symbols: [] }
     deps: [
