@@ -226,8 +226,8 @@ async function* acquireDeploymentHold(
   const hold = step.store(deploymentHoldStore, { id: opts.state.deploymentId });
   let announced = false;
 
-  // Each wait adds three steps to the journal. A store update normally
-  // wakes the waiter, so one wait can last until the end of the lease.
+  // A store update normally wakes the waiter. Each wait adds three
+  // steps to the journal.
   for (let attempt = 0; ; attempt++) {
     const snapshot = yield* hold.get(`notation:hold:inspect:${attempt}`);
     // A step, so that a replay takes the same branch. The check of the lease
@@ -277,7 +277,7 @@ async function* acquireDeploymentHold(
       });
     }
     // Blood writes the SQLite row directly. Its release doesn't notify
-    // store waiters, so read the row again before its five-minute lease ends.
+    // store waiters, so check that holder again within two seconds.
     const deadline = holderExecutionId.startsWith("blood:")
       ? Math.min(leaseEnd(holder), now + 2_000)
       : leaseEnd(holder);
