@@ -15,6 +15,7 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { queues } from "src/api/queues";
 import { findCreated } from "src/resources/find-created";
 import { refuseReplace } from "src/resources/refuse-replace";
+import { queueNameSchema, wholeNumber } from "./schemas";
 
 type QueueKey = { AccountId: string; QueueId: string };
 
@@ -40,10 +41,10 @@ export type QueueSchema = {
 const queue = resource<QueueSchema>({
   type: "cloudflare/queues/Queue",
   provider: "@notation/cloudflare/resources",
+  // In a run of the e2e test, Cloudflare answered the read straight after a
+  // create that the queue doesn't exist. It happens rarely.
+  readLagsCreate: true,
 });
-
-const seconds = (min: number, max: number) =>
-  v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));
 
 const queueSchema = queue.defineSchema({
   AccountId: {
@@ -69,13 +70,7 @@ const queueSchema = queue.defineSchema({
   QueueName: {
     propertyType: "param",
     presence: "required",
-    value: v.pipe(
-      v.string(),
-      v.regex(
-        /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/,
-        "A queue name must be 1 to 63 lowercase letters, digits and hyphens, and can't start or end with a hyphen.",
-      ),
-    ),
+    value: queueNameSchema,
   },
   /** Keeps the queue's messages in the jurisdiction. */
   Jurisdiction: {
@@ -94,7 +89,7 @@ const queueSchema = queue.defineSchema({
     propertyType: "param",
     presence: "optional",
     default: 0,
-    value: seconds(0, 86_400),
+    value: wholeNumber(0, 86_400),
   },
   /**
    * Whether consumers get no messages. The queue still accepts messages, and
@@ -115,7 +110,7 @@ const queueSchema = queue.defineSchema({
   MessageRetentionPeriod: {
     propertyType: "param",
     presence: "optional",
-    value: seconds(60, 1_209_600),
+    value: wholeNumber(60, 1_209_600),
   },
 } as const);
 
@@ -158,7 +153,7 @@ const isNameTaken = (error: unknown) =>
  * A Cloudflare queue. Create fails when the account has a queue with the name,
  * in any jurisdiction. Deploy doesn't take over an existing queue, because a
  * later destroy would then delete it and its messages. Delete deletes the
- * queue with its messages and its HTTP pull consumer. Cloudflare refuses to
+ * queue with its messages and its consumer. Cloudflare refuses to
  * delete a queue that a Worker is bound to, that is the dead-letter queue of
  * another queue, or that an R2 bucket has event notification rules for.
  *
