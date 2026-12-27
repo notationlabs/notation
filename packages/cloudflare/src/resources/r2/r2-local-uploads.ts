@@ -90,7 +90,7 @@ export const R2LocalUploads = r2LocalUploadsSchema
       await inBucketQueue(params, async () => {
         if (await isOn(params)) {
           throw new Error(
-            `The bucket ${params.BucketName} in the Cloudflare account ${params.AccountId} already has local uploads on. Turn them off in the bucket's settings and deploy again, or remove the R2LocalUploads resource.`,
+            `The bucket ${params.BucketName} in the Cloudflare account ${params.AccountId} already has local uploads on. If you changed the id of the bucket's R2LocalUploads, deploy without the resource, then add it with the new id and deploy again. If local uploads were turned on outside notation, turn them off in the bucket's settings and deploy again, or remove the R2LocalUploads resource.`,
           );
         }
         try {

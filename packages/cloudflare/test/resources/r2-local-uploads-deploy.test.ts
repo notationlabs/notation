@@ -82,6 +82,7 @@ async function run(
   workflowId: "deploy" | "destroy",
   {
     withLocalUploads = true,
+    id = "bucket:uploads:local",
     Jurisdiction = "default" as "default" | "eu",
   } = {},
 ) {
@@ -91,7 +92,7 @@ async function run(
         config: { BucketName, Jurisdiction, StorageClass: "Standard" },
       });
       if (!withLocalUploads) return;
-      new R2LocalUploads("bucket:uploads:local", {
+      new R2LocalUploads(id, {
         config: {},
         dependencies: { bucket },
       });
@@ -152,6 +153,24 @@ it("records a create that lost its response, and turns local uploads off when th
   await run("deploy", { withLocalUploads: false });
   expect(enabled).toBe(false);
   expect(bucketExists).toBe(true);
+});
+
+it("fails when the id changes, and turns local uploads on for the new id after a deploy without the resource", async () => {
+  const id = "bucket:uploads:renamed";
+  await run("deploy");
+
+  await expect(run("deploy", { id })).rejects.toThrow(
+    "If you changed the id of the bucket's R2LocalUploads, deploy without the resource, then add it with the new id and deploy again.",
+  );
+  expect(enabled).toBe(true);
+
+  await run("deploy", { withLocalUploads: false });
+  expect(enabled).toBe(false);
+
+  await run("deploy", { id });
+  await run("deploy", { id });
+  expect(enabled).toBe(true);
+  expect(puts()).toEqual([true, false, true]);
 });
 
 it("refuses a bucket outside the default jurisdiction before it creates the bucket", async () => {
