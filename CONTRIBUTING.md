@@ -13,6 +13,29 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test slow`  | Run the slow tests, except the end-to-end tests             |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
+| `pok playground` | Run the private Blood playground on localhost               |
+
+## Developing the Blood SDK
+
+Install Blood 0.0.23 and a C compiler. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
+
+```sh
+cd blood
+blood pkg fetch
+blood check packages
+blood test packages
+blood test examples/orders
+blood test examples/shop
+blood lint packages
+```
+
+The [Blood quickstart](blood/docs/core/quickstart.md) builds the native CLI and simulator. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
+
+## Documentation and playground
+
+`docs/site.ts` pairs the TypeScript pages in `docs/` with the Blood pages in `blood/docs/`. Give both pages the same path under their language root. When a topic has a different name, use `slugByLanguage` and `labelByLanguage` as in the migration guides.
+
+The playground and its guides in `blood/playground/` stay local. Run `pok playground` from the repository root and open [localhost:4700](http://localhost:4700). The editor saves changes to a copy of the shop in `blood/.out/playground/`. The terminal command `reset` discards those edits, the simulated data and the local deployment.
 
 ## Tests
 

@@ -21,11 +21,11 @@ const RUN_LIMIT_MS = 60_000;
 
 const run = promisify(execFile);
 const env = {
-  // The fake engine makes no cloud calls, so the account doesn't have to exist.
-  CLOUDFLARE_ACCOUNT_ID: "playground",
   ...process.env,
   PATH: `${OUT}:${process.env.PATH}`,
 };
+// Changing shell profiles must not look like an account move in the saved preview.
+const preview = { ...env, CLOUDFLARE_ACCOUNT_ID: "playground" };
 
 /** The paths of the Blood files in `dir`, those in folders first. */
 const bloodFiles = (dir, prefix = "") => {
@@ -105,7 +105,7 @@ function words(command) {
   );
 }
 
-function execute(command) {
+function execute(command, json = false) {
   const [program, ...args] = words(command);
   if (!["notation", "sim", "blood"].includes(program)) {
     return { code: 127, output: `${program}: command not found. Try notation, sim, blood, clear or reset.` };
@@ -117,11 +117,16 @@ function execute(command) {
   }
   return new Promise((resolve) => {
     // Its own process group, so that the time limit also stops the children.
-    const child = spawn(program, args, { cwd: SHOP, env, detached: true });
+    const live = program === "notation" && args.includes("--live");
+    const child = spawn(program, args, { cwd: SHOP, env: live ? env : preview, detached: true });
     let output = "";
+    let stdout = "";
     child.stdin.end();
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      output += chunk;
+      if (json) stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (output += chunk));
     const timer = setTimeout(() => {
       output += `\nStopped after ${RUN_LIMIT_MS / 1000} seconds.`;
       process.kill(-child.pid, "SIGKILL");
@@ -132,16 +137,18 @@ function execute(command) {
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      resolve({ code: code ?? 1, output: output.trimEnd() });
+      resolve({ code: code ?? 1, output: (json && code === 0 ? stdout : output).trimEnd() });
     });
   });
 }
 
 /** What the code declares, what is deployed, and the plan between them. */
 async function infrastructure() {
-  const planned = await execute("notation plan --json");
+  const planned = await execute("notation plan --json", true);
   if (planned.code) return { problem: planned.output };
-  const manifest = JSON.parse((await execute("blood run --dev")).output);
+  const declared = await execute("blood run --dev", true);
+  if (declared.code) return { problem: declared.output };
+  const manifest = JSON.parse(declared.output);
   // Where the CLI's fake engine keeps what it deployed.
   const state = read(path.join(SHOP, `.notation/fake/${manifest.app}--${manifest.stage}.json`));
   return {
@@ -162,11 +169,15 @@ function queue(job) {
 const HIDDEN = /\.Sim$|\.(derive|declare|sim)_|\.(allow|policy|offer_to_lambda|lambda_resource)\b|\.(Infra|Provider)\.|\.Provider$/;
 const SDK = new Set([
   "App", "Error", "Infra", "SharedState", "StateToken", "StateSecret", "StateKey",
+  "Group", "GroupId", "Id", "Identity", "Function", "Resource", "Manifest",
   "ResourceType", "ResourceRef", "ResourceOptions", "StatelessType", "StatelessRef",
   "StatelessOptions", "output", "optional_output", "state_output", "credential",
-  "all", "Output", "Joined", "Derived", "Credential", "StateOutput", "env", "dotenv",
-  "one_password", "infisical", "bundle", "BundleOptions", "file", "zip", "value",
-  "params", "Request", "Response", "ResponseOptions",
+  "all", "Output", "OutputOf", "Joined", "Derived", "StateOutput",
+  "Credential", "Track", "SecretInput", "Env", "Dotenv", "OnePassword", "Infisical",
+  "ApiCredential", "env", "dotenv", "one_password", "infisical",
+  "dotenv_secret", "api_credential", "infisical_secret",
+  "bundle", "Bundle", "BundleOptions", "Platform", "file", "zip", "value",
+  "params", "Request", "Response", "ResponseOptions", "BadRequest",
 ]);
 
 /** Load the names and the full definitions in two compiler calls. */

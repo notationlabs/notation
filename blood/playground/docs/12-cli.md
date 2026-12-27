@@ -77,7 +77,9 @@ SQS can't turn an existing queue into a FIFO queue, so it is replaced. Its dead-
 
 ## Deploy
 
-`deploy` and `destroy` make no cloud calls unless you add `--live`. Without it, every operation succeeds, and the result is saved in `.notation/fake`. The playground's Deploy button does this.
+`deploy` and `destroy` make no cloud calls unless you add `--live`. The preview assumes each provider call succeeds and saves the result in `.notation/fake`. The playground's Deploy button uses this preview. Its Cloudflare account is always `playground`, even if you switch profiles in your shell.
+
+To clear just the local deployment, run `notation destroy`. The playground command `reset` also discards your edits and the simulator's stored data.
 
 This deploys an app to AWS and Cloudflare:
 
