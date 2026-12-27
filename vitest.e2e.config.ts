@@ -7,7 +7,10 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
     ...tagOptions,
-    include: ["{packages,examples}/**/*.e2e.test.ts"],
+    // Matches in the whole repository, and in the folder that a package's
+    // script passes as `--dir`. A script can't pass its folder as a filter,
+    // because Vitest runs the files that match any of the filters.
+    include: ["**/*.e2e.test.ts"],
     testTimeout: 300_000,
     hookTimeout: 300_000,
   },
