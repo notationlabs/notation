@@ -13,7 +13,7 @@
   <a href="https://discord.gg/mGzDWShPzm"><img alt="Discord" src="https://img.shields.io/discord/1154880135678406676"></a>
 </h1>
 
-Notation Deploy lets you ship infrastructure and application code as one TypeScript project. 
+Notation Deploy lets you ship infrastructure and application code as one project in TypeScript or [Blood](blood/README.md). The [TypeScript quickstart](docs/core/quickstart.md) and [Blood quickstart](blood/docs/core/quickstart.md) are available from the language switch on the Deploy docs site.
 
 [Website](https://notation.dev)<sup>↗</sup>&nbsp;•&nbsp;
 [Quick Start](#quick-start)<sup>↓</sup>&nbsp;•&nbsp;
@@ -32,9 +32,24 @@ Notation Deploy lets you ship infrastructure and application code as one TypeScr
 
 ## Quick Start
 
+For TypeScript, run
+
 ```sh
 npm create notation@latest my-app
 ```
+
+This needs Node.js 22.13 or newer. For Blood, install Blood 0.0.23, a C compiler and Git, then run
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.notation/bin:$PATH"
+notation new my-app
+cd my-app
+sim GET /todos
+```
+
+See [Moving from TypeScript](blood/docs/core/moving-from-typescript.md) to use Blood with an existing deployment.
 
 See also: [Getting Started Guide](https://notation.dev/docs)<sup>↗</sup>
 

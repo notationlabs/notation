@@ -162,8 +162,8 @@ export const R2BucketTags = r2BucketTagsSchema
       );
     }
     return {
-      AccountId: deps.bucket.output.AccountId,
-      BucketName: deps.bucket.output.BucketName,
+      AccountId: deps.bucket.outputRef("AccountId"),
+      BucketName: deps.bucket.outputRef("BucketName"),
     };
   });
 

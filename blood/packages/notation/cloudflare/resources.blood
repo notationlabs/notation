@@ -1,0 +1,197 @@
+namespace notation.cloudflare
+
+// Finds the operations of a resource by its type.
+
+/// What the engine has to know about a type of Cloudflare resource. It is
+/// `.None` for a type that isn't here.
+pub fn kind_of(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+    match kind {
+        "cloudflare/artifacts/ArtifactsNamespace" => .Some(artifacts_namespace.kind()),
+        "cloudflare/artifacts/ArtifactsRepository" => .Some(artifacts_repository.kind()),
+        "cloudflare/vectorize/VectorizeIndex" => .Some(vectorize_index.kind()),
+        "cloudflare/vectorize/VectorizeMetadataIndex" => .Some(metadata_index.kind()),
+        "cloudflare/workers-routing/WorkersRoute" => .Some(workers_route.kind()),
+        "cloudflare/workflows/Workflow" => .Some(workflow.kind()),
+        "cloudflare/queues/Queue" => .Some(queue.kind()),
+        "cloudflare/access/AccessPolicy" => .Some(access_policy.kind()),
+        "cloudflare/workflows/WorkflowsScriptTriggers" => .Some(workflow_triggers.kind()),
+        "cloudflare/dns/DNSRecord" => .Some(dns_record.kind()),
+        "cloudflare/containers/ContainerApplication" => .Some(container_application.kind()),
+        "cloudflare/containers/ContainerRegistry" => .Some(container_registry.kind()),
+        "cloudflare/containers/ContainerImage" => .Some(container_image.kind()),
+        "cloudflare/kv/KVNamespace" => .Some(kv_namespace.kind()),
+        "cloudflare/kv/KVValue" => .Some(kv_value.kind()),
+        "cloudflare/kv/KVJsonValue" => .Some(kv_value.kind()),
+        "cloudflare/r2/R2Bucket" => .Some(r2_bucket.kind()),
+        "cloudflare/r2/R2PublicAccess" => .Some(r2_public_access.kind()),
+        "cloudflare/r2/R2LifecycleRule" => .Some(r2_lifecycle_rule.kind()),
+        "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2BucketLockConfiguration" => .Some(r2_policy.kind()),
+        "cloudflare/r2/R2LocalUploads" => .Some(r2_local_uploads.kind()),
+        "cloudflare/r2/R2BucketTags" => .Some(r2_bucket_tags.kind()),
+        "cloudflare/r2/R2Catalog" => .Some(r2_catalog.kind()),
+        "cloudflare/r2/R2EventNotification" => .Some(r2_event_notification.kind()),
+        "cloudflare/r2/R2CustomDomain" => .Some(r2_custom_domain.kind()),
+        "cloudflare/workers/WorkerScript" => .Some(worker_script.kind()),
+        "cloudflare/workers/WorkerSubdomain" => .Some(worker_subdomain.kind()),
+        "cloudflare/secrets-store/SecretsStore" => .Some(secrets_store.kind()),
+        "cloudflare/secrets-store/SecretsStoreSecret" => .Some(secrets_store_secret.kind()),
+        "cloudflare/tokens/AccountToken" => .Some(account_token.kind()),
+        _ => .None,
+    }
+}
+
+priv fn not_here(i: notation.Instance) -> notation.Fault {
+    .Refused("Notation can't do this with ${i.kind}")
+}
+
+/// Returns the part of the key that Cloudflare chose and, for a token,
+/// its one-time Value. The engine separates them before writing state.
+pub fn create(
+    i: notation.Instance,
+) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.create(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.create(i)?,
+        "cloudflare/vectorize/VectorizeIndex" => vectorize_index.create(i)?,
+        "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.create(i)?,
+        "cloudflare/workers-routing/WorkersRoute" => workers_route.create(i)?,
+        "cloudflare/workflows/Workflow" => workflow.create(i)?,
+        "cloudflare/queues/Queue" => queue.create(i)?,
+        "cloudflare/access/AccessPolicy" => access_policy.create(i)?,
+        "cloudflare/workflows/WorkflowsScriptTriggers" => workflow_triggers.create(i)?,
+        "cloudflare/dns/DNSRecord" => dns_record.create(i)?,
+        "cloudflare/containers/ContainerApplication" => container_application.create(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.create(i)?,
+        "cloudflare/kv/KVNamespace" => kv_namespace.create(i)?,
+        "cloudflare/kv/KVValue" => kv_value.create(.Text, i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.create(.Json, i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.create(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.create(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.create(i)?,
+        "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2BucketLockConfiguration" => r2_policy.create(i)?,
+        "cloudflare/r2/R2LocalUploads" => r2_local_uploads.create(i)?,
+        "cloudflare/r2/R2BucketTags" => r2_bucket_tags.create(i)?,
+        "cloudflare/r2/R2Catalog" => r2_catalog.create(i)?,
+        "cloudflare/r2/R2EventNotification" => r2_event_notification.create(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.create(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.create(i)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.create(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.create(i)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.create(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.create(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// Looks for the resource without the part of its key that Cloudflare chose, and
+/// returns that part.
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.find(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.find(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// The resource's params and outputs in Cloudflare.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.read(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.read(i)?,
+        "cloudflare/vectorize/VectorizeIndex" => vectorize_index.read(i)?,
+        "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.read(i)?,
+        "cloudflare/workers-routing/WorkersRoute" => workers_route.read(i)?,
+        "cloudflare/workflows/Workflow" => workflow.read(i)?,
+        "cloudflare/queues/Queue" => queue.read(i)?,
+        "cloudflare/access/AccessPolicy" => access_policy.read(i)?,
+        "cloudflare/workflows/WorkflowsScriptTriggers" => workflow_triggers.read(i)?,
+        "cloudflare/dns/DNSRecord" => dns_record.read(i)?,
+        "cloudflare/containers/ContainerApplication" => container_application.read(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.read(i)?,
+        "cloudflare/kv/KVNamespace" => kv_namespace.read(i)?,
+        "cloudflare/kv/KVValue" => kv_value.read(.Text, i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.read(.Json, i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.read(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.read(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.read(i)?,
+        "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2BucketLockConfiguration" => r2_policy.read(i)?,
+        "cloudflare/r2/R2LocalUploads" => r2_local_uploads.read(i)?,
+        "cloudflare/r2/R2BucketTags" => r2_bucket_tags.read(i)?,
+        "cloudflare/r2/R2Catalog" => r2_catalog.read(i)?,
+        "cloudflare/r2/R2EventNotification" => r2_event_notification.read(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.read(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.read(i)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.read(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.read(i)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.read(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.read(i)?,
+        _ => fail not_here(i),
+    }
+}
+
+/// Changes the params in `changed` to what `i` has.
+pub fn update(
+    i: notation.Instance,
+    changed: Vec<str>,
+) needs { Client, std.sys.Fs } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/containers/ContainerApplication" => container_application.update(i, changed)?,
+        "cloudflare/workers-routing/WorkersRoute" => workers_route.update(i, changed)?,
+        "cloudflare/workflows/Workflow" => workflow.update(i, changed)?,
+        "cloudflare/queues/Queue" => queue.update(i)?,
+        "cloudflare/access/AccessPolicy" => access_policy.update(i)?,
+        "cloudflare/workflows/WorkflowsScriptTriggers" => workflow_triggers.update(i)?,
+        "cloudflare/dns/DNSRecord" => dns_record.update(i, changed)?,
+        "cloudflare/kv/KVNamespace" => kv_namespace.update(i, changed)?,
+        "cloudflare/kv/KVValue" => kv_value.update(.Text, i, changed)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.update(.Json, i, changed)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.update(i, changed)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.update(i, changed)?,
+        "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2BucketLockConfiguration" => r2_policy.update(i)?,
+        "cloudflare/r2/R2BucketTags" => r2_bucket_tags.update(i)?,
+        "cloudflare/r2/R2Catalog" => r2_catalog.update(i, changed)?,
+        "cloudflare/r2/R2EventNotification" => r2_event_notification.update(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.update(i, changed)?,
+        "cloudflare/workers/WorkerScript" => worker_script.update(i, changed)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.update(i, changed)?,
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.update(i, changed)?,
+        "cloudflare/tokens/AccountToken" => account_token.update(i, changed)?,
+        _ => fail not_here(i),
+    }
+}
+
+pub fn delete(i: notation.Instance, dependents: Vec<notation.Dependent> = []) needs { Client } fails { notation.Fault } {
+    match i.kind {
+        "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.delete(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.delete(i)?,
+        "cloudflare/vectorize/VectorizeIndex" => vectorize_index.delete(i)?,
+        "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.delete(i)?,
+        "cloudflare/workers-routing/WorkersRoute" => workers_route.delete(i)?,
+        "cloudflare/workflows/Workflow" => workflow.delete(i)?,
+        "cloudflare/queues/Queue" => queue.delete(i)?,
+        "cloudflare/access/AccessPolicy" => access_policy.delete(i)?,
+        "cloudflare/workflows/WorkflowsScriptTriggers" => workflow_triggers.delete(i)?,
+        "cloudflare/dns/DNSRecord" => dns_record.delete(i)?,
+        "cloudflare/containers/ContainerApplication" => container_application.delete(i)?,
+        "cloudflare/containers/ContainerRegistry" => container_registry.delete(i)?,
+        "cloudflare/containers/ContainerImage" => {},
+        "cloudflare/kv/KVNamespace" => kv_namespace.delete(i)?,
+        "cloudflare/kv/KVValue" => kv_value.delete(i)?,
+        "cloudflare/kv/KVJsonValue" => kv_value.delete(i)?,
+        "cloudflare/r2/R2Bucket" => r2_bucket.delete(i)?,
+        "cloudflare/r2/R2PublicAccess" => r2_public_access.delete(i)?,
+        "cloudflare/r2/R2LifecycleRule" => r2_lifecycle_rule.delete(i)?,
+        "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2BucketLockConfiguration" => r2_policy.delete(i)?,
+        "cloudflare/r2/R2LocalUploads" => r2_local_uploads.delete(i)?,
+        "cloudflare/r2/R2BucketTags" => r2_bucket_tags.delete(i)?,
+        "cloudflare/r2/R2Catalog" => r2_catalog.delete(i)?,
+        "cloudflare/r2/R2EventNotification" => r2_event_notification.delete(i)?,
+        "cloudflare/r2/R2CustomDomain" => r2_custom_domain.delete(i)?,
+        "cloudflare/workers/WorkerScript" => worker_script.delete(i, dependents)?,
+        "cloudflare/workers/WorkerSubdomain" => worker_subdomain.delete(i)?,
+        "cloudflare/secrets-store/SecretsStore" => secrets_store.delete(i),
+        "cloudflare/secrets-store/SecretsStoreSecret" => secrets_store_secret.delete(i)?,
+        "cloudflare/tokens/AccountToken" => account_token.delete(i)?,
+        _ => fail not_here(i),
+    }
+}

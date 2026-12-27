@@ -150,8 +150,8 @@ export const WorkerSubdomain = workerSubdomainSchema
   })
   .requireDependencies<WorkerSubdomainDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.script.output.AccountId,
-    ScriptName: deps.script.output.ScriptName,
+    AccountId: deps.script.outputRef("AccountId"),
+    ScriptName: deps.script.outputRef("ScriptName"),
   }));
 
 export type WorkerSubdomainInstance = InstanceType<typeof WorkerSubdomain>;

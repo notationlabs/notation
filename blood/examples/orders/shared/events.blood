@@ -1,0 +1,9 @@
+namespace orders
+
+/// What happens to orders.
+@derive(notation.aws.EventBus)
+@notation.aws.EventBus(id: "order-events")
+pub service OrderEvents {
+    fn order_placed(order: Order)
+    fn order_shipped(shipment: Shipment)
+}

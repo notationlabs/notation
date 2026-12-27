@@ -11,6 +11,8 @@ import { createPrettyRenderer } from "./output";
 export type DeployChildOptions = {
   deployment: Pick<Deployment, "app" | "stage" | "state">;
   logger: Logger;
+  /** Set when the Blood CLI asked the TypeScript front end to watch. */
+  bloodCli?: string;
   spawn?: typeof nodeSpawn;
   proc?: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid">;
 };
@@ -33,14 +35,16 @@ const forwardedSignals = ["SIGINT", "SIGTERM"] as const;
 export function deployInChild({
   deployment,
   logger,
+  bloodCli,
   spawn = nodeSpawn,
   proc = process,
 }: DeployChildOptions): Promise<number | null> {
   const emit = createPrettyRenderer(logger);
+  const command = bloodCli ?? process.execPath;
   const args = [
-    ...process.execArgv,
-    process.argv[1]!,
-    "deploy",
+    ...(bloodCli
+      ? ["deploy", "--live"]
+      : [...process.execArgv, process.argv[1]!, "deploy"]),
     "--config",
     configPath(),
     "--stage",
@@ -51,7 +55,7 @@ export function deployInChild({
   ];
 
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
+    const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "inherit"],
     });
 

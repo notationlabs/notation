@@ -1,0 +1,259 @@
+namespace notation
+
+// TypeScript: `defineSchema` and `defineOperations` in packages/resource/src.
+// There, a resource class has both. Here, a provider has a function that
+// returns the `Kind` of a type, and functions that operate on an `Instance`.
+
+// packages/reconciler/src/operations/operation.pending.ts
+pub const MAX_OPERATION_ATTEMPTS: u64 = 30
+
+/// What the engine has to know about a type of resource.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Kind {
+    /// TypeScript providers describe their classes when the CLI opens the graph.
+    pub provider: str = ""
+    pub source: bool = false
+    pub reads: bool = true
+    pub read_lags_create: bool = false
+    /// Computed fields that only replacement can change.
+    pub stable: Vec<str> = []
+    pub required: Vec<str> = []
+    pub credentials: Vec<str> = []
+    pub rotates: Vec<str> = []
+    pub manual: Map<str, str> = Map.new()
+    /// Deploy chooses each name once per instance. A replacement gets new
+    /// names and can be created before the old instance is deleted.
+    pub names: Vec<NameRule> = []
+    /// The first primary key, and the full list for a compound primary key.
+    pub primary: str
+    pub primary_keys: Vec<str> = []
+    /// Together with the primary key, these identify a particular instance.
+    pub secondary: Vec<str> = []
+    /// The other params that force replacement.
+    pub fixed: Vec<str> = []
+    /// Whether to create the replacement first even without a generated name.
+    pub create_first: bool = false
+    /// The params that only an operation needs, such as the path of a file. They
+    /// aren't saved, and a change of them alone does nothing.
+    pub hidden: Vec<str> = []
+    /// Include optional params. If a destroy promotes a retired instance,
+    /// even a missing param may need to be cleared in the cloud.
+    pub updatable: Vec<str> = []
+    /// The value that the cloud gives to a param that is left out.
+    pub defaults: Map<str, std.json.Value> = Map.new()
+    /// The outputs that an update can change. Others stay the same until the
+    /// resource is replaced.
+    pub changing: Vec<str> = []
+    /// Whether the resource can be found without the part of its key that the
+    /// cloud chooses.
+    pub finds: bool = false
+    /// The types that can't be deleted while a resource of this type uses them.
+    pub blocks: Vec<str> = []
+    pub checks_changes: bool = false
+    /// Whether delete needs the instances that still refer to this one.
+    pub delete_takes_dependents: bool = false
+    /// Why a change of a fixed param must never replace the resource.
+    pub keep: Option<str> = .None
+    /// Whether even an explicit replacement needs a loss protection override.
+    pub protect: bool = false
+}
+
+/// The keys and immutable params, and computed outputs that survive updates.
+pub fn Kind.is_stable(kind: Kind, field: str) -> bool {
+    if kind.hidden.contains(field) {
+        return false
+    }
+    kind.primary == field || kind.secondary.contains(field) || kind.fixed.contains(field)
+        || kind.names.any({ rule => rule.param == field }) || kind.stable.contains(field)
+}
+
+/// The rule for a generated name, `<prefix><app>--<stage>--<id>-<8 hex digits>`.
+@derive(std.Json)
+pub struct NameRule {
+    /// The param that is the name.
+    pub param: str
+    pub prefix: str = ""
+    /// The most characters that the cloud allows.
+    pub max: u64
+    /// The end of the name, such as `.fifo`.
+    pub ending: str = ""
+}
+
+pub fn name_part(base: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for c in std.text.lower(base).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            word.push_char(c)
+        } else if !word.is_empty() {
+            words.push(std.mem.take(mut word))
+        }
+    }
+    if !word.is_empty() {
+        words.push(word)
+    }
+    std.text.join(words, "-")
+}
+
+/// A generated name without its random suffix. When a Worker has no state
+/// record, a matching name can warn us that it still hosts objects.
+pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
+    let parts = id.split(":")
+    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
+    let body = "${rule.prefix}$app--$stage--${name_part(base)}"
+    let room = rule.max - 9 - rule.ending.len()
+    if body.len() > room {
+        body = body[0..room].clone()
+    }
+    while body.ends_with("-") {
+        body = body[0..body.len() - 1].clone()
+    }
+    body
+}
+
+/// A resource in the cloud, or one that is about to be there.
+@derive(std.Json)
+pub struct Instance {
+    pub id: str
+    pub config: Map<str, std.json.Value> = Map.new()
+    @std.Json(rename: "type")
+    pub kind: str
+    pub params: Map<str, std.json.Value>
+    /// What the cloud returned, such as an ARN.
+    pub outputs: Map<str, std.json.Value>
+}
+
+/// The part of a state record that a provider may inspect on delete.
+@derive(std.Json)
+pub struct Dependent {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    pub params: Map<str, std.json.Value>
+}
+
+pub fn Dependent.text(d: Dependent, name: str) -> str {
+    let value = d.params.get_view(name) ?? return ""
+    value.as_str() ?? ""
+}
+
+/// Why an operation on a resource didn't succeed.
+pub enum Fault {
+    /// The resource isn't there.
+    NotFound(str)
+    /// A create found that the resource is there already.
+    Exists(str)
+    /// There is no answer, so the operation may have happened.
+    Unknown(str)
+    /// The cloud refused, and changed nothing.
+    Refused(str)
+}
+
+pub fn Fault.message(f: Fault) -> str {
+    match f {
+        .NotFound(text) | .Exists(text) | .Unknown(text) | .Refused(text) => text.clone(),
+    }
+}
+
+/// A param of the resource, or an output if there is no such param. During an
+/// update the outputs are still the old ones, so the params come first.
+pub fn Instance.get(i: Instance, name: str) -> Option<std.json.Value> {
+    match i.params.get_cloned(name) {
+        .Some(value) => .Some(value),
+        .None => i.outputs.get_cloned(name),
+    }
+}
+
+/// What the cloud has for `name`, for the resources that refer to it.
+pub fn Instance.output(i: Instance, name: str) -> Option<std.json.Value> {
+    match i.outputs.get_cloned(name) {
+        .Some(value) => .Some(value),
+        .None => i.params.get_cloned(name),
+    }
+}
+
+/// The param or output `name`, or empty text if it isn't text.
+pub fn Instance.text(i: Instance, name: str) -> str {
+    match i.get(name) {
+        .Some(value) => value.as_str() ?? "",
+        .None => "",
+    }
+}
+
+/// The params in `names` that have a value.
+pub fn pick(from: Map<str, std.json.Value>, names: Vec<str>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        if from.get_cloned(name) is .Some(value) && !value.is_null() {
+            out.insert(name.clone(), move value)
+        }
+    }
+    out
+}
+
+/// The members of an object, or no members for any other value.
+pub fn members(value: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            out.insert(keys[i].clone(), values[i].clone())
+        }
+    }
+    out
+}
+
+/// The items of a list, or no items for any other value.
+pub fn items(value: std.json.Value) -> Vec<std.json.Value> {
+    if value is .List { items } { [items[i].clone() for i in 0..items.len()] } else { [] }
+}
+
+/// The value at `path`, whose names have a dot between them.
+pub fn at(value: std.json.Value, path: str) -> std.json.Value {
+    let found = value.clone()
+    for name in path.split(".") {
+        found = found.get(name) catch { NotFound => return .Null }
+    }
+    found
+}
+
+/// TypeScript compares numbers by value. A Blood float such as 2.0
+/// comes back through the graph or a shared store as 2.
+pub fn same(a: std.json.Value, b: std.json.Value) -> bool {
+    match (a, b) {
+        (.Number { .. }, .Number { .. }) => {
+            if a == b {
+                return true
+            }
+            let .Some(n) = a.as_f64() else { return false }
+            // Preserve distinct large integers outside JavaScript's safe range.
+            n > -9007199254740992.0 && n < 9007199254740992.0 && b.as_f64() == .Some(n)
+        },
+        (.Object { keys, values }, .Object { keys: others, .. }) => {
+            if keys.len() != others.len() {
+                return false
+            }
+            for i in 0..keys.len() {
+                match b.get_view(keys[i]) {
+                    .Some(other) => if !same(values[i], other) {
+                        return false
+                    },
+                    .None => return false,
+                }
+            }
+            true
+        },
+        (.List { items: x }, .List { items: y }) => {
+            if x.len() != y.len() {
+                return false
+            }
+            for i in 0..x.len() {
+                if !same(x[i], y[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => a == b,
+    }
+}

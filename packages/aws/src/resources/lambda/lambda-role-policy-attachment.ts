@@ -83,7 +83,7 @@ export const LambdaRolePolicyAttachment = lambdaRolePolicyAttachmentSchema
   })
   .requireDependencies<LambdaRolePolicyAttachmentDependencies>()
   .deriveParams(({ deps }) => ({
-    RoleName: deps.role.output.RoleName,
+    RoleName: deps.role.outputRef("RoleName"),
     PolicyArn:
       "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
   }));

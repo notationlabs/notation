@@ -1,0 +1,85 @@
+namespace notation.cli
+
+// TypeScript: packages/resource/src/diff-params.ts
+
+/// Plan shows individual entries of a changed map or list. The provider still
+/// receives the whole param.
+@derive(std.Json)
+pub struct Diff {
+    pub added: Map<str, std.json.Value> = Map.new()
+    pub deleted: Map<str, std.json.Value> = Map.new()
+    pub updated: Map<str, std.json.Value> = Map.new()
+}
+
+priv fn plain_value(value: Option<std.json.Value>) -> Option<std.json.Value> {
+    match value {
+        .Some(item) => .Some(plain(item)),
+        .None => .None,
+    }
+}
+
+priv fn indexed(value: std.json.Value) -> Map<str, std.json.Value> {
+    if value is .List { items } {
+        let out: Map<str, std.json.Value> = Map.new()
+        for index in 0..items.len() {
+            out.insert("$index", items[index].clone())
+        }
+        return out
+    }
+    notation.members(value)
+}
+
+priv fn add_diff(
+    mut diff: Diff,
+    name: str,
+    previous: Option<std.json.Value>,
+    desired: Option<std.json.Value>,
+) {
+    match (previous, desired) {
+        (.None, .Some(value)) => diff.added.insert(name.clone(), value.clone()),
+        (.Some(_), .None) => diff.deleted.insert(name.clone(), .Null),
+        (.Some(old), .Some(value)) => {
+            if notation.same(old, value) {
+                return
+            }
+            if (old is .List { .. } && value is .List { .. })
+                || (old is .Object { .. } && value is .Object { .. }) {
+                let before = indexed(old)
+                let after = indexed(value)
+                let nested = Diff {}
+                for key in before.keys_view() {
+                    add_diff(mut nested, key, before.get_cloned(key), after.get_cloned(key))
+                }
+                for key in after.keys_view() {
+                    if !before.contains(key) {
+                        add_diff(mut nested, key, .None, after.get_cloned(key))
+                    }
+                }
+                if !nested.added.is_empty() {
+                    diff.added.insert(name.clone(), notation.value(nested.added))
+                }
+                if !nested.deleted.is_empty() {
+                    diff.deleted.insert(name.clone(), notation.value(nested.deleted))
+                }
+                if !nested.updated.is_empty() || after.is_empty() {
+                    diff.updated.insert(name.clone(), notation.value(nested.updated))
+                }
+            } else {
+                diff.updated.insert(name.clone(), value.clone())
+            }
+        },
+        _ => (),
+    }
+}
+
+priv fn include_diff(mut diff: Diff, other: Diff) {
+    for (key, value) in entries(other.added) {
+        diff.added.insert(key.clone(), value.clone())
+    }
+    for (key, value) in entries(other.deleted) {
+        diff.deleted.insert(key.clone(), value.clone())
+    }
+    for (key, value) in entries(other.updated) {
+        diff.updated.insert(key.clone(), value.clone())
+    }
+}

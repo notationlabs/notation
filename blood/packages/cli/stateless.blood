@@ -1,0 +1,47 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/stateless.ts. Drivers own the remote
+// reads, writes and credential values. No deployment lock or record is needed.
+
+@derive(std.Json)
+priv struct DriverRequest {
+    priv op: str
+    @std.Json(omit_empty)
+    priv manifest: Option<notation.Manifest> = .None
+    @std.Json(omit_empty)
+    priv id: str = ""
+}
+
+@derive(std.Json)
+priv struct DriverReply {
+    priv order: Option<Vec<str>> = .None
+    priv events: Vec<Event>
+    priv failure: Option<str> = .None
+}
+
+priv fn driver(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: DriverRequest,
+) -> DriverReply needs { Progress } fails { EngineError } {
+    let response = ask_reporting(program, literal(notation.value(request)))?
+    let reply = std.json.decode<DriverReply>(from_durable(response).encode()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "Invalid reply from the stateless provider" },
+    }
+    for event in reply.events {
+        Progress.event(event)
+    }
+    if reply.failure is .Some(message) {
+        fail EngineError { message: message.clone() }
+    }
+    reply
+}
+
+priv fn run_stateless(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    manifest: Option<notation.Manifest>,
+) needs { Progress } fails { EngineError } {
+    let reply = driver(program, DriverRequest { op: "prepare", manifest: manifest.clone() })?
+    let order = reply.order ?? fail EngineError { message: "Missing stateless deployment order" }
+    for id in order {
+        let _ = driver(program, DriverRequest { op: "apply", id: id.clone() })?
+    }
+}

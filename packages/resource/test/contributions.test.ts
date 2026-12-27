@@ -674,6 +674,15 @@ describe("plan params", () => {
       logGroupName: UNKNOWN_AFTER_APPLY,
       retention: 7,
     });
+    logGroup.dependencies.fn.setOutput({
+      FunctionName: UNKNOWN_AFTER_APPLY,
+      Role: "r",
+      FunctionArn: "arn",
+    } as any);
+    expect(await logGroup.planParams()).toEqual({
+      logGroupName: UNKNOWN_AFTER_APPLY,
+      retention: 7,
+    });
   });
 
   it("plans cautiously when deriveParams catches the pending read", async () => {

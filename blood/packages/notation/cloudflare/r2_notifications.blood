@@ -1,0 +1,89 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/r2/r2-event-notification.ts
+
+@derive(std.Json, std.Show, Copy, Eq)
+pub enum ObjectAction {
+    PutObject
+    CopyObject
+    DeleteObject
+    CompleteMultipartUpload
+    AbortMultipartUpload
+    LifecycleDeletion
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+pub struct NotificationRule {
+    pub actions: Vec<ObjectAction>
+    @std.Json(omit_empty)
+    pub prefix: str = ""
+    @std.Json(omit_empty)
+    pub suffix: str = ""
+    @std.Json(omit_empty)
+    pub description: str = ""
+}
+
+pub enum NotificationTarget {
+    Queue(notation.Output)
+    Id(str)
+}
+
+priv fn notification_queue(target: NotificationTarget) -> std.json.Value needs { notation.Infra } {
+    match target {
+        .Queue(output) => {
+            if output.of.name != "QueueId" {
+                notation.Infra.refuse("Pass the output of notation.cloudflare.queue as the notification target")
+            }
+            notation.value(output)
+        },
+        .Id(id) => {
+            let queue = r2_event_notification.queue_id(id)
+            let valid = queue.len() == 32
+            for i in 0..queue.len() {
+                if !std.text.is_ascii_hexdigit(queue.byte(i)) { valid = false }
+            }
+            if !valid { notation.Infra.refuse("Give the 32 hexadecimal digits of the Cloudflare queue ID") }
+            notation.value(id)
+        },
+    }
+}
+
+priv fn overlap(a: NotificationRule, b: NotificationRule) -> bool {
+    (a.prefix.starts_with(b.prefix) || b.prefix.starts_with(a.prefix))
+        && (a.suffix.ends_with(b.suffix) || b.suffix.ends_with(a.suffix))
+        && a.actions.any({ action => b.actions.contains(action) })
+}
+
+/// Manages all of the bucket's notifications to a single Cloudflare queue.
+/// Give each queue its own resource. The limit of 100 spans all queues.
+pub fn Bucket.event_notification(
+    bucket: Bucket, id: str, target: NotificationTarget, rules: Vec<NotificationRule>,
+) needs { notation.Infra } {
+    let queue = notification_queue(target)
+    if rules.is_empty() || rules.len() > 100 {
+        notation.Infra.refuse("Give $id 1 to 100 event notification rules")
+    }
+    for i in 0..rules.len() {
+        let rule = rules[i].clone()
+        let actions: Vec<ObjectAction> = []
+        for action in rule.actions {
+            if actions.contains(action) { notation.Infra.refuse("An event notification rule of $id repeats $action") }
+            actions.push(action)
+        }
+        if actions.is_empty() { notation.Infra.refuse("Give each rule of $id at least one action") }
+        if rule.prefix.len() > 1024 || rule.suffix.len() > 1024 || rule.description.len() > 1024 {
+            notation.Infra.refuse("Each prefix, suffix and description of $id can use up to 1024 UTF-8 bytes")
+        }
+        for j in 0..i {
+            if overlap(rule, rules[j]) { notation.Infra.refuse("Two rules of $id match the same event. Use different prefixes or suffixes.") }
+        }
+    }
+    let params = bucket_fields(bucket)
+    params.insert("QueueId", queue)
+    params.insert("Rules", notation.value(rules))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/r2/R2EventNotification", params,
+        fixed: ["AccountId", "BucketName", "Jurisdiction", "QueueId"],
+    })
+}

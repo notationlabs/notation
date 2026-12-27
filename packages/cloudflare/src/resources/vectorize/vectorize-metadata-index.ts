@@ -339,8 +339,8 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
   })
   .requireDependencies<VectorizeMetadataIndexDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.index.output.AccountId,
-    IndexName: deps.index.output.IndexName,
+    AccountId: deps.index.outputRef("AccountId"),
+    IndexName: deps.index.outputRef("IndexName"),
   }));
 
 export type VectorizeMetadataIndexInstance = InstanceType<

@@ -33,6 +33,7 @@ export const cron = (cronExpression: string): Schedule => {
   };
 };
 
+/** Schedules a single UTC minute. The date must have zero seconds and milliseconds. */
 export const once = (dateTime: Date): Schedule => {
   return {
     type: "once",

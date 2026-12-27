@@ -294,8 +294,8 @@ export const SecretsStoreSecret = secretsStoreSecretSchema
   })
   .requireDependencies<SecretsStoreSecretDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.store.output.AccountId,
-    StoreId: deps.store.output.StoreId,
+    AccountId: deps.store.outputRef("AccountId"),
+    StoreId: deps.store.outputRef("StoreId"),
   }));
 
 export type SecretsStoreSecretInstance = InstanceType<

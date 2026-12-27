@@ -1,0 +1,118 @@
+namespace notation.cli
+
+// TypeScript: packages/cli/src/{watch,deploy-child}.ts
+
+/// The TypeScript compiler watches its bundle inputs, including imports from
+/// linked packages. It runs this executable on each successful build.
+priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process } fails { EngineError } {
+    let executable = std.sys.Process.self_path() catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not find the Blood CLI" },
+    }
+    let args: Vec<str> = ["watch", "--blood-cli", executable, "--config", config.clone()]
+    if stage is .Some(name) {
+        args.push("--stage")
+        args.push(name.clone())
+    }
+    run_tool(NOTATION_JS, args)?
+}
+
+@derive(std.Json)
+priv struct PackageInfo {
+    priv source: PackageSource
+    priv deps: Vec<str>
+}
+
+@derive(std.Json)
+priv struct PackageSource {
+    priv kind: str
+    priv path: str = ""
+}
+
+/// Only watch the workspace packages that the app imports. A change to a
+/// different app must not redeploy this one.
+priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
+    let app = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
+    let root = command("pwd", [])?.trim()
+    while !(std.sys.Fs.exists("$root/workspace.blood") ?? false) {
+        let parent = std.path.parent(root) ?? return ["."]
+        if parent == root {
+            return ["."]
+        }
+        root = move parent
+    }
+    let paths: Vec<str> = []
+    let names: Vec<str> = [app]
+    let i: u64 = 0
+    while i < names.len() {
+        let name = names[i].clone()
+        i += 1
+        let json = command("blood", ["pkg", "info", name.clone(), "--json"])?
+        let info = std.json.decode<PackageInfo>(json.trim()) catch {
+            std.json.Bad { .. } => fail EngineError { message: "blood pkg info could not describe $name" },
+        }
+        if info.source.kind != "workspace" {
+            continue
+        }
+        paths.push("$root/${info.source.path}")
+        for dependency in info.deps {
+            if !names.contains(dependency) {
+                names.push(dependency.clone())
+            }
+        }
+    }
+    paths
+}
+
+priv fn watch_app(request: Request) needs {
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+} fails { CliError, EngineError } {
+    let watcher = watch.Watch.open(watch.Config {
+        ignore: [".*", "node_modules", "dist", "*.zip"],
+        coalesce_ms: 200,
+        gitignore: true,
+    }) catch { std.sys.IoError { .. } => fail .Failed("Could not open a file watcher") }
+    defer (move watcher).close()
+    for path in watch_paths()? {
+        if watcher.attach(path).is_none() {
+            fail .Failed("Could not watch $path")
+        }
+    }
+    let initial = declared()?
+    let scope = "${initial.app}:${initial.stage}"
+    Progress.line("Watching $scope")
+    let wanted = initial.clone()
+    while true {
+        try {
+            once(request, wanted)?
+        } catch {
+            CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
+        }
+        // The watcher queues edits while deploy runs. Read a single batch
+        // before starting the next deploy, so two deploys never overlap.
+        while true {
+            let events: Vec<watch.Event> = []
+            let missed: Vec<watch.Overflow> = []
+            let _ = watcher.next_batch(mut events, 1000) catch {
+                std.sys.IoError { .. } => fail .Failed("Could not read file changes")
+            }
+            let overflow = watcher.take_overflow(mut missed)
+            if overflow == 0 && events.is_empty() {
+                continue
+            }
+            if events.any({ e => e.path.ends_with("/package.blood") }) {
+                fail .Failed("package.blood changed. Restart watch to use the new package.")
+            }
+            wanted = declared() catch {
+                CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => {
+                    Progress.line(message)
+                    continue
+                },
+            }
+            if wanted.app != initial.app || wanted.stage != initial.stage
+                || wanted.state != initial.state || wanted.stateless != initial.stateless {
+                fail .Failed("The app, stage or state store changed. Restart watch to deploy the new config.")
+            }
+            break
+        }
+    }
+}

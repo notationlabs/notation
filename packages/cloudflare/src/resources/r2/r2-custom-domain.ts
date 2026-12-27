@@ -378,9 +378,9 @@ export const R2CustomDomain = r2CustomDomain
   })
   .requireDependencies<R2CustomDomainDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.bucket.output.AccountId,
-    Jurisdiction: deps.bucket.output.Jurisdiction,
-    BucketName: deps.bucket.output.BucketName,
+    AccountId: deps.bucket.outputRef("AccountId"),
+    Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
+    BucketName: deps.bucket.outputRef("BucketName"),
   }));
 
 export type R2CustomDomainInstance = InstanceType<typeof R2CustomDomain>;

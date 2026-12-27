@@ -1,0 +1,18 @@
+namespace notation.cli
+
+test "a literal tag survives SQLite and a round trip through the provider" {
+    let input = (try std.json.Value.parse(r#"{"$type":"object","value":[{"$type":"undefined"},{"$type":"date","value":"later"}]}"#)).ok() ?? .Null
+    let wire = literal(input)
+    assert tag_of(wire) == "object"
+    assert tag_of(notation.at(wire, "value")) == "object"
+    assert notation.same(plain(from_durable(to_durable(wire))), input)
+}
+
+test "AWS dates stay dates and only undefined members disappear" {
+    let date = (try notation.aws.date_value("2026-12-24T12:26:21.987654+01:00")).ok() ?? .Null
+    let values: Map<str, std.json.Value> = Map.new()
+    values.insert("created", date)
+    values.insert("missing", (try std.json.Value.parse(r#"{"$type":"undefined"}"#)).ok() ?? .Null)
+    let result = from_durable(to_durable(notation.value(values)))
+    assert result.encode() == r#"{"created":{"$type":"date","value":"2026-12-24T11:26:21.987Z"}}"#
+}

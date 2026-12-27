@@ -1,0 +1,52 @@
+namespace orders
+
+/// The manifest of the app.
+priv fn planned() -> notation.Manifest needs {
+    std.sys.Stdio,
+    std.sys.Stdio.CaptureControl,
+    std.sys.Env,
+} fails { std.Malformed, std.json.Bad } {
+    provide { notation.aws.Provider.Program, notation.Infra.Program(notation.App { name: "orders", default_stage: "dev" }) } {
+        infra()
+    }
+    std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+}
+
+/// A param of a resource, as JSON.
+priv fn param(manifest: notation.Manifest, id: str, name: str) -> str {
+    for r in manifest.resources {
+        if r.id == id {
+            return (r.params.get_cloned(name) ?? .Null).encode()
+        }
+    }
+    "there is no $id"
+}
+
+test "a function that needs the events can publish them" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let policy = param(planned()?, "lambda:place:role-policy", "PolicyDocument")
+        assert policy.contains("[\"events:PutEvents\"],\"Resource\":{\"$$output\":{\"resource\":\"eventbridge-bus:order-events\",\"name\":\"Arn\"}}")
+    }
+}
+
+test "a rule has the pattern of its event" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let pattern = param(planned()?, "eventbridge-pattern-rule:order-placed-review", "EventPattern")
+        let expected = """
+{"source":["orders"],"detail-type":["OrderPlaced"],"detail":{"total":[{"numeric":[">=",50000]}],"address":{"country":[{"anything-but":"GB"}]}}}
+"""
+        assert std.json.decode<str>(pattern)? == expected.trim()
+    }
+}
+
+test "place reads the customer from the token, not from the body" {
+    let call = notation.Call { function: "place", request: .{}, store: Map.new() }
+    call.bindings.insert("order_events", "eventbridge-bus:order-events")
+    provide { std.sys.Stdio.Null, notation.Sim.Program(call), OrderEvents.Sim } {
+        let body = "{\"sub\":\"mallory\",\"total\":1,\"address\":{\"street\":\"a\",\"country\":\"FR\"}}"
+        let request = notation.Request { body }
+        assert runtime.place.handle(request) is .Failed(_)
+        request.claims.insert("sub", "ann")
+        assert runtime.place.handle(request) is .Ok(order) && order.contains("ann")
+    }
+}

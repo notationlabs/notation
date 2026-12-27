@@ -1,0 +1,59 @@
+namespace notation.cloudflare
+
+// TypeScript: workerLoader() in packages/cloudflare/src/workers/worker-loader.ts.
+
+/// A Worker loaded on demand. A cache ID can reuse an isolate, so change
+/// the ID when the modules or environment change.
+pub struct DynamicWorker {
+    pub compatibility_date: std.time.Date
+    pub main_module: str
+    pub modules: Map<str, str>
+    pub compatibility_flags: Vec<str> = []
+    pub env: Map<str, std.json.Value> = Map.new()
+    pub cache_id: Option<str> = .None
+    pub entrypoint: Option<str> = .None
+    pub outbound: Outbound = .None
+    pub cpu_ms: Option<u64> = .None
+    pub sub_requests: Option<u64> = .None
+}
+
+pub enum Outbound {
+    None
+    Internet
+    /// The name of a service binding on the parent Worker.
+    Service(str)
+}
+
+priv fn DynamicWorker.code(worker: DynamicWorker) -> std.json.Value {
+    let limits = object([
+        ("cpuMs", notation.value(worker.cpu_ms)),
+        ("subRequests", notation.value(worker.sub_requests)),
+    ])
+    object([
+        ("compatibilityDate", notation.value(std.time.format_date(worker.compatibility_date))),
+        ("compatibilityFlags", notation.value(worker.compatibility_flags)),
+        ("mainModule", notation.value(worker.main_module)),
+        ("modules", notation.value(worker.modules)),
+        ("env", notation.value(worker.env)),
+        ("limits", if worker.cpu_ms.is_some() || worker.sub_requests.is_some() { limits } else { .Null }),
+    ])
+}
+
+pub fn DynamicWorker.fetch(
+    worker: DynamicWorker, loader: str, url: str, request: notation.Request = notation.Request {},
+) -> notation.Response needs { Env } fails { BadBinding } {
+    if !worker.modules.contains(worker.main_module) {
+        fail BadBinding { name: loader.clone() }
+    }
+    let outbound = match worker.outbound {
+        .Internet => notation.value(true),
+        .Service(binding) => notation.value(binding),
+        .None => notation.value(false),
+    }
+    let payload = object([
+        ("code", worker.code()), ("outbound", outbound),
+        ("id", notation.value(worker.cache_id)), ("entrypoint", notation.value(worker.entrypoint)),
+        ("request", request_payload(url, request, .None)),
+    ])
+    result<notation.Response>(loader, "load", payload.encode())?
+}

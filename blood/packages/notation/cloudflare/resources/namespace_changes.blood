@@ -1,0 +1,108 @@
+namespace notation.cloudflare.worker_script
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts,
+// rejectNamespaceLoss and durableObjectExports
+
+priv struct ObjectClass {
+    priv id: str
+    priv name: str
+    priv container: bool
+}
+
+priv fn classes(
+    params: Map<str, std.json.Value>, field: str = "DurableObjectNamespaces",
+) -> Vec<ObjectClass> fails { notation.Fault } {
+    let result: Vec<ObjectClass> = []
+    let .Some(values) = params.get_cloned(field) else { return result }
+    if !(values is .List { .. }) {
+        fail .Refused("Expected a list of namespaces for $field")
+    }
+    for item in notation.items(values) {
+        let id = notation.at(item, "id").as_str() ?? fail .Refused("A namespace in $field has no ID")
+        let name = notation.at(item, "className").as_str() ?? fail .Refused("The namespace $id has no class")
+        result.push(ObjectClass { id, name, container: notation.at(item, "container").as_bool() ?? false })
+    }
+    result
+}
+
+/// Use protection from the previous deploy. A desired value of false cannot
+/// authorize a deletion in the same deploy.
+pub fn check_namespaces(
+    previous: Map<str, std.json.Value>, desired: Map<str, std.json.Value>,
+) fails { notation.Fault } {
+    let before = classes(previous)?
+    if before.is_empty() {
+        return
+    }
+    for field in ["DurableObjectNamespaces", "BoundDurableObjects"] {
+        if desired.get_view(field) is .Some(value) && value.get_view("$$unknown").is_some() {
+            return
+        }
+    }
+    let hosted = classes(desired)?
+    let bound = classes(desired, "BoundDurableObjects")?
+    let unprotected = notation.items(previous.get_cloned("UnprotectedDurableObjects") ?? .Null)
+    for old in before {
+        if bound.find({ ns => ns.id == old.id }) is .Some(moved) && moved.name != old.name {
+            fail .Refused("Cannot move the namespace ${old.id} and rename its class in one deploy. Move it with the class ${old.name}, then change the class in a later deploy.")
+        }
+    }
+    for old in before.clone() {
+        if unprotected.contains(notation.value(old.id)) || hosted.any({ ns => ns.id == old.id })
+            || bound.any({ ns => ns.id == old.id }) {
+            continue
+        }
+        if hosted.find({ ns => ns.name == old.name }) is .Some(now) && !before.any({ ns => ns.id == now.id }) {
+            fail .Refused("Changing the ID of the ${old.name} namespace from ${old.id} to ${now.id} would delete its objects. Keep the ID ${old.id}.")
+        }
+        fail .Refused("Deploy would delete the namespace ${old.id} (class ${old.name}) and all its objects. First deploy protect: false while the Worker still hosts it. To move it, keep the binding on this Worker.")
+    }
+    for group in [hosted.clone(), bound.clone()] {
+        for ns in group {
+            if before.find({ other => other.name == ns.name && other.id != ns.id }) is .Some(taken) {
+                fail .Refused("The class ${ns.name} still belongs to ${taken.id}. Deploy the change to ${taken.id} before giving that class to ${ns.id}.")
+            }
+        }
+    }
+    let sources = desired.get_cloned("DurableObjectTransferSources") ?? .Null
+    for ns in hosted.clone() {
+        if before.any({ old => old.id == ns.id }) {
+            continue
+        }
+        if sources.is_null() || (sources is .List { .. } && !notation.items(sources).any({ source =>
+            notation.at(source, "namespaceId").as_str() == .Some(ns.id.clone()) && source.get_view("scriptName").is_some()
+        })) {
+            continue
+        }
+        for old in before {
+            if !hosted.any({ kept => kept.name == old.name }) && !bound.any({ moved => moved.id == old.id }) {
+                fail .Refused("Deploy may move the namespace ${ns.id} here. Rename or remove ${old.name} in a separate deploy.")
+            }
+        }
+    }
+}
+
+priv fn sqlite_class() -> std.json.Value {
+    notation.cloudflare.object([("type", notation.value("durable-object")), ("storage", notation.value("sqlite"))])
+}
+
+priv fn export_classes(
+    hosted: Vec<ObjectClass>, previous: Vec<ObjectClass>, bound: Vec<ObjectClass>,
+) -> Map<str, std.json.Value> {
+    let exports: Map<str, std.json.Value> = Map.new()
+    for ns in hosted {
+        exports.insert(ns.name.clone(), sqlite_class())
+    }
+    for old in previous {
+        if exports.contains(old.name) || bound.any({ moved => moved.id == old.id }) {
+            continue
+        }
+        let now = hosted.find { ns => ns.id == old.id }
+        exports.insert(old.name.clone(), notation.cloudflare.object([
+            ("type", notation.value("durable-object")),
+            ("state", notation.value(if now.is_some() { "renamed" } else { "deleted" })),
+            ("renamed_to", match now { .Some(ns) => notation.value(ns.name), .None => .Null }),
+        ]))
+    }
+    exports
+}

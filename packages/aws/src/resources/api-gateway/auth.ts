@@ -177,7 +177,7 @@ export const RouteAuth = apiSchema
   })
   .requireDependencies<AuthorizerDependencies>()
   .deriveParams(({ deps }) => ({
-    ApiId: deps.api.output.ApiId,
+    ApiId: deps.api.outputRef("ApiId"),
   }));
 
 export type AuthInstance = InstanceType<typeof RouteAuth>;

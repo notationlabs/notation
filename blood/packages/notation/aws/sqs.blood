@@ -1,0 +1,491 @@
+namespace notation.aws
+
+// TypeScript: packages/aws/src/sqs/queue.ts
+
+/// Makes a service an SQS queue. Its operation is `send`, which takes a message:
+///
+///     @derive(notation.aws.Queue)
+///     @notation.aws.Queue(id: "orders")
+///     pub service Orders {
+///         fn send(order: Order)
+///     }
+@deriver(
+    derive_queue,
+    attrs: notation.ServiceAttrs,
+    outputs: ["layer {T}.Sim", "layer {T}.Live", "fn {T}.queue", "fn {T}.queue_with"],
+    uses: [
+        notation.Infra,
+        notation.Sim,
+        Provider,
+        QueueNode,
+        QueueOptions,
+        QueueOptions.default,
+        declare_queue,
+        sim_send,
+        Client,
+        live_send,
+        std.sys.Clock,
+        std.sys.Env,
+        std.sys.Stdio,
+    ],
+)
+pub trait Queue {}
+
+/// A declared SQS queue whose messages are `T`.
+@derive(Copy)
+pub struct QueueNode<T> {
+    pub id: notation.Id
+    /// The option that it was declared with.
+    pub fifo: Option<bool>
+    priv message: Option<fn(T) -> ()> = .None
+}
+
+/// Where SQS looks for a message with the same deduplication ID.
+@derive(Copy, Eq)
+pub enum DeduplicationScope {
+    MessageGroup
+    Queue
+}
+
+/// What SQS's limit on messages each second counts.
+@derive(Copy, Eq)
+pub enum FifoThroughputLimit {
+    PerQueue
+    PerMessageGroupId
+}
+
+pub struct QueueOptions {
+    /// It can't change after the queue is created, so a change replaces it.
+    pub fifo: Option<bool> = .None
+    /// Seconds that a received message stays hidden from other consumers. SQS's
+    /// default is 30.
+    pub visibility_timeout: Option<u64> = .None
+    /// Seconds that SQS keeps a message. SQS's default is 4 days.
+    pub message_retention_period: Option<u64> = .None
+    /// Seconds before a new message can be received.
+    pub delay_seconds: Option<u64> = .None
+    /// Seconds that a consumer waits for a message to arrive.
+    pub receive_message_wait_time: Option<u64> = .None
+    /// Bytes.
+    pub maximum_message_size: Option<u64> = .None
+    /// The options below are for FIFO queues. This drops a message with the same
+    /// content as another from the last 5 minutes.
+    pub content_based_deduplication: Option<bool> = .None
+    pub deduplication_scope: Option<DeduplicationScope> = .None
+    pub fifo_throughput_limit: Option<FifoThroughputLimit> = .None
+}
+
+/// The options of a queue that doesn't belong to a service.
+pub struct NamedQueueOptions {
+    /// Changing the ID replaces the queue.
+    pub id: str
+    /// See `QueueOptions`.
+    pub fifo: Option<bool> = .None
+    /// See `QueueOptions`.
+    pub visibility_timeout: Option<u64> = .None
+    /// See `QueueOptions`.
+    pub message_retention_period: Option<u64> = .None
+    /// See `QueueOptions`.
+    pub delay_seconds: Option<u64> = .None
+    /// See `QueueOptions`.
+    pub receive_message_wait_time: Option<u64> = .None
+    /// See `QueueOptions`.
+    pub maximum_message_size: Option<u64> = .None
+    /// See `QueueOptions`.
+    pub content_based_deduplication: Option<bool> = .None
+    /// See `QueueOptions`.
+    pub deduplication_scope: Option<DeduplicationScope> = .None
+    /// See `QueueOptions`.
+    pub fifo_throughput_limit: Option<FifoThroughputLimit> = .None
+}
+
+pub fn QueueOptions.default() -> QueueOptions {
+    QueueOptions {}
+}
+
+pub fn derive_queue(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { queue_items(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn queue_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let ops = notation.service_ops(s)?
+    if ops.len() != 1 || ops[0].sig.name != "send" || ops[0].sig.params.len() != 1 {
+        fail std.meta.Refused { field: "", reason: "a queue has one operation, such as `fn send(order: Order)`" }
+    }
+    if notation.outer_service(info.path) != info.path {
+        fail std.meta.Refused { field: "", reason: "a queue can't be inside another service" }
+    }
+    let message_ty = ops[0].sig.params[0].ty
+    let id = notation.service_id(s, "notation.aws.Queue")?
+
+    let b = std.meta.builder(s)
+    let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
+    let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Provider")?)
+    let options_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.QueueOptions")?)
+    let node_ty = std.meta.push_ty(mut b, .Named {
+        def: std.meta.declared_use(s, "notation.aws.QueueNode")?,
+        args: [message_ty],
+    })
+
+    let id_e = std.meta.str_lit(mut b, id)
+    let path_e = std.meta.str_lit(mut b, info.path)
+    let first = std.meta.param(mut b, 0)
+    let send = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.aws.sim_send")?,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
+    })
+    let live = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "notation.aws.live_send")?,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(first)],
+    })
+    let live_needs: Vec<std.meta.Ty> = []
+    let service_names: Vec<str> = ["notation.aws.Client", "std.sys.Clock", "std.sys.Env", "std.sys.Stdio"]
+    for name in service_names {
+        live_needs.push(std.meta.named_ty(mut b, std.meta.declared_use(s, name)?))
+    }
+    let declare_fn = std.meta.declared_use(s, "notation.aws.declare_queue")?
+    let with_options = std.meta.push_expr(mut b, .Call {
+        callee: declare_fn,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(path_e), std.meta.read_arg(first)],
+    })
+    let defaults = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.QueueOptions.default")?, [])
+    let plain = std.meta.push_expr(mut b, .Call {
+        callee: declare_fn,
+        type_args: [message_ty],
+        has_member: false,
+        member: "",
+        args: [std.meta.read_arg(id_e), std.meta.read_arg(path_e), std.meta.read_arg(defaults)],
+    })
+    std.meta.items(b, [
+        .Layer {
+            name: "${info.name}.Sim",
+            params: [],
+            needs: [sim_ty],
+            ops: [std.meta.ImplFn { name: "send", overflow: .Default, body: send }],
+        },
+        .Layer {
+            name: "${info.name}.Live",
+            params: [],
+            needs: live_needs,
+            ops: [std.meta.ImplFn { name: "send", overflow: .Default, body: live }],
+        },
+        .Fn {
+            name: "${info.name}.queue",
+            params: [],
+            return_type: node_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: plain,
+        },
+        .Fn {
+            name: "${info.name}.queue_with",
+            params: [notation.param_sig("options", options_ty)],
+            return_type: node_ty,
+            needs: [infra_ty, provider_ty],
+            overflow: .Default,
+            body: with_options,
+        },
+    ])
+}
+
+/// The `Sim` layers of queues call this.
+pub fn sim_send<T: std.Json>(id: str, message: T) needs { notation.Sim } {
+    notation.Sim.effect(.Send {
+        resource: queue_resource(notation.Id.new(id)),
+        body: std.json.encode(message),
+    })
+}
+
+/// The environment variable that has the URL of a queue.
+priv fn url_variable(id: str) -> str {
+    id.replace("-", "_")
+}
+
+/// The `Live` layers of queues call this, in a function on Lambda. If SQS
+/// doesn't take the message, it stops the function, and Lambda counts the call
+/// as failed.
+pub fn live_send<T: std.Json>(id: str, message: T) needs {
+    Client, std.sys.Clock, std.sys.Env, std.sys.Stdio
+} {
+    let url = std.sys.Env.var(url_variable(id)) ?? ""
+    let body = std.json.encode(message)
+    let params: Map<str, str> = Map.new()
+    params.insert("QueueUrl", url.clone())
+    params.insert("MessageBody", body.clone())
+    if url.ends_with(".fifo") {
+        // All messages are in one group, so the queue keeps all of them in
+        // order. The deduplication ID is new each time, so that sending the same
+        // message twice sends two messages.
+        let unique = std.crypto.sha256(std.bytes.of_str("$body${std.sys.Clock.now()}"))
+        params.insert("MessageGroupId", "all")
+        params.insert("MessageDeduplicationId", std.enc.hex_str(unique))
+    }
+    try {
+        let _ = json_call("sqs", "1.0", "AmazonSQS.SendMessage", notation.params(params))?
+    } catch {
+        fault => {
+            std.sys.Stdio.eprintln("could not send to $id: ${fault.message()}")
+            assert false
+        },
+    }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct QueueParams {
+    @std.Json(omit_empty)
+    priv fifo_queue: Option<bool>
+    @std.Json(omit_empty)
+    priv visibility_timeout: Option<u64>
+    @std.Json(omit_empty)
+    priv message_retention_period: Option<u64>
+    @std.Json(omit_empty)
+    priv delay_seconds: Option<u64>
+    @std.Json(omit_empty)
+    priv receive_message_wait_time_seconds: Option<u64>
+    @std.Json(omit_empty)
+    priv maximum_message_size: Option<u64>
+    @std.Json(omit_empty)
+    priv content_based_deduplication: Option<bool>
+    @std.Json(omit_empty)
+    priv deduplication_scope: Option<str>
+    @std.Json(omit_empty)
+    priv fifo_throughput_limit: Option<str>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct RedrivePolicy {
+    priv dead_letter_target_arn: notation.Output
+    priv max_receive_count: u64
+}
+
+pub fn QueueNode.url<T>(queue: QueueNode<T>) -> notation.Output {
+    notation.output(queue_resource(queue.id), "QueueUrl")
+}
+
+pub fn QueueNode.arn<T>(queue: QueueNode<T>) -> notation.Output {
+    notation.output(queue_resource(queue.id), "QueueArn")
+}
+
+pub enum SqsAction {
+    SendMessage
+    ReceiveMessage
+    DeleteMessage
+    ChangeMessageVisibility
+    GetQueueAttributes
+    GetQueueUrl
+    PurgeQueue
+}
+
+priv fn SqsAction.name(action: SqsAction) -> str {
+    match action {
+        .SendMessage => "sqs:SendMessage",
+        .ReceiveMessage => "sqs:ReceiveMessage",
+        .DeleteMessage => "sqs:DeleteMessage",
+        .ChangeMessageVisibility => "sqs:ChangeMessageVisibility",
+        .GetQueueAttributes => "sqs:GetQueueAttributes",
+        .GetQueueUrl => "sqs:GetQueueUrl",
+        .PurgeQueue => "sqs:PurgeQueue",
+    }
+}
+
+pub fn QueueNode.grant<T>(queue: QueueNode<T>, actions: Vec<SqsAction>) -> std.json.Value {
+    grant([action.name() for action in actions], queue.arn())
+}
+
+priv fn queue_resource(id: notation.Id) -> str {
+    "sqs-queue:${id.text()}"
+}
+
+/// Declares an SQS queue that functions don't send to, such as a dead-letter
+/// queue. A queue that functions send to is a service. See `Queue`.
+pub fn queue<T>(options: NamedQueueOptions) -> QueueNode<T> needs { Infra } {
+    queue_named<T>(options.id, QueueOptions {
+        fifo: options.fifo,
+        visibility_timeout: options.visibility_timeout,
+        message_retention_period: options.message_retention_period,
+        delay_seconds: options.delay_seconds,
+        receive_message_wait_time: options.receive_message_wait_time,
+        maximum_message_size: options.maximum_message_size,
+        content_based_deduplication: options.content_based_deduplication,
+        deduplication_scope: options.deduplication_scope,
+        fifo_throughput_limit: options.fifo_throughput_limit,
+    })
+}
+
+priv fn queue_named<T>(name: str, options: QueueOptions) -> QueueNode<T> needs { Infra } {
+    let id = notation.checked_id("aws.queue", name)
+    let queue = "the queue ${id.text()}"
+    check_range(queue, "visibility_timeout", options.visibility_timeout, 0, 43200)
+    check_range(queue, "message_retention_period", options.message_retention_period, 60, 1209600)
+    check_range(queue, "delay_seconds", options.delay_seconds, 0, 900)
+    check_range(queue, "receive_message_wait_time", options.receive_message_wait_time, 0, 20)
+    check_range(queue, "maximum_message_size", options.maximum_message_size, 1024, 1048576)
+    let for_fifo = options.content_based_deduplication.is_some()
+        || options.deduplication_scope.is_some()
+        || options.fifo_throughput_limit.is_some()
+    if for_fifo && options.fifo != .Some(true) {
+        notation.Infra.refuse("$queue has an option that is only for FIFO queues")
+    }
+    if options.fifo_throughput_limit == .Some(.PerMessageGroupId) && options.deduplication_scope != .Some(.MessageGroup) {
+        notation.Infra.refuse("$queue needs deduplication_scope: .MessageGroup, because its throughput limit is per message group")
+    }
+    notation.Infra.declare(notation.Resource {
+        id: queue_resource(id),
+        kind: "aws/sqs/Queue",
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: id.text() }),
+        params: notation.params(QueueParams {
+            fifo_queue: options.fifo,
+            visibility_timeout: options.visibility_timeout,
+            message_retention_period: options.message_retention_period,
+            delay_seconds: options.delay_seconds,
+            receive_message_wait_time_seconds: options.receive_message_wait_time,
+            maximum_message_size: options.maximum_message_size,
+            content_based_deduplication: options.content_based_deduplication,
+            deduplication_scope: match options.deduplication_scope {
+                .Some(.MessageGroup) => .Some("messageGroup"),
+                .Some(.Queue) => .Some("queue"),
+                .None => .None,
+            },
+            fifo_throughput_limit: match options.fifo_throughput_limit {
+                .Some(.PerQueue) => .Some("perQueue"),
+                .Some(.PerMessageGroupId) => .Some("perMessageGroupId"),
+                .None => .None,
+            },
+        }),
+        fixed: ["FifoQueue"],
+        generated_name: true,
+    })
+    QueueNode { id, fifo: options.fifo }
+}
+
+/// Declares the SQS queue of the service at `path`. Generated
+/// `<service>.queue` and `<service>.queue_with` functions call this.
+pub fn declare_queue<T>(name: str, path: str, options: QueueOptions) -> QueueNode<T> needs { Infra } {
+    let node = queue_named<T>(name, options)
+    let id = node.id
+    offer_to_lambda(
+        path,
+        url_variable(name),
+        notation.output(queue_resource(id), "QueueUrl"),
+        ["sqs:SendMessage"],
+        notation.output(queue_resource(id), "QueueArn"),
+    )
+    node
+}
+
+pub struct DeadLetterOptions {
+    /// How many times a message is received before it moves.
+    pub after: u64
+}
+
+/// Moves the messages that keep failing to `failed`.
+pub fn QueueNode.dead_letters<T>(
+    q: QueueNode<T>,
+    failed: QueueNode<T>,
+    options: DeadLetterOptions,
+) needs { Infra } {
+    if (q.fifo ?? false) != (failed.fifo ?? false) {
+        notation.Infra.refuse("the queues ${q.id} and ${failed.id} must both be FIFO, or both not be, because ${failed.id} gets the dead letters of ${q.id}")
+    }
+    notation.Infra.contribute(queue_resource(q.id), "RedrivePolicy", notation.value(RedrivePolicy {
+        dead_letter_target_arn: notation.output(queue_resource(failed.id), "QueueArn"),
+        max_receive_count: options.after,
+    }))
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct MappingParams {
+    priv event_source_arn: notation.Output
+    priv function_name: notation.Output
+    priv function_response_types: Vec<str>
+    @std.Json(omit_empty)
+    priv batch_size: Option<u64>
+    @std.Json(omit_empty)
+    priv maximum_batching_window_in_seconds: Option<u64>
+    @std.Json(omit_empty)
+    priv scaling_config: Option<ScalingConfig>
+    @std.Json(omit_empty)
+    priv enabled: Option<bool>
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "PascalCase")
+priv struct ScalingConfig {
+    priv maximum_concurrency: u64
+}
+
+pub struct SubscribeOptions {
+    /// How many messages Lambda sends at once. The function still takes one
+    /// message at a time. The default is 10.
+    pub batch_size: Option<u64> = .None
+    /// Seconds that Lambda waits for a batch to fill up.
+    pub maximum_batching_window: Option<u64> = .None
+    /// How many copies of the function can read the queue at the same time.
+    pub maximum_concurrency: Option<u64> = .None
+    /// `false` stops the function from reading the queue.
+    pub enabled: Option<bool> = .None
+}
+
+/// Calls `function` with each message, and lets it read the queue. If the
+/// function fails, the message goes back to the queue.
+pub fn QueueNode.subscribe<T>(q: QueueNode<T>, function: Function<T>) needs { Infra } {
+    q.subscribe_with(function, .{})
+}
+
+/// `subscribe`, with options.
+pub fn QueueNode.subscribe_with<T>(
+    q: QueueNode<T>,
+    function: Function<T>,
+    options: SubscribeOptions,
+) needs { Infra } {
+    let mapping = "the subscription of ${function.id.text()} to ${q.id.text()}"
+    let fifo = q.fifo ?? false
+    let size = options.batch_size ?? 10
+    let window = options.maximum_batching_window ?? 0
+    check_range(mapping, "batch_size", options.batch_size, 1, if fifo { 10 } else { 10000 })
+    check_range(mapping, "maximum_batching_window", options.maximum_batching_window, 0, 300)
+    check_range(mapping, "maximum_concurrency", options.maximum_concurrency, 2, 1000)
+    if fifo && options.maximum_batching_window.is_some() {
+        notation.Infra.refuse("$mapping can't have maximum_batching_window, because the queue is FIFO")
+    }
+    if !fifo && size > 10 && window == 0 {
+        notation.Infra.refuse("$mapping needs a maximum_batching_window for a batch_size over 10")
+    }
+    let arn = notation.output(queue_resource(q.id), "QueueArn")
+    allow(function.id, ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], arn)
+    notation.Infra.declare(notation.Resource {
+        id: "sqs-mapping:${q.id.text()}:${function.id.text()}",
+        kind: "aws/lambda/LambdaEventSourceMapping",
+        group: .Some(notation.Group { kind: "aws/sqs/queue", id: q.id.text() }),
+        params: notation.params(MappingParams {
+            event_source_arn: arn,
+            function_name: notation.output(lambda_resource(function.id), "FunctionName"),
+            // Lambda sends several messages at once, but a Blood function takes
+            // one. This returns only the messages that failed to the queue.
+            function_response_types: ["ReportBatchItemFailures"],
+            batch_size: options.batch_size,
+            maximum_batching_window_in_seconds: options.maximum_batching_window,
+            scaling_config: match options.maximum_concurrency {
+                .Some(maximum_concurrency) => .Some(ScalingConfig { maximum_concurrency }),
+                .None => .None,
+            },
+            enabled: options.enabled,
+        }),
+        depends_on: ["${lambda_resource(function.id)}:role-policy"],
+        fixed: ["EventSourceArn"],
+    })
+}

@@ -64,8 +64,7 @@ export async function loadProviderRegistry(
   registry: ResourceRegistry;
   failures: ProviderLoadFailedEvent[];
 }> {
-  const require = createRequire(path.join(root, "package.json"));
-  const dirs = cachedDependencyDirs(root);
+  const load = providerLoader(root);
   const classes: ResourceClass<any, any, any>[] = [];
   const failures: ProviderLoadFailedEvent[] = [];
   const fail = (provider: string, errorMessage: string) =>
@@ -76,31 +75,9 @@ export async function loadProviderRegistry(
       errorMessage,
     });
   for (const name of packages) {
-    // Paths are rejected, so that state can't import any file.
-    if (!packageSpecifier.test(name)) {
-      fail(name, `${name} is not a package name or subpath`);
-      continue;
-    }
-    let entry: string;
-    try {
-      entry = resolvePackage(require, name, dirs);
-    } catch (error) {
-      fail(
-        name,
-        `Could not resolve ${name} from ${root} or its dependencies: ` +
-          errorMessage(error),
-      );
-      continue;
-    }
-    // A builtin such as fs resolves to its bare name, which would be imported
-    // as a file in the working directory.
-    if (!path.isAbsolute(entry)) {
-      fail(name, `${name} is not an installed package`);
-      continue;
-    }
     let found: ResourceClass<any, any, any>[];
     try {
-      found = resourceClassesIn(await import(pathToFileURL(entry).href));
+      found = resourceClassesIn(await load(name));
     } catch (error) {
       fail(name, errorMessage(error));
       continue;
@@ -118,6 +95,36 @@ export async function loadProviderRegistry(
     classes.push(...found);
   }
   return { registry: createResourceRegistry(classes), failures };
+}
+
+/** A stateless wrapper can live in a different export from the class
+ * that owns the resource type. Both are installed by the app. */
+export function projectProvider(name: string) {
+  return providerLoader(projectRoot())(name);
+}
+
+function providerLoader(root: string) {
+  const require = createRequire(path.join(root, "package.json"));
+  const dirs = cachedDependencyDirs(root);
+  return async (name: string) => {
+    // Reject paths and builtins so that a record can't import an arbitrary file.
+    if (!packageSpecifier.test(name)) {
+      throw new Error(`${name} is not a package name or subpath`);
+    }
+    let entry: string;
+    try {
+      entry = resolvePackage(require, name, dirs);
+    } catch (error) {
+      throw new Error(
+        `Could not resolve ${name} from ${root} or its dependencies: ` +
+          errorMessage(error),
+      );
+    }
+    if (!path.isAbsolute(entry)) {
+      throw new Error(`${name} is not an installed package`);
+    }
+    return import(pathToFileURL(entry).href);
+  };
 }
 
 function errorMessage(error: unknown): string {

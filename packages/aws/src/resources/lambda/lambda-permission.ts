@@ -131,7 +131,7 @@ export const LambdaPermission = lambdaPermissionSchema
   })
   .requireDependencies<LambdaPermissionDependencies>()
   .deriveParams(({ id, deps }) => ({
-    FunctionName: deps.lambda.output.FunctionName,
+    FunctionName: deps.lambda.outputRef("FunctionName"),
     StatementId: statementId(id),
   }));
 

@@ -396,9 +396,9 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
   })
   .requireDependencies<R2LifecycleRuleDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.bucket.output.AccountId,
-    BucketName: deps.bucket.output.BucketName,
-    Jurisdiction: deps.bucket.output.Jurisdiction,
+    AccountId: deps.bucket.outputRef("AccountId"),
+    BucketName: deps.bucket.outputRef("BucketName"),
+    Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
   }));
 
 export type R2LifecycleRuleInstance = InstanceType<typeof R2LifecycleRule>;

@@ -1,0 +1,51 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/{kv,workers}/kv-json.ts
+
+pub struct KvJsonOptions {
+    pub id: str
+    pub key: str
+    pub value: Option<std.json.Value> = .None
+}
+
+@derive(Copy)
+pub struct Document {
+    pub id: notation.Id
+}
+
+/// Declare a document whose complete value must decode as T. Infra code
+/// can supply part of it here and contribute the rest in other modules.
+pub fn Namespace.document<T: std.Json>(ns: Namespace, options: KvJsonOptions) -> Document needs { notation.Infra } {
+    let id = notation.checked_id("Namespace.document", options.id)
+    let group = notation.Group { kind: "cloudflare/kv/json", id: id.text() }
+    declare_key(ns, "kv-json:$id", options.key, "KVJsonValue", options.value, .Some(group))
+    notation.check<T>("kv-json:$id", "Value")
+    Document { id }
+}
+
+pub fn Document.contribute<T: std.Json>(doc: Document, fields: T) needs { notation.Infra } {
+    notation.Infra.contribute("kv-json:${doc.id}", "Value", notation.value(fields))
+}
+
+@derive(std.Json, notation.Error)
+pub struct KvJsonError {
+    pub key: str
+    pub message: str
+}
+
+/// A missing key returns None. A document that a Worker cannot decode
+/// is an error even if the requested type has optional fields.
+pub fn read_kv_json<T: std.Json>(
+    name: str, key: str, cache_ttl: Option<u64> = .None,
+) -> Option<T> needs { Env } fails { BadBinding, KvJsonError } {
+    let text = kv_get(name, key, cache_ttl)? ?? return .None
+    if (try std.json.Value.parse(text)).is_err() {
+        fail KvJsonError { key: key.clone(), message: "Expected JSON" }
+    }
+    let item = std.json.decode<T>(text) catch {
+        std.json.Bad { field, expected, .. } => fail KvJsonError {
+            key: key.clone(), message: "Expected $expected at ${field ?? "the root"}",
+        },
+    }
+    .Some(move item)
+}

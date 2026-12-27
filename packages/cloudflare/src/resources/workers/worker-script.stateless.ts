@@ -34,6 +34,7 @@ import {
   secretBindings,
   sortedFlags,
   versionRequest,
+  versionModules,
   WorkerScript,
   type WorkerScriptInstance,
   type WorkerScriptSchema,
@@ -113,23 +114,29 @@ async function observeWorkerVersion(params: Params) {
 
   if (version.id !== serving) throw new Error("Unexpected version");
 
-  const module = version.modules?.[0];
-
+  const modules = version.modules;
   if (
-    version.modules?.length !== 1 ||
-    !module?.content_base64 ||
-    !module.name ||
-    version.main_module !== module.name
+    !modules?.length ||
+    !modules.some((item) => item.name === version.main_module) ||
+    modules.some((item) => !item.content_base64 || !item.name) ||
+    new Set(modules.map((item) => item.name)).size !== modules.length
   ) {
     throw new Error("Unexpected bundle");
   }
 
-  const hash = createHash("sha256")
-    .update(Buffer.from(module.content_base64, "base64"))
-    .digest("base64");
+  // Cloudflare can return the modules in a different order from the upload.
+  const expected = await versionModules(params);
   const current =
-    module.name === params.MainModule &&
-    hash === params.CodeSha256 &&
+    version.main_module === params.MainModule &&
+    modules.length === expected.length &&
+    expected.every((part) =>
+      modules.some(
+        (item) =>
+          item.name === part.name &&
+          item.content_base64 === part.content_base64 &&
+          (!item.content_type || item.content_type === part.content_type),
+      ),
+    ) &&
     version.compatibility_date === params.CompatibilityDate &&
     isDeepStrictEqual(
       sortedFlags(version.compatibility_flags ?? []),

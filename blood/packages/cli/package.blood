@@ -1,0 +1,11 @@
+Package {
+    name: "notation_cli"
+    version: "0.40.0"
+    entry: "notation.cli.main"
+    ffi: Ffi { symbols: [] }
+    deps: [
+        Dep { name: "notation" },
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },
+    ]
+}
