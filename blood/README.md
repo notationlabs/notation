@@ -22,6 +22,8 @@ The [simulator](docs/cli/sim.md) runs the handlers on your machine. A plain `not
 
 The [Blood quickstart](docs/core/quickstart.md) follows an order through the shop. On the Deploy documentation site, choose **Blood** or **TypeScript** to see the same topic in either language.
 
+The native engine reads SQLite directly. Keep the matching TypeScript tools installed for shared state, credential sources, JavaScript bundles, installed provider classes and the dashboard. The [CLI overview](docs/cli/overview.md#when-you-need-node) explains which process handles each task.
+
 ## Start an app from this checkout
 
 Use Node 22.13 or newer and the repository's version of pnpm. From the repository root, run the following commands.

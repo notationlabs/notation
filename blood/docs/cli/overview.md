@@ -31,6 +31,24 @@ Supply `--stage dev` or set `default_stage` on the app. `--stage=dev` has the sa
 
 For a live plan, deploy, destroy or watch, choose `--engine blood` or `--engine typescript`. The default is Blood. The language of the project determines how declarations are collected. The engine determines which implementation reconciles them. See [Moving from TypeScript](../core/moving-from-typescript.md).
 
+## When you need Node
+
+You can build the native commands, simulate the shop and plan its local preview with Blood and a C compiler. The native engine also reads and writes [SQLite](../core/state.md) directly.
+
+Some features start the matching `@notation/cli` in a separate process. Use Node 22.13 or newer on the machine running the commands. The [starter](../core/quickstart.md#start-your-own-app) installs the packages and sets `typescript_cli` in `app/main.blood`.
+
+| Feature | What the TypeScript process does |
+| --- | --- |
+| TypeScript declarations | Runs the app and answers [graph](./graph.md) requests as outputs become available |
+| `--engine typescript` | Plans or applies the deployment with the TypeScript reconciler |
+| [Shared state](../core/state.md#shared-state) | Connects to the coordinator and maintains the deployment lease |
+| [Credential sources](../core/secrets.md) | Reads source revisions and supplies requested values to provider writes |
+| [External handlers](../authoring/bundles.md) | Builds JavaScript bundles, packages files into zip archives and inspects module exports |
+| [Installed providers](../authoring/resources.md) | Loads resource classes and stateless drivers from the project |
+| [Dashboard](./dashboard.md) | Serves the stage's records on localhost |
+
+For a Blood project, set [`typescript_cli`](../reference/project-config.md#notationapp) relative to the package directory. For a TypeScript project, install the CLI in the project so that `node_modules/.bin/notation` exists.
+
 ## Choose the output
 
 Plans and deployments print readable lines on a terminal and in CI. Outside CI, a pipe selects JSON. Set `--pretty` or `--json` for a predictable format. Build progress goes to standard error.
