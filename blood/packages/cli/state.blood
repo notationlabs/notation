@@ -116,6 +116,10 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
 
     let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
     defer close_gate(move access)
+    // The operating system drops this lock when the process ends, so a deploy
+    // that was stopped doesn't block the next one.
+    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
+    defer release_locks(move held)
 
     fn records() -> Vec<Record> fails { EngineError } {
         std.sync.Shared.with_mutex(access) { mut _guard =>
@@ -149,22 +153,28 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         try {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
-            std.sys.Fs.close(std.sys.Fs.open("$file.lock", .CreateNew)?)?
+            if std.sys.Fs.try_lock_path(file)? is .Some(lock) {
+                std.sync.Shared.with_mutex(held) { mut locks => locks.push_linear(move lock) }
+                return .None
+            }
         } catch {
-            std.sys.IoError { kind: .Exists, .. } => fail EngineError {
-                message: "Another deploy is running. If it isn't, because it was stopped, delete $file.lock",
-            },
-            std.sys.IoError { .. } => fail EngineError { message: "Could not create $file.lock. Check directory permissions." },
+            std.sys.IoError { .. } => fail EngineError { message: "Could not lock $file. Check directory permissions." },
         }
-        .None
+        fail EngineError { message: "Another deploy of this stage is running. It uses $file." }
     }
 
     fn renew() fails { EngineError } {}
 
     fn unlock() {
-        if (try std.sys.Fs.remove("$file.lock")).is_err() {
-            Progress.line("Could not remove $file.lock. Check the permissions before the next deploy.")
+        std.sync.Shared.with_mutex(held) { mut locks =>
+            while (try locks.pop_linear()) is .Ok(lock) { std.sys.Fs.Lock.release(move lock) }
         }
+    }
+}
+
+priv fn release_locks(move held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move held) { move locks =>
+        Vec.drain_with(move locks) { move lock => std.sys.Fs.Lock.release(move lock) }
     }
 }
 

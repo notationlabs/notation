@@ -1,0 +1,10 @@
+namespace aws
+
+test "a route path that API Gateway would never match is refused" {
+    for path in ["/", "/todos", "/todos/{id}", "/files/{proxy+}", "/a/{b}/c"] {
+        assert path_problem(path) == .None
+    }
+    for path in ["", "todos", "/todos/{id", "/todos/id}", "/todos/{}", "/todos/x{id}", "/todos?done=1", "/a#b"] {
+        assert path_problem(path).is_some()
+    }
+}
