@@ -20,6 +20,11 @@ type StoredRule = NonNullable<GetBucketCorsOutput["rules"]>[number];
 
 const hasOneWildcard = (value: string) => value.split("*").length <= 2;
 
+// A scheme, a host or an IPv6 address in brackets, and a port. A browser sends
+// a port without leading zeros.
+const ORIGIN =
+  /^[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\]|[^\s/?#@:[\]]+)(?::([1-9]\d*))?$/i;
+
 /**
  * Returns whether a browser can send an `Origin` header that `origin`
  * matches. Cloudflare compares the header with the origin as it is written,
@@ -27,7 +32,8 @@ const hasOneWildcard = (value: string) => value.split("*").length <= 2;
  */
 function isBrowserOrigin(origin: string): boolean {
   if (origin === "*") return true;
-  if (!/^[a-z][a-z0-9+.-]*:\/\/[^\s/?#@]+$/i.test(origin)) return false;
+  const match = ORIGIN.exec(origin);
+  if (!match || Number(match[1] ?? 0) > 65535) return false;
   // Other schemes, such as an app's own, have no rules for the host.
   if (!/^https?:/i.test(origin)) return true;
   // A browser sends a non-ASCII host as Punycode, and no default port.
@@ -42,7 +48,7 @@ const originSchema = v.pipe(
   v.string(),
   v.check(
     isBrowserOrigin,
-    "A CORS origin must be * or an origin as a browser sends it: a scheme, a host and any port that isn't the scheme's default, such as https://example.com or http://localhost:3000. It can't have a path, a trailing slash or spaces, and the host must be in lower case, with a non-ASCII host as Punycode.",
+    "A CORS origin must be * or an origin as a browser sends it: a scheme, a host and any port that isn't the scheme's default, such as https://example.com or http://localhost:3000. It can't have a path, a trailing slash, spaces or a * as the port, and the host must be in lower case, with a non-ASCII host as Punycode.",
   ),
   v.check(hasOneWildcard, "A CORS origin can have at most one *."),
 );
