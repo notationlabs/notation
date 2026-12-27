@@ -19,9 +19,9 @@ const agent = (id: string) =>
     systemPrompt: `./prompts/${id}.md`,
     settings: {
       env: {
-        // Factory loses the final reply of a run that waits for background work, such as a background subagent.
-        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
-        // An end-to-end test can take longer than the default limit of 10 minutes for a command.
+        // An end-to-end test, or a live check of Cloudflare's behaviour, can take longer than the default limits. Claude Code
+        // stops a background command after 10 minutes, unless the agent gives it a longer timeout.
+        BASH_DEFAULT_TIMEOUT_MS: "2700000",
         BASH_MAX_TIMEOUT_MS: "3600000",
       },
       permissions: { deny: ["Monitor", "ScheduleWakeup", "CronCreate"] },

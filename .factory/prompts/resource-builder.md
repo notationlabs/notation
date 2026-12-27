@@ -13,7 +13,7 @@ The proxy only lets you use resources whose names start with `ne2e-` or `bp-`, a
 
 Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
 
-Your subagents and commands can't run in the background. You continue when all the tool calls of a message have finished, so start the subagents that prove or check facts in the same message, together with other work that takes long.
+Run the subagents that prove or check facts in the background, and continue with the rest of the work. Tell each one to wait for the commands that it starts, because they can stop when it ends. Give your final reply when all of them have reported and you have used their results, and stop any server that you started first.
 
 Write the `summary` of your final reply as a pull request description. Use the `pr` skill. You can't push to the blueprints repository, so add a section "Blueprint facts" with the facts that the blueprint lacked and their evidence, although the `pr` skill leaves such details out.
 
