@@ -7,3 +7,4 @@ export * from "./r2-bucket-lock-configuration";
 export * from "./r2-local-uploads";
 export * from "./r2-bucket-tags";
 export * from "./r2-event-notification";
+export * from "./r2-catalog";

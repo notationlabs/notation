@@ -101,6 +101,7 @@ Most resources execute their provider delete APIs directly, with these exception
 | `cloudflare/containers/ContainerImage` | Removes the state record and keeps pushed registry tags intact |
 | `cloudflare/workers/WorkerScript` | Fails deletion if external Workers or Pages projects still bind to it |
 | `cloudflare/r2/R2Bucket` | Fails deletion if objects remain in the bucket |
+| `cloudflare/r2/R2Catalog` | Fails deletion if the catalog has namespaces or tables |
 
 ## Interrupted destroys
 

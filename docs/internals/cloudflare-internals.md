@@ -236,6 +236,14 @@ Cloudflare can't change a rule, and refuses a new rule that overlaps an old one 
 
 Cloudflare returns the rules and their actions in the order in which they were added, and returns a missing prefix or suffix as an empty string. `deriveParams` and `read` both order them and leave out empty values, so neither counts as a change. `deriveParams` also writes `QueueId` in lower case without hyphens.
 
+### Catalog
+
+`R2Catalog` (`packages/cloudflare/src/resources/r2/r2-catalog.ts`) exists while a bucket name has a Basin Catalog. The enable call also succeeds when the catalog exists, so `create` calls `getCatalog` first and fails when there is one. The check and the call run in `inBucketQueue`. `delete` leaves out `force`, so Cloudflare refuses with `10409` while the catalog has namespaces. Cloudflare keeps the catalog of a deleted bucket, so `blocksDeleteOf` makes deploy delete the catalog before the bucket.
+
+`deriveParams` sets `Status` to `active`, and `read` returns the catalog's status. A catalog that was disabled outside notation therefore shows as drift, and `update` enables it again. `deriveParams` also checks the jurisdiction in the bucket's config, as `R2LocalUploads` does.
+
+Cloudflare returns only whether the catalog has a token. When the params have a `Token`, `read` returns it if `credential_status` is `present`, and `null` if not, so that deploy sends a token that Cloudflare lost. `update` sends the token only when the patch has it, because enable keeps a stored token. `rejectChange` refuses to remove `Token`, because no call removes a stored token.
+
 ### Worker bindings
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
