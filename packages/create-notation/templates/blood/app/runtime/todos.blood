@@ -1,0 +1,6 @@
+namespace starter.runtime
+
+@derive(aws.Lambda)
+pub fn todos() -> Vec<starter.Todo> needs { starter.Todos } fails { starter.Unavailable } {
+    starter.Todos.list()?
+}

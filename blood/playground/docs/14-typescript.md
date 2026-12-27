@@ -6,6 +6,7 @@ This page lists what each part of the Blood version replaces.
 
 | TypeScript | Blood |
 |---|---|
+| `create-notation my-app` | [`create-notation my-app --blood`](/docs/start) |
 | `queue({ id, schema: Order })` | A service with `@derive(aws.Queue)` and `@aws.Queue(id: ..)`, declared with `Orders.queue()`. Without a service, `aws.queue<Order>(id: ..)` |
 | `infra/consumed.ts`, a function that declares resources | `infra/consume.blood`, the same |
 | `deadLetterQueue: { queue: failed, maxReceiveCount: 3 }` | `orders.dead_letters(failed, after: 3)` |

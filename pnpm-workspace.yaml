@@ -1,4 +1,5 @@
 packages:
+  - blood
   - "examples/*"
   - "packages/*"
   - docs

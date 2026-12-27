@@ -13,7 +13,7 @@
   <a href="https://discord.gg/mGzDWShPzm"><img alt="Discord" src="https://img.shields.io/discord/1154880135678406676"></a>
 </h1>
 
-Notation Deploy lets you ship infrastructure and application code as one TypeScript project. 
+Notation Deploy lets you ship infrastructure and application code as one project in TypeScript or [Blood](blood/README.md).
 
 [Website](https://notation.dev)<sup>↗</sup>&nbsp;•&nbsp;
 [Quick Start](#quick-start)<sup>↓</sup>&nbsp;•&nbsp;

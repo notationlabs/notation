@@ -1,0 +1,17 @@
+{
+  "name": "@notation/blood",
+  "version": "0.37.0",
+  "type": "module",
+  "files": [
+    "build-tools.mjs",
+    "package.lock",
+    "packages/*/**/*.blood",
+    "workspace.blood"
+  ],
+  "bin": {
+    "notation-build-tools": "build-tools.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

@@ -49,3 +49,16 @@ See what it would create with [the CLI](/docs/cli):
 ```sh
 notation plan
 ```
+
+## Create a project
+
+From a checkout with the TypeScript packages built, use the starter to create a Blood app in the pnpm workspace. It builds the CLI and simulator with Blood 0.0.23 and a C compiler.
+
+```sh
+node packages/create-notation/dist/index.js examples/todos --blood --workspace
+cd examples/todos
+pnpm run plan
+pnpm run sim GET /todos
+```
+
+Edit the route in `app/infra/api.blood` or the handler in `app/runtime/todos.blood`. The [simulator](/docs/simulator) returns a sample todo without calling the API. With `--live`, the app uses AWS and a [shared state store](/docs/config) on Cloudflare.

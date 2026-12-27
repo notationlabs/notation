@@ -1,0 +1,52 @@
+# Notation in Blood
+
+Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Switching a deployed app](playground/docs/14-typescript.md#switching-a-deployed-app) before moving an existing deployment.
+
+## Try the orders example
+
+Install Blood 0.0.23 and a C compiler. From the repository root, build the CLI and simulator.
+
+```sh
+cd blood
+blood pkg fetch
+mkdir -p .out
+blood build notation.cli.main -o .out/notation
+blood build notation.sim.main -o .out/sim
+export PATH="$PWD/.out:$PATH"
+cd examples/orders
+notation plan
+sim GET /status
+```
+
+The [simulator](playground/docs/13-simulator.md) runs the handlers on your machine. A plain `notation deploy` writes to `.notation/fake`. Add `--live` to use your cloud account.
+
+For the interactive shop and the docs, run `node blood/playground/server.mjs` at the repository root and open [localhost:4700](http://localhost:4700).
+
+## Start an app from this checkout
+
+Use Node 22.13 or newer and the repository's version of pnpm. From the repository root, run the following commands.
+
+```sh
+pnpm install
+pnpm --recursive --workspace-concurrency=1 --filter './packages/**' run build
+node packages/create-notation/dist/index.js examples/todos --blood --workspace
+cd examples/todos
+pnpm run plan
+pnpm run sim GET /todos
+```
+
+`--blood` selects the Blood template. `--workspace` links the packages in this checkout. The starter builds the native tools into `.notation/sdk`. Run `pnpm run tools` again after cloning the app or updating the SDK.
+
+Start with `app/infra/api.blood` for the route and `app/runtime/todos.blood` for the handler. The simulator supplies one example todo. The live handler fetches todos from JSONPlaceholder. Both use the service in `app/shared/todos.blood`.
+
+For a live deploy, install Clang, Zig and zip. Set your AWS credentials and `AWS_REGION`. The starter uses [shared state](playground/docs/11-config.md#shared-state) on Cloudflare, so set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` too. Run `pnpm run deploy --live`. The first deploy saves the state token in the ignored file `app/.env` and writes the store URL to `app/main.blood`. Keep the token private and commit the URL.
+
+Use `pnpm run notation plan --live --engine typescript` to check the deployment with the TypeScript engine. Run `pnpm run destroy --live` to remove the app's resources. The shared store remains available to other stages.
+
+## Learn the model
+
+- [Declare a queue and an API](playground/docs/01-start.md)
+- [Configure stages, state and credentials](playground/docs/11-config.md)
+- [Use the CLI](playground/docs/12-cli.md)
+- [Compare the TypeScript and Blood APIs](playground/docs/14-typescript.md)
+- [Follow a declaration through the engine](playground/docs/15-seams.md)
