@@ -27,6 +27,8 @@ let bucketExists: boolean;
 /** The ID of the queue that the bucket has a rule for. */
 let notified: string | undefined;
 let loseCreateReply: boolean;
+/** Answers the first read of a new queue as if it didn't exist. */
+let lagFirstRead: boolean;
 let executions: number;
 
 beforeEach(async () => {
@@ -42,6 +44,7 @@ beforeEach(async () => {
   bucketExists = false;
   notified = undefined;
   loseCreateReply = false;
+  lagFirstRead = false;
   executions = 0;
   calls.length = 0;
 
@@ -87,7 +90,14 @@ function answerQueues(method: string, name: string | null, json: any) {
 
 function answerQueue(method: string, id: string, json: any) {
   const queue = queues.get(id);
-  if (!queue) return fail(404, 11000, `Queue '${id}' not found.`);
+  if (!queue || lagFirstRead) {
+    lagFirstRead = false;
+    return fail(
+      404,
+      11000,
+      `Queue '${id}' not found. Please verify it exists and try again.`,
+    );
+  }
   if (method === "PUT") {
     queue.queue_name = json.queue_name;
     queue.settings = { ...defaults, ...json.settings };
@@ -247,6 +257,15 @@ it("records a queue whose create lost its response, and destroys it", async () =
 
   await run("destroy");
   expect(queues.size).toBe(0);
+});
+
+it("reads a new queue again when Cloudflare doesn't find it at first", async () => {
+  lagFirstRead = true;
+
+  await run("deploy");
+
+  expect(lagFirstRead).toBe(false);
+  expect(writes()).toEqual(["POST queues"]);
 });
 
 it("changes nothing when the config sets the defaults, or leaves them out", async () => {
