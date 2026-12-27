@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, and `Workflow` block accidental account moves.
 
@@ -238,6 +238,16 @@ Cloudflare has no call that updates a namespace, so `ArtifactsNamespace` (`packa
 Names are unique ignoring case, but `getNamespace` finds only the exact case. When `Team` exists, the check for `team` finds no namespace, and `createNamespace` then fails with `10201`. `create` turns that error into a plain error, so deploy doesn't take the namespace over.
 
 `delete` ignores a `not found` error and explains the `10202` error of a namespace that has repositories.
+
+### Repositories
+
+`ArtifactsRepository` (`packages/cloudflare/src/resources/artifacts/artifacts-repository.ts`) follows the same rules, because Cloudflare has no call that updates a repository, and a replace deletes its commits. `read` returns the key and `Remote`, and leaves out `Description`, `DefaultBranch` and `ReadOnly`. `createRepository` also returns a Git token that expires after 24 hours. The resource drops that token.
+
+A repository blocks the delete of its namespace (`blocksDeleteOf`), so a replace of the namespace replaces its repositories too. `rejectChange` refuses that replace as well, unlike the one of `VectorizeMetadataIndex`, because the repositories lose their content. The user has to name each repository in `--replace` and `--override-loss-protection`.
+
+`getRepository` ignores case, unlike `getNamespace`, so the check at the start of `create` finds each repository that has the name. When the check finds none and `createRepository` still fails with `10201`, the name belongs to a deleted repository that Cloudflare is cleaning up. `create` then throws a `ResourceOperationPendingError` without a callback context, because the call made nothing. The next attempt, 5 seconds later, starts with the check again. The namespace doesn't have to wait for the cleanup, as Cloudflare deletes it at once.
+
+`DefaultBranch` refuses names such as `a//b`, `a.lock` and `HEAD`. Cloudflare accepts them and points the repository's HEAD at them, but Git refuses to create such a branch.
 
 ## Workers routes
 
