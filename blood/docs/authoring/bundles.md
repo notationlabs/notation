@@ -6,7 +6,7 @@ Install the matching `@notation/cli` package in your project directory so Deploy
 
 ## Bundle a Lambda
 
-Declare a `.Node` bundle once and pass it to `aws.lambda` using `.Bundle(code)`.
+Declare a `.Node` bundle once and pass it to `notation.aws.lambda` using `.Bundle(code)`.
 
 ::code-group
 
@@ -22,7 +22,7 @@ let code = notation.bundle(
     entry: "prices.ts",
     platform: .Node,
 )
-let lookup = aws.lambda(id: "lookup", code: .Bundle(code))
+let lookup = notation.aws.lambda(id: "lookup", code: .Bundle(code))
 api.get("/prices", lookup)
 ```
 
@@ -30,9 +30,9 @@ api.get("/prices", lookup)
 
 Keep three details in mind for Lambda bundles:
 
-- **Match platform to target** – `aws.lambda` refuses any bundle whose platform is not `.Node`.
-- **Select named exports with `handler`** – Lambda invokes `index.handler` by default. Set `handler` on `aws.ExternalLambda` to invoke a different export, or reuse the same `notation.Bundle` across multiple Lambdas.
-- **Type event consumers with `aws.lambda_for`** – When subscribing an external Lambda to an SQS queue or EventBridge rule, declare it with `aws.lambda_for<Order>(...)` instead of `aws.lambda(...)`.
+- **Match platform to target** – `notation.aws.lambda` refuses any bundle whose platform is not `.Node`.
+- **Select named exports with `handler`** – Lambda invokes `index.handler` by default. Set `handler` on `notation.aws.ExternalLambda` to invoke a different export, or reuse the same `notation.Bundle` across multiple Lambdas.
+- **Type event consumers with `notation.aws.lambda_for`** – When subscribing an external Lambda to an SQS queue or EventBridge rule, declare it with `notation.aws.lambda_for<Order>(...)` instead of `notation.aws.lambda(...)`.
 
 ## Bundle a Worker
 
@@ -54,7 +54,7 @@ let code = notation.bundle(
     entry: "service.ts",
     platform: .Workerd,
 )
-let _ = cloudflare.worker(
+let _ = notation.cloudflare.worker(
     "service",
     .Bundle(code),
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
@@ -63,7 +63,7 @@ let _ = cloudflare.worker(
 
 ::
 
-Pass stage-specific configuration and secrets through `bindings` rather than hardcoding them into module source – everything imported by the entry compiles into the deployed script. `cloudflare.worker` refuses `.Node` bundles, expects `id` only as the first argument, and refuses `options.methods` with `.Bundle` or `.File` because JavaScript modules export their RPC methods directly.
+Pass stage-specific configuration and secrets through `bindings` rather than hardcoding them into module source – everything imported by the entry compiles into the deployed script. `notation.cloudflare.worker` refuses `.Node` bundles, expects `id` only as the first argument, and refuses `options.methods` with `.Bundle` or `.File` because JavaScript modules export their RPC methods directly.
 
 ## Generate virtual modules
 
@@ -93,7 +93,7 @@ let code = notation.bundle(
     entry: "virtual:main.ts",
     modules,
 )
-let _ = cloudflare.worker(
+let _ = notation.cloudflare.worker(
     "orders-routes",
     .Bundle(code),
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
@@ -104,7 +104,7 @@ The installed `@notation/cli` bundler runs even when every module is virtual, wr
 
 ## Prebuilt files and archives
 
-When code is already built externally – for example, a Python archive or standalone `.mjs` file – use `.File` or `.Zip` on `aws.lambda`, `.File` on `cloudflare.worker`, or the low-level file declarations directly.
+When code is already built externally – for example, a Python archive or standalone `.mjs` file – use `.File` or `.Zip` on `notation.aws.lambda`, `.File` on `notation.cloudflare.worker`, or the low-level file declarations directly.
 
 | Helper | Resource type |
 | :--- | :--- |
@@ -112,7 +112,7 @@ When code is already built externally – for example, a Python archive or stand
 | `notation.zip(id, source, group)` | `std/fs/Zip` archiving one source file |
 | `notation.bundle(options)` | `build/bundle/Bundle` compiling transitive imports |
 
-`group` is optional on `notation.file` and `notation.zip` and defaults to `.None`. On `aws.lambda`, `.File(path)` wraps the single file with `notation.zip`, while `.Zip(path)` tracks an existing archive with `notation.file`. On `cloudflare.worker`, `.File(path)` tracks the module with `notation.file` and uses its filename as the main module (or `index.mjs` for `.modules.json`).
+`group` is optional on `notation.file` and `notation.zip` and defaults to `.None`. On `notation.aws.lambda`, `.File(path)` wraps the single file with `notation.zip`, while `.Zip(path)` tracks an existing archive with `notation.file`. On `notation.cloudflare.worker`, `.File(path)` tracks the module with `notation.file` and uses its filename as the main module (or `index.mjs` for `.modules.json`).
 
 ## Consume bundles in custom resources
 

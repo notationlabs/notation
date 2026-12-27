@@ -70,7 +70,7 @@ pub enum BadRequest {
 Handlers can return any `std.Json` value, `()`, or an explicit `notation.Response` when controlling status codes, headers, or cookies:
 
 ```blood [runtime/status.blood]
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn status(request: notation.Request) -> notation.Response {
     if request.method != "GET" {
         return notation.Response.text("Use GET", status: 405)
@@ -137,27 +137,27 @@ An error with `status: 0` is private: `http_status()` returns `500` and `http_bo
 
 ## AWS runtime services
 
-AWS Lambda programs wrap handler execution in `aws.Events.Lambda` and provide live layers for every declared service dependency.
+AWS Lambda programs wrap handler execution in `notation.aws.Events.Lambda` and provide live layers for every declared service dependency.
 
-### `aws.Events`
+### `notation.aws.Events`
 
-`aws.Events` drives the Lambda Runtime API loop in generated entrypoints:
+`notation.aws.Events` drives the Lambda Runtime API loop in generated entrypoints:
 
 | Operation | Description |
 | :--- | :--- |
-| `aws.Events.next()` | Waits for and returns the next `Option<notation.Request>` |
-| `aws.Events.reply(reply)` | Sends the encoded HTTP, batch-item failure, or error response |
+| `notation.aws.Events.next()` | Waits for and returns the next `Option<notation.Request>` |
+| `notation.aws.Events.reply(reply)` | Sends the encoded HTTP, batch-item failure, or error response |
 
-For SQS events, `aws.Events.Lambda` splits `Records` into individual `notation.Request` calls whose `event` holds the record JSON, and reports failed records via `batchItemFailures`. For EventBridge events, `body` contains the event `detail` JSON except for `aws.events` schedule ticks, where the full event is passed through so `aws.Tick` decodes `id` and `time`.
+For SQS events, `notation.aws.Events.Lambda` splits `Records` into individual `notation.Request` calls whose `event` holds the record JSON, and reports failed records via `batchItemFailures`. For EventBridge events, `body` contains the event `detail` JSON except for `aws.events` schedule ticks, where the full event is passed through so `notation.aws.Tick` decodes `id` and `time`.
 
-### `aws.Env`
+### `notation.aws.Env`
 
-Handlers requesting `needs { aws.Env }` call `aws.Env.get(name)?`, which fails with `aws.MissingVariable { name }` when a name is undeclared or absent:
+Handlers requesting `needs { notation.aws.Env }` call `notation.aws.Env.get(name)?`, which fails with `notation.aws.MissingVariable { name }` when a name is undeclared or absent:
 
 | Layer | Behavior |
 | :--- | :--- |
-| `aws.Env.Live(names)` | Restricts reads to the declared variable allowlist and reads `std.sys.Env` |
-| `aws.Env.Sim` | Reads text bindings from `notation.Sim.call().env` and stops on unresolved outputs |
+| `notation.aws.Env.Live(names)` | Restricts reads to the declared variable allowlist and reads `std.sys.Env` |
+| `notation.aws.Env.Sim` | Reads text bindings from `notation.Sim.call().env` and stops on unresolved outputs |
 
 Variable names must be at least `2` characters, start with an ASCII letter, and contain only ASCII letters, digits, and `_`.
 
@@ -170,50 +170,50 @@ Derived SQS queues and EventBridge buses provide `.Live` and `.Sim` layers:
 
 ## Cloudflare runtime services
 
-Cloudflare Workers expose bindings through `cloudflare.Env`, and Durable Objects add per-object storage through `cloudflare.Storage`.
+Cloudflare Workers expose bindings through `notation.cloudflare.Env`, and Durable Objects add per-object storage through `notation.cloudflare.Storage`.
 
-### `cloudflare.Env`
+### `notation.cloudflare.Env`
 
-`cloudflare.Env` invokes named bindings via `Env.invoke(binding, operation, payload) -> str`. Typed helpers wrap it and fail with `cloudflare.BadBinding { name }` on decode errors or invalid calls:
-
-| Helper | Behavior |
-| :--- | :--- |
-| `cloudflare.text(name)` | Reads a `plain_text` binding or Worker secret |
-| `cloudflare.json<T>(name)` | Reads and decodes a `json` binding |
-| `cloudflare.version_metadata(name)` | Decodes `VersionMetadata` with `id`, `tag`, and `timestamp` |
-| `cloudflare.store_secret(name)` | Reads a Secrets Store binding value |
-| `cloudflare.kv_get(name, key, cache_ttl)` | Reads an optional string from a KV namespace |
-| `cloudflare.kv_put(name, key, value)` | Writes a string value to a KV namespace |
-| `cloudflare.kv_delete(name, key)` | Deletes a key from a KV namespace |
-| `cloudflare.read_kv_json<T>(name, key, cache_ttl)` | Decodes a KV JSON document, failing with `KvJsonError` on invalid JSON |
-| `cloudflare.fetch(name, url, request)` | Sends an HTTP request to a service binding |
-| `cloudflare.object_fetch(name, object_name, url, request)` | Sends an HTTP request to a named Durable Object |
-| `cloudflare.rpc<T>(binding, method, args)` | Invokes an RPC method on a service binding |
-| `cloudflare.object_rpc<T>(binding, name, method, args)` | Invokes an RPC method on a named Durable Object |
-| `cloudflare.r2_list(name, options)` | Lists objects returning `R2Page` |
-| `cloudflare.r2_head(name, key)` | Returns optional `R2Object` metadata |
-| `cloudflare.r2_get(name, key)` | Returns optional raw bytes decoded from base64 |
-| `cloudflare.r2_put(name, key, bytes, options)` | Uploads base64-encoded bytes with `PutOptions` metadata |
-| `cloudflare.r2_delete(name, key)` | Deletes an object from an R2 bucket |
-
-`read_kv_json` returns `.None` only when the key is missing. A stored document that fails JSON parsing or decoding as `T` fails with `cloudflare.KvJsonError { key, message }` even if `T` has optional fields.
-
-`cloudflare.Env.Sim` supports `plain_text`, `json` without unresolved outputs, and `kv_namespace` operations (`kv-get`, `kv-put`, `kv-delete`). Calling other operations under `sim` stops execution and reports that `workerd` is required.
-
-### `cloudflare.Storage`
-
-Only Durable Object handlers and RPC methods may request `cloudflare.Storage`. Decoding failures raise `cloudflare.BadStorage {}`:
+`notation.cloudflare.Env` invokes named bindings via `Env.invoke(binding, operation, payload) -> str`. Typed helpers wrap it and fail with `notation.cloudflare.BadBinding { name }` on decode errors or invalid calls:
 
 | Helper | Behavior |
 | :--- | :--- |
-| `cloudflare.object_name()` | Returns `Option<str>` for the name passed to `getByName` |
-| `cloudflare.storage_get<T>(key)` | Returns `Option<T>` from object storage |
-| `cloudflare.storage_put<T>(key, value)` | Persists a JSON-encoded value under `key` |
-| `cloudflare.storage_delete(key)` | Deletes `key` and returns whether it existed |
-| `cloudflare.storage_list<T>(prefix)` | Lists stored entries matching `prefix` as `Map<str, T>` |
-| `cloudflare.sql<T>(query, args)` | Executes a SQLite query with `?` placeholders and decodes rows as `Vec<T>` |
+| `notation.cloudflare.text(name)` | Reads a `plain_text` binding or Worker secret |
+| `notation.cloudflare.json<T>(name)` | Reads and decodes a `json` binding |
+| `notation.cloudflare.version_metadata(name)` | Decodes `VersionMetadata` with `id`, `tag`, and `timestamp` |
+| `notation.cloudflare.store_secret(name)` | Reads a Secrets Store binding value |
+| `notation.cloudflare.kv_get(name, key, cache_ttl)` | Reads an optional string from a KV namespace |
+| `notation.cloudflare.kv_put(name, key, value)` | Writes a string value to a KV namespace |
+| `notation.cloudflare.kv_delete(name, key)` | Deletes a key from a KV namespace |
+| `notation.cloudflare.read_kv_json<T>(name, key, cache_ttl)` | Decodes a KV JSON document, failing with `KvJsonError` on invalid JSON |
+| `notation.cloudflare.fetch(name, url, request)` | Sends an HTTP request to a service binding |
+| `notation.cloudflare.object_fetch(name, object_name, url, request)` | Sends an HTTP request to a named Durable Object |
+| `notation.cloudflare.rpc<T>(binding, method, args)` | Invokes an RPC method on a service binding |
+| `notation.cloudflare.object_rpc<T>(binding, name, method, args)` | Invokes an RPC method on a named Durable Object |
+| `notation.cloudflare.r2_list(name, options)` | Lists objects returning `R2Page` |
+| `notation.cloudflare.r2_head(name, key)` | Returns optional `R2Object` metadata |
+| `notation.cloudflare.r2_get(name, key)` | Returns optional raw bytes decoded from base64 |
+| `notation.cloudflare.r2_put(name, key, bytes, options)` | Uploads base64-encoded bytes with `PutOptions` metadata |
+| `notation.cloudflare.r2_delete(name, key)` | Deletes an object from an R2 bucket |
 
-`cloudflare.Storage.Sim` supports `name`, `get`, `put`, `delete`, and `list` using `<owner>:<encodedObjectName>/<key>` in the simulator store. SQLite queries and container operations stop the simulation and require `workerd`.
+`read_kv_json` returns `.None` only when the key is missing. A stored document that fails JSON parsing or decoding as `T` fails with `notation.cloudflare.KvJsonError { key, message }` even if `T` has optional fields.
+
+`notation.cloudflare.Env.Sim` supports `plain_text`, `json` without unresolved outputs, and `kv_namespace` operations (`kv-get`, `kv-put`, `kv-delete`). Calling other operations under `sim` stops execution and reports that `workerd` is required.
+
+### `notation.cloudflare.Storage`
+
+Only Durable Object handlers and RPC methods may request `notation.cloudflare.Storage`. Decoding failures raise `notation.cloudflare.BadStorage {}`:
+
+| Helper | Behavior |
+| :--- | :--- |
+| `notation.cloudflare.object_name()` | Returns `Option<str>` for the name passed to `getByName` |
+| `notation.cloudflare.storage_get<T>(key)` | Returns `Option<T>` from object storage |
+| `notation.cloudflare.storage_put<T>(key, value)` | Persists a JSON-encoded value under `key` |
+| `notation.cloudflare.storage_delete(key)` | Deletes `key` and returns whether it existed |
+| `notation.cloudflare.storage_list<T>(prefix)` | Lists stored entries matching `prefix` as `Map<str, T>` |
+| `notation.cloudflare.sql<T>(query, args)` | Executes a SQLite query with `?` placeholders and decodes rows as `Vec<T>` |
+
+`notation.cloudflare.Storage.Sim` supports `name`, `get`, `put`, `delete`, and `list` using `<owner>:<encodedObjectName>/<key>` in the simulator store. SQLite queries and container operations stop the simulation and require `workerd`.
 
 ## Local simulator protocol
 

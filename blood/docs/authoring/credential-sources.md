@@ -40,7 +40,7 @@ let api = runtime.api.worker(
 
 ::
 
-Inside a Lambda handler requiring `aws.Env`, read the secret with `aws.Env.get("PAYMENT_KEY")?`. Inside a Worker handler requiring `cloudflare.Env`, read it with `cloudflare.text("PAYMENT_KEY")`.
+Inside a Lambda handler requiring `notation.aws.Env`, read the secret with `notation.aws.Env.get("PAYMENT_KEY")?`. Inside a Worker handler requiring `notation.cloudflare.Env`, read it with `notation.cloudflare.text("PAYMENT_KEY")`.
 
 | Helper | Required fields besides ID |
 | :--- | :--- |
@@ -94,7 +94,7 @@ Each writer takes a `notation.SecretInput` as its first argument.
 
 Only `notation.dotenv_secret` accepts `.Value(ref)`. Passing `0` to `.Random(size)` is refused before apply.
 
-When a stateless Cloudflare Worker initializes a deferred secret writer during installation, bind it with `.GenerateSecret` or `.InitialSecret` from `cloudflare.Binding`:
+When a stateless Cloudflare Worker initializes a deferred secret writer during installation, bind it with `.GenerateSecret` or `.InitialSecret` from `notation.cloudflare.Binding`:
 
 ```blood [infra/worker-secrets.blood]
 let signing = notation.infisical_secret(
@@ -104,7 +104,7 @@ let signing = notation.infisical_secret(
     environment: "prod",
     key: "SIGNING_KEY",
 )
-let _ = cloudflare.worker(
+let _ = notation.cloudflare.worker(
     "orders-api",
     .Bundle(api_bundle),
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
@@ -115,7 +115,7 @@ let _ = cloudflare.worker(
 )
 ```
 
-Providers can also issue credentials directly. For example, `cloudflare.account_token` declares a `cloudflare/tokens/AccountToken` and returns `notation.credential(id, "Value")`. Managed state stores authenticate before the resource graph exists, so configure them with `notation.StateToken` rather than `notation.Credential`.
+Providers can also issue credentials directly. For example, `notation.cloudflare.account_token` declares a `cloudflare/tokens/AccountToken` and returns `notation.credential(id, "Value")`. Managed state stores authenticate before the resource graph exists, so configure them with `notation.StateToken` rather than `notation.Credential`.
 
 ## How sources execute
 

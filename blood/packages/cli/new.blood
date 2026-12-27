@@ -41,7 +41,11 @@ priv fn source() -> str needs { std.sys.Process, std.sys.Fs } {
     try {
         let bin = std.path.parent(std.sys.Process.self_path()?)?
         std.sys.Fs.read_text(std.path.join(std.path.parent(bin)?, "source"))?.trim()
-    } catch { _ => DEFAULT_SOURCE.clone() }
+    } catch {
+        std.sys.IoError { .. } => DEFAULT_SOURCE.clone(),
+        std.Malformed { .. } => DEFAULT_SOURCE.clone(),
+        NotFound => DEFAULT_SOURCE.clone(),
+    }
 }
 
 priv fn starter_files(app: str, package: str, source: str) -> Vec<(str, str)> {

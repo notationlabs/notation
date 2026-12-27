@@ -4,7 +4,7 @@ Notation Deploy maps built-in `cloudflare/` resource types in `blood/packages/no
 
 ## Dispatch and API transport
 
-`Provider.Program` (`blood/packages/notation/cloudflare/provider.blood`) reads `CLOUDFLARE_ACCOUNT_ID` when evaluating declarations. During reconciliation, `Cloud.Live` in `blood/packages/cli/cloud.blood` strips durable tags with `provider_input()`, dispatches to `cloudflare.create`, `find`, `read`, `update`, or `delete`, and handles two special hooks: `account_token.derive()` for token resolution and `account_token.roll()` for credential rotation.
+`Provider.Program` (`blood/packages/notation/cloudflare/provider.blood`) reads `CLOUDFLARE_ACCOUNT_ID` when evaluating declarations. During reconciliation, `Cloud.Live` in `blood/packages/cli/cloud.blood` strips durable tags with `provider_input()`, dispatches to `notation.cloudflare.create`, `find`, `read`, `update`, or `delete`, and handles two special hooks: `account_token.derive()` for token resolution and `account_token.roll()` for credential rotation.
 
 `Client.Curl` (`blood/packages/notation/cloudflare/client.blood`) executes requests through `notation.run_curl()` (`blood/packages/notation/curl.blood`) against `https://api.cloudflare.com/client/v4`:
 
@@ -85,4 +85,4 @@ flowchart TD
 - **Push fault handling** – Docker `429` responses retry up to 30 times at 5-second intervals. Network timeouts and `5xx` gateway errors map to `.Unknown` through `lost_contact()`, and other failures map to `.Refused`.
 - **Rollout clearing** – Cloudflare merges rollout targets, so `rollout_target()` in `rollout.blood` fills removed fields with explicit defaults: empty `environment_variables`, empty `network`, `instance_type: "lite"`, `vcpu: 0.0625`, `memory_mib: 256`, and `disk: { size_mb: 2000 }`.
 
-The `cloudflare.container_application` validators reject `vcpu` below 1.0, mixing `instance_type` with `vcpu` or `memory_mib`, disks smaller than 512 MB, and regions outside the selected jurisdiction before any API write runs.
+The `notation.cloudflare.container_application` validators reject `vcpu` below 1.0, mixing `instance_type` with `vcpu` or `memory_mib`, disks smaller than 512 MB, and regions outside the selected jurisdiction before any API write runs.

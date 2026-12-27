@@ -27,8 +27,8 @@ pub struct Receipt {
 ```blood [shared/services.blood]
 namespace shop
 
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
@@ -37,7 +37,7 @@ pub service Orders {
 ```blood [runtime/checkout.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
@@ -53,7 +53,7 @@ consume(orders, runtime.ship.lambda())
 
 ::
 
-Because `Orders.queue()` returns `aws.QueueNode<Order>`, passing a handler that expects any type other than `Order` fails type checking immediately.
+Because `Orders.queue()` returns `notation.aws.QueueNode<Order>`, passing a handler that expects any type other than `Order` fails type checking immediately.
 
 ## Request parameters
 
@@ -62,7 +62,7 @@ For scalar parameters – `str`, numbers, `bool`, and `Option` wrappers around t
 ```blood [runtime/price.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn price(
     item: str,
     quantity: Option<u64>,
@@ -79,7 +79,7 @@ pub fn price(
 Invoke the route with a query string in the simulator:
 
 ```sh [Terminal]
-@pm.run("sim", "GET '/prices/tea?quantity=2'")
+sim GET '/prices/tea?quantity=2'
 ```
 
 The response returns `{"item":"tea","pence":700}`. Omitting `quantity` defaults to `1`. Passing a non-numeric `quantity` returns HTTP `400` before `price` runs.
@@ -95,7 +95,7 @@ Use parameter attributes or `notation.Request` to select other input sources exp
 | `bytes` | Passes the raw decoded request body as `Vec<u8>` |
 | `notation.Request` | Receives the full request metadata, headers, path, query, and body |
 
-Parameter attributes take the derive name of the handler, such as `@aws.Lambda(header: "X-Tenant")` or `@cloudflare.Worker(text: true)`. A handler may accept at most one body parameter and one `notation.Request`.
+Parameter attributes take the derive name of the handler, such as `@notation.aws.Lambda(header: "X-Tenant")` or `@notation.cloudflare.Worker(text: true)`. A handler may accept at most one body parameter and one `notation.Request`.
 
 ## Wire formats
 
@@ -133,7 +133,7 @@ For a single output, call `.map` directly on the `notation.Output` value. Derive
 Return any `std.Json` struct from a handler to reply with HTTP `200` and `application/json`. Return `notation.Response` when you need custom status codes, headers, cookies, or binary payloads:
 
 ```blood [runtime/download.blood]
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn health() -> notation.Response {
     notation.Response.text("ok", .{ status: 200 })
 }
@@ -162,7 +162,7 @@ Failing with `SoldOut { item: "cake" }` returns HTTP `409` with `{"error":"SoldO
 
 ### Validating KV JSON in Workers
 
-When reading JSON from a Cloudflare KV binding directly through `cloudflare.Env`, call `cloudflare.read_kv_json` to decode stored values into a Blood type:
+When reading JSON from a Cloudflare KV binding directly through `notation.cloudflare.Env`, call `notation.cloudflare.read_kv_json` to decode stored values into a Blood type:
 
 ```blood [runtime/flags.blood]
 @derive(std.Json)
@@ -170,9 +170,9 @@ pub struct OrderFlags {
     pub express_checkout: bool
 }
 
-@derive(cloudflare.Worker)
-pub fn flags() -> bool needs { cloudflare.Env } fails { cloudflare.BadBinding, cloudflare.KvJsonError } {
-    let loaded = cloudflare.read_kv_json<OrderFlags>("CONFIG", "order-flags")?
+@derive(notation.cloudflare.Worker)
+pub fn flags() -> bool needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding, notation.cloudflare.KvJsonError } {
+    let loaded = notation.cloudflare.read_kv_json<OrderFlags>("CONFIG", "order-flags")?
     match loaded {
         .Some(value) => value.express_checkout,
         .None => false,
@@ -180,4 +180,4 @@ pub fn flags() -> bool needs { cloudflare.Env } fails { cloudflare.BadBinding, c
 }
 ```
 
-A missing key returns `.None`. A key containing invalid JSON or a mismatched shape fails with `cloudflare.KvJsonError`.
+A missing key returns `.None`. A key containing invalid JSON or a mismatched shape fails with `notation.cloudflare.KvJsonError`.

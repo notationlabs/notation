@@ -7,8 +7,8 @@ Notation Deploy compiles your project, checks live drift, and creates, updates, 
 Always pass `--live` to manage real cloud infrastructure. Review the changes with [`notation plan`](./plan.md) first:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live")
-@pm.run("notation", "deploy --stage prod --live")
+notation plan --stage prod --live
+notation deploy --stage prod --live
 ```
 
 Without `--live`, Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls. Add --live to use the real cloud.` at the end.
@@ -16,10 +16,10 @@ Without `--live`, Blood apps run a local dry preview against `.notation/fake/<ap
 On a first live deploy with a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
 
 ```text [stderr]
-Connect to state store notation-starter-state or create it if missing? [y/N]
+Connect to state store orders-state or create it if missing? [y/N]
 ```
 
-Commit the URL written to `app/main.blood` so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
+Commit the URL written to `main.blood` so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
 
 Deploy builds function artifacts, acquires an exclusive hold on `<app>:<stage>`, and prints progress lines for each resource:
 
@@ -64,8 +64,8 @@ For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds 
 Pass `--no-compile` with `--live` to deploy artifacts produced by an earlier [`notation compile`](./compile.md) run, such as in a separate CI build job:
 
 ```sh [Terminal]
-@pm.run("notation", "compile --stage prod")
-@pm.run("notation", "deploy --stage prod --live --no-compile")
+notation compile --stage prod
+notation deploy --stage prod --live --no-compile
 ```
 
 Keep the generated artifacts under `.notation/build` together when transferring the build between jobs. `--no-compile` on `deploy` requires `--live`.
@@ -75,7 +75,7 @@ Keep the generated artifacts under `.notation/build` together when transferring 
 Pass `--no-drift-detection` to skip live `read` checks for resources whose desired parameters already match recorded state:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live --no-drift-detection")
+notation deploy --stage prod --live --no-drift-detection
 ```
 
 Deploy still creates missing resources, applies parameter updates, reads newly created resources to confirm required outputs, and refreshes credential sources.
@@ -85,7 +85,7 @@ Deploy still creates missing resources, applies parameter updates, reads newly c
 If a deploy stops partway through, run the same command again:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live")
+notation deploy --stage prod --live
 ```
 
 The new deploy skips finished resources and attempts to recover interrupted creates when the provider supports lookup. How soon a re-run can acquire the stage lock depends on how the previous run ended:
@@ -105,13 +105,13 @@ Use `--replace <id>@<hash>` to recreate a recorded resource even when its parame
 Run `plan --live --replace <id>` first using the full resource ID shown in `plan` or the [dashboard](./dashboard.md):
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live --replace sqs-queue:orders")
+notation plan --stage prod --live --replace sqs-queue:orders
 ```
 
 Copy the `notation deploy` command printed at the bottom of the plan, which includes the resolved `@<hash>`:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live --replace sqs-queue:orders@3c1f9a02")
+notation deploy --stage prod --live --replace sqs-queue:orders@3c1f9a02
 ```
 
 Deploy rejects `--replace` when the resource is missing from state, has been removed from code, is a credential source, has an unfinished create from an earlier crash, or lacks the 8-character `@<hash>`. For an unfinished create, run `deploy --live` without `--replace` first to finish recovery.
@@ -132,7 +132,7 @@ Protected resources block replacements that would destroy stored data, including
 Pass `--override-loss-protection <id>` together with `--replace <id>@<hash>` to authorize the data loss:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live --replace uploads@7b1e52c0 --override-loss-protection uploads")
+notation deploy --stage prod --live --replace uploads@7b1e52c0 --override-loss-protection uploads
 ```
 
 `--override-loss-protection` requires `--replace` for the same `<id>`. It does not bypass unrelated fixed-parameter errors, account changes on protected resources, removing a `Token` from `R2Catalog`, or changing network mode on `ContainerApplication`.
@@ -153,7 +153,7 @@ When a non-rotatable credential must be supplied manually, export the new value 
 
 ```sh [Terminal]
 export WEBHOOK_APP_SIGNING_SECRET="your-signing-secret"
-@pm.run("notation", "deploy --stage prod --live --credential webhook-app.signingSecret@5d2e8b17=WEBHOOK_APP_SIGNING_SECRET")
+notation deploy --stage prod --live --credential webhook-app.signingSecret@5d2e8b17=WEBHOOK_APP_SIGNING_SECRET
 ```
 
 Passing a variable name keeps the secret out of shell history and process arguments. `--credential` requires `--live`, the 8-character `@<hash>`, a non-empty environment variable, and an installed provider that accepts manual credentials. It cannot target the same resource ID as `--replace` in the same deploy.
@@ -180,14 +180,14 @@ Compare the same resource creation in `pretty` and `json` modes:
 
 ::
 
-Warnings such as failed provider loads, repeated creates, invalid read values, or missing orphan providers are written to `stderr` prefixed with `! `. In `--json` mode, banners also go to `stderr`. Run `./.notation/sdk/bin/notation` directly from `app/` when piping NDJSON into tools like `jq`.
+Warnings such as failed provider loads, repeated creates, invalid read values, or missing orphan providers are written to `stderr` prefixed with `! `. In `--json` mode, banners also go to `stderr`.
 
 ## Stateless deploys
 
 When `notation.App` sets `stateless: true`, `notation deploy --live` runs each stateless driver directly without a state store or stage lock:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live")
+notation deploy --stage prod --live
 ```
 
 Stateless deploys differ from stateful deploys:

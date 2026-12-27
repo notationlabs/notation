@@ -51,7 +51,7 @@ let code = notation.bundle(
     entry: "virtual:prices.ts",
     modules: modules,
 )
-let _ = aws.lambda(id: "lookup", code: .Bundle(code))
+let _ = notation.aws.lambda(id: "lookup", code: .Bundle(code))
 ```
 
 Building `build/bundle/Bundle` resources uses the installed TypeScript `@notation/build` packager and input cache, even when the project contains no TypeScript files on disk. An entry file on disk can also import virtual specifiers defined in `modules`.
@@ -86,7 +86,7 @@ pub fn zip(id: str, source: str, group: Option<Group> = .None) needs { Infra }
 
 ## Compute target bindings
 
-Pass external bundles, files, or archives into `aws.lambda` (or `aws.lambda_for<E>`) and `cloudflare.worker`:
+Pass external bundles, files, or archives into `notation.aws.lambda` (or `notation.aws.lambda_for<E>`) and `notation.cloudflare.worker`:
 
 ### AWS Lambda
 
@@ -132,7 +132,7 @@ pub enum WorkerCode {
 | `.Bundle(bundle)` | Requires `.Workerd` platform and sets `main_module` to `index.mjs` |
 | `.Entrypoint` | Compiles Blood RPC methods and tail handlers without a fetch function |
 
-`cloudflare.worker` refuses setting `options.id` alongside its first `id` argument, and refuses passing `options.methods` with `.File` or `.Bundle`.
+`notation.cloudflare.worker` refuses setting `options.id` alongside its first `id` argument, and refuses passing `options.methods` with `.File` or `.Bundle`.
 
 ## Native Blood build artifacts
 

@@ -40,15 +40,15 @@ namespace shop_lambda.checkout
 pub fn main() needs {
     std.sys.Env, std.sys.Net, std.sys.Stdio, std.sys.Process, std.sys.Clock
 } {
-    provide { aws.Events.Lambda, aws.Client.Curl(aws.settings()), aws.Env.Live(["TABLE_NAME"]) } {
-        while aws.Events.next() is .Some(request) {
-            aws.Events.reply(shop.runtime.checkout.handle(request))
+    provide { notation.aws.Events.Lambda, notation.aws.Client.Curl(notation.aws.settings()), notation.aws.Env.Live(["TABLE_NAME"]) } {
+        while notation.aws.Events.next() is .Some(request) {
+            notation.aws.Events.reply(shop.runtime.checkout.handle(request))
         }
     }
 }
 ```
 
-`lambda_program()` includes `aws.Client.Curl(aws.settings())` only when the function needs a service other than `aws.Env`. For `aws.Env`, it collects valid variable names declared on the function, sorts them, and passes the list to `aws.Env.Live(...)` so secret values come from the deployed Lambda environment rather than generated code. App services mount as `<need>.Live`.
+`lambda_program()` includes `notation.aws.Client.Curl(notation.aws.settings())` only when the function needs a service other than `notation.aws.Env`. For `notation.aws.Env`, it collects valid variable names declared on the function, sorts them, and passes the list to `notation.aws.Env.Live(...)` so secret values come from the deployed Lambda environment rather than generated code. App services mount as `<need>.Live`.
 
 Each executable compiles with `blood build <pkg>.<module>.main --target aarch64-unknown-linux-gnu -o .notation/build/<id>/bootstrap` and `BLOOD_CC` pointing at `.notation/build/linux-cc`. Because macOS lacks a Linux C library, the generated `linux-cc` wrapper detects link steps by `@*.rsp`, rewrites `--target=*` to `-target aarch64-linux-gnu.2.34`, strips `-Wl,--push-state`, `-Wl,--pop-state`, and `-Wl,-z,nopack-relative-relocs`, and invokes `zig cc`. Non-link calls pass straight through to `clang`.
 
@@ -58,7 +58,7 @@ Each executable compiles with `blood build <pkg>.<module>.main --target aarch64-
 
 It builds two synchronized outputs:
 
-- **WebAssembly module (`worker.blood`)** – Declares `extern service Host` importing `read_input`, `reply`, and `binding_call`, provides `Environment` (`cloudflare.Env`) and `Store` (`cloudflare.Storage`) over `Host.invoke`, and emits one `@export("call_<n>")` entry point per handler method. It compiles with `blood build <pkg>_worker --target wasm32-unknown-unknown --emit cdylib` and linker flags `["--allow-undefined", "--export-memory"]`.
+- **WebAssembly module (`worker.blood`)** – Declares `extern service Host` importing `read_input`, `reply`, and `binding_call`, provides `Environment` (`notation.cloudflare.Env`) and `Store` (`notation.cloudflare.Storage`) over `Host.invoke`, and emits one `@export("call_<n>")` entry point per handler method. It compiles with `blood build <pkg>_worker --target wasm32-unknown-unknown --emit cdylib` and linker flags `["--allow-undefined", "--export-memory"]`.
 - **JavaScript host (`index.mjs`)** – Combines `WORKER_JS`, optional `OBJECT_JS` when Durable Objects are present, a default `WorkerEntrypoint` subclass for the Worker, and one `DurableObject` subclass (`object_<index>`, re-exported under `class_name`) per hosted namespace.
 
 `js_method()` wires each handler kind onto the JavaScript class:
@@ -69,7 +69,7 @@ It builds two synchronized outputs:
 | Tail | `tail` method sending trace events as JSON body |
 | RPC | Named async method checking argument count and passing `{ event: { args } }` |
 
-`cloudflare.worker_script.modules()` encodes `index.mjs` (`application/javascript+module`) and `handler.wasm` (`application/wasm`) as base64 entries inside `.notation/build/<owner>.modules.json`. Both modules contribute to the Worker's `CodeSha256`, so changing either the loader or the compiled WebAssembly triggers a version update.
+`notation.cloudflare.worker_script.modules()` encodes `index.mjs` (`application/javascript+module`) and `handler.wasm` (`application/wasm`) as base64 entries inside `.notation/build/<owner>.modules.json`. Both modules contribute to the Worker's `CodeSha256`, so changing either the loader or the compiled WebAssembly triggers a version update.
 
 ## WebAssembly isolation and JSPI
 

@@ -1,17 +1,17 @@
 # AWS Overview
 
-Deploy AWS serverless infrastructure alongside your Blood handlers with Notation Deploy. The `aws` package in `@notation/blood` derives execution roles, least-privilege IAM policies, and typed event contracts from your declarations, while exposing low-level AWS resource kinds when you need direct control.
+Deploy AWS serverless infrastructure alongside your Blood handlers with Notation Deploy. The namespace `notation.aws` derives execution roles, least-privilege IAM policies, and typed event contracts from your declarations, while exposing low-level AWS resource kinds when you need direct control.
 
 ## Set up a project
 
-Create a Blood project with `create-notation` and pass `--blood`:
+[Install the CLI](../../cli/overview.md#install) and create an app:
 
 ```sh [Terminal]
-@pm.dlx("create-notation@latest orders --blood")
+notation new orders
 cd orders
 ```
 
-The starter installs `@notation/blood`, the CLI, and the provider packages. It also sets up the [state store](../../core/state.md) configuration in `app/main.blood`.
+The app keeps its [state](../../core/state.md) in a local SQLite file. Add a shared store to deploy it from several machines.
 
 ## AWS credentials
 
@@ -123,7 +123,7 @@ Deploy calls AWS using your identity, so your user or role needs permission for 
 
 ## Wire the provider and deploy
 
-Provide `aws.Provider.Program` alongside `notation.Infra.Program` in `main.blood`, then split your app across `shared/`, `runtime/`, and `infra/`:
+Provide `notation.aws.Provider.Program` alongside `notation.Infra.Program` in `main.blood`, then split your app across `shared/`, `runtime/`, and `infra/`:
 
 ::code-group
 
@@ -136,7 +136,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
         default_stage: "dev",
     }
     provide {
-        aws.Provider.Program,
+        notation.aws.Provider.Program,
         notation.Infra.Program(app),
     } {
         infra()
@@ -163,7 +163,7 @@ pub struct OrderAccepted {
 ```blood [runtime/orders.blood]
 namespace orders.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn create_order(order: orders.NewOrder) -> orders.OrderAccepted {
     orders.OrderAccepted {
         order_id: order.order_id.clone(),
@@ -175,28 +175,28 @@ pub fn create_order(order: orders.NewOrder) -> orders.OrderAccepted {
 ```blood [infra/api.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
     api.post("/orders", runtime.create_order.lambda())
 }
 ```
 
 ::
 
-Helpers that declare AWS resources write `needs { aws.Infra }`, which bundles `notation.Infra` and `aws.Provider`.
+Helpers that declare AWS resources write `needs { notation.aws.Infra }`, which bundles `notation.Infra` and `notation.aws.Provider`.
 
 Preview the graph locally and test the route with `sim` before contacting AWS:
 
 ```sh [Terminal]
-@pm.run("notation", "plan")
-@pm.run("sim", "POST /orders", "{\"order_id\":\"ord_123\",\"quantity\":2}")
+notation plan
+sim POST /orders '{"order_id":"ord_123","quantity":2}'
 ```
 
 When the local plan looks right, inspect the live plan and deploy to AWS. Install the [Lambda build tools](../../cli/compile.md) before running a live plan or deploy:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --live")
-@pm.run("notation", "deploy --live")
+notation plan --live
+notation deploy --live
 ```
 
 Keep the state database and use the same account, region, app name, and stage until you run `notation destroy --live`.
@@ -208,9 +208,9 @@ Declare a function handle once, then attach extra environment bindings or IAM st
 ```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let queue = Orders.queue()
-    let processor = aws.lambda(
+    let processor = notation.aws.lambda(
         id: "process-orders",
         code: .File("external/process-orders.mjs"),
     )
@@ -225,21 +225,21 @@ See [AWS Lambda](./lambda.md) for the full declaration and external function API
 
 ### Provider types
 
-The `aws` namespace exports these core provider definitions:
+The namespace `notation.aws` exports these core provider definitions:
 
 | Item | Description |
 | :--- | :--- |
-| `aws.Provider` | Service representing AWS resource declarations in an infra program |
-| `aws.Provider.Program` | Layer supplied in `main()` to enable AWS declarations |
-| `aws.Infra` | Effect bundle combining `notation.Infra` and `aws.Provider` |
+| `notation.aws.Provider` | Service representing AWS resource declarations in an infra program |
+| `notation.aws.Provider.Program` | Layer supplied in `main()` to enable AWS declarations |
+| `notation.aws.Infra` | Effect bundle combining `notation.Infra` and `notation.aws.Provider` |
 
 ### Service guides
 
-Use these guides for each high-level AWS construct in `@notation/blood`:
+Use these guides for each high-level AWS construct in `notation.aws`:
 
 | Guide | Scope |
 | :--- | :--- |
-| [AWS Lambda](./lambda.md) | `@derive(aws.Lambda)`, external functions, environment variables, and IAM policies |
+| [AWS Lambda](./lambda.md) | `@derive(notation.aws.Lambda)`, external functions, environment variables, and IAM policies |
 | [API Gateway](./api-gateway.md) | HTTP APIs, routes, CORS, stage settings, and JWT authorizers |
 | [AWS SQS](./sqs.md) | Standard and FIFO queues, batch consumers, and dead-letter queues |
 | [Amazon EventBridge](./event-bridge.md) | Event buses, typed detail patterns, rules, and schedules |

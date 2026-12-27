@@ -7,14 +7,14 @@
 Start watch mode for `default_stage` from your project root:
 
 ```sh [Terminal]
-@pm.run("notation", "watch")
+notation watch
 ```
 
 Pass `--stage` or `--config` to target a non-default stage or project file:
 
 ```sh [Terminal]
-@pm.run("notation", "watch --stage dev")
-@pm.run("notation", "watch --config app/package.blood --stage dev")
+notation watch --stage dev
+notation watch --config package.blood --stage dev
 ```
 
 ## Options
@@ -75,7 +75,7 @@ Run a live [`notation plan`](./plan.md) separately when you need to compare a st
 Start a live watcher after provisioning an uninitialized [shared store](./state-deploy.md):
 
 ```sh [Terminal]
-@pm.run("notation", "watch --stage dev --live")
+notation watch --stage dev --live
 ```
 
 When `--config` points to a TypeScript config file such as `notation.config.ts`, `notation watch` delegates file watching to `@notation/cli` so the TypeScript compiler tracks bundle inputs and runs the Blood CLI after each successful build. Stop the watcher before switching engines or starting another build in the same workspace.

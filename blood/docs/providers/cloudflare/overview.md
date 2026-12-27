@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`cloudflare` in `@notation/blood` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, R2, Vectorize, Artifacts, DNS, Access, Secrets Store, and Account Tokens with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
+The namespace `notation.cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, R2, Vectorize, Artifacts, DNS, Access, Secrets Store, and Account Tokens with Notation Deploy. Blood runtime handlers compile to WebAssembly while infrastructure declarations wire bindings, permissions, and outputs automatically.
 
 ## Before you start
 
@@ -49,19 +49,18 @@ Account resources record `AccountId` in deployment state and reuse that account 
 
 ## Quickstart
 
-Scaffold a new Blood project and initialize Git so the CLI can verify that `app/.env` stays ignored:
+[Install the CLI](../../cli/overview.md#install) and create an app:
 
 ```sh [Terminal]
-@pm.dlx("create-notation@latest orders-app --blood")
-cd orders-app
-git init
+notation new orders
+cd orders
 ```
 
-Choose an unused managed state store name in `app/main.blood`, then replace the scaffolded files with an R2 bucket, a KV namespace, and a Worker that reads both from `cloudflare.Env`:
+Replace the generated source files with an R2 bucket, a KV namespace, and a Worker that reads both from `notation.cloudflare.Env`:
 
 ::code-group
 
-```blood [app/shared/orders.blood]
+```blood [shared/orders.blood]
 namespace orders
 
 @derive(std.Json)
@@ -79,15 +78,15 @@ pub struct OrderStatus {
 }
 ```
 
-```blood [app/runtime/orders.blood]
+```blood [runtime/orders.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn status(id: str) -> orders.OrderStatus
-    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
-    let cached = cloudflare.kv_get("CACHE", id)?
-    let receipt = cloudflare.r2_get("RECEIPTS", "$id.json")?
-    let limits = cloudflare.json<orders.Limits>("CONFIG")?
+    needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
+    let cached = notation.cloudflare.kv_get("CACHE", id)?
+    let receipt = notation.cloudflare.r2_get("RECEIPTS", "$id.json")?
+    let limits = notation.cloudflare.json<orders.Limits>("CONFIG")?
     orders.OrderStatus {
         order_id: id,
         cached,
@@ -97,16 +96,16 @@ pub fn status(id: str) -> orders.OrderStatus
 }
 ```
 
-```blood [app/infra/orders.blood]
+```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let cache = cloudflare.kv_namespace(
+    let cache = notation.cloudflare.kv_namespace(
         id: "orders-cache",
         title: "$prefix--orders-cache",
     )
-    let receipts = cloudflare.r2_bucket(
+    let receipts = notation.cloudflare.r2_bucket(
         id: "orders-receipts",
         name: "$prefix--orders-receipts",
     )
@@ -122,37 +121,17 @@ pub fn infra() needs { cloudflare.Infra } {
 }
 ```
 
-```blood [app/main.blood]
+```blood [main.blood]
 namespace orders
 
-pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { cloudflare.NoAccount } {
-    let store = notation.SharedState {
-        name: "orders-state",
-        token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
-    }
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.NoAccount } {
     let app = notation.App {
-        name: "orders-app",
+        name: "orders",
         default_stage: "dev",
-        state: .Some(store),
-        typescript_cli: "../node_modules/.bin/notation",
     }
-    provide { cloudflare.Provider.Program, notation.Infra.Program(app) } {
+    provide { notation.cloudflare.Provider.Program, notation.Infra.Program(app) } {
         infra()
     }
-}
-```
-
-```blood [app/package.blood]
-Package {
-    name: "orders"
-    entry: "orders.main"
-    deps: [Dep { name: "notation" }]
-}
-```
-
-```blood [workspace.blood]
-Workspace {
-    members: ["app", "app/.notation/*", ".notation/sdk/packages/notation"]
 }
 ```
 
@@ -162,23 +141,22 @@ Include `notation.Infra.app()` and `notation.Infra.stage()` in explicit KV title
 
 ### Preview and deploy
 
-Compile locally and create the [managed state store](../../cli/state-deploy.md) before deploying the `dev` stage:
+Compile locally, preview the changes, and deploy the `dev` stage:
 
 ```sh [Terminal]
-@pm.run("notation", "compile")
-@pm.run("notation", "state deploy --live")
-@pm.run("notation", "plan --live")
-@pm.run("notation", "deploy --live")
+notation compile
+notation plan --live
+notation deploy --live
 ```
 
-Confirm the state store setup when prompted. Deploy saves the generated state token in `app/.env` and pins the store URL in `app/main.blood`. Commit `app/main.blood`, keep `app/.env` private, and back up the token securely.
+Deploy records the resources in `.notation/workflows.db`. Keep this file, or use a [shared store](../../core/state.md) to deploy from several machines.
 
 ### Call the Worker
 
 Open the local dashboard to inspect the generated script name:
 
 ```sh [Terminal]
-@pm.run("notation", "dashboard --live")
+notation dashboard --live
 ```
 
 Select `worker:status` at `http://localhost:6682` and copy its **Script name**. Press `Ctrl+C` when finished, then send a request with your `workers.dev` subdomain:
@@ -194,17 +172,17 @@ Because both stores start empty, the Worker responds with `{"orderId":"1042","ca
 Run `plan` without `--live` to inspect declarations without contacting Cloudflare:
 
 ```sh [Terminal]
-@pm.run("notation", "plan")
+notation plan
 ```
 
-`cloudflare.Provider.Program` still requires `CLOUDFLARE_ACCOUNT_ID` to be set in your shell for local plans, even though no API call leaves your machine.
+`notation.cloudflare.Provider.Program` still requires `CLOUDFLARE_ACCOUNT_ID` to be set in your shell for local plans, even though no API call leaves your machine.
 
 ### Delete the stage
 
 The deployed Worker has a public URL until you remove the stage:
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --live --stage dev")
+notation destroy --live --stage dev
 ```
 
 `destroy` deletes the Worker, the KV namespace, and the R2 bucket. It leaves the shared `orders-state` Worker running because other stages can use it; delete that Worker in Cloudflare once no stage needs its data.
@@ -213,16 +191,16 @@ The deployed Worker has a public URL until you remove the stage:
 
 ### Provider layer and bundle
 
-`cloudflare` exposes one provider layer and one combined effect bundle for infrastructure functions:
+`notation.cloudflare` exposes one provider layer and one combined effect bundle for infrastructure functions:
 
 | Symbol | Description |
 | :--- | :--- |
-| `cloudflare.Provider` | Service returning the active account ID from `account_id()` |
-| `cloudflare.Provider.Program` | Layer reading `CLOUDFLARE_ACCOUNT_ID` from `std.sys.Env` |
-| `cloudflare.Infra` | Effect bundle combining `notation.Infra` and `cloudflare.Provider` |
-| `cloudflare.NoAccount` | Error returned when `CLOUDFLARE_ACCOUNT_ID` is unset |
+| `notation.cloudflare.Provider` | Service returning the active account ID from `account_id()` |
+| `notation.cloudflare.Provider.Program` | Layer reading `CLOUDFLARE_ACCOUNT_ID` from `std.sys.Env` |
+| `notation.cloudflare.Infra` | Effect bundle combining `notation.Infra` and `notation.cloudflare.Provider` |
+| `notation.cloudflare.NoAccount` | Error returned when `CLOUDFLARE_ACCOUNT_ID` is unset |
 
-Provide both `cloudflare.Provider.Program` and `notation.Infra.Program(app)` inside `main()`. Infrastructure functions that declare Cloudflare resources write `needs { cloudflare.Infra }`.
+Provide both `notation.cloudflare.Provider.Program` and `notation.Infra.Program(app)` inside `main()`. Infrastructure functions that declare Cloudflare resources write `needs { notation.cloudflare.Infra }`.
 
 ### Managed state and stateless deployments
 
@@ -232,7 +210,7 @@ For bootstrap projects that cannot depend on a state store, set `stateless: true
 
 ### Supported resource types
 
-High-level declarations in `cloudflare` emit these resource types:
+High-level declarations in `notation.cloudflare` emit these resource types:
 
 | Service | Resource types |
 | :--- | :--- |

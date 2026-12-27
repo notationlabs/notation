@@ -6,7 +6,7 @@ Deploying workflows or triggers requires `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE
 
 ## Declare a workflow and schedule
 
-Write a Worker module exporting a `WorkflowEntrypoint` subclass, declare the Worker with `cloudflare.worker`, and call `.workflow(...)` on its handle. This example runs a weekly report every Monday at 09:00 UTC:
+Write a Worker module exporting a `WorkflowEntrypoint` subclass, declare the Worker with `notation.cloudflare.worker`, and call `.workflow(...)` on its handle. This example runs a weekly report every Monday at 09:00 UTC:
 
 ::code-group
 
@@ -31,12 +31,12 @@ export default {
 };
 ```
 
-```blood [app/infra/reports.blood]
+```blood [infra/reports.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let worker = cloudflare.worker("reports", .File("external/reports.mjs"), .{
+    let worker = notation.cloudflare.worker("reports", .File("external/reports.mjs"), .{
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         url: false,
     })
@@ -57,7 +57,7 @@ pub fn infra() needs { cloudflare.Infra } {
 
 ::
 
-You can also compile a TypeScript workflow class with `notation.bundle` using `platform: .Workerd` and pass `.Bundle(bundle)` to `cloudflare.worker` (see [Bundles](../../authoring/bundles.md)).
+You can also compile a TypeScript workflow class with `notation.bundle` using `platform: .Workerd` and pass `.Bundle(bundle)` to `notation.cloudflare.worker` (see [Bundles](../../authoring/bundles.md)).
 
 - Include the app and stage in `name` so stages sharing an account do not collide; deploy fails if another workflow already uses the name.
 - Check the spelling of `class_name`. Cloudflare accepts a class name the module does not export, causing every instance to fail at start time.
@@ -77,7 +77,7 @@ Wait about a minute after the first deploy of a new Worker before triggering an 
 
 Call `worker.triggers(id, triggers)` to start workflows in response to account events. This example triggers `report` when someone pushes to the `api` repository in the `shop` [Artifacts](./artifacts.md) namespace:
 
-```blood [app/infra/reports.blood]
+```blood [infra/reports.blood]
 worker.triggers("reports:triggers", [.{
     event: "cf.artifacts.repo.pushed",
     filter: [
@@ -111,7 +111,7 @@ Changing `name` or `jurisdiction` cannot happen in place. Deploy must delete the
 When you intentionally want to replace a workflow and discard its instances, preview the replacement first:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --live --replace workflow:order-report --override-loss-protection workflow:order-report")
+notation plan --live --replace workflow:order-report --override-loss-protection workflow:order-report
 ```
 
 Replacing a target workflow deletes its triggers temporarily until Deploy re-registers them afterward; events arriving during that gap do not start instances. If a target workflow was deleted outside Deploy, recreate it and replace the triggers resource with `--replace reports:triggers` to attach them again.

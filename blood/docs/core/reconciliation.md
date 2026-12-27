@@ -9,7 +9,7 @@ Without `--live`, the CLI simulates deployments in `.notation/fake/` without cal
 On an empty stage, `plan --live` compares your declarations against empty state and orders every resource from dependencies to dependents:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage dev --live")
+notation plan --stage dev --live
 ```
 
 ```txt [Output]
@@ -21,7 +21,7 @@ Planning orders:dev
 Plan: 2 to create, 0 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unchanged.
 ```
 
-Running `@pm.run("notation", "deploy --stage dev --live")` acquires an exclusive hold on `orders:dev`, creates the queue first, resolves its URL and ARN, and then creates the Lambda function.
+Running `notation deploy --stage dev --live` acquires an exclusive hold on `orders:dev`, creates the queue first, resolves its URL and ARN, and then creates the Lambda function.
 
 ## In-place updates
 
@@ -63,7 +63,7 @@ Deploy restores declared values and ignores provider-applied defaults on unset o
 Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage dev --live --no-drift-detection")
+notation deploy --stage dev --live --no-drift-detection
 ```
 
 ## Replacement
@@ -100,8 +100,8 @@ Protected resources – including Cloudflare KV namespaces, R2 buckets, Queues, 
 To intentionally replace a protected resource, preview the instance hash with `--replace <id>` and confirm data loss with `--override-loss-protection <id>`:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live --replace kv:orders-kv")
-@pm.run("notation", "deploy --stage prod --live --replace kv:orders-kv@3c1f9a02 --override-loss-protection kv:orders-kv")
+notation plan --stage prod --live --replace kv:orders-kv
+notation deploy --stage prod --live --replace kv:orders-kv@3c1f9a02 --override-loss-protection kv:orders-kv
 ```
 
 Some immutable constraints – such as moving a protected resource to a different Cloudflare account or removing a required catalog token – cannot be bypassed with `--override-loss-protection`.
@@ -115,7 +115,7 @@ Independent resources deploy concurrently up to `--concurrency <count>`. Pass `-
 To tear down every resource tracked in a stage in reverse dependency order, run [`notation destroy`](../cli/destroy.md):
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --stage dev --live")
+notation destroy --stage dev --live
 ```
 
 ## Stateless mode

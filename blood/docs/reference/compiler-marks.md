@@ -4,7 +4,7 @@ Notation Deploy replaces TypeScript JSDoc `@declaration` and `@resource` marks w
 
 ## Function derive rules
 
-`aws.Lambda`, `cloudflare.Worker`, `cloudflare.Object`, `cloudflare.Rpc`, and `cloudflare.Tail` share `notation.function_items` for adapter generation and parameter binding.
+`notation.aws.Lambda`, `notation.cloudflare.Worker`, `notation.cloudflare.Object`, `notation.cloudflare.Rpc`, and `notation.cloudflare.Tail` share `notation.function_items` for adapter generation and parameter binding.
 
 ### Generated IDs and service scoping
 
@@ -14,7 +14,7 @@ Without an explicit `id` option, `function_id` derives the resource ID from the 
 
 ### Parameter attributes
 
-Function parameters use `notation.ParamAttrs` via the owning derive's attribute namespace (such as `@aws.Lambda(...)`, `@cloudflare.Worker(...)`, or `@cloudflare.Object(...)`):
+Function parameters use `notation.ParamAttrs` via the owning derive's attribute namespace (such as `@notation.aws.Lambda(...)`, `@notation.cloudflare.Worker(...)`, or `@notation.cloudflare.Object(...)`):
 
 | Attribute | Source |
 | :--- | :--- |
@@ -31,7 +31,7 @@ At most one attribute may appear on a parameter. `header` and `cookie` apply onl
 Without attributes, parameters bind according to type:
 
 - **Raw request** – At most one parameter of type `notation.Request` is passed through unchanged with no attributes.
-- **Token claims** – On `aws.Lambda`, at most one parameter whose type implements `aws.Lambda` (derived via `aws.Claims`) decodes from `request.claims` with no attributes.
+- **Token claims** – On `notation.aws.Lambda`, at most one parameter whose type implements `notation.aws.Lambda` (derived via `notation.aws.Claims`) decodes from `request.claims` with no attributes.
 - **Plain URL parameters** – `str`, numeric scalars, `bool`, and `Option` of those types decode from `path` first and `query` second.
 - **JSON body** – At most one remaining non-plain parameter decodes as JSON from the request body. Optional body types are refused.
 
@@ -43,9 +43,9 @@ Functions may only declare `needs` on user services or the runtime services expl
 
 ## AWS attributes
 
-### `@derive(aws.Lambda)`
+### `@derive(notation.aws.Lambda)`
 
-Applies to functions and generates `<fn>.lambda()`, `<fn>.lambda_with(options)`, and `<fn>.handle(request)` returning `aws.Function<E, C>`. Allowed runtime services are `aws.Env` plus user services.
+Applies to functions and generates `<fn>.lambda()`, `<fn>.lambda_with(options)`, and `<fn>.handle(request)` returning `notation.aws.Function<E, C>`. Allowed runtime services are `notation.aws.Env` plus user services.
 
 | Option | Detail |
 | :--- | :--- |
@@ -53,14 +53,14 @@ Applies to functions and generates `<fn>.lambda()`, `<fn>.lambda_with(options)`,
 | `LambdaOptions.timeout` | Execution timeout from `1` to `900` seconds |
 | `LambdaOptions.memory` | Memory from `128` to `10240` MB |
 | `LambdaOptions.concurrency` | Optional reserved concurrent executions |
-| `LambdaOptions.env` | List of `(name, aws.Variable)` pairs |
+| `LambdaOptions.env` | List of `(name, notation.aws.Variable)` pairs |
 | `LambdaOptions.policy` | Additional IAM policy statements |
 
 When a function takes a single body parameter (aside from an optional `notation.Request` or claims), `E` equals that body type so SQS queues and EventBridge rules can subscribe it with compile-time type checking.
 
-### `@derive(aws.Queue)`
+### `@derive(notation.aws.Queue)`
 
-Applies to a top-level service declaring exactly one operation `fn send(msg: T)` and requires `@aws.Queue(id: "...")`. Generates `<S>.Sim`, `<S>.Live`, `<S>.queue()`, and `<S>.queue_with(options)`.
+Applies to a top-level service declaring exactly one operation `fn send(msg: T)` and requires `@notation.aws.Queue(id: "...")`. Generates `<S>.Sim`, `<S>.Live`, `<S>.queue()`, and `<S>.queue_with(options)`.
 
 | Option | Detail |
 | :--- | :--- |
@@ -76,11 +76,11 @@ Applies to a top-level service declaring exactly one operation `fn send(msg: T)`
 
 FIFO-only options require `fifo: .Some(true)`. Setting `fifo_throughput_limit: .Some(.PerMessageGroupId)` requires `deduplication_scope: .Some(.MessageGroup)`.
 
-Standalone queues declared with `aws.queue<T>(NamedQueueOptions)` accept the same fields plus a required `id`. `QueueNode.dead_letters` requires matching FIFO settings on both queues, and `QueueNode.subscribe_with` enforces `batch_size` ranges (`1`–`10` for FIFO, `1`–`10000` for standard) and forbids `maximum_batching_window` on FIFO queues.
+Standalone queues declared with `notation.aws.queue<T>(NamedQueueOptions)` accept the same fields plus a required `id`. `QueueNode.dead_letters` requires matching FIFO settings on both queues, and `QueueNode.subscribe_with` enforces `batch_size` ranges (`1`–`10` for FIFO, `1`–`10000` for standard) and forbids `maximum_batching_window` on FIFO queues.
 
-### `@derive(aws.EventBus)`
+### `@derive(notation.aws.EventBus)`
 
-Applies to a top-level service whose operations each take one struct parameter and return `()`, requiring `@aws.EventBus(id: "...")`. Generates `<S>.Bus`, `<S>.Sim`, `<S>.Live`, `<S>.event_bus()`, and `<S>.default_event_bus()`.
+Applies to a top-level service whose operations each take one struct parameter and return `()`, requiring `@notation.aws.EventBus(id: "...")`. Generates `<S>.Bus`, `<S>.Sim`, `<S>.Live`, `<S>.event_bus()`, and `<S>.default_event_bus()`.
 
 Each operation's PascalCase name becomes the EventBridge `detail-type`, and the first dot-separated segment of the service's full path becomes `source`. `Event.subscribe` accepts `RuleOptions`:
 
@@ -89,45 +89,45 @@ Each operation's PascalCase name becomes the EventBridge `detail-type`, and the 
 | `id` | Optional rule ID |
 | `enabled` | Defaults to `true` |
 | `retry` | Optional `RetryOptions` with `attempts` up to `185` and `age` from `60` to `86400` seconds |
-| `event_id` | Optional `aws.Text` envelope filter for event ID |
-| `version` | Optional `aws.Text` envelope filter for event version |
-| `time` | Optional `aws.Text` envelope filter for event timestamp |
-| `account` | Optional `aws.Text` envelope filter for AWS account ID |
-| `in_region` | Optional `aws.Text` envelope filter for AWS region |
-| `resources` | Optional `aws.Text` envelope filter for resource ARNs |
+| `event_id` | Optional `notation.aws.Text` envelope filter for event ID |
+| `version` | Optional `notation.aws.Text` envelope filter for event version |
+| `time` | Optional `notation.aws.Text` envelope filter for event timestamp |
+| `account` | Optional `notation.aws.Text` envelope filter for AWS account ID |
+| `in_region` | Optional `notation.aws.Text` envelope filter for AWS region |
+| `resources` | Optional `notation.aws.Text` envelope filter for resource ARNs |
 
-### `@derive(aws.Detail)`
+### `@derive(notation.aws.Detail)`
 
-Applies to structs used as EventBridge event details. Generates `<T>.Pattern` and `<T>.pattern(options)` returning `aws.Pattern<T>`, forwarding `@std.Json(rename: "...")` attributes onto the generated pattern struct.
+Applies to structs used as EventBridge event details. Generates `<T>.Pattern` and `<T>.pattern(options)` returning `notation.aws.Pattern<T>`, forwarding `@std.Json(rename: "...")` attributes onto the generated pattern struct.
 
 | Field type | Pattern option type |
 | :--- | :--- |
-| String | `aws.Text` |
-| Numeric scalar | `aws.Number<T>` |
-| Boolean or fieldless enum | `aws.Choice<T>` |
-| Nested detail struct | `aws.Pattern<T>` |
+| String | `notation.aws.Text` |
+| Numeric scalar | `notation.aws.Number<T>` |
+| Boolean or fieldless enum | `notation.aws.Choice<T>` |
+| Nested detail struct | `notation.aws.Pattern<T>` |
 
 `Option<T>` and `Vec<T>` unwrap to the option type of `T`. Other field types such as maps and enums with payloads are skipped.
 
 | Filter enum | Variants |
 | :--- | :--- |
-| `aws.Text` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf`, `.IsNot`, `.NoneOf`, `.StartsWith`, `.EndsWith`, `.Like` |
-| `aws.Number<T>` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf`, `.IsNot`, `.NoneOf`, `.Above`, `.AtLeast`, `.Below`, `.AtMost`, `.Between { from, to }` |
-| `aws.Choice<T>` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf` |
+| `notation.aws.Text` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf`, `.IsNot`, `.NoneOf`, `.StartsWith`, `.EndsWith`, `.Like` |
+| `notation.aws.Number<T>` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf`, `.IsNot`, `.NoneOf`, `.Above`, `.AtLeast`, `.Below`, `.AtMost`, `.Between { from, to }` |
+| `notation.aws.Choice<T>` | `.Any`, `.Exists`, `.Matches`, `.Is`, `.OneOf` |
 
 `pattern_of` resolves each field's wire name by checking `snake_case`, `camelCase`, `PascalCase`, and `kebab-case` against `std.Json` decoding of `T`.
 
-### `@derive(aws.Claims)`
+### `@derive(notation.aws.Claims)`
 
-Applies to structs representing authorizer JWT claims. Generates `claims_type()`, `from_token(claims)`, and `impl aws.Lambda for {T}` so Lambda derives recognize the struct as claims instead of a request body.
+Applies to structs representing authorizer JWT claims. Generates `claims_type()`, `from_token(claims)`, and `impl notation.aws.Lambda for {T}` so Lambda derives recognize the struct as claims instead of a request body.
 
-Use `@aws.Claims(name: "cognito:groups")` on a field to read a claim whose wire name differs from the field name. Supported field types are `str`, numeric scalars, `bool`, `Option` of those types, and `Vec<str>`. Missing `Vec<str>` claims decode as an empty list, and bracketed space-delimited strings like `[admin staff]` are split automatically.
+Use `@notation.aws.Claims(name: "cognito:groups")` on a field to read a claim whose wire name differs from the field name. Supported field types are `str`, numeric scalars, `bool`, `Option` of those types, and `Vec<str>`. Missing `Vec<str>` claims decode as an empty list, and bracketed space-delimited strings like `[admin staff]` are split automatically.
 
 ## Cloudflare attributes
 
-### `@derive(cloudflare.Worker)`
+### `@derive(notation.cloudflare.Worker)`
 
-Applies to fetch functions and generates `<fn>.worker(options)` and `<fn>.handle(request)` returning `cloudflare.Endpoint<E>`. Allowed runtime services are `cloudflare.Env` plus user services.
+Applies to fetch functions and generates `<fn>.worker(options)` and `<fn>.handle(request)` returning `notation.cloudflare.Endpoint<E>`. Allowed runtime services are `notation.cloudflare.Env` plus user services.
 
 | Option | Detail |
 | :--- | :--- |
@@ -138,50 +138,50 @@ Applies to fetch functions and generates `<fn>.worker(options)` and `<fn>.handle
 | `WorkerOptions.previews_enabled` | Optional preview URL toggle requiring `url: true` |
 | `WorkerOptions.observability` | `Observability` with `enabled` and `head_sampling_rate` in `0` to `1` |
 | `WorkerOptions.logpush` | Enables Logpush when `true` |
-| `WorkerOptions.bindings` | List of `(name, cloudflare.Binding)` pairs |
-| `WorkerOptions.methods` | Attached `cloudflare.Method` RPC or tail handlers |
+| `WorkerOptions.bindings` | List of `(name, notation.cloudflare.Binding)` pairs |
+| `WorkerOptions.methods` | Attached `notation.cloudflare.Method` RPC or tail handlers |
 | `WorkerOptions.tail_consumers` | IDs of other Workers receiving tail events |
 | `WorkerOptions.identity` | Optional `notation.Identity` for stateless Workers |
 
 Every Worker automatically includes the `nodejs_compat` compatibility flag.
 
-### `@derive(cloudflare.Kv)`
+### `@derive(notation.cloudflare.Kv)`
 
-Applies to a service declaring `fn get(key: str) -> Option<T>`, `fn put(key: str, value: T)`, or both, and requires `@cloudflare.Kv(id: "...")`. Generates `<S>.Sim`, `<S>.Live`, and `<S>.kv()`.
+Applies to a service declaring `fn get(key: str) -> Option<T>`, `fn put(key: str, value: T)`, or both, and requires `@notation.cloudflare.Kv(id: "...")`. Generates `<S>.Sim`, `<S>.Live`, and `<S>.kv()`.
 
 Nested services such as `ViewCounts.Read` share the outer service's KV namespace ID and offer, allowing read-only functions to bind the same namespace without exposing `put`.
 
-### `@derive(cloudflare.Object)`
+### `@derive(notation.cloudflare.Object)`
 
-Applies to a Durable Object fetch function and generates `<fn>.object(options)` and `<fn>.handle(request)` returning `cloudflare.DurableObject`. Allowed runtime services are `cloudflare.Env`, `cloudflare.Storage`, and user services.
+Applies to a Durable Object fetch function and generates `<fn>.object(options)` and `<fn>.handle(request)` returning `notation.cloudflare.DurableObject`. Allowed runtime services are `notation.cloudflare.Env`, `notation.cloudflare.Storage`, and user services.
 
 | Option | Detail |
 | :--- | :--- |
 | `ObjectOptions.id` | Stable namespace ID kept across renames or moves |
 | `ObjectOptions.class_name` | Exported class name other than `"default"` |
 | `ObjectOptions.host` | Worker ID exporting and hosting the class |
-| `ObjectOptions.methods` | Attached `cloudflare.Method` RPC handlers |
+| `ObjectOptions.methods` | Attached `notation.cloudflare.Method` RPC handlers |
 | `ObjectOptions.protect` | Defaults to `true` to guard against accidental deletion |
-| `ObjectOptions.container` | Optional `cloudflare.Container` configuration |
+| `ObjectOptions.container` | Optional `notation.cloudflare.Container` configuration |
 
 `ObjectOptions.methods` cannot include a tail handler; declare tail handlers on the hosting Worker instead.
 
-### `@derive(cloudflare.Rpc)`
+### `@derive(notation.cloudflare.Rpc)`
 
 Applies to functions with JSON-serializable positional arguments and a JSON return value (or `()`). Generates `<fn>.rpc()`, `<fn>.rpc_with(options)`, `<fn>.call(args...)`, and `<fn>.handle(request)`.
 
 | Property | Detail |
 | :--- | :--- |
-| Allowed services | `cloudflare.Env`, `cloudflare.Storage`, plus user services |
+| Allowed services | `notation.cloudflare.Env`, `notation.cloudflare.Storage`, plus user services |
 | Return restriction | Cannot return `notation.Response` |
 | Method name option | `RpcOptions.name` overrides the function name |
-| Client handle | `cloudflare.RpcCall<T>` with `.named()`, `.send()`, and `.send_to()` |
+| Client handle | `notation.cloudflare.RpcCall<T>` with `.named()`, `.send()`, and `.send_to()` |
 
-`cloudflare.Storage` is allowed only when the RPC method is attached to a Durable Object, not a plain Worker. Reserved runtime names (`constructor`, `prototype`, `__proto__`, `dup`, `then`, `fetch`, `connect`, `alarm`, `webSocketMessage`, `webSocketClose`, `webSocketError`, `tail`, `tailStream`, `queue`, `scheduled`, `email`, `ctx`, `env`) are refused.
+`notation.cloudflare.Storage` is allowed only when the RPC method is attached to a Durable Object, not a plain Worker. Reserved runtime names (`constructor`, `prototype`, `__proto__`, `dup`, `then`, `fetch`, `connect`, `alarm`, `webSocketMessage`, `webSocketClose`, `webSocketError`, `tail`, `tailStream`, `queue`, `scheduled`, `email`, `ctx`, `env`) are refused.
 
-### `@derive(cloudflare.Tail)`
+### `@derive(notation.cloudflare.Tail)`
 
-Applies to a function taking a single `Vec<T>` parameter (typically `Vec<cloudflare.TailEvent>`) and returning `()`. Generates `<fn>.tail()` and `<fn>.handle(request)`. Tail handlers allow `cloudflare.Env` plus user services and must be attached to a Worker, never a Durable Object.
+Applies to a function taking a single `Vec<T>` parameter (typically `Vec<notation.cloudflare.TailEvent>`) and returning `()`. Generates `<fn>.tail()` and `<fn>.handle(request)`. Tail handlers allow `notation.cloudflare.Env` plus user services and must be attached to a Worker, never a Durable Object.
 
 ## JSON and error attributes
 

@@ -4,18 +4,18 @@ In Notation Deploy, infrastructure code runs locally to register resources into 
 
 ## Colocated compute
 
-Annotate functions in `runtime/` with `@derive(aws.Lambda)` or `@derive(cloudflare.Worker)` to generate declaration helpers alongside each handler's runtime entry point.
+Annotate functions in `runtime/` with `@derive(notation.aws.Lambda)` or `@derive(notation.cloudflare.Worker)` to generate declaration helpers alongside each handler's runtime entry point.
 
 ### AWS Lambda
 
-`@derive(aws.Lambda)` generates `lambda()`, `lambda_with(options)`, and `handle(request)` for the function. Mount the returned handle onto an API Gateway route or queue subscription in `infra/`:
+`@derive(notation.aws.Lambda)` generates `lambda()`, `lambda_with(options)`, and `handle(request)` for the function. Mount the returned handle onto an API Gateway route or queue subscription in `infra/`:
 
 ::code-group
 
 ```blood [runtime/checkout.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
@@ -30,9 +30,9 @@ pub fn checkout(
 ```blood [infra/shop.blood]
 namespace shop
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
-    let api = aws.api(id: "shop")
+    let api = notation.aws.api(id: "shop")
     api.get("/prices/{item}", runtime.price.lambda())
     api.post("/orders", runtime.checkout.lambda_with(timeout: .Some(10), memory: .Some(256)))
 }
@@ -44,13 +44,13 @@ Pass the returned `Function<E>` handle directly to `api.post` or `queue.subscrib
 
 ### Cloudflare Worker
 
-`@derive(cloudflare.Worker)` generates `worker(options)` for declaring a Worker with explicit `cloudflare.WorkerOptions`:
+`@derive(notation.cloudflare.Worker)` generates `worker(options)` for declaring a Worker with explicit `notation.cloudflare.WorkerOptions`:
 
 ```blood [infra/views.blood]
 namespace shop
 
-pub fn infra() needs { cloudflare.Infra } {
-    let options = cloudflare.WorkerOptions {
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let options = notation.cloudflare.WorkerOptions {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     }
     runtime.views.record.worker(options)
@@ -69,10 +69,10 @@ Write normal generic Blood functions in `infra/` to bundle recurring resource pa
 namespace shop
 
 pub fn consume<T>(
-    queue: aws.QueueNode<T>,
-    handler: aws.Function<T>,
-) needs { aws.Infra } {
-    let failed = aws.queue<T>(
+    queue: notation.aws.QueueNode<T>,
+    handler: notation.aws.Function<T>,
+) needs { notation.aws.Infra } {
+    let failed = notation.aws.queue<T>(
         id: "${queue.id}-failed",
         fifo: queue.fifo,
     )
@@ -98,7 +98,7 @@ When a handler lists `needs { shop.Orders }`, Deploy matches that service agains
 
 ## Prebuilt bundles
 
-Use `aws.lambda` or `cloudflare.worker` in `infra/` when deploying JavaScript, TypeScript, zip archives, or externally built handlers:
+Use `notation.aws.lambda` or `notation.cloudflare.worker` in `infra/` when deploying JavaScript, TypeScript, zip archives, or externally built handlers:
 
 ::code-group
 
@@ -109,7 +109,7 @@ let legacy_bundle = notation.bundle(
     entry: "external/legacy-orders.ts",
 )
 
-let legacy = aws.lambda(
+let legacy = notation.aws.lambda(
     id: "legacy-orders",
     code: .Bundle(legacy_bundle),
     timeout: .Some(15),
@@ -123,10 +123,10 @@ let webhooks_bundle = notation.bundle(
     entry: "external/webhooks.ts",
 )
 
-let webhooks = cloudflare.worker(
+let webhooks = notation.cloudflare.worker(
     "webhooks",
     .Bundle(webhooks_bundle),
-    cloudflare.WorkerOptions {
+    notation.cloudflare.WorkerOptions {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     },
 )
@@ -134,7 +134,7 @@ let webhooks = cloudflare.worker(
 
 ::
 
-`aws.lambda` also accepts `.File(path)` and `.Zip(path)`. `cloudflare.worker` also accepts `.File(path)` and `.Entrypoint` for Blood RPC Workers without a fetch handler.
+`notation.aws.lambda` also accepts `.File(path)` and `.Zip(path)`. `notation.cloudflare.worker` also accepts `.File(path)` and `.Entrypoint` for Blood RPC Workers without a fetch handler.
 
 Use `add_env` and `add_policy` on AWS `Function` handles, or `add_bindings` on Cloudflare `Endpoint` handles, to contribute extra configuration after declaration.
 

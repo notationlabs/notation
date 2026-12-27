@@ -6,12 +6,12 @@ Deploying either resource requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API
 
 ## Declare a namespace
 
-Declare a namespace with `cloudflare.artifacts_namespace` inside an infrastructure function that `needs { cloudflare.Infra }`:
+Declare a namespace with `notation.cloudflare.artifacts_namespace` inside an infrastructure function that `needs { notation.cloudflare.Infra }`:
 
 ```blood [infra/repositories.blood]
-pub fn declare_repositories() needs { cloudflare.Infra } {
+pub fn declare_repositories() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let agents = cloudflare.artifacts_namespace(
+    let agents = notation.cloudflare.artifacts_namespace(
         id: "namespace:agents",
         name: "$prefix--agents",
         jurisdiction: .Eu,
@@ -30,9 +30,9 @@ Call `repository` on the namespace handle to declare an empty repository and cap
 ::code-group
 
 ```blood [infra/repositories.blood]
-pub fn declare_repositories() needs { cloudflare.Infra } {
+pub fn declare_repositories() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let agents = cloudflare.artifacts_namespace(
+    let agents = notation.cloudflare.artifacts_namespace(
         id: "namespace:agents",
         name: "$prefix--agents",
         jurisdiction: .Eu,
@@ -101,7 +101,7 @@ Removing a declaration and deploying, or running `notation destroy --live`, dele
 
 ### ArtifactsNamespace
 
-`cloudflare.artifacts_namespace(options: ArtifactsOptions) -> ArtifactsNamespace` declares `cloudflare/artifacts/ArtifactsNamespace`. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and returns a handle with `ns.name()` exposing the `Namespace` output.
+`notation.cloudflare.artifacts_namespace(options: ArtifactsOptions) -> ArtifactsNamespace` declares `cloudflare/artifacts/ArtifactsNamespace`. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and returns a handle with `ns.name()` exposing the `Namespace` output.
 
 | Option | Description |
 | :--- | :--- |
@@ -115,7 +115,7 @@ Removing a declaration and deploying, or running `notation destroy --live`, dele
 
 ### ArtifactsJurisdiction
 
-`cloudflare.ArtifactsJurisdiction` selects where Cloudflare stores and processes repository data:
+`notation.cloudflare.ArtifactsJurisdiction` selects where Cloudflare stores and processes repository data:
 
 | Variant | Description |
 | :--- | :--- |

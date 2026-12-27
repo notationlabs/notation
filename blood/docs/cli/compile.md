@@ -7,14 +7,14 @@
 Run `notation compile` from your project root:
 
 ```sh [Terminal]
-@pm.run("notation", "compile")
+notation compile
 ```
 
 Pass `--stage` or `--config` to compile for a non-default stage or project file:
 
 ```sh [Terminal]
-@pm.run("notation", "compile --stage dev")
-@pm.run("notation", "compile --config app/package.blood --stage prod")
+notation compile --stage dev
+notation compile --config package.blood --stage prod
 ```
 
 ## Options
@@ -63,8 +63,8 @@ Preview commands without `--live` write their declaration program to `.notation/
 After compiling for the intended environment, reuse the build in [`notation graph`](./graph.md) or a live [`notation deploy`](./deploy.md):
 
 ```sh [Terminal]
-@pm.run("notation", "compile --stage prod")
-@pm.run("notation", "deploy --stage prod --live --no-compile")
+notation compile --stage prod
+notation deploy --stage prod --live --no-compile
 ```
 
 | Command | Behavior |

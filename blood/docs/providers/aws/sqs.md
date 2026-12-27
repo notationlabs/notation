@@ -23,8 +23,8 @@ pub struct Receipt {
     pub status: str
 }
 
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
@@ -34,14 +34,14 @@ pub service Orders {
 namespace orders.runtime
 
 /// Accepts an order and queues it for fulfilment.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn create_order(order: orders.Order) -> orders.Receipt needs { orders.Orders } {
     orders.Orders.send(order)
     orders.Receipt { order_id: order.order_id.clone(), status: "accepted" }
 }
 
 /// Processes one queued order message.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn fulfill(order: orders.Order) -> str {
     "fulfilled ${order.order_id}"
 }
@@ -50,12 +50,12 @@ pub fn fulfill(order: orders.Order) -> str {
 ```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
     let fulfill = runtime.fulfill.lambda_with(timeout: .Some(30))
     orders.subscribe(fulfill)
 
-    let api = aws.api(id: "orders")
+    let api = notation.aws.api(id: "orders")
     api.post("/orders", runtime.create_order.lambda())
 }
 ```
@@ -70,14 +70,14 @@ The service ID `orders` identifies the queue across deployments. Changing that I
 
 Deploy configures every SQS event source mapping with `ReportBatchItemFailures`. Your Blood handler processes one message at a time, and any failed message is reported back to SQS in `batchItemFailures` so Lambda deletes valid messages from the same batch while retrying only the failures.
 
-A consumer function must accept the queue's message type. For scalar message bodies such as `u64` or `str`, annotate the parameter with `@aws.Lambda(body: true)`. Take `notation.Request` to inspect the original SQS record in `request.event`.
+A consumer function must accept the queue's message type. For scalar message bodies such as `u64` or `str`, annotate the parameter with `@notation.aws.Lambda(body: true)`. Take `notation.Request` to inspect the original SQS record in `request.event`.
 
 Use `subscribe_with()` to tune batching and polling concurrency:
 
 ```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue()
     let fulfill = runtime.fulfill.lambda_with(timeout: .Some(30))
     orders.subscribe_with(
@@ -95,17 +95,17 @@ When a producer using the live `Orders.Live` layer fails to send a message to SQ
 
 ## Dead-letter queues
 
-Use `aws.queue<T>(...)` to declare a queue that functions do not send to directly, then attach it with `dead_letters()`. Write a helper function to keep the message type and FIFO setting consistent:
+Use `notation.aws.queue<T>(...)` to declare a queue that functions do not send to directly, then attach it with `dead_letters()`. Write a helper function to keep the message type and FIFO setting consistent:
 
 ```blood [infra/consume.blood]
 namespace orders
 
 /// Subscribes a handler to a queue and moves messages that fail 3 times to a dead-letter queue.
 pub fn consume<T>(
-    queue: aws.QueueNode<T>,
-    handler: aws.Function<T>,
-) needs { aws.Infra } {
-    let failed = aws.queue<T>(
+    queue: notation.aws.QueueNode<T>,
+    handler: notation.aws.Function<T>,
+) needs { notation.aws.Infra } {
+    let failed = notation.aws.queue<T>(
         id: "${queue.id}-failed",
         fifo: queue.fifo,
     )
@@ -114,12 +114,12 @@ pub fn consume<T>(
 }
 ```
 
-Primary and dead-letter queues must both be standard or both be FIFO; Deploy refuses mismatched pairs at plan time. If a function needs to send directly to a secondary queue, declare a separate `@derive(aws.Queue)` service for it.
+Primary and dead-letter queues must both be standard or both be FIFO; Deploy refuses mismatched pairs at plan time. If a function needs to send directly to a secondary queue, declare a separate `@derive(notation.aws.Queue)` service for it.
 
 Test retry and dead-letter routing locally with `sim`. The simulator runs retries immediately until the message moves to the dead-letter queue:
 
 ```sh [Terminal]
-@pm.run("sim", "POST /orders", "{\"order_id\":\"ord_1\",\"quantity\":2}")
+sim POST /orders '{"order_id":"ord_1","quantity":2}'
 ```
 
 ## FIFO queues
@@ -129,7 +129,7 @@ Set `fifo: .Some(true)` to preserve message ordering and optionally enable conte
 ```blood [infra/ledger.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let ledger = Ledger.queue_with(
         fifo: .Some(true),
         content_based_deduplication: .Some(true),
@@ -153,9 +153,9 @@ When an external function sends to or reads from a queue, bind `queue.url()` int
 ```blood [infra/external.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue()
-    let worker = aws.lambda_for<Order>(
+    let worker = notation.aws.lambda_for<Order>(
         id: "external-worker",
         code: .File("external/worker.mjs"),
         env: [("ORDERS_QUEUE_URL", .Output(orders.url()))],
@@ -169,20 +169,20 @@ pub fn infra() needs { aws.Infra } {
 
 ### Derive outputs
 
-`@derive(aws.Queue)` with `@aws.Queue(id: "...")` on a top-level service with one `fn send(message: T)` operation generates:
+`@derive(notation.aws.Queue)` with `@notation.aws.Queue(id: "...")` on a top-level service with one `fn send(message: T)` operation generates:
 
 | Item | Description |
 | :--- | :--- |
 | `{Service}.Sim` | Simulator layer emitting a `Send` effect |
 | `{Service}.Live` | Live Lambda layer calling `AmazonSQS.SendMessage` |
-| `{Service}.queue()` | Declares the queue with default `aws.QueueOptions` |
-| `{Service}.queue_with(options)` | Declares the queue with custom `aws.QueueOptions` |
+| `{Service}.queue()` | Declares the queue with default `notation.aws.QueueOptions` |
+| `{Service}.queue_with(options)` | Declares the queue with custom `notation.aws.QueueOptions` |
 
 The live layer reads the queue URL from the environment variable named by replacing `-` with `_` in the queue `id`.
 
 ### Queue options
 
-`aws.QueueOptions` configures `{Service}.queue_with(...)`, and `aws.NamedQueueOptions` adds a required `id: str` field for `aws.queue<T>(...)`:
+`notation.aws.QueueOptions` configures `{Service}.queue_with(...)`, and `notation.aws.NamedQueueOptions` adds a required `id: str` field for `notation.aws.queue<T>(...)`:
 
 | Option | Description |
 | :--- | :--- |
@@ -208,7 +208,7 @@ Removing an optional queue attribute in a later deploy resets that attribute to 
 
 ### FIFO enums and validation
 
-`aws.DeduplicationScope` and `aws.FifoThroughputLimit` select FIFO behavior:
+`notation.aws.DeduplicationScope` and `notation.aws.FifoThroughputLimit` select FIFO behavior:
 
 | Enum variant | Description |
 | :--- | :--- |
@@ -221,7 +221,7 @@ Setting `content_based_deduplication`, `deduplication_scope`, or `fifo_throughpu
 
 ### QueueNode methods
 
-`aws.QueueNode<T>` derives `Copy` and exposes `id`, `fifo`, and these methods:
+`notation.aws.QueueNode<T>` derives `Copy` and exposes `id`, `fifo`, and these methods:
 
 | Method | Description |
 | :--- | :--- |
@@ -230,11 +230,11 @@ Setting `content_based_deduplication`, `deduplication_scope`, or `fifo_throughpu
 | `queue.grant(actions)` | IAM `Allow` statement scoped to `QueueArn` |
 | `queue.dead_letters(failed, after: n)` | Contributes `RedrivePolicy` moving failed messages to `failed` |
 | `queue.subscribe(function)` | Creates an event source mapping with default options |
-| `queue.subscribe_with(function, options)` | Creates an event source mapping with `aws.SubscribeOptions` |
+| `queue.subscribe_with(function, options)` | Creates an event source mapping with `notation.aws.SubscribeOptions` |
 
 ### Subscribe options
 
-`aws.SubscribeOptions` configures `subscribe_with()`:
+`notation.aws.SubscribeOptions` configures `subscribe_with()`:
 
 | Option | Description |
 | :--- | :--- |
@@ -247,7 +247,7 @@ Setting `content_based_deduplication`, `deduplication_scope`, or `fifo_throughpu
 
 ### IAM actions
 
-`aws.SqsAction` variants accepted by `queue.grant(actions)`:
+`notation.aws.SqsAction` variants accepted by `queue.grant(actions)`:
 
 | Variant | IAM action |
 | :--- | :--- |

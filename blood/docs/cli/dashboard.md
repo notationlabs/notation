@@ -7,7 +7,7 @@
 Start the dashboard from your project root:
 
 ```sh [Terminal]
-@pm.run("notation", "dashboard")
+notation dashboard
 ```
 
 When ready, the server prints the local URL:
@@ -38,11 +38,11 @@ Without `--live`, a Blood project reads local preview records from `.notation/fa
 ::code-group
 
 ```sh [Terminal 1 (dashboard)]
-@pm.run("notation", "dashboard --stage dev")
+notation dashboard --stage dev
 ```
 
 ```sh [Terminal 2 (deploy)]
-@pm.run("notation", "deploy --stage dev")
+notation deploy --stage dev
 ```
 
 ::
@@ -54,7 +54,7 @@ Records from a deploy that finished before you opened the dashboard remain visib
 Pass `--live` to inspect real deployment state using the same app, stage, and storage settings as the deployment:
 
 ```sh [Terminal]
-@pm.run("notation", "dashboard --stage dev --live")
+notation dashboard --stage dev --live
 ```
 
 - For [shared state](../core/state.md#remote-state), the client connects read-only to the coordinator using the original state token.

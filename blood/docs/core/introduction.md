@@ -9,7 +9,7 @@ Notation Deploy is a framework for defining and deploying cloud infrastructure a
 
 ::facts
 
-- SDK: `@notation/blood`
+- Package: `notation`
 - Language: Blood 0.0.23
 - Deploys to: [AWS](../providers/aws/overview.md), [Cloudflare](../providers/cloudflare/overview.md)
 - State: SQLite or a shared Cloudflare store
@@ -24,14 +24,14 @@ A Deploy project separates files into **runtime** modules for colocated compute 
 
 ### Example: AWS API Gateway and SQS
 
-With `aws.Lambda` and `aws.Queue`, you define message types and queue operations in `shared/`, declare a handler with `needs` and `fails` in `runtime/`, and wire routes in `infra/`.
+With `notation.aws.Lambda` and `notation.aws.Queue`, you define message types and queue operations in `shared/`, declare a handler with `needs` and `fails` in `runtime/`, and wire routes in `infra/`.
 
 ::code-group
 
 ```blood [runtime/checkout.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
@@ -46,9 +46,9 @@ pub fn checkout(
 ```blood [infra/shop.blood]
 namespace shop
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
-    let api = aws.api(id: "shop")
+    let api = notation.aws.api(id: "shop")
     api.post("/orders", runtime.checkout.lambda())
 }
 ```
@@ -72,8 +72,8 @@ pub struct Receipt {
 ```blood [shared/services.blood]
 namespace shop
 
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
@@ -91,9 +91,8 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
         name: "shop",
         default_stage: "dev",
         state: .Some(store),
-        typescript_cli: "../node_modules/.bin/notation",
     }
-    provide { aws.Provider.Program, notation.Infra.Program(app) } {
+    provide { notation.aws.Provider.Program, notation.Infra.Program(app) } {
         infra()
     }
 }
@@ -105,21 +104,21 @@ The same `needs { shop.Orders }` tells the Blood compiler what layer to supply a
 
 ### Example: Cloudflare Worker
 
-With `cloudflare.Worker` and `cloudflare.Kv`, handlers declare KV access as a Blood service and Deploy attaches the binding automatically.
+With `notation.cloudflare.Worker` and `notation.cloudflare.Kv`, handlers declare KV access as a Blood service and Deploy attaches the binding automatically.
 
 ::code-group
 
 ```blood [runtime/views.blood]
 namespace shop.runtime.views
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
     let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
     shop.ViewCounts.put(visit.page, total)
     total
 }
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
     shop.ViewCounts.Read.get(page) ?? 0
 }
@@ -128,8 +127,8 @@ pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
 ```blood [infra/views.blood]
 namespace shop
 
-pub fn infra() needs { cloudflare.Infra } {
-    let options = cloudflare.WorkerOptions {
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let options = notation.cloudflare.WorkerOptions {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     }
     runtime.views.record.worker(options)
@@ -141,15 +140,15 @@ pub fn infra() needs { cloudflare.Infra } {
 ```blood [shared/services.blood]
 namespace shop
 
-@derive(cloudflare.Kv)
-@cloudflare.Kv(id: "view-counts")
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
 pub service ViewCounts {
     fn get(page: str) -> Option<u64>
     fn put(page: str, count: u64)
 }
 
-@derive(cloudflare.Kv)
-@cloudflare.Kv(id: "view-counts")
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
 pub service ViewCounts.Read {
     fn get(page: str) -> Option<u64>
 }
@@ -176,7 +175,7 @@ If a network failure or crash interrupts a run, run the same command again. Depl
 
 ## Supported providers
 
-The `@notation/blood` SDK includes AWS and Cloudflare resource declarations alongside credential integrations through the companion provider packages:
+The package `notation` includes AWS and Cloudflare resource declarations alongside credential integrations through the companion provider packages:
 
 ::table{open stack}
 
@@ -189,4 +188,4 @@ The `@notation/blood` SDK includes AWS and Cloudflare resource declarations alon
 
 ::
 
-`@notation/blood` also supports file and zip artifacts, environment variables, and `.env` state tokens.
+`notation` also supports file and zip artifacts, environment variables, and `.env` state tokens.

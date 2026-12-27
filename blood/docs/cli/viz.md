@@ -7,14 +7,14 @@
 Run `notation viz` from your project root:
 
 ```sh [Terminal]
-@pm.run("notation", "viz")
+notation viz
 ```
 
 Pass `--stage` or `--config` to target a non-default stage or project file:
 
 ```sh [Terminal]
-@pm.run("notation", "viz --stage dev")
-@pm.run("notation", "viz --config app/package.blood --stage prod")
+notation viz --stage dev
+notation viz --config package.blood --stage prod
 ```
 
 The command prints only the `https://mermaid.live/view#pako:...` URL to standard output. It does not print raw Mermaid source or open a browser automatically.

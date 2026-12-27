@@ -6,39 +6,39 @@ Deploying Containers requires a Cloudflare **Workers Paid** plan with Containers
 
 ## Attach a container to a Durable Object
 
-Pair a `Dockerfile`, an object handler that manages startup and forwards traffic with `cloudflare.container`, and an infrastructure declaration configuring sizing and placement:
+Pair a `Dockerfile`, an object handler that manages startup and forwards traffic with `notation.cloudflare.container`, and an infrastructure declaration configuring sizing and placement:
 
 ::code-group
 
-```blood [app/runtime/runner.blood]
+```blood [runtime/runner.blood]
 namespace jobs.runtime
 
-@derive(cloudflare.Object)
+@derive(notation.cloudflare.Object)
 pub fn runner(request: notation.Request) -> notation.Response
-    needs { cloudflare.Storage }
-    fails { cloudflare.container.Unavailable } {
-    if !cloudflare.container.running()? {
+    needs { notation.cloudflare.Storage }
+    fails { notation.cloudflare.container.Unavailable } {
+    if !notation.cloudflare.container.running()? {
         let env: Map<str, str> = Map.new()
         env.insert("LOG_LEVEL", "info")
-        cloudflare.container.start(.{ env })?
+        notation.cloudflare.container.start(.{ env })?
     }
-    cloudflare.container.set_inactivity_timeout(60_000)?
-    cloudflare.container.fetch(8080, "http://job/run", request) catch {
-        cloudflare.container.Unavailable { .. } => notation.Response { status: 503 },
+    notation.cloudflare.container.set_inactivity_timeout(60_000)?
+    notation.cloudflare.container.fetch(8080, "http://job/run", request) catch {
+        notation.cloudflare.container.Unavailable { .. } => notation.Response { status: 503 },
     }
 }
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn api(job_id: str, request: notation.Request) -> notation.Response
-    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
-    cloudflare.object_fetch("JOBS", job_id, "https://jobs.local/", request)?
+    needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
+    notation.cloudflare.object_fetch("JOBS", job_id, "https://jobs.local/", request)?
 }
 ```
 
-```blood [app/infra/runner.blood]
+```blood [infra/runner.blood]
 namespace jobs
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let jobs = runtime.runner.object(
         id: "jobs",
         class_name: "Job",
@@ -73,15 +73,15 @@ CMD ["node", "server.mjs"]
 
 `context` and optional `dockerfile` paths resolve relative to the project root. Omit `dockerfile` to use `Dockerfile` inside `context`. Keep build contexts containing symlinks outside the Blood package directory.
 
-For a JavaScript or TypeScript Durable Object class, pass the same `container` field to `cloudflare.durable_object(id: "jobs", class_name: "Job", container: .Some(...))` and bind it on the hosting `cloudflare.worker`.
+For a JavaScript or TypeScript Durable Object class, pass the same `container` field to `notation.cloudflare.durable_object(id: "jobs", class_name: "Job", container: .Some(...))` and bind it on the hosting `notation.cloudflare.worker`.
 
 ## Forward requests and manage lifecycle
 
-`cloudflare.container.running()` returns `true` while a container is still starting up and before its listening port opens. The example above catches `cloudflare.container.Unavailable` from `fetch` and answers HTTP 503 so callers can retry safe requests.
+`notation.cloudflare.container.running()` returns `true` while a container is still starting up and before its listening port opens. The example above catches `notation.cloudflare.container.Unavailable` from `fetch` and answers HTTP 503 so callers can retry safe requests.
 
 Call `set_inactivity_timeout(milliseconds)` to keep an idle container warm before Cloudflare stops it. Use `inspect()` to read the active image and labels, `signal(15)` to request shutdown, `monitor()` to wait for exit, and `destroy()` to terminate the process immediately.
 
-The local simulator does not run Docker; calls to `cloudflare.container` stop simulation with an error.
+The local simulator does not run Docker; calls to `notation.cloudflare.container` stop simulation with an error.
 
 ## Build hashing and registry push
 
@@ -106,13 +106,13 @@ Changing `network.mode` requires replacing the application. Removing a `containe
 
 ## Reference
 
-### `cloudflare.Container`
+### `notation.cloudflare.Container`
 
 Passed via `container: .Some(...)` on `ObjectOptions` or `DurableObjectOptions`:
 
 | Field | Description |
 | :--- | :--- |
-| `image` | Required `cloudflare.Image` build configuration |
+| `image` | Required `notation.cloudflare.Image` build configuration |
 | `max_instances` | Required maximum concurrent container instances |
 | `instance_type` | Preset sizing enum value |
 | `vcpu` | Custom vCPU count paired with `memory_mib` |
@@ -124,7 +124,7 @@ Passed via `container: .Some(...)` on `ObjectOptions` or `DurableObjectOptions`:
 
 Choose either `instance_type` or both `vcpu` and `memory_mib`, never both. `vcpu` requires at least `1.0` for custom sizing; use `instance_type` for smaller containers. `disk_mb` is accepted only when both `vcpu` and `memory_mib` are set.
 
-### `cloudflare.Image`
+### `notation.cloudflare.Image`
 
 | Field | Description |
 | :--- | :--- |
@@ -160,9 +160,9 @@ Choose either `instance_type` or both `vcpu` and `memory_mib`, never both. `vcpu
 
 Setting `assign_ipv4` or `assign_ipv6` to `.Predefined` implies `.Public` network mode. When `jurisdiction` is set, every region in `constraints.regions` must belong to it: `.EEUR` and `.WEUR` for `.Eu`, and `.ENAM` and `.WNAM` for `.Us` and `.Fedramp`.
 
-### `cloudflare.container` runtime functions
+### `notation.cloudflare.container` runtime functions
 
-All functions require `cloudflare.Storage` and fail with `cloudflare.container.Unavailable`:
+All functions require `notation.cloudflare.Storage` and fail with `notation.cloudflare.container.Unavailable`:
 
 | Function | Description |
 | :--- | :--- |

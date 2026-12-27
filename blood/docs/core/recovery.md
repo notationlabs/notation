@@ -7,7 +7,7 @@ When a live deploy or destroy stops partway, run the same command again. Notatio
 Re-run the same command for the same stage after fixing any underlying error:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live")
+notation deploy --stage prod --live
 ```
 
 Because both the Blood and TypeScript engines share the same state record format, you can retry an interrupted run with `--engine blood` or `--engine typescript`.
@@ -77,13 +77,13 @@ Run [`notation plan`](../cli/plan.md) without `@<hash>` first to print the ready
 ::code-group
 
 ```sh [AWS]
-@pm.run("notation", "plan --stage prod --live --replace sqs-queue:orders")
-@pm.run("notation", "deploy --stage prod --live --replace sqs-queue:orders@3a7f9c12")
+notation plan --stage prod --live --replace sqs-queue:orders
+notation deploy --stage prod --live --replace sqs-queue:orders@3a7f9c12
 ```
 
 ```sh [Cloudflare (protected resource)]
-@pm.run("notation", "plan --stage prod --live --replace kv:orders-kv")
-@pm.run("notation", "deploy --stage prod --live --replace kv:orders-kv@8e4d1b20 --override-loss-protection kv:orders-kv")
+notation plan --stage prod --live --replace kv:orders-kv
+notation deploy --stage prod --live --replace kv:orders-kv@8e4d1b20 --override-loss-protection kv:orders-kv
 ```
 
 ::
@@ -97,12 +97,12 @@ Supply a replacement value via an environment variable using `--credential <id>.
 ::code-group
 
 ```sh [Preview with plan]
-@pm.run("notation", "plan --stage prod --live --credential webhook-key.secret=WEBHOOK_KEY_SECRET")
+notation plan --stage prod --live --credential webhook-key.secret=WEBHOOK_KEY_SECRET
 ```
 
 ```sh [Apply with deploy]
 export WEBHOOK_KEY_SECRET="whsec_newly_issued_value"
-@pm.run("notation", "deploy --stage prod --live --credential webhook-key.secret@7b1e52c0=WEBHOOK_KEY_SECRET")
+notation deploy --stage prod --live --credential webhook-key.secret@7b1e52c0=WEBHOOK_KEY_SECRET
 ```
 
 ::

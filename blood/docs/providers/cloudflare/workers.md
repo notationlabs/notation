@@ -1,16 +1,16 @@
 # Workers
 
-Declare Cloudflare Workers in Blood with `@derive(cloudflare.Worker)` to compile handlers to WebAssembly, wire typed bindings and secrets, expose service RPC methods, and attach custom routes. Notation Deploy uploads each Worker with a generated JavaScript host module and performs create-first replacements.
+Declare Cloudflare Workers in Blood with `@derive(notation.cloudflare.Worker)` to compile handlers to WebAssembly, wire typed bindings and secrets, expose service RPC methods, and attach custom routes. Notation Deploy uploads each Worker with a generated JavaScript host module and performs create-first replacements.
 
 Deploying Workers requires `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` (see [Cloudflare Overview](./overview.md)).
 
 ## Handle requests with bindings
 
-Pair a shared JSON type, a Worker handler that needs `cloudflare.Env`, and an infrastructure declaration supplying bindings and a compatibility date:
+Pair a shared JSON type, a Worker handler that needs `notation.cloudflare.Env`, and an infrastructure declaration supplying bindings and a compatibility date:
 
 ::code-group
 
-```blood [app/shared/orders.blood]
+```blood [shared/orders.blood]
 namespace orders
 
 @derive(std.Json)
@@ -30,16 +30,16 @@ pub struct OrderSummary {
 }
 ```
 
-```blood [app/runtime/orders.blood]
+```blood [runtime/orders.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn orders(id: str) -> orders.OrderSummary
-    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
-    let cached = cloudflare.kv_get("CACHE", id)?
-    let receipt = cloudflare.r2_get("RECEIPTS", "$id.json")?
-    let limits = cloudflare.json<orders.Limits>("LIMITS")?
-    let signing_key = cloudflare.store_secret("WEBHOOK_SECRET")
+    needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
+    let cached = notation.cloudflare.kv_get("CACHE", id)?
+    let receipt = notation.cloudflare.r2_get("RECEIPTS", "$id.json")?
+    let limits = notation.cloudflare.json<orders.Limits>("LIMITS")?
+    let signing_key = notation.cloudflare.store_secret("WEBHOOK_SECRET")
     orders.OrderSummary {
         order_id: id,
         cached,
@@ -50,15 +50,15 @@ pub fn orders(id: str) -> orders.OrderSummary
 }
 ```
 
-```blood [app/infra/orders.blood]
+```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let cache = cloudflare.kv_namespace(id: "orders-cache", title: "$prefix--orders-cache")
-    let receipts = cloudflare.r2_bucket(id: "orders-receipts", name: "$prefix--orders-receipts")
+    let cache = notation.cloudflare.kv_namespace(id: "orders-cache", title: "$prefix--orders-cache")
+    let receipts = notation.cloudflare.r2_bucket(id: "orders-receipts", name: "$prefix--orders-receipts")
     let stripe_key = notation.env(id: "stripe-key", key: "STRIPE_SECRET_KEY")
-    let store = cloudflare.secrets_store("account-store")
+    let store = notation.cloudflare.secrets_store("account-store")
     let webhook = store.secret("webhook-signing-secret", notation.env(
         id: "webhook-secret", key: "WEBHOOK_SIGNING_SECRET",
     ))
@@ -83,7 +83,7 @@ pub fn infra() needs { cloudflare.Infra } {
 
 By default, a Worker derives its ID from its function path, such as `orders-orders`. Pass `id: .Some("orders")` in `WorkerOptions` to set an explicit ID of 1 to 63 lowercase letters, digits, or internal hyphens. Keep that ID stable when renaming the Blood function in an existing deployment.
 
-Handlers can accept scalar parameters from path or query values, headers and cookies via `@cloudflare.Worker(header: "...")`, or the full `notation.Request`. The generated host reads request bodies up to 1 MiB and responds with HTTP 413 for larger payloads.
+Handlers can accept scalar parameters from path or query values, headers and cookies via `@notation.cloudflare.Worker(header: "...")`, or the full `notation.Request`. The generated host reads request bodies up to 1 MiB and responds with HTTP 413 for larger payloads.
 
 ## Worker URLs
 
@@ -104,7 +104,7 @@ Set `previews_enabled: .Some(false)` to disable preview URLs while keeping the m
 
 Attach extra bindings after declaration with `add_bindings`, including a Worker's own `url()` output or bindings owned by another infrastructure module:
 
-```blood [app/infra/callbacks.blood]
+```blood [infra/callbacks.blood]
 orders_api.add_bindings([
     ("SELF_URL", .Output(orders_api.url())),
     ("WEBHOOKS", .Service("webhooks")),
@@ -117,7 +117,7 @@ Binding names must be distinct across both the initial declaration and every `ad
 
 Routes map a URL pattern in one of your Cloudflare zones to a Worker. Before deploying a route, confirm that the deploy token has **Workers Routes: Edit** on the zone and that the hostname has a proxied [DNS record](./dns.md).
 
-```blood [app/infra/routes.blood]
+```blood [infra/routes.blood]
 let zone_id = "023e105f4ecef8ad9ca31a8372d0c353"
 
 let _ = orders_api.route(
@@ -126,14 +126,14 @@ let _ = orders_api.route(
     pattern: "shop.example.com/orders/*",
 )
 
-let _ = cloudflare.workers_route(
+let _ = notation.cloudflare.workers_route(
     id: "route:orders-assets",
     zone_id: zone_id.clone(),
     pattern: "shop.example.com/orders/assets/*",
 )
 ```
 
-The second call omits `script` to bypass the broader Worker route for static assets. Pass `script: .Some("existing-worker")` to `cloudflare.workers_route` to send matching requests to a script outside this deployment.
+The second call omits `script` to bypass the broader Worker route for static assets. Pass `script: .Some("existing-worker")` to `notation.cloudflare.workers_route` to send matching requests to a script outside this deployment.
 
 Patterns accept an optional `http://` or `https://` scheme, a lowercase host, a path, and no port or query string. Wildcards may appear only at the start of the host or the end of the path. End a pattern with `*` to match requests carrying query strings.
 
@@ -146,34 +146,34 @@ Deploy rejects duplicate patterns already owned by another route ID in the same 
 
 ## Service RPC
 
-Derive `cloudflare.Rpc` on a Blood function to expose typed JSON RPC methods from a Worker. Use `.Entrypoint` with `cloudflare.worker` when the Worker exposes methods without an HTTP fetch handler, or pass `methods` to a regular `.worker` call:
+Derive `notation.cloudflare.Rpc` on a Blood function to expose typed JSON RPC methods from a Worker. Use `.Entrypoint` with `notation.cloudflare.worker` when the Worker exposes methods without an HTTP fetch handler, or pass `methods` to a regular `.worker` call:
 
 ::code-group
 
-```blood [app/runtime/pricing.blood]
+```blood [runtime/pricing.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Rpc)
+@derive(notation.cloudflare.Rpc)
 pub fn total_cents(unit_cents: u64, quantity: u64) -> u64 {
     unit_cents * quantity
 }
 ```
 
-```blood [app/runtime/checkout.blood]
+```blood [runtime/checkout.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn quote(unit_cents: u64, quantity: u64) -> u64
-    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
     total_cents.call(unit_cents, quantity).send("PRICING")?
 }
 ```
 
-```blood [app/infra/pricing.blood]
+```blood [infra/pricing.blood]
 namespace orders
 
-pub fn pricing_infra() needs { cloudflare.Infra } {
-    let _ = cloudflare.worker("pricing", .Entrypoint, .{
+pub fn pricing_infra() needs { notation.cloudflare.Infra } {
+    let _ = notation.cloudflare.worker("pricing", .Entrypoint, .{
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         url: false,
         methods: [runtime.total_cents.rpc()],
@@ -189,17 +189,17 @@ pub fn pricing_infra() needs { cloudflare.Infra } {
 
 `total_cents.call(unit_cents, quantity)` checks argument and return types at compile time. Call `total_cents.rpc_with(name: .Some("calculateTotal"))` on the server and `.named("calculateTotal")` on the call handle to keep a public RPC name stable when renaming a Blood function.
 
-To invoke an RPC method implemented in JavaScript, call `cloudflare.rpc<T>` directly:
+To invoke an RPC method implemented in JavaScript, call `notation.cloudflare.rpc<T>` directly:
 
-```blood [app/runtime/checkout.blood]
-let total = cloudflare.rpc<u64>(
+```blood [runtime/checkout.blood]
+let total = notation.cloudflare.rpc<u64>(
     "PRICING",
     "calculateTotal",
     [notation.value(1500u64), notation.value(3u64)],
 )?
 ```
 
-Arguments and return values travel as JSON. Reserved runtime names such as `fetch`, `tail`, `queue`, and `alarm` cannot be used as RPC method names. Remote failures or decoding mismatches return `cloudflare.BadBinding`.
+Arguments and return values travel as JSON. Reserved runtime names such as `fetch`, `tail`, `queue`, and `alarm` cannot be used as RPC method names. Remote failures or decoding mismatches return `notation.cloudflare.BadBinding`.
 
 ## Logs and tail events
 
@@ -213,26 +213,26 @@ Worker logs and uncaught exceptions can be routed through three options on `Work
 
 Every deploy writes all three settings from config and disables options omitted from config. Setting `observability: .{ enabled: true, head_sampling_rate: .Some(0.1) }` logs 10% of requests; omitting `head_sampling_rate` while enabled logs every request. Deploy rejects `head_sampling_rate` outside `0` to `1` or when `enabled` is `false`.
 
-To consume tail events in Blood, derive `cloudflare.Tail` on a function taking `Vec<cloudflare.TailEvent>` and register it in `methods`:
+To consume tail events in Blood, derive `notation.cloudflare.Tail` on a function taking `Vec<notation.cloudflare.TailEvent>` and register it in `methods`:
 
 ::code-group
 
-```blood [app/runtime/audit.blood]
+```blood [runtime/audit.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Tail)
-pub fn audit(events: Vec<cloudflare.TailEvent>) needs { cloudflare.Env } {
+@derive(notation.cloudflare.Tail)
+pub fn audit(events: Vec<notation.cloudflare.TailEvent>) needs { notation.cloudflare.Env } {
     for event in events {
-        cloudflare.kv_put("LOGS", "last-outcome", event.outcome)
+        notation.cloudflare.kv_put("LOGS", "last-outcome", event.outcome)
     }
 }
 ```
 
-```blood [app/infra/logging.blood]
+```blood [infra/logging.blood]
 namespace orders
 
-pub fn logging_infra(logs_kv: cloudflare.Namespace) needs { cloudflare.Infra } {
-    let _ = cloudflare.worker("log-sink", .Entrypoint, .{
+pub fn logging_infra(logs_kv: notation.cloudflare.Namespace) needs { notation.cloudflare.Infra } {
+    let _ = notation.cloudflare.worker("log-sink", .Entrypoint, .{
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         url: false,
         bindings: [("LOGS", .Kv(logs_kv))],
@@ -259,17 +259,17 @@ npx wrangler tail <script-name> --format pretty
 
 Bind `.WorkerLoader` to execute dynamically supplied JavaScript Workers inside an isolated sandbox:
 
-```blood [app/runtime/preview.blood]
+```blood [runtime/preview.blood]
 namespace orders.runtime
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn preview() -> notation.Response
-    needs { cloudflare.Env } fails { cloudflare.BadBinding } {
+    needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
     let modules: Map<str, str> = Map.new()
     modules.insert("main.js", r#"export default {
         fetch() { return new Response("Preview ready") }
     }"#)
-    let sandbox = cloudflare.DynamicWorker {
+    let sandbox = notation.cloudflare.DynamicWorker {
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         main_module: "main.js",
         modules,
@@ -284,22 +284,22 @@ Loaded Workers receive only the values in their `env` map. Outbound network acce
 
 ## External Workers
 
-Use `cloudflare.worker` with `.File` for a prebuilt ES module, or with `.Bundle` for a TypeScript/JavaScript [bundle](../../authoring/bundles.md) compiled with `platform: .Workerd`:
+Use `notation.cloudflare.worker` with `.File` for a prebuilt ES module, or with `.Bundle` for a TypeScript/JavaScript [bundle](../../authoring/bundles.md) compiled with `platform: .Workerd`:
 
-```blood [app/infra/external.blood]
+```blood [infra/external.blood]
 let webhook_bundle = notation.bundle(
     id: "webhook-ingest",
     platform: .Workerd,
     entry: "external/webhook-ingest.ts",
 )
 
-let _ = cloudflare.worker("webhook-ingest", .Bundle(webhook_bundle), .{
+let _ = notation.cloudflare.worker("webhook-ingest", .Bundle(webhook_bundle), .{
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
     url: false,
     bindings: [("SOURCE", .Text("stripe"))],
 })
 
-let _ = cloudflare.worker("legacy-router", .File("external/router.mjs"), .{
+let _ = notation.cloudflare.worker("legacy-router", .File("external/router.mjs"), .{
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
 })
 ```
@@ -314,7 +314,7 @@ For [stateless deployments](../../core/project-config.md), set `identity: .Some(
 
 ### `WorkerOptions`
 
-Passed to `<fn>.worker(options)` and `cloudflare.worker(id, code, options)`:
+Passed to `<fn>.worker(options)` and `notation.cloudflare.worker(id, code, options)`:
 
 | Option | Description |
 | :--- | :--- |
@@ -325,12 +325,12 @@ Passed to `<fn>.worker(options)` and `cloudflare.worker(id, code, options)`:
 | `previews_enabled` | Optional toggle for `workers.dev` preview URLs |
 | `observability` | `Observability` settings for Workers Logs |
 | `logpush` | Enables Logpush for `workers_trace_events` |
-| `bindings` | List of `(str, Binding)` pairs exposed on `cloudflare.Env` |
+| `bindings` | List of `(str, Binding)` pairs exposed on `notation.cloudflare.Env` |
 | `methods` | List of RPC or tail `Method` handlers |
 | `tail_consumers` | List of Worker IDs receiving this Worker's tail events |
 | `identity` | Optional `notation.Identity` for stateless deployments |
 
-`url` defaults to `true`, `logpush` defaults to `false`, and `compatibility_flags` always includes `"nodejs_compat"`. Do not set `id` in `WorkerOptions` when calling `cloudflare.worker`, which takes the ID as its first argument. `WorkerCode` accepts `.File(path)`, `.Bundle(bundle)`, or `.Entrypoint`.
+`url` defaults to `true`, `logpush` defaults to `false`, and `compatibility_flags` always includes `"nodejs_compat"`. Do not set `id` in `WorkerOptions` when calling `notation.cloudflare.worker`, which takes the ID as its first argument. `WorkerCode` accepts `.File(path)`, `.Bundle(bundle)`, or `.Entrypoint`.
 
 ### `Observability`
 
@@ -343,7 +343,7 @@ Passed to `<fn>.worker(options)` and `cloudflare.worker(id, code, options)`:
 
 ### `RouteOptions`
 
-Passed to `endpoint.route(options)` and `cloudflare.workers_route(options)`:
+Passed to `endpoint.route(options)` and `notation.cloudflare.workers_route(options)`:
 
 | Option | Description |
 | :--- | :--- |
@@ -352,7 +352,7 @@ Passed to `endpoint.route(options)` and `cloudflare.workers_route(options)`:
 | `pattern` | Lowercase host and path pattern with no port or query |
 | `script` | Optional external Worker script name |
 
-Omit `script` when calling `endpoint.route`, which binds the route to the Worker's `script_name()` output. In `cloudflare.workers_route`, omitting `script` creates a bypass route.
+Omit `script` when calling `endpoint.route`, which binds the route to the Worker's `script_name()` output. In `notation.cloudflare.workers_route`, omitting `script` creates a bypass route.
 
 ### `Binding` variants
 
@@ -376,26 +376,26 @@ Omit `script` when calling `endpoint.route`, which binds the route to the Worker
 
 Plain-text, JSON, output, joined, and derived bindings are stored in state and printed in plans; never pass credentials through them.
 
-### `cloudflare.Env` runtime functions
+### `notation.cloudflare.Env` runtime functions
 
 | Function | Description |
 | :--- | :--- |
-| `cloudflare.text(name)` | Reads a plain-text or secret string binding |
-| `cloudflare.json<T>(name)` | Decodes a JSON binding as `T` |
-| `cloudflare.version_metadata(name)` | Reads `id`, `tag`, and `timestamp` metadata |
-| `cloudflare.store_secret(name)` | Reads a Secrets Store secret value |
-| `cloudflare.kv_get(name, key, cache_ttl)` | Reads a KV key as `Option<str>` |
-| `cloudflare.kv_put(name, key, value)` | Writes a string value to KV |
-| `cloudflare.kv_delete(name, key)` | Removes a key from KV |
-| `cloudflare.fetch(name, url, request)` | Calls a service binding and returns `notation.Response` |
-| `cloudflare.object_fetch(name, object_name, url, request)` | Calls a named Durable Object instance |
-| `cloudflare.rpc<T>(binding, method, args)` | Invokes an untyped service RPC method |
-| `cloudflare.object_rpc<T>(binding, name, method, args)` | Invokes an untyped Durable Object RPC method |
-| `cloudflare.r2_list(name, options)` | Lists R2 objects returning `R2Page` |
-| `cloudflare.r2_head(name, key)` | Reads R2 object metadata as `Option<R2Object>` |
-| `cloudflare.r2_get(name, key)` | Downloads an R2 object as `Option<Vec<u8>>` |
-| `cloudflare.r2_put(name, key, bytes, options)` | Uploads bytes to R2 returning `R2Object` |
-| `cloudflare.r2_delete(name, key)` | Deletes an R2 object |
+| `notation.cloudflare.text(name)` | Reads a plain-text or secret string binding |
+| `notation.cloudflare.json<T>(name)` | Decodes a JSON binding as `T` |
+| `notation.cloudflare.version_metadata(name)` | Reads `id`, `tag`, and `timestamp` metadata |
+| `notation.cloudflare.store_secret(name)` | Reads a Secrets Store secret value |
+| `notation.cloudflare.kv_get(name, key, cache_ttl)` | Reads a KV key as `Option<str>` |
+| `notation.cloudflare.kv_put(name, key, value)` | Writes a string value to KV |
+| `notation.cloudflare.kv_delete(name, key)` | Removes a key from KV |
+| `notation.cloudflare.fetch(name, url, request)` | Calls a service binding and returns `notation.Response` |
+| `notation.cloudflare.object_fetch(name, object_name, url, request)` | Calls a named Durable Object instance |
+| `notation.cloudflare.rpc<T>(binding, method, args)` | Invokes an untyped service RPC method |
+| `notation.cloudflare.object_rpc<T>(binding, name, method, args)` | Invokes an untyped Durable Object RPC method |
+| `notation.cloudflare.r2_list(name, options)` | Lists R2 objects returning `R2Page` |
+| `notation.cloudflare.r2_head(name, key)` | Reads R2 object metadata as `Option<R2Object>` |
+| `notation.cloudflare.r2_get(name, key)` | Downloads an R2 object as `Option<Vec<u8>>` |
+| `notation.cloudflare.r2_put(name, key, bytes, options)` | Uploads bytes to R2 returning `R2Object` |
+| `notation.cloudflare.r2_delete(name, key)` | Deletes an R2 object |
 
 ### `DynamicWorker` options
 

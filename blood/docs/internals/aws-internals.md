@@ -33,7 +33,7 @@ flowchart TD
 
 ## Identity and session caching
 
-`aws.settings()` in `blood/packages/notation/aws/credentials.blood` selects credentials lazily on the first signed call, so a plan that makes no AWS requests never opens a profile.
+`notation.aws.settings()` in `blood/packages/notation/aws/credentials.blood` selects credentials lazily on the first signed call, so a plan that makes no AWS requests never opens a profile.
 
 | Environment state | Identity source |
 | :--- | :--- |
@@ -46,7 +46,7 @@ When using a profile, `from_profile()` clears any ambient `AWS_ACCESS_KEY_ID`, `
 
 ## Wire formats and error mapping
 
-Three helpers in `blood/packages/notation/aws/client.blood` construct `Call` values over `aws.send()`:
+Three helpers in `blood/packages/notation/aws/client.blood` construct `Call` values over `notation.aws.send()`:
 
 | Helper | Wire format |
 | :--- | :--- |

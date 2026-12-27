@@ -95,7 +95,7 @@ Pass the webhook URL and credential handle straight into an AWS Lambda consumer.
 
 ```blood [infra/orders.blood]
 let endpoint = orders_webhook("https://orders.example.com/webhooks")
-let _ = aws.lambda(
+let _ = notation.aws.lambda(
     id: "dispatch",
     code: .File("dispatch.mjs"),
     env: [

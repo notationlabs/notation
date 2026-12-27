@@ -8,7 +8,7 @@ You can [keep both languages in the same project](../../blood/docs/core/project-
 
 ## Try the other engine
 
-Build the native CLI from the same Notation checkout as the TypeScript packages. Follow the [Blood quickstart](../../blood/docs/core/quickstart.md) and put the binary on your path as `notation`. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
+[Install the native CLI](../../blood/docs/cli/overview.md#install) at the same version as your TypeScript packages. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
 
 From a TypeScript project, save two plans for the same stage.
 
@@ -39,8 +39,8 @@ export const orders = queue({
 ```
 
 ```blood [shared/services.blood]
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }

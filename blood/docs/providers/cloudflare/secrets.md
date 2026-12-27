@@ -2,15 +2,15 @@
 
 Manage Cloudflare Secrets Store entries and account API tokens in Blood, and bind credentials into [Workers](./workers.md) without writing plaintext secret values into state, plans, or error output.
 
-Grant `CLOUDFLARE_API_TOKEN` **Secrets Store: Edit** for `cloudflare.secrets_store` and `Store.secret`, and **Account API Tokens: Edit** for `cloudflare.account_token` (see [Cloudflare Overview](./overview.md)).
+Grant `CLOUDFLARE_API_TOKEN` **Secrets Store: Edit** for `notation.cloudflare.secrets_store` and `Store.secret`, and **Account API Tokens: Edit** for `notation.cloudflare.account_token` (see [Cloudflare Overview](./overview.md)).
 
 ## Choose a secret binding
 
 Cloudflare supports three secret flows in Notation Deploy (see [Secrets](../../core/secrets.md)):
 
-- **Direct Worker secret** – Bind a `notation.Credential` with `.Secret(cred)` on a Worker. The handler needs `cloudflare.Env` and reads `cloudflare.text("NAME")`. Best for credentials used by a single Worker.
-- **Secrets Store entry** – Store a `notation.Credential` in the account's shared store via `store.secret(...)` and bind `.StoreSecret(stored)` to one or more Workers. The handler reads `cloudflare.store_secret("NAME")`. Best for secrets shared across Workers.
-- **Account API token** – Mint a scoped Cloudflare API token with `cloudflare.account_token(...)`, then pass the returned `notation.Credential` to `.Secret(...)` or `store.secret(...)`.
+- **Direct Worker secret** – Bind a `notation.Credential` with `.Secret(cred)` on a Worker. The handler needs `notation.cloudflare.Env` and reads `notation.cloudflare.text("NAME")`. Best for credentials used by a single Worker.
+- **Secrets Store entry** – Store a `notation.Credential` in the account's shared store via `store.secret(...)` and bind `.StoreSecret(stored)` to one or more Workers. The handler reads `notation.cloudflare.store_secret("NAME")`. Best for secrets shared across Workers.
+- **Account API token** – Mint a scoped Cloudflare API token with `notation.cloudflare.account_token(...)`, then pass the returned `notation.Credential` to `.Secret(...)` or `store.secret(...)`.
 
 Plain text and JSON bindings appear in plans and state. Always pass credentials through `.Secret(...)` or `store.secret(...)`.
 
@@ -21,14 +21,14 @@ Declare a credential source such as `notation.env`, [1Password](../1password/sou
 ```blood [infra/secrets.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let stripe_key = notation.env(
         id: "stripe-key",
         key: "STRIPE_KEY",
         track: .Some(.Hmac),
     )
 
-    let api = cloudflare.worker("api", .File("index.mjs"),
+    let api = notation.cloudflare.worker("api", .File("index.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [("STRIPE_KEY", .Secret(stripe_key))],
     )
@@ -39,13 +39,13 @@ Use `api.add_bindings([("STRIPE_KEY", .Secret(stripe_key))])` to attach secret b
 
 ## Share a secret through Secrets Store
 
-Cloudflare permits one Secrets Store per account, shared across every app and stage in that account. Call `cloudflare.secrets_store(id)` to adopt the existing store or create `default_secrets_store`, then declare individual entries with `store.secret(...)`.
+Cloudflare permits one Secrets Store per account, shared across every app and stage in that account. Call `notation.cloudflare.secrets_store(id)` to adopt the existing store or create `default_secrets_store`, then declare individual entries with `store.secret(...)`.
 
 ```blood [infra/secrets.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
-    let store = cloudflare.secrets_store("account-store")
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let store = notation.cloudflare.secrets_store("account-store")
     let webhook_key = notation.env(
         id: "webhook-key",
         key: "WEBHOOK_KEY",
@@ -53,14 +53,14 @@ pub fn infra() needs { cloudflare.Infra } {
     )
     let shared_webhook = store.secret("webhook-secret", webhook_key)
 
-    let _ = cloudflare.worker("api", .File("index.mjs"),
+    let _ = notation.cloudflare.worker("api", .File("index.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [("WEBHOOK_SECRET", .StoreSecret(shared_webhook))],
     )
 }
 ```
 
-A Blood Worker handler reads the binding with `cloudflare.store_secret("WEBHOOK_SECRET")`. A JavaScript Worker calls `await env.WEBHOOK_SECRET.get()`.
+A Blood Worker handler reads the binding with `notation.cloudflare.store_secret("WEBHOOK_SECRET")`. A JavaScript Worker calls `await env.WEBHOOK_SECRET.get()`.
 
 - Secrets Store never returns secret values on read, so dashboard edits to a secret's value are not detected as drift. Deleting a secret outside Deploy shows up in `notation plan --live` and recreates it on deploy.
 - After writing a secret, Deploy waits up to 30 seconds for Cloudflare to move it from `pending` to `active` before deploying Workers that bind it.
@@ -69,17 +69,17 @@ A Blood Worker handler reads the binding with `cloudflare.store_secret("WEBHOOK_
 
 ## Provision an account API token
 
-`cloudflare.account_token` mints an account-owned Cloudflare API token with permission policies, optional IP filters, and optional UTC validity bounds. Pass the returned credential into a Worker secret or a Secrets Store entry.
+`notation.cloudflare.account_token` mints an account-owned Cloudflare API token with permission policies, optional IP filters, and optional UTC validity bounds. Pass the returned credential into a Worker secret or a Secrets Store entry.
 
 ```blood [infra/tokens.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
-    let store = cloudflare.secrets_store("account-store")
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let store = notation.cloudflare.secrets_store("account-store")
     let expires = (try std.time.parse_rfc3339("2028-01-01T00:00:00Z")).ok()
     let starts = (try std.time.parse_rfc3339("2026-01-01T00:00:00Z")).ok()
 
-    let reader = cloudflare.account_token(
+    let reader = notation.cloudflare.account_token(
         id: "kv-reader",
         policies: [
             .{
@@ -97,7 +97,7 @@ pub fn infra() needs { cloudflare.Infra } {
     )
 
     let shared = store.secret("kv-reader-secret", reader.clone())
-    let _ = cloudflare.worker("api", .File("index.mjs"),
+    let _ = notation.cloudflare.worker("api", .File("index.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [
             ("READER_TOKEN", .Secret(reader)),
@@ -131,7 +131,7 @@ In a stateless app, bind a deferred credential writer so the Worker receives a g
 ```blood [infra/login.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let token = notation.dotenv_secret(
         .Deferred,
         id: "access",
@@ -139,7 +139,7 @@ pub fn infra() needs { cloudflare.Infra } {
         key: "TOKEN",
     )
 
-    let _ = cloudflare.worker("login", .File("index.mjs"),
+    let _ = notation.cloudflare.worker("login", .File("index.mjs"),
         identity: .Some(.{ name: "orders-preview", owner: "orders" }),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         previews_enabled: .Some(false),
@@ -154,18 +154,18 @@ Keep `.env` untracked and ignored by Git. Use `.InitialSecret(source)` instead o
 
 ### Secrets Store
 
-`cloudflare.secrets_store(id)` requires `cloudflare.Infra` and returns a `cloudflare.Store` wrapping `{ id: notation.Id }`. Calling `store.secret(id, value)` requires `notation.Infra` and returns a `cloudflare.StoredSecret` wrapping `{ id: notation.Id }`.
+`notation.cloudflare.secrets_store(id)` requires `notation.cloudflare.Infra` and returns a `notation.cloudflare.Store` wrapping `{ id: notation.Id }`. Calling `store.secret(id, value)` requires `notation.Infra` and returns a `notation.cloudflare.StoredSecret` wrapping `{ id: notation.Id }`.
 
 | Function | Behavior |
 | :--- | :--- |
-| `cloudflare.secrets_store(id)` | Adopts the account store or creates `default_secrets_store` |
+| `notation.cloudflare.secrets_store(id)` | Adopts the account store or creates `default_secrets_store` |
 | `store.secret(id, value)` | Creates or updates a `"workers"`-scoped secret in the store |
 
 `value` must be a `notation.Credential` resolving to between `1` and `65536` UTF-8 bytes. Generated secret names are capped at `255` characters (see [Physical Names](../../core/physical-names.md)).
 
 ### Account tokens
 
-`cloudflare.account_token(options)` accepts `cloudflare.AccountToken`, requires `cloudflare.Infra`, and returns a `notation.Credential`:
+`notation.cloudflare.account_token(options)` accepts `notation.cloudflare.AccountToken`, requires `notation.cloudflare.Infra`, and returns a `notation.Credential`:
 
 | Option | Description |
 | :--- | :--- |
@@ -179,7 +179,7 @@ Keep `.env` untracked and ignored by Git. Use `.InitialSecret(source)` instead o
 
 ### Policy types
 
-These types configure `cloudflare.account_token`:
+These types configure `notation.cloudflare.account_token`:
 
 | Type | Fields |
 | :--- | :--- |

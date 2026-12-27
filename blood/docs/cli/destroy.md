@@ -9,13 +9,13 @@ Notation Deploy provides `notation destroy` to remove all tracked resources in a
 Name the stage explicitly when tearing down real infrastructure:
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --stage dev --live")
+notation destroy --stage dev --live
 ```
 
 Pass `--config` to target a project in another directory:
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --config apps/orders/package.blood --stage staging --live")
+notation destroy --config apps/orders/package.blood --stage staging --live
 ```
 
 Unlike TypeScript, the Blood CLI runs `destroy` in inspect mode without compiling handlers first, so broken handler builds do not block teardown. It acquires an exclusive hold on `<app>:<stage>` and prints deletion progress:
@@ -57,7 +57,7 @@ Without `--live`, Blood apps only clear local preview records in `.notation/fake
 In `--json` mode, `destroy` writes `"version": 1` NDJSON events to `stdout` and banners to `stderr`. Invoke the native binary directly from `app/` to pipe events cleanly:
 
 ```sh [Terminal]
-./.notation/sdk/bin/notation destroy --stage dev --live --json
+notation destroy --stage dev --live --json
 ```
 
 Each line on `stdout` represents one reconciler event:
@@ -99,7 +99,7 @@ Fix external references or empty buckets and catalogs before retrying `destroy`.
 If `destroy` stops partway through, run the same command again:
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --stage dev --live")
+notation destroy --stage dev --live
 ```
 
 The new run deletes the resources whose state records remain. After Ctrl-C or `SIGTERM`, the process releases the hold on exit so a re-run starts immediately. After a crash, wait up to 60 seconds for the hold lease to expire.

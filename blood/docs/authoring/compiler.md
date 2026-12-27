@@ -9,8 +9,8 @@ An order-processing flow splits into three pieces: a service declaring the queue
 ::code-group
 
 ```blood [shared/services.blood]
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
@@ -19,7 +19,7 @@ pub service Orders {
 ```blood [runtime/checkout.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
@@ -35,7 +35,7 @@ pub fn checkout(
 let orders = shop.Orders.queue_with(visibility_timeout: .Some(60))
 orders.subscribe(runtime.ship.lambda_with(timeout: .Some(30), memory: .Some(256)))
 
-let api = aws.api(id: "shop")
+let api = notation.aws.api(id: "shop")
 api.post("/orders", runtime.checkout.lambda())
 ```
 
@@ -43,8 +43,8 @@ api.post("/orders", runtime.checkout.lambda())
 
 Each derive generates the glue for its side of the boundary:
 
-- **`@derive(aws.Queue)`** – Generates `Orders.queue`, `Orders.queue_with`, `Orders.Sim`, and `Orders.Live`. Declaring the queue calls `notation.Infra.offer` so any Lambda needing `shop.Orders` automatically receives the queue URL environment variable and `sqs:SendMessage` IAM statement.
-- **`@derive(aws.Lambda)`** – Generates `checkout.lambda`, `checkout.lambda_with`, and `checkout.handle`. Infrastructure code wires the Lambda without reading ARNs or writing IAM policies by hand.
+- **`@derive(notation.aws.Queue)`** – Generates `Orders.queue`, `Orders.queue_with`, `Orders.Sim`, and `Orders.Live`. Declaring the queue calls `notation.Infra.offer` so any Lambda needing `shop.Orders` automatically receives the queue URL environment variable and `sqs:SendMessage` IAM statement.
+- **`@derive(notation.aws.Lambda)`** – Generates `checkout.lambda`, `checkout.lambda_with`, and `checkout.handle`. Infrastructure code wires the Lambda without reading ARNs or writing IAM policies by hand.
 
 Test both the accepted and rejected paths locally with [`sim`](../cli/sim.md) before deploying:
 
@@ -63,7 +63,7 @@ In TypeScript, `@notation/build` reads JSDoc marks and relies on a `"notation-ru
 | :--- | :--- |
 | Declaration mark | `@deriver` trait emitting `<fn>.<node>` |
 | Runtime entry | Generated `<fn>.handle` keeping the handler's `needs` row |
-| Environment access | `aws.Env` or `cloudflare.Env` service layers |
+| Environment access | `notation.aws.Env` or `notation.cloudflare.Env` service layers |
 | Target build | Generated `main` or Wasm entry points from `notation compile` |
 
 Built-in providers supply derives for compute, messaging, storage, and auth. See [Derive Attributes](../reference/compiler-marks.md) for the full list of AWS and Cloudflare attributes.
@@ -110,10 +110,10 @@ namespace acme
         notation.failed,
         notation.signature,
         std.Option,
-        aws.Function,
-        aws.Provider,
-        aws.LambdaOptions,
-        aws.LambdaOptions.default,
+        notation.aws.Function,
+        notation.aws.Provider,
+        notation.aws.LambdaOptions,
+        notation.aws.LambdaOptions.default,
         declare_job,
     ],
 )
@@ -124,11 +124,11 @@ pub fn derive_job(s: std.meta.Schema) -> std.meta.DerivePlan {
         notation.derive_function(s, .{
             name: "job",
             declare: "acme.declare_job",
-            handle: "aws.Function",
-            provider: "aws.Provider",
-            options: "aws.LambdaOptions",
-            default_options: .Some("aws.LambdaOptions.default"),
-            services: ["aws.Env"],
+            handle: "notation.aws.Function",
+            provider: "notation.aws.Provider",
+            options: "notation.aws.LambdaOptions",
+            default_options: .Some("notation.aws.LambdaOptions.default"),
+            services: ["notation.aws.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -138,9 +138,9 @@ pub fn derive_job(s: std.meta.Schema) -> std.meta.DerivePlan {
 pub fn declare_job<E>(
     default_id: str,
     signature: notation.Signature,
-    options: aws.LambdaOptions,
-) -> aws.Function<E> needs { aws.Infra } {
-    aws.declare_lambda<E, ()>(default_id, signature, options)
+    options: notation.aws.LambdaOptions,
+) -> notation.aws.Function<E> needs { notation.aws.Infra } {
+    notation.aws.declare_lambda<E, ()>(default_id, signature, options)
 }
 ```
 
@@ -157,7 +157,7 @@ Keep three constraints in mind when writing a deriver on top of `notation.derive
 - **Scalar parameters** – `str`, numeric scalars, `bool`, and `Option` of those decode through `notation.read_param`, reading `header`, `cookie`, path, or query in that order.
 - **Body parameters** – Any other type decodes through `notation.read_body` (or `Request.text` / `Request.bytes` with parameter attributes). A handler accepts at most one body parameter, and optional bodies are refused.
 - **Raw request** – A single `notation.Request` parameter passes through unchanged and cannot carry parameter attributes.
-- **Claims parameters** – When `node.claims` is set, a parameter whose type implements the derived trait decodes through that reader. That is why `@derive(aws.Claims)` emits `impl aws.Lambda for {T}` alongside `impl aws.Claims for {T}`.
+- **Claims parameters** – When `node.claims` is set, a parameter whose type implements the derived trait decodes through that reader. That is why `@derive(notation.aws.Claims)` emits `impl notation.aws.Lambda for {T}` alongside `impl notation.aws.Claims for {T}`.
 - **Positional RPC arguments** – When `node.argument_reader` is set, every parameter decodes positionally from `request.event.args`, and returning `notation.Response` is refused.
 - **Return encoding** – `notation.Response` calls `notation.responded`, `()` calls `notation.replied_nothing`, and any `std.Json` value calls `notation.replied`.
 
@@ -176,5 +176,5 @@ flowchart TD
     D --> F["JSPI host wrapper + Env + Storage"]
 ```
 
-- **AWS Lambda** – Generates a `main` loop under `.notation/lambda`, cross-compiles to `aarch64-unknown-linux-gnu` as `bootstrap` (using a Zig linker shim on macOS), and provides `aws.Events.Lambda`, `aws.Client.Curl(aws.settings())` when any service other than `aws.Env` is needed, `aws.Env.Live` restricted to valid declared variable names, and `<service>.Live` for each remaining service in `function.needs`.
+- **AWS Lambda** – Generates a `main` loop under `.notation/lambda`, cross-compiles to `aarch64-unknown-linux-gnu` as `bootstrap` (using a Zig linker shim on macOS), and provides `notation.aws.Events.Lambda`, `notation.aws.Client.Curl(notation.aws.settings())` when any service other than `notation.aws.Env` is needed, `notation.aws.Env.Live` restricted to valid declared variable names, and `<service>.Live` for each remaining service in `function.needs`.
 - **Cloudflare Workers and Durable Objects** – Generates a `cdylib` package under `.notation/worker`, compiles to `wasm32-unknown-unknown`, exports one `call_<n>` symbol per fetch, RPC, or tail handler, and packages `handler.wasm` with a JavaScript host module into `.modules.json`. The host uses WebAssembly JSPI (`Suspending` / `promising`) to pause and resume Blood calls across async binding and Durable Object storage operations, and enforces a 1 MB incoming request body limit.

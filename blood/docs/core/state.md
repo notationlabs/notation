@@ -32,8 +32,8 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
         state: .Some(store),
     }
     provide {
-        aws.Provider.Program,
-        cloudflare.Provider.Program,
+        notation.aws.Provider.Program,
+        notation.cloudflare.Provider.Program,
         notation.Infra.Program(app),
     } {
         infra()
@@ -43,7 +43,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 
 Install `@notation/cli` and `@notation/cloudflare` alongside your app so the CLI can provision and connect to the store:
 
-1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `@pm.run("notation", "deploy --live")` and confirm the prompt.
+1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
 2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.
 3. **Upgrade** – Only `state deploy --live` upgrades the store Worker code. Subsequent app deploys connect directly to the pinned URL.
 
@@ -85,7 +85,7 @@ Set `NOTATION_DATABASE_PATH` to use a different database file. Both the Blood an
 
 ```sh [Terminal]
 export NOTATION_DATABASE_PATH="$PWD/.notation/orders-dev.db"
-@pm.run("notation", "plan --stage dev --live")
+notation plan --stage dev --live
 ```
 
 ## Stateless deployments
