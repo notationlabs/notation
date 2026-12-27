@@ -1,0 +1,111 @@
+namespace notation
+
+/// A JSON value with few keys and scalars, so that two of them often overlap.
+priv fn draw_json(mut t: std.Tape, depth: u64) -> std.json.Value {
+    if depth > 0 && t.bool() {
+        if t.bool() {
+            return value([draw_json(mut t, depth - 1) for _ in 0..t.pick(3)])
+        }
+        return draw_object(mut t, depth)
+    }
+    match t.pick(6) {
+        0 => .Null,
+        1 => value(t.bool()),
+        2 => value(t.pick(3)),
+        3 => value(t.pick(3).to_f64() / 2.0),
+        4 => value(output("queue:${t.pick(2)}", "Arn")),
+        _ => value(t.utf8(3)),
+    }
+}
+
+priv fn draw_object(mut t: std.Tape, depth: u64) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    for _ in 0..t.pick(4) {
+        let name = "k${t.pick(4)}"
+        fields.insert(move name, draw_json(mut t, depth - 1))
+    }
+    value(fields)
+}
+
+priv fn json(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? .Null
+}
+
+test "a value is the same after a round trip through a manifest" {
+    verify.property(seed: 1, trials: 300) { mut t =>
+        let a = draw_json(mut t, 3)
+        same(a, json(a.encode()))
+    }
+}
+
+test "whether two values are the same doesn't depend on their order" {
+    verify.property(seed: 2, trials: 500) { mut t =>
+        let a = draw_json(mut t, 2)
+        let b = draw_json(mut t, 2)
+        same(a, a) && same(a, b) == same(b, a)
+    }
+}
+
+test "contributions that don't conflict merge to the same value in any order" {
+    verify.property(seed: 3, trials: 500) { mut t =>
+        let a = draw_object(mut t, 2)
+        let b = draw_object(mut t, 2)
+        let c = draw_object(mut t, 2)
+        let clash = conflict(a, b, false).is_some()
+        if clash != conflict(b, a, false).is_some() {
+            return false
+        }
+        if clash || conflict(merge(a, b, false), c, false).is_some() {
+            return true
+        }
+        let left = merge(merge(a, b, false), c, false)
+        same(left, merge(c, merge(b, a, false), false)) && same(merge(left, a, false), left)
+    }
+}
+
+test "a merge keeps every output that its parts refer to" {
+    verify.property(seed: 4, trials: 500) { mut t =>
+        let a = draw_object(mut t, 2)
+        let b = draw_object(mut t, 2)
+        if conflict(a, b).is_some() {
+            return true
+        }
+        let kept = outputs_in(merge(a, b))
+        [outputs_in(a), outputs_in(b)].all({ ids => ids.all({ id => kept.contains(id) }) })
+    }
+}
+
+test "an output is one value, so an object can't add members to it" {
+    let ref = json(r#"{"limits":{"$output":{"resource":"queue:a","name":"Limits"}}}"#)
+    let fields = json(r#"{"limits":{"max":1}}"#)
+    assert conflict(ref, fields) == .Some("limits")
+    assert merge(ref, fields).encode() == fields.encode()
+    assert merge(fields, ref).encode() == ref.encode()
+}
+
+test "references are found inside text, derived values and lists" {
+    let item = json("""
+    {"a":[{"$$text":["x",{"$$output":{"resource":"r1","name":"A"}}]}],
+     "b":{"$$derived":{"input":[{"$$output":{"resource":"r2","name":"B"}}],"index":0}},
+     "c":{"$$credential":{"resource":"r3","name":"C"}},
+     "d":{"$$state":{"resource":"r4","name":"D"}}}
+    """)
+    assert outputs_in(item) == ["r1", "r2", "r3"]
+    assert references(item, true) == [OutputOf { resource: "r4", name: "D" }]
+}
+
+test "whole floats sort as the integers that TypeScript reads" {
+    assert canonical_input(value(2.0f64)).encode() == canonical_input(value(2u64)).encode()
+    assert canonical_input(value(0.5f64)).encode() == "0.5"
+}
+
+test "generated names fit the limit and never end in a hyphen" {
+    verify.property(seed: 5, trials: 400) { mut t =>
+        let rule = NameRule {
+            param: "Name", max: t.uint_span(40, 80), prefix: ["", "/aws/lambda/"][t.pick(2)].clone(),
+            ending: ["", ".fifo"][t.pick(2)].clone(), whole_id: t.bool(),
+        }
+        let body = name_body(rule, "app", "dev", "sqs-queue:${t.utf8(60)}")
+        body.len() + 9 + rule.ending.len() <= rule.max && !body.ends_with("-") && body.starts_with(rule.prefix)
+    }
+}

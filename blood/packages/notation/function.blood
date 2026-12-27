@@ -16,7 +16,8 @@ priv fn function_id(path: str) -> str {
     let parts = path.split(".")
     // Without a `runtime` namespace, only the app's own is left out.
     let start: u64 = 1
-    for i in 0..parts.len() {
+    // The last part is the function, which can be called `runtime` too.
+    for i in 0..parts.len() - 1 {
         if parts[i] == "runtime" {
             start = i + 1
         }

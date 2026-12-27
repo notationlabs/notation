@@ -118,7 +118,7 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     defer close_gate(move access)
     // The operating system drops this lock when the process ends, so a deploy
     // that was stopped doesn't block the next one.
-    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
+    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = no_locks()
     defer release_locks(move held)
 
     fn records() -> Vec<Record> fails { EngineError } {
@@ -170,6 +170,10 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
             while (try locks.pop_linear()) is .Ok(lock) { std.sys.Fs.Lock.release(move lock) }
         }
     }
+}
+
+priv fn no_locks() -> std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> {
+    std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
 }
 
 priv fn release_locks(move held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>>) needs { std.sys.Fs } {

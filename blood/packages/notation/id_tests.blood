@@ -1,0 +1,36 @@
+namespace notation
+
+test "a handle keeps the whole of an ID that fits" {
+    verify.property(seed: 1, trials: 300) { mut t =>
+        let text = "x${t.utf8(20)}"
+        if text.len() > 64 {
+            return true
+        }
+        let id = Id.new(text)
+        id.text() == text && "$id-failed" == "$text-failed"
+    }
+}
+
+test "a function's ID is its name after the runtime namespace" {
+    assert function_id("shop.runtime.checkout") == "checkout"
+    assert function_id("shop.runtime.views.recentPages") == "views-recent-pages"
+    assert function_id("shop.price") == "price"
+    assert function_id("shop.runtime.runtime") == "runtime"
+}
+
+test "the ID of a function is valid however it is named" {
+    verify.property(seed: 2, trials: 200) { mut t =>
+        let words = ["runtime", "views", "getURL", "a1", "read_all", "X"]
+        let path = "app"
+        for _ in 0..1 + t.pick(3) {
+            path.push(".${words[t.pick(words.len())]}")
+        }
+        is_id(function_id(path))
+    }
+}
+
+test "an operation needs the service that it is inside of" {
+    assert outer_service("shop.ViewCounts.Read") == "shop.ViewCounts"
+    assert outer_service("shop.data.Orders") == "shop.data.Orders"
+    assert outer_service("shop.price") == "shop.price"
+}

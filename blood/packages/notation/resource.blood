@@ -78,6 +78,9 @@ pub struct NameRule {
     pub max: u64
     /// The end of the name, such as `.fifo`.
     pub ending: str = ""
+    /// Whether the type at the start of the ID stays in the name. TypeScript
+    /// keeps it for the resources whose rule has no `base`.
+    pub whole_id: bool = false
 }
 
 pub fn name_part(base: str) -> str {
@@ -100,7 +103,7 @@ pub fn name_part(base: str) -> str {
 /// record, a matching name can warn us that it still hosts objects.
 pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
     let parts = id.split(":")
-    let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
+    let base = if parts.len() > 1 && !rule.whole_id { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
     let body = "${rule.prefix}$app--$stage--${name_part(base)}"
     let room = rule.max - 9 - rule.ending.len()
     if body.len() > room {

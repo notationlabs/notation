@@ -45,9 +45,10 @@ Send a query, a JSON payload, and a request header:
 @pm.run("sim", "GET /orders -H 'X-Tenant: acme'")
 ```
 
-Route matching ranks static path segments above `{param}` parameters and `{proxy+}` catch-all segments. If two APIs tie on the same route, `sim` asks you to pass `--api <id>`.
+A route without a `{proxy+}` catch-all segment is chosen before any route with one. After that, static path segments rank above `{param}` parameters. If two APIs tie on the same route, `sim` asks you to pass `--api <id>`.
 
 - Query parameters with repeated keys are joined with `,` on API Gateway routes, while Workers receive the first value.
+- A header given more than once is joined with `,`, or with `; ` for `Cookie`.
 - Request `Cookie` headers are parsed into `cookies` and removed from `headers`.
 - `OPTIONS` requests return `204` with matching CORS headers without calling a handler.
 - Regular routes append configured CORS headers when the `Origin` header is permitted.
@@ -67,7 +68,7 @@ To exercise queue delivery, retries, and dead-letter routing, call the producer 
 @pm.run("sim", "POST /orders '{\"id\":\"1\",\"item\":\"tea\"}'")
 ```
 
-When a handler sends a message to a queue, `sim` queues every enabled Lambda event source mapping attached to that queue. If a consumer fails, `sim` retries immediately up to the queue's configured `maxReceiveCount` and prints `retry <queue> <attempt> of <max>`. After the final attempt, `sim` delivers the message to the dead-letter queue and prints `move <dlq> <body>`.
+When a handler sends a message to a queue, `sim` delivers it to the function with an enabled event source mapping on that queue. If two functions read the same queue, `sim` stops with an error, because SQS gives each message to only one of them. If a consumer fails, `sim` retries immediately up to the queue's configured `maxReceiveCount` and prints `retry <queue> <attempt> of <max>`. After the final attempt, `sim` delivers the message to the dead-letter queue and prints `move <dlq> <body>`.
 
 Without a dead-letter redrive policy, `sim` prints `retry <queue> until the message expires` and stops retrying. One `sim` run stops after 50 total function deliveries to prevent infinite queue loops.
 
@@ -98,7 +99,7 @@ Publish an event to the default bus or a named bus, or trigger a schedule direct
 
 For `event`, the bus name `default` targets the default bus and any other name targets a named bus. The JSON payload must include `source`, `detail-type`, and `detail`. `sim` fills in `version`, `id`, `account`, `region`, `time`, and `resources` before matching enabled rules.
 
-Pattern matching supports exact values, nested objects, value lists, `$or`, `exists`, `anything-but`, `numeric` comparisons (`=`, `>`, `<`, `>=`, `<=`), `prefix`, `suffix`, `equals-ignore-case`, `wildcard`, and `cidr`. When no rules match, `sim` prints `No matching rules on <bus>`.
+Pattern matching supports exact values, nested objects, value lists, `$or`, `exists`, `anything-but`, `numeric` comparisons (`=`, `>`, `<`, `>=`, `<=`), `prefix`, `suffix`, `equals-ignore-case`, `wildcard`, and `cidr`. As on EventBridge, `exists` looks only at values: a field that holds an object or an empty list counts as missing. When no rules match, `sim` prints `No matching rules on <bus>`.
 
 For `tick`, the RFC 3339 timestamp is optional and defaults to the current wall clock. Disabled schedules fail with an error.
 

@@ -17,6 +17,9 @@ pub trait Error {
     fn name(e: Self) -> str
     /// The HTTP status, or 0 if the error is private.
     fn status(e: Self) -> u64
+    /// Whether the error is a variant of an enum, which `std.Json` puts under the
+    /// variant's name.
+    fn is_variant(_e: Self) -> bool { false }
 }
 
 @derive(Copy)
@@ -52,15 +55,18 @@ pub fn Failure.http_body(f: Failure) -> str {
 
 /// Generated `<fn>.handle` functions call this with an error of the function.
 pub fn failed<E: Error + std.Json>(e: E) -> Reply {
-    let name = Error.name(e)
-    .Failed(Failure { fields: fields_of(value(e), name), error: name, status: Error.status(e) })
+    .Failed(Failure {
+        fields: fields_of(value(e), Error.is_variant(e)),
+        error: Error.name(e),
+        status: Error.status(e),
+    })
 }
 
-/// The fields of an error, from its JSON. `std.Json` puts the fields of an enum
-/// variant under the variant's name, and writes a variant without fields as text.
-priv fn fields_of(encoded: std.json.Value, name: str) -> std.json.Value {
-    if encoded.get_view(name) is .Some(inside) && inside is .Object { .. } {
-        return inside.to_owned()
+/// The fields of an error, from its JSON. The type can rename its variants, so
+/// this doesn't look for the variant's name. A variant without fields is text.
+priv fn fields_of(encoded: std.json.Value, variant: bool) -> std.json.Value {
+    if variant && encoded is .Object { values, .. } && values.len() == 1 && values[0].is_object() {
+        return values[0].clone()
     }
     if encoded is .Object { .. } { encoded.clone() } else { no_fields() }
 }
@@ -119,9 +125,11 @@ priv fn error_fns(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
         },
         _ => fail std.meta.Refused { field: "", reason: "this derive goes on a struct or an enum" },
     }
+    let variant = std.meta.bool_lit(mut b, info.shape is .Enum { .. })
     std.meta.emit(b, [
         std.meta.ImplFn { name: "name", overflow: .Default, body: name },
         std.meta.ImplFn { name: "status", overflow: .Default, body: code },
+        std.meta.ImplFn { name: "is_variant", overflow: .Default, body: variant },
     ])
 }
 

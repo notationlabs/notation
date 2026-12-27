@@ -117,7 +117,7 @@ pub fn read_plain<T: std.Json>(raw: Option<str>, quoted: bool) -> Option<T> {
         .Some(text) => if quoted { std.json.encode(text) } else { text.clone() },
         .None => "null",
     }
-    if raw is .Some("null") && !quoted {
+    if raw is .Some(text) && !quoted && text.trim() == "null" {
         return .None
     }
     (try std.json.decode<T>(json)).ok()

@@ -3,62 +3,153 @@ namespace notation.sim
 // Rules store their patterns as the same JSON that PutRule takes.
 // https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-pattern-operators.html
 
-/// Object fields must all match. Values in a list are alternatives.
+/// Whether a rule with `pattern` gets `event`. This follows Event Ruler, the
+/// library that EventBridge uses: a pattern is a list of paths to leaf values, and
+/// the values that match have to be in the same item of a list.
+/// https://github.com/aws/event-ruler
 priv fn matches_event(pattern: std.json.Value, event: std.json.Value) -> bool fails { SimError } {
-    let .Object { keys, values } = pattern else { fail .Failed("an event pattern must be an object") }
-    for i in 0..keys.len() {
-        if keys[i] == "$$or" {
-            let .List { items } = values[i] else { fail .Failed("$$or needs a list of patterns") }
-            let found = false
-            for j in 0..items.len() {
-                if matches_event(items[j], event)? {
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                return false
-            }
-            continue
-        }
-        let actual = event.get_view(keys[i])
-        if actual is .Some(field) {
-            if !matches_field(values[i], field)? {
-                return false
-            }
-        } else if !matches_absence(values[i]) {
-            return false
-        }
-    }
-    true
-}
-
-priv fn matches_absence(pattern: std.json.Value) -> bool {
-    if pattern is .List { items } {
-        for i in 0..items.len() {
-            if notation.at(items[i], "exists").as_bool() == .Some(false) {
-                return true
-            }
+    let leaves: Vec<Leaf> = []
+    collect_leaves(event, "", [], mut leaves)
+    let ways = alternatives(pattern, "")?
+    for wants in mut ways {
+        // Ruler takes the paths in this order too.
+        wants.sort_by_key { want => want.path.clone() }
+        if matches_wants(wants, 0, leaves, [])? {
+            return true
         }
     }
     false
 }
 
-priv fn matches_field(pattern: std.json.Value, field: std.json.Value) -> bool fails { SimError } {
-    if field is .List { items } {
-        for i in 0..items.len() {
-            if matches_field(pattern, items[i])? {
-                return true
+/// A value in an event that isn't an object or a list.
+priv struct Leaf {
+    priv path: str
+    priv value: std.json.Value
+    /// The lists that the value is in.
+    priv inside: Vec<Position>
+}
+
+/// The item of a list that a value is in. `list` is where the list is.
+@derive(Eq)
+priv struct Position {
+    priv list: str
+    priv index: u64
+}
+
+/// What a pattern wants of the values at one path. One matcher has to match.
+priv struct Want {
+    priv path: str
+    priv matchers: std.json.Value
+}
+
+priv fn below(path: str, name: str) -> str {
+    if path.is_empty() { name.clone() } else { "$path.$name" }
+}
+
+priv fn collect_leaves(value: std.json.Value, path: str, inside: Vec<Position>, mut leaves: Vec<Leaf>) {
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                collect_leaves(values[i], below(path, keys[i]), inside, mut leaves)
+            }
+        },
+        .List { items } => {
+            // Two lists at the same path are in different items of a list above.
+            let list = "$path ${std.text.join(["${p.index}" for p in inside], " ")}"
+            for i in 0..items.len() {
+                let within = inside.clone()
+                within.push(Position { list: list.clone(), index: i })
+                collect_leaves(items[i], path, within, mut leaves)
+            }
+        },
+        _ => leaves.push(Leaf { path: path.clone(), value: value.clone(), inside: inside.clone() }),
+    }
+}
+
+/// PutRule refuses a pattern whose `$or` lists have more combinations.
+const MAX_ALTERNATIVES: u64 = 1000
+
+/// Each way to match the pattern, which has more than one if it has `$or`.
+priv fn alternatives(pattern: std.json.Value, path: str) -> Vec<Vec<Want>> fails { SimError } {
+    let .Object { keys, values } = pattern else { fail .Failed("an event pattern must be an object") }
+    let ways: Vec<Vec<Want>> = [[]]
+    for i in 0..keys.len() {
+        let choices: Vec<Vec<Want>> = []
+        if keys[i] == "$$or" {
+            let .List { items } = values[i] else { fail .Failed("$$or needs a list of patterns") }
+            for j in 0..items.len() {
+                for way in alternatives(items[j], path)? {
+                    choices.push(way.clone())
+                }
+            }
+        } else if values[i].is_object() {
+            choices = alternatives(values[i], below(path, keys[i]))?
+        } else if values[i].is_array() {
+            choices.push([Want { path: below(path, keys[i]), matchers: values[i].clone() }])
+        } else {
+            fail .Failed("a pattern field needs a list or an object")
+        }
+        if ways.len() * choices.len() > MAX_ALTERNATIVES {
+            fail .Failed("an event pattern can have $MAX_ALTERNATIVES combinations of $$or at most")
+        }
+        let longer: Vec<Vec<Want>> = []
+        for way in ways {
+            for choice in choices {
+                let both = way.clone()
+                for want in choice {
+                    both.push(want.clone())
+                }
+                longer.push(both)
             }
         }
-        return false
+        ways = move longer
     }
-    if pattern.is_object() {
-        return field.is_object() && matches_event(pattern, field)?
+    ways
+}
+
+/// Whether the wants from `next` on match, given the items of lists that the ones
+/// before them matched in.
+priv fn matches_wants(
+    wants: Vec<Want>, next: u64, leaves: Vec<Leaf>, chosen: Vec<Position>,
+) -> bool fails { SimError } {
+    if next == wants.len() {
+        return true
     }
-    let .List { items } = pattern else { fail .Failed("a pattern field needs a list or an object") }
-    for i in 0..items.len() {
-        if matches_value(items[i], field)? {
+    let want = wants[next].clone()
+    let present = false
+    for leaf in leaves {
+        if leaf.path != want.path {
+            continue
+        }
+        let positions = agreeing(chosen, leaf.inside) ?? continue
+        present = true
+        if matches_any(want.matchers, leaf.value)? && matches_wants(wants, next + 1, leaves, positions)? {
+            return true
+        }
+    }
+    // An object isn't a leaf, so `exists` takes it as missing. So is an empty list.
+    !present && matches_absence(want.matchers) && matches_wants(wants, next + 1, leaves, chosen)?
+}
+
+/// Both lists of positions, or `.None` if they are in different items of a list.
+priv fn agreeing(chosen: Vec<Position>, more: Vec<Position>) -> Option<Vec<Position>> {
+    let both = chosen.clone()
+    for position in more {
+        match chosen.find_index({ other => other.list == position.list }) {
+            .Some(i) => if chosen[i].index != position.index { return .None },
+            .None => both.push(position.clone()),
+        }
+    }
+    .Some(both)
+}
+
+priv fn matches_absence(matchers: std.json.Value) -> bool {
+    notation.items(matchers).any({ matcher => notation.at(matcher, "exists").as_bool() == .Some(false) })
+}
+
+priv fn matches_any(matchers: std.json.Value, field: std.json.Value) -> bool fails { SimError } {
+    for matcher in notation.items(matchers) {
+        if matches_value(matcher, field)? {
             return true
         }
     }
@@ -66,7 +157,8 @@ priv fn matches_field(pattern: std.json.Value, field: std.json.Value) -> bool fa
 }
 
 priv fn matches_value(matcher: std.json.Value, field: std.json.Value) -> bool fails { SimError } {
-    let .Object { keys, values } = matcher else { return matcher == field }
+    // Numbers match by value, so 300 matches 300.0 and 3e2.
+    let .Object { keys, values } = matcher else { return notation.same(matcher, field) }
     if keys.len() != 1 {
         fail .Failed("expected one operator in ${matcher.encode()}")
     }
@@ -157,6 +249,9 @@ priv fn wildcard(text: str, pattern: str) -> bool fails { SimError } {
         } else if c == 92 {
             escaped = true
         } else if c == '*' {
+            if !parts.is_empty() && literal.is_empty() {
+                fail .Failed("an EventBridge wildcard can't have two stars in a row")
+            }
             parts.push(literal.to_str() ?? "")
             literal.clear()
         } else {
@@ -184,18 +279,18 @@ priv fn in_subnet(text: str, cidr: str) -> bool fails { SimError } {
     let (address, size) = split_at(cidr, "/")
     let network = std.sys.IpAddr.parse(address) ?? fail .Failed("invalid network $cidr")
     let bits = std.num.parse_u64(size) ?? fail .Failed("invalid CIDR mask $cidr")
+    if bits > (if network is .V4(_) { 32 } else { 128 }) {
+        fail .Failed("the mask of $cidr is longer than the address")
+    }
     let ip = std.sys.IpAddr.parse(text) ?? return false
     match (network, ip) {
-        (.V4(a), .V4(b)) => common_bits(a.octets(), b.octets(), bits)?,
-        (.V6(a), .V6(b)) => common_bits(a.octets(), b.octets(), bits)?,
+        (.V4(a), .V4(b)) => common_bits(a.octets(), b.octets(), bits),
+        (.V6(a), .V6(b)) => common_bits(a.octets(), b.octets(), bits),
         _ => false,
     }
 }
 
-priv fn common_bits(a: [u8], b: [u8], bits: u64) -> bool fails { SimError } {
-    if bits > a.len() * 8 {
-        fail .Failed("CIDR prefix is longer than the address")
-    }
+priv fn common_bits(a: [u8], b: [u8], bits: u64) -> bool {
     for i in 0..bits {
         let mask = 128u64 >> (i % 8)
         if (a[i / 8].to_u64() & mask) != (b[i / 8].to_u64() & mask) {
