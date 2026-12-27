@@ -92,7 +92,7 @@ describe("QueueTags", () => {
 
   it("fails the second of two QueueTags created for a queue at once", async () => {
     let tagged = false;
-    // Accepts every PUT, as Cloudflare can for two that arrive together.
+    // Accepts every PUT, so that only the change queue can keep the two apart.
     mockFetch(async ({ method }) => {
       const found = tagged;
       if (method === "PUT") tagged = true;
