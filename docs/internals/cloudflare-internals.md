@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, KV, R2, Vectorize, Artifacts, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, KV, R2, Vectorize, Artifacts, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,kv,r2,vectorize,artifacts,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, and `AccountToken`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, and `Workflow` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
 ## Workers
 
@@ -284,6 +284,23 @@ Cloudflare rewrites the name and the value of a record when it stores them, and 
 Cloudflare adds the zone's name to a name that lacks it. To keep a mistyped name from moving a live record, `create`, and an `update` that changes `RecordName`, first read the zone and check that `RecordName` ends with the zone's name.
 
 `update` sends a `PATCH` with every param. A `PATCH` keeps what the request leaves out, so `update` sends the default of `Ttl`, `Proxied` or `Comment` when config doesn't set it. For the same reason, the `PATCH` keeps the record's tags and settings. `DNSRecord` doesn't manage these, because they need a paid plan and the test zone is on the Free plan.
+
+## Access
+
+Cloudflare rewrites some rules when it stores them, and adds empty members to others. `AccessPolicy` (`packages/cloudflare/src/resources/access/access-policy.ts`) handles both, so that a read doesn't differ from the params:
+
+- `deriveParams` writes an IP address as a range, a country code in capitals and an email domain in lower case, and adds the SSH members that default to `false`.
+- `read` drops each member that config can't set, such as the empty `name` of an `azureAD` rule. It keeps a rule whose kind notation doesn't know, so that deploy notices the rule and removes it.
+
+The schema refuses an IPv4 address that is written as IPv6. Cloudflare stores `::ffff:192.0.2.1` as `::/32`, which is a much larger range.
+
+Cloudflare refuses some kinds of rules for some decisions, but its message doesn't name the rule. `deriveParams` checks the kinds, so the plan fails and names the rule. It doesn't read a value that plan doesn't know yet, such as the ID of a new resource. Plan would otherwise treat every derived param as unknown, `AccountId` too, and show a replace. When Cloudflare refuses a rule for another reason, the error includes the reason from the `error_chain` of the answer.
+
+Every optional param has a default, and `read` returns the default for a field that Cloudflare leaves out. Deploy therefore notices a field that was set outside notation, such as a longer session, and clears it.
+
+`update` sends a `PUT`, which removes what the request leaves out. `isolation_required`, `mfa_config` and `policy_resolution_account_id` need features that the test account lacks, so `AccessPolicy` doesn't manage them. `update` reads the policy first and sends these fields again, because a policy without them can protect an application less.
+
+The class has no `find`, because names aren't unique, and a policy with the same name can belong to something else. After a create with an unknown outcome, deploy creates the policy again. The first policy has no effect, because no application uses it.
 
 ## Workflows
 
