@@ -20,7 +20,7 @@ let modules: Map<str, str> = Map.new()
 modules.insert("virtual:prices.ts", "export async function handler() { return 350 }")
 let code = notation.bundle(
     id: "prices", platform: .Node,
-    entry: "virtual:prices.ts", modules,
+    entry: "virtual:prices.ts", modules: modules,
 )
 let _ = aws.lambda(id: "lookup", code: .Bundle(code))
 ```
