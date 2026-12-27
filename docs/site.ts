@@ -47,7 +47,10 @@ export const deploy = {
           links: [
             { label: "Resources", slug: "core/resources" },
             { label: "Physical Names", slug: "core/physical-names" },
-            { label: "Resource Wiring", slug: "core/outputs-and-contributions" },
+            {
+              label: "Resource Wiring",
+              slug: "core/outputs-and-contributions",
+            },
             { label: "Secrets", slug: "core/secrets" },
           ],
         },
@@ -115,7 +118,10 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Resources", slug: "authoring/resources" },
-            { label: "Credential Sources", slug: "authoring/credential-sources" },
+            {
+              label: "Credential Sources",
+              slug: "authoring/credential-sources",
+            },
           ],
         },
         {
@@ -123,7 +129,11 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Bundles", slug: "authoring/bundles" },
-            { label: "Compiler Marks", slug: "authoring/compiler", labelByLanguage: { blood: "Handler Derives" } },
+            {
+              label: "Compiler Marks",
+              slug: "authoring/compiler",
+              labelByLanguage: { blood: "Handler Derives" },
+            },
           ],
         },
       ],
@@ -159,7 +169,11 @@ export const deploy = {
             { label: "Resource SDK", slug: "reference/resource-sdk" },
             { label: "Credential SDK", slug: "reference/credential-sdk" },
             { label: "Bundles SDK", slug: "reference/bundles-sdk" },
-            { label: "Compiler Marks", slug: "reference/compiler-marks", labelByLanguage: { blood: "Derive Attributes" } },
+            {
+              label: "Compiler Marks",
+              slug: "reference/compiler-marks",
+              labelByLanguage: { blood: "Derive Attributes" },
+            },
           ],
         },
       ],
@@ -179,8 +193,16 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Module Analysis", slug: "internals/module-analysis" },
-            { label: "Transforms", slug: "internals/transforms", labelByLanguage: { blood: "Generated Programs" } },
-            { label: "Bundle Cache", slug: "internals/bundle-cache", labelByLanguage: { blood: "Build Artifacts" } },
+            {
+              label: "Transforms",
+              slug: "internals/transforms",
+              labelByLanguage: { blood: "Generated Programs" },
+            },
+            {
+              label: "Bundle Cache",
+              slug: "internals/bundle-cache",
+              labelByLanguage: { blood: "Build Artifacts" },
+            },
           ],
         },
         {
@@ -224,9 +246,18 @@ export const deploy = {
           icon: "cloud",
           links: [
             { label: "AWS Internals", slug: "internals/aws-internals" },
-            { label: "Cloudflare Internals", slug: "internals/cloudflare-internals" },
-            { label: "Infisical Internals", slug: "internals/infisical-internals" },
-            { label: "1Password Internals", slug: "internals/1password-internals" },
+            {
+              label: "Cloudflare Internals",
+              slug: "internals/cloudflare-internals",
+            },
+            {
+              label: "Infisical Internals",
+              slug: "internals/infisical-internals",
+            },
+            {
+              label: "1Password Internals",
+              slug: "internals/1password-internals",
+            },
           ],
         },
       ],
@@ -275,7 +306,10 @@ export const deploy = {
           icon: "cpu",
           links: [
             { label: "Workers", slug: "providers/cloudflare/workers" },
-            { label: "Durable Objects", slug: "providers/cloudflare/durable-objects" },
+            {
+              label: "Durable Objects",
+              slug: "providers/cloudflare/durable-objects",
+            },
             { label: "Containers", slug: "providers/cloudflare/containers" },
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
           ],
