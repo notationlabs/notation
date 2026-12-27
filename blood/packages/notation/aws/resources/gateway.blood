@@ -73,6 +73,11 @@ priv fn changes(
 
 pub fn api_kind() -> notation.Kind {
     notation.Kind {
+        updatable: [
+            "ApiKeySelectionExpression", "CorsConfiguration", "Description",
+            "DisableExecuteApiEndpoint", "DisableSchemaValidation", "Name", "RouteSelectionExpression",
+            "Tags", "Version",
+        ],
         names: [notation.NameRule { param: "Name", max: 128 }],
         primary: "ApiId",
         required: ["ApiId", "ApiEndpoint", "ExecuteApiSourceArn", "CreatedDate"],
@@ -200,6 +205,25 @@ pub fn part_kind(part: Part) -> notation.Kind {
         .Authorizer => ["aws/apiGateway/Api"],
     }
     notation.Kind {
+        updatable: match part {
+            .Stage => [
+                "AccessLogSettings", "AutoDeploy", "ClientCertificateId", "DefaultRouteSettings",
+                "DeploymentId", "Description", "RouteSettings", "StageVariables", "Tags",
+            ],
+            .Integration => [
+                "ConnectionId", "ConnectionType", "ContentHandlingStrategy", "CredentialsArn",
+                "Description", "IntegrationMethod", "IntegrationSubtype", "IntegrationType",
+                "IntegrationUri", "PassthroughBehavior", "PayloadFormatVersion", "RequestParameters",
+                "RequestTemplates", "ResponseParameters", "TemplateSelectionExpression",
+                "TimeoutInMillis", "TlsConfig",
+            ],
+            .Route => [
+                "ApiKeyRequired", "AuthorizationScopes", "AuthorizationType", "AuthorizerId",
+                "ModelSelectionExpression", "OperationName", "RequestModels", "RequestParameters",
+                "RouteKey", "RouteResponseSelectionExpression", "Target",
+            ],
+            .Authorizer => ["Name", "AuthorizerType", "IdentitySource", "JwtConfiguration"],
+        },
         primary: part.key(),
         required: if part is .Stage { [] } else { [part.key()] },
         stable: if part is .Stage { [] } else { [part.key()] },

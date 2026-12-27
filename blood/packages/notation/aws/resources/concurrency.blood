@@ -6,7 +6,10 @@ const PUT_API: str = "/2017-10-31/functions"
 const GET_API: str = "/2019-09-30/functions"
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "FunctionName", blocks: ["aws/lambda/LambdaFunction"] }
+    notation.Kind {
+        updatable: ["ReservedConcurrentExecutions"],
+        primary: "FunctionName", blocks: ["aws/lambda/LambdaFunction"],
+    }
 }
 
 priv fn put(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {

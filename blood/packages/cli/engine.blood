@@ -107,105 +107,6 @@ priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fa
     cleanup(records, wanted, true, limit)?
 }
 
-priv fn delete_retired(record: Record, in_code: Map<str, Vec<str>>) needs { Tools } fails { EngineError } {
-    if record.retired.is_empty() {
-        return
-    }
-    let kind = Cloud.kind(record.kind, record.params) ?? fail EngineError { message: "Unknown type ${record.kind}" }
-    let left = record.clone()
-    while !left.retired.is_empty() {
-        let old = left.retired[0].clone()
-        left.retired = left.retired.slice(1, left.retired.len())
-        if old.has_key(kind, record.output) || old.has_key(kind, record.params) {
-            State.write(left)?
-            continue
-        }
-        let i = notation.Instance {
-            id: record.id.clone(),
-            kind: record.kind.clone(),
-            config: old.config.clone(),
-            params: old.params.clone(),
-            outputs: old.output.clone(),
-        }
-        operation(i, "delete", "start", reason: "retired")
-        delete_instance(i, in_code, true)?
-        State.write(left)?
-        operation(i, "delete", "success", reason: "retired")
-    }
-}
-
-/// For a retired instance, the resources still in code have already
-/// moved to the replacement. Retired peers can still refer to it.
-priv fn dependents_of(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Instance> needs { Cloud, State } fails { EngineError } {
-    let out: Vec<notation.Instance> = []
-    let kind = Cloud.kind(i.kind, i.params) ?? return out
-    if !kind.delete_takes_dependents {
-        return out
-    }
-    for record in State.records()? {
-        if record.id == i.id {
-            continue
-        }
-        if !(retired && in_code.contains(record.id)) && record.current_edges(in_code).contains(i.id) {
-            out.push(record.instance())
-        }
-        for old in record.retired {
-            if old.depends_on.contains(i.id) {
-                out.push(notation.Instance {
-                    id: record.id.clone(), kind: record.kind.clone(),
-                    params: old.params.clone(), outputs: old.output.clone(),
-                })
-            }
-        }
-    }
-    out
-}
-
-priv fn delete_instance(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool = false) needs { Cloud, State, Progress } fails { EngineError } {
-    let dependents = dependents_of(i, in_code, retired)?
-    State.renew()?
-    try { Cloud.delete(i, dependents)? } catch {
-        // It is gone already.
-        notation.Fault.NotFound(_) => return,
-        fault => fail failed(i, "delete", fault),
-    }
-}
-
-priv fn delete_record(record: Record, in_code: Map<str, Vec<str>>, dependency: str = "") needs { Tools } fails { EngineError } {
-    if record.category == "credential-source" {
-        State.remove(record.id)?
-        return
-    }
-    let i = record.instance()
-    let detail = OperationDetail {
-        reason: if dependency.is_empty() { "" } else { "dependency-replaced" },
-        dependency: dependency.clone(),
-    }
-    operation(i, "delete", "start", detail)
-    if record.last_operation == .Creating {
-        let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind}" }
-        if kind.finds {
-            let key = Cloud.find(i) catch {
-                notation.Fault.NotFound(_) => {
-                    State.remove(i.id)?
-                    operation(i, "delete", "skip", reason: "not-created")
-                    return
-                },
-                fault => fail failed(i, "delete", fault),
-            }
-            i.outputs = with_key(record, key).output
-        }
-        if !known_key(kind, i) {
-            State.remove(i.id)?
-            operation(i, "delete", "skip", reason: "key-unknown")
-            return
-        }
-    }
-    delete_instance(i, in_code)?
-    State.remove(i.id)?
-    operation(i, "delete", "success", detail)
-}
-
 /// Reads a resource that may not be there. It is `.None` for one that
 /// can't be looked for, because the cloud chose a part of its key.
 priv fn look(
@@ -395,8 +296,7 @@ priv fn replace(
     }
     let in_code = declared_edges(wanted)
     delete_blockers(record, wanted, in_code, options, evaluation, late)?
-    delete_retired(record, in_code)?
-    delete_record(record, in_code)?
+    delete_record(record, in_code, .Replace)?
     let replaced = record.clone()
     replaced.retired = []
     create(resource, config, params, [], .None, .Some(move replaced))?

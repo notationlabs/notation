@@ -3,12 +3,12 @@ namespace cloudflare.worker_script
 // TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts
 
 pub fn kind() -> notation.Kind {
-    let defaults: Map<str, std.json.Value> = Map.new()
-    defaults.insert("CompatibilityFlags", notation.value(Vec.new<str>()))
-    defaults.insert("Observability", logs_off())
-    defaults.insert("Logpush", notation.value(false))
-    defaults.insert("TailConsumers", notation.value(Vec.new<str>()))
     notation.Kind {
+        updatable: [
+            "MainModule", "CodeSha256", "CompatibilityDate", "CompatibilityFlags", "Bindings",
+            "Secrets", "DurableObjectNamespaces", "UnprotectedDurableObjects", "Observability",
+            "Logpush", "TailConsumers",
+        ],
         // A preview URL puts 9 characters before the name in a DNS label, which
         // has 63 at most.
         names: [notation.NameRule { param: "ScriptName", max: 54 }],
@@ -17,7 +17,6 @@ pub fn kind() -> notation.Kind {
         delete_takes_dependents: true,
         secondary: ["AccountId"],
         hidden: ["CodeFilePath", "BoundDurableObjects", "DurableObjectTransferSources"],
-        defaults,
         keep: .Some("A Worker can't move to another Cloudflare account, and replacing it would delete the one in the old account. Set CLOUDFLARE_ACCOUNT_ID back. To deploy to the other account, first destroy this deployment with the old account, or deploy to another stage."),
     }
 }
@@ -360,20 +359,26 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     out.insert("CompatibilityDate", notation.at(version, "compatibility_date"))
     let flags = notation.value(notation.items(notation.at(version, "compatibility_flags")))
     out.insert("CompatibilityFlags", cloudflare.in_order_of(i, "CompatibilityFlags", flags))
-    out.insert("Logpush", notation.value(notation.at(worker, "logpush").as_bool() ?? false))
-    let logs = logs_off()
-    if notation.at(worker, "observability.enabled").as_bool() == .Some(true) {
-        logs = cloudflare.object([
-            ("enabled", notation.value(true)),
-            ("head_sampling_rate", notation.at(worker, "observability.head_sampling_rate")),
-        ])
+    if i.params.contains("Logpush") {
+        out.insert("Logpush", notation.value(notation.at(worker, "logpush").as_bool() ?? false))
     }
-    out.insert("Observability", logs)
-    let consumers = [
-        cloudflare.object([("service", notation.at(consumer, "name"))])
-        for consumer in notation.items(notation.at(worker, "tail_consumers"))
-    ]
-    out.insert("TailConsumers", cloudflare.in_order_of(i, "TailConsumers", notation.value(consumers)))
+    if i.params.contains("Observability") {
+        let logs = logs_off()
+        if notation.at(worker, "observability.enabled").as_bool() == .Some(true) {
+            logs = cloudflare.object([
+                ("enabled", notation.value(true)),
+                ("head_sampling_rate", notation.at(worker, "observability.head_sampling_rate")),
+            ])
+        }
+        out.insert("Observability", logs)
+    }
+    if i.params.contains("TailConsumers") {
+        let consumers = [
+            cloudflare.object([("service", notation.at(consumer, "name"))])
+            for consumer in notation.items(notation.at(worker, "tail_consumers"))
+        ]
+        out.insert("TailConsumers", cloudflare.in_order_of(i, "TailConsumers", notation.value(consumers)))
+    }
     if missing_secrets(i, version) is .Some(names) {
         out.insert("Secrets", names)
     }

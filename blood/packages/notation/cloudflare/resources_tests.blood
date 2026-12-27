@@ -148,7 +148,9 @@ test "a read of a Worker never returns the value of a secret" {
         assert found.contains(r#""Secrets":{"KEPT":null}"#)
         assert !found.contains("s1") && !found.contains("s2")
         assert found.contains(r#""TailConsumers":[{"service":"x"},{"service":"y"}]"#)
-        assert found.contains(r#""Logpush":true"#)
+        assert !found.contains("Logpush") && !found.contains("Observability")
+        i.params.insert("Logpush", notation.value(false))
+        assert (read(i)?.get_cloned("Logpush") ?? .Null).as_bool() == .Some(true)
     }
 }
 

@@ -7,6 +7,12 @@ const SIGNING: str = "/2020-06-30/functions"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: [
+            "Architectures", "CodeSha256", "CodeSigningConfigArn", "DeadLetterConfig", "Description",
+            "EphemeralStorage", "Environment", "FileSystemConfigs", "Handler", "ImageConfig",
+            "KMSKeyArn", "Layers", "LoggingConfig", "MemorySize", "Publish", "Role", "Runtime",
+            "SnapStart", "Tags", "Timeout", "TracingConfig", "VpcConfig",
+        ],
         names: [notation.NameRule { param: "FunctionName", max: 64 }],
         primary: "FunctionName",
         required: ["FunctionArn", "RevisionId", "State"],

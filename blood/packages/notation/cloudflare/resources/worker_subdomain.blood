@@ -4,6 +4,7 @@ namespace cloudflare.worker_subdomain
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: ["PreviewsEnabled"],
         primary: "ScriptName", secondary: ["AccountId"],
         required: ["Url"],
         changing: ["Url"],

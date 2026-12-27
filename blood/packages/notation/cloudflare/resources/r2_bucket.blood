@@ -3,12 +3,10 @@ namespace cloudflare.r2_bucket
 // TypeScript: packages/cloudflare/src/resources/r2/{r2-bucket,bucket-lag}.ts
 
 pub fn kind() -> notation.Kind {
-    let defaults: Map<str, std.json.Value> = Map.new()
-    defaults.insert("StorageClass", notation.value("Standard"))
     notation.Kind {
+        updatable: ["StorageClass"],
         primary: "BucketName",
         secondary: ["AccountId", "Jurisdiction"],
-        defaults,
         hidden: ["LocationHint"],
         protect: true,
         keep: .Some("Replacing this R2 bucket would delete it first. A bucket can't be renamed, or move to another account or jurisdiction. Set the name, the jurisdiction or CLOUDFLARE_ACCOUNT_ID back to keep the bucket. To start fresh, first destroy this deployment, or deploy to another stage."),

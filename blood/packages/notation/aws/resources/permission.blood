@@ -3,7 +3,7 @@ namespace aws.permission
 // TypeScript: packages/aws/src/resources/lambda/lambda-permission.ts
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "FunctionName", secondary: ["StatementId"], updates: false }
+    notation.Kind { primary: "FunctionName", secondary: ["StatementId"] }
 }
 
 priv fn path(i: notation.Instance) -> str {

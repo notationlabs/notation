@@ -8,14 +8,13 @@ pub fn kind() -> notation.Kind {
         primary: "Name",
         required: ["Arn"],
         stable: ["Arn"],
-        updates: false,
     }
 }
 
 /// The bus that every account has. It isn't made or deleted.
 pub fn default_kind() -> notation.Kind {
     notation.Kind {
-        primary: "Name", updates: false,
+        primary: "Name",
         required: ["Arn"],
         stable: ["Arn"],
     }

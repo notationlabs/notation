@@ -176,13 +176,15 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
             .Apply { units, wanted, options, evaluation, rotate } => apply_unit(units[i], wanted, options, evaluation, rotate)?,
             .Delete { order, in_code, destroying } => {
                 let record = order[i]
-                delete_retired(record, in_code)?
-                if destroying || !in_code.contains(record.id) {
-                    if !destroying {
-                        check_namespace_loss(record, Map.new(), false)?
-                    }
-                    delete_record(record, in_code)?
+                let reason: Removal = if destroying {
+                    .Destroy
+                } else if in_code.contains(record.id) {
+                    .Retired
+                } else {
+                    check_namespace_loss(record, Map.new(), false)?
+                    .Orphan
                 }
+                delete_record(record, in_code, reason)?
             },
         }
         Outcome.Done

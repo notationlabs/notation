@@ -6,6 +6,7 @@ const PATH: str = "/domains/custom"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: ["Enabled", "MinTLS", "Ciphers"],
         primary: "Domain",
         changing: ["ZoneName", "Status"],
         secondary: ["AccountId", "Jurisdiction", "BucketName"],

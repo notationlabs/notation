@@ -6,6 +6,10 @@ const API: str = "/2015-03-31/event-source-mappings"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: [
+            "FunctionName", "BatchSize", "MaximumBatchingWindowInSeconds", "Enabled",
+            "FunctionResponseTypes", "ScalingConfig",
+        ],
         primary: "UUID", fixed: ["EventSourceArn"], finds: true,
         required: ["UUID", "EventSourceMappingArn", "FunctionArn", "State"],
         stable: ["UUID", "EventSourceMappingArn"],

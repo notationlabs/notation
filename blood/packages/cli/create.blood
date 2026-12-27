@@ -59,7 +59,7 @@ priv fn observed_params(
         }
         if remote.get_view(name) is .Some(found) && (sent || !contains_credential(found)) {
             observed.insert(name.clone(), found.to_owned())
-        } else if kind.is_stable(name) || !kind.updates ||
+        } else if kind.is_stable(name) || kind.updatable.is_empty() ||
             (kind.defaults.get_view(name) is .Some(default) && notation.same(value, default)) {
             observed.insert(name.clone(), value.clone())
         }

@@ -3,7 +3,7 @@ namespace aws.attachment
 // TypeScript: packages/aws/src/resources/lambda/lambda-role-policy-attachment.ts
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "RoleName", secondary: ["PolicyArn"], updates: false }
+    notation.Kind { primary: "RoleName", secondary: ["PolicyArn"] }
 }
 
 priv fn key(i: notation.Instance) -> Map<str, std.json.Value> {

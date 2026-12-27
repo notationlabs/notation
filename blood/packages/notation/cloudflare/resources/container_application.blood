@@ -4,6 +4,7 @@ namespace cloudflare.container_application
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: ["ClassName", "MaxInstances", "Configuration", "Constraints"],
         primary: "ApplicationId", secondary: ["AccountId"],
         required: ["ApplicationId", "DurableObjectNamespaceId"],
         stable: ["ApplicationId"],

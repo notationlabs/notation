@@ -5,6 +5,12 @@ namespace aws.sqs_queue
 pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
     let fifo = (params.get_cloned("FifoQueue") ?? .Null).as_bool() ?? false
     notation.Kind {
+        updatable: [
+            "VisibilityTimeout", "MessageRetentionPeriod", "DelaySeconds",
+            "ReceiveMessageWaitTimeSeconds", "MaximumMessageSize", "RedrivePolicy",
+            "RedriveAllowPolicy", "ContentBasedDeduplication", "DeduplicationScope",
+            "FifoThroughputLimit",
+        ],
         names: [notation.NameRule { param: "QueueName", max: 80, ending: if fifo { ".fifo" } else { "" } }],
         primary: "QueueUrl",
         required: ["QueueUrl", "QueueArn"],

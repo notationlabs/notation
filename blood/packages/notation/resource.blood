@@ -37,8 +37,9 @@ pub struct Kind {
     /// The params that only an operation needs, such as the path of a file. They
     /// aren't saved, and a change of them alone does nothing.
     pub hidden: Vec<str> = []
-    /// Whether the cloud can change the resource at all.
-    pub updates: bool = true
+    /// Include optional params. If a destroy promotes a retired instance,
+    /// even a missing param may need to be cleared in the cloud.
+    pub updatable: Vec<str> = []
     /// The value that the cloud gives to a param that is left out.
     pub defaults: Map<str, std.json.Value> = Map.new()
     /// The outputs that an update can change. Others stay the same until the

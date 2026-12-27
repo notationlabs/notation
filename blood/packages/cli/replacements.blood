@@ -293,9 +293,7 @@ priv fn delete_blockers(
     }
     for blocker in cascade {
         let record = record_of(records, blocker.id) ?? fail PlanError { message: "Missing state for ${blocker.id}" }
-        delete_retired(record, in_code)?
-        if !blocker.retired_only {
-            delete_record(record, in_code, root.id)?
-        }
+        let reason: Removal = if blocker.retired_only { .Retired } else { .Dependent(root.id.clone()) }
+        delete_record(record, in_code, reason)?
     }
 }

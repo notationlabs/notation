@@ -302,6 +302,11 @@ pub fn compare(
             names.push(name.clone())
         }
     }
+    for name in pending {
+        if !before.contains(name) && !after.contains(name) && kind.updatable.contains(name) {
+            names.push(name.clone())
+        }
+    }
     for name in names {
         if !after.contains(name) && kind.names.any({ rule => rule.param == name }) {
             // Deploy made this name, so it isn't in the code.
@@ -310,14 +315,15 @@ pub fn compare(
         if kind.hidden.contains(name) {
             continue
         }
-        let old = if before.contains(name) { before.get_cloned(name) } else { kind.defaults.get_cloned(name) }
+        let old: Option<std.json.Value> = if pending.contains(name) { .Some(unknown()) }
+            else if before.contains(name) { before.get_cloned(name) } else { kind.defaults.get_cloned(name) }
         let new = if after.contains(name) { after.get_cloned(name) } else { kind.defaults.get_cloned(name) }
         let uncertain = has_unknown(new.clone() ?? .Null)
         if !uncertain && !pending.contains(name) && old is .Some(a) && new is .Some(b) && notation.same(a, b) {
             continue
         }
         change.names.push(name.clone())
-        if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || !kind.updates {
+        if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || kind.updatable.is_empty() {
             change.replace_fields.push(ReplaceField { name: name.clone(), known: !uncertain })
         }
         add_diff(mut change.diff, name, plain_value(old), plain_value(new))
@@ -806,9 +812,10 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
-        if node.replaced_dependency.is_some() && node.replace_fields.is_empty() && certain.contains(node.id)
-            && previous is .Some(record) {
-            check_cascade(record, kind, node.params, options)?
+        if node.replaced_dependency.is_some() && node.replace_fields.is_empty() && certain.contains(node.id) {
+            if previous is .Some(record) {
+                check_cascade(record, kind, node.params, options)?
+            }
         }
         record_use(mut graph, node)
         let _ = removed.remove(node.id)

@@ -10,7 +10,8 @@ pub fn kind() -> notation.Kind {
         primary: "Tag", secondary: ["AccountId", "Repository"],
         required: ["Image"],
         changing: ["Image"],
-        hidden: ["Context", "Dockerfile", "BuildArgs"], updates: false,
+        fixed: ["Context", "Dockerfile", "BuildArgs"],
+        hidden: ["Context", "Dockerfile", "BuildArgs"],
     }
 }
 

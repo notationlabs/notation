@@ -10,7 +10,6 @@ pub fn kind() -> notation.Kind {
         required: ["Domain", "Url"],
         stable: ["Domain", "Url"],
         secondary: ["AccountId", "Jurisdiction"],
-        updates: false,
         // A bucket that is created again has public access off.
         blocks: ["cloudflare/r2/R2Bucket"],
     }

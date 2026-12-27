@@ -6,6 +6,7 @@ pub fn kind() -> notation.Kind {
     let defaults: Map<str, std.json.Value> = Map.new()
     defaults.insert("retentionInDays", .Null)
     notation.Kind {
+        updatable: ["kmsKeyId", "tags", "retentionInDays"],
         defaults,
         names: [notation.NameRule { param: "logGroupName", prefix: "/aws/lambda/", max: 512 }],
         primary: "logGroupName",

@@ -11,6 +11,10 @@ const MIDNIGHT: str = "T00:00:00.000Z"
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: [
+            "Enabled", "Prefix", "DeleteObjectsTransition", "AbortMultipartUploadsTransition",
+            "StorageClassTransitions",
+        ],
         primary: "RuleId",
         secondary: ["AccountId", "BucketName", "Jurisdiction"],
         // A bucket that is created again has only Cloudflare's own rule.

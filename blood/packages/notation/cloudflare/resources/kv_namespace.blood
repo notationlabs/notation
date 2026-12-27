@@ -4,6 +4,7 @@ namespace cloudflare.kv_namespace
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
+        updatable: ["Title"],
         primary: "NamespaceId",
         required: ["NamespaceId"],
         stable: ["NamespaceId"],

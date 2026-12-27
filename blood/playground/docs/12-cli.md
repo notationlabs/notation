@@ -172,6 +172,10 @@ The dashboard comes from [the TypeScript CLI](/docs/config). In this repo, build
 
 If a deploy stops, run it again. It looks for the resource that it was making, and continues from there.
 
+A replacement can leave two instances of the same resource while its dependents move to the new one. The plan calls the old one `delete-retired`. If a provider refuses to delete it, deploy names the dependents to check and still tries the other retired instances. It records each successful delete.
+
+Destroy also tries the current instance. If that succeeds while older instances remain, the oldest survivor becomes current in state. You can retry with either engine. If you deploy instead, the engine reapplies every setting it can update because an interrupted update may have changed the surviving instance.
+
 `plan --live` and `deploy --live` read the resources that didn't change in the code. If someone changes a queue's visibility timeout in the AWS console, the plan shows `drift-update`. If they delete the queue, it shows `drift-recreate`. Deploy puts the queue back. It can't recover deleted messages.
 
 Use `deploy --live --no-drift-detection` to skip those reads for one deploy.

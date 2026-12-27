@@ -10,7 +10,10 @@ pub enum Form {
 }
 
 pub fn kind() -> notation.Kind {
-    notation.Kind { primary: "Key", secondary: ["AccountId", "NamespaceId"], create_first: true }
+    notation.Kind {
+        updatable: ["Value"],
+        primary: "Key", secondary: ["AccountId", "NamespaceId"], create_first: true,
+    }
 }
 
 const NAMESPACE_NOT_FOUND: str = "10013"

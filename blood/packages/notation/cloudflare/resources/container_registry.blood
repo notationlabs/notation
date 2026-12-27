@@ -4,7 +4,7 @@ namespace cloudflare.container_registry
 
 pub fn kind() -> notation.Kind {
     notation.Kind {
-        primary: "Domain", secondary: ["AccountId"], fixed: ["Auth", "Kind"], updates: false,
+        primary: "Domain", secondary: ["AccountId"], fixed: ["Auth", "Kind"],
     }
 }
 

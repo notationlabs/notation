@@ -56,12 +56,16 @@ priv fn kind_of(kind: str, params: Map<str, std.json.Value>) -> Option<notation.
     match kind {
         "build/bundle/Bundle" => .Some(notation.Kind {
             primary: "Id", secondary: ["FilePath"], required: ["filePath", "fileSha256"],
+            updatable: ["Entry", "Platform", "FileSha256"],
             changing: ["filePath", "fileSha256"],
         }),
         "std/fs/Zip" => .Some(notation.Kind {
             primary: "sourceFilePath", secondary: ["filePath"], required: ["fileSha256"], changing: ["fileSha256"],
+            updatable: ["sourceSha256"],
         }),
-        "std/fs/File" => .Some(notation.Kind { primary: "filePath", required: ["fileSha256"], changing: ["fileSha256"] }),
+        "std/fs/File" => .Some(notation.Kind {
+            primary: "filePath", required: ["fileSha256"], changing: ["fileSha256"], updatable: ["sourceSha256"],
+        }),
         _ => .None,
     }
 }
