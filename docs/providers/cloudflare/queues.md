@@ -1,6 +1,6 @@
 # Queues
 
-A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and its consumer, and manages their settings.
+A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and its consumer, and manages their settings and the queue's tags.
 
 Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Queues: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
@@ -129,6 +129,25 @@ export const uploadEvents = new queues.Queue("queue:uploads", {
 
 The queue still accepts messages while it is paused, and messages still expire. To resume delivery, remove `DeliveryPaused` and deploy.
 
+## Tags
+
+Declare a `queues.QueueTags` to label a queue, such as with the team that owns it, for Cloudflare's [Resource Tagging](https://developers.cloudflare.com/resource-tagging/). A queue has one set of tags, so put all of them in one resource:
+
+```ts [infra/uploads.ts]
+new queues.QueueTags("tags:uploads", {
+  config: {
+    QueueId: uploadEvents.outputRef("QueueId"),
+    Tags: { team: "platform", environment: stage },
+  },
+});
+```
+
+The `CLOUDFLARE_API_TOKEN` also needs the **Tag Write** permission on the account.
+
+Deploy fails when the queue already has tags, so tags that were set outside Notation are never replaced. Once deploy has set the tags, it sets back tags that change elsewhere, and removes tags that were added elsewhere. Removing the resource deletes the tags. Cloudflare keeps the tags of a deleted queue, so [`notation destroy`](../../cli/destroy.md) deletes the tags before the queue.
+
+Deploy also fails when you change the resource's `id`, because the queue still has the tags of the old `id`. To change it, deploy without the resource, then add it with the new `id` and deploy again. The queue has no tags between the two deploys.
+
 ## Change or delete a queue
 
 Deploy changes the name and the settings in place, and the queue keeps its ID. When you remove a setting from your code, deploy sets it back to Cloudflare's default. A new `MessageRetentionPeriod` can also apply to messages that are already in the queue, so a shorter period can delete old messages.
@@ -191,3 +210,14 @@ The output `ConsumerId` is the ID that Cloudflare gives the consumer.
 `notation plan` fails when the config has a parameter of the other type, or when a `worker` consumer has no `ScriptName`. It finds a consumer that was deleted outside Notation, and each parameter that was changed there, also one that your code doesn't set.
 
 If a deploy stops while it creates the consumer, the next deploy can fail because the queue already has a consumer. Delete that consumer at Cloudflare, then deploy again.
+
+### `QueueTags`
+
+`queues.QueueTags` (`cloudflare/queues/QueueTags`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `QueueId` | Required immutable ID of the queue, such as the `QueueId` output of a `Queue`: 32 hexadecimal digits in lower case. The queue's name isn't accepted |
+| `Tags` | Required object of 1 to 25 tags. A key has 1 to 256 letters or digits of any script, `_`, `.` or `-`, and is case-sensitive. A value is a string of up to 1024 characters, which can be empty |
+
+Write an accented letter in a key as one character, because Cloudflare refuses a letter that is followed by a combining accent. Replacing the queue with `--replace` deletes the tags first and sets them again on the new queue.

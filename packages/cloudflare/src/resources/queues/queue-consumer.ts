@@ -16,7 +16,7 @@ import { queues } from "src/api/queues";
 import { findCreated } from "src/resources/find-created";
 import { WorkerScript } from "src/resources/workers/worker-script";
 import { Queue } from "./queue";
-import { queueNameSchema, wholeNumber } from "./schemas";
+import { queueIdSchema, queueNameSchema, wholeNumber } from "./schemas";
 
 type QueueConsumerKey = {
   AccountId: string;
@@ -70,13 +70,7 @@ const queueConsumerSchema = queueConsumer.defineSchema({
     presence: "required",
     immutable: true,
     secondaryKey: true,
-    value: v.pipe(
-      v.string(),
-      v.regex(
-        /^[\da-f]{32}$/,
-        "QueueId must be the ID of a Cloudflare queue, which has 32 hexadecimal digits in lower case. It can't be the queue's name.",
-      ),
-    ),
+    value: queueIdSchema,
   },
   ConsumerId: {
     propertyType: "computed",
