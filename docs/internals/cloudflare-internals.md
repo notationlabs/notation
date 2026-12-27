@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, R2, Vectorize, Artifacts, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, R2, Vectorize, Artifacts, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,r2,vectorize,artifacts,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `D1Database`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
 ## Workers
 
@@ -203,6 +203,14 @@ The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudfla
 The blueprint lists the error `11009` (the name is taken) only for the create call, but Cloudflare also answers it when an update takes the name of another queue. `isNameTaken` therefore reads the code of the error and doesn't use `matchError`.
 
 `read` leaves out `Jurisdiction`, so that drift never replaces the queue. `R2EventNotification` lists `Queue.type` in `blocksDeleteOf`, because Cloudflare refuses to delete a queue that a bucket has rules for.
+
+## D1
+
+`D1Database` (`packages/cloudflare/src/resources/d1/d1-database.ts`) handles an existing name as `KVNamespace` handles an existing title. `create` looks for the name first and fails when the account has a database with it, the class has no `find`, and `create` looks for the name again with `findCreated` when the outcome of its call is unknown.
+
+`findByName` calls `getDatabase` with the name, because the path of that call takes an ID or a name. Cloudflare looks for an ID first, so a name that has the form of an ID can return another database. `findByName` therefore compares the name of the database that it gets.
+
+`read` returns only the key and the replication mode. The name and the jurisdiction are immutable, so drift in either would replace the database and delete its data. The name can drift, because Cloudflare can restore a deleted database with the same ID and a new name. `PrimaryLocationHint` is `hidden`, as `LocationHint` of `R2Bucket` is, because Cloudflare never returns it.
 
 ## R2
 

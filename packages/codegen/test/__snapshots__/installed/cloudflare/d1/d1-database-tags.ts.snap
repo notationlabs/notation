@@ -6,6 +6,10 @@ import type {
 } from "@notation/blueprints-cloudflare/d1";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { d1 } from "src/api/d1";
+import {
+  D1Database,
+  type D1DatabaseInstance,
+} from "src/resources/d1/d1-database";
 
 export type D1DatabaseTagsKey = {
   AccountId: string;
@@ -35,15 +39,20 @@ export type D1DatabaseTagsSchema = {
   ReadResult: D1DatabaseTagsReadResult;
 };
 
-// TODO: depend on cloudflare/d1/database, which has no resource in the package
-//   yet.
+// TODO: delete the dependencies that the resource doesn't need.
+export type D1DatabaseTagsDependencies = {
+  d1Database: D1DatabaseInstance;
+};
+
 const d1DatabaseTags = resource<D1DatabaseTagsSchema>({
   type: "cloudflare/d1/D1DatabaseTags",
   provider: "@notation/cloudflare/resources",
+  // Tags can outlive the parent resource and remain associated with its
+  // original ID.
+  blocksDeleteOf: [D1Database.type],
 });
 
 const d1DatabaseTagsItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the database. */
   AccountId: {
     propertyType: "param",
@@ -196,6 +205,11 @@ export const D1DatabaseTags = d1DatabaseTags
         throw mapToStandardError(error);
       }
     },
-  });
+  })
+  .requireDependencies<D1DatabaseTagsDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.d1Database.output.AccountId,
+    Uuid: deps.d1Database.output.Uuid,
+  }));
 
 export type D1DatabaseTagsInstance = InstanceType<typeof D1DatabaseTags>;
