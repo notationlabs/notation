@@ -1,0 +1,201 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutQueueTagsInput,
+  GetQueueTagsOutput,
+} from "@notation/blueprints-cloudflare/queues";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { queues } from "src/api/queues";
+
+export type QueuesQueueTagsKey = {
+  AccountId: string;
+  QueueId: string;
+};
+
+export type QueuesQueueTagsCreateParams = {
+  AccountId: string;
+  QueueId: string;
+  Tags?: Record<string, string>;
+};
+
+export type QueuesQueueTagsUpdateParams = {
+  Tags?: Record<string, string>;
+};
+
+export type QueuesQueueTagsReadResult = {
+  QueueTagsName?: string;
+  Etag?: string;
+  TagsUpdatedAt?: string;
+};
+
+export type QueuesQueueTagsSchema = {
+  Key: QueuesQueueTagsKey;
+  CreateParams: QueuesQueueTagsCreateParams;
+  UpdateParams: QueuesQueueTagsUpdateParams;
+  ReadResult: QueuesQueueTagsReadResult;
+};
+
+// TODO: depend on cloudflare/queues/queue, which has no resource in the package
+//   yet.
+const queuesQueueTags = resource<QueuesQueueTagsSchema>({
+  type: "cloudflare/queues/QueuesQueueTags",
+  provider: "@notation/cloudflare/resources",
+});
+
+const queuesQueueTagsItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the queue. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The queue identifier sent as resource_id with resource_type queue. */
+  QueueId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Keys contain 1 to 256 Unicode letters, digits, underscores,
+  //   periods or hyphens. Values have at most 1,024 characters.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1014
+  //   invalid input: an empty key, or a key with a space or `:`.
+  // TODO: a change removes the entries that it leaves out.
+  /**
+   * The tag key-value pairs for the queue.
+   *
+   * Constraint: Keys contain 1 to 256 Unicode letters, digits, underscores, periods or hyphens. Values have at most 1,024 characters.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The resource name recorded by Resource Tagging. */
+  QueueTagsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a precondition of PUT /accounts/{account_id}/tags, DELETE
+  //   /accounts/{account_id}/tags.
+  /** A hash of the tags, for conditional writes. */
+  Etag: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * When the tags were last set.
+   *
+   * Default: the read leaves it out.
+   */
+  TagsUpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: QueuesQueueTagsCreateParams,
+): PutQueueTagsInput => ({
+  account_id: params.AccountId,
+  resource_id: params.QueueId,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: QueuesQueueTagsKey,
+  params: QueuesQueueTagsUpdateParams,
+): PutQueueTagsInput => ({
+  account_id: key.AccountId,
+  resource_id: key.QueueId,
+  tags: params.Tags,
+});
+
+const keyRequest = (key: QueuesQueueTagsKey) => ({
+  account_id: key.AccountId,
+  resource_id: key.QueueId,
+});
+
+const readParams = (output: GetQueueTagsOutput) => ({
+  Tags: output.tags,
+  QueueTagsName: output.name,
+  Etag: output.etag,
+  TagsUpdatedAt: output.tags_updated_at,
+});
+
+/**
+ * The tag set stored separately for a queue.
+ *
+ * Follows the blueprint `cloudflare/queues/queue-tags` at version 1.0.0.
+ */
+export const QueuesQueueTags = queuesQueueTags
+  .defineSchema(queuesQueueTagsItems)
+  .defineOperations({
+    // TODO: The model marks the routes as Enterprise beta. Published plan
+    //   availability is broader.
+    // TODO: Cloudflare may provision and manage a read-only token for Resource
+    //   Tagging.
+    // TODO: Permission differences between Tag Read and Tag Write require
+    //   independently scoped tokens.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    create: async (params) => {
+      try {
+        await queues.putQueueTags(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    read: async (key) => {
+      let output: GetQueueTagsOutput | undefined;
+      try {
+        output = await queues.getQueueTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("QueuesQueueTags was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      try {
+        await queues.putQueueTags(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   If-Match, since the request is built from the key.
+    delete: async (key) => {
+      try {
+        await queues.deleteQueueTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type QueuesQueueTagsInstance = InstanceType<typeof QueuesQueueTags>;

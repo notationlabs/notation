@@ -23,11 +23,14 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
+  "cloudflare/d1/insights-settings": "The blueprint has no create operation",
   "cloudflare/dns/dnssec": "The blueprint has no create operation",
   "cloudflare/dns/zone-dns-settings": "The blueprint has no create operation",
   "cloudflare/email-sending/message": "The blueprint has no delete operation",
   "cloudflare/email-sending/sending-domain":
     "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
+  "cloudflare/queues/queue-consumer":
+    "PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} sends type, which the update can't send, since the param is immutable. The blueprint doesn't record that PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} leaves type unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} would",
   "cloudflare/r2/catalog-maintenance": "The blueprint has no delete operation",
   "cloudflare/r2/job": "The blueprint has no delete operation",
   "cloudflare/r2/lifecycle":
@@ -65,9 +68,18 @@ const refused: Record<string, string> = {
  */
 const typeErrors: Record<string, string[]> = {
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
+  "cloudflare/d1/database-tags": ["TS2307 Cannot find module 'src/api/d1'"],
+  "cloudflare/d1/database": ["TS2307 Cannot find module 'src/api/d1'"],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
+  "cloudflare/queues/event-subscription": [
+    "TS2307 Cannot find module 'src/api/queues'",
+  ],
+  "cloudflare/queues/queue-tags": [
+    "TS2307 Cannot find module 'src/api/queues'",
+  ],
+  "cloudflare/queues/queue": ["TS2307 Cannot find module 'src/api/queues'"],
   "cloudflare/r2/catalog": [
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
@@ -167,8 +179,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 75 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(75);
+  it("are the 82 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(82);
   });
 
   it("include each refused blueprint", () => {

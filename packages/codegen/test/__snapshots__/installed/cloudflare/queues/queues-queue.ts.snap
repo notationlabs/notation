@@ -1,0 +1,322 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateQueueInput,
+  ReplaceQueueInput,
+  GetQueueOutput,
+} from "@notation/blueprints-cloudflare/queues";
+import { values } from "@notation/blueprints-cloudflare/queues/queue";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { queues } from "src/api/queues";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type QueuesQueueKey = {
+  AccountId: string;
+  QueueId: string;
+};
+
+export type QueuesQueueCreateParams = {
+  AccountId: string;
+  QueueName: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  Settings?: v.InferOutput<(typeof queuesQueueItems)["Settings"]["value"]>;
+};
+
+export type QueuesQueueUpdateParams = {
+  QueueName: string;
+};
+
+export type QueuesQueueReadResult = {
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  Consumers?: v.InferOutput<(typeof queuesQueueItems)["Consumers"]["value"]>;
+  ConsumersTotalCount?: number;
+  Producers?: v.InferOutput<(typeof queuesQueueItems)["Producers"]["value"]>;
+  ProducersTotalCount?: number;
+};
+
+export type QueuesQueueSchema = {
+  Key: QueuesQueueKey;
+  CreateParams: QueuesQueueCreateParams;
+  UpdateParams: QueuesQueueUpdateParams;
+  ReadResult: QueuesQueueReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type QueuesQueueDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: Event subscriptions use the queue ID as their destination. Resource
+//   Tagging uses it with the resource type queue.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns QueueId.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const queuesQueue = resource<QueuesQueueSchema>({
+  type: "cloudflare/queues/QueuesQueue",
+  provider: "@notation/cloudflare/resources",
+});
+
+const queuesQueueItems = {
+  /** The Cloudflare account that owns the queue. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID assigned to the queue by Cloudflare. */
+  QueueId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 63 characters, starting and ending with a letter or
+  //   digit. Dashes are permitted. ASCII uppercase and underscores are rejected.
+  /**
+   * The name used by name filters and Worker queue bindings.
+   *
+   * Constraint: 1 to 63 characters, starting and ending with a letter or digit. Dashes are permitted. ASCII uppercase and underscores are rejected.
+   */
+  QueueName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /**
+   * The jurisdiction in which Queues stores and processes messages.
+   *
+   * Default: the read leaves it out.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: PUT /accounts/{account_id}/queues/{queue_id} changes
+  //   settings.delivery_delay, settings.delivery_paused,
+  //   settings.message_retention_period, which the update doesn't send, since the
+  //   param is immutable.
+  // TODO: settings.delivery_delay: check: 0 to 86400 seconds.
+  // TODO: settings.delivery_paused: A paused queue accepts messages. HTTP pulls
+  //   resume after delivery is enabled. Stored messages can still expire.
+  // TODO: settings.delivery_paused: The pause guide specifies a 409
+  //   queue_delivery_paused response for HTTP pulls while the queue is paused.
+  // TODO: settings.message_retention_period: check: 60 to 1209600 seconds on
+  //   Workers Paid. Workers Free has fixed 86400-second retention.
+  // TODO: settings.message_retention_period: On Workers Paid the documented
+  //   default retention is four days.
+  // TODO: settings.message_retention_period: Changing retention can change when
+  //   messages already stored in a paused queue expire.
+  /** Delivery and message retention settings. */
+  Settings: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * Default delay before delivery, in seconds.
+       *
+       * Constraint: 0 to 86400 seconds.
+       *
+       * Default: `0`.
+       */
+      delivery_delay: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * Whether delivery to consumers is paused.
+       *
+       * Default: the read leaves it out.
+       */
+      delivery_paused: v.optional(v.boolean()),
+      /**
+       * Time before an unconsumed message expires, in seconds.
+       *
+       * Constraint: 60 to 1209600 seconds on Workers Paid. Workers Free has fixed 86400-second retention.
+       */
+      message_retention_period: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** When Cloudflare created the queue. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When Cloudflare last modified the queue. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The model describes Worker and HTTP pull variants of embedded
+  //   consumers.
+  // TODO: GET /accounts/{account_id}/queues/{queue_id} doesn't return it.
+  /** Consumers attached to the queue. */
+  Consumers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        consumer_id: v.optional(v.string()),
+        created_on: v.optional(v.string()),
+        dead_letter_queue: v.optional(v.string()),
+        queue_name: v.optional(v.string()),
+        script_name: v.optional(v.string()),
+        type: v.optional(v.picklist(values["consumers[].type"])),
+        settings: v.optional(
+          v.object({
+            batch_size: v.optional(v.pipe(v.number(), v.integer())),
+            max_concurrency: v.optional(v.number()),
+            max_retries: v.optional(v.number()),
+            max_wait_time_ms: v.optional(v.number()),
+            retry_delay: v.optional(v.number()),
+            visibility_timeout_ms: v.optional(v.number()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** The number of attached consumers. */
+  ConsumersTotalCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  // TODO: An R2 producer entry identifies the bucket by name. The R2
+  //   notification API holds the rules and addresses buckets by jurisdiction.
+  // TODO: GET /accounts/{account_id}/queues/{queue_id} doesn't return it.
+  /** Worker bindings and R2 buckets that produce to the queue. */
+  Producers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        type: v.optional(v.picklist(values["producers[].type"])),
+        script: v.optional(v.string()),
+        bucket_name: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The number of producers reported for the queue. */
+  ProducersTotalCount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+} as const;
+
+const createRequest = (params: QueuesQueueCreateParams): CreateQueueInput => ({
+  account_id: params.AccountId,
+  settings: params.Settings && {
+    delivery_delay: params.Settings.delivery_delay,
+    delivery_paused: params.Settings.delivery_paused,
+    message_retention_period: params.Settings.message_retention_period,
+  },
+  queue_name: params.QueueName,
+  jurisdiction: params.Jurisdiction,
+});
+
+const updateRequest = (
+  key: QueuesQueueKey,
+  params: QueuesQueueUpdateParams,
+): ReplaceQueueInput => ({
+  account_id: key.AccountId,
+  queue_id: key.QueueId,
+  queue_name: params.QueueName,
+});
+
+const keyRequest = (key: QueuesQueueKey) => ({
+  account_id: key.AccountId,
+  queue_id: key.QueueId,
+});
+
+const readParams = (output: GetQueueOutput) => ({
+  QueueName: output.queue_name,
+  Jurisdiction: output.jurisdiction,
+  Settings: output.settings,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+  ConsumersTotalCount: output.consumers_total_count,
+  ProducersTotalCount: output.producers_total_count,
+});
+
+/**
+ * An account-owned queue that stores messages for delivery to an attached
+ * consumer.
+ *
+ * Follows the blueprint `cloudflare/queues/queue` at version 1.0.0.
+ */
+export const QueuesQueue = queuesQueue
+  .defineSchema(queuesQueueItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 11009
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await queues.createQueue(createRequest(params));
+        return { QueueId: output.queue_id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetQueueOutput | undefined;
+      try {
+        output = await queues.getQueue(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, queues.getQueue);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("QueuesQueue was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/queues/{queue_id} can make the step
+    //   instead of PUT /accounts/{account_id}/queues/{queue_id}.
+    // TODO: the request of PUT /accounts/{account_id}/queues/{queue_id} leaves
+    //   out jurisdiction, which no field maps. The model accepts this property on
+    //   the wire. Jurisdiction is documented as create-only.
+    // TODO: the request of PUT /accounts/{account_id}/queues/{queue_id} leaves
+    //   out settings.delivery_delay, since the param is immutable.
+    // TODO: the request of PUT /accounts/{account_id}/queues/{queue_id} leaves
+    //   out settings.delivery_paused, since the param is immutable.
+    // TODO: the request of PUT /accounts/{account_id}/queues/{queue_id} leaves
+    //   out settings.message_retention_period, since the param is immutable.
+    update: async (key, _patch, params) => {
+      try {
+        await queues.replaceQueue(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await queues.deleteQueue(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, queues.deleteQueue);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<QueuesQueueDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+  }));
+
+export type QueuesQueueInstance = InstanceType<typeof QueuesQueue>;
