@@ -33,8 +33,8 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts packages/cloudflare/",
-    "test:e2e:slow": "vitest run --root ../.. --config vitest.e2e.config.ts --tags-filter slow packages/cloudflare/"
+    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --dir .",
+    "test:e2e:slow": "vitest run --root ../.. --config vitest.e2e.config.ts --tags-filter slow --dir ."
   },
   "dependencies": {
     "@cloudflare/workers-types": "5.20261012.1",
