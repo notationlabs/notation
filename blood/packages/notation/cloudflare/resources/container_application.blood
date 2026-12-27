@@ -1,0 +1,166 @@
+namespace notation.cloudflare.container_application
+
+// TypeScript: packages/cloudflare/src/resources/containers/container-application.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        updatable: ["ClassName", "MaxInstances", "Configuration", "Constraints"],
+        primary: "ApplicationId", secondary: ["AccountId"],
+        required: ["ApplicationId", "DurableObjectNamespaceId"],
+        stable: ["ApplicationId"],
+        changing: ["DurableObjectNamespaceId"],
+        read_lags_create: true,
+        fixed: ["Name", "HostedNamespaceId", "ScriptName"],
+        finds: true, blocks: ["cloudflare/workers/WorkerScript"],
+    }
+}
+
+priv fn collection(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/containers/applications"
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${collection(i)?}/${notation.cloudflare.segment(i.text("ApplicationId"))?}"
+}
+
+priv fn constraints(i: notation.Instance) -> std.json.Value {
+    let fields = notation.members(notation.cloudflare.param(i, "Constraints"))
+    let tiers: Vec<u64> = [1, 2]
+    fields.insert("tiers", notation.value(tiers))
+    notation.value(fields)
+}
+
+priv fn application_id(result: std.json.Value) -> Map<str, std.json.Value> fails { notation.Fault } {
+    let id = notation.at(result, "id").as_str() ?? fail .Unknown("Cloudflare returned no container application ID")
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("ApplicationId", notation.value(id))
+    out
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let script = i.text("ScriptName")
+    let name = i.text("ClassName")
+    let found = notation.cloudflare.worker_script.namespace_id(i, script, name) catch { fault => fail .Refused(fault.message()) }
+    let ns = found ?? fail .Refused("Cloudflare lists no Durable Object namespace for class $name on Worker $script")
+    let body = notation.cloudflare.object([
+        ("name", notation.cloudflare.param(i, "Name")),
+        ("scheduling_policy", notation.value("default")),
+        ("instances", notation.value(0u64)),
+        ("durable_objects", notation.cloudflare.object([("namespace_id", notation.value(ns))])),
+        ("configuration", notation.cloudflare.param(i, "Configuration")),
+        ("max_instances", notation.cloudflare.param(i, "MaxInstances")),
+        ("constraints", constraints(i)),
+    ])
+    let request = notation.cloudflare.Call { path: collection(i)?, method: "POST", body: body.encode() }
+    for n in 1..31 {
+        let result = notation.cloudflare.ask(request) catch {
+            // A newly uploaded namespace can take about a minute to accept a container.
+            notation.cloudflare.Failure { code: "1606", .. } if n < 30 => {
+                notation.cloudflare.Client.wait(5000)
+                continue
+            },
+            notation.cloudflare.Failure { code: "1608", .. } => fail .Refused("Namespace $ns already has a container application"),
+            notation.cloudflare.Failure { code: "1000", fault } if fault.message().contains("error checking the application durable object") => fail .Refused(fault.message()),
+            notation.cloudflare.Failure { fault, .. } => fail fault,
+        }
+        return application_id(result)?
+    }
+    fail .Refused("Cloudflare still doesn't accept namespace $ns")
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let id = notation.cloudflare.worker_script.namespace_id(i, i.text("ScriptName"), i.text("ClassName"))?
+    let name = i.text("Name")
+    if id.is_some() {
+        let list = notation.cloudflare.api(notation.cloudflare.Call { path: "${collection(i)?}?name=${notation.cloudflare.percent(name)}" })?
+        for item in notation.items(list) {
+            if notation.at(item, "name").as_str() == .Some(name.clone()) && notation.at(item, "durable_objects.namespace_id").as_str() == id {
+                return application_id(item)?
+            }
+        }
+    }
+    fail .NotFound("No application named $name uses the namespace of ${i.text("ClassName")}")
+}
+
+priv fn get(i: notation.Instance) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let app = get(i)?
+    let out = notation.cloudflare.key_of(i, ["AccountId", "ApplicationId"])
+    out.insert("Name", notation.at(app, "name"))
+    out.insert("DurableObjectNamespaceId", notation.at(app, "durable_objects.namespace_id"))
+    out.insert("MaxInstances", notation.at(app, "max_instances"))
+    // Cloudflare fills in the configuration's defaults. Only the constraints
+    // can be compared with what was declared.
+    let limits = notation.members(notation.at(app, "constraints"))
+    let regions = limits.get_cloned("regions") ?? .Null
+    let jurisdiction = limits.get_cloned("jurisdiction") ?? .Null
+    if !notation.items(regions).is_empty() || !jurisdiction.is_null() {
+        out.insert("Constraints", notation.cloudflare.object([
+            ("regions", if notation.items(regions).is_empty() { .Null } else { regions }),
+            ("jurisdiction", jurisdiction),
+        ]))
+    }
+    out
+}
+
+priv fn unfinished(i: notation.Instance, id: str) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let url = "${path(i)?}/rollouts/${notation.cloudflare.segment(id)?}"
+    let info = notation.cloudflare.api(notation.cloudflare.Call { path: url.clone() })?
+    for step in notation.items(notation.at(info, "steps")) {
+        if notation.at(step, "status").as_str() != .Some("completed") {
+            return notation.at(step, "reason").as_str() ?? ""
+        }
+    }
+    ""
+}
+
+priv fn rollout(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let target = rollout_target(i.outputs.get_cloned("Configuration") ?? .Null, notation.cloudflare.param(i, "Configuration"))
+    let body = notation.cloudflare.object([
+        ("description", notation.value("Deployed by notation")),
+        ("strategy", notation.value("rolling")),
+        ("kind", notation.value("full_auto")),
+        ("step_percentage", notation.value(25u64)),
+        ("target_configuration", move target),
+    ])
+    let start = notation.cloudflare.Client.now().ns
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i)?}/rollouts", method: "POST", body: body.encode() })?
+    while true {
+        notation.cloudflare.Client.wait(25_000)
+        let current = get(i)?
+        let id = notation.at(current, "active_rollout_id").as_str() ?? ""
+        if id.is_empty() {
+            return
+        }
+        if notation.cloudflare.Client.now().ns - start >= 600_000_000_000 {
+            let reason = (try unfinished(i, id)).ok() ?? ""
+            fail .Refused("Rollout $id of ${i.text("Name")} is still running after 10 minutes. $reason Check that the image starts. Deploy again to replace the rollout.")
+        }
+    }
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let patch: Map<str, std.json.Value> = Map.new()
+    if changed.contains("MaxInstances") {
+        patch.insert("max_instances", notation.cloudflare.param(i, "MaxInstances"))
+    }
+    if changed.contains("Constraints") {
+        patch.insert("constraints", constraints(i))
+    }
+    if !patch.is_empty() {
+        let _ = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)?, method: "PATCH", body: std.json.encode(patch) })?
+    }
+    if changed.contains("Configuration") {
+        rollout(i)?
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)?, method: "DELETE" }) catch {
+        notation.Fault.NotFound(_) => return,
+        _ => ?,
+    }
+}

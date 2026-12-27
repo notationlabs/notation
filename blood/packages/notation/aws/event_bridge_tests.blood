@@ -1,0 +1,134 @@
+namespace notation.aws
+
+@derive(std.Json, Eq)
+priv enum TestSize {
+    Small
+    Large
+}
+
+@derive(std.Json, Detail)
+@std.Json(rename_all: "camelCase")
+priv struct TestAddress {
+    priv post_code: str
+}
+
+@derive(std.Json, Detail)
+priv struct TestOrder {
+    @std.Json(rename: "orderId")
+    priv id: str
+    priv total: u64
+    priv gift: bool
+    priv size: TestSize
+    priv note: Option<str>
+    priv tags: Vec<str>
+    priv address: TestAddress
+}
+
+/// `json_name` doesn't know this format of `rename_all`.
+@derive(std.Json, Detail)
+@std.Json(rename_all: "UPPERCASE")
+priv struct TestLoud {
+    priv order_id: str
+}
+
+priv fn test_app() -> notation.App {
+    notation.App { name: "test", default_stage: "dev" }
+}
+
+priv fn written<T>(pattern: Pattern<T>) -> str {
+    pattern.fields.encode()
+}
+
+test "a pattern has only the fields that it is given, with their names in JSON" {
+    provide { std.sys.Stdio.Null, std.sys.Env.Test, notation.Infra.Program(test_app()) } {
+        assert written(TestOrder.pattern(.{})) == "null"
+        assert written(TestOrder.pattern(id: .StartsWith("web-"), gift: .Is(true)))
+            == "{\"orderId\":[{\"prefix\":\"web-\"}],\"gift\":[true]}"
+        assert written(TestOrder.pattern(address: TestAddress.pattern(post_code: .Is("N1"))))
+            == "{\"address\":{\"postCode\":[\"N1\"]}}"
+        assert written(TestOrder.pattern(address: TestAddress.pattern(.{}))) == "null"
+    }
+}
+
+test "a pattern has a matcher for each kind of field" {
+    provide { std.sys.Stdio.Null, std.sys.Env.Test, notation.Infra.Program(test_app()) } {
+        assert written(TestOrder.pattern(total: .Between { from: 1, to: 9 }))
+            == "{\"total\":[{\"numeric\":[\">=\",1,\"<=\",9]}]}"
+        assert written(TestOrder.pattern(total: .NoneOf([1, 2]))) == "{\"total\":[{\"anything-but\":[1,2]}]}"
+        assert written(TestOrder.pattern(size: .OneOf([.Small, .Large]))) == "{\"size\":[\"Small\",\"Large\"]}"
+        assert written(TestOrder.pattern(note: .Like("*!"), tags: .Is("new")))
+            == "{\"note\":[{\"wildcard\":\"*!\"}],\"tags\":[\"new\"]}"
+    }
+}
+
+test "a pattern is refused if a field's name in JSON isn't known" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { notation.Infra.Program(test_app()) } {
+            let _ = TestLoud.pattern(order_id: .Is("1"))
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("a pattern has the field order_id")
+    }
+}
+
+test "a rate has the unit in the plural, except for 1" {
+    assert rate(1, .Day).expression == "rate(1 day)"
+    assert rate(5, .Minute).expression == "rate(5 minutes)"
+}
+
+test "a cron expression has 6 fields, and a ? for one of the days" {
+    assert cron("0  9 ? * MON-FRI *").expression == "cron(0 9 ? * MON-FRI *)"
+    assert cron("0 9 ? * MON-FRI *").problem.is_none()
+    assert cron("0 9 1 * ? *").problem.is_none()
+    assert cron("0 9 * * *").problem.is_some()
+    assert cron("0 9 * * * *").problem.is_some()
+    assert cron("0 9 ? * ? *").problem.is_some()
+}
+
+test "the ID of a rule comes from the event's name" {
+    assert pascal("order_placed") == "OrderPlaced"
+    assert id_part("OrderPlaced") == "order-placed"
+    assert id_part("Object Created") == "object-created"
+    assert id_part("EC2 Instance State-change Notification") == "ec2-instance-state-change-notification"
+}
+
+test "a function gets the detail of an event, and a schedule's event as a Tick" {
+    let event = turn_of("1", "{\"source\":\"shop\",\"detail-type\":\"OrderPlaced\",\"detail\":{\"id\":\"7\"}}")
+    assert event.waiting[0].body == "{\"id\":\"7\"}"
+    let due = turn_of("2", "{\"id\":\"e1\",\"source\":\"aws.events\",\"time\":\"2026-12-24T09:00:00Z\",\"detail\":{}}")
+    let tick = notation.read_body<Tick>(due.waiting[0])?
+    assert tick.id == "e1"
+    assert tick.time == "2026-12-24T09:00:00Z"
+}
+
+@derive(EventBus)
+@EventBus(id: "test-events")
+priv service TestEvents {
+    fn order_placed(order: TestOrder)
+}
+
+@derive(Lambda)
+priv fn test_review(order: TestOrder) -> str {
+    order.id.clone()
+}
+
+@derive(Lambda)
+priv fn test_report(tick: Tick) -> str {
+    tick.time.clone()
+}
+
+test "an event with two patterns and a wrong schedule are refused" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { Provider.Program, notation.Infra.Program(test_app()) } {
+            let events = TestEvents.event_bus()
+            events.order_placed
+                .matching(TestOrder.pattern(total: .Is(1)))
+                .matching(TestOrder.pattern(total: .Is(2)))
+                .subscribe(test_review.lambda())
+            cron("0 9 * * *").subscribe(test_report.lambda())
+        }
+        let problems = std.sys.Stdio.Capture.stderr_text()?
+        assert problems.contains("the event OrderPlaced has two patterns")
+        assert problems.contains("must have 6 fields")
+    }
+}

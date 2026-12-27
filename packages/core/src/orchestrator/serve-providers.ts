@@ -1,0 +1,616 @@
+import {
+  assertComputedFields,
+  credentialMarker,
+  credentialNames,
+  type CredentialMarker,
+  declareDetached,
+  generatedPhysicalName,
+  isCredentialSource,
+  onlyReplaceChanges,
+  ResourceAlreadyExistsError,
+  ResourceCreationUnknownError,
+  ResourceNotFoundError,
+  validateValues,
+  type BaseResource,
+  type DurableObject,
+  type NameScope,
+  type ResourceDeletion,
+  type ResourceType,
+} from "@notation/resource";
+import {
+  addCredentialMarkers,
+  assertChangeAllowed,
+  assertOrphanDeleteAllowed,
+  assertOverrides,
+  getChangedCredentials,
+  holdCreated,
+  holdCredential,
+  holdsCredential,
+  revealCredentials,
+  type CredentialTarget,
+  createStepRunner,
+  decideAction,
+  decideDriftAction,
+  decideRecovery,
+  getOperationState,
+  omitCredentials,
+  paramsWithoutChange,
+  PendingAttemptsExhaustedError,
+  placeholderParamsBlocker,
+  readDriftOperation,
+  readRemoteOperation,
+  recordSecretStrings,
+  runOperation,
+  runPendingOperation,
+  takeoverParams,
+  toEmitStep,
+  updatableParams,
+  withPossibleDrift,
+  workflowRegistry,
+  type EmitStep,
+  type OperationEvent,
+  type ResourceAction,
+} from "@notation/reconciler";
+import { scrubSecretValues } from "@notation/utils";
+import type { StateNode } from "@notation/state";
+import {
+  loadProviderRegistry,
+  stateProviderPackages,
+} from "../provisioner/resource-registry";
+import { sourceSession, type SourceRequest } from "./serve-sources";
+import { writeNotice, type Channel } from "./line-protocol";
+
+type Instance = {
+  id: string;
+  type: ResourceType;
+  config: DurableObject;
+  params: DurableObject;
+  outputs: DurableObject;
+};
+
+type Change = {
+  op: "change";
+  previous: StateNode;
+  params: DurableObject;
+  requested: boolean;
+  override: boolean;
+  partial: boolean;
+  drift: boolean;
+  observed?: { output: DurableObject; invalidFields: string[] };
+  mayKeep: boolean;
+};
+
+type Operation = { instance: Instance } & (
+  | { op: "find" | "read" }
+  | { op: "observe"; sent: boolean }
+  | { op: "create" }
+  | { op: "update"; changed: string[]; previous: DurableObject }
+  | {
+      op: "delete";
+      retired: boolean;
+      dependents: ResourceDeletion["dependents"];
+    }
+  | { op: "rotate"; name: string }
+);
+
+export type ProviderRequest =
+  | { op: "register"; records: StateNode[] }
+  | { op: "source"; request: SourceRequest }
+  | { op: "validate"; records: StateNode[]; targets: CredentialTarget[] }
+  | { op: "pass"; target: CredentialTarget }
+  | { op: "bind"; marker: CredentialMarker; value: string }
+  | { op: "reveal"; marker: CredentialMarker }
+  | { op: "orphan"; record: StateNode }
+  | {
+      op: "cascade";
+      id: string;
+      previous: DurableObject;
+      params: DurableObject;
+    }
+  | { op: "placeholder"; id: string; peers: string[] }
+  | {
+      op: "name";
+      id: string;
+      field: string;
+      suffix: string;
+      params: DurableObject;
+    }
+  | Change
+  | Operation;
+
+/** The graph process owns the classes, their closures and the source session.
+ * Blood owns the deployment lock and records each operation's outcome. */
+export function providerSession(
+  resources: BaseResource[],
+  scope: NameScope,
+  mode: "plan" | "apply",
+  write?: Channel["write"],
+) {
+  const declared = new Map(
+    resources.map((resource) => [resource.id, resource]),
+  );
+  const source = sourceSession(resources, write);
+  const driftEvents = toEmitStep<OperationEvent>((event) =>
+    writeNotice(write, event),
+  );
+  const warnings = toEmitStep<OperationEvent>((event) => {
+    // The caller reports the lifecycle of explicit operations.
+    if (event.level === "warn") writeNotice(write, event);
+  });
+  let registry = workflowRegistry({ resources });
+
+  function inCode(id: string) {
+    const resource = declared.get(id);
+    if (!resource) {
+      throw new Error(`The app has no resource ${id}`);
+    }
+    return resource;
+  }
+
+  function reconstruct({
+    id,
+    type,
+    config,
+  }: Pick<Instance, "id" | "type" | "config">) {
+    const Resource = registry.get(type);
+    if (!Resource) {
+      throw new Error(`No provider for ${type}`);
+    }
+    return declareDetached(() => new Resource(id, { config }) as BaseResource);
+  }
+
+  return async (request: ProviderRequest) => {
+    if (request.op === "register") {
+      const { registry: installed, failures } = await loadProviderRegistry(
+        stateProviderPackages(request.records, resources),
+      );
+      registry = workflowRegistry({ resources, registry: installed });
+      const kinds = new Map<ResourceType, ReturnType<typeof describe>>();
+      for (const resource of resources) {
+        kinds.set(
+          resource.type,
+          describe(resource, registry.get(resource.type)!.blocksDeleteOf),
+        );
+      }
+      for (const record of request.records) {
+        const type = record.type as ResourceType;
+        const Resource = registry.get(type);
+        if (
+          !kinds.has(type) &&
+          Resource &&
+          record.kind !== "credential-source"
+        ) {
+          const resource = reconstruct({
+            id: record.id,
+            type,
+            config: record.config,
+          });
+          kinds.set(type, describe(resource, Resource.blocksDeleteOf));
+        }
+      }
+      return {
+        kinds: Object.fromEntries(kinds),
+        warnings: failures.map((failure) => ({
+          ...failure,
+          errorMessage: scrubSecretValues(failure.errorMessage),
+        })),
+      };
+    }
+    if (request.op === "source") {
+      const read = request.request;
+      if (mode === "plan" && (read.op === "load" || !read.plan)) {
+        throw new Error("A plan cannot load credentials");
+      }
+      return source(read);
+    }
+    if (request.op === "validate") {
+      assertOverrides(
+        { replace: [], credential: request.targets },
+        {
+          resources,
+          records: request.records,
+          deploymentId: `${scope.app}:${scope.stage}`,
+          point: mode === "plan" ? "plan" : "deploy",
+        },
+      );
+      return {};
+    }
+    if (request.op === "placeholder") {
+      return {
+        blocked:
+          placeholderParamsBlocker(
+            inCode(request.id),
+            new Set(request.peers.map(inCode)),
+          ) ?? "",
+      };
+    }
+    if (request.op === "orphan") {
+      assertOrphanDeleteAllowed(registry, request.record);
+      return {};
+    }
+    if (request.op === "cascade") {
+      const { id, previous, params } = request;
+      assertChangeAllowed(id, inCode(id).rejectChange, previous, params, {
+        replace: true,
+      });
+      return {};
+    }
+    if (request.op === "name") {
+      const field = inCode(request.id).schema[request.field];
+      if (field?.propertyType !== "param" || !field.physicalName) {
+        throw new Error(`${request.id} has no physical name ${request.field}`);
+      }
+      return {
+        name: generatedPhysicalName(
+          scope,
+          request.id,
+          request.suffix,
+          field.physicalName,
+          request.params,
+        ),
+      };
+    }
+    if (request.op === "change") {
+      return decide(inCode(request.previous.id), request, driftEvents);
+    }
+    if (mode === "plan" && request.op !== "read" && request.op !== "find") {
+      throw new Error("A plan cannot change a resource");
+    }
+    if (request.op === "pass") {
+      const { id, name, variable } = request.target;
+      const value = process.env[variable];
+      if (!value) {
+        throw new Error(`Missing variable ${variable} for ${id}.${name}`);
+      }
+      const producer = inCode(id);
+      recordSecretStrings(value);
+      await validateValues(producer, { [name]: value }, "deploy");
+      return { marker: credentialMarker(id, name, holdCredential(value)) };
+    }
+    if (request.op === "bind") {
+      const { version } = request.marker.$credential;
+      if (!version) throw new Error("Expected a credential version");
+      holdCredential(request.value, version);
+      return {};
+    }
+    if (request.op === "reveal") {
+      const producer = inCode(request.marker.$credential.resource);
+      return { value: revealCredentials(request.marker, producer) };
+    }
+    const { instance } = request;
+    const live = declared.get(instance.id);
+    const retired = request.op === "delete" && request.retired;
+    const resource =
+      !retired && live?.type === instance.type ? live : reconstruct(instance);
+    if (isCredentialSource(resource)) {
+      throw new Error(`${resource.id} is a credential source`);
+    }
+    resource.setOutput(
+      request.op === "read" || request.op === "observe" || request.op === "find"
+        ? { ...instance.params, ...instance.outputs }
+        : instance.outputs,
+    );
+    if (request.op === "create" || request.op === "update") {
+      const previous = request.op === "update" ? request.previous : undefined;
+      for (const marker of getChangedCredentials(instance.params, previous)) {
+        const { resource: id, version } = marker.$credential;
+        if (
+          version &&
+          !holdsCredential(version) &&
+          isCredentialSource(inCode(id))
+        ) {
+          const loaded = await source({ op: "load", marker });
+          if ("value" in loaded) holdCredential(loaded.value, version);
+        }
+      }
+    }
+    return operation(resource, request, warnings);
+  };
+}
+
+function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
+  const entries = Object.entries(resource.schema);
+  const keys = entries
+    .filter(([, item]) => "primaryKey" in item && item.primaryKey)
+    .map(([name]) => name)
+    .sort();
+  const stable = entries
+    .filter(
+      ([, item]) =>
+        item.propertyType === "computed" && onlyReplaceChanges(item),
+    )
+    .map(([name]) => name);
+  const physical = entries.flatMap(([param, item]) =>
+    item.propertyType === "param" && item.physicalName
+      ? [{ param, max: item.physicalName.maxLength }]
+      : [],
+  );
+  return {
+    provider: resource.provider,
+    source: isCredentialSource(resource),
+    primary: keys[0] ?? "",
+    primaryKeys: keys,
+    secondary: [
+      ...keys.slice(1),
+      ...entries
+        .filter(
+          ([, item]) => item.propertyType === "param" && item.secondaryKey,
+        )
+        .map(([name]) => name),
+    ],
+    fixed: entries
+      .filter(([, item]) => item.propertyType === "param" && item.immutable)
+      .map(([name]) => name),
+    hidden: entries.filter(([, item]) => item.hidden).map(([name]) => name),
+    stable,
+    changing: entries
+      .filter(
+        ([name, item]) =>
+          item.propertyType === "computed" && !stable.includes(name),
+      )
+      .map(([name]) => name),
+    required: entries
+      .filter(
+        ([, item]) =>
+          item.propertyType === "computed" && item.presence === "required",
+      )
+      .map(([name]) => name),
+    defaults: Object.fromEntries(
+      entries.flatMap(([name, item]) =>
+        item.propertyType === "param" && "default" in item
+          ? [[name, item.default]]
+          : [],
+      ),
+    ),
+    names: physical,
+    updatable: updatableParams(resource),
+    reads: Boolean(resource.read),
+    finds: Boolean(resource.find),
+    blocks: blocks ?? [],
+    checksChanges: Boolean(resource.rejectChange),
+    createFirst: Boolean(resource.replaceCreatesFirst || physical.length),
+    deleteTakesDependents: Boolean(resource.deleteTakesDependents),
+    readLagsCreate: Boolean(resource.readLagsCreate),
+    credentials: credentialNames(resource.schema),
+    rotates: Object.keys(resource.rotate ?? {}),
+    manual: resource.rotateManually ?? {},
+  };
+}
+
+async function decide(
+  resource: BaseResource,
+  request: Change,
+  events: EmitStep<OperationEvent>,
+) {
+  const { previous, params, requested, partial, mayKeep } = request;
+  resource.setOutput(previous.output);
+  let action: ResourceAction =
+    previous.lastOperation === "creating"
+      ? decideRecovery(resource, previous, params)
+      : decideAction({
+          resource,
+          stateNode: previous,
+          params,
+          partial,
+          mayKeep,
+          ...(requested && {
+            replaceOverride: { overrideLossProtection: request.override },
+          }),
+        });
+  if (
+    request.drift &&
+    resource.read &&
+    (partial || action.decision === "noop" || action.decision === "update")
+  ) {
+    const settled =
+      action.decision === "update" && !partial
+        ? paramsWithoutChange(resource, previous, params)
+        : params;
+    if (settled) {
+      const driftRead = request.observed
+        ? { kind: "present" as const, ...request.observed }
+        : await runOperation(
+            readDriftOperation(createStepRunner(), {
+              resource,
+              resourceParams: previous.params,
+              persistedOutput: previous.output,
+              emit: events,
+            }),
+          );
+      const drift = decideDriftAction({ resource, params: settled, driftRead });
+      if (action.decision === "update") {
+        action = withPossibleDrift(action, drift);
+      } else if (
+        action.decision === "noop" ||
+        drift.decision === "drift-recreate"
+      ) {
+        action = drift;
+      }
+    }
+  }
+  const replace = "replaceFields" in action ? action.replaceFields : undefined;
+  const first =
+    resource.replaceCreatesFirst ||
+    Object.values(resource.schema).some(
+      (field) => field.propertyType === "param" && field.physicalName,
+    );
+  return {
+    decision: action.decision,
+    names: "patch" in action ? Object.keys(action.patch) : [],
+    replaceFields: replace ?? [],
+    order: replace ? (first ? "create-first" : "delete-first") : null,
+    diff: "diff" in action ? action.diff : {},
+    ...("observed" in action && { observed: action.observed }),
+  };
+}
+
+async function operation(
+  resource: BaseResource,
+  request: Operation,
+  events: EmitStep<OperationEvent>,
+) {
+  const { params, outputs } = request.instance;
+  const step = createStepRunner();
+  try {
+    if (request.op === "read" || request.op === "observe") {
+      const { output, remote, invalidFields } = await runOperation(
+        readRemoteOperation(step, {
+          resource,
+          resourceParams: params,
+          persistedOutput: outputs,
+          emit: events,
+        }),
+      );
+      if (request.op === "observe") {
+        const observed = takeoverParams(
+          resource,
+          params,
+          remote,
+          invalidFields,
+          request.sent,
+        );
+        return {
+          output: {
+            params: resource.toState(observed),
+            output: resource.toState(
+              addCredentialMarkers(resource, { ...outputs, ...output }),
+            ),
+          },
+        };
+      }
+      return { output, invalidFields };
+    }
+    if (request.op === "rotate") {
+      const rotate = resource.rotate?.[request.name];
+      if (!rotate) {
+        throw new Error(`${resource.id} cannot rotate ${request.name}`);
+      }
+      const value = await rotate(resource.key, getOperationState(resource));
+      recordSecretStrings(value);
+      await validateValues(resource, { [request.name]: value }, "rotate");
+      return {
+        output: {
+          [request.name]: credentialMarker(
+            resource.id,
+            request.name,
+            holdCredential(value),
+          ),
+        },
+      };
+    }
+    let problem: string | undefined;
+    const output = await runOperation(
+      runPendingOperation(step, request.op, async (context) => {
+        switch (request.op) {
+          case "find": {
+            if (!resource.find) {
+              throw new Error(`${resource.type} has no find operation`);
+            }
+            return omitCredentials(
+              resource,
+              resource.toResult(await resource.find(params)),
+            );
+          }
+          case "create": {
+            // A create result can include one-time values. Only their
+            // versions may leave this process in the operation result.
+            const { key, credentials, invalid } = await holdCreated(
+              resource,
+              await resource.create(
+                revealCredentials(params, resource),
+                context,
+              ),
+            );
+            const fields = resource.toResult(key ?? {});
+            // The remote write has succeeded. Give the engine its key even
+            // when a check fails so the next deploy can read the resource.
+            try {
+              if (invalid?.length) {
+                throw new Error(
+                  `Invalid credentials on create: ${invalid.join(", ")}`,
+                );
+              }
+              const missing = credentialNames(resource.schema).filter(
+                (name) => credentials?.[name] === undefined,
+              );
+              if (missing.length) {
+                throw new Error(
+                  `Create did not return credentials: ${missing.join(", ")}`,
+                );
+              }
+              assertComputedFields(resource, fields);
+              await validateValues(resource, fields, "create");
+            } catch (error) {
+              problem = scrubSecretValues(
+                error instanceof Error ? error.message : String(error),
+              );
+            }
+            return addCredentialMarkers(resource, {
+              ...fields,
+              ...Object.fromEntries(
+                Object.entries(credentials ?? {}).map(([name, version]) => [
+                  name,
+                  credentialMarker(resource.id, name, version),
+                ]),
+              ),
+            }) as DurableObject;
+          }
+          case "update": {
+            if (!resource.update) {
+              throw new Error(`${resource.type} has no update operation`);
+            }
+            const patch = Object.fromEntries(
+              request.changed.map((name) => {
+                const item = resource.schema[name];
+                return [
+                  name,
+                  Object.hasOwn(params, name)
+                    ? params[name]
+                    : item?.propertyType === "param"
+                      ? item.default
+                      : undefined,
+                ];
+              }),
+            );
+            await resource.update(
+              resource.key,
+              revealCredentials(patch, resource, request.previous),
+              revealCredentials(params, resource, request.previous),
+              getOperationState(resource),
+              context,
+            );
+            return;
+          }
+          case "delete":
+            await resource.delete(
+              resource.key,
+              getOperationState(resource),
+              context,
+              resource.deleteTakesDependents
+                ? { dependents: request.dependents }
+                : undefined,
+            );
+        }
+      }),
+    );
+    return { output: output ?? {}, ...(problem && { problem }) };
+  } catch (error) {
+    const uncertain =
+      ResourceCreationUnknownError.is(error) ||
+      (error instanceof PendingAttemptsExhaustedError &&
+        error.pending.callbackContext !== undefined);
+    const fault = ResourceNotFoundError.is(error)
+      ? "not-found"
+      : ResourceAlreadyExistsError.is(error)
+        ? "exists"
+        : uncertain
+          ? "unknown"
+          : "refused";
+    return {
+      fault,
+      message: scrubSecretValues(
+        error instanceof Error ? error.message : String(error),
+      ),
+    };
+  }
+}

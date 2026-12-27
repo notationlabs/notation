@@ -1,0 +1,128 @@
+# State
+
+Use a managed Cloudflare store so teammates and CI can update the same deployment. Notation Deploy records every resource's keys, parameters, outputs, and dependencies separately for each `<app>:<stage>`, while the machine running the CLI still makes the cloud API calls.
+
+| Configuration | Where state lives |
+| :--- | :--- |
+| Default app | Local SQLite database at `.notation/workflows.db` |
+| Managed store with name | Managed Cloudflare coordinator created for your app |
+| Existing store with URL | Existing coordinator at that HTTPS origin |
+| Stateless mode | No deployment database |
+| Preview without live flag | Local preview file under `.notation/fake/` |
+
+## Remote state
+
+### Managed Cloudflare store
+
+Declare a `notation.SharedState` separately from your infrastructure graph so Deploy can reach or provision the store before acquiring a deployment lock. Choose a Worker name with 1 to 63 lowercase letters, digits, or hyphens, and no leading or trailing hyphen.
+
+To let Deploy generate the token on first setup, add `.env` to `.gitignore`, leave it untracked, and pass `.Generate(.Dotenv { ... })`:
+
+```blood [main.blood]
+namespace orders
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    let store = notation.SharedState {
+        name: "orders-state",
+        token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
+    }
+    let app = notation.App {
+        name: "orders-app",
+        default_stage: "dev",
+        state: .Some(store),
+    }
+    provide {
+        notation.aws.Provider.Program,
+        notation.cloudflare.Provider.Program,
+        notation.Infra.Program(app),
+    } {
+        infra()
+    }
+}
+```
+
+Install `@notation/cli` and `@notation/cloudflare` alongside your app so the CLI can provision and connect to the store:
+
+1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
+2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.
+3. **Upgrade** – Only `state deploy --live` upgrades the store Worker code. Subsequent app deploys connect directly to the pinned URL.
+
+Run only one store deployment at a time because store provisioning takes no lock. The store Worker is shared across stages; `destroy --live` deletes tracked app resources, never the store itself.
+
+### Connecting to an existing store
+
+To connect to a store managed outside this app, set `url` to its HTTPS origin and configure the token source. The origin cannot include a path, credentials, query, or fragment.
+
+```blood [main.blood]
+let store = notation.SharedState {
+    url: "https://state.example.com",
+    token: .Env("ORDERS_STATE_TOKEN"),
+}
+```
+
+Changing `state` does not migrate history. Switching from SQLite to a new remote store treats existing cloud resources as new unless you transfer state separately.
+
+### State token
+
+Every remote store requires a token configured in `main.blood`. Choose the source using `notation.StateToken`:
+
+| Token variant | Source |
+| :--- | :--- |
+| `.Project` | Credential reference supplied by an external TypeScript config |
+| `.Env(name)` | Existing environment variable |
+| `.Dotenv { path, key }` | Existing key in a local dotenv file |
+| `.OnePassword(reference)` | Secret in 1Password |
+| `.Infisical(StateKey)` | Secret in Infisical |
+| `.Generate(StateSecret)` | Generated once when creating a new managed store |
+
+Back up the generated token securely because it grants access to every deployment on that store. For an existing store, restore the original token on every machine and CI runner – Deploy never generates a replacement for an existing store. See [1Password](../providers/1password/sources.md) and [Infisical](../providers/infisical/sources.md) for secret manager setup.
+
+## Local database
+
+When `state` is omitted, live commands store state in `.notation/workflows.db`. Add `.notation/` to `.gitignore`. Keep this database for as long as the deployed resources exist, because other machines cannot update or destroy those resources without it.
+
+Set `NOTATION_DATABASE_PATH` to use a different database file. Both the Blood and TypeScript engines read the same format:
+
+```sh [Terminal]
+export NOTATION_DATABASE_PATH="$PWD/.notation/orders-dev.db"
+notation plan --stage dev --live
+```
+
+## Stateless deployments
+
+Set `stateless: true` on `notation.App` for bootstrap resources identified directly at the provider:
+
+```blood [main.blood]
+let app = notation.App {
+    name: "orders-bootstrap",
+    default_stage: "prod",
+    stateless: true,
+}
+```
+
+Stateless deployments inspect destinations directly and write no state database:
+
+- **Single writer** – Deploy takes no lock, so run one deploy at a time against the same resources.
+- **Limited commands** – `plan`, `destroy`, and `dashboard` reject stateless apps. Removing a resource from code leaves it in place at the provider.
+- **Explicit stage naming** – Include `notation.Infra.stage()` in explicit names when stages need separate resources, and give stateless Workers an explicit `identity`.
+
+## Tracked records
+
+Both local and remote stores keep one record per deployed resource or credential source, keyed by its logical ID:
+
+| Category | Stored data |
+| :--- | :--- |
+| Identity | Logical ID, resource type, provider package, and group membership |
+| Configuration | Desired inputs, last applied parameters, and provider outputs |
+| Dependencies | Sorted dependency IDs for orphan sweeps and teardown order |
+| Lifecycle status | Current operation state, pending update metadata, and timestamp |
+| Retired instances | Older instances retained after create-first replacement until deleted |
+
+The persisted provider package lets Deploy load custom resource providers during orphan cleanup even after declarations are removed.
+
+## Concurrency locks and secret markers
+
+Deploy protects state at two levels:
+
+- **Deployment holds** – Live `deploy` and `destroy` runs acquire an exclusive 60-second lease on `<app>:<stage>`, renewed every 15 seconds. On a local SQLite store, a second run fails immediately until the holder finishes or its lease expires; on a shared store, it waits.
+- **Secret markers** – Plaintext secrets and minted credentials never enter state records. External sources persist revision hashes or declared versions, and minted credentials persist opaque version markers (see [Secrets](./secrets.md)).

@@ -1,0 +1,15 @@
+namespace shop.runtime.views
+
+/// Adds a visit to the page's count.
+@derive(notation.cloudflare.Worker)
+pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
+    let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
+    shop.ViewCounts.put(visit.page, total)
+    total
+}
+
+/// Returns how many visits the page has had.
+@derive(notation.cloudflare.Worker)
+pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
+    shop.ViewCounts.Read.get(page) ?? 0
+}

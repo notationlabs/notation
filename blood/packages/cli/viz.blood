@@ -1,0 +1,101 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/visualiser/chart.ts
+
+priv struct Chart {
+    priv code: str = "flowchart TD\n"
+    priv groups: u64 = 0
+    priv drawn: Map<str, u64> = Map.new()
+    priv order: Vec<u64> = []
+}
+
+/// Mermaid treats even a quoted label as markup. Escape # first because
+/// each entity starts with one.
+priv fn label(kind: str, id: str) -> str {
+    let text = "$kind $id"
+    let escaped = text.replace("#", "#35;").replace("\"", "#quot;").replace("`", "#96;")
+        .replace("<", "#lt;").replace(">", "#gt;")
+    "\"$escaped\""
+}
+
+priv fn group_path(resource: notation.Resource) -> Vec<notation.GroupId> {
+    let .Some(group) = resource.group else { return [] }
+    let path = group.parents.clone()
+    path.push(notation.GroupId { kind: group.kind.clone(), id: group.id.clone() })
+    path
+}
+
+priv fn draw_node(mut chart: Chart, resources: Vec<notation.Resource>, index: u64, indent: str) {
+    let resource = resources[index]
+    let node = chart.order.len()
+    chart.drawn.insert(resource.id.clone(), node)
+    chart.order.push(index)
+    chart.code.push("${indent}r$node(${label(resource.kind, resource.id)})\n")
+}
+
+/// Each group appears on the resources it contains. Draw its direct members
+/// together and visit each of its child groups once.
+priv fn draw_groups(
+    mut chart: Chart,
+    resources: Vec<notation.Resource>,
+    parents: Vec<notation.GroupId>,
+    indent: str,
+) {
+    let children: Vec<notation.GroupId> = []
+    let depth = parents.len()
+    for index in 0..resources.len() {
+        let path = group_path(resources[index])
+        if path.len() < depth || path.slice(0, depth) != parents {
+            continue
+        }
+        if path.len() == depth {
+            if depth > 0 {
+                draw_node(mut chart, resources, index, indent)
+            }
+        } else if !children.contains(path[depth]) {
+            children.push(path[depth].clone())
+        }
+    }
+    for group in children {
+        chart.code.push("${indent}subgraph g${chart.groups}[${label(group.kind, group.id)}]\n")
+        chart.groups += 1
+        let path = parents.clone()
+        path.push(group.clone())
+        draw_groups(mut chart, resources, path, "$indent  ")
+        chart.code.push("${indent}end\n")
+    }
+}
+
+priv fn mermaid(resources: Vec<notation.Resource>) -> str {
+    let chart = Chart {}
+    draw_groups(mut chart, resources, [], "  ")
+    for i in 0..resources.len() {
+        if !chart.drawn.contains(resources[i].id) {
+            draw_node(mut chart, resources, i, "  ")
+        }
+    }
+    chart.code.push("\n")
+    for node in 0..chart.order.len() {
+        for id in resources[chart.order[node]].depends_on {
+            if chart.drawn.get_cloned(id) is .Some(parent) {
+                chart.code.push("  r$node --> r$parent\n")
+            }
+        }
+    }
+    chart.code
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Diagram {
+    priv code: str
+    priv mermaid: str = "{\n  \"theme\": \"default\"\n}"
+    priv auto_sync: bool = true
+    priv update_diagram: bool = true
+}
+
+pub fn diagram_url(wanted: notation.Manifest) -> str {
+    let state = std.json.encode(Diagram { code: mermaid(wanted.resources) })
+    let bytes = std.compress.deflate.deflate_zlib_level(std.bytes.of_str(state), 9)
+    "https://mermaid.live/view#pako:${std.enc.base64_str(bytes, .UrlNoPad)}"
+}

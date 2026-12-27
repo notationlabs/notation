@@ -1,0 +1,52 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/queues/queue.ts
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum QueueJurisdiction {
+    Eu
+    Us
+    Fedramp
+}
+
+pub struct QueueOptions {
+    pub id: str
+    pub name: str
+    pub jurisdiction: Option<QueueJurisdiction> = .None
+    pub delivery_delay: u64 = 0
+    pub delivery_paused: bool = false
+    pub message_retention_period: Option<u64> = .None
+}
+
+/// Returns the queue ID for a producer such as an R2 bucket. Both delay
+/// and retention are in seconds. The default retention depends on the plan.
+pub fn queue(options: QueueOptions) -> notation.Output needs { Infra } {
+    let id = options.id.clone()
+    if options.name.len() > 63 || !valid_dns_label(options.name) {
+        notation.Infra.refuse("Use 1 to 63 lowercase letters, digits and internal hyphens for the name of queue $id")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueName", notation.value(options.name))
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    if options.jurisdiction is .Some(area) {
+        params.insert("Jurisdiction", notation.value(area))
+    }
+    if options.delivery_delay > 86_400 {
+        notation.Infra.refuse("Use a delivery delay of 0 to 86400 seconds for queue $id")
+    }
+    if options.delivery_delay > 0 {
+        params.insert("DeliveryDelay", notation.value(options.delivery_delay))
+    }
+    if options.delivery_paused { params.insert("DeliveryPaused", notation.value(true)) }
+    if options.message_retention_period is .Some(seconds) {
+        if seconds < 60 || seconds > 1_209_600 {
+            notation.Infra.refuse("Use a message retention period of 60 to 1209600 seconds for queue $id")
+        }
+        params.insert("MessageRetentionPeriod", notation.value(seconds))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/queues/Queue", params, fixed: ["AccountId", "Jurisdiction"],
+    })
+    notation.output(id, "QueueId")
+}

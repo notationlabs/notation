@@ -1,0 +1,36 @@
+namespace notation
+
+/// Sends request bodies on stdin. They can hold secrets or a whole program.
+pub fn run_curl(
+    move args: Vec<str>,
+    input: str,
+    move env: Option<Vec<str>> = .None,
+) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
+    piped("curl", move args, input, move env)?
+}
+
+/// Pass a request or a registry password outside the argument list.
+pub fn piped(
+    program: str, move args: Vec<str>, input: str,
+    move env: Option<Vec<str>> = .None,
+) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: program.clone(),
+        args: move args,
+        cwd: "",
+        env: move env,
+        stdout: .Capture,
+        stderr: .Capture,
+        timeout_ns: 0,
+    }, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { .. } => fail .Refused("could not run $program"),
+    }
+    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
+    if !written {
+        std.sys.IoChild.abort(move child)
+        fail .Refused("could not give the request to $program")
+    }
+    std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { .. } => fail .Unknown("$program stopped before the server answered"),
+    }
+}

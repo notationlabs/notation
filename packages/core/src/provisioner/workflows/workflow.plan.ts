@@ -43,7 +43,10 @@ export async function planApp({
     throw new Error("Plan is unavailable with state: false.");
   }
   const nameScope = { app: deployment.app, stage: deployment.stage };
-  const graph = await getResourceGraph(deployment.entryPoint, nameScope);
+  const graph = await getResourceGraph(
+    deployment.declare ?? deployment.entryPoint,
+    nameScope,
+  );
   return withRuntime(
     { deployment, runtime: suppliedRuntime, databasePath },
     async (runtime) => {

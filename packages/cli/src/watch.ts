@@ -13,6 +13,7 @@ const nodeModulesRe = /[\/\\]node_modules[\/\\]/;
 export type WatchOptions = {
   logger?: Logger;
   exit?: (code: number) => void;
+  bloodCli?: string;
 };
 
 /**
@@ -25,7 +26,7 @@ export type WatchOptions = {
  */
 export async function watch(
   deployment: Deployment,
-  { logger = defaultLogger, exit = process.exit }: WatchOptions = {},
+  { logger = defaultLogger, exit = process.exit, bloodCli }: WatchOptions = {},
 ) {
   const closeCompile = await compile(deployment, { watch: true, logger });
 
@@ -87,7 +88,7 @@ export async function watch(
       try {
         // A fresh process per deploy: importing the rebuilt infra in this
         // long-lived process would leak a copy of the bundle every time.
-        await deployInChild({ deployment, logger });
+        await deployInChild({ deployment, logger, bloodCli });
       } catch (err) {
         logger.error(err);
       }

@@ -1,0 +1,21 @@
+namespace shop
+
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
+pub service Orders {
+    fn send(order: Order)
+}
+
+/// How many visits each page has had.
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
+pub service ViewCounts {
+    fn get(page: str) -> Option<u64>
+    fn put(page: str, count: u64)
+}
+
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
+pub service ViewCounts.Read {
+    fn get(page: str) -> Option<u64>
+}

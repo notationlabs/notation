@@ -1,0 +1,11 @@
+namespace orders.runtime
+
+@derive(notation.aws.Lambda)
+pub fn digest(tick: notation.aws.Tick) -> str {
+    "the orders of the day before ${tick.time}"
+}
+
+@derive(notation.aws.Lambda)
+pub fn report() -> str {
+    "good morning"
+}

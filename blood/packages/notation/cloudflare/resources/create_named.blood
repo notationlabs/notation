@@ -1,0 +1,33 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/find-created.ts
+
+/// A queue or KV namespace gets an ID on creation. Only this call knows
+/// the name was free before the POST. A later deploy must refuse to adopt
+/// a resource it finds by name, even after a lost reply.
+pub fn create_named(
+    call: Call, id_field: str, conflict_code: str, conflict: notation.Fault,
+    find: () -> Result<Option<str>, notation.Fault>,
+) -> str needs { Client } fails { notation.Fault } {
+    match find() {
+        .Err(error) => fail .Refused(error.message()),
+        .Ok(.Some(_)) => fail conflict.clone(),
+        .Ok(.None) => {},
+    }
+    let failure: notation.Fault = match (try ask(call)) {
+        .Ok(result) => {
+            if notation.at(result, id_field).as_str() is .Some(id) && !id.is_empty() { return id }
+            .Unknown("Cloudflare returned no $id_field after creating the resource")
+        },
+        .Err(error) => {
+            if error.code == conflict_code { fail conflict.clone() }
+            if !(error.fault is .Unknown(_)) { fail error.fault }
+            error.fault
+        },
+    }
+    for attempt in 0..5 {
+        if attempt > 0 { Client.wait(1000) }
+        if find() is .Ok(.Some(id)) { return id }
+    }
+    fail failure
+}

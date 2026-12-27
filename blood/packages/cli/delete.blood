@@ -1,0 +1,208 @@
+namespace notation.cli
+
+// TypeScript: deleteResource and deleteRetiredInstances in
+// packages/reconciler/src/durable/reconcile.ts.
+
+/// For a retired instance, the resources still in code have already
+/// moved to the replacement. Retired peers can still refer to it.
+priv fn dependents_of(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> needs { Cloud, State } fails { EngineError } {
+    let out: Vec<notation.Dependent> = []
+    let kind = Cloud.kind(i.kind, i.params) ?? return out
+    if !kind.delete_takes_dependents {
+        return out
+    }
+    for record in State.records()? {
+        if record.id == i.id {
+            continue
+        }
+        if !(retired && in_code.contains(record.id)) && record.current_edges(in_code).contains(i.id) {
+            out.push(notation.Dependent { id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone() })
+        }
+        for old in record.retired {
+            if old.depends_on.contains(i.id) {
+                out.push(notation.Dependent {
+                    id: record.id.clone(), kind: record.kind.clone(), params: old.params.clone(),
+                })
+            }
+        }
+    }
+    out
+}
+
+priv enum InstanceState {
+    Current
+    Creating
+    Retired
+}
+
+priv enum Removal {
+    Replace
+    Dependent(str)
+    Retired
+    Orphan
+    Destroy
+}
+
+priv enum Deletion {
+    Deleted
+    Skipped(str)
+    Refused(str)
+}
+
+/// Keep provider errors separate from a failed state operation. Only the
+/// former allow the sweep to try the next instance.
+priv fn delete_instance(
+    i: notation.Instance, kind: notation.Kind, in_code: Map<str, Vec<str>>,
+    instance: InstanceState,
+) -> Deletion needs { Cloud, State } fails { EngineError } {
+    let dependents = dependents_of(i, in_code, instance is .Retired)?
+    let target = i.clone()
+    if instance is .Creating {
+        if kind.finds {
+            let key = Cloud.find(i) catch {
+                notation.Fault.NotFound(_) => return .Skipped("not-created"),
+                fault => return .Refused(scrub_fault(fault, i, i).message()),
+            }
+            for (name, value) in entries(key) {
+                target.outputs.insert(name.clone(), value.clone())
+            }
+        }
+        if !known_key(kind, target) {
+            return .Skipped("key-unknown")
+        }
+    }
+    State.renew()?
+    try { Cloud.delete(target, dependents, instance is .Retired)? } catch {
+        notation.Fault.NotFound(_) => return .Deleted,
+        fault => return .Refused(scrub_fault(fault, target, target).message()),
+    }
+    .Deleted
+}
+
+priv struct Refusals {
+    priv remaining: Vec<Retired> = []
+    priv reasons: Vec<str> = []
+}
+
+/// Each write keeps earlier refusals and every instance we have yet to try.
+priv fn delete_retired(
+    record: Record, kind: notation.Kind, in_code: Map<str, Vec<str>>,
+) -> Refusals needs { Cloud, State, Progress } fails { EngineError } {
+    let refused = Refusals {}
+    for index in 0..record.retired.len() {
+        let old = record.retired[index]
+        let same = old.has_key(kind, record.output) || old.has_key(kind, record.params)
+        let i = notation.Instance {
+            id: record.id.clone(), kind: record.kind.clone(), config: old.config.clone(),
+            params: old.params.clone(), outputs: old.output.clone(),
+        }
+        if !same {
+            operation(i, "delete", "start", reason: "retired")
+            if delete_instance(i, kind, in_code, .Retired)? is .Refused(message) {
+                operation(i, "delete", "error", reason: "retired", error: message.clone())
+                refused.remaining.push(old.clone())
+                refused.reasons.push(message.clone())
+                continue
+            }
+        }
+        let left = record.clone()
+        left.retired = refused.remaining.clone()
+        left.retired.append_cloned(record.retired.slice(index + 1, record.retired.len()))
+        State.write(left)?
+        if !same {
+            operation(i, "delete", "success", reason: "retired")
+        }
+    }
+    refused
+}
+
+priv fn Refusals.message(refused: Refusals, id: str) -> str {
+    let count = refused.reasons.len()
+    let what = if count == 1 { "a retired instance" } else { "$count retired instances" }
+    "Cannot delete $what of $id: ${std.text.join(refused.reasons, "; ")}."
+}
+
+priv fn still_in_use(refused: Refusals, id: str, in_code: Map<str, Vec<str>>) -> EngineError {
+    let message = refused.message(id)
+    let names: Vec<str> = []
+    for other in in_code.keys_view() {
+        if other != id && (in_code.get_cloned(other) ?? []).contains(id) {
+            names.push(other.clone())
+        }
+    }
+    if !names.is_empty() {
+        names.sort()
+        message.push(" Check whether ${std.text.join(names, ", ")} still use an old instance of $id.")
+    }
+    message.push(" The next deploy retries the failed deletes.")
+    EngineError { message }
+}
+
+/// Destroy can remove the current instance even if a retired one is
+/// still in use. Keep the oldest survivor as the current instance so
+/// either engine can retry. A retired instance has no update history.
+priv fn promote(record: Record, kind: notation.Kind, remaining: Vec<Retired>) -> Record {
+    let oldest = remaining[0]
+    let next = record.clone()
+    next.config = oldest.config.clone()
+    next.params = oldest.params.clone()
+    next.output = oldest.output.clone()
+    next.depends_on = .Some(oldest.depends_on.clone())
+    next.needs_read = false
+    next.last_operation = .Create
+    next.retired = remaining.slice(1, remaining.len())
+    next.pending_update = if kind.updatable.is_empty() { .None } else {
+        .Some(PendingUpdate { depends_on: oldest.depends_on.clone(), fields: kind.updatable.clone() })
+    }
+    next
+}
+
+priv fn delete_record(
+    record: Record, in_code: Map<str, Vec<str>>, removal: Removal,
+) needs { Cloud, State, Progress } fails { EngineError } {
+    if record.category == "credential-source" {
+        State.remove(record.id)?
+        return
+    }
+    let i = record.instance()
+    let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind}" }
+    let refused = delete_retired(record, kind, in_code)?
+    let blocked = !refused.remaining.is_empty()
+    if blocked && !(removal is .Destroy) {
+        fail still_in_use(refused, i.id, in_code)
+    }
+    if removal is .Retired { return }
+    let detail = OperationDetail {}
+    if removal is .Dependent(id) {
+        detail.reason = "dependency-replaced"
+        detail.dependency = id.clone()
+    }
+    operation(i, "delete", "start", detail)
+    let instance: InstanceState = if record.last_operation == .Creating { .Creating } else { .Current }
+    let result = delete_instance(i, kind, in_code, instance)?
+    if result is .Refused(message) {
+        detail.error = message.clone()
+        operation(i, "delete", "error", detail)
+        if blocked {
+            fail EngineError {
+                message: "${refused.message(i.id)} Destroy then failed to delete the current instance: $message. The next destroy retries the failed deletes.",
+            }
+        }
+        fail EngineError { message: "${i.id} failed: $message" }
+    }
+    if blocked {
+        State.write(promote(record, kind, refused.remaining))?
+    } else {
+        State.remove(i.id)?
+    }
+    if result is .Skipped(reason) {
+        operation(i, "delete", "skip", reason: reason.clone())
+    } else {
+        operation(i, "delete", "success", detail)
+    }
+    if blocked {
+        fail EngineError {
+            message: "${refused.message(i.id)} Destroy deleted the current instance. The oldest remaining instance is now current. The next destroy retries the failed deletes.",
+        }
+    }
+}

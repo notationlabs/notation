@@ -7,6 +7,7 @@ import {
 } from "@notation/blueprints-aws-lambda";
 import {
   collectResourceGraph,
+  OutputRef,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -24,9 +25,12 @@ vi.mock("src/resources/context", () => ({
 }));
 
 const fn = {
+  id: "lambda:orders",
   output: { FunctionName: "app--prod--orders" },
   schema: {},
-  outputRef() {},
+  outputRef(name: "FunctionName") {
+    return new OutputRef(this, [name]);
+  },
 } as any;
 const key = { FunctionName: "app--prod--orders", StatementId: "events-daily" };
 

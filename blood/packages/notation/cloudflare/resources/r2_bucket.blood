@@ -1,0 +1,204 @@
+namespace notation.cloudflare.r2_bucket
+
+// TypeScript: packages/cloudflare/src/resources/r2/{r2-bucket,bucket-lag}.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        updatable: ["StorageClass"],
+        primary: "BucketName",
+        secondary: ["AccountId", "Jurisdiction"],
+        hidden: ["LocationHint"],
+        protect: true,
+        keep: .Some("Replacing this R2 bucket would delete it first. A bucket can't be renamed, or move to another account or jurisdiction. Set the name, the jurisdiction or CLOUDFLARE_ACCOUNT_ID back to keep the bucket. To start fresh, first destroy this deployment, or deploy to another stage."),
+    }
+}
+
+/// The header that every call for a bucket has. The same name in two
+/// jurisdictions is two buckets.
+pub fn jurisdiction(i: notation.Instance) -> str {
+    let name = i.text("Jurisdiction")
+    "cf-r2-jurisdiction: ${if name.is_empty() { "default" } else { name }}"
+}
+
+/// A call for a bucket, or for the part of it at `rest`. The other R2 resources
+/// use this too.
+pub fn call(
+    i: notation.Instance,
+    method: str,
+    rest: str,
+    body: std.json.Value,
+) -> notation.cloudflare.Call fails { notation.Fault } {
+    notation.cloudflare.Call {
+        method: method.clone(),
+        path: "${notation.cloudflare.account_path(i)?}/r2/buckets/${notation.cloudflare.segment(i.text("BucketName"))?}$rest",
+        headers: [jurisdiction(i)],
+        body: if body.is_null() { "" } else { body.encode() },
+    }
+}
+
+/// Makes a call for a part of a bucket that can be new. For some seconds after
+/// the bucket's create, Cloudflare can answer that it doesn't exist. Such a call
+/// changed nothing, so this makes it again for about a minute.
+pub fn ask_new(call: notation.cloudflare.Call, pending: str = "10006") -> std.json.Value needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
+    for _ in 1..notation.MAX_OPERATION_ATTEMPTS {
+        match (try notation.cloudflare.ask(call)) {
+            .Ok(result) => return result.clone(),
+            .Err(failure) => {
+                if failure.code != pending {
+                    fail failure.clone()
+                }
+            },
+        }
+        notation.cloudflare.Client.wait(2000)
+    }
+    notation.cloudflare.ask(call)?
+}
+
+priv fn taken(i: notation.Instance) -> notation.Fault {
+    .Refused("A bucket named ${i.text("BucketName")} already exists in the account and jurisdiction. Give the bucket another name, or delete the existing bucket and deploy again.")
+}
+
+/// Refuses a name that is there already, and doesn't fail with `Exists`, as the
+/// bucket may belong to something that Notation doesn't manage.
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    match (try notation.cloudflare.api(call(i, "GET", "", .Null)?)) {
+        .Ok(_) => fail taken(i),
+        .Err(fault) => {
+            if !(fault is .NotFound(_)) {
+                fail fault.clone()
+            }
+        },
+    }
+    let hint = notation.cloudflare.param(i, "LocationHint")
+    if hint.as_str() is .Some(text) {
+        hint = notation.value(std.text.lower(text))
+    }
+    let request = notation.cloudflare.Call {
+        method: "POST",
+        path: "${notation.cloudflare.account_path(i)?}/r2/buckets",
+        headers: [jurisdiction(i)],
+        body: notation.cloudflare.object([
+            ("name", notation.value(i.text("BucketName"))),
+            ("locationHint", hint),
+            ("storageClass", notation.cloudflare.param(i, "StorageClass")),
+        ]).encode(),
+    }
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { fault, code } => fail if code == "10004" { taken(i) } else { fault },
+    }
+    Map.new()
+}
+
+/// Leaves out the location hint, as Cloudflare can place the bucket elsewhere.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let bucket = notation.cloudflare.api(call(i, "GET", "", .Null)?)?
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+    let class = notation.at(bucket, "storage_class").as_str() ?? "Standard"
+    out.insert("StorageClass", notation.value(class))
+    out
+}
+
+/// Changes the storage class of new objects. A changed location hint doesn't
+/// move a bucket, so it does nothing.
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    if !changed.contains("StorageClass") {
+        return
+    }
+    let request = call(i, "PATCH", "", .Null)?
+    let class = notation.cloudflare.param(i, "StorageClass").as_str() ?? "Standard"
+    request.headers.push("cf-r2-storage-class: $class")
+    let _ = notation.cloudflare.api(request)?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = call(i, "DELETE", "", .Null)?
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { fault, code } => fail if code == "10008" {
+            notation.Fault.Refused("The bucket ${i.text("BucketName")} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.")
+        } else {
+            fault
+        },
+    }
+}
+
+const MIDNIGHT: str = "T00:00:00.000Z"
+
+@derive(Copy, Eq)
+pub enum RuleFormat {
+    Api
+    Params
+    LifecycleParams
+}
+
+/// Changes the first letter of every name in the value. The API's names start
+/// with a small letter, and the params, like those in TypeScript, with a capital
+/// one.
+pub fn renamed(value: std.json.Value, format: RuleFormat) -> std.json.Value {
+    match value {
+        .List { .. } => notation.value([renamed(item, format) for item in notation.items(value)]),
+        .Object { .. } => {
+            let from = notation.members(value)
+            let out: Map<str, std.json.Value> = Map.new()
+            for name in from.keys_view() {
+                if name.is_empty() || !name.is_char_boundary(1) { continue }
+                let first = name[0..1]
+                let start = if format != .Api { std.text.upper(first) } else { std.text.lower(first) }
+                let member = renamed(from.get_cloned(name) ?? .Null, format)
+                // Cloudflare returns a day as its midnight.
+                if format == .LifecycleParams && name == "date" && member.as_str() is .Some(date) && date.ends_with(MIDNIGHT) {
+                    member = notation.value(date.replace(MIDNIGHT, ""))
+                }
+                out.insert("$start${name[1..name.len()]}", member)
+            }
+            notation.value(out)
+        },
+        _ => value.clone(),
+    }
+}
+
+/// The PUTs that create bucket settings can also overwrite someone else's
+/// settings. Check ownership on every attempt, including after propagation
+/// delays. An unanswered GET cannot have created the resource.
+pub fn claim(
+    check: notation.cloudflare.Call,
+    change: notation.cloudflare.Call,
+    conflict: str,
+    empty: fn(std.json.Value) -> bool,
+    missing: Vec<str> = [],
+    pending: str = "10006",
+    match_etag: bool = false,
+) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    for attempt in 0..notation.MAX_OPERATION_ATTEMPTS {
+        let retry = attempt + 1 < notation.MAX_OPERATION_ATTEMPTS
+        let request = change.clone()
+        let previous: Option<std.json.Value> = match (try notation.cloudflare.ask(check)) {
+            .Ok(value) => .Some(value.clone()),
+            .Err(error) if missing.contains(error.code) => .None,
+            .Err(error) if error.code == pending && retry => {
+                notation.cloudflare.Client.wait(2000)
+                continue
+            },
+            .Err(error) => fail .Refused(error.fault.message()),
+        }
+        if previous is .Some(value) {
+            if !empty(value) { fail .Refused(conflict.clone()) }
+            if match_etag {
+                let etag = notation.at(value, "etag").as_str() ?? ""
+                if etag.is_empty() || etag.contains("\r") || etag.contains("\n") {
+                    fail .Refused("Cloudflare did not return a valid ETag for the bucket tags")
+                }
+                request.headers.push("If-Match: $etag")
+            }
+        }
+        let _ = notation.cloudflare.ask(request) catch {
+            notation.cloudflare.Failure { code, .. } if code == pending && retry => {
+                notation.cloudflare.Client.wait(2000)
+                continue
+            },
+            notation.cloudflare.Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
+            notation.cloudflare.Failure { fault, .. } => fail fault,
+        }
+        return Map.new()
+    }
+    fail .Refused("The bucket is unavailable")
+}

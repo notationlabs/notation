@@ -348,7 +348,11 @@ export class NodeDurableRuntime {
   // Durable 0.11 accepts a 0.12 connection but rejects the history read
   // on every delivery. Check before admission to avoid endless retries.
   // Checking on connect would also block `notation state deploy`.
-  async #checkRemoteStore(executionId: string): Promise<void> {
+  async checkRemoteStore(
+    executionId: string,
+    upgradeCommand = "notation state deploy",
+  ): Promise<void> {
+    if (!this.#remoteStore) return;
     try {
       await this.#runtime.heap.readHistory({ executionId });
     } catch (error) {
@@ -361,7 +365,7 @@ export class NodeDurableRuntime {
       }
       const upgrade =
         this.#remoteStore === "managed"
-          ? "Run notation state deploy to upgrade it."
+          ? `Run ${upgradeCommand} to upgrade it.`
           : "Ask the store operator to upgrade it to support heap.readHistory.";
       throw new Error(
         `The state store is too old for this version of Notation. ${upgrade}`,
@@ -380,7 +384,7 @@ export class NodeDurableRuntime {
     executionId,
     params,
   }: RunWorkflowOptions): Promise<void> {
-    if (this.#remoteStore) await this.#checkRemoteStore(executionId);
+    await this.checkRemoteStore(executionId);
     const admission = await this.#runtime.executions.admit({
       executionId,
       workflowId,

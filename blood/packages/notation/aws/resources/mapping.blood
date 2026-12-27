@@ -1,0 +1,99 @@
+namespace notation.aws.mapping
+
+// TypeScript: packages/aws/src/resources/lambda/lambda-event-source-mapping.ts
+
+const API: str = "/2015-03-31/event-source-mappings"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        updatable: [
+            "FunctionName", "BatchSize", "MaximumBatchingWindowInSeconds", "Enabled",
+            "FunctionResponseTypes", "ScalingConfig",
+        ],
+        primary: "UUID", fixed: ["EventSourceArn"], finds: true,
+        required: ["UUID", "EventSourceMappingArn", "FunctionArn", "State"],
+        stable: ["UUID", "EventSourceMappingArn"],
+        changing: ["FunctionArn", "State"],
+    }
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let made = notation.aws.function.lambda("POST", API, i.params)?
+    notation.pick(notation.members(made), ["UUID"])
+}
+
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let query = "EventSourceArn=${notation.aws.percent(i.text("EventSourceArn"))}&FunctionName=${notation.aws.percent(i.text("FunctionName"))}"
+    let marker = ""
+    let found: Map<str, std.json.Value> = Map.new()
+    while true {
+        let page = notation.aws.function.lambda("GET", "$API?$query$marker", Map.new())?
+        for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
+            if notation.at(mapping, "State").as_str() == .Some("Deleting") {
+                continue
+            }
+            if found.contains("UUID") {
+                fail .Refused("Several event source mappings match ${i.text("EventSourceArn")} and ${i.text("FunctionName")}")
+            }
+            found = notation.pick(notation.members(mapping), ["UUID"])
+        }
+        let next = notation.at(page, "NextMarker").as_str() ?? ""
+        if next.is_empty() {
+            break
+        }
+        marker = "&Marker=${notation.aws.percent(next)}"
+    }
+    if found.contains("UUID") {
+        return found
+    }
+    fail .NotFound("${i.text("FunctionName")} doesn't read ${i.text("EventSourceArn")}")
+}
+
+/// Waits until the mapping works.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
+        if attempt > 1 {
+            notation.aws.Client.wait(1000)
+        }
+        let mapping = notation.aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
+        let state = notation.at(mapping, "State").as_str() ?? ""
+        let pending: Vec<str> = ["Creating", "Enabling", "Disabling", "Updating", "Deleting"]
+        if !pending.contains(state) {
+            let out = notation.pick(notation.members(mapping), [
+                "UUID", "EventSourceMappingArn", "EventSourceArn", "FunctionArn", "BatchSize", "MaximumBatchingWindowInSeconds",
+                "FunctionResponseTypes", "ScalingConfig", "State",
+            ])
+            if !out.contains("ScalingConfig") {
+                out.insert("ScalingConfig", notation.value(Map.new<str, str>()))
+            }
+            if !out.contains("FunctionResponseTypes") {
+                out.insert("FunctionResponseTypes", notation.value(Vec.new<str>()))
+            }
+            out.insert("Enabled", notation.value(state == "Enabled"))
+            return out
+        }
+    }
+    fail .Refused("Event source mapping ${i.text("UUID")} is still changing after ${notation.MAX_OPERATION_ATTEMPTS} attempts")
+}
+
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
+    let params: Map<str, std.json.Value> = Map.new()
+    for name in changed {
+        let default_value = match name {
+            "BatchSize" => {
+                let service = i.text("EventSourceArn").split(":").get_cloned(2) ?? ""
+                notation.value(if service == "sqs" || service == "mq" { 10u64 } else { 100u64 })
+            },
+            "MaximumBatchingWindowInSeconds" => notation.value(0u64),
+            "Enabled" => notation.value(true),
+            "FunctionResponseTypes" => notation.value(Vec.new<str>()),
+            _ => notation.value(Map.new<str, str>()),
+        }
+        params.insert(name.clone(), i.params.get_cloned(name) ?? default_value)
+    }
+    let _ = notation.aws.function.lambda("PUT", "$API/${i.text("UUID")}", params)?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
+    let _ = notation.aws.function.lambda("DELETE", "$API/${i.text("UUID")}", Map.new())?
+}

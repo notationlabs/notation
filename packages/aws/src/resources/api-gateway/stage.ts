@@ -278,7 +278,7 @@ export const Stage = stageSchema
   })
   .requireDependencies<StageDependencies>()
   .deriveParams(({ deps }) => ({
-    ApiId: deps.api.output.ApiId,
+    ApiId: deps.api.outputRef("ApiId"),
   }));
 
 export type StageInstance = InstanceType<typeof Stage>;

@@ -1,0 +1,44 @@
+namespace notation
+
+// TypeScript: packages/resource/src/value-validation.ts, ParamChecks
+
+/// Check a param against the same Blood type a handler decodes.
+pub fn check<T: std.Json>(id: str, param: str) needs { Infra } {
+    Infra.check(id, param, { raw => mismatch<T>(raw) })
+}
+
+priv fn mismatch<T: std.Json>(raw: str) -> str {
+    try {
+        let _ = std.json.decode<T>(raw)?
+        ""
+    } catch {
+        std.json.Bad { field, expected, .. } => match field {
+            .Some(key) => "expected $expected at $key",
+            .None => "expected $expected",
+        },
+    }
+}
+
+@derive(std.Json)
+pub struct CheckInput {
+    pub id: str
+    pub param: str
+    pub value: std.json.Value
+    @std.Json(omit_empty)
+    pub mapping: Option<Computation> = .None
+}
+
+@derive(std.Json)
+pub struct CheckResult {
+    pub problem: str
+    pub value: std.json.Value = .Null
+}
+
+priv fn read_check() -> Option<CheckInput> needs { std.sys.Env, std.sys.Stdio } {
+    if std.sys.Env.var("NOTATION_CHECK") != .Some("1") {
+        return .None
+    }
+    let bytes = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024) ?? return .None
+    let text = (move bytes).into_str() ?? return .None
+    (try std.json.decode<CheckInput>(text)).ok()
+}

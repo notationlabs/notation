@@ -1,0 +1,56 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/access/ip-range.ts
+
+priv fn network_address(mut octets: [u8], prefix: u64) {
+    for i in 0..octets.len() {
+        if i * 8 >= prefix {
+            octets[i] = 0
+        } else if i * 8 + 8 > prefix {
+            octets[i] = octets[i] & (255u8 << (8 - prefix % 8).to_u8())
+        }
+    }
+}
+
+/// Access stores the network and prefix length even for a single host.
+/// It interprets IPv4-mapped IPv6 addresses as a different range.
+priv fn access_ip_range(text: str) -> Option<str> {
+    let parts = text.split("/")
+    if parts.len() > 2 || text.contains("%") || text.trim() != text { return .None }
+    let address = std.sys.IpAddr.parse(parts[0]) ?? return .None
+    let size: u64 = if address is .V4(_) { 32 } else { 128 }
+    let prefix = size
+    if parts.len() == 2 {
+        prefix = std.num.parse_u64(parts[1]) ?? return .None
+        if prefix > size || parts[1] != "$prefix" { return .None }
+    }
+    let network = match address {
+        .V4(ip) => {
+            if parts[0] != ip.text() { return .None }
+            let bytes = ip.octets()
+            network_address(mut bytes, prefix)
+            std.sys.Ipv4Addr.from_octets(bytes).text()
+        },
+        .V6(ip) => {
+            let bytes = ip.octets()
+            let mapped = bytes[10] == 255 && bytes[11] == 255
+            for n in 0..10 {
+                if bytes[n] != 0 { mapped = false }
+            }
+            if mapped { return .None }
+            network_address(mut bytes, prefix)
+            std.sys.Ipv6Addr.from_octets(bytes).text()
+        },
+    }
+    .Some("$network/$prefix")
+}
+
+test "Access stores a network prefix without host bits" {
+    assert access_ip_range("192.0.2.9/31") == .Some("192.0.2.8/31")
+    assert access_ip_range("2001:DB8::ff/32") == .Some("2001:db8::/32")
+    assert access_ip_range("::192.0.2.1") == .Some("::c000:201/128")
+    assert access_ip_range("1:0:0:2:0:0:3:4") == .Some("1::2:0:0:3:4/128")
+    for invalid in ["::ffff:192.0.2.1", "::FFFF:c000:201", "192.0.2.01", "192.0.2.1/33", "192.0.2.1/", "fe80::1%eth0"] {
+        assert access_ip_range(invalid).is_none()
+    }
+}

@@ -1,0 +1,232 @@
+namespace notation
+
+/// The app's config. `main` passes it to `Infra.Program`.
+@derive(std.Json, Eq)
+pub struct App {
+    pub name: str
+    /// The stage to use without `--stage`. If it is empty, `--stage` is required.
+    pub default_stage: str = ""
+    /// Use the stateless providers. They inspect the destination on each deploy.
+    pub stateless: bool = false
+    /// A stateful app uses local SQLite unless it names a shared store.
+    pub state: Option<SharedState> = .None
+    /// The client for the dashboard and shared state. It can live outside
+    /// the Blood package.
+    pub typescript_cli: str = "node_modules/.bin/notation"
+}
+
+/// Give an existing store's HTTPS origin, or the Worker name for
+/// `notation state deploy`. Pin the origin after the first deploy.
+@derive(std.Json, Eq)
+pub struct SharedState {
+    pub name: str = ""
+    pub url: str = ""
+    pub token: StateToken = .Project
+}
+
+/// The state client reads the token before the app has a resource graph.
+/// Only a reference to the secret goes into the manifest.
+@derive(std.Json, Eq)
+pub enum StateToken {
+    /// The TypeScript project supplies its own credential reference.
+    Project
+    Env(str)
+    Dotenv { path: str, key: str }
+    OnePassword(str)
+    Infisical(StateKey)
+    Generate(StateSecret)
+}
+
+/// A managed store initializes its token once, when creating the Worker.
+@derive(std.Json, Eq)
+pub enum StateSecret {
+    Dotenv { path: str, key: str }
+    ApiCredential { vault: str, title: str }
+    Infisical(StateKey)
+}
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct StateKey {
+    pub project_id: str
+    pub environment: str
+    pub path: str = "/"
+    pub key: str
+}
+
+/// Everything that an infra program declares.
+@derive(std.Json)
+pub struct Manifest {
+    pub app: str
+    pub stage: str
+    pub stateless: bool = false
+    pub typescript_cli: str = "node_modules/.bin/notation"
+    pub state: Option<SharedState> = .None
+    pub resources: Vec<Resource>
+    pub functions: Vec<Function> = []
+    @std.Json(omit_empty)
+    pub namespaces: Map<str, notation.cloudflare.DurableObjectOptions> = Map.new()
+}
+
+/// A function of the app. The program that runs it is written from this.
+@derive(std.Json, Eq)
+pub struct Function {
+    pub id: str
+    /// The function's full name, such as `shop.runtime.checkout`.
+    pub path: str
+    /// The full names of the services that it needs.
+    pub needs: Vec<str>
+    /// Path and query parameters, or positional arguments for an RPC method.
+    pub params: Vec<str> = []
+    /// Whether it takes the whole request.
+    pub raw_request: bool = false
+    /// The parameter that is the body.
+    pub body: Option<str> = .None
+    /// The full name of the type of the claims that it takes. Only a route with
+    /// an authorizer can call such a function.
+    @std.Json(omit_empty)
+    pub claims: Option<str> = .None
+    /// What it runs on, `Lambda`, `Worker` or `DurableObject`.
+    pub kind: str
+    /// The ID of its main resource, such as `lambda:checkout`.
+    pub resource: str
+    /// A named method on a Worker or an object. Fetch has its own handler.
+    @std.Json(omit_empty)
+    pub method: Option<Method> = .None
+}
+
+@derive(std.Json, Eq)
+pub struct Method {
+    pub owner: str
+    pub name: str
+}
+
+pub fn Function.owner(f: Function) -> str {
+    match f.method {
+        .Some(method) => method.owner.clone(),
+        .None => f.id.clone(),
+    }
+}
+
+/// A cloud resource, with the type, ID and params that it has in TypeScript.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Resource {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    /// An installed provider package for a type supplied by the app.
+    @std.Json(omit_empty)
+    pub provider: str = ""
+    /// The export to construct for an installed stateless provider.
+    @std.Json(omit_empty)
+    pub driver: str = ""
+    pub group: Option<Group> = .None
+    pub params: Map<str, std.json.Value>
+    /// The app checks these params after deploy resolves their dependencies.
+    @std.Json(omit_empty)
+    pub checks: Vec<str> = []
+    /// Named dependencies for provider classes with a deriveParams operation.
+    @std.Json(omit_empty)
+    pub dependencies: Map<str, str> = Map.new()
+    /// Keep contributions separate so a deploy can first omit those that
+    /// close a dependency cycle. `params` has their combined value.
+    @std.Json(omit_empty)
+    pub collected: Map<str, Collected> = Map.new()
+    @std.Json(omit_empty)
+    pub fixed_dependencies: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub state_target: Option<bool> = .None
+    /// A stateless secret has the same type as its source.
+    pub writer: bool = false
+    @std.Json(omit_empty)
+    pub identity: Option<Identity> = .None
+    /// The resources that this one needs first. `Infra.Program` adds those that
+    /// `params` refers to.
+    pub depends_on: Vec<str> = []
+    /// The params that can only change by replacing the resource.
+    pub fixed: Vec<str> = []
+    /// Whether deploy generates the resource's name in the cloud. Such a
+    /// resource can be replaced by creating the new one first.
+    pub generated_name: bool = false
+    /// Only the file builder needs the source of virtual modules. They don't
+    /// belong in the deployed params.
+    @std.Json(omit_empty)
+    pub build: Option<FileBuild> = .None
+}
+
+@derive(std.Json)
+pub struct Collected {
+    @std.Json(omit_empty)
+    pub base: Option<std.json.Value> = .None
+    pub parts: Vec<std.json.Value> = []
+    @std.Json(omit_empty)
+    pub together: Option<std.json.Value> = .None
+}
+
+/// The original inputs to a param, including refs that another input
+/// sets at the same path. They are compared after resolution.
+pub fn Resource.inputs(resource: Resource, name: str) -> Vec<std.json.Value> {
+    if resource.collected.get_view(name) is .Some(inputs) {
+        let values = inputs.parts.clone()
+        if inputs.base is .Some(base) {
+            values.push(base.clone())
+        }
+        return values
+    }
+    [resource.params.get_cloned(name) ?? .Null]
+}
+
+pub fn Resource.refs(resource: Resource, state: bool) -> Vec<OutputOf> {
+    let refs: Vec<OutputOf> = []
+    for name in resource.params.keys_view() {
+        for input in resource.inputs(name) {
+            for ref in references(input, state) {
+                refs.push(ref.clone())
+            }
+        }
+    }
+    refs
+}
+
+/// Name and ownership of a stateless resource. Workers can also specify
+/// the service and the version expected at deploy time.
+@derive(std.Json)
+pub struct Identity {
+    pub name: str
+    pub owner: str
+    @std.Json(omit_empty)
+    pub service: Option<str> = .None
+    @std.Json(omit_empty)
+    pub expect: Option<ExpectedWorker> = .None
+}
+
+/// Stop if someone else deployed between inspecting the Worker and publishing it.
+@derive(std.Json)
+pub enum ExpectedWorker {
+    Absent
+    Serving { url: str, version: str, enabled: bool, verify_only: bool }
+}
+
+@derive(std.Json)
+pub struct FileBuild {
+    pub client: str
+    pub inputs: Map<str, std.json.Value>
+}
+
+/// The construct that a resource belongs to, such as `Lambda checkout`.
+@derive(std.Json, Eq)
+pub struct Group {
+    @std.Json(rename: "type")
+    pub kind: str
+    pub id: str
+    /// The groups that contain this one, from the outermost.
+    pub parents: Vec<GroupId> = []
+}
+
+@derive(std.Json, Eq)
+pub struct GroupId {
+    @std.Json(rename: "type")
+    pub kind: str
+    pub id: str
+}

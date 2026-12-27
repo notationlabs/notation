@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceNotFoundError,
+  type OutputRef,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   EnableCatalogInput,
@@ -258,9 +262,11 @@ export const R2Catalog = r2CatalogSchema
       );
     }
     return {
-      AccountId: deps.bucket.output.AccountId,
-      BucketName: deps.bucket.output.BucketName,
-      Jurisdiction: deps.bucket.output.Jurisdiction as CatalogJurisdiction,
+      AccountId: deps.bucket.outputRef("AccountId"),
+      BucketName: deps.bucket.outputRef("BucketName"),
+      Jurisdiction: deps.bucket.outputRef(
+        "Jurisdiction",
+      ) as OutputRef<CatalogJurisdiction>,
       Status: "active" as const,
     };
   });

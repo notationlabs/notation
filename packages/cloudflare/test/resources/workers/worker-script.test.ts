@@ -1329,17 +1329,17 @@ describe("WorkerScript", () => {
   it("names the account variable when it is not set", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
 
-    await expect(
-      script.deriveParams({
-        id: script.id,
-        config: { CompatibilityDate: params.CompatibilityDate },
-        deps: {
-          code: {
-            output: { filePath: params.CodeFilePath, fileSha256: codeSha256 },
-          },
-        } as any,
-      }),
-    ).rejects.toThrow("Set CLOUDFLARE_ACCOUNT_ID");
+    const planned = new WorkerScript("worker:missing-account", {
+      config: { CompatibilityDate: params.CompatibilityDate },
+      dependencies: {
+        code: new std.fs.File("code", {
+          config: { filePath: params.CodeFilePath },
+        }),
+      },
+    });
+    await expect(planned.planParams()).rejects.toThrow(
+      "Set CLOUDFLARE_ACCOUNT_ID",
+    );
   });
 
   it("rejects a replacement when the account changes", () => {

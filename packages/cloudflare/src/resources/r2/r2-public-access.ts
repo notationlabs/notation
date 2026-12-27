@@ -168,9 +168,9 @@ export const R2PublicAccess = r2PublicAccessSchema
   })
   .requireDependencies<R2PublicAccessDependencies>()
   .deriveParams(async ({ deps }) => ({
-    AccountId: deps.bucket.output.AccountId,
-    BucketName: deps.bucket.output.BucketName,
-    Jurisdiction: deps.bucket.output.Jurisdiction,
+    AccountId: deps.bucket.outputRef("AccountId"),
+    BucketName: deps.bucket.outputRef("BucketName"),
+    Jurisdiction: deps.bucket.outputRef("Jurisdiction"),
   }));
 
 export type R2PublicAccessInstance = InstanceType<typeof R2PublicAccess>;

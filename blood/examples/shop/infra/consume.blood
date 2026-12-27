@@ -1,0 +1,15 @@
+namespace shop
+
+/// Calls `handler` with each message of `queue`. A message that
+/// fails 3 times moves to another queue, such as `orders-failed`.
+pub fn consume<T>(
+    queue: notation.aws.QueueNode<T>,
+    handler: notation.aws.Function<T>,
+) needs { notation.aws.Infra } {
+    let failed = notation.aws.queue<T>(
+        id: "${queue.id}-failed",
+        fifo: queue.fifo,
+    )
+    queue.dead_letters(failed, after: 3)
+    queue.subscribe(handler)
+}

@@ -1,0 +1,94 @@
+namespace notation
+
+/// A resource handle holds up to 64 bytes of its logical ID.
+///
+/// `Id` is `Copy`, so a handle such as `notation.aws.QueueNode` can be passed to
+/// several functions without `.clone()`.
+@derive(Copy)
+pub struct Id {
+    priv bytes: [u8; 64]
+    priv len: u64
+}
+
+pub fn Id.new(text: str) -> Id requires text.len() > 0 && text.len() <= 64 {
+    let bytes: [u8; 64] = [0u8; 64]
+    for i in 0..text.len() {
+        bytes[i] = text.byte(i)
+    }
+    Id { bytes, len: text.len() }
+}
+
+pub fn Id.text(id: Id) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..id.len {
+        out.push_byte(id.bytes[i])
+    }
+    out.to_str() ?? ""
+}
+
+/// Lets infra code make an ID from another one, as `"${queue.id}-failed"`.
+impl std.Show for Id {
+    fn show(id: Id, mut s: str) {
+        s.push(id.text())
+    }
+}
+
+/// The ID that infra code gives to `declared_by`, such as `notation.aws.api`. An ID that
+/// isn't valid stops the plan.
+pub fn checked_id(declared_by: str, text: str) -> Id needs { Infra } {
+    if is_id(text) {
+        return Id.new(text)
+    }
+    Infra.refuse("the ID \"$text\" of $declared_by must be $ID_RULE")
+    Id.new("invalid")
+}
+
+/// Low-level resources keep the provider ID verbatim, including a prefix
+/// such as `index:`. A service ID also becomes a binding or physical name.
+pub fn resource_id(declared_by: str, text: str) -> Id needs { Infra } {
+    if !text.is_empty() && text.len() <= 64 {
+        return Id.new(text)
+    }
+    Infra.refuse("Give $declared_by a resource ID of 1 to 64 bytes")
+    Id.new("invalid")
+}
+
+const ID_RULE: str = "1 to 64 letters, digits, hyphens or underscores"
+
+priv fn is_id(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        let digit = c >= 48 && c <= 57
+        if !(letter || digit || c == '-' || c == '_') {
+            return false
+        }
+    }
+    !text.is_empty() && text.len() <= 64
+}
+
+/// The attribute of a derive that goes on a service.
+pub struct ServiceAttrs {
+    /// The ID of the resource. Changing it replaces the resource.
+    pub id: str = ""
+}
+
+/// The ID in the attribute of the service that a derive is on, which is for the
+/// trait `derived`, such as `notation.aws.Queue`.
+pub fn service_id(s: std.meta.Schema, derived: str) -> str fails { std.meta.Refused } {
+    let id = ""
+    if std.meta.def_info(s, s.target).shape is .Service { attrs, .. } {
+        for attr in attrs {
+            if std.meta.def_info(s, attr.by).path == derived {
+                id = std.meta.attr_str(attr.args, "id", "")?
+            }
+        }
+    }
+    if id.is_empty() {
+        fail std.meta.Refused { field: "", reason: "the service needs an ID, such as `@$derived(id: \"orders\")`" }
+    }
+    if !is_id(id) {
+        fail std.meta.Refused { field: "", reason: "the ID \"$id\" must be $ID_RULE" }
+    }
+    id
+}

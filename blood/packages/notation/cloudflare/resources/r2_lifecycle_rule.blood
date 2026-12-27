@@ -1,0 +1,125 @@
+namespace notation.cloudflare.r2_lifecycle_rule
+
+// TypeScript: packages/cloudflare/src/resources/r2/r2-lifecycle-rule.ts
+//
+// Cloudflare stores the rules of a bucket as a single list. Each operation reads
+// the list, changes one rule and writes the list, so the engine must not run two
+// operations on rules of the same bucket at the same time.
+
+const PATH: str = "/lifecycle"
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        updatable: [
+            "Enabled", "Prefix", "DeleteObjectsTransition", "AbortMultipartUploadsTransition",
+            "StorageClassTransitions",
+        ],
+        primary: "RuleId",
+        secondary: ["AccountId", "BucketName", "Jurisdiction"],
+        // A bucket that is created again has only Cloudflare's own rule.
+        blocks: ["cloudflare/r2/R2Bucket"],
+    }
+}
+
+priv fn transitions() -> Vec<str> {
+    ["DeleteObjectsTransition", "AbortMultipartUploadsTransition", "StorageClassTransitions"]
+}
+
+priv fn to_rule(i: notation.Instance) -> std.json.Value fails { notation.Fault } {
+    let rule: Map<str, std.json.Value> = Map.new()
+    rule.insert("id", notation.value(i.text("RuleId")))
+    rule.insert("enabled", notation.cloudflare.param(i, "Enabled"))
+    rule.insert("conditions", notation.cloudflare.object([("prefix", notation.cloudflare.param(i, "Prefix"))]))
+    let acts = false
+    for name in transitions() {
+        let value = notation.cloudflare.param(i, name)
+        if value.is_null() {
+            continue
+        }
+        // Cloudflare takes an empty list as a transition, but such a rule does
+        // nothing.
+        acts = acts || !value.is_array() || value.len() > 0
+        rule.insert("${std.text.lower(name[0..1])}${name[1..name.len()]}", notation.cloudflare.r2_bucket.renamed(value, .Api))
+    }
+    if !acts {
+        fail .Refused("The lifecycle rule \"${i.text("RuleId")}\" of the bucket ${i.text("BucketName")} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.")
+    }
+    notation.value(rule)
+}
+
+priv fn is_rule(rule: std.json.Value, id: str) -> bool {
+    notation.at(rule, "id").as_str() == .Some(id.clone())
+}
+
+priv fn rules(i: notation.Instance) -> Vec<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?
+    let found = notation.cloudflare.r2_bucket.ask_new(request) catch {
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+    }
+    notation.items(notation.at(found, "rules"))
+}
+
+priv fn write(
+    i: notation.Instance,
+    rules: Vec<std.json.Value>,
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let body = notation.cloudflare.object([("rules", notation.value(rules))])
+    let request = notation.cloudflare.r2_bucket.call(i, "PUT", PATH, body)?
+    let _ = notation.cloudflare.r2_bucket.ask_new(request) catch {
+        notation.cloudflare.Failure { fault, .. } => fail fault,
+    }
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let rule = to_rule(i)?
+    let id = i.text("RuleId")
+    let list = rules(i)?
+    if list.any({ item => is_rule(item, id) }) {
+        fail .Refused("The bucket ${i.text("BucketName")} already has a lifecycle rule with the ID \"$id\". Give the rule another ID, or delete the existing rule and deploy again.")
+    }
+    list.push(move rule)
+    write(i, list)?
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let id = i.text("RuleId")
+    let found = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?)?
+    for rule in notation.items(notation.at(found, "rules")) {
+        if !is_rule(rule, id) {
+            continue
+        }
+        let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction", "RuleId"])
+        out.insert("Enabled", notation.at(rule, "enabled"))
+        let prefix = notation.at(rule, "conditions.prefix")
+        if !prefix.is_null() {
+            out.insert("Prefix", prefix)
+        }
+        let settings = notation.members(notation.cloudflare.r2_bucket.renamed(rule, .LifecycleParams))
+        for name in transitions() {
+            if settings.get_cloned(name) is .Some(value) && !value.is_null() {
+                out.insert(name.clone(), value)
+            }
+        }
+        return out
+    }
+    fail .NotFound("the bucket ${i.text("BucketName")} has no lifecycle rule \"$id\"")
+}
+
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let rule = to_rule(i)?
+    let id = i.text("RuleId")
+    let list = [item.clone() for item in rules(i)? if !is_rule(item, id)]
+    list.push(move rule)
+    write(i, list)?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let id = i.text("RuleId")
+    let found = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?)?
+    let list = notation.items(notation.at(found, "rules"))
+    let others = [item.clone() for item in list if !is_rule(item, id)]
+    if others.len() < list.len() {
+        write(i, others)?
+    }
+}

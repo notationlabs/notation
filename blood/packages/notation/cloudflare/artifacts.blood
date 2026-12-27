@@ -1,0 +1,108 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/artifacts
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum ArtifactsJurisdiction {
+    Unrestricted
+    Us
+    Eu
+    Fedramp
+}
+
+pub struct ArtifactsOptions {
+    pub id: str
+    pub name: str
+    pub jurisdiction: ArtifactsJurisdiction = .Unrestricted
+}
+
+@derive(Copy)
+pub struct ArtifactsNamespace {
+    pub id: notation.Id
+}
+
+pub struct RepositoryOptions {
+    pub id: str
+    pub name: str
+    pub description: Option<str> = .None
+    pub default_branch: Option<str> = .None
+    pub read_only: Option<bool> = .None
+}
+
+priv fn artifacts_name(name: str, branch: bool) -> bool {
+    if name.is_empty() || name.len() > 256 || name.contains("..") {
+        return false
+    }
+    let first = true
+    for c in name.chars() {
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        let punctuation = c == '.' || c == '_' || c == '-' || (branch && c == '/')
+        if !letter && !(c >= '0' && c <= '9') && (first || !punctuation) {
+            return false
+        }
+        first = false
+    }
+    true
+}
+
+/// A namespace for Git repositories. Only an empty namespace can be deleted.
+pub fn artifacts_namespace(options: ArtifactsOptions) -> ArtifactsNamespace needs { Infra } {
+    let id = notation.resource_id("cloudflare.artifacts_namespace", options.id)
+    if options.name.len() < 2 || options.name.len() > 63 || options.name.ends_with("-")
+        || !artifacts_name(options.name, false) {
+        notation.Infra.refuse("Invalid Artifacts name for $id. Use 2 to 63 letters, digits, dots, underscores or hyphens. Start with a letter or digit, avoid two consecutive dots and leave off trailing hyphens.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("Namespace", notation.value(options.name))
+    params.insert("Jurisdiction", notation.value(options.jurisdiction))
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/artifacts/ArtifactsNamespace", params,
+        fixed: ["AccountId", "Namespace", "Jurisdiction"],
+    })
+    ArtifactsNamespace { id }
+}
+
+pub fn ArtifactsNamespace.name(ns: ArtifactsNamespace) -> notation.Output {
+    notation.output(ns.id.text(), "Namespace")
+}
+
+priv fn valid_branch(branch: str) -> bool {
+    artifacts_name(branch, true) && branch != "HEAD" && !branch.ends_with(".")
+        && !branch.split("/").any({ part => part.is_empty() || part.starts_with(".") || part.ends_with(".lock") })
+}
+
+/// Create an empty Git repository and return its HTTPS remote.
+pub fn ArtifactsNamespace.repository(ns: ArtifactsNamespace, options: RepositoryOptions) -> notation.Output needs { notation.Infra } {
+    let id = notation.resource_id("cloudflare.artifacts_repository", options.id)
+    if !artifacts_name(options.name, false) {
+        notation.Infra.refuse("Give $id a repository name of 1 to 256 letters, digits, dots, underscores or hyphens. Start with a letter or digit and avoid two consecutive dots.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(notation.output(ns.id.text(), "AccountId")))
+    params.insert("Namespace", notation.value(ns.name()))
+    params.insert("RepositoryName", notation.value(options.name))
+    if options.description is .Some(text) {
+        let count: u64 = 0
+        for _ in text.chars() { count += 1 }
+        if count > 1024 {
+            notation.Infra.refuse("Use at most 1,024 characters in the description of $id")
+        }
+        params.insert("Description", notation.value(text))
+    }
+    if options.default_branch is .Some(branch) {
+        if !valid_branch(branch) {
+            notation.Infra.refuse("Give $id a valid Git branch name of 1 to 256 letters, digits, dots, underscores, hyphens or slashes, starting with a letter or digit.")
+        }
+        params.insert("DefaultBranch", notation.value(branch))
+    }
+    if options.read_only is .Some(value) {
+        params.insert("ReadOnly", notation.value(value))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/artifacts/ArtifactsRepository", params,
+        fixed: ["AccountId", "Namespace", "RepositoryName", "Description", "DefaultBranch", "ReadOnly"],
+    })
+    notation.output(id.text(), "Remote")
+}

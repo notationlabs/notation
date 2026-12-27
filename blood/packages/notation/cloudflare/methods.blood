@@ -1,0 +1,234 @@
+namespace notation.cloudflare
+
+// TypeScript: WorkerEntrypoint and DurableObject in
+// packages/cloudflare/src/workers/declaration.ts.
+
+pub struct Method {
+    priv name: str
+    priv signature: notation.Signature
+}
+
+pub struct RpcOptions {
+    pub name: Option<str> = .None
+}
+
+pub fn RpcOptions.default() -> RpcOptions {
+    RpcOptions {}
+}
+
+/// An RPC method takes one JSON value per argument, in declaration order.
+@deriver(
+    derive_rpc,
+    outputs: ["fn {T}.rpc", "fn {T}.rpc_with", "fn {T}.call", "fn {T}.handle"],
+    uses: [
+        notation.Infra, notation.Reply, notation.Request, notation.Response,
+        notation.BadRequest, notation.replied, notation.replied_nothing,
+        notation.failed, notation.signature, notation.value, Provider, Method, RpcOptions,
+        RpcOptions.default, declare_rpc, read_argument, RpcCall, rpc_call, rpc_void,
+    ],
+)
+pub trait Rpc {}
+
+pub fn derive_rpc(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { rpc_items(s)? } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+/// `add.rpc()` installs the receiver. `add.call(a, b)` captures the same
+/// method name and the types of its arguments and return value for a caller.
+priv fn rpc_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let .Fn { sig, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "Rpc goes on a function" }
+    }
+    let b = std.meta.builder(s)
+    let items = notation.function_items(s, .{
+        name: "rpc", declare: "notation.cloudflare.declare_rpc", handle: "notation.cloudflare.Method",
+        typed_handle: false, provider: "notation.cloudflare.Provider", options: "notation.cloudflare.RpcOptions",
+        default_options: .Some("notation.cloudflare.RpcOptions.default"),
+        argument_reader: .Some("notation.cloudflare.read_argument"),
+        services: ["notation.cloudflare.Env", "notation.cloudflare.Storage"],
+    }, mut b)?
+    let values: Vec<std.meta.ListItem> = []
+    for param in sig.params {
+        let arg = std.meta.param(mut b, values.len().to_u32())
+        let encoded = std.meta.push_expr(mut b, .Call {
+            callee: std.meta.declared_use(s, "notation.value")?,
+            type_args: [param.ty], member: "", has_member: false, args: [std.meta.read_arg(arg)],
+        })
+        values.push(.Value { expr: encoded })
+    }
+    let client_ty = std.meta.push_ty(mut b, .Named {
+        def: std.meta.declared_use(s, "notation.cloudflare.RpcCall")?, args: [sig.return_type],
+    })
+    let method = std.meta.str_lit(mut b, info.name)
+    let args = std.meta.push_expr(mut b, .List { items: move values, clause: .None })
+    let empty = std.meta.ty_node(s, sig.return_type) is .Unit
+    let client = if empty { "notation.cloudflare.rpc_void" } else { "notation.cloudflare.rpc_call" }
+    let call = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, client)?,
+        type_args: if empty { [] } else { [sig.return_type] }, member: "", has_member: false,
+        args: [std.meta.read_arg(method), std.meta.read_arg(args)],
+    })
+    items.push(.Fn {
+        name: "${info.name}.call", params: sig.params.clone(), return_type: client_ty,
+        needs: [], overflow: .Default, body: call,
+    })
+    std.meta.items(b, items)
+}
+
+pub fn read_argument<T: std.Json>(request: notation.Request, index: u64) -> T fails { notation.BadRequest } {
+    let args = request.event.get_view("args") ?? fail .UnreadableEvent
+    let item = args.at_view(index) ?? fail .UnreadableEvent
+    std.json.decode<T>(item.encode()) ?? fail .UnreadableEvent
+}
+
+pub fn declare_rpc(
+    _default_id: str, signature: notation.Signature, options: RpcOptions,
+) -> Method needs { Infra } {
+    let parts = signature.path.split(".")
+    let name = options.name.clone() ?? parts[parts.len() - 1].clone()
+    if !rpc_name(name) {
+        notation.Infra.refuse("Choose a public, non-reserved method name for ${signature.path}. Received \"$name\".")
+    }
+    Method { name, signature: signature.clone() }
+}
+
+pub struct RpcCall<T> {
+    priv method: str
+    priv args: Vec<std.json.Value>
+    priv decode: fn(move str) -> Option<T>
+}
+
+pub fn rpc_call<T: std.Json>(method: str, args: Vec<std.json.Value>) -> RpcCall<T> {
+    RpcCall<T> {
+        method: method.clone(), args: args.clone(),
+        decode: { move text => (try std.json.decode<T>(text)).ok() },
+    }
+}
+
+pub fn rpc_void(method: str, args: Vec<std.json.Value>) -> RpcCall<()> {
+    RpcCall<()> {
+        method: method.clone(), args: args.clone(),
+        decode: { move text => if text == "null" { .Some(()) } else { .None } },
+    }
+}
+
+/// Use the public name given to `.rpc_with` on the receiver.
+pub fn RpcCall.named<T>(move call: RpcCall<T>, name: str) -> RpcCall<T> {
+    call.method = name.clone()
+    call
+}
+
+pub fn RpcCall.send<T>(call: RpcCall<T>, binding: str) -> T needs { Env } fails { BadBinding } {
+    remote(call, binding, .None)?
+}
+
+pub fn RpcCall.send_to<T>(call: RpcCall<T>, binding: str, name: str) -> T needs { Env } fails { BadBinding } {
+    remote(call, binding, .Some(name.clone()))?
+}
+
+/// The fields used by a log sink. A handler can also take its own event type.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct TailEvent {
+    pub script_name: Option<str> = .None
+    pub outcome: str
+    pub logs: Vec<std.json.Value>
+    pub exceptions: Vec<std.json.Value>
+    pub event: std.json.Value = .Null
+}
+
+/// A tail handler receives a batch of trace events.
+@deriver(
+    derive_tail,
+    outputs: ["fn {T}.tail", "fn {T}.handle"],
+    uses: [
+        notation.Infra, notation.Reply, notation.Request, notation.Response,
+        notation.BadRequest, notation.read_body, notation.replied_nothing,
+        notation.failed, notation.signature, std.Option, std.Vec, Provider, Method, declare_tail,
+    ],
+)
+pub trait Tail {}
+
+pub fn derive_tail(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let .Fn { sig, .. } = info.shape else { return .Refuse { field: "", reason: "Tail goes on a function" } }
+    if sig.params.len() != 1 || std.meta.instance_item(s, sig.params[0].ty, "std.Vec").is_none()
+        || !(std.meta.ty_node(s, sig.return_type) is .Unit) {
+        return .Refuse { field: "", reason: "A tail handler takes a Vec of events and returns nothing" }
+    }
+    try {
+        notation.derive_function(s, .{
+            name: "tail", declare: "notation.cloudflare.declare_tail", handle: "notation.cloudflare.Method",
+            typed_handle: false, provider: "notation.cloudflare.Provider", options: "",
+            services: ["notation.cloudflare.Env"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+pub fn declare_tail(_default_id: str, signature: notation.Signature) -> Method needs { Infra } {
+    Method { name: "tail", signature: signature.clone() }
+}
+
+priv fn methods(owner: str, script: str, handlers: Vec<Method>, on_object: bool) needs { notation.Infra } {
+    let seen: Set<str> = Set.new()
+    for method in handlers {
+        if !seen.insert(method.name.clone()) {
+            notation.Infra.refuse("$owner declares ${method.name} twice")
+        }
+        if on_object && method.name == "tail" {
+            notation.Infra.refuse("Declare a tail handler on the Worker that hosts $owner")
+        }
+        if !on_object && method.signature.needs.contains("notation.cloudflare.Storage") {
+            notation.Infra.refuse("${method.signature.path} needs the storage of a Durable Object")
+        }
+        let id = if method.name == "tail" { "tail:$owner" } else { "rpc:$owner:${method.name}" }
+        let handler = method.signature.function(id, if on_object { "DurableObject" } else { "Worker" }, script)
+        handler.method = .Some(notation.Method { owner: owner.clone(), name: method.name.clone() })
+        notation.Infra.add_function(move handler)
+    }
+}
+
+/// WorkerEntrypoint and DurableObject reserve these names for the runtime.
+priv fn rpc_name(name: str) -> bool {
+    let reserved: Vec<str> = [
+        "constructor", "prototype", "__proto__", "dup", "then", "fetch", "connect",
+        "alarm", "webSocketMessage", "webSocketClose", "webSocketError",
+        "tail", "tailStream", "queue", "scheduled", "email", "ctx", "env",
+    ]
+    if name.is_empty() || reserved.contains(name) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || (i > 0 && c >= 48 && c <= 57)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn rpc<T: std.Json>(
+    binding: str, method: str, args: Vec<std.json.Value> = [],
+) -> T needs { Env } fails { BadBinding } {
+    rpc_call<T>(method, args).send(binding)?
+}
+
+pub fn object_rpc<T: std.Json>(
+    binding: str, name: str, method: str, args: Vec<std.json.Value> = [],
+) -> T needs { Env } fails { BadBinding } {
+    rpc_call<T>(method, args).send_to(binding, name)?
+}
+
+priv fn remote<T>(
+    call: RpcCall<T>, binding: str, name: Option<str>,
+) -> T needs { Env } fails { BadBinding } {
+    if !rpc_name(call.method) { fail BadBinding { name: binding.clone() } }
+    let request = object([
+        ("name", notation.value(name)), ("method", notation.value(call.method)), ("args", notation.value(call.args)),
+    ])
+    let decode = call.decode
+    decode(Env.invoke(binding, "rpc", request.encode())) ?? fail BadBinding { name: binding.clone() }
+}

@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@notation/blueprints-viewer": "^0.1.0",
+    "@notation/cloudflare": "workspace:*",
     "glob": "^14.0.6",
     "zod": "^4.6.7"
   }

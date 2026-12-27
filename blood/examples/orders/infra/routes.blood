@@ -1,0 +1,14 @@
+namespace orders
+
+priv fn routes() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
+    api.get("/status", runtime.status.lambda())
+
+    let customers = api.jwt_authorizer<Customer>(
+        id: "customers",
+        issuer: "https://orders.eu.auth0.com/",
+        audience: ["https://api.orders.example"],
+    )
+    customers.get("/profile", runtime.profile.lambda())
+    customers.with_scopes(["orders:write"]).post("/orders", runtime.place.lambda())
+}
