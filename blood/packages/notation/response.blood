@@ -15,6 +15,7 @@ pub struct Response {
 
 pub struct ResponseOptions {
     pub status: u64 = 200
+    /// Without it, `headers` can set the type.
     pub content_type: Option<str> = .None
     pub headers: Map<str, str> = Map.new()
     pub cookies: Vec<str> = []
@@ -33,8 +34,18 @@ pub fn Response.binary(bytes: [u8], options: ResponseOptions = ResponseOptions {
 }
 
 priv fn response(body: str, options: ResponseOptions, content_type: str, binary: bool) -> Response {
-    let headers = options.headers.clone()
-    headers.insert("content-type", options.content_type.clone() ?? content_type.clone())
+    let headers: Map<str, str> = Map.new()
+    let given = content_type.clone()
+    for name in options.headers.keys_view() {
+        let text = options.headers.get_cloned(name) ?? continue
+        // A header name can have any case, and a response has one content type.
+        if std.text.lower(name) == "content-type" {
+            given = move text
+        } else {
+            headers.insert(name.clone(), move text)
+        }
+    }
+    headers.insert("content-type", options.content_type.clone() ?? given)
     Response {
         status: options.status,
         headers,
