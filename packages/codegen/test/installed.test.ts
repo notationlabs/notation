@@ -68,8 +68,10 @@ const refused: Record<string, string> = {
  */
 const typeErrors: Record<string, string[]> = {
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
-  "cloudflare/d1/database-tags": ["TS2307 Cannot find module 'src/api/d1'"],
-  "cloudflare/d1/database": ["TS2307 Cannot find module 'src/api/d1'"],
+  // `D1Database` names the output `DatabaseId`.
+  "cloudflare/d1/database-tags": ["TS2339 Property 'Uuid' does not exist"],
+  // The create returns `uuid`, which the client types as optional.
+  "cloudflare/d1/database": ["TS2322 Type '(params: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
