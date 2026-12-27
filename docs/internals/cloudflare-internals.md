@@ -218,6 +218,14 @@ Cloudflare returns the rules ordered by ID. It compares IDs by UTF-16 code unit 
 
 `R2LocalUploads` (`packages/cloudflare/src/resources/r2/r2-local-uploads.ts`) exists while a bucket's local uploads are on. No call deletes the setting, so `delete` sends a PUT of `enabled: false`, and `read` throws `ResourceNotFoundError` when the setting is off. The PUT also succeeds when the setting is already on, so `create` calls `getLocalUploads` first and fails when it is. The check and the PUT run in `inBucketQueue`. `deriveParams` checks the jurisdiction in the bucket's config, because the output of a new bucket isn't known at plan.
 
+### Tags
+
+`R2BucketTags` (`packages/cloudflare/src/resources/r2/r2-bucket-tags.ts`) manages all tags of a bucket through Cloudflare's Resource Tagging API, which stores them apart from the bucket. The calls name the bucket without its jurisdiction and reach only a bucket in the `default` one, so `deriveParams` refuses any other, as `R2LocalUploads` does. A bucket without tags, and a name without a bucket, answer `getBucketTags` with an empty record, so `read` throws `ResourceNotFoundError` when there are no tags.
+
+The PUT replaces tags that exist, so `create` calls `getBucketTags` first and fails when the bucket has tags. It sends the ETag of that answer as `If-Match`, so Cloudflare refuses the PUT with `1019` when the tags changed in between. Cloudflare can still accept two PUTs with the same ETag when they arrive at the same moment, so the check and the PUT also run in `inBucketQueue`.
+
+Cloudflare keeps the tags of a deleted bucket, and a new bucket with the name gets them. `blocksDeleteOf` makes deploy delete the tags before the bucket.
+
 ### Worker bindings
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.

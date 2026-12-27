@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [DNS](./dns.md), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [DNS](./dns.md), [R2 tags](./r2.md#tags), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -252,7 +252,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `workersRouting` | `WorkersRoute` |
 | `workflows` | `Workflow` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2PublicAccess`, `R2CustomDomain` |
+| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2PublicAccess`, `R2CustomDomain` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `dns` | `DNSRecord` |
