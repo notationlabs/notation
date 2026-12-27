@@ -226,8 +226,9 @@ pub fn resolve_params(
             out.insert(name.clone(), move value)
         }
     }
-    if !evaluation.apply {
-        cautious_worker_params(resource.kind, mut out)
+    if !evaluation.apply && resource.kind == "cloudflare/workers/WorkerScript"
+        && has_unknown(out.get_cloned("CodeFilePath") ?? .Null) {
+        out.insert("MainModule", unknown())
     }
     let _ = provider_config(resource, mut config)
     if resource.kind == "cloudflare/dns/DNSRecord" {
@@ -241,23 +242,6 @@ pub fn resolve_params(
         }
     }
     Inputs { config, params: out }
-}
-
-/// MainModule depends on the code path. A subdomain and a container
-/// derive their params together when the Worker's name becomes known.
-priv fn cautious_worker_params(kind: str, mut fields: Map<str, std.json.Value>) {
-    if kind == "cloudflare/workers/WorkerScript" && has_unknown(fields.get_cloned("CodeFilePath") ?? .Null) {
-        fields.insert("MainModule", unknown())
-    } else if kind == "cloudflare/workers/WorkerSubdomain" && !fields.contains("PreviewsEnabled")
-        && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
-        fields.insert("PreviewsEnabled", unknown())
-    } else if kind == "cloudflare/containers/ContainerApplication" && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
-        fields.insert("AccountId", unknown())
-        fields.insert("ClassName", unknown())
-        if !fields.contains("Constraints") {
-            fields.insert("Constraints", unknown())
-        }
-    }
 }
 
 /// What deploy has to do to a resource that is there.
