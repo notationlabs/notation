@@ -109,7 +109,7 @@ describeE2e("Managed Cloudflare state store", () => {
       project.notation("deploy", {
         env: {
           ...env,
-          NODE_OPTIONS: "--import=./interrupt.mjs",
+          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=./interrupt.mjs`,
           STOP_AFTER: after,
         },
       });
