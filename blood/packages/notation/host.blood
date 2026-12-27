@@ -20,6 +20,19 @@ Move the Blood sources into a directory such as blood/ and set src: "blood" in p
     output.trim()
 }
 
+/// What a failed program printed, or how it ended if it printed nothing.
+pub fn failure_message(program: str, output: std.sys.Output) -> str {
+    let printed = compiler_message("${output.stdout}${output.stderr}")
+    if !printed.is_empty() {
+        return printed
+    }
+    match output.status {
+        .Code { code } => "$program stopped with exit code $code and no message",
+        .Signal { number } => "$program was stopped by signal $number",
+        .Unknown => "$program stopped without a message",
+    }
+}
+
 /// Runs a package in `dir` or its compiled executable. The program writes its
 /// result to stdout and explains any invalid declarations on stderr.
 pub fn ask<T: std.Json>(
@@ -43,7 +56,9 @@ pub fn ask<T: std.Json>(
             timeout_ns: 0,
         })?
     } catch {
-        std.sys.Nonzero { output, .. } => fail ProgramError { message: compiler_message("${output.stdout}${output.stderr}") },
+        std.sys.Nonzero { output, .. } => fail ProgramError {
+            message: failure_message(compiled ?? "blood", output),
+        },
         std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
     }
     try {
@@ -135,7 +150,7 @@ pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fa
             timeout_ns: 0,
         })?
     } catch {
-        std.sys.Nonzero { output, .. } => fail ProgramError { message: "${output.stdout}${output.stderr}".trim() },
+        std.sys.Nonzero { output, .. } => fail ProgramError { message: failure_message("blood", output) },
         std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
     }
 }

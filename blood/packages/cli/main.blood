@@ -270,7 +270,8 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     if !Cloud.from_graph() && !wanted.stateless && request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph {
         let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
@@ -298,7 +299,8 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
 }
 
 priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
+    std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -311,7 +313,9 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs 
     }
 }
 
-priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process, std.sys.Stdio } fails { CliError } {
+priv fn execute(request: Request, wanted: notation.Manifest) needs {
+    Tools, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc
+} fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {
@@ -344,11 +348,11 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             },
             .Deploy | .Watch => {
                 Progress.line("Deploying $deployment")
-                deploy(wanted, request.options)?
+                with_lock() { until_signal() { deploy_locked(wanted, request.options)? }? }?
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                destroy(wanted, request.options.concurrency)?
+                with_lock() { until_signal() { destroy_locked(wanted, request.options.concurrency)? }? }?
             },
         }
     } catch {
@@ -358,8 +362,36 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
     }
 }
 
+/// Ends the program on Ctrl-C, but first lets the next deploy start. The cloud
+/// calls that are running stop too, and the next deploy finishes their work
+/// (packages/cli/src/interrupt.ts).
+@inline
+priv fn until_signal(body: () -> () fails E) needs {
+    State, std.tasks.Tasks, std.sys.Signals, std.os.Libc
+} fails { EngineError, E } {
+    scope {
+        let watch = fork { release_on_signal() }
+        defer std.tasks.Task.cancel(move watch)
+        body()?
+    }
+}
+
+/// Without a watcher, a signal ends the program at once, and the lease has to
+/// run out.
+priv fn release_on_signal() needs { State, std.tasks.Tasks, std.sys.Signals, std.os.Libc } {
+    let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { return }
+    while (try std.tasks.sleep(std.time.millis(50))).is_ok() {
+        if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(signal) {
+            State.unlock()
+            std.os.exit((128 + signal.number()).to_u8())
+        }
+    }
+    let _ = try std.sys.Signals.close(move signals)
+}
+
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
         if !(request.command is .Deploy | .Watch) {
@@ -426,7 +458,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -436,7 +468,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
+    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -518,7 +550,7 @@ priv fn start(request: Request) needs {
 }
 
 pub fn main() -> u8 needs {
-    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
 } {
     // A closed log reader must not kill a task between a cloud write
     // and the corresponding state write.

@@ -64,7 +64,7 @@ priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { 
 }
 
 priv fn watch_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
 } fails { CliError, EngineError } {
     let watcher = watch.Watch.open(watch.Config {
         ignore: [".*", "node_modules", "dist", "*.zip"],
