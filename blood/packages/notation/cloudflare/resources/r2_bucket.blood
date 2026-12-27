@@ -63,11 +63,9 @@ priv fn taken(i: notation.Instance) -> notation.Fault {
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
     match (try cloudflare.api(call(i, "GET", "", .Null)?)) {
         .Ok(_) => fail taken(i),
-        .Err(fault) => {
-            if !(fault is .NotFound(_)) {
-                fail fault.clone()
-            }
-        },
+        // No create went out, so the engine must not take the bucket over.
+        .Err(.NotFound(_)) => (),
+        .Err(fault) => fail .Refused(fault.message()),
     }
     let hint = cloudflare.param(i, "LocationHint")
     if hint.as_str() is .Some(text) {

@@ -60,6 +60,8 @@ Plan: 0 to create, 1 to update, 0 to replace, 1 to recreate, 0 to delete, 0 unch
 
 Deploy restores declared values and ignores provider-applied defaults on unset optional fields. If a deleted queue is recreated, its previous messages cannot be recovered.
 
+Deploy doesn't read a resource whose code has changed. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
+
 Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]

@@ -1,0 +1,323 @@
+namespace notation.cli
+
+/// Returns what is wrong after deploying `app` to a cloud that works.
+priv fn settle(app: Vec<Part>) -> str needs { Tools, Lab } {
+    arm(.None)
+    let planned = run_plan(app)
+    let failure = run_deploy(app)
+    let world = Lab.world()
+    if planned is .Err(message) {
+        // Deploy must refuse what plan refuses, and change nothing.
+        if failure != message { return "plan refused with '$message' and deploy ended with '$failure'" }
+        return if world.calls.is_empty() { "refused: $message" } else { "deploy refused after ${std.text.join(world.calls, ", ")}" }
+    }
+    if !failure.is_empty() { return "deploy failed: $failure" }
+    let wrong = differences(world, app)
+    if !wrong.is_empty() { return std.text.join(wrong, ", ") }
+    let lost = untracked(world)
+    if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
+    if !world.mistakes.is_empty() { return std.text.join(world.mistakes, ", ") }
+    match run_plan(app) {
+        .Err(message) => return "the next plan fails: $message",
+        .Ok(steps) => if !steps.is_empty() { return "the next plan has ${std.text.join(steps, ", ")}" },
+    }
+    arm(.None)
+    let again = run_deploy(app)
+    if !again.is_empty() { return "the second deploy failed: $again" }
+    let calls = Lab.world().calls
+    if calls.is_empty() { "" } else { "the second deploy did ${std.text.join(calls, ", ")}" }
+}
+
+/// Whether plan and deploy both refused an app. Any other problem with the
+/// first deploy fails the test, or else it would skip every scenario.
+priv fn refused(settled: str) -> bool {
+    assert settled.is_empty() || settled.starts_with("refused")
+    !settled.is_empty()
+}
+
+/// What must be true however a deploy ended. A resource that no record
+/// leads to costs money until someone finds it by hand.
+priv fn damage(app: Vec<Part>, failure: str) -> str needs { Lab } {
+    let world = Lab.world()
+    forget_lost(mut world)
+    Lab.put(world)
+    let lost = untracked(world)
+    if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
+    if !world.mistakes.is_empty() { return std.text.join(world.mistakes, ", ") }
+    let wrong = differences(world, app)
+    if failure.is_empty() && !wrong.is_empty() { return "deploy succeeded, but ${std.text.join(wrong, ", ")}" }
+    ""
+}
+
+/// Whether a drawn scenario holds. It draws an app and a change to it, then
+/// something that goes wrong while the change is deployed, and then the code
+/// that the user deploys next.
+priv fn recovers(mut t: std.Tape) -> bool needs { Tools, Lab } {
+    Lab.put(World {})
+    let old = drawn_app(mut t, 4)
+    let next = drawn_change(mut t, old)
+    if refused(settle(old)) { return true }
+    let before = Lab.world()
+    arm(.None)
+    let impossible = !run_deploy(next).is_empty()
+    let effects = Lab.world().effects
+    if impossible || effects == 0 { return true }
+    let trouble = troubles()[t.pick(6)]
+    let at = 1 + t.pick(effects)
+    let after = match t.pick(4) {
+        3 => old.clone(),
+        2 => drawn_change(mut t, next),
+        _ => next.clone(),
+    }
+    Lab.put(before)
+    arm(.Some((at, trouble)))
+    let failure = run_deploy(next)
+    let calls = Lab.world().calls
+    let broken = damage(next, failure)
+    // Neither engine can tell a replacement whose reply was lost from an old
+    // instance that is still going away. The record goes back to the old one,
+    // and only a deploy of the same code is sure to replace it again. An older
+    // version can miss a param that it never declared.
+    if failure.contains("still exists at the same key") { after = next.clone() }
+    if broken.is_empty() && t.pick(3) == 2 {
+        // The deploy that recovers can go wrong too.
+        arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
+        broken = damage(after, run_deploy(after))
+    }
+    let recovered = if broken.is_empty() { settle(after) } else { "" }
+    t.show("old", drawn_text(old))
+    t.show("next", drawn_text(next))
+    t.show("after", drawn_text(after))
+    t.show("trouble", "$trouble at effect $at of $effects")
+    t.show("calls", std.text.join(calls, ", "))
+    t.show("failure", failure)
+    t.show("broken", broken)
+    t.show("recovered", recovered)
+    broken.is_empty() && (recovered.is_empty() || recovered.starts_with("refused"))
+}
+
+// Each test runs with the seeds 0 to 7. To search further, for example before
+// a release: blood test packages/cli/engine_tests.blood --release --seeds 0:200
+test "the next deploy recovers from anything that goes wrong in this one" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 100) { mut t => recovers(mut t) }
+    }
+}
+
+test "a series of interrupted deploys, each with other code, can still be finished" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = drawn_app(mut t, 4)
+            t.show("deploy 0", drawn_text(app))
+            if refused(settle(app)) { return true }
+            let broken = ""
+            let same = false
+            for step in 1..4 {
+                if !same { app = drawn_change(mut t, app) }
+                let at = 1 + t.pick(10)
+                let trouble = troubles()[t.pick(6)]
+                arm(.Some((at, trouble)))
+                let failure = run_deploy(app)
+                t.show("deploy $step", "${drawn_text(app)} with $trouble at $at: $failure")
+                // Only the same code is sure to finish this. See `recovers`.
+                same = failure.contains("still exists at the same key")
+                broken = damage(app, failure)
+                if !broken.is_empty() { break }
+            }
+            let end = if broken.is_empty() { settle(app) } else { "" }
+            t.show("broken", broken)
+            t.show("end", end)
+            broken.is_empty() && (end.is_empty() || end.starts_with("refused"))
+        }
+    }
+}
+
+test "destroy leaves nothing behind, however often it is interrupted" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 50) { mut t =>
+            Lab.put(World {})
+            let app = drawn_app(mut t, 5)
+            if refused(settle(app)) { return true }
+            if t.pick(2) == 1 {
+                // The deploy before it can leave unfinished and retired instances.
+                app = drawn_change(mut t, app)
+                arm(.Some((1 + t.pick(10), troubles()[t.pick(6)])))
+                let _ = run_deploy(app)
+            }
+            arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
+            let first = run_destroy(app)
+            // Within a loop, destroy tries the next delete even after a refusal,
+            // and relies on the cloud to refuse it too if it isn't safe.
+            let tried = Lab.world()
+            tried.mistakes = [m.clone() for m in tried.mistakes if !m.contains("is deleted while")]
+            Lab.put(tried)
+            let broken = damage([], first)
+            arm(.None)
+            let failure = run_destroy(app)
+            let world = Lab.world()
+            forget_lost(mut world)
+            t.show("app", drawn_text(app))
+            t.show("first", first)
+            t.show("broken", broken)
+            t.show("failure", failure)
+            t.show("left", "${std.text.join([thing.owner.clone() for thing in world.things], " ")} / ${world.records.len()} records")
+            broken.is_empty() && failure.is_empty() && world.mistakes.is_empty() && world.things.is_empty() && world.records.is_empty()
+        }
+    }
+}
+
+test "deploy puts back what someone changed or deleted in the console" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 50) { mut t =>
+            Lab.put(World {})
+            let app = drawn_app(mut t, 5)
+            if refused(settle(app)) { return true }
+            let world = Lab.world()
+            let edits: Vec<str> = []
+            for _ in 0..1 + t.pick(3) {
+                if world.things.is_empty() { break }
+                let at = t.pick(world.things.len())
+                let owner = world.things[at].owner.clone()
+                match t.pick(3) {
+                    0 => {
+                        world.things[at].params.insert("Size", notation.value(9u64))
+                        edits.push("resize $owner")
+                    },
+                    1 => {
+                        world.things[at].params.insert("Path", notation.value("/other"))
+                        edits.push("move $owner")
+                    },
+                    _ => {
+                        // The cloud allows this only if nothing blocks it.
+                        let key = world.things[at].key.clone()
+                        let shape = world.things[at].shape
+                        if !world.things.any({ thing => test_kind(thing.shape).blocks.contains(type_of(shape)) && uses_of(thing).contains(key) }) {
+                            world.things = [thing.clone() for thing in world.things if thing.key != key]
+                            edits.push("delete $owner")
+                        }
+                    },
+                }
+            }
+            Lab.put(world)
+            let next = if t.pick(2) == 1 { drawn_change(mut t, app) } else { app.clone() }
+            // Deploy doesn't read a resource whose code or inputs changed, so it
+            // can miss an edit to another param. Repairing one resource can
+            // change the inputs of the next, so allow a deploy for each.
+            arm(.None)
+            for _ in next { let _ = run_deploy(next) }
+            let end = settle(next)
+            t.show("app", drawn_text(app))
+            t.show("edits", std.text.join(edits, ", "))
+            t.show("next", drawn_text(next))
+            t.show("end", end)
+            end.is_empty() || end.starts_with("refused")
+        }
+    }
+}
+
+test "a deploy that nothing interrupts makes the cloud match the code" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 50) { mut t =>
+            Lab.put(World {})
+            let old = drawn_app(mut t, 5)
+            let next = drawn_change(mut t, old)
+            let first = settle(old)
+            let second = if first.is_empty() { settle(next) } else { "" }
+            t.show("old", drawn_text(old))
+            t.show("next", drawn_text(next))
+            t.show("first", first)
+            t.show("second", second)
+            (first.is_empty() || first.starts_with("refused")) && (second.is_empty() || second.starts_with("refused"))
+        }
+    }
+}
+
+test "a changed resource that was deleted in the console is created again" {
+    provide { Simulation } {
+        for shape in shapes() {
+            Lab.put(World {})
+            let app: Vec<Part> = [Part { id: "a", shape, path: 0, size: 1, uses: [] }]
+            assert settle(app) == ""
+            let world = Lab.world()
+            world.things = []
+            Lab.put(world)
+            app[0].size = 2
+            // The plan can't know, because it doesn't read a changed resource.
+            arm(.None)
+            assert run_deploy(app) == ""
+            assert Lab.world().calls == ["create a"]
+            assert differences(Lab.world(), app).is_empty()
+        }
+    }
+}
+
+/// Compares the calls of a deploy with the plan before it. An update can turn
+/// out not to be needed, once deploy knows the outputs that it depends on.
+priv fn surprises(steps: Vec<str>, calls: Vec<str>) -> Vec<str> {
+    let possible: Set<str> = Set.new()
+    let certain: Set<str> = Set.new()
+    for step in steps {
+        let parts = step.split(" ")
+        let operations: Vec<str> = match parts[0] {
+            "create" | "drift-recreate" => ["create"],
+            "update" | "drift-update" => ["update"],
+            "delete-orphan" | "delete-retired" => ["delete"],
+            "maybe-replace" => ["create", "delete", "update"],
+            _ => ["create", "delete"],
+        }
+        for operation in operations {
+            let _ = possible.insert("$operation ${parts[1]}")
+            if parts[0] != "update" && parts[0] != "maybe-replace" { let _ = certain.insert("$operation ${parts[1]}") }
+        }
+    }
+    let out = ["unplanned $call" for call in calls if !possible.contains(call)]
+    for call in certain.items_view() {
+        if !calls.contains(call) { out.push("skipped $call") }
+    }
+    out
+}
+
+test "deploy does what plan showed" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 50) { mut t =>
+            Lab.put(World {})
+            let old = drawn_app(mut t, 5)
+            let next = drawn_change(mut t, old)
+            if refused(settle(old)) { return true }
+            arm(.None)
+            let steps = match run_plan(next) {
+                .Ok(steps) => steps.clone(),
+                .Err(_) => return true,
+            }
+            let failure = run_deploy(next)
+            let wrong = surprises(steps, Lab.world().calls)
+            t.show("old", drawn_text(old))
+            t.show("next", drawn_text(next))
+            t.show("plan", std.text.join(steps, ", "))
+            t.show("wrong", std.text.join(wrong, ", "))
+            t.show("failure", failure)
+            failure.is_empty() && wrong.is_empty()
+        }
+    }
+}
+
+test "a create whose reply was lost is found later, even if the cloud is slow to show it" {
+    provide { Simulation } {
+        for vague in [false, true] {
+            for lag in 0..4 {
+                Lab.put(World { vague, lag })
+                let app: Vec<Part> = [Part { id: "a", shape: .Given, path: 0, size: 1, uses: [] }]
+                // The state write comes first, then the create.
+                arm(.Some((2, .LoseReply)))
+                let failure = run_deploy(app)
+                assert Lab.world().calls == ["create a"]
+                assert damage(app, failure) == ""
+                let world = Lab.world()
+                world.lag = 0
+                Lab.put(world)
+                assert settle(app) == ""
+            }
+        }
+    }
+}

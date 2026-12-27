@@ -261,8 +261,17 @@ priv fn apply(
             return took_over
         }
         if change.decision.updates() {
-            update(resource, record, config, params, change)?
-            return took_over
+            if update(resource, record, config, params, change)? {
+                return took_over
+            }
+            // A changed resource isn't read before its update, so this is the
+            // first sign that someone deleted it. Without a create here, every
+            // later deploy would try the same update.
+            if full {
+                fail PlanError { message: "${resource.id} was deleted outside Notation during this deploy. Deploy again to create it." }
+            }
+            change.decision = .DriftRecreate
+            decision(resource, .DriftRecreate, [], .None, placeholder)
         }
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
@@ -294,6 +303,8 @@ priv fn replace(
         })
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
+    // A credential that can't be obtained must fail this before the delete.
+    let _ = obtain_credentials(resource.kind, config, params, Map.new())?
     let in_code = declared_edges(wanted)
     delete_blockers(record, wanted, in_code, options, evaluation, late)?
     delete_record(record, in_code, .Replace)?
@@ -430,7 +441,15 @@ priv fn finish_read(
             fault => fail failed(i, "read", fault),
         }
         if resuming || record.last_operation == .Update {
-            next.output = planning_instance(record).outputs
+            // Outputs from before the update don't show that the read still has
+            // them. The immutable ones are only compared below.
+            for names in [kind.stable.clone(), kind.changing.clone()] {
+                for name in names {
+                    if name != kind.primary && !kind.primary_keys.contains(name) {
+                        let _ = next.output.remove(name)
+                    }
+                }
+            }
         }
         for (name, value) in entries(record.params) {
             next.output.insert(name.clone(), value.clone())
@@ -458,20 +477,32 @@ priv fn finish_read(
     (next, observed)
 }
 
+priv fn united(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out = a.clone()
+    for item in b {
+        if !out.contains(item) { out.push(item.clone()) }
+    }
+    out
+}
+
+/// Returns false if the resource is no longer in the cloud.
 priv fn update(
     resource: notation.Resource,
     record: Record,
     config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     change: Change,
-) needs { Tools } fails { EngineError } {
+) -> bool needs { Tools } fails { EngineError } {
     let previous = before_write(record, change)
     let fields = obtain_credentials(resource.kind, config, params, previous)?
     let changed = change.names
     let before = record.clone()
+    // An earlier update can have stopped halfway too, so its changes count until
+    // a read shows what the cloud has.
+    let pending = record.pending_update.clone() ?? PendingUpdate { depends_on: [], fields: [] }
     before.pending_update = .Some(PendingUpdate {
-        depends_on: resource.depends_on.clone(),
-        fields: changed.clone(),
+        depends_on: united(pending.depends_on, resource.depends_on),
+        fields: united(pending.fields, changed),
     })
     let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
     let output = saved(resource.kind, fields.params)
@@ -515,8 +546,17 @@ priv fn update(
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent, i)) }
+    try { Cloud.update(sent, changed, previous)? } catch {
+        fault => {
+            // The answer can also be about something that the params refer to.
+            if fault is .NotFound(_) && kind.reads && look(record.instance())?.is_none() {
+                return false
+            }
+            fail failed(i, "update", scrub_fault(fault, sent, i))
+        },
+    }
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")
+    true
 }

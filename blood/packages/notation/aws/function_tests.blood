@@ -1,0 +1,107 @@
+namespace aws.function
+
+// GetFunction returns every environment variable in plain text. A read can
+// reach the plan and the state, so none of the secret ones may stay in it.
+
+/// Answers `GetFunction` with a configuration, and keeps the bodies it gets.
+priv struct Lambda {
+    priv configurations: Vec<str>
+    priv reads: u64 = 0
+    priv sent: Vec<str> = []
+}
+
+priv fn Lambda.answer(mut l: Lambda, call: aws.Call) -> aws.Answer {
+    if call.method != "GET" {
+        l.sent.push(call.body.clone())
+        return aws.Answer { status: 200, error: "", body: "{}" }
+    }
+    if call.path.ends_with("code-signing-config") {
+        return aws.Answer { status: 200, error: "", body: "{}" }
+    }
+    let n = if l.reads < l.configurations.len() { l.reads } else { l.configurations.len() - 1 }
+    l.reads += 1
+    aws.Answer { status: 200, error: "", body: "{\"Configuration\":${l.configurations[n]}}" }
+}
+
+priv layer Client.Listed(move lambda: std.sync.Shared<std.sync.Mutex<Lambda>>): aws.Client {
+    fn aws_region() -> str { "eu-west-1" }
+
+    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(lambda) { mut l => l.answer(call) }
+    }
+
+    fn wait(milliseconds: u64) {}
+}
+
+priv const LIVE: str = r#"{"State":"Active","LastUpdateStatus":"Successful","Environment":{"Variables":{"PLAIN":"shown","KEY":"hunter2","ADDED":"set-by-hand"}}}"#
+
+priv fn function(variables: str) -> notation.Instance {
+    let text = "{\"FunctionName\":\"f\",\"Environment\":{\"Variables\":$variables}}"
+    let params = notation.members((try std.json.Value.parse(text)).ok() ?? .Null)
+    notation.Instance { id: "x", kind: "aws/lambda/LambdaFunction", params, outputs: Map.new() }
+}
+
+priv const DECLARED: str = r#"{"PLAIN":"old","KEY":{"$credential":{"resource":"key","name":"value"}}}"#
+
+priv struct Seen {
+    priv text: str
+    priv sent: Vec<str>
+    priv reads: u64
+}
+
+priv fn reading(i: notation.Instance, move configurations: Vec<str>) -> Seen {
+    let shared = std.sync.Shared.new_mutex(Lambda { configurations })
+    let text = ""
+    provide { Client.Listed(std.sync.Shared.share(shared)) } {
+        text = match (try read(i)) {
+            .Ok(out) => notation.value(out).encode(),
+            .Err(fault) => fault.message(),
+        }
+    }
+    let reads = std.sync.Shared.with_mutex(shared) { mut l => l.reads }
+    std.sync.Shared.release_mutex(move shared)
+    Seen { text, sent: [], reads }
+}
+
+test "a read keeps no value of a secret or undeclared variable" {
+    let seen = reading(function(DECLARED), [LIVE])
+    assert !seen.text.contains("hunter2") && !seen.text.contains("set-by-hand")
+    // A changed plain value and an added variable both show as drift.
+    assert seen.text.contains("\"PLAIN\":\"shown\"")
+    assert seen.text.contains("\"ADDED\":\"[undeclared]\"")
+    assert seen.text.contains("$$credential")
+}
+
+test "a read of a function without declared variables keeps none" {
+    let i = function("{}")
+    let _ = i.params.remove("Environment")
+    let seen = reading(i, [LIVE])
+    assert !seen.text.contains("hunter2") && !seen.text.contains("set-by-hand")
+}
+
+test "a read waits until the last change has been made" {
+    let pending = r#"{"State":"Pending"}"#
+    let updating = r#"{"State":"Active","LastUpdateStatus":"InProgress"}"#
+    let done = r#"{"State":"Active","LastUpdateStatus":"Successful","Timeout":9}"#
+    let seen = reading(function("{}"), [pending, updating.clone(), done])
+    assert seen.reads == 3 && seen.text.contains("\"Timeout\":9")
+    let stuck = reading(function("{}"), [updating.clone()])
+    assert stuck.reads == notation.MAX_OPERATION_ATTEMPTS && stuck.text.contains("still pending")
+    let failed = reading(function("{}"), [r#"{"State":"Failed","StateReason":"no role"}"#])
+    assert failed.reads == 1 && failed.text.contains("no role")
+}
+
+test "an update sends the secrets that the function has, and fails if one is gone" {
+    let shared = std.sync.Shared.new_mutex(Lambda { configurations: [LIVE] })
+    provide { Client.Listed(std.sync.Shared.share(shared)) } {
+        // Lambda replaces every variable, so an unchanged secret is sent again.
+        assert (try inherit_environment(function(DECLARED))) is .Ok(sent)
+            && notation.value(sent.params).encode().contains("hunter2")
+    }
+    std.sync.Shared.release_mutex(move shared)
+    let gone = std.sync.Shared.new_mutex(Lambda { configurations: [r#"{"Environment":{"Variables":{}}}"#] })
+    provide { Client.Listed(std.sync.Shared.share(gone)) } {
+        assert (try inherit_environment(function(DECLARED))).err() is .Some(fault) && fault is .Refused(_)
+    }
+    std.sync.Shared.release_mutex(move gone)
+}

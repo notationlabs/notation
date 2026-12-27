@@ -172,7 +172,14 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             }
         } else if word == "--stage" {
             i += 1
-            stage = .Some(args.get_cloned(i) ?? fail .Usage("--stage needs a name"))
+            let name = args.get_cloned(i) ?? ""
+            if name.is_empty() || name.starts_with("-") {
+                fail .Usage("--stage needs a name")
+            }
+            if stage is .Some(other) && other != name {
+                fail .Usage("--stage is both $other and $name. Choose one")
+            }
+            stage = .Some(move name)
         } else if word.starts_with("-") {
             fail .Usage("unknown option $word")
         } else {

@@ -1,0 +1,112 @@
+namespace aws
+
+// What the client makes of an answer, and `send` of an error.
+
+priv fn curl(code: u8, stdout: str) -> std.sys.Output {
+    std.sys.Output { status: .Code(code), stdout: stdout.clone(), stderr: "curl: broke" }
+}
+
+priv fn outcome(code: u8, stdout: str) -> str {
+    match (try read_answer(curl(code, stdout), "sqs.example")) {
+        .Ok(answer) => "${answer.status} ${answer.error} ${answer.body}",
+        .Err(.Refused(_)) => "Refused",
+        .Err(.Unknown(_)) => "Unknown",
+        .Err(_) => "another fault",
+    }
+}
+
+test "an answer has the status, the error's name and the body" {
+    assert outcome(0, "{\"a\":\n1}\n200 ") == "200  {\"a\":\n1}"
+    assert outcome(0, "{}\n404 ResourceNotFoundException:http://x") == "404 ResourceNotFoundException {}"
+}
+
+test "an answer that was cut off isn't an answer" {
+    // 18 is a partial body and 28 a timeout. Both can come after a status.
+    for code in [18u8, 28, 56] {
+        assert outcome(code, "<Policies>\n200 ") == "Unknown"
+        assert outcome(code, "\n000 ") == "Unknown"
+    }
+}
+
+test "a connection that was never made changed nothing" {
+    assert outcome(6, "\n000 ") == "Refused"
+    assert outcome(7, "\n000 ") == "Refused"
+}
+
+/// Gives each answer in turn, and then the last one.
+priv struct Answers {
+    priv list: Vec<(u64, str)>
+    priv sent: u64 = 0
+}
+
+priv fn Answers.next(mut a: Answers) -> Answer {
+    let n = if a.sent < a.list.len() { a.sent } else { a.list.len() - 1 }
+    a.sent += 1
+    let entry = a.list[n].clone()
+    Answer { status: entry.0, error: "", body: entry.1.clone() }
+}
+
+priv layer Client.Listed(move answers: std.sync.Shared<std.sync.Mutex<Answers>>): Client {
+    fn aws_region() -> str { "eu-west-1" }
+
+    fn send(_call: Call) -> Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(answers) { mut a => a.next() }
+    }
+
+    fn wait(milliseconds: u64) {}
+}
+
+priv struct Sent {
+    priv result: str
+    priv tries: u64
+}
+
+priv fn error(name: str, message: str) -> str {
+    "{\"__type\":\"$name\",\"message\":\"$message\"}"
+}
+
+priv fn sending(call: Call, move list: Vec<(u64, str)>) -> Sent {
+    let shared = std.sync.Shared.new_mutex(Answers { list })
+    let result = ""
+    provide { Client.Listed(std.sync.Shared.share(shared)) } {
+        result = match (try send(call)) {
+            .Ok(body) => "ok $body",
+            .Err(.NotFound(_)) => "NotFound",
+            .Err(.Exists(_)) => "Exists",
+            .Err(.Unknown(_)) => "Unknown",
+            .Err(.Refused(text)) => "Refused $text",
+        }
+    }
+    let tries = std.sync.Shared.with_mutex(shared) { mut a => a.sent }
+    std.sync.Shared.release_mutex(move shared)
+    Sent { result, tries }
+}
+
+test "a throttled create is sent again, and a failed one isn't" {
+    let create = Call { service: "lambda", path: "/x" }
+    let throttled = sending(create, [(400, error("ThrottlingException", "slow down")), (200, "made")])
+    assert throttled.result == "ok made" && throttled.tries == 2
+    let broken = sending(create, [(500, error("ServiceException", "oops")), (200, "made")])
+    assert broken.result == "Unknown" && broken.tries == 1
+    let read = sending(Call { service: "lambda", query: true }, [(500, error("ServiceException", "oops")), (200, "found")])
+    assert read.result == "ok found" && read.tries == 2
+}
+
+test "throttling that doesn't end is a refusal" {
+    let sent = sending(Call { service: "events" }, [(400, error("ThrottlingException", "slow down"))])
+    assert sent.result.starts_with("Refused") && sent.tries == notation.MAX_OPERATION_ATTEMPTS
+}
+
+test "a busy function isn't one that is there already" {
+    let create = Call { service: "lambda" }
+    let busy = sending(create, [(409, error("ResourceConflictException", "an update is in progress")), (200, "")])
+    assert busy.result == "ok " && busy.tries == 2
+    let there = sending(create, [(409, error("ResourceConflictException", "Function already exist: f"))])
+    assert there.result == "Exists" && there.tries == 1
+}
+
+test "a refused signature doesn't repeat the request" {
+    let echo = "<Error><Code>SignatureDoesNotMatch</Code><Message>x-amz-security-token:SESSION-SECRET</Message></Error>"
+    let sent = sending(Call { service: "iam" }, [(403, echo)])
+    assert sent.result.starts_with("Refused") && !sent.result.contains("SESSION-SECRET")
+}

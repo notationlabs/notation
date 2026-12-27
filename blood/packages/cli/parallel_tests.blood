@@ -1,0 +1,91 @@
+namespace notation.cli
+
+// The scheduler with several workers, whose calls to the cloud overlap.
+
+/// Deploys `app` with `workers`, and returns what is wrong.
+priv fn deploy_at_once(app: Vec<Part>, workers: u64) -> str needs { Tools, Lab } {
+    arm(.None)
+    let failure = run_deploy(app, workers)
+    let world = Lab.world()
+    if world.busy != 0 { return "${world.busy} calls never ended" }
+    if world.busiest > workers { return "${world.busiest} calls at once with $workers workers" }
+    let broken = damage(app, failure)
+    if !broken.is_empty() { return broken }
+    failure
+}
+
+test "parallel workers keep to the order of the dependencies" (seed: u64, mut t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = drawn_app(mut t, 5)
+        let next = drawn_change(mut t, app)
+        let workers = 2 + t.pick(3)
+        t.show("app", drawn_text(app))
+        t.show("next", drawn_text(next))
+        assert deploy_at_once(app, workers) == ""
+        let planned = run_plan(next)
+        let end = deploy_at_once(next, workers)
+        assert end == (if planned is .Err(message) { message.clone() } else { "" })
+    }
+}
+
+priv fn separate(count: u64) -> Vec<Part> {
+    [Part { id: "r$i", shape: .Given, path: 0, size: 0, uses: [] } for i in 0..count]
+}
+
+test "independent resources are created at the same time" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 1000, drawn: seed })
+        assert deploy_at_once(separate(6), 3) == ""
+        assert Lab.world().busiest == 3
+    }
+}
+
+test "a deploy recovers when something goes wrong with several calls in progress" (seed: u64, mut t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = drawn_app(mut t, 5)
+        let trouble = troubles()[t.pick(6)]
+        let at = 1 + t.pick(12)
+        t.show("app", drawn_text(app))
+        t.show("trouble", "$trouble at effect $at")
+        arm(.Some((at, trouble)))
+        let failure = run_deploy(app, 3)
+        t.show("failure", failure)
+        assert damage(app, failure) == ""
+        assert deploy_at_once(app, 3) == ""
+        assert differences(Lab.world(), app).is_empty()
+    }
+}
+
+test "a slow call doesn't lose the lease" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 100_000, leased: true, drawn: 40 + seed })
+        assert deploy_at_once(separate(2), 1) == ""
+        // The lease lasts for 4 intervals.
+        assert Lab.world().renewals > 0
+        assert std.sys.Clock.now() / 1_000_000 / RENEW_MILLIS.to_u64() <= Lab.world().renewals + 2
+    }
+}
+
+test "a deploy that lost its lease starts nothing new" (seed: u64, mut t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = separate(6)
+        let workers = 1 + t.pick(3)
+        arm(.None)
+        let world = Lab.world()
+        let at = 1 + t.pick(15)
+        world.evicted_at = .Some(at)
+        Lab.put(world)
+        let failure = run_deploy(app, workers)
+        let end = Lab.world()
+        t.show("at", at)
+        t.show("late", end.late_calls)
+        assert !failure.is_empty()
+        // Only calls that had already passed their check can still arrive.
+        assert end.late_calls <= workers
+        assert damage(app, failure) == ""
+        assert deploy_at_once(app, workers) == ""
+    }
+}

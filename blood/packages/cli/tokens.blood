@@ -161,26 +161,28 @@ priv struct Bind {
 
 priv fn issue(
     ref: Credential, i: notation.Instance,
-) -> std.json.Value needs { Tools } fails { EngineError } {
+) -> std.json.Value needs { Tools } fails { notation.Fault } {
     if i.kind == TOKEN {
-        try {
-            return hold_token(i.id, Cloud.rotate(i, ref.name)?)?
-        } catch {
-            fault => fail EngineError { message: fault.message() },
-        }
+        return hold_token(i.id, Cloud.rotate(i, ref.name)?)?
     }
     let marker = if Credentials.target(ref) is .Some(target) {
-        let reply = Cloud.provider(notation.value(Passed { target: target.clone() }))?
+        // The value comes from the user, so nothing is revoked if this fails.
+        let reply = Cloud.provider(notation.value(Passed { target: target.clone() })) catch {
+            EngineError { message, .. } => fail .Refused(message),
+        }
         notation.at(reply, "marker")
     } else {
-        let reply = Cloud.provider(notation.value(ProviderCall { op: "rotate", name: ref.name.clone(), instance: i.clone() }))?
-        if reply.get_view("fault").is_some() {
-            fail EngineError { message: notation.at(reply, "message").as_str() ?? "Could not rotate ${ref.name}" }
+        let reply = Cloud.provider(notation.value(ProviderCall { op: "rotate", name: ref.name.clone(), instance: i.clone() })) catch {
+            EngineError { message, .. } => fail .Unknown(message),
+        }
+        if reply.get_view("fault") is .Some(kind) {
+            let message = notation.at(reply, "message").as_str() ?? "Could not rotate ${ref.name}"
+            fail if kind.as_str() == .Some("refused") { notation.Fault.Refused(message) } else { notation.Fault.Unknown(message) }
         }
         notation.members(notation.at(reply, "output")).get_cloned(ref.name) ?? .Null
     }
     if !valid_marker(ref.id, ref.name, marker) || version_of(marker).is_empty() {
-        fail EngineError { message: "Invalid credential marker for ${ref.id}.${ref.name}" }
+        fail .Unknown("Invalid credential marker for ${ref.id}.${ref.name}")
     }
     Credentials.keep(marker, .None)
     marker
@@ -192,11 +194,25 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
     if Credentials.held(old) || record.category == "credential-source" {
         return old
     }
+    if Credentials.in_use(ref) is .Some(consumer) {
+        fail EngineError {
+            message: "${ref.id}.${ref.name} needs a new value, which would revoke the one that $consumer still uses. Fix $consumer, then deploy again.",
+        }
+    }
     State.renew()?
     let i = record.instance()
     operation(i, "rotate", "start", credential: ref.name.clone())
+    // If the reply is lost, the value that the consumers have may be revoked.
+    // Without a version in the state, any later deploy gives them a new one.
+    record.output.insert(ref.name.clone(), token_marker(ref.id, ref.name, .None))
+    State.write(record)?
     let marker = issue(ref, i) catch {
-        EngineError { message, .. } => {
+        fault => {
+            if fault is .Refused(_) {
+                record.output.insert(ref.name.clone(), old.clone())
+                State.write(record)?
+            }
+            let message = fault.message()
             operation(i, "rotate", "error", credential: ref.name.clone(), error: message.clone())
             fail EngineError { message: "${ref.id}.${ref.name}: $message" }
         },
@@ -205,6 +221,24 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
     State.write(record)?
     operation(i, "rotate", "success", credential: ref.name.clone())
     marker
+}
+
+/// Marks the values that `ids` go on using because their job failed.
+priv fn keep_values(ids: Vec<str>) needs { Tools } fails { EngineError } {
+    let records = State.records()?
+    for id in ids {
+        let .Some(record) = record_of(records, id) else { continue }
+        for ref in tokens_needed(record.params, Map.new()) {
+            let .Some(producer) = record_of(records, ref.id) else { continue }
+            let marker = producer.output.get_cloned(ref.name) ?? .Null
+            let current: Map<str, std.json.Value> = Map.new()
+            current.insert(credential_key(ref), marker.clone())
+            let params = record.params.clone()
+            if !version_of(marker).is_empty() && !set_versions(mut params, current) {
+                Credentials.use_by(ref, id)
+            }
+        }
+    }
 }
 
 /// A drift read can reveal a need for a value after its producer ran.

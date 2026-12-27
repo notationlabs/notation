@@ -103,7 +103,9 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Clie
         let _ = describe(i)?
         true
     } catch {
-        fault => if fault is .NotFound(_) { false } else { fail fault },
+        // Nothing is made yet. A lost answer to the check must not make the
+        // engine take over someone else's rule.
+        fault => if fault is .NotFound(_) { false } else { fail .Refused(fault.message()) },
     }
     if is_there {
         fail .Exists("there is already a rule ${i.text("Name")}")

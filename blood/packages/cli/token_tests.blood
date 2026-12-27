@@ -1,0 +1,102 @@
+namespace notation.cli
+
+// Tokens whose value only the process that issued it has. Issuing another
+// value revokes the one before, so all its consumers have to follow.
+
+test "every consumer of a token has its current value after a deploy" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = with_token(mut t, drawn_app(mut t, 4))
+            let next = change_takers(mut t, drawn_change(mut t, app))
+            t.show("app", drawn_text(app))
+            t.show("next", drawn_text(next))
+            let first = settle(app)
+            t.show("first", first)
+            if first.starts_with("refused") { return true }
+            let second = if first.is_empty() { settle(next) } else { "" }
+            t.show("second", second)
+            first.is_empty() && (second.is_empty() || second.starts_with("refused"))
+        }
+    }
+}
+
+test "the next deploy repairs the consumers of a token after anything goes wrong" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = with_token(mut t, drawn_app(mut t, 4))
+            let next = change_takers(mut t, drawn_change(mut t, app))
+            if refused(settle(app)) { return true }
+            let trouble = troubles()[t.pick(6)]
+            let at = 1 + t.pick(12)
+            arm(.Some((at, trouble)))
+            let failure = run_deploy(next)
+            let calls = Lab.world().calls
+            let broken = damage(next, failure)
+            let end = if broken.is_empty() { settle(next) } else { "" }
+            t.show("app", drawn_text(app))
+            t.show("next", drawn_text(next))
+            t.show("trouble", "$trouble at $at")
+            t.show("calls", std.text.join(calls, ", "))
+            t.show("failure", failure)
+            t.show("broken", broken)
+            t.show("end", end)
+            broken.is_empty() && (end.is_empty() || end.starts_with("refused"))
+        }
+    }
+}
+
+priv fn token_and(workers: Vec<str>) -> Vec<Part> {
+    let app: Vec<Part> = [Part { id: "token", shape: .Token, path: 0, size: 0, uses: [] }]
+    for id in workers {
+        app.push(Part { id: id.clone(), shape: .Worker, path: 0, size: 0, uses: [Use { id: "token", taken: .Secret }] })
+    }
+    app
+}
+
+/// `a` changes, `b` is replaced and so needs a new value, and `c` stays.
+priv fn changed_workers() -> Vec<Part> {
+    let next = token_and(["a", "b", "c"])
+    next[1].size = 2
+    next[2].path = 1
+    next
+}
+
+test "a refused call never takes down a worker before the new value is there" {
+    provide { Simulation } {
+        for at in 1..14 {
+            Lab.put(World {})
+            assert settle(token_and(["a", "b", "c"])) == ""
+            arm(.Some((at, .Refuse)))
+            let failure = run_deploy(changed_workers())
+            let world = Lab.world()
+            if world.calls.contains("rotate token") {
+                // `a` is first in line. If its own update fails it keeps the
+                // old value, so that value has to go on working.
+                assert !failure.contains("the cloud refused a")
+                continue
+            }
+            for id in ["a", "b", "c"] {
+                let live = world.things.find({ thing => thing.owner == id })
+                assert live.is_some()
+                assert revoked(world, live.map({ move thing => thing.params }) ?? Map.new()).is_empty()
+            }
+        }
+    }
+}
+
+test "a rotation whose reply was lost is noticed after the code is reverted" {
+    provide { Simulation } {
+        for trouble in [Trouble.LoseReply, .GoOffline, .StopAfter] {
+            for at in 1..10 {
+                Lab.put(World {})
+                let app = token_and(["a"])
+                assert settle(app) == ""
+                arm(.Some((at, trouble)))
+                let _ = run_deploy(token_and(["a", "b"]))
+                assert settle(app) == ""
+            }
+        }
+    }
+}

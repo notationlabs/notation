@@ -1,0 +1,592 @@
+namespace notation.cli
+
+// A simulated cloud and state store for the real engine. Like fake-cloud.ts
+// in packages/reconciler/test/helpers, the cloud refuses what a real one
+// refuses. A test can also make any single effect fail, lose its reply, or be
+// the last thing the process does.
+
+/// How the cloud identifies a resource, which decides how much deploy can
+/// find out after a create whose reply it never saw.
+@derive(Copy, Eq)
+priv enum Shape {
+    /// The code gives the key.
+    Given
+    /// Deploy generates the key, so a replacement is created first.
+    Named
+    /// The cloud assigns the key, and can look a resource up by its tag.
+    Found
+    /// The cloud assigns the key, and allows duplicates.
+    Opaque
+    /// The code gives the key, and what it uses can't be deleted before it.
+    Route
+    /// The cloud assigns the key, and issues a secret value. Issuing another
+    /// revokes the one before. The engine treats its type specially, and that
+    /// of a worker.
+    Token
+    /// The code gives the key. It takes the value of a token.
+    Worker
+}
+
+/// The shapes that random apps have. `with_token` adds tokens.
+priv fn shapes() -> Vec<Shape> { [.Given, .Named, .Found, .Opaque, .Route] }
+
+priv fn type_of(shape: Shape) -> str {
+    if shape == .Token { return TOKEN.clone() }
+    if shape == .Worker { return "cloudflare/workers/WorkerScript" }
+    let name = match shape {
+        .Given => "Given",
+        .Named => "Named",
+        .Found => "Found",
+        .Opaque => "Opaque",
+        .Route => "Route",
+        _ => "",
+    }
+    "test/$name"
+}
+
+priv fn shape_of(kind: str) -> Option<Shape> {
+    for shape in [Shape.Token, Shape.Worker] {
+        if type_of(shape) == kind { return .Some(shape) }
+    }
+    shapes().find { shape => type_of(shape) == kind }
+}
+
+/// The output that other resources use to refer to one of this shape.
+priv fn key_field(shape: Shape) -> str {
+    match shape {
+        .Found | .Opaque => "Id",
+        .Token => "TokenId",
+        _ => "Name",
+    }
+}
+
+priv fn test_kind(shape: Shape) -> notation.Kind {
+    let kind = notation.Kind {
+        primary: key_field(shape),
+        fixed: ["Path", "Keys", "Pinned", "Tag"],
+        updatable: ["Size", "Links", "Seen", "Secrets"],
+        required: ["Serial", "Revision"],
+        // An update keeps only the stable outputs, so the key has to be one.
+        stable: if key_field(shape) == "Name" { ["Serial"] } else { [key_field(shape), "Serial"] },
+        changing: ["Revision"],
+        finds: shape == .Found,
+    }
+    kind.defaults.insert("Size", notation.value(1u64))
+    if shape == .Named {
+        kind.names = [notation.NameRule { param: "Name", max: 60 }]
+    }
+    if shape == .Token {
+        kind.credentials = ["Value"]
+        kind.rotates = ["Value"]
+    }
+    if shape == .Route {
+        kind.blocks = ["test/Given", "test/Named", "test/Found", "test/Opaque"]
+    }
+    kind
+}
+
+/// Something that exists in the cloud.
+priv struct Thing {
+    priv owner: str
+    priv shape: Shape
+    priv key: str
+    priv params: Map<str, std.json.Value>
+    priv serial: u64
+    priv revision: u64 = 0
+    /// How many values a token has issued.
+    priv issued: u64 = 1
+}
+
+priv fn value_of(token: Thing) -> str { "${serial_of(token)}/${token.issued}" }
+
+/// The values that a worker has and that no longer work.
+priv fn revoked(world: World, params: Map<str, std.json.Value>) -> Vec<str> {
+    [
+        "$name=${value.as_str() ?? "nothing"}" for (name, value) in entries(notation.members(params.get_cloned("Secrets") ?? .Null))
+        if !world.things.any({ thing => thing.shape == .Token && value.as_str() == .Some(value_of(thing)) })
+    ]
+}
+
+priv fn Thing.outputs(thing: Thing) -> Map<str, std.json.Value> {
+    let out = thing.params.clone()
+    // The cloud never shows a value again, only which names have one.
+    let _ = out.remove("Secrets")
+    out.insert(key_field(thing.shape), notation.value(thing.key))
+    out.insert("Serial", notation.value(serial_of(thing)))
+    out.insert("Revision", notation.value(revision_of(thing)))
+    out
+}
+
+priv fn serial_of(thing: Thing) -> str { "${thing.owner}#${thing.serial}" }
+
+priv fn revision_of(thing: Thing) -> str { "${serial_of(thing)}.${thing.revision}" }
+
+priv fn uses_of(thing: Thing) -> Vec<str> {
+    let used: Vec<str> = []
+    for field in ["Keys", "Links"] {
+        for key in notation.items(thing.params.get_cloned(field) ?? .Null) {
+            used.push(key.as_str() ?? "")
+        }
+    }
+    used
+}
+
+/// What goes wrong at one effect.
+@derive(Copy, Eq, Show)
+priv enum Trouble {
+    /// The cloud refuses. A state store has no such answer, so it stops.
+    Refuse
+    /// It happens, but the reply is lost.
+    LoseReply
+    /// It doesn't happen, and there is no reply.
+    LoseRequest
+    /// It happens, but from then on nothing gets through in either direction.
+    GoOffline
+    /// The process stops just before the effect.
+    StopBefore
+    /// The process stops just after the effect.
+    StopAfter
+}
+
+priv fn troubles() -> Vec<Trouble> { [.Refuse, .LoseReply, .LoseRequest, .GoOffline, .StopBefore, .StopAfter] }
+
+priv struct World {
+    priv things: Vec<Thing> = []
+    priv records: Vec<Record> = []
+    priv made: u64 = 0
+    priv drawn: u64 = 0
+    /// Counts every change to the cloud or to the state.
+    priv effects: u64 = 0
+    priv trouble: Option<(u64, Trouble)> = .None
+    /// The process is gone. Nothing that it still tries has an effect.
+    priv stopped: bool = false
+    priv offline: bool = false
+    /// The secret values that this process has in memory.
+    priv held: Map<str, str> = Map.new()
+    /// The failed resource that still uses each credential.
+    priv users: Map<str, str> = Map.new()
+    /// How many reads still answer that nothing is there, as right after a
+    /// create in a cloud that is slow to show it.
+    priv lag: u64 = 0
+    /// Whether a create says only that it was refused when the key is taken.
+    priv vague: bool = false
+    /// How long a call to the cloud can take, in milliseconds.
+    priv latency: u64 = 0
+    /// How many calls are in progress, and the most that ever were.
+    priv busy: u64 = 0
+    priv busiest: u64 = 0
+    /// Whether the deploy holds a lease that it has to renew.
+    priv leased: bool = false
+    priv renewals: u64 = 0
+    /// The effect after which another deploy has the lease.
+    priv evicted_at: Option<u64> = .None
+    /// The changes that this deploy still made to the cloud after that.
+    priv late_calls: u64 = 0
+    /// The changes to the cloud since the last `start`.
+    priv calls: Vec<str> = []
+    /// What a correct engine never asks for, whatever went wrong before.
+    priv mistakes: Vec<str> = []
+}
+
+priv fn thing_at(world: World, shape: Shape, key: str) -> Option<u64> {
+    world.things.find_index { thing => thing.shape == shape && thing.key == key }
+}
+
+priv fn refuse_missing(mut world: World, who: str, params: Map<str, std.json.Value>) fails { notation.Fault } {
+    let probe = Thing { owner: who.clone(), shape: .Given, key: "", params: params.clone(), serial: 0 }
+    for key in uses_of(probe) {
+        if !world.things.any({ thing => thing.key == key }) {
+            world.mistakes.push("$who refers to $key, which doesn't exist")
+            fail .Refused("$key doesn't exist")
+        }
+    }
+}
+
+priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Map<str, std.json.Value> fails { notation.Fault } {
+    refuse_missing(mut world, i.id, i.params)?
+    let key = if key_field(shape) == "Name" { i.text("Name") } else { "id-${world.made + 1}" }
+    if key.is_empty() {
+        world.mistakes.push("${i.id} is created without a name")
+        fail .Refused("Name is required")
+    }
+    if thing_at(world, shape, key).is_some()
+        || (shape == .Found && world.things.any({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })) {
+        fail if world.vague { notation.Fault.Refused("$key exists") } else { notation.Fault.Exists("$key exists") }
+    }
+    world.made += 1
+    let thing = Thing { owner: i.id.clone(), shape, key, params: i.params.clone(), serial: world.made }
+    let key_only: Map<str, std.json.Value> = Map.new()
+    key_only.insert(key_field(shape), notation.value(thing.key))
+    if shape == .Token { key_only.insert("Value", notation.value(value_of(thing))) }
+    world.things.push(move thing)
+    world.calls.push("create ${i.id}")
+    key_only
+}
+
+priv fn update_thing(mut world: World, i: notation.Instance, shape: Shape, changed: Vec<str>) fails { notation.Fault } {
+    let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+    refuse_missing(mut world, i.id, i.params)?
+    for field in changed {
+        if test_kind(shape).is_stable(field) {
+            world.mistakes.push("${i.id} updates $field, which can't change")
+            fail .Refused("$field can't change")
+        }
+        if i.params.get_cloned(field) is .Some(value) {
+            if field == "Secrets" {
+                // Null keeps the value that the worker has.
+                let before = notation.members(world.things[at].params.get_cloned(field) ?? .Null)
+                let after = notation.members(value)
+                for (name, secret) in entries(after) {
+                    if secret.is_null() { after.insert(name.clone(), before.get_cloned(name) ?? .Null) }
+                }
+                value = notation.value(after)
+            }
+            world.things[at].params.insert(field.clone(), move value)
+        } else {
+            let _ = world.things[at].params.remove(field)
+        }
+    }
+    world.things[at].revision += 1
+    world.calls.push("update ${i.id}")
+}
+
+priv fn delete_thing(mut world: World, i: notation.Instance, shape: Shape) fails { notation.Fault } {
+    let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+    let target = world.things[at].clone()
+    for thing in world.things {
+        if thing.serial != target.serial && test_kind(thing.shape).blocks.contains(type_of(shape)) && uses_of(thing).contains(target.key) {
+            world.mistakes.push("${i.id} is deleted while ${thing.owner} uses it")
+            fail .Refused("${i.id} is in use by ${thing.owner}")
+        }
+    }
+    world.things = [thing.clone() for thing in world.things if thing.serial != target.serial]
+    world.calls.push("delete ${i.id}")
+}
+
+priv enum CloudCall {
+    Create
+    Rotate
+    Update(Vec<str>)
+    Delete
+}
+
+/// The trouble at the next effect, if there is any.
+priv fn next_effect(mut world: World) -> Option<Trouble> {
+    world.effects += 1
+    if world.trouble is .Some(planned) && planned.0 == world.effects {
+        if planned.1 == .StopBefore || planned.1 == .StopAfter {
+            world.stopped = true
+        }
+        if planned.1 == .GoOffline { world.offline = true }
+        return .Some(planned.1)
+    }
+    .None
+}
+
+priv fn reach_cloud(world: World) fails { notation.Fault } {
+    if world.stopped { fail .Refused("the process stopped") }
+    if world.offline { fail .Unknown("no network") }
+}
+
+priv fn change_cloud(mut world: World, i: notation.Instance, call: CloudCall) -> Map<str, std.json.Value> fails { notation.Fault } {
+    reach_cloud(world)?
+    let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
+    if evicted(world) { world.late_calls += 1 }
+    let trouble = next_effect(mut world)
+    match trouble {
+        .Some(.Refuse) => fail .Refused("the cloud refused ${i.id}"),
+        .Some(.LoseRequest) | .Some(.StopBefore) => fail .Unknown("no reply for ${i.id}"),
+        _ => {},
+    }
+    let output = match call {
+        .Create => create_thing(mut world, i, shape)?,
+        .Rotate => {
+            let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+            world.things[at].issued += 1
+            world.calls.push("rotate ${i.id}")
+            let issued: Map<str, std.json.Value> = Map.new()
+            issued.insert("Value", notation.value(value_of(world.things[at])))
+            issued
+        },
+        .Update(changed) => {
+            update_thing(mut world, i, shape, changed)?
+            Map.new<str, std.json.Value>()
+        },
+        .Delete => {
+            delete_thing(mut world, i, shape)?
+            Map.new<str, std.json.Value>()
+        },
+    }
+    if trouble.is_some() { fail .Unknown("no reply for ${i.id}") }
+    output
+}
+
+priv fn evicted(world: World) -> bool {
+    world.evicted_at is .Some(at) && world.effects >= at
+}
+
+priv fn stopped_error() -> EngineError {
+    EngineError { message: "the process stopped", stop: true }
+}
+
+/// State never half applies. A store that can't confirm a write stops the
+/// deploy, whether or not it wrote.
+priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { EngineError } {
+    if world.stopped || evicted(world) { fail stopped_error() }
+    let trouble = next_effect(mut world)
+    // The local store still works without a network.
+    if trouble is .Some(.GoOffline) { trouble = .None }
+    if trouble is .Some(kind) && kind != .StopAfter && kind != .LoseReply {
+        world.stopped = true
+        fail stopped_error()
+    }
+    let next = [r.clone() for r in world.records if r.id != id]
+    if record is .Some(written) {
+        let stored = stored_copy(written)?
+        // Later deploys would take it for a value from the cloud.
+        for (name, value) in entries(stored.output) {
+            if value.encode().contains("$$unknown") { world.mistakes.push("the state has no value for $id.$name") }
+        }
+        next.push(move stored)
+    }
+    // SQLite returns the records in the order of their IDs.
+    next.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+    world.records = move next
+    if trouble.is_some() {
+        world.stopped = true
+        fail stopped_error()
+    }
+}
+
+/// Records pass through the same encoding as in SQLite.
+priv fn stored_copy(record: Record) -> Record fails { EngineError } {
+    read_record(to_durable(notation.value(record)).encode())?
+}
+
+priv shareable service Lab {
+    fn change(i: notation.Instance, call: CloudCall) -> Map<str, std.json.Value> fails { notation.Fault }
+    fn store(id: str, record: Option<Record>) fails { EngineError }
+    fn world() -> World
+    fn put(world: World)
+    fn draw(count: u64) -> Vec<u8>
+    fn enter(entering: bool)
+    fn renewed()
+    fn hold(version: str, value: str)
+    fn use_by(ref: Credential, id: str)
+}
+
+priv fn open_world() -> std.sync.Shared<std.sync.Mutex<World>> {
+    std.sync.Shared.new_mutex<World>(World {})
+}
+
+priv fn close_world(move world: std.sync.Shared<std.sync.Mutex<World>>) {
+    std.sync.Shared.release_mutex(move world)
+}
+
+priv layer LabWorld(): Lab {
+    let cell: std.sync.Shared<std.sync.Mutex<World>> = open_world()
+    defer close_world(move cell)
+
+    fn change(i: notation.Instance, call: CloudCall) -> Map<str, std.json.Value> fails { notation.Fault } {
+        std.sync.Shared.with_mutex(cell) { mut world => change_cloud(mut world, i, call)? }
+    }
+
+    fn store(id: str, record: Option<Record>) fails { EngineError } {
+        std.sync.Shared.with_mutex(cell) { mut world => change_state(mut world, id, record)? }
+    }
+
+    fn world() -> World {
+        std.sync.Shared.with_mutex(cell) { mut world => world.clone() }
+    }
+
+    fn put(next: World) {
+        std.sync.Shared.with_mutex(cell) { mut world => world = next.clone() }
+    }
+
+    fn use_by(ref: Credential, id: str) {
+        std.sync.Shared.with_mutex(cell) { mut world => world.users.insert(credential_key(ref), id.clone()) }
+    }
+
+    fn hold(version: str, value: str) {
+        std.sync.Shared.with_mutex(cell) { mut world => world.held.insert(version.clone(), value.clone()) }
+    }
+
+    fn renewed() {
+        std.sync.Shared.with_mutex(cell) { mut world => world.renewals += 1 }
+    }
+
+    fn enter(entering: bool) {
+        std.sync.Shared.with_mutex(cell) { mut world =>
+            if entering { world.busy += 1 } else { world.busy -= 1 }
+            if world.busy > world.busiest { world.busiest = world.busy }
+        }
+    }
+
+    fn draw(count: u64) -> Vec<u8> {
+        std.sync.Shared.with_mutex(cell) { mut world =>
+            world.drawn += 1
+            [((world.drawn >> (8 * (i % 8))) % 256).to_u8() for i in 0..count]
+        }
+    }
+}
+
+/// Waits for part of the time that a call takes, so that others can run.
+priv fn travel(starts: bool) needs { Lab, std.sys.Clock } {
+    let world = Lab.world()
+    if world.latency == 0 { return }
+    let delay = Lab.draw(1)[0].to_u64() * 7919 % world.latency
+    if starts { Lab.enter(true) }
+    std.time.sleep(std.time.millis(delay.to_i64()))
+    if !starts { Lab.enter(false) }
+}
+
+priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
+    fn kind(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        if shape_of(kind) is .Some(shape) { .Some(test_kind(shape)) } else { .None }
+    }
+
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { i.params.clone() }
+
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
+        Created { output: Lab.change(i, .Create)? }
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        let issued = Lab.change(i, .Rotate)?
+        (issued.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("${i.id} has no $name")
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        let world = Lab.world()
+        reach_cloud(world)?
+        let found = world.things.find({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })
+            ?? fail .NotFound("${i.id} isn't there")
+        let key: Map<str, std.json.Value> = Map.new()
+        key.insert("Id", notation.value(found.key))
+        key
+    }
+
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        let world = Lab.world()
+        reach_cloud(world)?
+        if world.lag > 0 {
+            world.lag -= 1
+            Lab.put(world)
+            fail .NotFound("${i.id} isn't there yet")
+        }
+        let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
+        let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+        Observation { output: world.things[at].outputs() }
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
+        let _ = Lab.change(i, .Update(changed.clone()))?
+    }
+
+    fn delete(i: notation.Instance, _dependents: Vec<notation.Dependent>, _retired: bool) fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
+        let _ = Lab.change(i, .Delete)?
+    }
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> { i.output(name) }
+}
+
+priv layer SimulatedState: State needs { Lab } {
+    fn records() -> Vec<Record> fails { EngineError } {
+        let world = Lab.world()
+        if world.stopped { fail stopped_error() }
+        world.records
+    }
+    fn write(record: Record) fails { EngineError } { Lab.store(record.id, .Some(record.clone()))? }
+    fn remove(id: str) fails { EngineError } { Lab.store(id, .None)? }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        if Lab.world().leased { .Some(std.time.millis(RENEW_MILLIS)) } else { .None }
+    }
+    fn renew() fails { EngineError } {
+        let world = Lab.world()
+        if world.stopped || evicted(world) { fail stopped_error() }
+        Lab.renewed()
+    }
+    fn unlock() {}
+}
+
+priv layer SimulatedFrontEnd: FrontEnd needs { Cloud, std.sys.Process } {
+    fn manifest() -> notation.Manifest fails { EngineError } { fail EngineError { message: "not used" } }
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } { wanted.clone() }
+    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {}
+    fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
+    fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { EngineError } {}
+    fn params(resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation) -> Inputs fails { EngineError } {
+        resolve_params(resource, known, evaluation, .None, .Inspect)?
+    }
+}
+
+/// Values stay in the memory of one process. See `arm`.
+priv layer SimulatedCredentials: Credentials needs { Lab } {
+    fn prefetch(_request: Prefetch) fails { EngineError } {}
+    fn read(_request: SourceRead) -> SourceChange fails { EngineError } { fail EngineError { message: "not used" } }
+    fn load(_marker: std.json.Value) -> str fails { EngineError } { fail EngineError { message: "not used" } }
+    fn target(_ref: Credential) -> Option<CredentialTarget> { .None }
+    fn keep(marker: std.json.Value, value: Option<str>) {
+        if value is .Some(secret) { Lab.hold(version_of(marker), secret) }
+    }
+    fn use_by(ref: Credential, id: str) { Lab.use_by(ref, id) }
+    fn in_use(ref: Credential) -> Option<str> { Lab.world().users.get_cloned(credential_key(ref)) }
+    fn held(marker: std.json.Value) -> bool { Lab.world().held.contains(version_of(marker)) }
+    fn native_value(marker: std.json.Value) -> Option<str> { Lab.world().held.get_cloned(version_of(marker)) }
+}
+
+priv layer SilentProgress: Progress {
+    fn line(_text: str) {}
+    fn building(_id: str) {}
+    fn event(_change: Event) {}
+}
+
+priv layer DrawnBytes: std.sys.Random needs { Lab } {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Lab.draw(n) }
+}
+
+/// Resolves the refs of a scenario without `resolve_params`, which can start
+/// a program to run the checks of an app. The VM runs no programs.
+priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
+    fn manifest() -> notation.Manifest fails { EngineError } { fail EngineError { message: "not used" } }
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } { wanted.clone() }
+    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {}
+    fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
+    fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { EngineError } {}
+    fn params(resource: notation.Resource, known: Map<str, notation.Instance>, _evaluation: Evaluation) -> Inputs fails { EngineError } {
+        let params: Map<str, std.json.Value> = Map.new()
+        for (name, value) in entries(resource.params) {
+            if !(value is .List { .. }) {
+                params.insert(name.clone(), value.clone())
+                continue
+            }
+            let resolved: Vec<std.json.Value> = []
+            for ref in notation.references(value, false) {
+                let found = known.get_cloned(ref.resource)
+                resolved.push(if found is .Some(i) { Cloud.output(i, ref.name) ?? unknown() } else { unknown() })
+            }
+            params.insert(name.clone(), notation.value(resolved))
+        }
+        Inputs { config: params.clone(), params }
+    }
+}
+
+/// The same, with tasks that take turns on virtual time. Only a test with a
+/// `std.Tape` parameter runs in the VM, where forks are fibers.
+priv layer ParallelSimulation = {
+    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
+    std.tasks.SimClock, std.sys.Process.Test, std.tasks.Tasks.Deterministic
+}
+
+/// Everything that the engine needs. A test provides this once, and `Lab.put`
+/// replaces the world.
+priv layer Simulation = {
+    LabWorld, SimulatedCloud, SimulatedState, SimulatedFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
+    std.sys.Clock.Test, std.sys.Process.Test, std.tasks.Tasks.Deterministic
+}
