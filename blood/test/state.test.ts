@@ -68,16 +68,33 @@ describe.concurrent("a damaged store", () => {
       (record: any) => ({ ...record, kind: "future" }),
       /mail has an unknown record kind/,
     ],
-    [
-      "has a type from a later version",
-      (record: any) => ({ ...record, type: "cloudflare/future/Thing" }),
-      /cloudflare\/future\/Thing/,
-    ],
   ])("a record that %s", async (_, edit, message) => {
     await using project = await Project.create();
     await project.deploy();
     editRecord(project, "mail", edit);
     await expectRefused(project, message);
+  });
+
+  test("a destroy keeps a resource whose type it doesn't know", async () => {
+    await using project = await Project.create();
+    await project.deploy();
+    editRecord(project, "mail", (record) => ({
+      ...record,
+      type: "cloudflare/future/Thing",
+    }));
+    const before = project.records();
+    project.cloud.resetRequests();
+    for (const args of commands.slice(0, 2)) {
+      const { code, stderr } = await project.run(args);
+      expect(code).toBe(1);
+      expect(stderr).toContain("mail is deployed as cloudflare/future/Thing");
+    }
+    expect(project.cloud.writes).toEqual([]);
+    expect(project.records()).toEqual(before);
+    const { stdout } = await project.ok(["destroy", "--live"]);
+    expect(stdout).toContain("resource-type-not-registered");
+    expect(project.records().map(({ id }) => id)).toEqual(["mail"]);
+    expect(project.cloud.queues.size).toBe(1);
   });
 
   test("a deployment hold that isn't readable", async () => {

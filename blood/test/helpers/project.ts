@@ -58,6 +58,8 @@ export type RunOptions = {
 
 export class Running {
   readonly done: Promise<Result>;
+  /** Resolves before `done` if the CLI leaves a curl behind. */
+  readonly exited: Promise<void>;
   #child: ChildProcess;
 
   constructor(child: ChildProcess) {
@@ -66,6 +68,7 @@ export class Running {
     let stderr = "";
     child.stdout!.on("data", (chunk) => (stdout += chunk));
     child.stderr!.on("data", (chunk) => (stderr += chunk));
+    this.exited = new Promise((resolve) => child.on("exit", () => resolve()));
     this.done = new Promise((resolve, reject) => {
       child.on("error", reject);
       child.on("close", (code) => resolve({ code, stdout, stderr }));

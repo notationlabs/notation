@@ -1,5 +1,11 @@
-import { describe, expect, test } from "vitest";
-import { expectSettled, using } from "./helpers/checks";
+import { setTimeout } from "node:timers/promises";
+import { describe, expect, test, vi } from "vitest";
+import {
+  changes,
+  expectSettled,
+  recordedInventory,
+  using,
+} from "./helpers/checks";
 import { Project } from "./helpers/project";
 
 const deploy = ["deploy", "--live", "--no-compile"];
@@ -95,16 +101,17 @@ describe.concurrent("two runs at once", () => {
     await expectSettled(project);
   });
 
-  test("a deploy without --live refuses a second one, and says how to clear a stale lock", async () => {
+  test("without --live, deploys that start together leave a whole state file", async () => {
     await using project = await Project.create();
-    await project.ok(["deploy"]);
-    const lock = ".notation/fake/inventory--dev.json.lock";
-    await project.write(lock, "");
-    const refused = await project.run(["deploy"]);
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain(`delete ${lock}`);
-    await project.remove(lock);
-    await project.ok(["deploy"]);
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => project.run(["deploy"])),
+    );
+    for (const { code, stderr } of results) {
+      if (code !== 0) expect(stderr).toContain("Another deploy of this stage");
+    }
+    expect(results.map(({ code }) => code)).toContain(0);
+    const { stdout } = await project.ok(["plan", "--json"]);
+    expect(changes(JSON.parse(stdout).nodes)).toEqual([]);
   });
 });
 
@@ -151,23 +158,68 @@ describe.concurrent("the lease of a killed deploy", () => {
     expect(cloud.writes.length - writes).toBeLessThanOrEqual(1);
     expect(project.holder()!.executionId).toBe("another");
   });
+});
 
-  test.each(["SIGINT", "SIGTERM"] as const)(
-    "%s releases it, so that the next deploy can start at once",
-    async (signal) => {
+describe.concurrent("Ctrl-C", () => {
+  test.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "%s lets the running calls finish, records them and releases the lease",
+    async (signal, status) => {
       await using project = await Project.create();
       const { cloud } = project;
-      // The call that the signal interrupts only looks for a resource.
-      cloud.delay = 1000;
-      const first = project.start([...deploy, "--concurrency", "1"]);
-      await cloud.received(1);
+      cloud.delay = 500;
+      const first = project.start(deploy);
+      await vi.waitUntil(() => cloud.writes.length >= 2, { timeout: 20_000 });
       first.signal(signal);
-      const stopped = await first.done;
-      cloud.delay = 0;
-      expect(stopped.code).toBe(signal === "SIGINT" ? 130 : 143);
+      const { code, stderr } = await first.done;
+      expect(code, stderr).toBe(status);
+      expect(stderr).toContain("Stopping when the running cloud calls finish");
       expect(project.holder()).toBeNull();
-      expect((await project.run(deploy)).code).toBe(0);
+
+      const { length } = cloud.requests;
+      expect(recordedInventory(project.records())).toEqual(cloud.inventory());
+      expect(project.records().length).toBeLessThan(8);
+      await setTimeout(700);
+      expect(cloud.requests).toHaveLength(length);
+
+      cloud.delay = 0;
+      await project.ok(deploy);
       await expectSettled(project);
     },
   );
+
+  test("stops a destroy, and the next one finishes it", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    await project.deploy();
+    cloud.resetRequests();
+    cloud.delay = 500;
+    const first = project.start(["destroy", "--live", "--concurrency", "2"]);
+    await cloud.received(1);
+    first.signal("SIGINT");
+    expect((await first.done).code).toBe(130);
+    expect(project.holder()).toBeNull();
+    expect(recordedInventory(project.records())).toEqual(cloud.inventory());
+    expect(cloud.inventory()).not.toEqual([]);
+    cloud.delay = 0;
+    await project.destroy();
+    expect(cloud.inventory()).toEqual([]);
+  });
+
+  test("a second one exits at once, and the lease has to run out", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    cloud.delay = 10_000;
+    const first = project.start(deploy);
+    await cloud.received(1);
+    first.signal("SIGINT");
+    await setTimeout(1500);
+    const pressed = Date.now();
+    first.signal("SIGINT");
+    await first.exited;
+    expect(Date.now() - pressed).toBeLessThan(2000);
+    expect(project.holder()).not.toBeNull();
+  });
 });
