@@ -121,6 +121,11 @@ priv fn run_jobs(
             } else {
                 perform(work, i)
             }
+            if !(outcome is .Done) && !(outcome is .Stopped(_)) && work is .Apply { units, .. } {
+                try { keep_values(units[i].members)? } catch {
+                    EngineError { message, .. } => outcome = .Stopped(message),
+                }
+            }
             schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
         }
     }

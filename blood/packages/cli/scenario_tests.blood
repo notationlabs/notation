@@ -14,6 +14,8 @@ priv enum Taken {
     /// Its key, and an output that is new for each instance, in a param that
     /// only a replacement can change.
     Serial
+    /// The value of a token.
+    Secret
 }
 
 priv struct Use {
@@ -52,6 +54,32 @@ priv fn drawn_app(mut t: std.Tape, most: u64) -> Vec<Part> {
         parts.push(Part {
             id: "r$i", shape: shapes()[t.pick(5)], path: 0, size: t.pick(3), uses: drawn_uses(mut t, parts),
         })
+    }
+    parts
+}
+
+/// The app with a token and workers, some of which take its value.
+priv fn with_token(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
+    let parts: Vec<Part> = [Part { id: "token", shape: .Token, path: 0, size: 0, uses: [] }]
+    for old in app {
+        let part = old.clone()
+        if t.pick(3) > 0 { part.shape = .Worker }
+        parts.push(move part)
+    }
+    change_takers(mut t, parts)
+}
+
+priv fn change_takers(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
+    let has_token = app.any({ part => part.id == "token" })
+    let parts: Vec<Part> = []
+    for old in app {
+        let part = old.clone()
+        if part.shape == .Worker && t.pick(2) == 1 {
+            let took = part.uses.len()
+            part.uses = [u.clone() for u in old.uses if u.taken != .Secret]
+            if took == part.uses.len() && has_token { part.uses.push(Use { id: "token", taken: .Secret }) }
+        }
+        parts.push(move part)
     }
     parts
 }
@@ -106,6 +134,11 @@ priv fn code_of(app: Vec<Part>) -> notation.Manifest {
             }
             if !refs.is_empty() { params.insert(field.clone(), notation.value(refs)) }
         }
+        let secrets: Map<str, std.json.Value> = Map.new()
+        for use in part.uses {
+            if use.taken == .Secret { secrets.insert("KEY", notation.value(notation.output(use.id, "Value"))) }
+        }
+        if !secrets.is_empty() { params.insert("Secrets", notation.value(secrets)) }
         resources.push(notation.Resource {
             id: part.id.clone(), kind: type_of(part.shape), params: move params,
             depends_on: [use.id.clone() for use in part.uses], generated_name: part.shape == .Named,
@@ -128,6 +161,9 @@ priv fn differences(world: World, app: Vec<Part>) -> Vec<str> {
         }
         let have = live[0].params.clone()
         if have.get_cloned("Path") != .Some(notation.value("/${part.path}")) { out.push("${part.id} has an old path") }
+        for version in revoked(world, have) { out.push("${part.id} has $version, which is revoked") }
+        let takes = part.uses.any({ u => u.taken == .Secret })
+        if notation.members(have.get_cloned("Secrets") ?? .Null).is_empty() == takes { out.push("${part.id} has the wrong secrets") }
         let size = have.get_cloned("Size") ?? notation.value(1u64)
         if !notation.same(size, notation.value(if part.size == 0 { 1 } else { part.size })) { out.push("${part.id} has an old size") }
         let links: Vec<str> = []
@@ -176,7 +212,7 @@ priv fn untracked(world: World) -> Vec<str> {
 priv fn forget_lost(mut world: World) {
     let lost = [name.clone() for name in untracked(world)]
     world.things = [
-        thing.clone() for thing in world.things if thing.shape != .Opaque || !lost.contains("${thing.owner} ${thing.key}")
+        thing.clone() for thing in world.things if (thing.shape != .Opaque && thing.shape != .Token) || !lost.contains("${thing.owner} ${thing.key}")
     ]
 }
 
@@ -184,7 +220,7 @@ priv fn drawn_text(app: Vec<Part>) -> str {
     let lines: Vec<str> = []
     for part in app {
         let uses = [
-            "${use.id}:${match use.taken { .Link => "link", .Key => "key", .Revision => "revision", .Serial => "serial" }}"
+            "${use.id}:${match use.taken { .Link => "link", .Key => "key", .Revision => "revision", .Serial => "serial", .Secret => "secret" }}"
             for use in part.uses
         ]
         lines.push("${part.id} ${type_of(part.shape)} path=${part.path} size=${part.size} [${std.text.join(uses, " ")}]")
@@ -225,6 +261,8 @@ priv fn arm(trouble: Option<(u64, Trouble)>) needs { Lab } {
     world.effects = 0
     world.trouble = trouble
     world.evicted_at = .None
+    world.held = Map.new()
+    world.users = Map.new()
     world.late_calls = 0
     world.renewals = 0
     world.busy = 0

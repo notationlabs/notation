@@ -19,44 +19,65 @@ priv enum Shape {
     Opaque
     /// The code gives the key, and what it uses can't be deleted before it.
     Route
+    /// The cloud assigns the key, and issues a secret value. Issuing another
+    /// revokes the one before. The engine treats its type specially, and that
+    /// of a worker.
+    Token
+    /// The code gives the key. It takes the value of a token.
+    Worker
 }
 
+/// The shapes that random apps have. `with_token` adds tokens.
 priv fn shapes() -> Vec<Shape> { [.Given, .Named, .Found, .Opaque, .Route] }
 
 priv fn type_of(shape: Shape) -> str {
+    if shape == .Token { return TOKEN.clone() }
+    if shape == .Worker { return "cloudflare/workers/WorkerScript" }
     let name = match shape {
         .Given => "Given",
         .Named => "Named",
         .Found => "Found",
         .Opaque => "Opaque",
         .Route => "Route",
+        _ => "",
     }
     "test/$name"
 }
 
 priv fn shape_of(kind: str) -> Option<Shape> {
+    for shape in [Shape.Token, Shape.Worker] {
+        if type_of(shape) == kind { return .Some(shape) }
+    }
     shapes().find { shape => type_of(shape) == kind }
 }
 
 /// The output that other resources use to refer to one of this shape.
 priv fn key_field(shape: Shape) -> str {
-    if shape == .Found || shape == .Opaque { "Id" } else { "Name" }
+    match shape {
+        .Found | .Opaque => "Id",
+        .Token => "TokenId",
+        _ => "Name",
+    }
 }
 
 priv fn test_kind(shape: Shape) -> notation.Kind {
     let kind = notation.Kind {
         primary: key_field(shape),
         fixed: ["Path", "Keys", "Pinned", "Tag"],
-        updatable: ["Size", "Links", "Seen"],
+        updatable: ["Size", "Links", "Seen", "Secrets"],
         required: ["Serial", "Revision"],
         // An update keeps only the stable outputs, so the key has to be one.
-        stable: if key_field(shape) == "Id" { ["Id", "Serial"] } else { ["Serial"] },
+        stable: if key_field(shape) == "Name" { ["Serial"] } else { [key_field(shape), "Serial"] },
         changing: ["Revision"],
         finds: shape == .Found,
     }
     kind.defaults.insert("Size", notation.value(1u64))
     if shape == .Named {
         kind.names = [notation.NameRule { param: "Name", max: 60 }]
+    }
+    if shape == .Token {
+        kind.credentials = ["Value"]
+        kind.rotates = ["Value"]
     }
     if shape == .Route {
         kind.blocks = ["test/Given", "test/Named", "test/Found", "test/Opaque"]
@@ -72,10 +93,24 @@ priv struct Thing {
     priv params: Map<str, std.json.Value>
     priv serial: u64
     priv revision: u64 = 0
+    /// How many values a token has issued.
+    priv issued: u64 = 1
+}
+
+priv fn value_of(token: Thing) -> str { "${serial_of(token)}/${token.issued}" }
+
+/// The values that a worker has and that no longer work.
+priv fn revoked(world: World, params: Map<str, std.json.Value>) -> Vec<str> {
+    [
+        "$name=${value.as_str() ?? "nothing"}" for (name, value) in entries(notation.members(params.get_cloned("Secrets") ?? .Null))
+        if !world.things.any({ thing => thing.shape == .Token && value.as_str() == .Some(value_of(thing)) })
+    ]
 }
 
 priv fn Thing.outputs(thing: Thing) -> Map<str, std.json.Value> {
     let out = thing.params.clone()
+    // The cloud never shows a value again, only which names have one.
+    let _ = out.remove("Secrets")
     out.insert(key_field(thing.shape), notation.value(thing.key))
     out.insert("Serial", notation.value(serial_of(thing)))
     out.insert("Revision", notation.value(revision_of(thing)))
@@ -126,6 +161,10 @@ priv struct World {
     /// The process is gone. Nothing that it still tries has an effect.
     priv stopped: bool = false
     priv offline: bool = false
+    /// The secret values that this process has in memory.
+    priv held: Map<str, str> = Map.new()
+    /// The failed resource that still uses each credential.
+    priv users: Map<str, str> = Map.new()
     /// How long a call to the cloud can take, in milliseconds.
     priv latency: u64 = 0
     /// How many calls are in progress, and the most that ever were.
@@ -173,6 +212,7 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
     let thing = Thing { owner: i.id.clone(), shape, key, params: i.params.clone(), serial: world.made }
     let key_only: Map<str, std.json.Value> = Map.new()
     key_only.insert(key_field(shape), notation.value(thing.key))
+    if shape == .Token { key_only.insert("Value", notation.value(value_of(thing))) }
     world.things.push(move thing)
     world.calls.push("create ${i.id}")
     key_only
@@ -187,6 +227,15 @@ priv fn update_thing(mut world: World, i: notation.Instance, shape: Shape, chang
             fail .Refused("$field can't change")
         }
         if i.params.get_cloned(field) is .Some(value) {
+            if field == "Secrets" {
+                // Null keeps the value that the worker has.
+                let before = notation.members(world.things[at].params.get_cloned(field) ?? .Null)
+                let after = notation.members(value)
+                for (name, secret) in entries(after) {
+                    if secret.is_null() { after.insert(name.clone(), before.get_cloned(name) ?? .Null) }
+                }
+                value = notation.value(after)
+            }
             world.things[at].params.insert(field.clone(), move value)
         } else {
             let _ = world.things[at].params.remove(field)
@@ -211,6 +260,7 @@ priv fn delete_thing(mut world: World, i: notation.Instance, shape: Shape) fails
 
 priv enum CloudCall {
     Create
+    Rotate
     Update(Vec<str>)
     Delete
 }
@@ -245,6 +295,14 @@ priv fn change_cloud(mut world: World, i: notation.Instance, call: CloudCall) ->
     }
     let output = match call {
         .Create => create_thing(mut world, i, shape)?,
+        .Rotate => {
+            let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+            world.things[at].issued += 1
+            world.calls.push("rotate ${i.id}")
+            let issued: Map<str, std.json.Value> = Map.new()
+            issued.insert("Value", notation.value(value_of(world.things[at])))
+            issued
+        },
         .Update(changed) => {
             update_thing(mut world, i, shape, changed)?
             Map.new<str, std.json.Value>()
@@ -279,7 +337,12 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
     }
     let next = [r.clone() for r in world.records if r.id != id]
     if record is .Some(written) {
-        next.push(stored_copy(written)?)
+        let stored = stored_copy(written)?
+        // Later deploys would take it for a value from the cloud.
+        for (name, value) in entries(stored.output) {
+            if value.encode().contains("$$unknown") { world.mistakes.push("the state has no value for $id.$name") }
+        }
+        next.push(move stored)
     }
     // SQLite returns the records in the order of their IDs.
     next.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
@@ -303,6 +366,8 @@ priv shareable service Lab {
     fn draw(count: u64) -> Vec<u8>
     fn enter(entering: bool)
     fn renewed()
+    fn hold(version: str, value: str)
+    fn use_by(ref: Credential, id: str)
 }
 
 priv fn open_world() -> std.sync.Shared<std.sync.Mutex<World>> {
@@ -331,6 +396,14 @@ priv layer LabWorld(): Lab {
 
     fn put(next: World) {
         std.sync.Shared.with_mutex(cell) { mut world => world = next.clone() }
+    }
+
+    fn use_by(ref: Credential, id: str) {
+        std.sync.Shared.with_mutex(cell) { mut world => world.users.insert(credential_key(ref), id.clone()) }
+    }
+
+    fn hold(version: str, value: str) {
+        std.sync.Shared.with_mutex(cell) { mut world => world.held.insert(version.clone(), value.clone()) }
     }
 
     fn renewed() {
@@ -376,7 +449,8 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     }
 
     fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
-        fail .Refused("${i.id} has no $name")
+        let issued = Lab.change(i, .Rotate)?
+        (issued.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("${i.id} has no $name")
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
@@ -442,14 +516,19 @@ priv layer SimulatedFrontEnd: FrontEnd needs { Cloud, std.sys.Process } {
     }
 }
 
-priv layer NoCredentials: Credentials {
+/// Values stay in the memory of one process. See `arm`.
+priv layer SimulatedCredentials: Credentials needs { Lab } {
     fn prefetch(_request: Prefetch) fails { EngineError } {}
     fn read(_request: SourceRead) -> SourceChange fails { EngineError } { fail EngineError { message: "not used" } }
     fn load(_marker: std.json.Value) -> str fails { EngineError } { fail EngineError { message: "not used" } }
     fn target(_ref: Credential) -> Option<CredentialTarget> { .None }
-    fn keep(_marker: std.json.Value, _value: Option<str>) {}
-    fn held(_marker: std.json.Value) -> bool { false }
-    fn native_value(_marker: std.json.Value) -> Option<str> { .None }
+    fn keep(marker: std.json.Value, value: Option<str>) {
+        if value is .Some(secret) { Lab.hold(version_of(marker), secret) }
+    }
+    fn use_by(ref: Credential, id: str) { Lab.use_by(ref, id) }
+    fn in_use(ref: Credential) -> Option<str> { Lab.world().users.get_cloned(credential_key(ref)) }
+    fn held(marker: std.json.Value) -> bool { Lab.world().held.contains(version_of(marker)) }
+    fn native_value(marker: std.json.Value) -> Option<str> { Lab.world().held.get_cloned(version_of(marker)) }
 }
 
 priv layer SilentProgress: Progress {
@@ -491,13 +570,13 @@ priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
 /// The same, with tasks that take turns on virtual time. Only a test with a
 /// `std.Tape` parameter runs in the VM, where forks are fibers.
 priv layer ParallelSimulation = {
-    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, NoCredentials, SilentProgress, DrawnBytes,
+    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
     std.tasks.SimClock, std.sys.Process.Test, std.tasks.Tasks.Deterministic
 }
 
 /// Everything that the engine needs. A test provides this once, and `Lab.put`
 /// replaces the world.
 priv layer Simulation = {
-    LabWorld, SimulatedCloud, SimulatedState, SimulatedFrontEnd, NoCredentials, SilentProgress, DrawnBytes,
+    LabWorld, SimulatedCloud, SimulatedState, SimulatedFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
     std.sys.Clock.Test, std.sys.Process.Test, std.tasks.Tasks.Deterministic
 }

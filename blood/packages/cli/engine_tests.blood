@@ -28,6 +28,13 @@ priv fn settle(app: Vec<Part>) -> str needs { Tools, Lab } {
     if calls.is_empty() { "" } else { "the second deploy did ${std.text.join(calls, ", ")}" }
 }
 
+/// Whether plan and deploy both refused an app. Any other problem with the
+/// first deploy fails the test, or else it would skip every scenario.
+priv fn refused(settled: str) -> bool {
+    assert settled.is_empty() || settled.starts_with("refused")
+    !settled.is_empty()
+}
+
 /// What must be true however a deploy ended. A resource that no record
 /// leads to costs money until someone finds it by hand.
 priv fn damage(app: Vec<Part>, failure: str) -> str needs { Lab } {
@@ -49,12 +56,12 @@ priv fn recovers(mut t: std.Tape) -> bool needs { Tools, Lab } {
     Lab.put(World {})
     let old = drawn_app(mut t, 4)
     let next = drawn_change(mut t, old)
-    if !settle(old).is_empty() { return true }
+    if refused(settle(old)) { return true }
     let before = Lab.world()
     arm(.None)
-    let refused = !run_deploy(next).is_empty()
+    let impossible = !run_deploy(next).is_empty()
     let effects = Lab.world().effects
-    if refused || effects == 0 { return true }
+    if impossible || effects == 0 { return true }
     let trouble = troubles()[t.pick(6)]
     let at = 1 + t.pick(effects)
     let after = match t.pick(4) {
@@ -97,12 +104,41 @@ test "the next deploy recovers from anything that goes wrong in this one" (seed:
     }
 }
 
+test "a series of interrupted deploys, each with other code, can still be finished" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = drawn_app(mut t, 4)
+            t.show("deploy 0", drawn_text(app))
+            if refused(settle(app)) { return true }
+            let broken = ""
+            let same = false
+            for step in 1..4 {
+                if !same { app = drawn_change(mut t, app) }
+                let at = 1 + t.pick(10)
+                let trouble = troubles()[t.pick(6)]
+                arm(.Some((at, trouble)))
+                let failure = run_deploy(app)
+                t.show("deploy $step", "${drawn_text(app)} with $trouble at $at: $failure")
+                // Only the same code is sure to finish this. See `recovers`.
+                same = failure.contains("still exists at the same key")
+                broken = damage(app, failure)
+                if !broken.is_empty() { break }
+            }
+            let end = if broken.is_empty() { settle(app) } else { "" }
+            t.show("broken", broken)
+            t.show("end", end)
+            broken.is_empty() && (end.is_empty() || end.starts_with("refused"))
+        }
+    }
+}
+
 test "destroy leaves nothing behind, however often it is interrupted" (seed: u64) {
     provide { Simulation } {
         verify.property(seed: seed, trials: 50) { mut t =>
             Lab.put(World {})
             let app = drawn_app(mut t, 5)
-            if !settle(app).is_empty() { return true }
+            if refused(settle(app)) { return true }
             if t.pick(2) == 1 {
                 // The deploy before it can leave unfinished and retired instances.
                 app = drawn_change(mut t, app)
@@ -136,7 +172,7 @@ test "deploy puts back what someone changed or deleted in the console" (seed: u6
         verify.property(seed: seed, trials: 50) { mut t =>
             Lab.put(World {})
             let app = drawn_app(mut t, 5)
-            if !settle(app).is_empty() { return true }
+            if refused(settle(app)) { return true }
             let world = Lab.world()
             let edits: Vec<str> = []
             for _ in 0..1 + t.pick(3) {
@@ -248,7 +284,7 @@ test "deploy does what plan showed" (seed: u64) {
             Lab.put(World {})
             let old = drawn_app(mut t, 5)
             let next = drawn_change(mut t, old)
-            if !settle(old).is_empty() { return true }
+            if refused(settle(old)) { return true }
             arm(.None)
             let steps = match run_plan(next) {
                 .Ok(steps) => steps.clone(),
