@@ -34,9 +34,10 @@ priv struct ProviderCall {
     @std.Json(omit_empty)
     priv name: str = ""
     priv sent: bool = false
+    priv retired: bool = false
     priv changed: Vec<str> = []
     priv previous: Map<str, std.json.Value> = Map.new()
-    priv dependents: Vec<notation.Instance> = []
+    priv dependents: Vec<notation.Dependent> = []
 }
 
 @derive(std.Json)
@@ -134,11 +135,11 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
         let _ = invoke(ProviderCall { op: "update", instance: i.clone(), changed: changed.clone(), previous: previous.clone() })?
     }
 
-    fn delete(i: notation.Instance, dependents: Vec<notation.Instance>) fails { notation.Fault } {
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault } {
         if Cloud.kind(i.kind, i.params).is_some() {
-            return Cloud.delete(i, dependents)?
+            return Cloud.delete(i, dependents, retired)?
         }
-        let _ = invoke(ProviderCall { op: "delete", instance: i.clone(), dependents: dependents.clone() })?
+        let _ = invoke(ProviderCall { op: "delete", instance: i.clone(), dependents: dependents.clone(), retired })?
     }
 
     ..

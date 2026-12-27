@@ -106,7 +106,7 @@ pub fn update(
     }
 }
 
-pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance, dependents: Vec<notation.Dependent> = []) needs { Client } fails { notation.Fault } {
     match i.kind {
         "cloudflare/containers/ContainerApplication" => container_application.delete(i)?,
         "cloudflare/containers/ContainerRegistry" => container_registry.delete(i)?,

@@ -431,7 +431,7 @@ pub fn update(
 
 /// Only force a delete when every reference comes from a Worker that
 /// this deployment is also changing or deleting.
-pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance, dependents: Vec<notation.Dependent> = []) needs { cloudflare.Client } fails { notation.Fault } {
     let request = cloudflare.Call { method: "DELETE", path: path(i, "workers")? }
     let _ = cloudflare.ask(request) catch {
         cloudflare.Failure { fault, code } => {
@@ -448,7 +448,7 @@ pub fn delete(i: notation.Instance, dependents: Vec<notation.Instance> = []) nee
 
 priv fn check_references(
     i: notation.Instance,
-    dependents: Vec<notation.Instance>,
+    dependents: Vec<notation.Dependent>,
     refusal: notation.Fault,
 ) needs { cloudflare.Client } fails { notation.Fault } {
     let name = i.text("ScriptName")

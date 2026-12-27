@@ -85,7 +85,11 @@ type Operation = { instance: Instance } & (
   | { op: "observe"; sent: boolean }
   | { op: "create" }
   | { op: "update"; changed: string[]; previous: DurableObject }
-  | { op: "delete"; dependents: ResourceDeletion["dependents"] }
+  | {
+      op: "delete";
+      retired: boolean;
+      dependents: ResourceDeletion["dependents"];
+    }
   | { op: "rotate"; name: string }
 );
 
@@ -275,10 +279,9 @@ export function providerSession(
     }
     const { instance } = request;
     const live = declared.get(instance.id);
+    const retired = request.op === "delete" && request.retired;
     const resource =
-      request.op !== "delete" && live?.type === instance.type
-        ? live
-        : reconstruct(instance);
+      !retired && live?.type === instance.type ? live : reconstruct(instance);
     if (isCredentialSource(resource)) {
       throw new Error(`${resource.id} is a credential source`);
     }

@@ -125,6 +125,20 @@ pub struct Instance {
     pub outputs: Map<str, std.json.Value>
 }
 
+/// The part of a state record that a provider may inspect on delete.
+@derive(std.Json)
+pub struct Dependent {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: str
+    pub params: Map<str, std.json.Value>
+}
+
+pub fn Dependent.text(d: Dependent, name: str) -> str {
+    let value = d.params.get_view(name) ?? return ""
+    value.as_str() ?? ""
+}
+
 /// Why an operation on a resource didn't succeed.
 pub enum Fault {
     /// The resource isn't there.
