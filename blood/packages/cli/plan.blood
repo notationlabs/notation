@@ -122,6 +122,7 @@ priv struct Field {
     priv name: str
     priv stage: Option<str>
     priv mode: BuildMode
+    priv computing: bool = false
 }
 
 /// Puts the outputs of `known` in place of the references to them. A reference
@@ -145,8 +146,13 @@ priv fn resolve(
             }
             if known.get_cloned(id) is .Some(instance) {
                 let result = Cloud.output(instance, name)
-                if result.is_some() || (evaluation.apply && notation.at(of, "optional").as_bool() == .Some(true)) {
+                if result.is_some() {
                     return result
+                }
+                if notation.at(of, "optional").as_bool() == .Some(true) {
+                    // An absent output occupies its position in all(). A
+                    // callback can receive it as an Option.
+                    return if field.computing { .Some(.Null) } else { .None }
                 }
             }
             return .Some(unknown())
@@ -156,7 +162,9 @@ priv fn resolve(
         let mapping = std.json.decode<notation.Computation>(expression.encode()) ?? fail EngineError {
             message: "Invalid computation for ${resource.id}.${field.name}",
         }
-        let resolved = resolve(mapping.input, resource, known, evaluation, field)? ?? return .None
+        let argument = field.clone()
+        argument.computing = true
+        let resolved = resolve(mapping.input, resource, known, evaluation, argument)? ?? .Null
         if has_unknown(resolved) {
             return .Some(unknown())
         }
@@ -178,7 +186,7 @@ priv fn resolve(
     if value.get_view("$$text") is .Some(parts) {
         let text = ""
         for part in notation.items(parts) {
-            let resolved = resolve(part, resource, known, evaluation, field)? ?? return .None
+            let resolved = resolve(part, resource, known, evaluation, field)? ?? .Null
             if has_unknown(resolved) {
                 return .Some(unknown())
             }
@@ -640,6 +648,16 @@ priv fn plan_retired(record: Record, mut nodes: Vec<PlanNode>) needs { Cloud } f
     }
 }
 
+/// Omission means the provider has no value for an optional field. An
+/// unfinished read or a planned write has a different meaning in both engines.
+priv fn pending_fields(mut outputs: Map<str, std.json.Value>, names: Vec<str>) {
+    for name in names {
+        if !outputs.contains(name) {
+            outputs.insert(name.clone(), unknown())
+        }
+    }
+}
+
 /// An update keeps immutable outputs to check the next read against. Until
 /// that read succeeds only the key, sent params and credential markers count.
 priv fn planning_instance(record: Record) -> notation.Instance needs { Cloud } {
@@ -647,12 +665,14 @@ priv fn planning_instance(record: Record) -> notation.Instance needs { Cloud } {
     if record.needs_read && Cloud.kind(record.kind, record.params) is .Some(kind) {
         for name in kind.stable {
             if name != kind.primary && !kind.primary_keys.contains(name) {
-                let _ = instance.outputs.remove(name)
+                instance.outputs.insert(name.clone(), unknown())
             }
         }
         for name in kind.changing {
-            let _ = instance.outputs.remove(name)
+            instance.outputs.insert(name.clone(), unknown())
         }
+        pending_fields(mut instance.outputs, kind.updatable)
+        pending_fields(mut instance.outputs, kind.fixed)
     }
     instance
 }
@@ -826,11 +846,16 @@ pub fn make_plan(
         } else if node.decision == .DriftRecreate {
             let kept = [name.clone() for name in node.params.keys_view() if !kind.reads || kind.is_stable(name)]
             let params = notation.pick(node.params, kept)
+            let outputs = params.clone()
+            pending_fields(mut outputs, kind.stable)
+            pending_fields(mut outputs, kind.changing)
+            pending_fields(mut outputs, kind.updatable)
+            pending_fields(mut outputs, kind.credentials)
             known.insert(node.id.clone(), notation.Instance {
                 id: node.id.clone(),
                 kind: node.kind.clone(),
-                params: params.clone(),
-                outputs: move params,
+                params: move params,
+                outputs: move outputs,
             })
         } else if node.decision.updates() && known.get_cloned(node.id) is .Some(instance) {
             // The provider can normalize even an unchanged param during an update.
@@ -840,6 +865,8 @@ pub fn make_plan(
                     outputs.insert(name.clone(), value.clone())
                 }
             }
+            pending_fields(mut outputs, kind.updatable)
+            pending_fields(mut outputs, kind.changing)
             instance.params = outputs.clone()
             instance.outputs = move outputs
             known.insert(node.id.clone(), move instance)

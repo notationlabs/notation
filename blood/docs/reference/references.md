@@ -18,6 +18,8 @@ Prefer a resource's methods when they provide the field. `orders.arn()` and `wor
 
 Output names are case-sensitive. An optional output covers absence of the field on an existing resource. The producer still has to be part of the graph.
 
+For an optional output, accept `Option<T>` in a map callback. A provider that omits the field gives the callback `.None`. Inside `notation.all` the missing entry keeps its position. If the provider might still change the field, the plan leaves the calculation pending.
+
 ## Text assembled from outputs
 
 Build an ordered list of JSON values. A prefix can be known even when the destination is still pending.

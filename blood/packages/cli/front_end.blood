@@ -283,13 +283,7 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
     let outputs: Map<str, Map<str, std.json.Value>> = Map.new()
     for id in known.keys_view() {
         if known.get_view(id) is .Some(instance) {
-            let sent: Map<str, std.json.Value> = Map.new()
-            for (name, value) in entries(instance.outputs) {
-                if !has_unknown(value) {
-                    sent.insert(name.clone(), value.clone())
-                }
-            }
-            outputs.insert(id.clone(), move sent)
+            outputs.insert(id.clone(), instance.outputs.clone())
         }
     }
     Question { id: resource.id.clone(), outputs: move outputs, evaluation: evaluation.clone() }

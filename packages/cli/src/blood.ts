@@ -136,7 +136,7 @@ function mapped(mapping: Fields, value: unknown, stage: string) {
         id: "map",
         param: String(mapping.index),
         mapping,
-        value,
+        value: value === undefined ? null : value,
       }),
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,

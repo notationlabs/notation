@@ -24,7 +24,7 @@ For a stateful app, send a line of JSON with a resource ID and a map of known ou
 echo '{"id":"sqs-queue:orders","outputs":{}}' | pnpm exec notation graph
 ```
 
-After the graph, the command writes one reply per request. Each reply holds `params` or an `error`. Supply outputs under the IDs of the resources that produced them. An unresolved reference can appear as `{"$unknown":"after-apply"}`.
+After the graph, the command writes one reply per request. Each reply holds `params` or an `error`. Supply outputs under the IDs of the resources that produced them. Leave out absent optional fields. Use `{"$unknown":"after-apply"}` for a field a pending write might change. The app can return the same marker in an unresolved parameter.
 
 Keep the process running to evaluate mapped outputs and derived parameters with new inputs. Close the pipe when finished. The [Blood CLI](../../blood/docs/cli/graph.md) uses this protocol when it runs TypeScript declarations.
 

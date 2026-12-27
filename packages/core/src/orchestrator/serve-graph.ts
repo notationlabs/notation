@@ -40,8 +40,8 @@ export type GraphManifest = {
 
 /**
  * Asks for the params of the resource `id`. `outputs` has the outputs of each
- * resource that is deployed, by ID, as state records hold them. An output that
- * isn't known yet is left out.
+ * deployed resource, by ID. A pending field carries UNKNOWN_AFTER_APPLY.
+ * An absent optional output is omitted.
  */
 export type ParamsRequest = {
   id: string;
