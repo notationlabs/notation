@@ -1,0 +1,201 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  PutDatabaseTagsInput,
+  GetDatabaseTagsOutput,
+} from "@notation/blueprints-cloudflare/d1";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { d1 } from "src/api/d1";
+
+export type D1DatabaseTagsKey = {
+  AccountId: string;
+  Uuid: string;
+};
+
+export type D1DatabaseTagsCreateParams = {
+  AccountId: string;
+  Uuid: string;
+  Tags?: Record<string, string>;
+};
+
+export type D1DatabaseTagsUpdateParams = {
+  Tags?: Record<string, string>;
+};
+
+export type D1DatabaseTagsReadResult = {
+  DatabaseTagsName?: string;
+  Etag?: string;
+  TagsUpdatedAt?: string;
+};
+
+export type D1DatabaseTagsSchema = {
+  Key: D1DatabaseTagsKey;
+  CreateParams: D1DatabaseTagsCreateParams;
+  UpdateParams: D1DatabaseTagsUpdateParams;
+  ReadResult: D1DatabaseTagsReadResult;
+};
+
+// TODO: depend on cloudflare/d1/database, which has no resource in the package
+//   yet.
+const d1DatabaseTags = resource<D1DatabaseTagsSchema>({
+  type: "cloudflare/d1/D1DatabaseTags",
+  provider: "@notation/cloudflare/resources",
+});
+
+const d1DatabaseTagsItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the database. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The database identifier sent as resource_id with resource_type d1_database. */
+  Uuid: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Keys contain 1 to 256 Unicode letters, digits, underscores,
+  //   periods or hyphens. Values have at most 1,024 characters.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1014
+  //   invalid input: an empty key, or a key with a space or `:`.
+  // TODO: a change removes the entries that it leaves out.
+  /**
+   * The tag key-value pairs for the database.
+   *
+   * Constraint: Keys contain 1 to 256 Unicode letters, digits, underscores, periods or hyphens. Values have at most 1,024 characters.
+   *
+   * Default: `{}`.
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** The resource name recorded by Resource Tagging. */
+  DatabaseTagsName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: a precondition of PUT /accounts/{account_id}/tags, DELETE
+  //   /accounts/{account_id}/tags.
+  /** A hash of the tags, for conditional writes. */
+  Etag: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * When the tags were last set.
+   *
+   * Default: the read leaves it out.
+   */
+  TagsUpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: D1DatabaseTagsCreateParams,
+): PutDatabaseTagsInput => ({
+  account_id: params.AccountId,
+  resource_id: params.Uuid,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: D1DatabaseTagsKey,
+  params: D1DatabaseTagsUpdateParams,
+): PutDatabaseTagsInput => ({
+  account_id: key.AccountId,
+  resource_id: key.Uuid,
+  tags: params.Tags,
+});
+
+const keyRequest = (key: D1DatabaseTagsKey) => ({
+  account_id: key.AccountId,
+  resource_id: key.Uuid,
+});
+
+const readParams = (output: GetDatabaseTagsOutput) => ({
+  Tags: output.tags,
+  DatabaseTagsName: output.name,
+  Etag: output.etag,
+  TagsUpdatedAt: output.tags_updated_at,
+});
+
+/**
+ * The tag set stored separately for a d1 database.
+ *
+ * Follows the blueprint `cloudflare/d1/database-tags` at version 1.0.0.
+ */
+export const D1DatabaseTags = d1DatabaseTags
+  .defineSchema(d1DatabaseTagsItems)
+  .defineOperations({
+    // TODO: The model marks the routes as Enterprise beta. Published plan
+    //   availability is broader.
+    // TODO: Cloudflare may provision and manage a read-only token for Resource
+    //   Tagging.
+    // TODO: Permission differences between Tag Read and Tag Write require
+    //   independently scoped tokens.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    create: async (params) => {
+      try {
+        await d1.putDatabaseTags(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    read: async (key) => {
+      let output: GetDatabaseTagsOutput | undefined;
+      try {
+        output = await d1.getDatabaseTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("D1DatabaseTags was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of PUT /accounts/{account_id}/tags leaves out If-Match,
+    //   since etag is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      try {
+        await d1.putDatabaseTags(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   resource_type, which no field maps.
+    // TODO: the request of DELETE /accounts/{account_id}/tags leaves out
+    //   If-Match, since the request is built from the key.
+    delete: async (key) => {
+      try {
+        await d1.deleteDatabaseTags(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type D1DatabaseTagsInstance = InstanceType<typeof D1DatabaseTags>;

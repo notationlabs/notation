@@ -1,0 +1,289 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateEventSubscriptionInput,
+  UpdateEventSubscriptionInput,
+  GetEventSubscriptionOutput,
+} from "@notation/blueprints-cloudflare/queues";
+import { values } from "@notation/blueprints-cloudflare/queues/event-subscription";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { queues } from "src/api/queues";
+
+export type QueuesEventSubscriptionKey = {
+  AccountId: string;
+  SubscriptionId: string;
+};
+
+export type QueuesEventSubscriptionCreateParams = {
+  AccountId: string;
+  EventSubscriptionName?: string;
+  Enabled?: boolean;
+  Events: Array<string>;
+  Destination?: v.InferOutput<
+    (typeof queuesEventSubscriptionItems)["Destination"]["value"]
+  >;
+  Source?: v.InferOutput<
+    (typeof queuesEventSubscriptionItems)["Source"]["value"]
+  >;
+};
+
+export type QueuesEventSubscriptionUpdateParams = {
+  EventSubscriptionName?: string;
+  Enabled?: boolean;
+  Events: Array<string>;
+  Destination?: v.InferOutput<
+    (typeof queuesEventSubscriptionItems)["Destination"]["value"]
+  >;
+};
+
+export type QueuesEventSubscriptionReadResult = {
+  CreatedAt?: string;
+  ModifiedAt?: string;
+};
+
+export type QueuesEventSubscriptionSchema = {
+  Key: QueuesEventSubscriptionKey;
+  CreateParams: QueuesEventSubscriptionCreateParams;
+  UpdateParams: QueuesEventSubscriptionUpdateParams;
+  ReadResult: QueuesEventSubscriptionReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns SubscriptionId.
+// TODO: depend on cloudflare/queues/queue, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/workflows/workflow, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/workers/worker, which has no resource in the
+//   package yet.
+const queuesEventSubscription = resource<QueuesEventSubscriptionSchema>({
+  type: "cloudflare/queues/QueuesEventSubscription",
+  provider: "@notation/cloudflare/resources",
+});
+
+const queuesEventSubscriptionItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The ID of the account that owns the subscription. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The API assigns an ID and returns it as `id`. Subsequent resource paths use it as `subscription_id`. */
+  SubscriptionId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the subscription. The request model allows omission on create. */
+  EventSubscriptionName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * Whether the subscription is active.
+   *
+   * Default: `true`.
+   */
+  Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: At least one event type when supplied.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Workflow subscription create accepted the short event name
+  //   instance.started and refused its fully qualified event type and unknown
+  //   event names with HTTP 400.
+  /**
+   * The event types the subscription handles. When supplied, the list has at least one entry.
+   *
+   * Constraint: At least one event type when supplied.
+   */
+  Events: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+  // TODO: destination.queue_id: when the cloudflare/queues/queue doesn't exist,
+  //   Cloudflare accepts the call.
+  /** The destination where Cloudflare publishes subscribed events. */
+  Destination: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The destination is a Cloudflare Queue. */
+      type: v.picklist(values["destination.type"]),
+      /** The ID of the destination queue. */
+      queue_id: v.string(),
+    }),
+  },
+  // TODO: source.model_name: accepted only when source.type is workersAi.model.
+  // TODO: source.worker_name: accepted only when source.type is
+  //   workersBuilds.worker.
+  // TODO: source.script_tag: accepted only when source.type is workers.script.
+  // TODO: source.workflow_name: accepted only when source.type is
+  //   workflows.workflow.
+  // TODO: source.workflow_name: when the cloudflare/workflows/workflow doesn't
+  //   exist, Cloudflare refuses the call with status 404 not found.
+  /** The source that publishes the events. The PATCH request schema has no source field. */
+  Source: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The source type. The OpenAPI schema enumerates these values. */
+      type: v.optional(v.picklist(values["source.type"])),
+      /** The Workers AI model name. */
+      model_name: v.optional(v.string()),
+      /** The Workers Builds Worker name. */
+      worker_name: v.optional(v.string()),
+      /** The Worker script tag. */
+      script_tag: v.optional(v.string()),
+      /** The Workflow name. */
+      workflow_name: v.optional(v.string()),
+    }),
+  },
+  /** The date-time when the subscription was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date-time when the subscription was last modified. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: QueuesEventSubscriptionCreateParams,
+): CreateEventSubscriptionInput => ({
+  account_id: params.AccountId,
+  destination: params.Destination,
+  enabled: params.Enabled,
+  events: params.Events,
+  name: params.EventSubscriptionName,
+  source: params.Source,
+});
+
+const updateRequest = (
+  key: QueuesEventSubscriptionKey,
+  params: QueuesEventSubscriptionUpdateParams,
+): UpdateEventSubscriptionInput => ({
+  account_id: key.AccountId,
+  subscription_id: key.SubscriptionId,
+  destination: params.Destination,
+  enabled: params.Enabled,
+  events: params.Events,
+  name: params.EventSubscriptionName,
+});
+
+const keyRequest = (key: QueuesEventSubscriptionKey) => ({
+  account_id: key.AccountId,
+  subscription_id: key.SubscriptionId,
+});
+
+const readParams = (output: GetEventSubscriptionOutput) => ({
+  EventSubscriptionName: output.name,
+  Enabled: output.enabled,
+  Events: output.events,
+  Destination: output.destination,
+  Source: output.source,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+});
+
+/**
+ * A subscription that routes selected Cloudflare service events to a
+ * destination queue.
+ *
+ * Follows the blueprint `cloudflare/queues/event-subscription` at version 1.0.0.
+ */
+export const QueuesEventSubscription = queuesEventSubscription
+  .defineSchema(queuesEventSubscriptionItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with status
+    //   405 refused.
+    // TODO: Cloudflare publishes messages to the selected queue when subscribed
+    //   events occur. Consumers can use `metadata.eventSubscriptionId` to
+    //   identify the subscription.
+    // TODO: Account-wide source types and permissive or omitted source
+    //   selectors.
+    // TODO: Omitted or empty subscription name.
+    // TODO: Cloudflare documents account-level Artifacts events under
+    //   `artifacts`, repository-level events under `artifacts.repo`, Email
+    //   Sending subscriptions scoped to a sending domain, and account-level
+    //   Stream events under `stream`.
+    // TODO: Cloudflare instructs callers to use the `artifacts.repo` source
+    //   with `namespace` and `repo_name` to receive events for a single
+    //   repository.
+    // TODO: Browser Run subscriptions receive crawl events for all crawl jobs
+    //   in the account and require no source-specific selector.
+    // TODO: REST request representation for the Artifacts repository selector.
+    // TODO: Source types and variants outside the verified fixture.
+    // TODO: Cloudflare documents unlimited event subscriptions on Workers Free.
+    create: async (params) => {
+      try {
+        const output = await queues.createEventSubscription(
+          createRequest(params),
+        );
+        return { SubscriptionId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetEventSubscriptionOutput | undefined;
+      try {
+        output = await queues.getEventSubscription(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, queues.getEventSubscription);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "QueuesEventSubscription was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await queues.updateEventSubscription(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a subscription immediately stops new matching events from
+    //   reaching the queue.
+    // TODO: Deleting a Workflow subscription removes it from the
+    //   destination-filtered list and leaves its destination queue readable with
+    //   the same ID and name.
+    delete: async (key) => {
+      try {
+        await queues.deleteEventSubscription(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, queues.deleteEventSubscription);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type QueuesEventSubscriptionInstance = InstanceType<
+  typeof QueuesEventSubscription
+>;
