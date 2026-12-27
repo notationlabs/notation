@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, KV, R2, Vectorize, Artifacts, DNS, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, KV, R2, Vectorize, Artifacts, DNS, Access, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Artifacts](./artifacts.md), [Containers](./containers.md), [DNS](./dns.md), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [DNS](./dns.md), [Secrets](./secrets.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, or `Workflow` fails replacement checks rather than destroying live resources in another account.
+Each resource except `DNSRecord` records the `CLOUDFLARE_ACCOUNT_ID` that created it, so updates and deletes always target that account. Changing `CLOUDFLARE_ACCOUNT_ID` on an existing `WorkerScript`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, or `AccessPolicy` fails replacement checks rather than destroying live resources in another account.
 
 ## Quickstart
 
@@ -256,6 +256,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `dns` | `DNSRecord` |
+| `access` | `AccessPolicy` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
 | `tokens` | `AccountToken` |

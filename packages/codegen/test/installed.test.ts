@@ -64,16 +64,6 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
-  "cloudflare/access/application-ca": [
-    "TS2307 Cannot find module 'src/api/access'",
-  ],
-  "cloudflare/access/application-policy": [
-    "TS2307 Cannot find module 'src/api/access'",
-  ],
-  "cloudflare/access/application": [
-    "TS2307 Cannot find module 'src/api/access'",
-  ],
-  "cloudflare/access/policy": ["TS2307 Cannot find module 'src/api/access'"],
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",

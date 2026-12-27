@@ -41,7 +41,7 @@ How deploy looks depends on where the resource's key comes from:
 | :--- | :--- | :--- |
 | A param, such as a name | Reads the resource at that key | `LambdaIamRole`, keyed by `RoleName` |
 | Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
-| Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken` |
+| Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken`, `AccessPolicy` |
 
 `DNSRecord`, `KVNamespace` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title or the pattern already exists. If the earlier create made it, delete it at Cloudflare and deploy again. `notation destroy` can't delete it, because its ID was never saved.
 
