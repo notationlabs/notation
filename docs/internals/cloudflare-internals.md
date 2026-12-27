@@ -232,7 +232,7 @@ Cloudflare keeps the tags of a deleted bucket, and a new bucket with the name ge
 
 Cloudflare can't change a rule, and refuses a new rule that overlaps an old one for the same queue. So `update` compares the stored rules with the config, deletes the rules that the config doesn't have by their `ruleId`, and then adds the missing ones. The validator of `Rules` refuses rules that overlap each other, because Cloudflare would refuse them only after `update` has deleted the old rules. For the same reason, `update` reads the rules of all queues with `listEventNotificationRules`, and fails before the delete when the bucket would have more than 100.
 
-`create`, `update` and `delete` run in `inBucketQueue`, also for different queues of a bucket. When two calls write the rules of a bucket at the same time, Cloudflare can fail one of them, such as with `11010`.
+`create`, `update` and `delete` run in `inBucketQueue`. When two PUTs for the same Cloudflare queue arrive at the same time, Cloudflare can fail one of them with `11010`. Writes for different Cloudflare queues of a bucket also wait for each other, as a precaution.
 
 Cloudflare returns the rules and their actions in the order in which they were added, and returns a missing prefix or suffix as an empty string. `deriveParams` and `read` both order them and leave out empty values, so neither counts as a change. `deriveParams` also writes `QueueId` in lower case without hyphens.
 

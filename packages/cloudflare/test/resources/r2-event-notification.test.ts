@@ -410,7 +410,8 @@ describe("the validator of Rules", () => {
   const many = (count: number) =>
     Array.from({ length: count }, (_, i) => rule({ Prefix: `${i}/` }));
 
-  // Cloudflare gave the same answer for each pair of rules here.
+  // Live PUTs of each list of two or more rules in these two tables got the
+  // same answer from Cloudflare.
   it.each([
     ["100 rules", many(100)],
     ["a prefix of 1024 bytes", [rule({ Prefix: "é".repeat(512) })]],

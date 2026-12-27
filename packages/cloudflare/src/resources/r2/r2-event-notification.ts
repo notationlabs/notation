@@ -288,9 +288,10 @@ const isMissingQueue = (error: unknown) =>
  */
 export const R2EventNotification = r2EventNotificationSchema
   .defineOperations({
-    // Each operation that writes runs in the bucket's queue. When two calls
-    // write the rules of one bucket at the same time, also for two queues,
-    // Cloudflare can fail one of them, such as with 11010.
+    // Each operation that writes runs in the bucket's queue. When two PUTs for
+    // the same Cloudflare queue arrive at the same time, Cloudflare can fail
+    // one of them with 11010. Writes for different Cloudflare queues wait for
+    // each other only as a precaution.
     //
     // Check first, as the PUT adds its rules to the rules that exist.
     create: async (params) => {
