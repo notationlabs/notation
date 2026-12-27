@@ -1,0 +1,113 @@
+namespace notation.cli
+
+// TypeScript: packages/cli/src/interrupt.ts
+
+/// One Ctrl-C can arrive twice, from the terminal and from a parent such as
+/// pnpm that forwards it.
+const REPEATED_SIGNAL_NANOS: u64 = 1_000_000_000
+
+/// Runs a deploy or destroy that Ctrl-C can stop.
+///
+/// The programs that call the cloud ignore the signal, and would carry on
+/// after this one had released the lease. So the first signal only stops new
+/// work. The running calls finish and are recorded before the lease goes. A
+/// second signal exits at once, and the lease then has to run out.
+priv fn run_locked(request: Request, wanted: notation.Manifest) needs {
+    Tools, std.sys.Signals, std.os.Libc
+} fails { CliError } {
+    let asked: std.sync.Shared<std.sync.Mutex<u8>> = std.sync.Shared.new_mutex(0)
+    defer std.sync.Shared.release_mutex(move asked)
+    let failure = ""
+    try {
+        with_lock() {
+            scope {
+                let watch = fork { watch_signals(asked) }
+                defer std.tasks.Task.cancel(move watch)
+                provide { State.UntilSignal(asked) } {
+                    if request.command is .Destroy {
+                        destroy_locked(wanted, request.options.concurrency)?
+                    } else {
+                        deploy_locked(wanted, request.options)?
+                    }
+                }
+            }
+        }?
+    } catch {
+        PlanError { message } | EngineError { message, .. } => { failure = message.clone() },
+    }
+    let status = std.sync.Shared.with_mutex(asked) { mut status => status }
+    if status != 0 {
+        fail .Interrupted { status, message: failure }
+    }
+    if !failure.is_empty() {
+        fail .Failed(failure)
+    }
+}
+
+/// Without a watcher, a signal ends the program at once.
+priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<u8>>) needs {
+    std.tasks.Tasks, Progress, std.sys.Clock, std.sys.Signals, std.os.Libc
+} {
+    let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else { return }
+    let first: Option<u64> = .None
+    while (try std.tasks.sleep(std.time.millis(50))).is_ok() {
+        let .Some(signal) = std.sys.Signals.try_recv(signals) ?? .None else { continue }
+        let status = (128 + signal.number()).to_u8()
+        if first is .Some(at) {
+            if std.sys.Clock.now() - at > REPEATED_SIGNAL_NANOS {
+                std.os.exit(status)
+            }
+            continue
+        }
+        first = .Some(std.sys.Clock.now())
+        std.sync.Shared.with_mutex(asked) { mut current => current = status }
+        Progress.line("Stopping when the running cloud calls finish. Press Ctrl-C again to exit now.")
+    }
+    std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Refuses each step that comes before a new cloud call once a signal has
+/// arrived, but still records the results of the calls that are running.
+priv layer State.UntilSignal(asked: std.sync.Shared<std.sync.Mutex<u8>>): State needs { State } {
+    let status: std.sync.Shared<std.sync.Mutex<u8>> = share_status(asked)
+    defer release_status(move status)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        go_on(status)?
+        State.records()?
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        // The engine writes one of these before it creates or updates.
+        if record.last_operation == .Creating || record.pending_update.is_some() {
+            go_on(status)?
+        }
+        State.write(record)?
+    }
+
+    fn remove(id: str) fails { EngineError } { State.remove(id)? }
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
+
+    fn renew() fails { EngineError } {
+        go_on(status)?
+        State.renew()?
+    }
+
+    fn unlock() { State.unlock() }
+}
+
+priv fn share_status(status: std.sync.Shared<std.sync.Mutex<u8>>) -> std.sync.Shared<std.sync.Mutex<u8>> {
+    status.share()
+}
+
+priv fn release_status(move status: std.sync.Shared<std.sync.Mutex<u8>>) {
+    std.sync.Shared.release_mutex(move status)
+}
+
+priv fn go_on(asked: std.sync.Shared<std.sync.Mutex<u8>>) fails { EngineError } {
+    let status = std.sync.Shared.with_mutex(asked) { mut status => status }
+    if status != 0 {
+        fail EngineError { stop: true, message: "Stopped. Run the command again to finish." }
+    }
+}

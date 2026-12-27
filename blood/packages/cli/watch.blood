@@ -86,6 +86,7 @@ priv fn watch_app(request: Request) needs {
             once(request, wanted)?
         } catch {
             CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
+            _ => ?,
         }
         // The watcher queues edits while deploy runs. Read a single batch
         // before starting the next deploy, so two deploys never overlap.
@@ -107,6 +108,7 @@ priv fn watch_app(request: Request) needs {
                     Progress.line(message)
                     continue
                 },
+                _ => ?,
             }
             if wanted.app != initial.app || wanted.stage != initial.stage
                 || wanted.state != initial.state || wanted.stateless != initial.stateless {
