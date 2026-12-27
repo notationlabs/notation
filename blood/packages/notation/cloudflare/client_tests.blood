@@ -60,10 +60,10 @@ priv const GOOD: str = "{\"success\":true,\"result\":1}"
 
 test "only a known code makes a 404 an absent resource" {
     let call = Call { path: "/accounts/a/workers/scripts/w" }
-    assert sending(call.clone(), [(404, error(10007, "no such Worker"))]).result == "NotFound"
+    assert sending(call, [(404, error(10007, "no such Worker"))]).result == "NotFound"
     // Another thing is missing, such as a tail Worker, or a proxy answered.
-    assert sending(call.clone(), [(404, error(10143, "no such consumer"))]).result == "Refused"
-    assert sending(call.clone(), [(404, "<html>Not Found</html>")]).result == "Refused"
+    assert sending(call, [(404, error(10143, "no such consumer"))]).result == "Refused"
+    assert sending(call, [(404, "<html>Not Found</html>")]).result == "Refused"
 }
 
 test "a server error leaves the outcome unknown, and a create isn't sent again" {

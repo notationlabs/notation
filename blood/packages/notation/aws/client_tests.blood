@@ -84,9 +84,9 @@ priv fn sending(call: Call, move list: Vec<(u64, str)>) -> Sent {
 
 test "a throttled create is sent again, and a failed one isn't" {
     let create = Call { service: "lambda", path: "/x" }
-    let throttled = sending(create.clone(), [(400, error("ThrottlingException", "slow down")), (200, "made")])
+    let throttled = sending(create, [(400, error("ThrottlingException", "slow down")), (200, "made")])
     assert throttled.result == "ok made" && throttled.tries == 2
-    let broken = sending(create.clone(), [(500, error("ServiceException", "oops")), (200, "made")])
+    let broken = sending(create, [(500, error("ServiceException", "oops")), (200, "made")])
     assert broken.result == "Unknown" && broken.tries == 1
     let read = sending(Call { service: "lambda", query: true }, [(500, error("ServiceException", "oops")), (200, "found")])
     assert read.result == "ok found" && read.tries == 2
@@ -99,9 +99,9 @@ test "throttling that doesn't end is a refusal" {
 
 test "a busy function isn't one that is there already" {
     let create = Call { service: "lambda" }
-    let busy = sending(create.clone(), [(409, error("ResourceConflictException", "an update is in progress")), (200, "")])
+    let busy = sending(create, [(409, error("ResourceConflictException", "an update is in progress")), (200, "")])
     assert busy.result == "ok " && busy.tries == 2
-    let there = sending(create.clone(), [(409, error("ResourceConflictException", "Function already exist: f"))])
+    let there = sending(create, [(409, error("ResourceConflictException", "Function already exist: f"))])
     assert there.result == "Exists" && there.tries == 1
 }
 
