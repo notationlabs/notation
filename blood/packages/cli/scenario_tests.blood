@@ -1,0 +1,230 @@
+namespace notation.cli
+
+// Random apps for the simulated cloud, and what must be true after a deploy.
+
+/// What a resource takes from one that it depends on.
+@derive(Copy, Eq)
+priv enum Taken {
+    /// Its key, in a param that an update can change.
+    Link
+    /// Its key, in a param that only a replacement can change.
+    Key
+    /// Its key, and an output that every update changes.
+    Revision
+    /// Its key, and an output that is new for each instance, in a param that
+    /// only a replacement can change.
+    Serial
+}
+
+priv struct Use {
+    priv id: str
+    priv taken: Taken
+}
+
+priv struct Part {
+    priv id: str
+    priv shape: Shape
+    priv path: u64
+    /// Left out of the code if it is 0. The cloud's default is 1.
+    priv size: u64
+    priv uses: Vec<Use>
+}
+
+priv fn drawn_uses(mut t: std.Tape, before: Vec<Part>) -> Vec<Use> {
+    let uses: Vec<Use> = []
+    for part in before {
+        // 0 is the simplest draw, so a failure shrinks towards fewer uses.
+        let taken: Taken = match t.pick(10) {
+            7 => .Key,
+            8 => .Revision,
+            9 => .Serial,
+            5 | 6 => .Link,
+            _ => continue,
+        }
+        uses.push(Use { id: part.id.clone(), taken })
+    }
+    uses
+}
+
+priv fn drawn_app(mut t: std.Tape, most: u64) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    for i in 0..1 + t.pick(most) {
+        parts.push(Part {
+            id: "r$i", shape: shapes()[t.pick(5)], path: 0, size: t.pick(3), uses: drawn_uses(mut t, parts),
+        })
+    }
+    parts
+}
+
+/// The next version of an app. It removes, adds, changes and reorders
+/// resources, so that a use can also turn around.
+priv fn drawn_change(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
+    let left = [part.clone() for part in app]
+    if t.pick(3) == 2 { left.reverse() }
+    let parts: Vec<Part> = []
+    for old in left {
+        if t.pick(6) == 5 { continue }
+        let part = old.clone()
+        let ids = [p.id.clone() for p in parts]
+        part.uses = if t.pick(3) == 2 { drawn_uses(mut t, parts) } else {
+            [u.clone() for u in old.uses if ids.contains(u.id)]
+        }
+        if t.pick(4) == 3 { part.path += 1 }
+        if t.pick(3) == 2 { part.size = t.pick(4) }
+        parts.push(move part)
+    }
+    if t.pick(4) == 3 {
+        parts.push(Part { id: "new", shape: shapes()[t.pick(5)], path: 0, size: 0, uses: drawn_uses(mut t, parts) })
+    }
+    parts
+}
+
+priv fn code_of(app: Vec<Part>) -> notation.Manifest {
+    let resources: Vec<notation.Resource> = []
+    for part in app {
+        let params: Map<str, std.json.Value> = Map.new()
+        if key_field(part.shape) == "Name" && part.shape != .Named {
+            params.insert("Name", notation.value(part.id))
+        }
+        params.insert("Tag", notation.value(part.id))
+        params.insert("Path", notation.value("/${part.path}"))
+        if part.size > 0 { params.insert("Size", notation.value(part.size)) }
+        for (field, taken) in [("Links", Taken.Link), ("Keys", Taken.Key), ("Seen", Taken.Revision), ("Pinned", Taken.Serial)] {
+            let refs: Vec<std.json.Value> = []
+            for use in part.uses {
+                let peer = app.find({ p => p.id == use.id }) ?? continue
+                if field == "Links" && use.taken != .Key {
+                    refs.push(notation.value(notation.output(use.id, key_field(peer.shape))))
+                } else if use.taken == taken {
+                    let output = match taken {
+                        .Revision => "Revision",
+                        .Serial => "Serial",
+                        _ => key_field(peer.shape),
+                    }
+                    refs.push(notation.value(notation.output(use.id, output)))
+                }
+            }
+            if !refs.is_empty() { params.insert(field.clone(), notation.value(refs)) }
+        }
+        resources.push(notation.Resource {
+            id: part.id.clone(), kind: type_of(part.shape), params: move params,
+            depends_on: [use.id.clone() for use in part.uses], generated_name: part.shape == .Named,
+        })
+    }
+    notation.Manifest { app: "app", stage: "test", resources: move resources }
+}
+
+/// How the cloud differs from what the code declares.
+priv fn differences(world: World, app: Vec<Part>) -> Vec<str> {
+    let out: Vec<str> = []
+    for thing in world.things {
+        if !app.any({ part => part.id == thing.owner }) { out.push("${thing.owner} is left over") }
+    }
+    for part in app {
+        let live = [thing.clone() for thing in world.things if thing.owner == part.id]
+        if live.len() != 1 {
+            out.push("${part.id} has ${live.len()} instances")
+            continue
+        }
+        let have = live[0].params.clone()
+        if have.get_cloned("Path") != .Some(notation.value("/${part.path}")) { out.push("${part.id} has an old path") }
+        let size = have.get_cloned("Size") ?? notation.value(1u64)
+        if !notation.same(size, notation.value(if part.size == 0 { 1 } else { part.size })) { out.push("${part.id} has an old size") }
+        let links: Vec<str> = []
+        let keys: Vec<str> = []
+        let seen: Vec<str> = []
+        let pinned: Vec<str> = []
+        for use in part.uses {
+            let peer = world.things.find({ thing => thing.owner == use.id }) ?? continue
+            if use.taken == .Key { keys.push(peer.key.clone()) } else { links.push(peer.key.clone()) }
+            if use.taken == .Revision { seen.push(revision_of(peer)) }
+            if use.taken == .Serial { pinned.push(serial_of(peer)) }
+        }
+        for (field, expected) in [("Links", links), ("Keys", keys), ("Seen", seen), ("Pinned", pinned)] {
+            let actual = [value.as_str() ?? "" for value in notation.items(have.get_cloned(field) ?? .Null)]
+            if actual != expected {
+                out.push("${part.id}.$field is ${std.text.join(actual, " ")}, not ${std.text.join(expected, " ")}")
+            }
+        }
+    }
+    out
+}
+
+/// What the cloud has that no record leads to. The next deploy could never
+/// find or delete these.
+priv fn untracked(world: World) -> Vec<str> {
+    let out: Vec<str> = []
+    for thing in world.things {
+        let tracked = false
+        for record in world.records {
+            if record.kind != type_of(thing.shape) { continue }
+            let field = key_field(thing.shape)
+            let key = std.Option.Some(notation.value(thing.key))
+            if record.output.get_cloned(field) == key || record.retired.any({ old => old.output.get_cloned(field) == key }) {
+                tracked = true
+            }
+            // The next deploy looks for an unfinished create by its tag.
+            if record.last_operation == .Creating && thing.shape == .Found && record.id == thing.owner { tracked = true }
+        }
+        if !tracked { out.push("${thing.owner} ${thing.key}") }
+    }
+    out
+}
+
+/// Creates with a key that only a lost reply had. The CLI tells the user to
+/// check for these (see unknown_create), so they aren't a fault of the engine.
+priv fn forget_lost(mut world: World) {
+    let lost = [name.clone() for name in untracked(world)]
+    world.things = [
+        thing.clone() for thing in world.things if thing.shape != .Opaque || !lost.contains("${thing.owner} ${thing.key}")
+    ]
+}
+
+priv fn drawn_text(app: Vec<Part>) -> str {
+    let lines: Vec<str> = []
+    for part in app {
+        let uses = [
+            "${use.id}:${match use.taken { .Link => "link", .Key => "key", .Revision => "revision", .Serial => "serial" }}"
+            for use in part.uses
+        ]
+        lines.push("${part.id} ${type_of(part.shape)} path=${part.path} size=${part.size} [${std.text.join(uses, " ")}]")
+    }
+    std.text.join(lines, "; ")
+}
+
+/// The reason that the deploy failed, or nothing.
+priv fn run_deploy(app: Vec<Part>, concurrency: u64 = 1) -> str needs { Tools } {
+    try { deploy(code_of(app), DeployOptions { concurrency })?; "" } catch {
+        EngineError { message, .. } | PlanError { message } => message,
+    }
+}
+
+priv fn run_destroy(app: Vec<Part>) -> str needs { Tools } {
+    try { destroy(code_of(app), 1)?; "" } catch {
+        EngineError { message, .. } | PlanError { message } => message,
+    }
+}
+
+/// What plan says that deploy will do, without the resources that stay. A
+/// replacement that depends on a value only deploy can know is `maybe-replace`.
+priv fn run_plan(app: Vec<Part>) -> Result<Vec<str>, str> needs { Tools } {
+    try {
+        let plan = make_plan(State.records()?, code_of(app), DeployOptions {}, false)?
+        .Ok([
+            "${if n.decision.replaces() && !n.replace_fields.any({ f => f.known }) { "maybe-replace" } else { decision_name(n.decision) }} ${n.id}"
+            for n in plan.nodes if n.decision != .Noop
+        ])
+    } catch {
+        EngineError { message, .. } | PlanError { message } => .Err(message),
+    }
+}
+
+/// Starts a new process, in which one effect goes wrong.
+priv fn arm(trouble: Option<(u64, Trouble)>) needs { Lab } {
+    let world = Lab.world()
+    world.effects = 0
+    world.trouble = trouble.clone()
+    world.stopped = false
+    world.calls = []
+    Lab.put(world)
+}

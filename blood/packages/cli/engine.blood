@@ -261,8 +261,17 @@ priv fn apply(
             return took_over
         }
         if change.decision.updates() {
-            update(resource, record, config, params, change)?
-            return took_over
+            if update(resource, record, config, params, change)? {
+                return took_over
+            }
+            // A changed resource isn't read before its update, so this is the
+            // first sign that someone deleted it. Without a create here, every
+            // later deploy would try the same update.
+            if full {
+                fail PlanError { message: "${resource.id} was deleted outside Notation during this deploy. Deploy again to create it." }
+            }
+            change.decision = .DriftRecreate
+            decision(resource, .DriftRecreate, [], .None, placeholder)
         }
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
@@ -458,13 +467,14 @@ priv fn finish_read(
     (next, observed)
 }
 
+/// Returns false if the resource is no longer in the cloud.
 priv fn update(
     resource: notation.Resource,
     record: Record,
     config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     change: Change,
-) needs { Tools } fails { EngineError } {
+) -> bool needs { Tools } fails { EngineError } {
     let previous = before_write(record, change)
     let fields = obtain_credentials(resource.kind, config, params, previous)?
     let changed = change.names
@@ -515,8 +525,17 @@ priv fn update(
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent, i)) }
+    try { Cloud.update(sent, changed, previous)? } catch {
+        fault => {
+            // The answer can also be about something that the params refer to.
+            if fault is .NotFound(_) && kind.reads && look(record.instance())?.is_none() {
+                return false
+            }
+            fail failed(i, "update", scrub_fault(fault, sent, i))
+        },
+    }
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")
+    true
 }
