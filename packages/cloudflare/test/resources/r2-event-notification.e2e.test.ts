@@ -240,7 +240,16 @@ describeE2e("R2EventNotification", () => {
   it("removes a resource whose queue was deleted outside notation", async () => {
     expect((await configuration("DELETE", uploads, "gone")).errors).toEqual([]);
     expect((await deleteQueue("gone")).errors).toEqual([]);
-    // The plan reads the rules of the missing queue.
+    // Cloudflare answers the read of a missing queue as for a queue without
+    // rules. The code depends on whether the bucket has rules for other queues,
+    // and only the bucket `uploads` has some.
+    expect(await configuration("GET", uploads, "gone")).toMatchObject({
+      status: 404,
+      errors: [{ code: 11011 }],
+    });
+    expect(
+      await configuration("GET", archive, "gone", { jurisdiction: "eu" }),
+    ).toMatchObject({ status: 404, errors: [{ code: 11015 }] });
     expect(await decisions()).toMatchObject({
       "notify:uploads:gone": "drift-recreate",
     });
