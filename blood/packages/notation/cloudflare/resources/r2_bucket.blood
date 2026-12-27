@@ -70,10 +70,8 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
         },
     }
     let hint = cloudflare.param(i, "LocationHint")
-    // Cloudflare returns the regions with capitals, and takes `auto` only
-    // without them.
-    if hint.as_str() is .Some(text) && text != "auto" {
-        hint = notation.value(std.text.upper(text))
+    if hint.as_str() is .Some(text) {
+        hint = notation.value(std.text.lower(text))
     }
     let request = cloudflare.Call {
         method: "POST",

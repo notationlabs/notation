@@ -1,0 +1,74 @@
+namespace cloudflare.artifacts_repository
+
+// TypeScript: packages/cloudflare/src/resources/artifacts/artifacts-repository.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("DefaultBranch", notation.value("main"))
+    defaults.insert("ReadOnly", notation.value(false))
+    notation.Kind {
+        primary: "RepositoryName", secondary: ["AccountId", "Namespace"],
+        fixed: ["Description", "DefaultBranch", "ReadOnly"], defaults,
+        required: ["Remote"], changing: ["Remote"],
+        blocks: ["cloudflare/artifacts/ArtifactsNamespace"], protect: true,
+    }
+}
+
+priv fn collection(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/artifacts/namespaces/${cloudflare.segment(i.text("Namespace"))?}/repos"
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${collection(i)?}/${cloudflare.segment(i.text("RepositoryName"))?}"
+}
+
+priv fn get(i: notation.Instance) -> std.json.Value needs { cloudflare.Client } fails { notation.Fault } {
+    cloudflare.api(cloudflare.Call { path: path(i)? })?
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let ns = i.text("Namespace")
+    let name = i.text("RepositoryName")
+    let request = cloudflare.Call {
+        method: "POST", path: collection(i)?,
+        body: cloudflare.object([
+            ("name", notation.value(name)),
+            ("description", cloudflare.param(i, "Description")),
+            ("default_branch", cloudflare.param(i, "DefaultBranch")),
+            ("read_only", cloudflare.param(i, "ReadOnly")),
+        ]).encode(),
+    }
+    for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
+        // Recovery can claim a repository after a lost POST reply. Rule out a
+        // pre-existing repository before every attempt, including case variants.
+        match (try get(i)) {
+            .Ok(found) => {
+                let taken = notation.at(found, "name").as_str() ?? name.clone()
+                fail .Refused("The Artifacts namespace $ns already has a repository named $taken. Choose another name. A change of case isn't enough.")
+            },
+            .Err(.NotFound(_)) => (),
+            .Err(fault) => fail .Refused(fault.message()),
+        }
+        match (try cloudflare.ask(request)) {
+            .Ok(_) => return Map.new(),
+            .Err(cloudflare.Failure { code: "10201", .. }) => {
+                // A deleted repository can still hold its name for a short time.
+                if attempt < notation.MAX_OPERATION_ATTEMPTS { cloudflare.Client.wait(5000) }
+            },
+            .Err(failure) => fail failure.fault.clone(),
+        }
+    }
+    fail .Refused("Cloudflare hasn't released the name $name in the Artifacts namespace $ns yet.")
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let result = get(i)?
+    // Drift in a create-only option must never trigger deletion of Git history.
+    let output = cloudflare.key_of(i, ["AccountId", "Namespace", "RepositoryName"])
+    output.insert("Remote", notation.at(result, "remote"))
+    output
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+}

@@ -510,6 +510,18 @@ priv fn check_type(resource: notation.Resource, record: Record) needs { Cloud } 
     }
 }
 
+priv fn replacement_loss(record: Record) -> PlanError {
+    let loss = match record.kind {
+        "cloudflare/vectorize/VectorizeIndex" => "deletes its vectors",
+        "cloudflare/vectorize/VectorizeMetadataIndex" => "removes its indexed values until you upsert the vectors again",
+        "cloudflare/workflows/Workflow" => "deletes its instances, including those that are running",
+        "cloudflare/artifacts/ArtifactsRepository" => "deletes its commits, branches and tags",
+        "cloudflare/artifacts/ArtifactsNamespace" => "requires an empty namespace and deletes it first",
+        _ => "deletes its data",
+    }
+    PlanError { message: "Replacing ${record.id} $loss. To allow this, pass --replace ${record.id} and --override-loss-protection ${record.id}." }
+}
+
 /// Refuses a replacement that would lose data.
 pub fn check_change(
     resource: notation.Resource,
@@ -546,14 +558,7 @@ pub fn check_change(
         return
     }
     if replace && kind.protect && !fixed.is_empty() {
-        let loss = match record.kind {
-            "cloudflare/vectorize/VectorizeIndex" => "deletes its vectors",
-            "cloudflare/vectorize/VectorizeMetadataIndex" => "removes its indexed values until you upsert the vectors again",
-            "cloudflare/workflows/Workflow" => "deletes its instances, including those that are running",
-            "cloudflare/artifacts/ArtifactsNamespace" => "requires an empty namespace and deletes it first",
-            _ => "deletes its data",
-        }
-        fail PlanError { message: "Replacing ${resource.id} $loss. To allow this, pass --replace ${resource.id} and --override-loss-protection ${resource.id}." }
+        fail replacement_loss(record)
     }
     check_namespace_loss(record, if replace { Map.new() } else { params.clone() }, options.replaces(resource.id))?
 }
@@ -821,7 +826,7 @@ pub fn make_plan(
                 node.placeholder = .Some(true)
             }
         }
-        if node.replaced_dependency.is_some() && node.replace_fields.is_empty() && certain.contains(node.id) {
+        if node.replaced_dependency.is_some() && !node.replace_fields.any({ f => f.known }) && certain.contains(node.id) {
             if previous is .Some(record) {
                 check_cascade(record, kind, node.params, options)?
             }

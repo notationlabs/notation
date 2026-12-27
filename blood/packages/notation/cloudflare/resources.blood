@@ -7,6 +7,7 @@ namespace cloudflare
 pub fn kind_of(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
     match kind {
         "cloudflare/artifacts/ArtifactsNamespace" => .Some(artifacts_namespace.kind()),
+        "cloudflare/artifacts/ArtifactsRepository" => .Some(artifacts_repository.kind()),
         "cloudflare/vectorize/VectorizeIndex" => .Some(vectorize_index.kind()),
         "cloudflare/vectorize/VectorizeMetadataIndex" => .Some(metadata_index.kind()),
         "cloudflare/workers-routing/WorkersRoute" => .Some(workers_route.kind()),
@@ -42,6 +43,7 @@ pub fn create(
 ) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {
     match i.kind {
         "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.create(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.create(i)?,
         "cloudflare/vectorize/VectorizeIndex" => vectorize_index.create(i)?,
         "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.create(i)?,
         "cloudflare/workers-routing/WorkersRoute" => workers_route.create(i)?,
@@ -79,6 +81,7 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } f
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
     match i.kind {
         "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.read(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.read(i)?,
         "cloudflare/vectorize/VectorizeIndex" => vectorize_index.read(i)?,
         "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.read(i)?,
         "cloudflare/workers-routing/WorkersRoute" => workers_route.read(i)?,
@@ -129,6 +132,7 @@ pub fn update(
 pub fn delete(i: notation.Instance, dependents: Vec<notation.Dependent> = []) needs { Client } fails { notation.Fault } {
     match i.kind {
         "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.delete(i)?,
+        "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.delete(i)?,
         "cloudflare/vectorize/VectorizeIndex" => vectorize_index.delete(i)?,
         "cloudflare/vectorize/VectorizeMetadataIndex" => metadata_index.delete(i)?,
         "cloudflare/workers-routing/WorkersRoute" => workers_route.delete(i)?,

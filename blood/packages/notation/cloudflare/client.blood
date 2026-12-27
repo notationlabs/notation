@@ -127,7 +127,7 @@ priv fn is_missing(code: str) -> bool {
     let codes: Vec<str> = [
         // A KV key and a KV namespace.
         "10009", "10013",
-        // A DNS record, an Artifacts namespace or workflow, and a Vectorize index.
+        // A DNS record, an Artifacts namespace or repository, and a Vectorize index.
         "81044", "10200", "3000",
         // An R2 bucket and a custom domain.
         "10006", "10053",
@@ -155,7 +155,7 @@ priv fn can_try_later(call: Call, status: u64, code: str, message: str) -> bool 
         || text.contains("throttled your request")
     // R2 blocks the name of a deleted bucket for 60 seconds.
     let blocked = status == 409 && code == "10073"
-    let activating = call.path.contains("/artifacts/namespaces") && (code == "10305" || code == "10306")
+    let activating = call.path.contains("/artifacts/namespaces") && (code == "10302" || code == "10305" || code == "10306")
     limited || blocked || activating || (status == 503 && call.method == "GET")
 }
 

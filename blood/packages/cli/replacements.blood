@@ -241,6 +241,9 @@ priv fn check_cascade(
         fail PlanError { message: "Cannot supply credentials when replacing ${record.id}. A new instance issues new values." }
     }
     if options.replaces(record.id) { return }
+    if record.kind == "cloudflare/artifacts/ArtifactsRepository" {
+        fail replacement_loss(record)
+    }
     if kind.checks_changes {
         let _ = provider_check(ProviderCascade {
             id: record.id.clone(), previous: record.params.clone(), params: params.clone(),
