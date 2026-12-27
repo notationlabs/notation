@@ -1,0 +1,5 @@
+Package {
+    name: "inventory"
+    entry: "inventory.main"
+    deps: [Dep { name: "notation", source: .Path { path: "../../packages/notation" } }]
+}

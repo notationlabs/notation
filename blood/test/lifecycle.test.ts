@@ -1,0 +1,286 @@
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+  changes,
+  engines,
+  expectSettled,
+  using,
+  type Engine,
+} from "./helpers/checks";
+import { Project } from "./helpers/project";
+
+type Event = {
+  event: string;
+  resourceId: string;
+  decision?: string;
+  operation?: string;
+  status?: string;
+  reason?: string;
+};
+
+const events = (stdout: string): Event[] =>
+  stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+/** What a deploy says it did, in the words of a plan. */
+function done(stdout: string): string[] {
+  return events(stdout)
+    .flatMap(({ event, resourceId, decision, operation, status, reason }) => {
+      if (event === "reconciler.deploy.decision" && decision !== "noop") {
+        return [`${decision} ${resourceId}`];
+      }
+      const orphan = operation === "delete" && status === "success" && !reason;
+      return orphan ? [`delete-orphan ${resourceId}`] : [];
+    })
+    .sort();
+}
+
+const everything = [
+  "create eventbridge-bus:audit",
+  "create greeting",
+  "create limit",
+  "create mail",
+  "create photos",
+  "create settings",
+  "create sqs-queue:failed",
+  "create sqs-queue:jobs",
+];
+
+/** Each edit follows the one before it. */
+const edits: { name: string; app: string; plan: string[] }[] = [
+  { name: "create", app: "", plan: everything },
+  {
+    name: "change in place",
+    app: "visibility=60 delay=5 title=renamed greeting=hi",
+    plan: [
+      "update greeting",
+      "update mail",
+      "update settings",
+      "update sqs-queue:jobs",
+    ],
+  },
+  {
+    name: "unset an option",
+    app: "title=renamed greeting=hi",
+    plan: ["update mail", "update sqs-queue:jobs"],
+  },
+  {
+    name: "remove some",
+    app: "title=renamed greeting=hi without=mail without=limit without=audit",
+    plan: [
+      "delete-orphan eventbridge-bus:audit",
+      "delete-orphan limit",
+      "delete-orphan mail",
+    ],
+  },
+  {
+    name: "add one back and remove another",
+    app: "title=renamed greeting=hi without=limit without=audit without=jobs",
+    plan: [
+      "create mail",
+      "delete-orphan sqs-queue:failed",
+      "delete-orphan sqs-queue:jobs",
+    ],
+  },
+];
+
+describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
+  test("each deploy of an app's life does what plan said", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    for (const { name, app, plan } of edits) {
+      cloud.resetRequests();
+      const planned = await project.plan(app, ...using(engine));
+      expect(changes(planned), name).toEqual(plan);
+      expect(cloud.writes, `writes by the plan to ${name}`).toEqual([]);
+
+      const { stdout } = await project.deploy(app, "--json", ...using(engine));
+      expect(done(stdout), name).toEqual(plan);
+      await expectSettled(project, app);
+    }
+
+    await project.destroy(edits.at(-1)!.app, ...using(engine));
+    expect(cloud.inventory()).toEqual([]);
+    expect(project.records()).toEqual([]);
+    expect(project.holder()).toBeNull();
+
+    cloud.resetRequests();
+    await project.destroy(edits.at(-1)!.app, ...using(engine));
+    expect(cloud.writes).toEqual([]);
+    await project.deploy("", ...using(engine));
+    await expectSettled(project);
+  });
+
+  test("a change that can't be made in place replaces the resource", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    await project.deploy("", ...using(engine));
+    const before = [...cloud.sqs.keys()];
+
+    const app = "fifo key=welcome";
+    const planned = await project.plan(app, ...using(engine));
+    expect(changes(planned)).toEqual([
+      "replace greeting",
+      "replace sqs-queue:failed",
+      "replace sqs-queue:jobs",
+    ]);
+    await project.deploy(app, ...using(engine));
+    await expectSettled(project, app);
+    expect([...cloud.sqs.keys()].every((url) => url.endsWith(".fifo"))).toBe(
+      true,
+    );
+    expect([...cloud.sqs.keys()]).not.toEqual(expect.arrayContaining(before));
+    expect([...cloud.namespaces.values()][0]!.keys).toEqual(
+      new Map([
+        ["limit", "10"],
+        ["welcome", "hello"],
+      ]),
+    );
+  });
+
+  test("a deploy repairs what someone changed or deleted in the cloud", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    await project.deploy("", ...using(engine));
+    const jobs = [...cloud.sqs.keys()].find((url) => url.includes("jobs"))!;
+    cloud.sqs.get(jobs)!.VisibilityTimeout = "99";
+    cloud.buses.clear();
+
+    cloud.resetRequests();
+    await project.deploy("", "--no-drift-detection", ...using(engine));
+    expect(cloud.writes).toEqual([]);
+
+    const planned = await project.plan("", ...using(engine));
+    expect(changes(planned)).toEqual([
+      "drift-recreate eventbridge-bus:audit",
+      "drift-update sqs-queue:jobs",
+    ]);
+    await project.deploy("", ...using(engine));
+    expect(cloud.sqs.get(jobs)!.VisibilityTimeout).toBe("30");
+    await expectSettled(project);
+  });
+
+  test("a requested replacement needs the hash and the override", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    await project.deploy("", ...using(engine));
+    const before = [...cloud.queues.keys()];
+
+    const replace = (target: string, ...flags: string[]) =>
+      project.run([
+        ...["deploy", "--live", "--no-compile", ...using(engine)],
+        ...["--replace", target, ...flags],
+      ]);
+    const override = ["--override-loss-protection", "mail"];
+    cloud.resetRequests();
+    for (const [target, flags] of [
+      ["mail", override],
+      ["mail@00000000", override],
+      ["nothing@00000000", []],
+    ] as const) {
+      const refused = await replace(target, ...flags);
+      expect(refused.code, target).toBe(1);
+      expect(refused.stderr).toContain(target.split("@")[0]);
+    }
+
+    const planned = await project.plan(
+      "",
+      ...using(engine),
+      ...["--replace", "mail", ...override],
+    );
+    expect(changes(planned)).toEqual(["replace mail"]);
+    const hash = planned.find((node) => node.id === "mail")!.instanceHash;
+    const unprotected = await replace(`mail@${hash}`);
+    expect(unprotected.code).toBe(1);
+    expect(unprotected.stderr).toContain("--override-loss-protection");
+    expect(cloud.writes).toEqual([]);
+
+    const replaced = await replace(`mail@${hash}`, ...override);
+    expect(replaced.stderr).not.toContain("failed");
+    expect(replaced.code).toBe(0);
+    expect([...cloud.queues.keys()]).not.toEqual(before);
+    await expectSettled(project);
+  });
+});
+
+describe.concurrent("without --live", () => {
+  test("an app's life calls no cloud", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    // The local preview has to work before anyone has an account.
+    const env = {
+      AWS_REGION: undefined,
+      AWS_ACCESS_KEY_ID: undefined,
+      AWS_SECRET_ACCESS_KEY: undefined,
+      CLOUDFLARE_API_TOKEN: undefined,
+    };
+    const plan = async (app: string) =>
+      changes(
+        JSON.parse((await project.ok(["plan", "--json"], { app, env })).stdout)
+          .nodes,
+      );
+    for (const { name, app, plan: expected } of edits) {
+      expect(await plan(app), name).toEqual(expected);
+      const { stdout } = await project.ok(["deploy", "--json"], { app, env });
+      expect(done(stdout), name).toEqual(expected);
+      expect(await plan(app), `after ${name}`).toEqual([]);
+    }
+    const { stdout } = await project.ok(["destroy", "--pretty"], { env });
+    expect(stdout).toContain("This made no cloud calls.");
+    expect(await project.fakeState()).toEqual([]);
+    expect(cloud.requests).toEqual([]);
+    expect(await readdir(join(project.dir, ".notation"))).not.toContain(
+      "workflows.db",
+    );
+  });
+
+  test("the preview and the live deployment keep separate state", async () => {
+    await using project = await Project.create();
+    await project.ok(["deploy"]);
+    expect(changes(await project.plan())).toEqual(everything);
+    await project.deploy();
+    await project.ok(["destroy"]);
+    await expectSettled(project);
+  });
+});
+
+describe.concurrent("stages and directories", () => {
+  test("a stage doesn't see or delete another stage's resources", async () => {
+    await using project = await Project.create();
+    const prod = "title=prod mail=prod photos=prod-photos";
+    await project.deploy();
+    await project.deploy(prod, "--stage", "prod");
+    const both = project.cloud.inventory();
+    expect(changes(await project.plan())).toEqual([]);
+
+    await project.destroy(prod, "--stage=prod");
+    expect(project.cloud.inventory()).toHaveLength(both.length / 2);
+    await expectSettled(project);
+  });
+
+  test("a command works from a subdirectory and through --config", async () => {
+    await using project = await Project.create();
+    await project.deploy();
+    const nested = join(project.dir, "infra/nested");
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, "queue.blood"), "");
+
+    const args = ["plan", "--live", "--json"];
+    const below = await project.ok(args, { cwd: nested });
+    expect(changes(JSON.parse(below.stdout).nodes)).toEqual([]);
+
+    const config = join(project.dir, "package.blood");
+    const outside = await project.ok([...args, "--config", config], {
+      cwd: "/",
+    });
+    expect(changes(JSON.parse(outside.stdout).nodes)).toEqual([]);
+    // A usage error in the project's process keeps its exit code.
+    expect((await project.run(["plan", "--nope"], { cwd: nested })).code).toBe(
+      2,
+    );
+  });
+});

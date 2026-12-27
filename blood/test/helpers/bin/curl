@@ -1,0 +1,23 @@
+#!/bin/sh
+# Sends the CLI's requests to the fake cloud. The other arguments reach the
+# real curl, so its signing, variables and forms are part of the test.
+n=$#
+host=
+while [ "$n" -gt 0 ]; do
+  arg=$1
+  shift
+  n=$((n - 1))
+  case "$arg" in
+    https://*)
+      rest=${arg#https://}
+      host=${rest%%/*}
+      arg="$FAKE_CLOUD/${rest#*/}"
+      ;;
+  esac
+  set -- "$@" "$arg"
+done
+if [ -z "$host" ]; then
+  echo "fake curl: no https:// address in the arguments" >&2
+  exit 2
+fi
+exec "$REAL_CURL" "$@" --header "x-fake-host: $host"

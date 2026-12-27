@@ -1,0 +1,9 @@
+#!/bin/sh
+# Hands over the app that the setup compiled, so that a test of plan or
+# destroy doesn't wait for the compiler.
+if [ "$1 $2 $3" = "build --dev -o" ]; then
+  mkdir -p "$(dirname "$4")"
+  exec cp "$(dirname "$0")/inventory" "$4"
+fi
+echo "fake blood: unexpected arguments: $*" >&2
+exit 1

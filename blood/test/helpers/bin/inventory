@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for the compiled app in each project. macOS sometimes kills a
+# program that has just been copied or linked, so the program stays in place.
+exec "$FIXTURE_PROGRAM"
