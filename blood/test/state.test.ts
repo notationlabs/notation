@@ -110,18 +110,22 @@ describe.concurrent("a damaged store", () => {
     await expectRefused(project, /workflows\.db/);
   });
 
-  test("a directory that can't be written", async () => {
-    await using project = await Project.create();
-    const file = join(project.dir, "locked/state.db");
-    await mkdir(join(project.dir, "locked"));
-    await chmod(join(project.dir, "locked"), 0o500);
-    const { code, stderr } = await project.run(commands[1]!, {
-      env: { NOTATION_DATABASE_PATH: file },
-    });
-    expect(code).toBe(1);
-    expect(stderr).toContain("locked/state.db");
-    expect(project.cloud.writes).toEqual([]);
-  });
+  // Root can write to any directory.
+  test.skipIf(process.getuid?.() === 0)(
+    "a directory that can't be written",
+    async () => {
+      await using project = await Project.create();
+      const file = join(project.dir, "locked/state.db");
+      await mkdir(join(project.dir, "locked"));
+      await chmod(join(project.dir, "locked"), 0o500);
+      const { code, stderr } = await project.run(commands[1]!, {
+        env: { NOTATION_DATABASE_PATH: file },
+      });
+      expect(code).toBe(1);
+      expect(stderr).toContain("locked/state.db");
+      expect(project.cloud.writes).toEqual([]);
+    },
+  );
 
   test("a full record of a deploy survives a failed one", async () => {
     await using project = await Project.create();

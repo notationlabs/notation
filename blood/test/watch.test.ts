@@ -40,7 +40,7 @@ describe.concurrent("watch", () => {
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
-    await watch.done;
+    expect((await watch.done).code).toBe(130);
     expect(project.holder()).toBeNull();
     await expectSettled(project, "visibility=60");
   });

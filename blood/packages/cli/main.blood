@@ -279,7 +279,7 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
-    std.sys.Signals, std.os.Libc
+    Interrupts
 } fails { CliError, EngineError } {
     if !Cloud.from_graph() && !wanted.stateless && request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph {
         let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
@@ -308,7 +308,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
 
 priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
-    std.sys.Signals, std.os.Libc
+    Interrupts
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -322,7 +322,7 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs 
 }
 
 priv fn execute(request: Request, wanted: notation.Manifest) needs {
-    Tools, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc
+    Tools, std.sys.Process, std.sys.Stdio, Interrupts
 } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
@@ -372,7 +372,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs {
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
     std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
-    std.sys.Signals, std.os.Libc
+    Interrupts
 } fails { CliError, EngineError } {
     if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
         if !(request.command is .Deploy | .Watch) {
@@ -439,7 +439,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -449,7 +449,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.sys.Signals, std.os.Libc
+    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -548,8 +548,28 @@ pub fn main() -> u8 needs {
         }
         choose_output(mut request)
         let stream = request.command is .Graph || (request.json && request.command is .Deploy | .Destroy)
-        provide { std.tasks.PoolTasks, Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
-            start(request)?
+        let changes = request.command is .Deploy | .Destroy | .Watch
+        if changes && request.live {
+            // On Linux a signal still ends the program from a thread that started
+            // before a watcher opened. So this one opens before the pool of
+            // tasks, and `watch_signals` has its own to read from.
+            let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else {
+                fail CliError.Failed("Could not watch for Ctrl-C")
+            }
+            defer { std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} } }
+            let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex(Asked {})
+            defer std.sync.Shared.release_mutex(move asked)
+            provide { std.tasks.PoolTasks, Progress.Stdio(stream, true), Interrupts.Watched(asked) } {
+                scope {
+                    let watch = fork { watch_signals(asked) }
+                    defer std.tasks.Task.cancel(move watch)
+                    start(request)?
+                }
+            }
+        } else {
+            provide { std.tasks.PoolTasks, Progress.Stdio(stream, changes), Interrupts.Unwatched } {
+                start(request)?
+            }
         }
         0
     } catch {
