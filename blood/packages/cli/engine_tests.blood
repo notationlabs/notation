@@ -40,6 +40,9 @@ priv fn refused(settled: str) -> bool {
 priv fn damage(app: Vec<Part>, failure: str) -> str needs { Lab } {
     let world = Lab.world()
     forget_lost(mut world)
+    // To get out of a loop, a delete is tried even if the one before it was
+    // refused. That is safe only because the cloud refuses it too.
+    world.mistakes = [m.clone() for m in world.mistakes if !m.contains("is deleted while")]
     Lab.put(world)
     let lost = untracked(world)
     if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
@@ -147,11 +150,6 @@ test "destroy leaves nothing behind, however often it is interrupted" (seed: u64
             }
             arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
             let first = run_destroy(app)
-            // Within a loop, destroy tries the next delete even after a refusal,
-            // and relies on the cloud to refuse it too if it isn't safe.
-            let tried = Lab.world()
-            tried.mistakes = [m.clone() for m in tried.mistakes if !m.contains("is deleted while")]
-            Lab.put(tried)
             let broken = damage([], first)
             arm(.None)
             let failure = run_destroy(app)
@@ -318,6 +316,28 @@ test "a create whose reply was lost is found later, even if the cloud is slow to
                 Lab.put(world)
                 assert settle(app) == ""
             }
+        }
+    }
+}
+
+test "a delete that failed keeps what the resource uses, unless the cloud protects that" {
+    provide { Simulation } {
+        // Each of the two uses the other, as `a` did before its last update.
+        let uses: Map<str, Vec<str>> = Map.new()
+        uses.insert("a", ["b"])
+        uses.insert("b", ["a"])
+        for (shape, waits) in [(Shape.Given, true), (Shape.Route, false)] {
+            let a = test_record("a", 1)
+            let b = test_record("b", 1)
+            a.kind = type_of(shape)
+            a.depends_on = .Some(["b"])
+            b.depends_on = .Some(["a"])
+            let jobs = delete_jobs([a.clone(), b.clone()], uses, Map.new(), false)
+            assert jobs[1].required.contains(0) == waits
+            assert delete_jobs([a.clone(), b.clone()], uses, Map.new(), true)[1].required.is_empty()
+            // The code makes `b` use `a` too, but that was never deployed.
+            b.depends_on = .Some([])
+            assert delete_jobs([a.clone(), b.clone()], uses, Map.new(), true)[1].required == [0]
         }
     }
 }

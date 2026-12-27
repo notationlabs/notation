@@ -41,7 +41,7 @@ With `stateless: true`, only `compile`, `graph`, `viz`, `deploy --live`, and `wa
 
 ## Live cloud safety gate
 
-Real cloud operations always require `--live`. Without `--live`, Blood commands run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
+Real cloud operations always require `--live`. Without `--live`, Blood commands run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
 
 Several commands and features require `--live` and exit with an error if it is omitted:
 
