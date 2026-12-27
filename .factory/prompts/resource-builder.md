@@ -15,8 +15,8 @@ Clone `https://github.com/notationlabs/blueprints` before you prove a fact that 
 
 Run the subagents that prove or check facts in the background, and continue with the rest of the work. Tell each one to wait for the commands that it starts, because they can stop when it ends. Give your final reply when all of them have reported and you have used their results, and stop any server that you started first.
 
-Write the `summary` of your final reply as a pull request description. Use the `pr` skill. You can't write to GitHub, so add a section "Blueprint facts", although the `pr` skill leaves such details out. An issue in the blueprints repository is made from this section, and your clone of that repository is deleted with the container. Give each fact that the blueprint lacked with its call, its conditions and the response, and add the code of the tests that prove the facts in a collapsed block.
+Write the `summary` of your final reply as a pull request description. Use the `pr` skill.
 
-The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint or in your summary.
+The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
 
-If your input has `findings`, the change already has a pull request. Read its description and comments first. The reviewer only sees your new summary, so repeat in it every fact and its evidence from the earlier ones that the change still relies on.
+If your input has `findings`, the change already has a pull request. Read its description and comments first. The reviewer only sees your new summary and notes, so repeat in them every fact and its evidence from the earlier ones that the change still relies on.

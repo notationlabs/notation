@@ -14,7 +14,7 @@ Reply with `fix` if:
 - The change has a bug.
 - The resource breaks a rule in the section "Protecting data and live resources" of `skills/implementing-a-blueprint/SKILL.md`.
 - The end-to-end tests do not cover the cases in step 5 of "Implementing a blueprint" in the same file. The job doesn't run tests with the tag `cost`, and leaves them out of the results that you get.
-- The change adds a claim about Cloudflare, in a comment or in the docs, that neither the blueprint nor the builder's summary supports.
+- The change adds a claim about Cloudflare, in a comment or in the docs, that neither the blueprint nor the builder's summary or notes support.
 
 Do not reply with `fix` because of style or wording.
 
