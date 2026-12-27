@@ -103,6 +103,12 @@ priv fn turn_of(id: str, event: str) -> Turn {
     turn
 }
 
+/// The requests that a function on Lambda gets for an event. `sim` makes its
+/// requests itself, and its tests check that they are the same as these.
+pub fn requests_in(event: str) -> Vec<notation.Request> {
+    turn_of("", event).waiting.clone()
+}
+
 /// The next request of the event, or `.None` when the event is done.
 priv fn Turn.next(mut turn: Turn) -> Option<notation.Request> {
     // The messages of a FIFO queue stay in order, so those after a failed one

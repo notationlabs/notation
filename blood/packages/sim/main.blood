@@ -208,9 +208,15 @@ priv fn queue_request(body: str, id: str, count: u64) -> notation.Request {
     notation.Request { body: body.clone(), event: notation.value(record) }
 }
 
-/// Calls the functions that are mapped to `queue`.
-priv fn deliver(manifest: notation.Manifest, queue: str, event: str, receives: u64, mut waiting: Vec<Delivery>) {
-    for function in receivers(manifest, queue) {
+/// Calls the function that is mapped to `queue`.
+priv fn deliver(
+    manifest: notation.Manifest, queue: str, event: str, receives: u64, mut waiting: Vec<Delivery>,
+) fails { SimError } {
+    let functions = receivers(manifest, queue)
+    if functions.len() > 1 {
+        fail .Failed("${std.text.join(functions, " and ")} both read $queue, and SQS gives each message to only one of them. Use a queue for each function, or an event bus.")
+    }
+    for function in functions {
         waiting.push(Delivery {
             function: function.clone(),
             request: queue_request(event, "sim-${waiting.len()}", receives),
@@ -221,7 +227,9 @@ priv fn deliver(manifest: notation.Manifest, queue: str, event: str, receives: u
 
 /// Puts a message that failed back on its queue, or on the dead-letter queue.
 /// Returns what it did.
-priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting: Vec<Delivery>) -> Option<str> {
+priv fn return_message(
+    manifest: notation.Manifest, call: Delivery, mut waiting: Vec<Delivery>,
+) -> Option<str> fails { SimError } {
     if call.caller is .Queue { id, receives } {
         return match dead_letters(manifest, id) {
             .Some((dead, most)) => {
@@ -237,7 +245,7 @@ priv fn return_message(manifest: notation.Manifest, call: Delivery, mut waiting:
                     })
                     .Some("retry  $id ${receives + 1} of $most")
                 } else {
-                    deliver(manifest, dead, call.request.body, 1, mut waiting)
+                    deliver(manifest, dead, call.request.body, 1, mut waiting)?
                     .Some("move   $dead ${call.request.body}")
                 }
             },
@@ -364,7 +372,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
                 .Delete { resource, key } => {
                     let _ = store.remove("$resource/$key")
                 },
-                .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting),
+                .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting)?,
                 .Publish { resource, source, detail_type, detail } => {
                     event_id += 1
                     let event = Event {
@@ -378,7 +386,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
                 },
             }
         }
-        let after: Option<str> = if outcome.reply is .Some(.Ok(_)) | .Some(.Http(_)) { .None } else { return_message(manifest, call, mut waiting) }
+        let after: Option<str> = if outcome.reply is .Some(.Ok(_)) | .Some(.Http(_)) { .None } else { return_message(manifest, call, mut waiting)? }
         steps.push(Step { call: move call, outcome: move outcome, after: move after })
     }
     save_store(store)?
@@ -388,7 +396,18 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
     steps
 }
 
-priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { SimError } {
+/// Adds a header. If it is there already, the values are joined as they are when
+/// they reach a function.
+priv fn add_header(mut headers: Map<str, str>, name: str, value: str) {
+    let joined = match headers.get_cloned(name) {
+        .Some(before) => "$before${if name == "cookie" { "; " } else { "," }}$value",
+        .None => value.clone(),
+    }
+    headers.insert(name.clone(), joined)
+}
+
+/// What the command line asks for.
+priv fn asked_for(args: Vec<str>) -> Asked fails { SimError } {
     let words: Vec<str> = []
     let headers: Map<str, str> = Map.new()
     let claims: Option<str> = .None
@@ -413,8 +432,12 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
             base64 = true
         } else if args[i] == "--header" || args[i] == "-H" {
             i += 1
-            let (name, value) = split_at(args.get_cloned(i) ?? fail .Usage, ":")
-            headers.insert(std.text.lower(name.trim()), value.trim())
+            let header = args.get_cloned(i) ?? fail .Usage
+            let (name, value) = split_at(header, ":")
+            if name.trim().is_empty() || !header.contains(":") {
+                fail .Usage
+            }
+            add_header(mut headers, std.text.lower(name.trim()), value.trim())
         } else {
             words.push(args[i].clone())
         }
@@ -433,7 +456,7 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
     } else if !is_method(words[0]) && words.len() != 2 {
         fail .Usage
     }
-    let steps = call(Asked {
+    Asked {
         first: words[0].clone(),
         second: words[1].clone(),
         body: words.get_cloned(2) ?? "",
@@ -442,9 +465,14 @@ priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.
         claims,
         base64,
         api,
-    })?
+    }
+}
+
+priv fn run(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { SimError } {
+    let asked = asked_for(args)?
+    let steps = call(asked)?
     if steps.is_empty() {
-        return "No matching rules on ${words[1]}"
+        return "No matching rules on ${asked.second}"
     }
     std.text.join([show_step(step) for step in steps], "\n").trim()
 }
