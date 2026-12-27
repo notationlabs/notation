@@ -23,11 +23,11 @@ const trimmedText = v.pipe(
 
 /**
  * An email address. In an `email` rule, Cloudflare also accepts text that isn't
- * an address.
+ * an address, and removes the same outer characters as in `trimmedText`.
  */
 export const emailSchema = v.pipe(
   v.string(),
-  v.regex(/^[^\s@]+@[^\s@]+$/, "It must be an email address."),
+  v.regex(/^[^\s\u0085@]+@[^\s\u0085@]+$/, "It must be an email address."),
 );
 
 // `exactOptional` refuses a member that is set to `undefined`. The read leaves
@@ -57,9 +57,10 @@ const ruleKinds = {
     domain: v.pipe(
       v.string(),
       // Cloudflare also accepts `@example.com` and `*.example.com`, and stores
-      // them as they are.
+      // them as they are. It removes the same outer characters as in
+      // `trimmedText`.
       v.regex(
-        /^[^\s@*.]+(\.[^\s@*.]+)*$/,
+        /^[^\s\u0085@*.]+(\.[^\s\u0085@*.]+)*$/,
         "It must be a domain, such as example.com, without an @ or a *.",
       ),
     ),

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { AccessPolicyUpdateParams } from "src/resources/access";
 import { accountId, api, describeE2e, runPrefix, useProject } from "../e2e";
+import { accessIpRanges } from "../fixtures/access-ip-ranges";
 
 type CloudflarePolicy = {
   id: string;
@@ -298,6 +299,30 @@ describeE2e("AccessPolicy", () => {
       include: ["x", "x", "\ufeffx\ufeff"].map((id) => ({
         login_method: { id },
       })),
+    });
+
+    expect(
+      await send({
+        include: [
+          { email: { email: "\u0085a@example.com\u0085" } },
+          { email: { email: " a@example.com " } },
+          { email_domain: { domain: "\u0085example.com\u0085" } },
+          { email_domain: { domain: " example.com " } },
+        ],
+      }),
+    ).toMatchObject({
+      include: [
+        email,
+        email,
+        { email_domain: { domain: "example.com" } },
+        { email_domain: { domain: "example.com" } },
+      ],
+    });
+
+    expect(
+      await send({ include: accessIpRanges.map(([ip]) => ({ ip: { ip } })) }),
+    ).toMatchObject({
+      include: accessIpRanges.map(([, ip]) => ({ ip: { ip } })),
     });
 
     const misread = [
