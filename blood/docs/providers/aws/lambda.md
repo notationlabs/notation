@@ -61,13 +61,15 @@ pub fn greeting() -> str needs { aws.Env } fails { aws.MissingVariable } {
 
 ```blood [infra/shop.blood]
 let page = runtime.greeting.lambda_with(env: [("TITLE", .Text("Shop"))])
-let key = notation.env(id: "api-key", key: "SHOP_API_KEY")
+let key = notation.env(id: "api-key", key: "SHOP_API_KEY", version: .Some("v1"))
 page.add_env([("API_KEY", .Secret(key))])
 ```
 
 ::
 
 Use `.Output(ref)` for another resource's output, `.Joined(parts)` for text assembled from outputs and `.Secret(key)` for a [credential](../../core/secrets.md). Use a different name for each binding. Lambda limits the serialized environment to 4,096 bytes. `aws.Env.get` fails with `aws.MissingVariable` for a name outside the declaration.
+
+With a [credential](../../core/secrets.md), state records the source and version. Changing a different variable preserves the current secret in Lambda. Drift detection can see that a key disappeared. It cannot tell that someone replaced the value under the same key. To restore that value, change the credential version and deploy again.
 
 The simulator can read text bindings. It stops when a handler asks it for an unresolved output or a credential. Use a test value in the declaration for that exercise.
 

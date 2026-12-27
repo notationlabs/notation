@@ -515,7 +515,7 @@ priv fn update(
     if generated_file(resource.kind) {
         FrontEnd.write_file(resource, params)?
     }
-    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent)) }
+    try { Cloud.update(sent, changed, previous)? } catch { fault => fail failed(i, "update", scrub_fault(fault, sent, i)) }
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")

@@ -158,16 +158,63 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
                     out.insert("VpcConfig", vpc)
                 }
             }
-            if out.contains("Environment") {
-                // Lambda also returns errors here.
-                let variables: Map<str, std.json.Value> = Map.new()
-                variables.insert("Variables", notation.at(config, "Environment.Variables"))
-                out.insert("Environment", notation.value(variables))
+            if out.contains("Environment") || i.params.contains("Environment") {
+                out.insert("Environment", read_environment(i, config)?)
             }
             return out
         }
     }
     fail .Refused("Lambda function $name is still pending after ${notation.MAX_OPERATION_ATTEMPTS} attempts")
+}
+
+priv fn variables(config: std.json.Value) -> Map<str, std.json.Value> fails { notation.Fault } {
+    if !notation.at(config, "Environment.Error").is_null() {
+        fail .Refused("Lambda could not read the environment variables. Check the function's encryption key and permissions.")
+    }
+    notation.members(notation.at(config, "Environment.Variables"))
+}
+
+// GetFunction includes the plaintext. A read may reach the plan, state
+// or operation history, so keep only the marker for a present credential.
+priv fn read_environment(i: notation.Instance, config: std.json.Value) -> std.json.Value fails { notation.Fault } {
+    let desired = notation.members(notation.at(i.params.get_cloned("Environment") ?? .Null, "Variables"))
+    let found = variables(config)?
+    let values: Map<str, std.json.Value> = Map.new()
+    for key in found.keys_view() {
+        let value = desired.get_cloned(key) ?? .Null
+        if value.get_view("$$credential").is_some() {
+            values.insert(key.clone(), value.clone())
+        } else if value.as_str().is_some() {
+            values.insert(key.clone(), found.get_cloned(key) ?? .Null)
+        } else {
+            values.insert(key.clone(), notation.value("[undeclared]"))
+        }
+    }
+    environment(values)
+}
+
+priv fn environment(values: Map<str, std.json.Value>) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("Variables", notation.value(values))
+    notation.value(fields)
+}
+
+// UpdateFunctionConfiguration replaces every variable. Copy unchanged
+// credentials from the function, inside the provider call only.
+pub fn inherit_environment(i: notation.Instance) -> notation.Instance needs { aws.Client } fails { notation.Fault } {
+    let values = notation.members(notation.at(i.params.get_cloned("Environment") ?? .Null, "Variables"))
+    let keys = [key.clone() for key in values.keys_view() if (values.get_cloned(key) ?? .Null).get_view("$$credential").is_some()]
+    if keys.is_empty() { return i.clone() }
+    let name = i.text("FunctionName")
+    let result = lambda("GET", "$API/$name", Map.new())?
+    let current = variables(notation.at(result, "Configuration"))?
+    for key in keys {
+        let value = current.get_cloned(key) ?? fail .Refused("Lambda $name no longer has $key. Run deploy again with drift detection.")
+        values.insert(key.clone(), move value)
+    }
+    let sent = i.clone()
+    sent.params.insert("Environment", environment(values))
+    sent
 }
 
 priv fn check_environment(i: notation.Instance) fails { notation.Fault } {

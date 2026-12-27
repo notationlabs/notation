@@ -260,12 +260,12 @@ priv fn create(
                     }
                 }
                 restore(i.id, restore_to)?
-                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent))
+                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent, i))
             },
             notation.Fault.Unknown(text) => {
                 let possible = can_recover(kind, record)
                 if !possible || attempts >= CREATE_ATTEMPTS {
-                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent))
+                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent, i))
                 }
                 std.time.sleep(std.time.millis(1000))
                 let existing = lookup(kind, record, true) catch { fault => fail failed(i, "create", fault) }
@@ -277,11 +277,11 @@ priv fn create(
             },
             fault => {
                 restore(i.id, prior)?
-                fail failed(i, "create", scrub_fault(fault, sent))
+                fail failed(i, "create", scrub_fault(fault, sent, i))
             },
         }
         record.output = creation_output(i, move result.output) catch {
-            fault => fail failed(i, "create", scrub_fault(fault, sent)),
+            fault => fail failed(i, "create", scrub_fault(fault, sent, i)),
         }
         for (name, value) in entries(record.params) {
             record.output.insert(name.clone(), value.clone())

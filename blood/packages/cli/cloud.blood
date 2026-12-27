@@ -133,6 +133,9 @@ pub layer Cloud.Live(move paths: cloudflare.container_image.DockerPaths): Cloud 
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
         if is_cloudflare(i) {
             cloudflare.update(provider_input(i), changed)?
+        } else if i.kind == "aws/lambda/LambdaFunction" && changed.contains("Environment") {
+            let sent = aws.function.inherit_environment(provider_input(i))?
+            aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent, i) }
         } else if !is_file(i) {
             aws.update(provider_input(i), changed)?
         }
