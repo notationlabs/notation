@@ -9,7 +9,7 @@ Find the zone ID on the zone's overview page. Give Notation the full DNS name, i
 ```blood [infra/dns.blood]
 let _ = cloudflare.dns_record(
     id: "record:www",
-    zone_id: zone,
+    zone_id: zone.clone(),
     name: "www.example.com",
     value: .A("192.0.2.1"),
     proxied: .Some(true),
@@ -25,7 +25,7 @@ The variant of `cloudflare.DnsValue` determines the record type and the fields y
 ```blood [infra/dns.blood]
 let _ = cloudflare.dns_record(
     id: "record:mail",
-    zone_id: zone,
+    zone_id: zone.clone(),
     name: "example.com",
     value: .Mx { priority: 10, host: "mail.example.com" },
     ttl: .Some(300),
