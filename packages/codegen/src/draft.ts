@@ -26,6 +26,7 @@ import {
   kebab,
   literal,
   lowerFirst,
+  wordsToKey,
   pascal,
   wrap,
 } from "./code.ts";
@@ -951,7 +952,7 @@ function dependenciesOf(
     }
 
     dependencies.push({
-      key: lowerFirst(related.name),
+      key: wordsToKey(related.name),
       className: resourceName(other),
       module: module.replace(/\.ts$/, ""),
       gives,

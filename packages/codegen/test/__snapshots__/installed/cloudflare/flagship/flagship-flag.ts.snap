@@ -1,0 +1,645 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateFlagInput,
+  UpdateFlagInput,
+  GetFlagOutput,
+} from "@notation/blueprints-cloudflare/flagship";
+import { values } from "@notation/blueprints-cloudflare/flagship/flag";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { flagship } from "src/api/flagship";
+
+export type FlagshipFlagKey = {
+  AccountId: string;
+  AppId: string;
+  Key: string;
+};
+
+export type FlagshipFlagCreateParams = {
+  AccountId: string;
+  AppId: string;
+  Key: string;
+  Enabled: boolean;
+  DefaultVariation: string;
+  Variations: Record<string, unknown>;
+  Rules: v.InferOutput<(typeof flagshipFlagItems)["Rules"]["value"]>;
+  Description?: string;
+  Metadata?: Record<string, unknown>;
+  Public?: boolean;
+};
+
+export type FlagshipFlagUpdateParams = {
+  Enabled: boolean;
+  DefaultVariation: string;
+  Variations: Record<string, unknown>;
+  Rules: v.InferOutput<(typeof flagshipFlagItems)["Rules"]["value"]>;
+  Description?: string;
+  Metadata?: Record<string, unknown>;
+  Public?: boolean;
+};
+
+export type FlagshipFlagReadResult = {
+  Type?: (typeof values)["type"][number];
+  UpdatedAt?: string;
+  UpdatedBy?: string;
+};
+
+export type FlagshipFlagSchema = {
+  Key: FlagshipFlagKey;
+  CreateParams: FlagshipFlagCreateParams;
+  UpdateParams: FlagshipFlagUpdateParams;
+  ReadResult: FlagshipFlagReadResult;
+};
+
+// TODO: A flag has no identifier but its key, which is unique in its app and
+//   case-sensitive.
+// TODO: depend on cloudflare/flagship/app, which has no resource in the package
+//   yet.
+// TODO: rules[].conditions[].attribute: optional, since the validator can't
+//   check that it is required when rules[].conditions[].logical_operator is
+//   unset.
+// TODO: rules[].conditions[].operator: optional, since the validator can't
+//   check that it is required when rules[].conditions[].logical_operator is
+//   unset.
+// TODO: rules[].conditions[].value: optional, since the validator can't check
+//   that it is required when rules[].conditions[].logical_operator is unset.
+// TODO: rules[].conditions[].logical_operator: optional, since the validator
+//   can't check that it is required when rules[].conditions[].attribute is unset.
+// TODO: rules[].conditions[].clauses: optional, since the validator can't check
+//   that it is required when rules[].conditions[].logical_operator is set.
+const flagshipFlag = resource<FlagshipFlagSchema>({
+  type: "cloudflare/flagship/FlagshipFlag",
+  provider: "@notation/cloudflare/resources",
+});
+
+const flagshipFlagItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the app. It is a path parameter of every call. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: when the cloudflare/flagship/app doesn't exist, Cloudflare refuses
+  //   the call with status 404 not found.
+  // TODO: derive AppId, or leave it a param that the user sets.
+  /** The app that holds the flag. It is a path parameter of every call. */
+  AppId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 ASCII letters, digits, `-` and `_`. Case-sensitive.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Flag key cannot be empty): an empty string.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Too big: expected string to have <=64 characters): more
+  //   than 64 characters.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Flag key must contain only alphanumeric characters,
+  //   hyphens, and underscores): any character but ASCII letters, digits, `-` and
+  //   `_`.
+  /**
+   * The flag's name in its app. Evaluations and the flag's calls use it.
+   *
+   * Constraint: 1 to 64 ASCII letters, digits, `-` and `_`. Case-sensitive.
+   */
+  Key: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Invalid input: expected boolean, received null): null.
+  // TODO: A disabled flag's `default_variation` is served by `/evaluate` and
+  //   `/public/evaluate`. The OFREP routes, authenticated and public, answer with
+  //   the reason `DISABLED` and no value, so an OFREP client serves the default
+  //   of its own code.
+  /** Whether the flag's rules apply. A disabled flag serves `default_variation`. */
+  Enabled: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: check: A key of `variations`.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/flagship/apps/{app_id}/flags, PUT
+  //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} with invalid
+  //   input (Validation error: default_variation '{name}' must be a key in
+  //   variations. Available: {names}): a name that isn't a key of `variations`,
+  //   on a create or PUT.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} with invalid
+  //   input (Default variation must be a key in variations): a name that isn't a
+  //   key of the flag's `variations`, on a PATCH.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Invalid input: expected string, received null): null.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: default_variation cannot be empty): an empty string.
+  /**
+   * The variation that is served when the flag is disabled or no rule matches.
+   *
+   * Constraint: A key of `variations`.
+   */
+  DefaultVariation: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: At least one entry. Names are 1 to 64 ASCII letters, digits,
+  //   `-` and `_`. Every value is a boolean, a string, a number, or a JSON object
+  //   or array, all of the same type, and at most 10,240 bytes of UTF-8 as JSON.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: variations must contain at least one variation): an
+  //   empty map.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation '{name}' is {type}, expected {expected}. All
+  //   variations must be the same type): values of different types.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation '{name}' has an unsupported value (must be
+  //   boolean, string, number, or json object/array)): a null value.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation '{name}' exceeds the 10KB size limit): a value
+  //   of more than 10,240 bytes of UTF-8 as JSON.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation name '{name}' must be 64 characters or fewer):
+  //   a name of more than 64 characters.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation name '{name}' must contain only alphanumeric
+  //   characters, hyphens, or underscores): a name with another character than
+  //   ASCII letters, digits, `-` and `_`.
+  // TODO: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} with invalid
+  //   input (Validation error: rules[{index}].serve_variation '{name}' must be a
+  //   key in variations): a PUT that leaves out a variation that a rule serves.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Variation name '{name}' must contain only alphanumeric
+  //   characters, hyphens, or underscores): an empty name.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Numbers are stored as IEEE 754 doubles, so an integer above 2^53
+  //   loses precision and `1.50` reads back as `1.5`. The keys of JSON objects
+  //   read back in the order sent.
+  /**
+   * The values that the flag can serve, by name.
+   *
+   * Constraint: At least one entry. Names are 1 to 64 ASCII letters, digits, `-` and `_`. Every value is a boolean, a string, a number, or a JSON object or array, all of the same type, and at most 10,240 bytes of UTF-8 as JSON.
+   */
+  Variations: {
+    propertyType: "param",
+    presence: "required",
+    value: v.record(v.string(), v.unknown()),
+  },
+  // TODO: check: Priorities are unique. A rule without conditions can't have a
+  //   lower priority number than a rule with conditions.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Rules with empty conditions must come after rules with
+  //   conditions): a rule without conditions with a lower priority number than a
+  //   rule with conditions.
+  // TODO: Cloudflare refuses two entries with the same priority, with invalid
+  //   input (Validation error: Duplicate rule priorities are not allowed).
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: A rule or condition with an unknown property is refused, unlike an
+  //   unknown property of the flag.
+  // TODO: Two rules without conditions are accepted, even without rollouts,
+  //   where the second can never be reached.
+  // TODO: Raising a rule's percentage keeps the contexts that it already
+  //   served, and deleting and recreating the flag with the same key and rules
+  //   keeps their buckets.
+  // TODO: rules[].priority: check: A unique integer of at least 1.
+  // TODO: rules[].priority: Cloudflare refuses in every call that sets it with
+  //   invalid input (Validation error: priority must be at least 1): a number
+  //   below 1.
+  // TODO: rules[].priority: Cloudflare refuses in every call that sets it with
+  //   invalid input (Validation error: Invalid input: expected int, received
+  //   number): a number with a fraction.
+  // TODO: rules[].conditions: A missing attribute never matches, not even with
+  //   `not_equals` or `not_in`. A `null` attribute matches only those two
+  //   operators.
+  // TODO: rules[].conditions: `has` and `not_has` need a list in the context.
+  //   The other operators don't match a list or an object, including `not_equals`
+  //   and `not_in`.
+  // TODO: rules[].conditions[].attribute: check: 1 to 64 characters.
+  // TODO: rules[].conditions[].attribute: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: attribute cannot be empty):
+  //   an empty string.
+  // TODO: rules[].conditions[].attribute: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: Too big: expected string to
+  //   have <=64 characters): more than 64 characters.
+  // TODO: rules[].conditions[].attribute: required when
+  //   rules[].conditions[].logical_operator is unset, which the schema may not
+  //   check.
+  // TODO: rules[].conditions[].attribute: accepted only when
+  //   rules[].conditions[].logical_operator is unset.
+  // TODO: rules[].conditions[].operator: required when
+  //   rules[].conditions[].logical_operator is unset, which the schema may not
+  //   check.
+  // TODO: rules[].conditions[].operator: accepted only when
+  //   rules[].conditions[].logical_operator is unset.
+  // TODO: rules[].conditions[].value: check: A list for `in` and `not_in`, and
+  //   a string, number or boolean for the other operators. A string outside a
+  //   list is at most 256 characters.
+  // TODO: rules[].conditions[].value: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: condition value must be 256
+  //   characters or fewer): a string of more than 256 characters.
+  // TODO: rules[].conditions[].value: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: value is required): null.
+  // TODO: rules[].conditions[].value: Cloudflare refuses when
+  //   rules[].conditions[].operator is in or not_in in every call that sets it
+  //   with invalid input (Validation error: must be an array for '{operator}'
+  //   operator): a value that isn't a list.
+  // TODO: rules[].conditions[].value: Cloudflare refuses when
+  //   rules[].conditions[].operator is equals or not_equals or greater_than or
+  //   less_than or greater_than_or_equals or less_than_or_equals or contains or
+  //   starts_with or ends_with or has or not_has in every call that sets it with
+  //   invalid input (Validation error: must be a scalar for '{operator}'
+  //   operator): a list or an object.
+  // TODO: rules[].conditions[].value: required when
+  //   rules[].conditions[].logical_operator is unset, which the schema may not
+  //   check.
+  // TODO: rules[].conditions[].value: accepted only when
+  //   rules[].conditions[].logical_operator is unset.
+  // TODO: rules[].conditions[].value: A value of the wrong type is stored, and
+  //   evaluations don't report an error. An ordering operator with a string that
+  //   isn't a date, such as `"abc"`, never matched. It counts `true` as 1.
+  //   `contains`, `starts_with` and `ends_with` match a number or boolean as
+  //   text.
+  // TODO: rules[].conditions[].case_sensitive: check: Can't be false for the
+  //   ordering operators.
+  // TODO: rules[].conditions[].case_sensitive: Cloudflare refuses when
+  //   rules[].conditions[].operator is greater_than or less_than or
+  //   greater_than_or_equals or less_than_or_equals in every call that sets it
+  //   with invalid input (Validation error: case_sensitive cannot be false for
+  //   '{operator}' operator): false.
+  // TODO: rules[].conditions[].case_sensitive: accepted only when
+  //   rules[].conditions[].logical_operator is unset.
+  // TODO: rules[].conditions[].case_sensitive: With `case_sensitive: false`,
+  //   strings are lowercased before the comparison, without full Unicode case
+  //   folding, so `SS` doesn't match `ß`. `equals 1` matches the string "1" with
+  //   either setting.
+  // TODO: rules[].conditions[].logical_operator: required when
+  //   rules[].conditions[].attribute is unset, which the schema may not check.
+  // TODO: rules[].conditions[].logical_operator: accepted only when
+  //   rules[].conditions[].attribute is unset.
+  // TODO: rules[].conditions[].clauses: check: At least one. Groups nest at
+  //   most five deep.
+  // TODO: rules[].conditions[].clauses: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: must contain at least one
+  //   clause): an empty list.
+  // TODO: rules[].conditions[].clauses: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: logical condition nesting
+  //   cannot exceed 5 levels): groups nested more than five deep.
+  // TODO: rules[].conditions[].clauses: required when
+  //   rules[].conditions[].logical_operator is set, which the schema may not
+  //   check.
+  // TODO: rules[].conditions[].clauses: accepted only when
+  //   rules[].conditions[].logical_operator is set.
+  // TODO: rules[].serve_variation: check: A key of `variations`.
+  // TODO: rules[].serve_variation: Cloudflare refuses in every call that sets
+  //   it with invalid input (Validation error: rules[{index}].serve_variation
+  //   '{name}' must be a key in variations): a name that isn't a key of
+  //   `variations`.
+  // TODO: rules[].rollout.percentage: check: 0 to 100, with at most two decimal
+  //   places.
+  // TODO: rules[].rollout.percentage: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: Too small: expected number to
+  //   be >=0): a number below 0.
+  // TODO: rules[].rollout.percentage: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: Too big: expected number to
+  //   be <=100): a number above 100.
+  // TODO: rules[].rollout.percentage: Cloudflare refuses in every call that
+  //   sets it with invalid input (Validation error: Invalid number: must be a
+  //   multiple of 0.01): a number with more than two decimal places.
+  // TODO: rules[].rollout.attribute: check: 1 to 64 characters.
+  // TODO: rules[].rollout.attribute: Cloudflare refuses in every call that sets
+  //   it with invalid input (Validation error: attribute cannot be empty): an
+  //   empty string.
+  // TODO: rules[].rollout.attribute: Cloudflare refuses in every call that sets
+  //   it with invalid input (Validation error: Too big: expected string to have
+  //   <=64 characters): more than 64 characters.
+  // TODO: rules[].rollout.attribute: A bucketing path of six segments is
+  //   accepted on write and counts as missing, so each evaluation gets a random
+  //   bucket.
+  // TODO: rules[].rollout.attribute: If the bucketing attribute is a list or an
+  //   object, the rule fails and evaluation goes on to the next rule.
+  /**
+   * The targeting rules. The matching rule with the lowest `priority` decides.
+   *
+   * Constraint: Priorities are unique. A rule without conditions can't have a lower priority number than a rule with conditions.
+   */
+  Rules: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The evaluation order. Lower numbers are evaluated first.
+         *
+         * Constraint: A unique integer of at least 1.
+         */
+        priority: v.pipe(v.number(), v.integer()),
+        /** The conditions that the context must meet. An empty list matches every context. */
+        conditions: v.array(
+          v.object({
+            /**
+             * The context attribute to compare. A dot path reads a nested attribute.
+             *
+             * Constraint: 1 to 64 characters.
+             */
+            attribute: v.optional(v.string()),
+            /** The comparison. */
+            operator: v.optional(
+              v.picklist(values["rules[].conditions[].operator"]),
+            ),
+            /**
+             * The value to compare with.
+             *
+             * Constraint: A list for `in` and `not_in`, and a string, number or boolean for the other operators. A string outside a list is at most 256 characters.
+             */
+            value: v.optional(v.unknown()),
+            /**
+             * Whether strings are compared with their case.
+             *
+             * Constraint: Can't be false for the ordering operators.
+             *
+             * Default: `true`.
+             */
+            case_sensitive: v.optional(v.boolean()),
+            /** Set, with `clauses`, on a group of conditions, which has none of the other properties. */
+            logical_operator: v.optional(
+              v.picklist(values["rules[].conditions[].logical_operator"]),
+            ),
+            /**
+             * The conditions or groups that a group joins.
+             *
+             * Constraint: At least one. Groups nest at most five deep.
+             */
+            clauses: v.optional(v.array(v.unknown())),
+          }),
+        ),
+        /**
+         * The variation served when the rule matches.
+         *
+         * Constraint: A key of `variations`.
+         */
+        serve_variation: v.string(),
+        /** Serves the rule's variation to only a part of the contexts that match. The others go on to the next rule. */
+        rollout: v.optional(
+          v.object({
+            /**
+             * The share of matching contexts, or the cumulative upper bound across the rules of a split.
+             *
+             * Constraint: 0 to 100, with at most two decimal places.
+             */
+            percentage: v.number(),
+            /**
+             * The context attribute that decides the bucket. `targetingKey` when left out.
+             *
+             * Constraint: 1 to 64 characters.
+             *
+             * Default: the read leaves it out.
+             */
+            attribute: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: At most 512 Unicode code points.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Too big: expected string to have <=512 characters): more
+  //   than 512 code points.
+  /**
+   * A note for operators. Evaluations don't use it.
+   *
+   * Constraint: At most 512 Unicode code points.
+   *
+   * Default: `null`.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: At most 32 entries and 2,048 bytes. Keys are 1 to 64
+  //   characters, and not a reserved JavaScript property name such as
+  //   `__proto__`. Values are strings, numbers or booleans.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: metadata must have 32 or fewer entries): more than 32
+  //   entries.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Invalid input): a value that is an object, a list or
+  //   null.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Invalid key in record): an empty key, or one of more
+  //   than 64 characters.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: metadata keys cannot use reserved JavaScript property
+  //   names): the key `__proto__`.
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: metadata exceeds 2048 byte limit): more than about 2,048
+  //   bytes of metadata.
+  // TODO: a change removes the entries that it leaves out.
+  /**
+   * Key-value data of the flag. Evaluations return it.
+   *
+   * Constraint: At most 32 entries and 2,048 bytes. Keys are 1 to 64 characters, and not a reserved JavaScript property name such as `__proto__`. Values are strings, numbers or booleans.
+   *
+   * Default: the read leaves it out.
+   */
+  Metadata: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.unknown()),
+  },
+  // TODO: Cloudflare refuses in every call that sets it with invalid input
+  //   (Validation error: Invalid input: expected boolean, received null): null.
+  // TODO: The public routes are `/public/evaluate` and
+  //   `/public/ofrep/v1/evaluate/flags` under the app's path. They answer with
+  //   the flag's value and metadata, so the metadata of a public flag is public.
+  // TODO: Without credentials, a private flag can't be told apart from a key
+  //   that has no flag, and the route that evaluates all flags returns only the
+  //   public ones.
+  // TODO: After `public` is set to false, the public route refuses the flag
+  //   within 60 seconds.
+  /**
+   * Whether anyone can evaluate the flag without credentials.
+   *
+   * Default: `false`.
+   */
+  Public: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The type of the variations, which Flagship infers from them. */
+  Type: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.type),
+  },
+  // TODO: check: ISO 8601 with milliseconds.
+  /**
+   * When the flag's content last changed.
+   *
+   * Constraint: ISO 8601 with milliseconds.
+   */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Who last changed the flag. A create with an account API token records `unknown`. */
+  UpdatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: FlagshipFlagCreateParams): CreateFlagInput => ({
+  account_id: params.AccountId,
+  app_id: params.AppId,
+  key: params.Key,
+  enabled: params.Enabled,
+  default_variation: params.DefaultVariation,
+  variations: params.Variations,
+  rules: params.Rules,
+  description: params.Description,
+  metadata: params.Metadata,
+  public: params.Public,
+});
+
+const updateRequest = (
+  key: FlagshipFlagKey,
+  params: FlagshipFlagUpdateParams,
+): UpdateFlagInput => ({
+  account_id: key.AccountId,
+  app_id: key.AppId,
+  flag_key: key.Key,
+  key: key.Key,
+  enabled: params.Enabled,
+  default_variation: params.DefaultVariation,
+  variations: params.Variations,
+  rules: params.Rules,
+  description: params.Description ?? null,
+  metadata: params.Metadata ?? null,
+  public: params.Public,
+});
+
+const keyRequest = (key: FlagshipFlagKey) => ({
+  account_id: key.AccountId,
+  app_id: key.AppId,
+  flag_key: key.Key,
+});
+
+const readParams = (output: GetFlagOutput) => ({
+  Enabled: output.enabled,
+  DefaultVariation: output.default_variation,
+  Variations: output.variations,
+  Rules: output.rules,
+  Description: output.description,
+  Metadata: output.metadata,
+  Public: output.public,
+  Type: output.type,
+  UpdatedAt: output.updated_at,
+  UpdatedBy: output.updated_by,
+});
+
+/**
+ * A feature flag in a Flagship app, with the variations that it can serve and
+ * the targeting rules that choose one.
+ *
+ * Follows the blueprint `cloudflare/flagship/flag` at version 1.0.0.
+ */
+export const FlagshipFlag = flagshipFlag
+  .defineSchema(flagshipFlagItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with status
+    //   409 already exists.
+    // TODO: Evaluations see a new flag some seconds after the call returns,
+    //   which can be more than the documented 30. Until then the old answer, or a
+    //   mix of old and new answers, can be served.
+    // TODO: Don't let the flags of an app add up to more than 25 MB. Writes
+    //   past that size are accepted. The app's blueprint records what can happen
+    //   to the app then.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/flagship/apps/{app_id}/flags leaves out type,
+    //   which no field maps. Deprecated. Flagship ignores it and infers the type
+    //   from `variations`, but refuses a value outside `boolean`, `string`,
+    //   `number` and `json`.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        await flagship.createFlag(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetFlagOutput | undefined;
+      try {
+        output = await flagship.getFlag(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, flagship.getFlag);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("FlagshipFlag was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH
+    //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} can make
+    //   the step instead of PUT
+    //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key}.
+    // TODO: A PUT or PATCH that changes nothing succeeds, keeps `updated_at`
+    //   and adds no changelog entry.
+    // TODO: A PUT ignores `If-Match`, a read has no `ETag`, and the
+    //   documentation describes no concurrency control. A PUT of an older copy of
+    //   a flag undoes the changes made since it was read, so read the flag just
+    //   before a PUT, or use PATCH, which leaves the other fields alone.
+    // TODO: Evaluations see a change some seconds after the call returns, which
+    //   can be more than the documented 30. Until then the old answer, or a mix
+    //   of old and new answers, can be served.
+    // TODO: the request of PUT
+    //   /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} leaves out
+    //   type, which no field maps. Deprecated. Flagship ignores it and infers the
+    //   type from `variations`, but refuses a value outside `boolean`, `string`,
+    //   `number` and `json`.
+    update: async (key, _patch, params) => {
+      try {
+        await flagship.updateFlag(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Evaluations see a delete some seconds after the call returns, which
+    //   can be more than the documented 30. Until then the old answer, or a mix
+    //   of old and new answers, can be served.
+    delete: async (key) => {
+      try {
+        await flagship.deleteFlag(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, flagship.deleteFlag);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type FlagshipFlagInstance = InstanceType<typeof FlagshipFlag>;

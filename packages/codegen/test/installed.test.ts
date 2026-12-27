@@ -73,6 +73,8 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
+  "cloudflare/flagship/app": ["TS2307 Cannot find module 'src/api/flagship'"],
+  "cloudflare/flagship/flag": ["TS2307 Cannot find module 'src/api/flagship'"],
   "cloudflare/r2/catalog": [
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
@@ -172,8 +174,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 82 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(82);
+  it("are the 84 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(84);
   });
 
   it("include each refused blueprint", () => {

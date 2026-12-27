@@ -35,6 +35,8 @@
     "vitest": "^4.1.12"
   },
   "devDependencies": {
-    "glob": "^14.0.6"
+    "@notation/blueprints-viewer": "^0.1.0",
+    "glob": "^14.0.6",
+    "zod": "^4.6.7"
   }
 }

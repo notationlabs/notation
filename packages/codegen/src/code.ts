@@ -28,6 +28,13 @@ export function lowerFirst(name: string): string {
   return name.charAt(0).toLowerCase() + name.slice(1);
 }
 
+/** Returns a name of one or more words, such as `D1 Database`, as a key. */
+export function wordsToKey(name: string): string {
+  return lowerFirst(
+    name.replace(/[^A-Za-z0-9]+(.)/g, (_, c: string) => c.toUpperCase()),
+  );
+}
+
 /**
  * Returns a class name in camelCase, with a leading acronym in lower case,
  * so `IAM` becomes `iam`, and `APIGatewayV2` becomes `apiGatewayV2`.
