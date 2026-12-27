@@ -1,0 +1,87 @@
+namespace notation
+
+// packages/resource/test/blood-agreement.property.test.ts writes the cases,
+// with the answers that TypeScript gives.
+
+priv const CORPUS: str = "packages/notation/agreement.jsonl"
+
+/// Collects the cases where Blood gives another answer, so that one run shows
+/// all of them.
+priv fn compare(section: str, differs: std.json.Value -> Option<str>) needs {
+    std.sys.Fs, std.test.Asserts
+} fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let checked: u64 = 0
+    let wrong: Vec<str> = []
+    for line in std.sys.Fs.read_text(CORPUS)?.lines() {
+        let item = std.json.Value.parse(line)?
+        if at(item, "section").as_str() != .Some(section.clone()) {
+            continue
+        }
+        checked += 1
+        if differs(item) is .Some(answer) {
+            wrong.push("$line\n  Blood gives $answer")
+        }
+    }
+    assert checked > 0
+    if !wrong.is_empty() {
+        std.test.fail_msg("${wrong.len()} of $checked differ from TypeScript in $section\n${std.text.join(wrong, "\n")}")
+    }
+}
+
+priv fn unless(agrees: bool, answer: str) -> Option<str> {
+    if agrees { .None } else { .Some(answer.clone()) }
+}
+
+test "generated names are the ones TypeScript gives" {
+    provide { std.sys.Host } {
+        compare("names") { item =>
+            let rule = std.json.decode<NameRule>(at(item, "rule").encode()) ?? return .Some("no rule")
+            let body = name_body(rule, "my-shop", "pr-12", at(item, "id").as_str() ?? "")
+            unless(at(item, "body").as_str() == .Some(body.clone()), body)
+        }?
+    }
+}
+
+test "the same IDs are valid in both languages" {
+    provide { std.sys.Host } {
+        compare("ids") { item =>
+            let valid = is_id(at(item, "id").as_str() ?? "")
+            unless(at(item, "valid").as_bool() == .Some(valid), "$valid")
+        }?
+    }
+}
+
+test "contributions sort as they do in TypeScript" {
+    provide { std.sys.Host } {
+        compare("sorted") { item =>
+            let parts = items(at(item, "parts"))
+            parts.sort_by_key { part => contribution_order(part) }
+            let order = value(parts)
+            unless(same(order, at(item, "sorted")), order.encode())
+        }?
+    }
+}
+
+test "contributions merge and conflict as they do in TypeScript" {
+    provide { std.sys.Host } {
+        compare("merged") { item =>
+            let merged = value(Map.new<str, str>())
+            for part in items(at(item, "parts")) {
+                if conflict(merged, part, false) is .Some(path) {
+                    return unless(at(item, "conflict").as_str() == .Some(path.clone()), "a conflict at $path")
+                }
+                merged = merge(merged, part, false)
+            }
+            unless(same(merged, at(item, "value")), merged.encode())
+        }?
+    }
+}
+
+test "both languages see the same changes" {
+    provide { std.sys.Host } {
+        compare("changed") { item =>
+            let equal = same(at(item, "before"), at(item, "after"))
+            unless(at(item, "same").as_bool() == .Some(equal), "$equal")
+        }?
+    }
+}
