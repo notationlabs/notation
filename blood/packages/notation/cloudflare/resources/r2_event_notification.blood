@@ -53,7 +53,7 @@ priv fn call(
 }
 
 priv fn add(i: notation.Instance, rules: std.json.Value) -> cloudflare.Call fails { notation.Fault } {
-    call(i, "PUT", cloudflare.object([("rules", cloudflare.r2_bucket.renamed(rules, false))]))?
+    call(i, "PUT", cloudflare.object([("rules", cloudflare.r2_bucket.renamed(rules, .Api))]))?
 }
 
 priv fn empty(result: std.json.Value) -> bool {
@@ -108,15 +108,9 @@ pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation
         }
         for stored in notation.items(rules) {
             let rule = from_api(stored)
-            let found = false
-            for n in 0..wanted.len() {
-                if notation.same(rule, wanted[n]) {
-                    let _ = kept.insert(n)
-                    found = true
-                    break
-                }
-            }
-            if !found {
+            if wanted.find_index({ candidate => notation.same(candidate, rule) }) is .Some(n) {
+                let _ = kept.insert(n)
+            } else {
                 let id = notation.at(stored, "ruleId").as_str() ?? ""
                 if id.is_empty() { fail .Refused("Cloudflare did not return the ID of a rule for ${i.id}") }
                 obsolete.push(id)

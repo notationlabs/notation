@@ -123,22 +123,29 @@ pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation
 
 const MIDNIGHT: str = "T00:00:00.000Z"
 
+@derive(Copy, Eq)
+pub enum RuleFormat {
+    Api
+    Params
+    LifecycleParams
+}
+
 /// Changes the first letter of every name in the value. The API's names start
 /// with a small letter, and the params, like those in TypeScript, with a capital
 /// one.
-pub fn renamed(value: std.json.Value, capital: bool, lifecycle: bool = false) -> std.json.Value {
+pub fn renamed(value: std.json.Value, format: RuleFormat) -> std.json.Value {
     match value {
-        .List { .. } => notation.value([renamed(item, capital, lifecycle) for item in notation.items(value)]),
+        .List { .. } => notation.value([renamed(item, format) for item in notation.items(value)]),
         .Object { .. } => {
             let from = notation.members(value)
             let out: Map<str, std.json.Value> = Map.new()
             for name in from.keys_view() {
                 if name.is_empty() || !name.is_char_boundary(1) { continue }
                 let first = name[0..1]
-                let start = if capital { std.text.upper(first) } else { std.text.lower(first) }
-                let member = renamed(from.get_cloned(name) ?? .Null, capital, lifecycle)
+                let start = if format != .Api { std.text.upper(first) } else { std.text.lower(first) }
+                let member = renamed(from.get_cloned(name) ?? .Null, format)
                 // Cloudflare returns a day as its midnight.
-                if lifecycle && capital && name == "date" && member.as_str() is .Some(date) && date.ends_with(MIDNIGHT) {
+                if format == .LifecycleParams && name == "date" && member.as_str() is .Some(date) && date.ends_with(MIDNIGHT) {
                     member = notation.value(date.replace(MIDNIGHT, ""))
                 }
                 out.insert("$start${name[1..name.len()]}", member)

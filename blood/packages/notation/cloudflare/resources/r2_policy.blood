@@ -23,7 +23,7 @@ pub fn ordered(rules: Vec<std.json.Value>) -> std.json.Value {
 
 priv fn call(i: notation.Instance, method: str) -> cloudflare.Call fails { notation.Fault } {
     let body: std.json.Value = if method == "PUT" {
-        cloudflare.object([("rules", cloudflare.r2_bucket.renamed(cloudflare.param(i, "Rules"), false))])
+        cloudflare.object([("rules", cloudflare.r2_bucket.renamed(cloudflare.param(i, "Rules"), .Api))])
     } else { .Null }
     cloudflare.r2_bucket.call(i, method, if i.kind == CORS { "/cors" } else { "/lock" }, body)?
 }
@@ -59,7 +59,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
     let rules = notation.at(found, "rules")
     if i.kind == CORS && rules.is_null() { rules = notation.value<Vec<str>>([]) }
     if !rules.is_array() { fail .Refused("Cloudflare did not return the rules of ${i.id}") }
-    let value = cloudflare.r2_bucket.renamed(rules, true)
+    let value = cloudflare.r2_bucket.renamed(rules, .Params)
     let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
     out.insert("Rules", if i.kind == CORS { value } else { ordered(notation.items(value)) })
     out

@@ -39,7 +39,7 @@ priv fn to_rule(i: notation.Instance) -> std.json.Value fails { notation.Fault }
         // Cloudflare takes an empty list as a transition, but such a rule does
         // nothing.
         acts = acts || !value.is_array() || value.len() > 0
-        rule.insert("${std.text.lower(name[0..1])}${name[1..name.len()]}", cloudflare.r2_bucket.renamed(value, false))
+        rule.insert("${std.text.lower(name[0..1])}${name[1..name.len()]}", cloudflare.r2_bucket.renamed(value, .Api))
     }
     if !acts {
         fail .Refused("The lifecycle rule \"${i.text("RuleId")}\" of the bucket ${i.text("BucketName")} has no transition. Set DeleteObjectsTransition, AbortMultipartUploadsTransition or StorageClassTransitions.")
@@ -95,7 +95,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
         if !prefix.is_null() {
             out.insert("Prefix", prefix)
         }
-        let settings = notation.members(cloudflare.r2_bucket.renamed(rule, true, true))
+        let settings = notation.members(cloudflare.r2_bucket.renamed(rule, .LifecycleParams))
         for name in transitions() {
             if settings.get_cloned(name) is .Some(value) && !value.is_null() {
                 out.insert(name.clone(), value)
