@@ -226,6 +226,16 @@ The PUT replaces tags that exist, so `create` calls `getBucketTags` first and fa
 
 Cloudflare keeps the tags of a deleted bucket, and a new bucket with the name gets them. `blocksDeleteOf` makes deploy delete the tags before the bucket.
 
+### Event notifications
+
+`R2EventNotification` (`packages/cloudflare/src/resources/r2/r2-event-notification.ts`) manages all rules of a bucket for one queue. The PUT adds its rules to the rules that exist, so `create` calls `getEventNotificationRules` first and fails when the queue has rules for the bucket. `read` throws `ResourceNotFoundError` when it has none.
+
+Cloudflare can't change a rule, and refuses a new rule that overlaps an old one for the same queue. So `update` compares the stored rules with the config, deletes the rules that the config doesn't have by their `ruleId`, and then adds the missing ones. The validator of `Rules` refuses rules that overlap each other, because Cloudflare would refuse them only after `update` has deleted the old rules. For the same reason, `update` reads the rules of all queues with `listEventNotificationRules`, and fails before the delete when the bucket would have more than 100.
+
+`create`, `update` and `delete` run in `inBucketQueue`, also for different queues of a bucket. When two calls write the rules of a bucket at the same time, Cloudflare can fail one of them with `11010`, `11014`, `11018` or `11019`.
+
+Cloudflare returns the rules and their actions in the order in which they were added, and returns a missing prefix or suffix as an empty string. `deriveParams` and `read` both order them and leave out empty values, so neither counts as a change. `deriveParams` also writes `QueueId` in lower case without hyphens.
+
 ### Worker bindings
 
 When a Worker binds an `R2Bucket`, `r2Binding` (`packages/cloudflare/src/workers/worker.ts`) omits `jurisdiction` for `"default"` and wraps the binding in `all([jurisdiction, bucketName]).map(...)` when `Jurisdiction` is an `OutputRef` or `Derived`.
