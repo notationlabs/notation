@@ -12,6 +12,7 @@ import {
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { kv } from "src/api/kv";
+import { findCreated } from "src/resources/find-created";
 import { refuseReplace } from "src/resources/refuse-replace";
 import { findByTitle } from "./find-namespace";
 
@@ -87,23 +88,6 @@ const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
   namespace_id: key.NamespaceId,
 });
 
-const LOOKUP_ATTEMPTS = 5;
-const LOOKUP_INTERVAL_MS = 1_000;
-
-/**
- * Looks for the namespace that a create with an unknown outcome may have made.
- * It looks several times, because the list may not have a new namespace yet,
- * and the network failure that lost the create's response can also fail the
- * list call.
- */
-async function findCreated(account: string, title: string) {
-  for (let attempt = 1; ; attempt++) {
-    const found = await findByTitle(account, title).catch(() => undefined);
-    if (found || attempt === LOOKUP_ATTEMPTS) return found;
-    await new Promise((resolve) => setTimeout(resolve, LOOKUP_INTERVAL_MS));
-  }
-}
-
 /**
  * A Workers KV namespace. Create fails when the account has a namespace with
  * the title, in any jurisdiction. Deploy doesn't take over an existing
@@ -140,7 +124,9 @@ export const KVNamespace = kvNamespaceSchema.defineOperations({
       }
       const mapped = mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
-      const created = await findCreated(params.AccountId, params.Title);
+      const created = await findCreated(() =>
+        findByTitle(params.AccountId, params.Title),
+      );
       if (!created) throw mapped;
       return { NamespaceId: created.id };
     }

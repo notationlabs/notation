@@ -2,6 +2,7 @@ export * as access from "./access";
 export * as artifacts from "./artifacts";
 export * as containers from "./containers";
 export * as dns from "./dns";
+export * as queues from "./queues";
 export * as r2 from "./r2";
 export * as secretsStore from "./secrets-store";
 export * as tokens from "./tokens";

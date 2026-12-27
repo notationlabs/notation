@@ -268,6 +268,7 @@ export const deploy = {
           links: [
             { label: "Artifacts", slug: "providers/cloudflare/artifacts" },
             { label: "KV", slug: "providers/cloudflare/kv" },
+            { label: "Queues", slug: "providers/cloudflare/queues" },
             { label: "R2", slug: "providers/cloudflare/r2" },
             { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
           ],

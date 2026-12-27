@@ -76,11 +76,11 @@ Notation checks identifier and name uniqueness across four layers before provisi
 | AWS parent-scoped names | `claimAwsName` rejects duplicate AWS names under the same parent |
 | Provider account checks | Verifies account-unique resources without `physicalName` before creating |
 
-Declaration helpers such as `$lambda`, `lambda()`, and `$durableObject` enforce unique IDs across the deployment. `claimAwsName` helpers such as `jwtAuthorizer()` report both conflicting call sites, and Cloudflare `KVNamespace` (`Title`) and `R2Bucket` (`BucketName`) check target-account uniqueness before creating.
+Declaration helpers such as `$lambda`, `lambda()`, and `$durableObject` enforce unique IDs across the deployment. `claimAwsName` helpers such as `jwtAuthorizer()` report both conflicting call sites, and Cloudflare `KVNamespace` (`Title`), `Queue` (`QueueName`) and `R2Bucket` (`BucketName`) check target-account uniqueness before creating.
 
 ## Explicit names
 
-Top-level resources without `physicalName` (such as Cloudflare `R2Bucket` and `KVNamespace`) take their cloud name directly from `config`. Use `deployment()` from `@notation/core` to include `app` and `stage` when deploying multiple stages in one account:
+Top-level resources without `physicalName` (such as Cloudflare `R2Bucket`, `KVNamespace` and `Queue`) take their cloud name directly from `config`. Use `deployment()` from `@notation/core` to include `app` and `stage` when deploying multiple stages in one account:
 
 ```ts [infra/storage.ts]
 import { deployment } from "@notation/core";
