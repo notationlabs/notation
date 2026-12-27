@@ -1,0 +1,51 @@
+namespace cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/artifacts/artifacts-namespace.ts
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum ArtifactsJurisdiction {
+    Unrestricted
+    Us
+    Eu
+    Fedramp
+}
+
+pub struct ArtifactsOptions {
+    pub id: str
+    pub name: str
+    pub jurisdiction: ArtifactsJurisdiction = .Unrestricted
+}
+
+priv fn artifacts_name(name: str) -> bool {
+    if name.len() < 2 || name.len() > 63 || name.ends_with("-") || name.contains("..") {
+        return false
+    }
+    let first = true
+    for c in name.chars() {
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        let punctuation = c == '.' || c == '_' || c == '-'
+        if !letter && !(c >= '0' && c <= '9') && (first || !punctuation) {
+            return false
+        }
+        first = false
+    }
+    true
+}
+
+/// A namespace for Git repositories. Only an empty namespace can be deleted.
+pub fn artifacts_namespace(options: ArtifactsOptions) -> notation.Output needs { Infra } {
+    let id = notation.resource_id("cloudflare.artifacts_namespace", options.id)
+    if !artifacts_name(options.name) {
+        notation.Infra.refuse("Invalid Artifacts name for $id. Use 2 to 63 letters, digits, dots, underscores or hyphens. Start with a letter or digit, avoid two consecutive dots and leave off trailing hyphens.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("Namespace", notation.value(options.name))
+    params.insert("Jurisdiction", notation.value(options.jurisdiction))
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/artifacts/ArtifactsNamespace", params,
+        fixed: ["AccountId", "Namespace", "Jurisdiction"],
+    })
+    notation.output(id.text(), "Namespace")
+}

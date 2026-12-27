@@ -11,10 +11,17 @@ pub struct Output {
 pub struct OutputOf {
     pub resource: str
     pub name: str
+    @std.Json(omit_empty)
+    pub optional: Option<bool> = .None
 }
 
 pub fn output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone() } }
+}
+
+/// Omits the field when the dependency has no value for this output after apply.
+pub fn optional_output(resource: str, name: str) -> Output {
+    Output { of: OutputOf { resource: resource.clone(), name: name.clone(), optional: .Some(true) } }
 }
 
 /// An immutable output as it was at the start of the deploy. Only a

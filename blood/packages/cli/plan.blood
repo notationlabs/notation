@@ -136,10 +136,13 @@ priv fn resolve(
             if id == resource.id && name == notation.physical_field(resource.kind) {
                 return .Some(own_name(name))
             }
-            return .Some(match known.get_cloned(id) {
-                .Some(instance) => Cloud.output(instance, name) ?? unknown(),
-                .None => unknown(),
-            })
+            if known.get_cloned(id) is .Some(instance) {
+                let result = Cloud.output(instance, name)
+                if result.is_some() || (evaluation.apply && notation.at(of, "optional").as_bool() == .Some(true)) {
+                    return result
+                }
+            }
+            return .Some(unknown())
         }
     }
     if value.get_view("$$text") is .Some(parts) {
@@ -237,20 +240,11 @@ pub fn resolve_params(
     Inputs { config, params: out }
 }
 
-/// TypeScript's cautiousPlanParams leaves unconfigured fields unknown
-/// when deriveParams has to wait for the code or the script.
+/// MainModule depends on the code path. A subdomain and a container
+/// derive their params together when the Worker's name becomes known.
 priv fn cautious_worker_params(kind: str, mut fields: Map<str, std.json.Value>) {
-    if kind == "cloudflare/workers/WorkerScript" && (has_unknown(fields.get_cloned("CodeFilePath") ?? .Null)
-        || has_unknown(fields.get_cloned("CodeSha256") ?? .Null)) {
-        for name in ["AccountId", "MainModule", "CodeFilePath", "CodeSha256"] {
-            fields.insert(name.clone(), unknown())
-        }
-        for name in ["CompatibilityFlags", "Bindings", "Secrets", "DurableObjectNamespaces", "UnprotectedDurableObjects",
-            "BoundDurableObjects", "DurableObjectTransferSources", "Observability", "Logpush", "TailConsumers"] {
-            if !fields.contains(name) {
-                fields.insert(name.clone(), unknown())
-            }
-        }
+    if kind == "cloudflare/workers/WorkerScript" && has_unknown(fields.get_cloned("CodeFilePath") ?? .Null) {
+        fields.insert("MainModule", unknown())
     } else if kind == "cloudflare/workers/WorkerSubdomain" && !fields.contains("PreviewsEnabled")
         && has_unknown(fields.get_cloned("ScriptName") ?? .Null) {
         fields.insert("PreviewsEnabled", unknown())
@@ -523,8 +517,7 @@ pub fn check_change(
     options: DeployOptions,
     partial: bool,
 ) fails { PlanError } {
-    // TypeScript leaves every derived param unknown while a file is changing.
-    // Check the real values again in apply before replacing anything.
+    // Check incomplete fields again once apply knows their values.
     let fixed = [f.name.clone() for f in change.replace_fields if f.known && f.requested.is_none()]
     if !fixed.is_empty() && kind.keep is .Some(reason) {
         let fields = std.text.join(fixed, ", ")
@@ -533,6 +526,9 @@ pub fn check_change(
         }
     }
     let replace = change.decision.replaces()
+    if kind.protect && fixed.contains("AccountId") {
+        fail PlanError { message: "${resource.id} cannot move to another Cloudflare account. Set CLOUDFLARE_ACCOUNT_ID back or deploy to a different stage." }
+    }
     if !replace && record.kind == "cloudflare/containers/ContainerApplication"
         && record.params.get_view("Configuration") is .Some(previous)
         && params.get_view("Configuration") is .Some(desired) && !has_unknown(desired) {
@@ -545,6 +541,16 @@ pub fn check_change(
     if options.override_loss_protection.contains(resource.id) || (partial && !replace)
         || (replace && !change.replace_fields.any({ f => f.known })) {
         return
+    }
+    if replace && kind.protect && !fixed.is_empty() {
+        let loss = match record.kind {
+            "cloudflare/vectorize/VectorizeIndex" => "deletes its vectors",
+            "cloudflare/vectorize/VectorizeMetadataIndex" => "removes its indexed values until you upsert the vectors again",
+            "cloudflare/workflows/Workflow" => "deletes its instances, including those that are running",
+            "cloudflare/artifacts/ArtifactsNamespace" => "requires an empty namespace and deletes it first",
+            _ => "deletes its data",
+        }
+        fail PlanError { message: "Replacing ${resource.id} $loss. To allow this, pass --replace ${resource.id} and --override-loss-protection ${resource.id}." }
     }
     check_namespace_loss(record, if replace { Map.new() } else { params.clone() }, options.replaces(resource.id))?
 }

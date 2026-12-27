@@ -12,7 +12,9 @@ priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
         "aws/apiGateway/Stage" | "aws/apiGateway/Authorizer" => [("api", "ApiId")],
         "aws/apiGateway/LambdaIntegration" => [("api", "ApiId"), ("lambda", "IntegrationUri")],
         "aws/apiGateway/Route" => [("api", "ApiId"), ("lambdaIntegration", "Target"), ("auth", "AuthorizerId")],
-        "cloudflare/containers/ContainerApplication" | "cloudflare/workers/WorkerSubdomain" => [("script", "ScriptName")],
+        "cloudflare/containers/ContainerApplication" | "cloudflare/workers/WorkerSubdomain"
+            | "cloudflare/workflows/Workflow" => [("script", "ScriptName")],
+        "cloudflare/vectorize/VectorizeMetadataIndex" => [("index", "IndexName")],
         "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => [("namespace", "NamespaceId")],
         "cloudflare/r2/R2CustomDomain" | "cloudflare/r2/R2PublicAccess" | "cloudflare/r2/R2LifecycleRule" => [("bucket", "BucketName")],
         "cloudflare/secrets-store/SecretsStoreSecret" => [("store", "StoreId")],
@@ -46,6 +48,7 @@ priv fn provider_config(resource: notation.Resource, mut config: Map<str, std.js
         "aws/lambda/LambdaFunction" if deps.contains("zipFile") => ["CodeSha256"],
         "cloudflare/containers/ContainerApplication" if deps.contains("script") => ["ClassName"],
         "cloudflare/containers/ContainerImage" => ["Tag"],
+        "cloudflare/workflows/Workflow" if deps.contains("script") => ["ScriptVersionId"],
         "cloudflare/workers/WorkerScript" if deps.contains("code") => ["MainModule", "CodeSha256"],
         "cloudflare/r2/R2CustomDomain" | "cloudflare/r2/R2PublicAccess" | "cloudflare/r2/R2LifecycleRule"
             if deps.contains("bucket") => ["Jurisdiction"],

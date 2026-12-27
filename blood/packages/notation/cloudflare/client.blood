@@ -127,6 +127,8 @@ priv fn is_missing(code: str) -> bool {
     let codes: Vec<str> = [
         // A KV key and a KV namespace.
         "10009", "10013",
+        // An Artifacts namespace and a Vectorize index.
+        "10200", "3000",
         // An R2 bucket and a custom domain.
         "10006", "10053",
         // A Worker and a version.
@@ -153,7 +155,8 @@ priv fn can_try_later(call: Call, status: u64, code: str, message: str) -> bool 
         || text.contains("throttled your request")
     // R2 blocks the name of a deleted bucket for 60 seconds.
     let blocked = status == 409 && code == "10073"
-    limited || blocked || (status == 503 && call.method == "GET")
+    let activating = call.path.contains("/artifacts/namespaces") && (code == "10305" || code == "10306")
+    limited || blocked || activating || (status == 503 && call.method == "GET")
 }
 
 const TRIES: u64 = 30
@@ -182,10 +185,14 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
             Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
             continue
         }
+        if answer.status == 403 && call.path.starts_with("/zones/") && call.path.contains("/workers/routes") {
+            fail Failure { code, fault: .Refused("Cloudflare refused access to the Workers routes. Check the zone ID and give CLOUDFLARE_API_TOKEN Workers Routes: Edit for that zone.") }
+        }
         let place = call.path.split("?")[0].clone()
         let end = if code.is_empty() { "" } else { " ($code)" }
         let message = "${call.method} $place: $reason$end"
-        let fault: notation.Fault = if answer.status == 404 && is_missing(code) {
+        let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
+        let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(code)) {
             .NotFound(message)
         } else if answer.status >= 500 || uncertain_token_create(call, answer.status, code, reason) {
             .Unknown(message)

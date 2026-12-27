@@ -48,7 +48,7 @@ pub struct Namespace {
 }
 
 pub fn kv_namespace(options: NamespaceOptions) -> Namespace needs { Infra } {
-    let id = notation.checked_id("cloudflare.kv_namespace", options.id)
+    let id = notation.resource_id("cloudflare.kv_namespace", options.id)
     let length: u64 = 0
     for _ in options.title.chars() {
         length += 1

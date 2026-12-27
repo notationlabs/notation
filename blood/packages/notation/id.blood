@@ -1,6 +1,6 @@
 namespace notation
 
-/// The ID of a resource, 1 to 64 letters, digits, hyphens or underscores.
+/// A resource handle holds up to 64 bytes of its logical ID.
 ///
 /// `Id` is `Copy`, so a handle such as `aws.QueueNode` can be passed to
 /// several functions without `.clone()`.
@@ -40,6 +40,16 @@ pub fn checked_id(declared_by: str, text: str) -> Id needs { Infra } {
         return Id.new(text)
     }
     Infra.refuse("the ID \"$text\" of $declared_by must be $ID_RULE")
+    Id.new("invalid")
+}
+
+/// Low-level resources keep the provider ID verbatim, including a prefix
+/// such as `index:`. A service ID also becomes a binding or physical name.
+pub fn resource_id(declared_by: str, text: str) -> Id needs { Infra } {
+    if !text.is_empty() && text.len() <= 64 {
+        return Id.new(text)
+    }
+    Infra.refuse("Give $declared_by a resource ID of 1 to 64 bytes")
     Id.new("invalid")
 }
 

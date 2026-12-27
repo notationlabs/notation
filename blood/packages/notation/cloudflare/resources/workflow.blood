@@ -1,0 +1,72 @@
+namespace cloudflare.workflow
+
+// TypeScript: packages/cloudflare/src/resources/workflows/workflow.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("Schedules", notation.value<Vec<str>>([]))
+    notation.Kind {
+        primary: "WorkflowName", secondary: ["AccountId"], fixed: ["Jurisdiction"], defaults,
+        updatable: [
+            "ScriptName", "ScriptVersionId", "ClassName", "Schedules", "Limits", "Concurrency", "DefaultRetention",
+        ],
+        protect: true,
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/workflows/${cloudflare.segment(i.text("WorkflowName"))?}"
+}
+
+// ScriptVersionId triggers an update. Cloudflare chooses the Worker's
+// deployed version when the PUT runs.
+priv fn put(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let target = path(i)?
+    let _ = cloudflare.ask(cloudflare.Call {
+        method: "PUT", path: target,
+        body: cloudflare.object([
+            ("script_name", cloudflare.param(i, "ScriptName")),
+            ("class_name", cloudflare.param(i, "ClassName")),
+            ("jurisdiction", cloudflare.param(i, "Jurisdiction")),
+            ("schedules", cloudflare.param(i, "Schedules")),
+            ("limits", cloudflare.param(i, "Limits")),
+            ("concurrency", cloudflare.param(i, "Concurrency")),
+            ("default_retention", cloudflare.param(i, "DefaultRetention")),
+        ]).encode(),
+    }) catch {
+        cloudflare.Failure { code: "10002", .. } => fail .Refused("Cloudflare refused the configuration of ${i.id}. Check the cron expressions and your account's limits on concurrency, steps and retention."),
+        cloudflare.Failure { code: "10209", .. } => fail .Refused("Workflow ${i.id} exists in another jurisdiction. Cloudflare cannot move it. Deleting it also deletes its instances."),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    match (try read(i)) {
+        .Ok(_) => fail .Refused("A workflow named ${i.text("WorkflowName")} already exists in this account. Give this workflow another name."),
+        .Err(.NotFound(_)) => (),
+        .Err(fault) => fail .Refused(fault.message()),
+    }
+    put(i)?
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let result = cloudflare.api(cloudflare.Call { path: path(i)? })?
+    let out = cloudflare.key_of(i, ["AccountId", "WorkflowName"])
+    out.insert("ScriptName", notation.at(result, "script_name"))
+    out.insert("ClassName", notation.at(result, "class_name"))
+    let crons: Vec<std.json.Value> = []
+    for item in notation.items(notation.at(result, "schedules")) {
+        crons.push(cloudflare.object([("cron", notation.at(item, "cron"))]))
+    }
+    out.insert("Schedules", cloudflare.in_order_of(i, "Schedules", notation.value(crons)))
+    out
+}
+
+pub fn update(i: notation.Instance, _changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+    put(i)?
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { method: "DELETE", path: path(i)? })?
+}

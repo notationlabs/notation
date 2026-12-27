@@ -33,7 +33,7 @@ pub struct Bucket {
 }
 
 pub fn r2_bucket(options: BucketOptions) -> Bucket needs { Infra } {
-    let id = notation.checked_id("cloudflare.r2_bucket", options.id)
+    let id = notation.resource_id("cloudflare.r2_bucket", options.id)
     if options.name.len() < 3 || options.name.len() > 63 || !valid_dns_label(options.name) {
         notation.Infra.refuse("Use 3 to 63 lower-case letters, digits and internal hyphens for the name of bucket $id")
     }
