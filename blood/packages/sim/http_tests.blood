@@ -1,0 +1,177 @@
+namespace notation.sim
+
+priv fn sent_to(
+    manifest: notation.Manifest, method: str, target: str, request: notation.Request, claims: Option<str> = .None,
+) -> Result<Delivery, u64> needs { std.sys.Clock } fails { SimError } {
+    invoked(answerer(manifest, method, target, request.clone(), claims, .None)?)
+}
+
+priv fn encoded(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+test "a request has the same parts as on Lambda" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let manifest = manifest_of(.{})
+        verify.property(seed: 1, trials: 200) { mut t =>
+            let id = "x${t.utf8(6)}"
+            let query = std.text.join([
+                "${["a", "b"][t.pick(2)]}=${encoded(t.utf8(4))}" for _ in 0..t.pick(4)
+            ], "&")
+            let request = notation.Request { body: t.utf8(8), is_base64_encoded: t.bool() }
+            if t.bool() {
+                request.headers.insert("x-tenant", t.utf8(5))
+            }
+            let has_cookies = t.bool()
+            if has_cookies {
+                request.headers.insert("cookie", "a=1; b=2")
+            }
+            let cookies: Vec<str> = if has_cookies { ["a=1", "b=2"] } else { [] }
+            let found = sent_to(manifest, "GET", "/parcels/${encoded(id)}?$query", request) ?? return false
+            let .Ok(call) = found else { return false }
+            let deployed = aws.requests_in(call.request.event.encode())[0].clone()
+            call.request.path.get_cloned("id") == .Some(id)
+                && call.request.cookies == cookies && !call.request.headers.contains("cookie")
+                && std.json.encode(deployed) == std.json.encode(call.request)
+        }
+    }
+}
+
+test "the route that answers doesn't depend on the order of the routes" {
+    // Each path, and the route that API Gateway picks.
+    let expected: Vec<(str, str)> = [
+        ("/pets/dog/1", "GET /pets/dog/1"),
+        ("/pets/dog/2", "GET /pets/dog/{id}"),
+        ("/pets/cat/1", "GET /pets/{proxy+}"),
+        ("/pets/cat/1/2", "GET /pets/{proxy+}"),
+        ("/test/5", "GET /{proxy+}"),
+        ("/shop/5/tea", "GET /{a}/{b}/tea"),
+        // A route without a greedy name comes first, even if it has more names.
+        ("/pets/5/tea", "GET /{a}/{b}/tea"),
+    ]
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        for turn in 0..5 {
+            let routes = ["/pets/dog/1", "/pets/dog/{id}", "/pets/{proxy+}", "/{proxy+}", "/{a}/{b}/tea"]
+            let turned = [routes[(i + turn) % 5].clone() for i in 0..5]
+            let manifest = manifest_of(.{ routes: turned })
+            for (path, key) in expected {
+                let found = sent_to(manifest, "GET", path, .{})?
+                assert found is .Ok(call) && notation.at(call.request.event, "routeKey").as_str() == .Some(key.clone())
+            }
+        }
+    }
+}
+
+test "a long path matches a greedy route" {
+    let rest = std.text.join(["a" for _ in 0..100], "/")
+    assert match_path("/files/{path+}", "/files/$rest")? is .Some((_, params)) && params.get_cloned("path") == .Some(rest)
+    assert match_path("/files/{path+}", "/files/")? is .None
+    assert match_path("/files/{name}", "/files/a/b")? is .None
+    assert (try match_path("/files/{name}", "/files/%zz")).is_err()
+}
+
+test "a repeated name in a query is joined for an API, and the first wins for a Worker" {
+    assert read_query("a=1&b=x+y&a=%32&c", true)?.get_cloned("a") == .Some("1,2")
+    let first = read_query("a=1&b=x+y&a=%32&c", false)?
+    assert first.get_cloned("a") == .Some("1")
+    assert first.get_cloned("b") == .Some("x y")
+    assert first.get_cloned("c") == .Some("")
+}
+
+test "the command line joins repeated headers and refuses broken ones" {
+    let asked = asked_for(["GET", "/", "-H", "X-Id: a:b", "-H", "x-id: c", "-H", "Cookie: a=1", "--header", "cookie: b=2"])?
+    assert asked.headers.get_cloned("x-id") == .Some("a:b,c")
+    assert asked.headers.get_cloned("cookie") == .Some("a=1; b=2")
+    let wrong: Vec<Vec<str>> = [
+        [], ["GET"], ["GET", "/", "-H"], ["GET", "/", "-H", "x-id"], ["GET", "/", "-H", ": x"],
+        ["GET", "/", "{}", "more"], ["event", "bus"], ["event", "bus", "{}", "-H", "a: b"], ["pack", "{}", "{}"],
+    ]
+    for args in wrong {
+        assert (try asked_for(args)) is .Err(.Usage)
+    }
+}
+
+test "a protected route answers as the authorizer does" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let manifest = manifest_of(.{})
+        std.sys.Clock.Test.advance(std.time.seconds(1000))
+        // The claims, then the status of /me and of /me/scoped. 200 is a call.
+        let cases: Vec<(str, u64, u64)> = [
+            (r#"{"sub":"ann"}"#, 200, 403),
+            (r#"{"sub":"ann","scope":"other parcels:read"}"#, 200, 200),
+            (r#"{"sub":"ann","scp":["parcels:read"]}"#, 200, 200),
+            (r#"{"sub":"ann","scope":"parcels"}"#, 200, 403),
+            (r#"{"iss":"https://other.example/"}"#, 401, 401),
+            (r#"{"aud":"other"}"#, 401, 401),
+            (r#"{"aud":["other","till"]}"#, 200, 403),
+            (r#"{"client_id":"post"}"#, 200, 403),
+            // The client only counts without an audience.
+            (r#"{"aud":"other","client_id":"post"}"#, 401, 401),
+            (r#"{"exp":1000}"#, 401, 401),
+            (r#"{"exp":1001}"#, 200, 403),
+            (r#"{"nbf":1001}"#, 401, 401),
+            (r#"{"iat":1000}"#, 200, 403),
+            (r#"{"exp":"soon"}"#, 401, 401),
+        ]
+        for (claims, open, scoped) in cases {
+            for (path, status) in [("/me", open), ("/me/scoped", scoped)] {
+                let got = match sent_to(manifest, "GET", path, .{}, .Some(claims.clone()))? {
+                    .Ok(_) => 200,
+                    .Err(refused) => refused,
+                }
+                if got != status {
+                    std.test.fail_msg("$path with $claims gave $got, not $status")
+                }
+            }
+        }
+        // A header isn't a simulated token.
+        let request = notation.Request {}
+        request.headers.insert("authorization", "Bearer x")
+        assert sent_to(manifest, "GET", "/me", request)? is .Err(401)
+        assert (try sent_to(manifest, "GET", "/parcels/1", .{}, .Some("{}"))).is_err()
+    }
+}
+
+test "the claims of a token reach the function as on Lambda" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let claims = r#"{"sub":"ann","groups":["a","b"],"level":3,"staff":true}"#
+        let found = sent_to(manifest_of(.{}), "GET", "/me", .{}, .Some(claims))?
+        let .Ok(call) = found else { fail std.NotFound {} }
+        assert call.function == "sim-whoami"
+        assert call.request.claims.get_cloned("groups") == .Some("[a b]")
+        assert call.request.claims.get_cloned("level") == .Some("3")
+        let deployed = aws.requests_in(call.request.event.encode())[0].clone()
+        assert std.json.encode(deployed) == std.json.encode(call.request)
+    }
+}
+
+test "a browser only gets the headers that let it read an allowed request" {
+    let policy = aws.Cors {
+        allow_origins: .Some(["https://a.example", "http://*"]),
+        allow_methods: .Some(["GET", "PUT"]),
+        allow_headers: .Some(["X-Tenant", "Accept"]),
+        allow_credentials: .Some(true),
+        max_age: .Some(60),
+    }
+    // Origin, method, headers, and whether a preflight allows the request.
+    let cases: Vec<(str, str, str, bool)> = [
+        ("https://a.example", "GET", "", true),
+        ("https://a.example", "PUT", "accept, X-TENANT", true),
+        ("http://any.example", "GET", "", true),
+        ("https://b.example", "GET", "", false),
+        ("https://a.example", "DELETE", "", false),
+        ("https://a.example", "GET", "x-tenant,x-other", false),
+        ("", "GET", "", false),
+    ]
+    for (origin, method, headers, allowed) in cases {
+        let request = notation.Request { method: "OPTIONS" }
+        request.headers.insert("origin", origin.clone())
+        request.headers.insert("access-control-request-method", method.clone())
+        request.headers.insert("access-control-request-headers", headers.clone())
+        let answer = cors_headers(policy, request)
+        assert answer.is_empty() != allowed
+        assert !allowed || answer.get_cloned("access-control-allow-origin") == .Some(origin.clone())
+    }
+}

@@ -139,7 +139,7 @@ priv fn arrange(mut resource: Resource) {
             inputs.parts.push(group.clone())
             inputs.together = .None
         }
-        inputs.parts.sort_by_key { part => canonical_input(part).encode() }
+        inputs.parts.sort_by_key { part => contribution_order(part) }
         let combined = inputs.base.clone()
         for part in inputs.parts {
             combined = .Some(append_to(combined, part, name))

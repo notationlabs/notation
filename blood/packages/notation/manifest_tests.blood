@@ -1,0 +1,36 @@
+namespace notation
+
+test "the settings of a shared store survive the manifest" {
+    let key = StateKey { project_id: "p", environment: "dev", key: "TOKEN" }
+    let tokens: Vec<StateToken> = [
+        .Project, .Env("TOKEN"), .Dotenv { path: ".env", key: "TOKEN" }, .OnePassword("op://a/b"),
+        .Infisical(key.clone()), .Generate(.Dotenv { path: ".env", key: "TOKEN" }),
+        .Generate(.ApiCredential { vault: "v", title: "t" }), .Generate(.Infisical(key)),
+    ]
+    for token in tokens {
+        let app = App { name: "shop", state: .Some(SharedState { name: "store", token: token.clone() }) }
+        assert std.json.decode<App>(std.json.encode(app))? == app
+    }
+}
+
+test "a resource in the manifest has the field names that TypeScript reads" {
+    let resource = Resource {
+        id: "a", kind: "test/A", params: Map.new(), depends_on: ["b"], fixed_dependencies: .Some(["b"]),
+        group: .Some(Group { kind: "Lambda", id: "a" }), checks: ["Name"],
+    }
+    let sent = value(resource)
+    assert at(sent, "type").as_str() == .Some("test/A")
+    assert at(sent, "dependsOn").encode() == r#"["b"]"#
+    assert at(sent, "fixedDependencies").encode() == r#"["b"]"#
+    assert at(sent, "group.type").as_str() == .Some("Lambda")
+    // TypeScript tells a missing field from an empty one here.
+    for name in ["provider", "driver", "collected", "identity", "build", "stateTarget"] {
+        assert sent.get_view(name).is_none()
+    }
+    assert std.json.encode(std.json.decode<Resource>(sent.encode())?) == sent.encode()
+}
+
+test "a manifest from an older SDK can leave out the newer fields" {
+    let manifest = std.json.decode<Manifest>(r#"{"app":"shop","stage":"dev","resources":[]}"#)?
+    assert manifest.functions.is_empty() && !manifest.stateless && manifest.state.is_none()
+}
