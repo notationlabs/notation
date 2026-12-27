@@ -45,6 +45,7 @@ priv fn echo(call: Call) -> Answer {
         "/accounts/a/event_notifications/r2/b/configuration" => good(r#"{"queues":[{"queueId":"01-23","rules":[{"actions":["PutObject","CopyObject"],"prefix":"","ruleId":"keep"},{"actions":["DeleteObject"],"ruleId":"remove"}]},{"queueId":"45","rules":[{"ruleId":"other"}]}]}"#),
         "/accounts/a/r2/buckets/b/lock" => good(r#"{"rules":[{"id":"logs","condition":{"type":"Date","date":"2031-06-15T00:00:00.000Z"},"enabled":true}]}"#),
         "/accounts/a/tokens/t1" => good(TOKEN),
+        "/accounts/a/triggers/w" => good(r#"{"triggers":[{"type":"push","filter":{"count":1,"repo":"shop"},"targets":[{"script_name":"other","workflow_name":"b"},{"script_name":"w","workflow_name":"a"}]}]}"#),
         "/accounts/a/workers/workers/w" => good(r#"{"logpush":true,"observability":{"enabled":false},"tail_consumers":[{"name":"y"},{"name":"x"}]}"#),
         "/accounts/a/workers/scripts/w/deployments" => good(DEPLOYMENTS),
         "/accounts/a/workers/workers/w/versions/v1" => good(r#"{"compatibility_date":"2026-01-01","bindings":[{"type":"secret_text","name":"KEPT"}]}"#),
@@ -160,6 +161,22 @@ test "a notification update keeps unchanged rules and checks the whole bucket fi
         let reasons = [notation.value(index) for index in 0..100]
         n.params.insert("Rules", notation.value(reasons))
         assert updating(n, ["Rules"]).contains("would have 101")
+    }
+}
+
+test "a Worker can return several triggers as one" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let w = instance("workflows/WorkflowsScriptTriggers", r#"{"AccountId":"a","ScriptName":"w","Triggers":[
+            {"Type":"push","Filter":{"repo":"shop","count":1.0},"Targets":[{"ScriptName":"w","WorkflowName":"a"}]},
+            {"Type":"push","Filter":{"repo":"shop","count":1},"Targets":[{"ScriptName":"other","WorkflowName":"b"}]}
+        ]}"#)
+        assert creating(w).contains("already has event triggers")
+        let saved = read(w) ?? Map.new()
+        assert saved.get_cloned("Triggers") == w.params.get_cloned("Triggers")
+        let changed = instance("workflows/WorkflowsScriptTriggers", r#"{"AccountId":"a","ScriptName":"w","Triggers":[{"Type":"push","Targets":[{"ScriptName":"w","WorkflowName":"a"}]}]}"#)
+        let drift = read(changed) ?? Map.new()
+        assert drift.get_cloned("Triggers") != changed.params.get_cloned("Triggers")
+        assert updating(changed, ["Triggers"]).contains(r#""filter":{}"#)
     }
 }
 

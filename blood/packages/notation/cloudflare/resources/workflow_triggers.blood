@@ -1,0 +1,116 @@
+namespace cloudflare.workflow_triggers
+
+// TypeScript: packages/cloudflare/src/resources/workflows/workflows-script-triggers.ts
+
+pub fn kind() -> notation.Kind {
+    notation.Kind {
+        primary: "ScriptName", secondary: ["AccountId"], updatable: ["Triggers"],
+        blocks: ["cloudflare/workflows/Workflow"],
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${cloudflare.account_path(i)?}/triggers/${cloudflare.segment(i.text("ScriptName"))?}"
+}
+
+priv fn filter(trigger: std.json.Value, key: str) -> std.json.Value {
+    let value = notation.at(trigger, key)
+    if value.is_null() { cloudflare.object([]) } else { value }
+}
+
+priv fn to_api(trigger: std.json.Value) -> std.json.Value {
+    let targets: Vec<std.json.Value> = []
+    for target in notation.items(notation.at(trigger, "Targets")) {
+        targets.push(cloudflare.object([
+            ("type", notation.value("workflow")),
+            ("script_name", notation.at(target, "ScriptName")), ("workflow_name", notation.at(target, "WorkflowName")),
+        ]))
+    }
+    cloudflare.object([
+        ("type", notation.at(trigger, "Type")), ("filter", filter(trigger, "Filter")), ("targets", notation.value(targets)),
+    ])
+}
+
+priv fn get(i: notation.Instance) -> Vec<std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let result = cloudflare.api(cloudflare.Call { path: path(i)? })?
+    let triggers = notation.at(result, "triggers")
+    if !triggers.is_array() { fail .Refused("Cloudflare did not return the triggers of ${i.id}") }
+    let values: Vec<std.json.Value> = []
+    for trigger in notation.items(triggers) {
+        let items = notation.at(trigger, "targets")
+        if !items.is_array() { fail .Refused("Cloudflare did not return the targets of ${i.id}") }
+        let targets: Vec<std.json.Value> = []
+        for target in notation.items(items) {
+            targets.push(cloudflare.object([
+                ("ScriptName", notation.at(target, "script_name")), ("WorkflowName", notation.at(target, "workflow_name")),
+            ]))
+        }
+        values.push(cloudflare.object([
+            ("Type", notation.at(trigger, "type")), ("Filter", filter(trigger, "filter")), ("Targets", notation.value(targets)),
+        ]))
+    }
+    values
+}
+
+/// Cloudflare joins triggers with the same type and filter and can return
+/// their targets in any order. Compare the set of event, filter and target
+/// combinations before reporting a change.
+priv fn entries(triggers: Vec<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    for trigger in triggers {
+        let fields = filter(trigger, "Filter")
+        let keys = notation.members(fields)
+        let pairs: Vec<std.json.Value> = []
+        let names = [key.clone() for key in keys.keys_view()]
+        names.sort()
+        for name in names {
+            let value = keys.get_cloned(name) ?? .Null
+            if value.as_f64() is .Some(number) { value = notation.value(number) }
+            pairs.push(notation.value<Vec<std.json.Value>>([notation.value(name), value]))
+        }
+        let event = notation.at(trigger, "Type")
+        let values = notation.value(pairs)
+        for target in notation.items(notation.at(trigger, "Targets")) {
+            out.push(std.json.encode<Vec<std.json.Value>>([
+                event.clone(), values.clone(), notation.at(target, "ScriptName"), notation.at(target, "WorkflowName"),
+            ]))
+        }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let existing = get(i) catch { fault => fail .Refused(fault.message()) }
+    if !existing.is_empty() {
+        fail .Refused("The Worker ${i.text("ScriptName")} already has event triggers. Declare all triggers of a Worker in one resource. Keep its original ID when switching languages.")
+    }
+    update(i)?
+    Map.new()
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+    let stored = get(i)?
+    if stored.is_empty() { fail .NotFound("The Worker has no event triggers") }
+    let declared = cloudflare.param(i, "Triggers")
+    let out = cloudflare.key_of(i, ["AccountId", "ScriptName"])
+    let same = declared.is_array() && entries(notation.items(declared)) == entries(stored)
+    out.insert("Triggers", if same { declared } else { notation.value(stored) })
+    out
+}
+
+pub fn update(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let triggers = notation.items(cloudflare.param(i, "Triggers"))
+    let body = std.json.encode([to_api(trigger) for trigger in triggers])
+    let request = cloudflare.Call { path: path(i)?, method: "PUT", body }
+    let _ = cloudflare.ask(request) catch {
+        cloudflare.Failure { code: "10002", .. } => fail .Refused("Cloudflare refused the triggers of ${i.text("ScriptName")}. Check the event types, filter keys and values, the Worker of each target, and the number of triggers of the same type."),
+        cloudflare.Failure { code: "10200", .. } => fail .Refused("A target workflow of ${i.id} does not exist. Reference the workflow's output to create it before its triggers."),
+        cloudflare.Failure { fault, .. } => fail fault,
+    }
+}
+
+pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+    let _ = cloudflare.api(cloudflare.Call { path: path(i)?, method: "DELETE" })?
+}

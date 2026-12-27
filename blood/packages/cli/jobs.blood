@@ -2,40 +2,41 @@ namespace notation.cli
 
 // TypeScript: packages/reconciler/src/{apply-graph,delete-graph}.ts
 
-/// A bucket setting can require a read before a write. Serialize the whole
-/// operation, including the check for a setting owned by someone else.
-/// A computed name can refer to any bucket, so its write waits for them all.
-priv struct BucketChanges {
+/// A bucket setting or a Worker's triggers can require a read before a
+/// write. Serialize the check and write together for each name. A computed
+/// name could match any earlier one, so its write waits for all of them.
+priv struct SettingChanges {
+    priv field: str
     priv last: Map<str, u64> = Map.new()
     priv computed: Option<u64> = .None
 }
 
-priv fn BucketChanges.chain(
-    mut rules: BucketChanges, mut job: Job, index: u64, params: Map<str, std.json.Value>,
+priv fn SettingChanges.chain(
+    mut queue: SettingChanges, mut job: Job, index: u64, params: Map<str, std.json.Value>,
 ) {
-    if rules.computed is .Some(earlier) && earlier != index {
+    if queue.computed is .Some(earlier) && earlier != index {
         wait_for_job(mut job, earlier, false)
     }
-    let .Some(bucket) = (params.get_cloned("BucketName") ?? .Null).as_str() else {
-        for name in rules.last.keys_view() {
-            if rules.last.get_cloned(name) is .Some(earlier) && earlier != index {
+    let .Some(name) = (params.get_cloned(queue.field) ?? .Null).as_str() else {
+        for name in queue.last.keys_view() {
+            if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
                 wait_for_job(mut job, earlier, false)
             }
         }
-        rules.last = Map.new()
-        rules.computed = .Some(index)
+        queue.last = Map.new()
+        queue.computed = .Some(index)
         return
     }
-    if rules.last.get_cloned(bucket) is .Some(earlier) && earlier != index {
+    if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
         wait_for_job(mut job, earlier, false)
     }
-    rules.last.insert(bucket, index)
+    queue.last.insert(name, index)
 }
 
-priv fn BucketChanges.previous(mut rules: BucketChanges, mut job: Job, index: u64, record: Record) {
-    rules.chain(mut job, index, record.params)
+priv fn SettingChanges.previous(mut queue: SettingChanges, mut job: Job, index: u64, record: Record) {
+    queue.chain(mut job, index, record.params)
     for old in record.retired {
-        rules.chain(mut job, index, old.params)
+        queue.chain(mut job, index, old.params)
     }
 }
 
@@ -44,7 +45,8 @@ priv fn apply_jobs(
 ) -> Vec<Job> needs { Cloud } fails { PlanError } {
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
-    let rules = BucketChanges {}
+    let buckets = SettingChanges { field: "BucketName" }
+    let triggers = SettingChanges { field: "ScriptName" }
     let changes: Map<str, u64> = Map.new()
     let tokens: Set<str> = Set.new()
     for resource in wanted.resources {
@@ -71,9 +73,14 @@ priv fn apply_jobs(
                 }
             }
             if bucket_setting(resource.kind) {
-                rules.chain(mut job, i, resource.params)
+                buckets.chain(mut job, i, resource.params)
                 if record_of(records, id) is .Some(old) {
-                    rules.previous(mut job, i, old)
+                    buckets.previous(mut job, i, old)
+                }
+            } else if resource.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
+                triggers.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    triggers.previous(mut job, i, old)
                 }
             }
             // Two replacements can both need to delete the same route.
@@ -134,7 +141,8 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
         }
     }
     let jobs: Vec<Job> = []
-    let rules = BucketChanges {}
+    let buckets = SettingChanges { field: "BucketName" }
+    let triggers = SettingChanges { field: "ScriptName" }
     let index: Map<str, u64> = Map.new()
     let previous: Map<u64, u64> = Map.new()
     for i in 0..order.len() {
@@ -147,7 +155,9 @@ priv fn delete_jobs(order: Vec<Record>, edges: Map<str, Vec<str>>) -> Vec<Job> {
             previous.insert(group, i)
         }
         if bucket_setting(record.kind) {
-            rules.previous(mut job, i, record)
+            buckets.previous(mut job, i, record)
+        } else if record.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
+            triggers.previous(mut job, i, record)
         }
         index.insert(record.id.clone(), i)
         jobs.push(move job)

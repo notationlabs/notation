@@ -17,7 +17,7 @@ priv fn dependency_fields(kind: str) -> Vec<(str, str)> {
         "aws/apiGateway/LambdaIntegration" => [("api", "ApiId"), ("lambda", "IntegrationUri")],
         "aws/apiGateway/Route" => [("api", "ApiId"), ("lambdaIntegration", "Target"), ("auth", "AuthorizerId")],
         "cloudflare/containers/ContainerApplication" | "cloudflare/workers/WorkerSubdomain"
-            | "cloudflare/workflows/Workflow" => [("script", "ScriptName")],
+            | "cloudflare/workflows/Workflow" | "cloudflare/workflows/WorkflowsScriptTriggers" => [("script", "ScriptName")],
         "cloudflare/artifacts/ArtifactsRepository" => [("namespace", "Namespace")],
         "cloudflare/vectorize/VectorizeMetadataIndex" => [("index", "IndexName")],
         "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => [("namespace", "NamespaceId")],
