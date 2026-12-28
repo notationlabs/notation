@@ -369,6 +369,7 @@ Omit `script` when calling `endpoint.route`, which binds the route to the Worker
 | `.Service(str)` | Service binding targeting another Worker ID |
 | `.DurableObject(DurableObject)` | Durable Object namespace binding |
 | `.Kv(Namespace)` | Workers KV namespace binding |
+| `.D1(D1Database)` | [D1 database](./d1.md) bound by its `DatabaseId` output |
 | `.R2(Bucket)` | R2 bucket binding forwarding non-default jurisdiction |
 | `.StoreSecret(StoredSecret)` | Secrets Store secret binding |
 | `.WorkerLoader` | Dynamic Worker Loader binding |
@@ -384,6 +385,7 @@ Plain-text, JSON, output, joined, and derived bindings are stored in state and p
 | `notation.cloudflare.json<T>(name)` | Decodes a JSON binding as `T` |
 | `notation.cloudflare.version_metadata(name)` | Reads `id`, `tag`, and `timestamp` metadata |
 | `notation.cloudflare.store_secret(name)` | Reads a Secrets Store secret value |
+| `notation.cloudflare.d1_query<T>(name, query, args, allow_replicas)` | Runs a prepared [D1 statement](./d1.md#query-d1-from-a-worker) and returns `Vec<T>` |
 | `notation.cloudflare.kv_get(name, key, cache_ttl)` | Reads a KV key as `Option<str>` |
 | `notation.cloudflare.kv_put(name, key, value)` | Writes a string value to KV |
 | `notation.cloudflare.kv_delete(name, key)` | Removes a key from KV |
