@@ -575,23 +575,40 @@ test "plan shows both the drift of a resource in a cycle and the change that a r
     }
 }
 
-@skip("The unread reply stays in the pipe")
-test "a late reply isn't taken for the answer to the next question" {
-    provide { std.sys.Host, SilentProgress } {
-        // A newer CLI can send a notice that this one doesn't know.
+test "a notice that the CLI doesn't know is shown, and each question still gets its own reply" {
+    provide { std.sys.Host } { provide { std.sys.Stdio.Capture, Progress.Stdio(false, true) } {
+        // A newer package can send a notice that this CLI doesn't know.
         let program = start_program("sh", ["-c", """
             read question
-            echo '{"notice":{"event":"news","decision":"unheard-of"}}'
+            echo '{"notice":{"event":"news","decision":"unheard-of","message":"Approve it"}}'
             sleep 0.3
             echo '{"answer":1}'
             read question
             echo '{"answer":2}'
         """])?
         defer close_program(move program)
-        let first = try ask_reporting(program, notation.value("first"))
-        assert first is .Err(_)
-        let second = try ask_reporting(program, notation.value("second"))
-        let text = match second { .Ok(answer) => answer.encode(), .Err(e) => e.message.clone() }
-        assert !text.contains("1")
+        assert ask_reporting(program, notation.value("first"))?.encode() == "{\"answer\":1}"
+        assert ask_reporting(program, notation.value("second"))?.encode() == "{\"answer\":2}"
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("news: Approve it")
+    } }
+}
+
+test "after a line that isn't a reply, no question gets the reply to another" {
+    for reporting in [false, true] {
+        provide { std.sys.Host, SilentProgress } {
+            let program = start_program("sh", ["-c", """
+                read question
+                echo 'a build printed this'
+                echo '{"answer":1}'
+                read question
+                echo '{"answer":2}'
+            """])?
+            defer close_program(move program)
+            for question in ["first", "second", "third"] {
+                let asked = notation.value(question)
+                let answer = if reporting { try ask_reporting(program, asked) } else { try ask_program(program, asked) }
+                assert answer is .Err(_)
+            }
+        }
     }
 }

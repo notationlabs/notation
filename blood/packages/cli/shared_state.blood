@@ -119,7 +119,7 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
 
 priv fn state_request(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value fails { EngineError } {
+) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
     ask_program(program, request) catch {
         EngineError { message, .. } => fail EngineError { message, stop: true },
     }

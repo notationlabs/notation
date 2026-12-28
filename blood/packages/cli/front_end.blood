@@ -157,7 +157,7 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
 
 priv fn exchange_provider(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { Progress } fails { EngineError } {
+) -> std.json.Value needs { std.sys.Process, Progress } fails { EngineError } {
     let envelope: Map<str, std.json.Value> = Map.new()
     envelope.insert("provider", request.clone())
     ask_reporting(program, notation.value(envelope))?
@@ -166,7 +166,7 @@ priv fn exchange_provider(
 priv fn check_graph(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool,
-) fails { EngineError } {
+) needs { std.sys.Process } fails { EngineError } {
     let request = Check { id: resource.id.clone(), check: params.clone(), partial }
     let _ = ask_program(program, notation.value(request))?
 }
@@ -174,7 +174,7 @@ priv fn check_graph(
 priv fn graph_inputs(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
-) -> Inputs fails { EngineError } {
+) -> Inputs needs { std.sys.Process } fails { EngineError } {
     let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
     let params = answer.get_view("params") ?? fail EngineError {
         message: "$NOTATION_JS did not print the params of ${resource.id}",
@@ -342,9 +342,13 @@ priv fn start_program(
 
 /// A vault may wait for approval. Forward notices while the request runs.
 /// One pipe read can deliver several notices and the final reply together.
+///
+/// Reads up to the reply even after a notice that it can't decode. The provider
+/// may already have made its change, and the next question would otherwise get
+/// this reply.
 priv fn ask_reporting(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { Progress } fails { EngineError } {
+) -> std.json.Value needs { Progress, std.sys.Process } fails { EngineError } {
     std.sync.Shared.with_mutex(program) { mut child =>
         write_question(mut child, request)?
         loop {
@@ -353,24 +357,32 @@ priv fn ask_reporting(
                 if line.is_empty() {
                     continue
                 }
-                let answer = reply(line)?
+                let answer = reply(mut child, line)?
                 let .Some(notice) = answer.get_view("notice") else { return answer }
-                let event = std.json.decode<Event>(notice.encode()) ?? fail EngineError { message: "Invalid provider notice" }
-                Progress.event(event)
+                match try std.json.decode<Event>(notice.encode()) {
+                    .Ok(event) => Progress.event(event),
+                    .Err(_) => Progress.line(unknown_notice(notice)),
+                }
             }
         }
     }
 }
 
+priv fn unknown_notice(notice: std.json.Value) -> str {
+    let event = notation.at(notice, "event").as_str() ?? "unnamed"
+    let message = notation.at(notice, "message").as_str() ?? "no message"
+    "! Notice from a different version of Notation, $event: $message"
+}
+
 priv fn ask_program(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     request: std.json.Value,
-) -> std.json.Value fails { EngineError } {
-    let line = std.sync.Shared.with_mutex(program) { mut child =>
+) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
+    std.sync.Shared.with_mutex(program) { mut child =>
         write_question(mut child, request)?
-        read_line(mut child)?
+        let line = read_line(mut child)?
+        reply(mut child, line)?
     }
-    reply(line)?
 }
 
 priv fn write_question(mut child: std.sys.IoChild, request: std.json.Value) fails { EngineError } {
@@ -380,9 +392,15 @@ priv fn write_question(mut child: std.sys.IoChild, request: std.json.Value) fail
     }
 }
 
-priv fn reply(line: str) -> std.json.Value fails { EngineError } {
+/// After a line that isn't JSON, the real reply may still come, and the next
+/// question would get it. So this closes the program's input, and every later
+/// question fails.
+priv fn reply(mut child: std.sys.IoChild, line: str) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
     let answer = std.json.Value.parse(line) catch {
-        std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS gave an invalid answer" },
+        std.json.Bad { .. } => {
+            child.close_stdin()
+            fail EngineError { message: "$NOTATION_JS gave an invalid answer" }
+        },
     }
     if notation.at(answer, "error").as_str() is .Some(message) {
         fail EngineError { message }
