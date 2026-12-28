@@ -63,7 +63,7 @@ Notation assigns each file one of three build roles from its directory so deploy
 | `runtime/**` | Colocates a compute [declaration](./declarations.md) with its handler for dual infrastructure and runtime builds |
 | `shared/**` | Holds schemas, types, and pure helpers compiled unmodified into both builds |
 
-Each `runtime/` module may export at most one declaration (`$lambda`, `$worker`, or `$durableObject`). During the infrastructure build, Notation strips handler code; during the runtime build, it bundles the handler and replaces imported `infra/` resources with lightweight metadata.
+Each `runtime/` module may export at most one declaration (`$lambda`, `$worker`, `$durableObject`, or `$workflow`). During the infrastructure build, Notation strips handler code; during the runtime build, it bundles the handler and replaces imported `infra/` resources with lightweight metadata.
 
 ## Crossing boundaries
 

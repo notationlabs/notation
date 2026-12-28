@@ -86,7 +86,7 @@ The first pass bundles `entry` and declaration modules into ESM under `dist/`, s
 
 ### Runtime bundles
 
-The second pass emits one standalone ESM bundle for each declaration with a runtime entry, stripping deploy-only options. Entryless declarations such as `$durableObject` are bundled into the Worker that binds them.
+The second pass emits one standalone ESM bundle for each declaration with a runtime entry, stripping deploy-only options. Entryless declarations such as `$durableObject` and `$workflow` are bundled into the Worker that binds them.
 
 ## Generated artefacts
 

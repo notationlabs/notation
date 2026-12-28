@@ -15,6 +15,7 @@ export {
   type WorkerGroupCode,
   type WorkerGroupConfig,
 } from "./worker";
+export { $workflow, type WorkflowDeclarationConfig } from "./workflow";
 export { entrypointType } from "./entrypoint";
 export { json } from "./json";
 export { workerLoader } from "./worker-loader";

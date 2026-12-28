@@ -4,7 +4,7 @@ A declaration colocates a function's cloud configuration, permissions or binding
 
 ## Colocated compute
 
-Place `$lambda` (AWS), `$worker` (Cloudflare), or `$durableObject` (Cloudflare) in `runtime/` (`files.runtime`) right above the handler or entrypoint class it deploys.
+Place `$lambda` (AWS), `$worker` (Cloudflare), `$durableObject` (Cloudflare), or `$workflow` (Cloudflare) in `runtime/` (`files.runtime`) right above the handler or entrypoint class it deploys.
 
 ### AWS Lambda
 
@@ -76,7 +76,7 @@ During infrastructure evaluation, Notation loads `entry` followed by every `file
 | :--- | :--- |
 | Self-wired | Deploys `$worker` and `.bind()` `$lambda` declarations without an `infra/` import |
 | Schema-only | Deploys `.schema()` or triggerless `$lambda` functions without a trigger until `infra/` attaches one |
-| Hosted | Deploys `$durableObject` only when bound by a `$worker` or `worker()` |
+| Hosted | Deploys `$durableObject` and `$workflow` only when bound by a `$worker` or `worker()` |
 
 ## Prebuilt bundles
 

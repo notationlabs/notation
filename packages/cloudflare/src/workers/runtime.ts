@@ -3,10 +3,13 @@ import type {
   DurableObjectClass,
   DurableObjectDeclaration,
   Worker,
+  WorkflowClass,
+  WorkflowDeclaration,
 } from "./declaration";
 import type { ResolvedValues } from "@notation/resource";
 import type { DurableObjectDeclarationConfig } from "./durable-object";
 import type { WorkerDeclarationConfig } from "./worker";
+import type { WorkflowDeclarationConfig } from "./workflow";
 
 // The runtime build resolves `@notation/cloudflare/workers` to this module,
 // so it exports the same names as `index.ts`.
@@ -48,6 +51,13 @@ export function $durableObject<
   C extends DurableObjectClass,
 >(config: DurableObjectDeclarationConfig<Id, C>): DurableObjectDeclaration<C> {
   return { id: config.id } as unknown as DurableObjectDeclaration<C>;
+}
+
+/** Declares nothing at runtime. */
+export function $workflow<const Id extends string, C extends WorkflowClass>(
+  config: WorkflowDeclarationConfig<Id, C>,
+): WorkflowDeclaration<C> {
+  return { id: config.id } as unknown as WorkflowDeclaration<C>;
 }
 
 const infraOnly = (name: string) =>

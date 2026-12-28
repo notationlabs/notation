@@ -71,6 +71,15 @@ export const bindingSchema = v.variant("type", [
     namespace: v.string(),
   }),
   v.object({
+    type: v.literal("workflow"),
+    name: v.string(),
+    /** Cloudflare accepts the name of a workflow that doesn't exist yet. */
+    workflow_name: v.string(),
+    class_name: v.string(),
+    /** The Worker that runs the workflow, if it is another Worker. */
+    script_name: v.optional(v.string()),
+  }),
+  v.object({
     type: v.literal("json"),
     name: v.string(),
     json: v.any(),
