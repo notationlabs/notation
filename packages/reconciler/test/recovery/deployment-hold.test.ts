@@ -1,5 +1,6 @@
 import { REDELIVERY_DELAY_BASE } from "@notation/durable/runtime";
 import {
+  changeSignal,
   resource,
   ResourceOperationPendingError,
   type ResourceType,
@@ -489,6 +490,81 @@ describe("deployment hold lease", () => {
       lastOperation: "creating",
     });
     runtime.close();
+  });
+
+  it("does not let fetch repeat a change on a redirect without a check", async () => {
+    const requests: string[] = [];
+    const server = createServer((request, response) => {
+      requests.push(request.url!);
+      if (request.url === "/first") {
+        response.writeHead(307, { location: "/second" });
+      }
+      response.end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const create = vi.fn(async () => {
+      await fetch(`http://127.0.0.1:${port}/first`, { method: "PUT" });
+    });
+    const { Resource } = defineCounted("test/durable/redirect", create);
+    const runtime = createRuntime([new Resource("held")], "redirect");
+    onTestFinished(() => runtime.close());
+    await expect(runtime.run("redirected")).rejects.toThrow("fetch failed");
+    expect(requests).toEqual(["/first"]);
+  });
+
+  it("aborts SDK calls on a stale confirmation and on a confirmed takeover", async () => {
+    vi.useFakeTimers();
+    const runtime = createRuntime([], "abort", {
+      leaseDuration: 60_000,
+      renewInterval: 90_000,
+    });
+    try {
+      const hold = holdOf(runtime, "abort");
+      await hold.update(() => ({
+        holder: { executionId: "a", expiresAt: Date.now() + 60_000 },
+      }));
+      const lease = runtime.lease("a");
+      await lease.assertHeld();
+      const first = lease.changeSignal();
+      vi.advanceTimersByTime(15_000);
+      await lease.renew();
+      vi.advanceTimersByTime(15_000);
+      expect(first.aborted).toBe(false);
+      vi.advanceTimersByTime(15_000);
+      expect(first.aborted).toBe(true);
+
+      await lease.assertHeld();
+      const second = lease.changeSignal();
+      expect(second.aborted).toBe(false);
+      await hold.update(() => ({
+        holder: { executionId: "b", expiresAt: Date.now() + 60_000 },
+      }));
+      await expect(lease.renew()).rejects.toThrow("no longer holds");
+      expect(second.aborted).toBe(true);
+    } finally {
+      runtime.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a provider's signal when the deployment releases the hold", async () => {
+    const create = vi.fn(async () => {
+      const signal = changeSignal();
+      expect(signal?.aborted).toBe(false);
+      await runtime.lease("first").release();
+      expect(signal?.aborted).toBe(true);
+    });
+    const { Resource } = defineCounted("test/durable/abort", create);
+    const runtime = createRuntime([new Resource("held")], "abort");
+    try {
+      await expect(runtime.run("first")).rejects.toThrow("no longer holds");
+      expect(create).toHaveBeenCalledOnce();
+      expect(changeSignal()).toBeUndefined();
+    } finally {
+      runtime.close();
+    }
   });
 
   it("checks the acquired hold after joining a timer read from before acquisition", async () => {

@@ -1,8 +1,13 @@
+let currentSignal: (() => AbortSignal | undefined) | undefined;
 let check: () => Promise<void> = async () => {};
 
 /** Sets what {@link beforeChange} waits for. For the engine that runs the operations. */
-export function setBeforeChange(next: () => Promise<void>): void {
+export function setBeforeChange(
+  next: () => Promise<void>,
+  signal?: () => AbortSignal | undefined,
+): void {
   check = next;
+  currentSignal = signal;
 }
 
 /**
@@ -15,4 +20,13 @@ export function setBeforeChange(next: () => Promise<void>): void {
  */
 export function beforeChange(): Promise<void> {
   return check();
+}
+
+/**
+ * Returns a signal for a client that can retry a request internally.
+ * Read it after beforeChange. It aborts if the deployment loses its lock
+ * or the confirmation goes stale. Outside a deployment there is no signal.
+ */
+export function changeSignal(): AbortSignal | undefined {
+  return currentSignal?.();
 }

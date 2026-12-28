@@ -1,3 +1,4 @@
+import { setBeforeChange } from "@notation/resource";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import {
 } from "src/resources/containers/docker";
 
 afterEach(() => {
+  setBeforeChange(async () => {});
   vi.unstubAllEnvs();
 });
 
@@ -19,6 +21,18 @@ it("throws DockerNotFoundError when the Docker CLI is not on PATH", async () => 
 
   await expect(runDocker(["info"])).rejects.toBeInstanceOf(DockerNotFoundError);
 });
+
+it.each(["build", "login", "push"])(
+  "stops before spawning docker %s after losing the lock",
+  async (command) => {
+    vi.stubEnv("PATH", "/nonexistent");
+    const lost = new Error("lost the deployment lock");
+    setBeforeChange(async () => {
+      throw lost;
+    });
+    await expect(runDocker([command])).rejects.toBe(lost);
+  },
+);
 
 // The fake Docker CLI is a shell script.
 it.skipIf(process.platform === "win32")(

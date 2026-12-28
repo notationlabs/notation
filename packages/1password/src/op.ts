@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
+import { beforeChange } from "@notation/resource";
 import { scrubSecretValues } from "@notation/utils";
 
 const INSTALL_GUIDE = "https://developer.1password.com/docs/cli/get-started/";
@@ -35,11 +36,12 @@ export function opItemGet(
   );
 }
 
-export function opCreateCredential(
+export async function opCreateCredential(
   vault: string,
   title: string,
   value: string,
 ) {
+  await beforeChange();
   return runOp(
     ["item", "create", "-", `--vault=${vault}`, "--format", "json"],
     TIMEOUT_MS,

@@ -1,3 +1,4 @@
+import { beforeChange } from "@notation/resource";
 import { spawn } from "node:child_process";
 
 const OUTPUT_TAIL = 4_000;
@@ -43,6 +44,9 @@ export async function runDocker(
   args: string[],
   options: { stdin?: string } = {},
 ): Promise<void> {
+  // Each command can outlive the lease. Check again between the build,
+  // login and push, before handing the next change to Docker.
+  if (args[0] !== "info") await beforeChange();
   await new Promise<void>((resolve, reject) => {
     const child = spawn("docker", args, {
       stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
