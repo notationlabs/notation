@@ -343,7 +343,8 @@ pub fn compare(
         }
     }
     for name in pending {
-        if !before.contains(name) && !after.contains(name) && kind.updatable.contains(name) {
+        // A replacement whose reply was lost could have added a fixed field.
+        if !before.contains(name) && !after.contains(name) && (kind.updatable.contains(name) || kind.fixed.contains(name)) {
             names.push(name.clone())
         }
     }
