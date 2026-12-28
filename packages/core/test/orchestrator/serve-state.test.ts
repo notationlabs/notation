@@ -83,6 +83,15 @@ describe("serveState", () => {
     expect(await first.ask({ op: "renew" })).toEqual({});
   });
 
+  it("can take the lock again after an unlock", async () => {
+    // The CLI does this if it has to load a provider package first.
+    const { first, second } = await twoMachines(0);
+    for (const machine of [first, first, second]) {
+      expect(await machine.ask({ op: "lock" })).toEqual({});
+      expect(await machine.ask({ op: "unlock" })).toEqual({});
+    }
+  });
+
   // A known bug. The first machine only looks at its own clock until its lease
   // runs out, so both machines change the deployment. See `assertHeld`.
   it.fails("stops a deploy whose lock another machine took", async () => {

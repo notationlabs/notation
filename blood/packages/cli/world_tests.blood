@@ -165,6 +165,8 @@ priv struct World {
     /// The resources that their provider refuses to delete for the replacement
     /// of another one.
     priv guarded: Vec<str> = []
+    /// Whether another deploy already added its resource.
+    priv joined: bool = false
     priv things: Vec<Thing> = []
     priv records: Vec<Record> = []
     priv made: u64 = 0

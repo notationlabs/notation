@@ -81,15 +81,24 @@ priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<Asked>>) needs {
 /// after this one had released the lease. So the first signal only stops new
 /// work. The running calls finish and are recorded before the lease goes. A
 /// second signal exits at once, and the lease then has to run out.
-priv fn run_locked(request: Request, wanted: notation.Manifest) needs {
+///
+/// With `can_load`, returns true without any change if the state needs packages
+/// that aren't loaded. Another command can have added such a resource after the
+/// CLI looked at the state, and before this took the lock.
+priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     Tools, Interrupts
 } fails { CliError } {
     let failure = ""
+    let unloaded = false
     Interrupts.hold()
     defer Interrupts.release()
     try {
         with_lock() {
             provide { State.UntilSignal } {
+                if can_load && needs_packages(State.records()?) {
+                    unloaded = true
+                    return
+                }
                 if request.command is .Destroy {
                     destroy_locked(wanted, request.options.concurrency)?
                 } else {
@@ -107,6 +116,7 @@ priv fn run_locked(request: Request, wanted: notation.Manifest) needs {
     if !failure.is_empty() {
         fail .Failed(failure)
     }
+    unloaded
 }
 
 /// Refuses each step that comes before a new cloud call once a signal has

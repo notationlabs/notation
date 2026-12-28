@@ -278,36 +278,45 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
     wanted
 }
 
+/// Whether some records have types that only an installed package knows.
+priv fn needs_packages(records: Vec<Record>) -> bool {
+    records.any({ r => r.category != "credential-source" && kind_of(r.kind, r.params).is_none() })
+}
+
 priv fn run(request: Request, wanted: notation.Manifest) needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
-    if !Cloud.from_graph() && !wanted.stateless && request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph {
-        let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
-        if declared && !request.live && !(request.command is .Graph) {
-            fail .Failed("Installed provider classes need --live")
-        }
+    if Cloud.from_graph() || wanted.stateless || !(request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph) {
+        let _ = run_with_credentials(request, wanted, false)?
+        return
+    }
+    let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
+    if declared && !request.live && !(request.command is .Graph) {
+        fail .Failed("Installed provider classes need --live")
+    }
+    if !declared {
         // Look up a package from state even when the last declaration of its
-        // type has gone. Deploy checks the current records again under lock.
-        let orphans = !declared && request.live && (std.sys.Fs.exists(wanted.typescript_cli) ?? false)
-            && State.records()?.any({ r => r.category != "credential-source" && kind_of(r.kind, r.params).is_none() })
-        if declared || orphans {
-            let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
-            let writes = request.command is .Deploy | .Watch | .Destroy
-            provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
-                let extended = FrontEnd.manifest()?
-                if request.command is .Graph {
-                    Cloud.prepare([])?
-                }
-                run_with_credentials(request, extended)?
-            }
-            return
+        // type has gone.
+        let can_load = request.live && (std.sys.Fs.exists(wanted.typescript_cli) ?? false)
+        if !can_load || !needs_packages(State.records()?) {
+            if !run_with_credentials(request, wanted, can_load)? { return }
+            Progress.line("Another command has just added a resource from an installed package. Starting again with that package.\n")
         }
     }
-    run_with_credentials(request, wanted)?
+    let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
+    let writes = request.command is .Deploy | .Watch | .Destroy
+    provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
+        let extended = FrontEnd.manifest()?
+        if request.command is .Graph {
+            Cloud.prepare([])?
+        }
+        let _ = run_with_credentials(request, extended, false)?
+    }
 }
 
-priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs {
+/// See `run_locked` for `can_load` and the result.
+priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
@@ -318,11 +327,11 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs 
     }
     let client = wanted.typescript_cli.clone()
     provide { Credentials.Session(move client, active && !Cloud.from_graph(), request.options.credentials.clone()) } {
-        execute(request, wanted)?
+        execute(request, wanted, can_load)?
     }
 }
 
-priv fn execute(request: Request, wanted: notation.Manifest) needs {
+priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     Tools, std.sys.Process, std.sys.Stdio, Interrupts
 } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
@@ -357,11 +366,11 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs {
             },
             .Deploy | .Watch => {
                 Progress.line("Deploying $deployment")
-                run_locked(request, wanted)?
+                return run_locked(request, wanted, can_load)?
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                run_locked(request, wanted)?
+                return run_locked(request, wanted, can_load)?
             },
         }
     } catch {
@@ -369,6 +378,7 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs {
         EngineError { message, .. } => fail .Failed(message),
         _ => ?,
     }
+    false
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {

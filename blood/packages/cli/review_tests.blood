@@ -447,7 +447,12 @@ priv layer LateOrphan: State needs { State, Lab } {
     fn write(record: Record) fails { EngineError } { State.write(record)? }
     fn remove(id: str) fails { EngineError } { State.remove(id)? }
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
-        State.write(custom_record())?
+        if !Lab.world().joined {
+            State.write(custom_record())?
+            let world = Lab.world()
+            world.joined = true
+            Lab.put(world)
+        }
         State.lock()?
     }
     fn renew() fails { EngineError } { State.renew()? }
@@ -458,6 +463,7 @@ priv fn custom_record() -> Record {
     let record = test_record("custom", 1)
     record.kind = "acme/Database"
     record.provider = "@acme/provider"
+    record.output.insert("Id", notation.value("db-1"))
     record
 }
 
@@ -475,29 +481,51 @@ priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
     }
 }
 
-@skip("The CLI looks for custom types before it takes the lock")
-test "deploy and destroy don't report success with a custom resource left over" {
-    provide { Simulation, Interrupts.Unwatched, std.sys.MemFs, std.sys.Stdio.Capture } {
-        std.sys.write_text("cli.js", "")?
+/// Knows the type `acme/Database`, and writes down what it deletes.
+const PACKAGE: str = """
+    #!/bin/sh
+    while read -r line; do
+        case "$$line" in
+            *'"op":"register"'*) echo '{"kinds":{"acme/Database":{"primary":"Id","provider":"@acme/provider","primaryKeys":["Id"]}}}' ;;
+            *'"op":"delete"'*) echo "$$line" >> "$$0.deleted"; echo '{"output":{}}' ;;
+            *'"op":'*) echo '{}' ;;
+            *) echo '{"app":"shop","stage":"dev","resources":[]}' ;;
+        esac
+    done
+    """
+
+test "deploy and destroy delete a custom resource that another deploy adds just before the lock" {
+    // The simulation runs no programs, so the real process service goes on top.
+    provide { std.sys.Host } { provide { Simulation, Interrupts.Unwatched, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemProcess } {
+        let folder = std.r#test.TempDir.with_prefix("notation")?
+        defer (move folder).close_quiet()
+        let tool = std.path.join(folder.path(), "notation")
+        std.sys.write_text(tool, PACKAGE)?
+        let _ = command("chmod", ["+x", tool.clone()])?
         for destroying in [false, true] {
             for late in [false, true] {
                 Lab.put(World {})
                 // A built-in type, so only the orphan needs its package.
                 let app: Vec<Part> = [part("a", .Worker, [])]
                 let wanted = code_of(app)
-                wanted.typescript_cli = "cli.js"
+                wanted.typescript_cli = tool.clone()
                 assert run_deploy(app) == ""
-                let command: Command = if destroying { .Destroy } else { .Deploy }
+                let run_as: Command = if destroying { .Destroy } else { .Deploy }
                 let failure = if late {
-                    provide { LateOrphan } { run_command(command, wanted) }
+                    provide { LateOrphan } { run_command(run_as, wanted) }
                 } else {
                     State.write(custom_record())?
-                    run_command(command, wanted)
+                    run_command(run_as, wanted)
                 }
-                assert !failure.is_empty() || !Lab.world().records.any({ r => r.id == "custom" })
+                assert failure == ""
+                let left = [r.id.clone() for r in Lab.world().records]
+                assert left == (if destroying { [] } else { ["a"] })
             }
         }
-    }
+        let deleted = std.sys.Fs.read_text("$tool.deleted")?
+        assert deleted.trim().lines().len() == 4
+    } } }
 }
 
 @skip("Plan leaves out the change of the links")
