@@ -24,6 +24,19 @@ type Database = {
   jurisdiction?: string;
   read_replication: { mode: string };
 };
+type Version = {
+  id: string;
+  bindings: { type: string; name: string; service?: string }[];
+  modules: { name: string; content_base64: string }[];
+  compatibility_date: string;
+};
+type Worker = { name: string; logpush: boolean; version?: Version };
+type Workflow = {
+  script_name: string;
+  class_name: string;
+  schedules?: { cron: string }[];
+  scriptVersion: string;
+};
 type Namespace = { title: string; keys: Map<string, string> };
 type Consumer = {
   consumer_id: string;
@@ -41,8 +54,11 @@ const json = (value: unknown, status = 200): Reply => ({
 });
 const result = (value: unknown) =>
   json({ success: true, result: value, result_info: {} });
-const cloudflareError = (status: number, code: number, message: string) =>
-  json({ success: false, errors: [{ code, message }] }, status);
+export const cloudflareError = (
+  status: number,
+  code: number,
+  message: string,
+) => json({ success: false, errors: [{ code, message }] }, status);
 const awsError = (type: string, message: string) =>
   json({ __type: type, message }, 400);
 
@@ -55,6 +71,10 @@ const awsError = (type: string, message: string) =>
 export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
   readonly buses = new Set<string>();
+  readonly workers = new Map<string, Worker>();
+  readonly workflows = new Map<string, Workflow>();
+  readonly indexes = new Map<string, { name: string }>();
+  readonly artifacts = new Map<string, { namespace: string }>();
   readonly databases = new Map<string, Database>();
   readonly databaseTags = new Map<string, Record<string, string>>();
   readonly namespaces = new Map<string, Namespace>();
@@ -139,6 +159,10 @@ export class FakeCloud {
     const from = structuredClone({
       sqs: other.sqs,
       buses: other.buses,
+      workers: other.workers,
+      workflows: other.workflows,
+      indexes: other.indexes,
+      artifacts: other.artifacts,
       databases: other.databases,
       databaseTags: other.databaseTags,
       namespaces: other.namespaces,
@@ -149,6 +173,10 @@ export class FakeCloud {
     });
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
     for (const name of from.buses) this.buses.add(name);
+    for (const [id, item] of from.workers) this.workers.set(id, item);
+    for (const [id, item] of from.workflows) this.workflows.set(id, item);
+    for (const [id, item] of from.indexes) this.indexes.set(id, item);
+    for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
     for (const [id, item] of from.databases) this.databases.set(id, item);
     for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
@@ -185,6 +213,10 @@ export class FakeCloud {
         `namespace ${id}`,
         ...[...keys.keys()].map((key) => `key ${id} ${key}`),
       ]),
+      ...[...this.workers.keys()].map((name) => `worker ${name}`),
+      ...[...this.workflows.keys()].map((name) => `workflow ${name}`),
+      ...[...this.indexes.keys()].map((name) => `index ${name}`),
+      ...[...this.artifacts.keys()].map((name) => `artifacts ${name}`),
       ...[...this.databases.keys()].map((id) => `database ${id}`),
       ...[...this.databaseTags.keys()].map((id) => `database tags ${id}`),
       ...[...this.queueTags.keys()].map((id) => `queue tags ${id}`),
@@ -324,6 +356,101 @@ export class FakeCloud {
       return this.#kvCall(method, parts.slice(3), query, incoming, body);
     }
     const input = body.length ? JSON.parse(body.toString()) : {};
+    if (parts[0] === "workers") {
+      return this.#workerCall(method, parts.slice(1), query, input);
+    }
+    if (parts[0] === "workflows" && parts[1]) {
+      const name = parts[1];
+      if (method === "PUT") {
+        const version = this.workers.get(input.script_name)?.version;
+        if (!version) {
+          return cloudflareError(
+            500,
+            10001,
+            "workflows.api.error.internal_server",
+          );
+        }
+        // The workflow keeps running this version until the next PUT.
+        this.workflows.set(name, { ...input, scriptVersion: version.id });
+        return result({
+          name,
+          script_name: input.script_name,
+          class_name: input.class_name,
+        });
+      }
+      const flow = this.workflows.get(name);
+      if (!flow) {
+        return cloudflareError(
+          404,
+          10200,
+          "workflows.api.error.workflow.not_found",
+        );
+      }
+      if (method === "DELETE") {
+        this.workflows.delete(name);
+        return result({ status: "ok", success: true });
+      }
+      if (method === "GET") {
+        const { script_name, class_name, schedules } = flow;
+        return result({
+          name,
+          script_name,
+          class_name,
+          schedules: schedules?.length
+            ? schedules.toSorted((a, b) =>
+                Buffer.compare(Buffer.from(a.cron), Buffer.from(b.cron)),
+              )
+            : undefined,
+        });
+      }
+    }
+    if (path.startsWith("/vectorize/v2/indexes")) {
+      const name = parts[3];
+      if (method === "POST" && !name) {
+        if (this.indexes.has(input.name)) {
+          return cloudflareError(
+            409,
+            3002,
+            `vectorize.index.duplicate_name - Index name "${input.name}"`,
+          );
+        }
+        this.indexes.set(input.name, input);
+        return result(input);
+      }
+      if (!name) return undefined;
+      if (!this.indexes.has(name)) {
+        return cloudflareError(
+          404,
+          3000,
+          `vectorize.index.not_found - Index name "${name}"`,
+        );
+      }
+      if (method === "GET") return result(this.indexes.get(name));
+      if (method === "DELETE") {
+        this.indexes.delete(name);
+        return result(null);
+      }
+    }
+    if (path.startsWith("/artifacts/namespaces")) {
+      const name = parts[2]?.toLowerCase();
+      if (method === "POST" && !name) {
+        const key = input.namespace.toLowerCase();
+        if (this.artifacts.has(key)) {
+          return cloudflareError(409, 10201, "Namespace already exists");
+        }
+        this.artifacts.set(key, input);
+        return result(input);
+      }
+      if (!name) return undefined;
+      if (!this.artifacts.has(name)) {
+        return cloudflareError(404, 10200, "Namespace not found");
+      }
+      if (method === "GET") return result(this.artifacts.get(name));
+      if (method === "DELETE") {
+        this.artifacts.delete(name);
+        return { status: 204, body: "" };
+      }
+    }
     if (path.startsWith("/d1/database")) {
       return this.#databaseCall(method, parts[2], input);
     }
@@ -363,6 +490,94 @@ export class FakeCloud {
     }
     if (path.startsWith("/r2/buckets")) {
       return this.#bucketCall(method, parts[2], incoming, input);
+    }
+    return undefined;
+  }
+
+  #workerCall(
+    method: string,
+    [api, name, part, id]: string[],
+    query: URLSearchParams,
+    input: any,
+  ): Reply | undefined {
+    if (api === "tails" && name === "by-consumer" && method === "GET") {
+      return result([]);
+    }
+    if (api === "workers" && !name && method === "POST") {
+      if (this.workers.has(input.name)) {
+        return cloudflareError(
+          409,
+          10040,
+          `A Worker with the name '${input.name}' already exists. Choose a different name.`,
+        );
+      }
+      this.workers.set(input.name, input);
+      return result(input);
+    }
+    if (!name) return undefined;
+    const worker = this.workers.get(name);
+    if (!worker) {
+      return cloudflareError(
+        404,
+        10007,
+        "This Worker does not exist on your account.",
+      );
+    }
+    const { version, ...settings } = worker;
+    if (api === "scripts" && part === "deployments" && method === "GET") {
+      return result({
+        deployments: version
+          ? [{ versions: [{ percentage: 100, version_id: version.id }] }]
+          : [],
+      });
+    }
+    if (api === "workers" && part === "versions") {
+      if (method === "GET" && id && id === version?.id) return result(version);
+      if (method === "POST" && !id && query.get("deploy") === "true") {
+        for (const binding of input.bindings) {
+          if (
+            binding.type === "service" &&
+            !this.workers.has(binding.service)
+          ) {
+            return cloudflareError(
+              400,
+              10143,
+              `Service binding '${binding.name}' references Worker '${binding.service}' which was not found. Verify the Worker exists in your account and that the service name in your configuration is correct.`,
+            );
+          }
+        }
+        worker.version = { ...input, id: `version-${++this.#ids}` };
+        return result(worker.version);
+      }
+    }
+    const incoming = [...this.workers.values()]
+      .filter((w) =>
+        w.version?.bindings.some(
+          (b) => b.type === "service" && b.service === name,
+        ),
+      )
+      .map((w) => ({ service: w.name }));
+    if (api === "scripts" && part === "references" && method === "GET") {
+      return result({
+        services: { incoming, outgoing: [], pages_function: false },
+      });
+    }
+    if (api !== "workers" || part) return undefined;
+    if (method === "GET") return result(settings);
+    if (method === "PATCH") {
+      Object.assign(worker, input);
+      return result({ ...settings, ...input });
+    }
+    if (method === "DELETE") {
+      if (incoming.length && query.get("force") !== "true") {
+        return cloudflareError(
+          400,
+          10142,
+          `Cannot delete service '${name}' because it is still referenced by service bindings in Workers '${incoming.map((w) => w.service).join(", ")}'. Please remove bindings pointing to it and try again.`,
+        );
+      }
+      this.workers.delete(name);
+      return json({ success: true });
     }
     return undefined;
   }

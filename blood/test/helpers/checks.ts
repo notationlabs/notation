@@ -16,12 +16,21 @@ export function changes(nodes: PlanNode[]): string[] {
 /** The names of the cloud's resources, as `FakeCloud.inventory` gives them. */
 export function recordedInventory(records: StateRecord[]): string[] {
   return records
+    .filter(({ type }) => type !== "std/fs/File")
     .map(({ type, output }) => {
       switch (type) {
         case "aws/sqs/Queue":
           return `sqs ${output.QueueUrl}`;
         case "aws/eventBridge/EventBus":
           return `bus ${output.Name}`;
+        case "cloudflare/artifacts/ArtifactsNamespace":
+          return `artifacts ${output.Namespace}`;
+        case "cloudflare/vectorize/VectorizeIndex":
+          return `index ${output.IndexName}`;
+        case "cloudflare/workers/WorkerScript":
+          return `worker ${output.ScriptName}`;
+        case "cloudflare/workflows/Workflow":
+          return `workflow ${output.WorkflowName}`;
         case "cloudflare/d1/D1Database":
           return `database ${output.DatabaseId}`;
         case "cloudflare/d1/D1DatabaseTags":
