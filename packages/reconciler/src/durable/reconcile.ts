@@ -56,7 +56,6 @@ import {
   toPersistedState,
   updateResourceOperation,
   type CreateResourceParams,
-  type PersistedResourceState,
   type PersistStage,
   type PersistState,
   type RemoveState,
@@ -105,6 +104,7 @@ import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import {
   resourceStateStore,
   toStateNode,
+  recordForWrite,
   type ResourceSnapshot,
 } from "./stores";
 import type { DeployContext, DurableWorkflowOptions } from "./types";
@@ -1874,17 +1874,13 @@ function persistResourceState(
     });
     const { current } = ref;
     if (next === null) assertNoRetired(resource, current);
-    const record =
-      next === null || next.retired !== undefined
-        ? next
-        : { ...next, retired: current.state?.retired };
     const result = yield* store.updateFrom(
       stateKey(step, "persist", resource, stage),
       current,
       // Does not run for a write that an earlier delivery made.
       () => {
         if (opts.lease.lost) throw holdLost(opts);
-        return withoutEmptyRetired(record);
+        return next && recordForWrite(current.state, next);
       },
     );
     if (!result.updated) {
@@ -1967,14 +1963,4 @@ function assertNoRetired(resource: BaseResource, snapshot: ResourceSnapshot) {
   throw new Error(
     `Cannot remove the state record of ${resource.id}: it lists retired instances that deploy has not deleted yet`,
   );
-}
-
-// An empty list is left out, so that a record with no retired instances is
-// written as before they existed.
-function withoutEmptyRetired(
-  record: PersistedResourceState | null,
-): PersistedResourceState | null {
-  if (!record || record.retired?.length) return record;
-  const { retired: _, ...rest } = record;
-  return rest as PersistedResourceState;
 }

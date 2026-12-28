@@ -58,7 +58,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
 
     fn write(record: Record) fails { EngineError } {
         std.sync.Shared.with_mutex(access) { mut _guard =>
-            let state = to_durable(notation.value(record)).encode()
+            let state = to_durable(record_value(record)).encode()
             commit(file, id, execution, UPSERT, [
                 text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
             ])?
@@ -201,13 +201,7 @@ priv fn read_record(state: str) -> Record fails { EngineError } {
     let value = std.json.Value.parse(state) catch {
         std.json.Bad { .. } => fail EngineError { stop: true, message: "a record in the state is not JSON" },
     }
-    let id = notation.at(value, "id").as_str() ?? ""
-    if value.get_view("kind") is .Some(category) && category.as_str() != .Some("credential-source") {
-        fail EngineError { stop: true, message: "$id has an unknown record kind" }
-    }
-    std.json.decode<Record>(from_durable(value).encode()) catch {
-        std.json.Bad { .. } => fail EngineError { stop: true, message: "the state has a record of $id that notation can't read" },
-    }
+    decode_record(value)?
 }
 
 /// Runs a statement, if this deploy still has the deployment, and renews its

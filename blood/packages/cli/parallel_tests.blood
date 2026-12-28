@@ -32,7 +32,7 @@ test "parallel workers keep to the order of the dependencies" (seed: u64, mut t:
 test "parallel workers leave the current value of a token with every consumer" (seed: u64, mut t: std.Tape) {
     provide { ParallelSimulation } {
         Lab.put(World { latency: 50, drawn: seed })
-        let app = with_token(mut t, drawn_app(mut t, 5))
+        let app = with_tokens(mut t, drawn_app(mut t, 5), false)
         let next = change_takers(mut t, drawn_change(mut t, app))
         let workers = 2 + t.pick(3)
         t.show("app", drawn_text(app))
@@ -67,6 +67,17 @@ test "workers that need a new value at the same time all get the last one" (seed
         t.show("calls", std.text.join(Lab.world().calls, ", "))
         assert end == ""
         assert Lab.world().calls.filter({ call => call == "rotate token" }).len() == 1
+    }
+}
+
+test "parallel consumers receive the new value of each shared token" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = shared_tokens()
+        assert deploy_at_once(app, 3) == ""
+        app[2].path = 1
+        assert deploy_at_once(app, 3) == ""
+        assert differences(Lab.world(), app).is_empty()
     }
 }
 

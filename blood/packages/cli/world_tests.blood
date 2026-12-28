@@ -158,6 +158,9 @@ priv struct World {
     priv no_value: bool = false
     /// Whether a create succeeds without saying which ID the resource got.
     priv no_key: bool = false
+    priv unreadable: str = ""
+    priv omitted: str = ""
+    priv refused_keys: Vec<str> = []
     /// Whether the cloud accepts a reference to something that doesn't exist.
     priv trusting: bool = false
     /// The types that work in another way than `test_kind` says.
@@ -170,6 +173,8 @@ priv struct World {
     priv things: Vec<Thing> = []
     priv records: Vec<Record> = []
     priv made: u64 = 0
+    /// Provider-assigned keys that have never reached the store.
+    priv unsaved: Set<str> = Set.new()
     priv drawn: u64 = 0
     /// Counts every change to the cloud or to the state.
     priv effects: u64 = 0
@@ -234,6 +239,7 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
         fail if world.vague { notation.Fault.Refused("$key exists") } else { notation.Fault.Exists("$key exists") }
     }
     world.made += 1
+    if shape == .Opaque || shape == .Token { world.unsaved.insert(key.clone()) }
     let thing = Thing { owner: i.id.clone(), shape, key, params: i.params.clone(), serial: world.made }
     let key_only: Map<str, std.json.Value> = Map.new()
     key_only.insert(key_field(shape), notation.value(thing.key))
@@ -273,6 +279,7 @@ priv fn update_thing(mut world: World, i: notation.Instance, shape: Shape, chang
 priv fn delete_thing(mut world: World, i: notation.Instance, shape: Shape) fails { notation.Fault } {
     let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
     let target = world.things[at].clone()
+    if world.refused_keys.contains(target.key) { fail .Refused("cannot delete ${target.key}") }
     for thing in world.things {
         if thing.serial != target.serial && kind_in(world, thing.shape).blocks.contains(type_of(shape)) && uses_of(thing).contains(target.key) {
             world.mistakes.push("${i.id} is deleted while ${thing.owner} uses it")
@@ -363,6 +370,11 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
     let next = [r.clone() for r in world.records if r.id != id]
     if record is .Some(written) {
         let stored = stored_copy(written)?
+        for field in ["Id", "TokenId"] {
+            if (stored.output.get_cloned(field) ?? .Null).as_str() is .Some(key) {
+                world.unsaved.remove(key)
+            }
+        }
         // Later deploys would take it for a value from the cloud.
         for (name, value) in entries(stored.output) {
             if value.encode().contains("$$unknown") { world.mistakes.push("the state has no value for $id.$name") }
@@ -385,7 +397,7 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
 
 /// Records pass through the same encoding as in SQLite.
 priv fn stored_copy(record: Record) -> Record fails { EngineError } {
-    read_record(to_durable(notation.value(record)).encode())?
+    read_record(to_durable(record_value(record)).encode())?
 }
 
 priv shareable service Lab {
@@ -496,10 +508,14 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         let world = Lab.world()
         reach_cloud(world)?
-        let found = world.things.find({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })
-            ?? fail .NotFound("${i.id} isn't there")
+        let matches = [
+            thing.key.clone() for thing in world.things
+            if thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag")
+        ]
+        if matches.is_empty() { fail .NotFound("${i.id} isn't there") }
+        if matches.len() > 1 { fail .Refused("ambiguous tag for ${i.id}") }
         let key: Map<str, std.json.Value> = Map.new()
-        key.insert("Id", notation.value(found.key))
+        key.insert("Id", notation.value(matches[0]))
         key
     }
 
@@ -513,7 +529,10 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
         }
         let shape = shape_of(i.kind) ?? fail .Refused("no type ${i.kind}")
         let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
-        Observation { output: world.things[at].outputs() }
+        if !kind_in(world, shape).reads || world.unreadable == i.id { fail .Refused("cannot read ${i.id}") }
+        let output = world.things[at].outputs()
+        let _ = output.remove(world.omitted)
+        Observation { output }
     }
 
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
