@@ -43,26 +43,17 @@ export function encodeReconcilerEvent(event: ReconcilerEvent): string {
 
 ## Output Mode Selection
 
-`resolveOutputMode` (`packages/cli/src/output.ts`) selects `"pretty"` or `"json"` from CLI flags, TTY detection, and `process.env.CI`:
+`resolveOutputMode` (`packages/cli/src/output.ts`) reads only the flags. Whether `stdout` is a terminal changes the layout of the text, but never turns text into JSON:
 
-```ts [packages/cli/src/output.ts]
-export function resolveOutputMode(
-  flags: { json?: boolean; pretty?: boolean },
-  stdout: { isTTY?: boolean } = process.stdout,
-  env: { CI?: string } = process.env,
-): OutputMode {
-  if (flags.json) return "json";
-  if (flags.pretty) return "pretty";
-  const ci = Boolean(env.CI) && env.CI !== "false" && env.CI !== "0";
-  return stdout.isTTY || ci ? "pretty" : "json";
-}
-```
-
-Commander configures `--pretty` with `.conflicts("json")`. When neither flag is given and `resolveOutputMode` falls back to `"json"` (non-TTY outside CI), the CLI writes a notice to `process.stderr` explaining automatic JSON selection.
+| Flags | Mode |
+| :--- | :--- |
+| None | `"text"` |
+| `--json` | `"json"` |
+| `--json --pretty` | `"json-indented"` |
 
 ## Stream Redirection
 
-When `createEventRenderer("json", logger)` runs, it calls `redirectStdoutToStderr()` (`packages/cli/src/stdio.ts`) before creating the NDJSON emitter:
+When `createJsonOutput(mode)` runs, it calls `redirectStdoutToStderr()` (`packages/cli/src/stdio.ts`) before creating the NDJSON emitter:
 
 ```ts [packages/cli/src/stdio.ts]
 export function redirectStdoutToStderr() {
@@ -86,7 +77,7 @@ export function redirectStdoutToStderr() {
 
 Saving the bound `originalWrite` for `encodeReconcilerEvent` while routing `process.stdout.write` to `process.stderr.write` prevents `console.log` calls or status banners from corrupting the NDJSON stream on `stdout`.
 
-In `"pretty"` mode, `createPrettyRenderer` wraps `createLoggerReconcilerSubscriber` (`packages/reconciler/src/logger-subscriber.ts`). It styles output with `node:util` `styleText`, writing `"info"` events to `process.stdout` and `"warn"` / `"error"` events to `process.stderr`; `formatPrettyEvent` suppresses `decision: "noop"` events (`undefined`).
+In `"text"` mode, `createRunView` (`packages/cli/src/render/run-view.ts`) turns the events of a deploy or a destroy into rows. `openScreen` (`packages/cli/src/render/screen.ts`) returns a live screen that redraws the unfinished rows in a terminal, and a plain one that prints each finished row once everywhere else.
 
 ## Mermaid Visualisation
 

@@ -385,7 +385,8 @@ Deploy creates the log group and the inline policy before the function, so the f
 `LambdaLogGroup` accepts as `retentionInDays` only the values in the CloudWatch Logs log group blueprint: 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288 and 3653. A deploy reads each log group from AWS. When a log group has a retention that isn't in this list, such as one set outside notation to a value that AWS added after the blueprint, the deploy warns:
 
 ```
-! read aws:lambda:orders:log-group aws/lambda/LambdaLogGroup returned an invalid retentionInDays (Invalid type: Expected (1 | 3 | 5 | 7 | 14 | 30 | 60 | 90 | 120 | 150 | 180 | 365 | 400 | 545 | 731 | 1096 | 1827 | 2192 | 2557 | 2922 | 3288 | 3653) but received 2)
+! aws:lambda:orders:log-group
+  retentionInDays has a value that Notation doesn't accept: Invalid type: Expected (1 | 3 | 5 | …) but received 2
 ```
 
 The deploy then sets the log group's retention to the configured value, or removes it when `retentionInDays` isn't set. Notation follows the blueprint, so it accepts a new value in config only after the blueprint lists it.

@@ -37,9 +37,9 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
 ```
-✗ delete aws:lambda:orders:log-group aws/lambda/LambdaLogGroup
-    AwsNetworkError: connect ETIMEDOUT
-    AWS cloudwatch-logs DeleteLogGroupCommand
+✗ aws:lambda:orders:log-group  delete failed, 3.2s
+  AWS: connect ETIMEDOUT
+  Request: DeleteLogGroupCommand
 ```
 
 Each of these resources handles its errors in its own `try`/`catch`. A `catch` first handles the errors that the resource treats in its own way, by matching the error against the blueprint errors of the call, such as `matchError(error, logs.deleteLogGroup)?.kind === "not found"` for a log group that is already gone. The `catch` then throws what one of the mappers of `packages/aws/src/resources/utils/errors.ts` returns. The mappers delegate to `@notation/resource`, and each returns the error to throw:

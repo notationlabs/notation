@@ -9,10 +9,11 @@ On an empty stage, `notation plan` compares your declarations against empty stat
 ```txt [Terminal]
 Planning orders:prod
 
-+ create aws/sqs/Queue sqs-queue:orders
-+ create aws/lambda/LambdaFunction lambda:process-order
++ aws:sqs-queue:orders
++ aws:lambda:process-order
 
-Plan: 2 to create, 0 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unchanged.
+Plan for orders:prod
+  + 2 to create
 ```
 
 Running `notation deploy` acquires an exclusive lock on `<app>:<stage>`, creates the queue first, resolves its generated URL and ARN, and then creates the Lambda function.
@@ -24,9 +25,15 @@ When you edit a mutable parameter – such as increasing a Lambda function's `ti
 ```txt [Terminal]
 Planning orders:prod
 
-~ update aws/lambda/LambdaFunction lambda:process-order
+~ aws:lambda:process-order
+  ············
+  - Timeout: 3
+  + Timeout: 5
+  ············
 
-Plan: 0 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 1 unchanged.
+Plan for orders:prod
+  ~ 1 to update
+  · 1 unchanged
 ```
 
 Unchanged resources remain `noop` and keep their persisted state and physical names intact.
@@ -38,10 +45,18 @@ When your code matches state, Notation calls `read` on live resources by default
 ```txt [Terminal]
 Planning orders:prod
 
-~ drift-update aws/sqs/Queue sqs-queue:orders
-± drift-recreate aws/sqs/Queue sqs-queue:orders-dlq
+~ aws:sqs-queue:orders
+  ········································
+  Drift: changed outside Notation
+  ········································
+  - VisibilityTimeout: 5  # in AWS
+  + VisibilityTimeout: 60  # in your code
+  ········································
++ aws:sqs-queue:orders-dlq  deleted outside Notation
 
-Plan: 0 to create, 1 to update, 0 to replace, 1 to recreate, 0 to delete, 0 unchanged.
+Plan for orders:prod
+  + 1 to create
+  ~ 1 to update
 ```
 
 Notation ignores provider-applied defaults on unset optional fields.
@@ -61,14 +76,23 @@ Notation picks create-first or delete-first based on whether the new instance ca
 ```txt [Terminal]
 Planning orders:prod
 
-+/- replace aws/sqs/Queue sqs-queue:orders (create, then delete)
-    FifoQueue forces replacement
+With data loss:
 
-Plan: 1 to create, 0 to update, 1 to replace, 0 to recreate, 0 to delete, 1 unchanged.
+± aws:sqs-queue:orders
+  ······························································
+  - FifoQueue: false
+  + FifoQueue: true  # forces replacement
+  ······························································
+  Creates a new queue, then deletes the old one and its messages
+  ······························································
+
+Plan for orders:prod
+  ± 1 to replace
+  · 1 unchanged
 ```
 
-- **Create-first (`+/-`)** – Resources with a generated [physical name](./physical-names.md) or coexistable keys create the replacement while the old resource stays live, update downstream dependents in place, and delete the retired instance at the end of the deploy.
-- **Delete-first (`-/+`)** – Resources without coexistable identifiers delete blocking dependents in reverse dependency order, delete the target, create the replacement, and redeploy dependents.
+- **Create-first** – Resources with a generated [physical name](./physical-names.md) or coexistable keys create the replacement while the old resource stays live, update downstream dependents in place, and delete the retired instance at the end of the deploy.
+- **Delete-first** – Resources without coexistable identifiers delete blocking dependents in reverse dependency order, delete the target, create the replacement, and redeploy dependents.
 
 If two resources form a circular dependency through optional, non-replacing `contribute()` calls on an updatable resource, Notation creates that resource as a placeholder first, applies the other members, and then updates the placeholder once with the contributions. A cycle that this cannot apply fails with `ResourceCycleError` before deploy changes anything: members whose types block each other's delete, a placeholder whose type blocks the delete of a member it takes a contribution from, and a member that reads an output of the placeholder that an update can change.
 

@@ -1,11 +1,8 @@
 import {
-  createLoggerReconcilerSubscriber,
   createNdjsonEventEmitter,
   type ReconcilerEventEmitter,
 } from "@notation/core";
-import type { Logger } from "./logger";
 import { redirectStdoutToStderr } from "./stdio";
-import { styler } from "./style";
 
 /** `json-indented` prints the same events as `json`, on more than one line. */
 export type OutputMode = "text" | "json" | "json-indented";
@@ -41,28 +38,4 @@ export function createJsonOutput(
     print: (event) => print(`${JSON.stringify({ version: 1, ...event })}\n`),
     restore,
   };
-}
-
-export function createEventRenderer(
-  mode: OutputMode,
-  logger: Logger,
-): ReconcilerEventEmitter {
-  return mode === "text"
-    ? createTextRenderer(logger)
-    : createJsonOutput(mode).emit;
-}
-
-/**
- * Logs each event as a line of text at the event's level. The colours of a
- * line follow the stream it is written to: stdout for info lines, and stderr
- * for warnings and errors.
- */
-export function createTextRenderer(logger: Logger): ReconcilerEventEmitter {
-  const stdout = styler(process.stdout);
-  const stderr = styler(process.stderr);
-  return createLoggerReconcilerSubscriber({
-    logger,
-    style: (format, text, level) =>
-      (level === "info" ? stdout : stderr)(format, text),
-  });
 }
