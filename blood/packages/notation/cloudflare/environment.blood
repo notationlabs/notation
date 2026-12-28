@@ -185,6 +185,11 @@ pub layer Env.Sim: Env needs { notation.Sim } {
             return notation.at(item, "json").encode()
         }
         let ids = notation.outputs_in(item)
+        if kind == "queue" && operation == "queue-send" && ids.len() == 1 {
+            let body = notation.at(std.json.Value.parse(payload) ?? .Null, "body").encode()
+            notation.Sim.effect(.Send { resource: ids[0].clone(), body })
+            return ""
+        }
         if kind == "kv_namespace" && ids.len() == 1 {
             let id = ids[0].clone()
             if operation == "kv-get" {

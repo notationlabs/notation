@@ -5,6 +5,7 @@ sim <method> <path> [body]   send a request to the app's API
 sim <function> <body>        run a function
 sim rpc:<worker>:<method> <args>              call a Worker with a JSON array
 sim rpc:object:<namespace>:<name>:<method> <args>   call a Durable Object
+sim queue:<worker> <batch>   deliver a queue batch as JSON
 sim tail:<worker> <events>   deliver an array of trace events
 sim event <bus> <event>      publish a JSON event
 sim tick <schedule> [time]   trigger a schedule at an RFC 3339 time
@@ -32,6 +33,7 @@ pub enum Caller {
     Event
     Http
     Queue { id: str, receives: u64 }
+    WorkerQueue { id: str, retries: u64, dead: Option<str>, external: Option<str> }
 }
 
 /// A call that is waiting to run.
@@ -230,6 +232,7 @@ priv fn deliver(
 priv fn return_message(
     manifest: notation.Manifest, call: Delivery, mut waiting: Vec<Delivery>,
 ) -> Option<str> fails { SimError } {
+    if call.caller is .WorkerQueue { .. } { return retry_worker(manifest, call, mut waiting)? }
     if call.caller is .Queue { id, receives } {
         return match dead_letters(manifest, id) {
             .Some((dead, most)) => {
@@ -297,6 +300,12 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> First needs { s
                 name = .Some(asked.first[prefix.len()..asked.first.len() - suffix.len()].clone())
             } else if f.id != asked.first {
                 continue
+            }
+            if method.name == "queue" {
+                if asked.base64 || !asked.headers.is_empty() || !(request.event is .Object { .. }) {
+                    fail .Failed("Supply a JSON batch with ${how_to_call(manifest, f)}")
+                }
+                return .Invoke(Delivery { function: f.id.clone(), request, caller: .User })
             }
             if asked.base64 || !asked.headers.is_empty() || !(request.event is .List { .. }) {
                 fail .Failed("Supply a JSON array with ${how_to_call(manifest, f)}")
@@ -372,7 +381,13 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
                 .Delete { resource, key } => {
                     let _ = store.remove("$resource/$key")
                 },
-                .Send { resource, body } => deliver(manifest, resource, body, 1, mut waiting)?,
+                .Send { resource, body } => {
+                    if manifest.resources.find({ r => r.id == resource && r.kind == "cloudflare/queues/Queue" }) is .Some(queue) {
+                        send_to_worker(manifest, queue, body, event_time(), mut waiting)?
+                    } else {
+                        deliver(manifest, resource, body, 1, mut waiting)?
+                    }
+                },
                 .Publish { resource, source, detail_type, detail } => {
                     event_id += 1
                     let event = Event {

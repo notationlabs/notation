@@ -154,6 +154,7 @@ pub fn how_to_call(manifest: notation.Manifest, function: notation.Function) -> 
         if function.kind == "DurableObject" {
             return "sim rpc:${method.owner}:name:${method.name} '[...]'"
         }
+        if method.name == "queue" { return "sim ${function.id} '<batch>'" }
         return "sim ${function.id} '[...]'"
     }
     if function.kind == "DurableObject" {
