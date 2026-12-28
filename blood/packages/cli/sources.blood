@@ -39,16 +39,23 @@ priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError }
     id.text()
 }
 
-pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { EngineError } {
     let execution: str = source_execution()?
     let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_users()
     defer drop_users(move hashes)
+    let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = new_items()
+    defer drop_items(move items)
 
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
         let key = env.get("NOTATION_TRACK_KEY") ?? ""
         let track = source.field("track")
         if track == "hmac" && key.is_empty() {
             fail EngineError { message: "Tracking with hmac needs NOTATION_TRACK_KEY" }
+        }
+        if source.kind == OP_SOURCE {
+            let entry = read_op(items, source)?
+            if track.is_empty() { return Revision { text: entry.revision.clone() } }
+            return Revision { text: tracked(hashes, source, key, entry.value)? }
         }
         if source.params.contains("version") {
             let version = source.field("version")
@@ -68,7 +75,15 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
 
     fn load(source: Source, revision: str) -> str fails { EngineError } {
         let key = env.get("NOTATION_TRACK_KEY") ?? ""
-        let value = source.local(env)? ?? fail EngineError { message: "${source.field("key")} is not set" }
+        let value = if source.kind == OP_SOURCE {
+            let entry = read_op(items, source)?
+            if source.field("track").is_empty() && entry.revision != revision {
+                fail EngineError { message: "1Password item changed after deploy read it" }
+            }
+            entry.value.clone()
+        } else {
+            source.local(env)? ?? fail EngineError { message: "${source.field("key")} is not set" }
+        }
         if value.is_empty() { fail EngineError { message: "Empty credential" } }
         if !source.field("track").is_empty() && tracked(hashes, source, key, value)? != revision {
             fail EngineError { message: "The credential changed after deploy read it. Run deploy again." }

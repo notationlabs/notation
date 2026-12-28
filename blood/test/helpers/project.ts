@@ -109,7 +109,7 @@ export class Project {
     // The TypeScript engine loads the provider packages from the app.
     const modules = join(project.dir, "node_modules/@notation");
     await mkdir(modules, { recursive: true });
-    for (const name of ["aws", "cloudflare", "std"]) {
+    for (const name of ["aws", "cloudflare", "std", "1password", "infisical"]) {
       await symlink(join(packages, name), join(modules, name));
     }
     return project;
