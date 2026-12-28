@@ -59,9 +59,9 @@ priv fn drawn_app(mut t: std.Tape, most: u64) -> Vec<Part> {
 }
 
 /// Workers can share either or both tokens.
-priv fn with_token(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
+priv fn with_tokens(mut t: std.Tape, app: Vec<Part>, shared_pair: bool) -> Vec<Part> {
     let parts: Vec<Part> = [part("token", .Token, [])]
-    if t.pick(2) == 1 { parts.push(part("second", .Token, [])) }
+    if shared_pair { parts.push(part("second", .Token, [])) }
     for old in app {
         let part = old.clone()
         if t.pick(3) > 0 { part.shape = .Worker }
