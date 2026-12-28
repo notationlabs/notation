@@ -580,7 +580,8 @@ test "a notice that the CLI doesn't know is shown, and each question still gets 
         // A newer package can send a notice that this CLI doesn't know.
         let program = start_program("sh", ["-c", """
             read question
-            echo '{"notice":{"event":"news","decision":"unheard-of","message":"Approve it"}}'
+            echo '{"notice":{"event":"news","decision":"unheard-of","message":"Approve the request in your vault"}}'
+            echo '{"notice":{"event":"news","decision":"unheard-of"}}'
             sleep 0.3
             echo '{"answer":1}'
             read question
@@ -589,7 +590,11 @@ test "a notice that the CLI doesn't know is shown, and each question still gets 
         defer close_program(move program)
         assert ask_reporting(program, notation.value("first"))?.encode() == "{\"answer\":1}"
         assert ask_reporting(program, notation.value("second"))?.encode() == "{\"answer\":2}"
-        assert std.sys.Stdio.Capture.stdout_text()?.contains("news: Approve it")
+        assert std.sys.Stdio.Capture.stdout_text()? == """
+            ! Approve the request in your vault
+            ! @notation/cli sent a notice that this CLI can't show. Check that both have the same version.
+
+            """
     } }
 }
 

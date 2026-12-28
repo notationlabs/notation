@@ -369,9 +369,10 @@ priv fn ask_reporting(
 }
 
 priv fn unknown_notice(notice: std.json.Value) -> str {
-    let event = notation.at(notice, "event").as_str() ?? "unnamed"
-    let message = notation.at(notice, "message").as_str() ?? "no message"
-    "! Notice from a different version of Notation, $event: $message"
+    if notation.at(notice, "message").as_str() is .Some(message) {
+        return "! $message"
+    }
+    "! @notation/cli sent a notice that this CLI can't show. Check that both have the same version."
 }
 
 priv fn ask_program(
