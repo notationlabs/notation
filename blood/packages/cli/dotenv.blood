@@ -2,41 +2,81 @@ namespace notation.cli
 
 // TypeScript: packages/std/src/stateless/dotenv-file.ts and Node's parseEnv.
 
+priv fn dotenv_space(byte: u8) -> bool {
+    byte == ' ' || byte == '\t' || byte == '\n'
+}
+
+priv fn dotenv_trim(text: str) -> str {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end && dotenv_space(text.byte(start)) { start += 1 }
+    while end > start && dotenv_space(text.byte(end - 1)) { end -= 1 }
+    text[start..end].clone()
+}
+
 priv fn dotenv_name(line: str) -> str {
-    let name = line.trim()
-    if name.starts_with("export ") || name.starts_with("export\t") {
-        return name[7..name.len()].trim()
-    }
+    let name = dotenv_trim(line)
+    if name.starts_with("export ") { return dotenv_trim(name[7..name.len()]) }
     name
 }
 
 priv fn parse_dotenv(input: str) -> Map<str, str> {
-    let text = input.replace("\r", "")
+    let text = dotenv_trim(input.replace("\r", ""))
     let fields: Map<str, str> = Map.new()
     let start: u64 = 0
     while start < text.len() {
         let end = text.find_from("\n", start) ?? text.len()
+        let line = text[start..end]
         let offset = start
-        let line = text[start..end].trim()
         start = end + 1
-        if line.is_empty() || line.starts_with("#") { continue }
-        let equals = line.find("=") ?? continue
-        let name = dotenv_name(line[0..equals])
-        if name.is_empty() { continue }
-        let value = line[equals + 1..line.len()].trim()
-        if value.starts_with("\"") || value.starts_with("'") || value.starts_with("`") {
-            let quote = value[0..1].clone()
-            let open = text.find_from(line, offset) ?? offset
-            let first = open + line.len() - value.len() + 1
-            if (try text.find_from(quote, first)) is .Ok(close) {
-                let raw = text[first..close].clone()
+        if line.starts_with("#") { continue }
+        let equals = line.find("=") catch {
+            NotFound { .. } => {
+                if !line.is_empty() {
+                    while start < text.len() && dotenv_space(text.byte(start)) { start += 1 }
+                }
+                continue
+            },
+        }
+        let first = offset + equals + 1
+        let name = if first == end { dotenv_trim(line[0..equals]) } else { dotenv_name(line[0..equals]) }
+        if name.is_empty() && first != end {
+            start = first
+            while start < text.len() && dotenv_space(text.byte(start)) { start += 1 }
+            continue
+        }
+        // Node treats a newline immediately after '=' as an empty value.
+        // After a space it skips whitespace, even across lines.
+        if first == end {
+            fields.insert(name, "")
+            continue
+        }
+        while first < text.len() && dotenv_space(text.byte(first)) { first += 1 }
+        if first == text.len() {
+            fields.insert(name, "")
+            break
+        }
+        end = text.find_from("\n", first) ?? text.len()
+        start = end + 1
+        let byte = text.byte(first)
+        let next = start
+        while next < text.len() && dotenv_space(text.byte(next)) { next += 1 }
+        if byte == '"' || byte == '\'' || byte == '`' {
+            let quote = text[first..first + 1].clone()
+            if (try text.find_from(quote, first + 1)) is .Ok(close) {
+                let raw = text[first + 1..close].clone()
                 fields.insert(name, if quote == "\"" { raw.replace("\\n", "\n") } else { raw.clone() })
                 start = (text.find_from("\n", close) ?? text.len()) + 1
-                continue
+            } else {
+                fields.insert(name, text[first..end].clone())
+                start = next
             }
+        } else {
+            let value = text[first..end]
+            let hash = value.find("#") ?? value.len()
+            fields.insert(name, dotenv_trim(value[0..hash]))
+            start = next
         }
-        let hash = value.find("#") ?? value.len()
-        fields.insert(name, value[0..hash].trim())
     }
     fields
 }
