@@ -103,7 +103,10 @@ describe("a new app", () => {
 
   test("plans, deploys and destroys without a cloud", async () => {
     const plan = async () => {
-      const { code, stdout, stderr } = await run("notation", ["plan"]);
+      const { code, stdout, stderr } = await run("notation", [
+        "plan",
+        "--json",
+      ]);
       expect(code, stderr).toBe(0);
       return changes(JSON.parse(stdout).nodes);
     };
