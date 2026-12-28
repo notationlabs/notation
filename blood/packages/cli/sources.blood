@@ -1,0 +1,96 @@
+namespace notation.cli
+
+priv const ENV_SOURCE: str = "std/sources/Env"
+priv const DOTENV_SOURCE: str = "std/sources/Dotenv"
+
+pub struct Source {
+    priv kind: str
+    priv params: Map<str, std.json.Value>
+    priv salt: str
+}
+
+pub fn Source.field(source: Source, name: str) -> str {
+    (source.params.get_cloned(name) ?? .Null).as_str() ?? ""
+}
+
+priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } fails { EngineError } {
+    let key = source.field("key")
+    if source.kind == ENV_SOURCE { return env.get(key) }
+    if source.kind == DOTENV_SOURCE {
+        return parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key)
+    }
+    fail EngineError { message: "Unknown credential source" }
+}
+
+pub struct Revision {
+    priv text: str
+    priv warnings: Vec<str> = []
+}
+
+pub shareable service Sources {
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
+    fn load(source: Source, revision: str) -> str fails { EngineError }
+}
+
+priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError } {
+    let id = std.Uuid.v4() catch {
+        std.os.Errno { .. } => fail EngineError { message: "Could not generate source execution ID" },
+    }
+    id.text()
+}
+
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random } fails { EngineError } {
+    let execution: str = source_execution()?
+    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_users()
+    defer drop_users(move hashes)
+
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
+        let key = env.get("NOTATION_TRACK_KEY") ?? ""
+        let track = source.field("track")
+        if track == "hmac" && key.is_empty() {
+            fail EngineError { message: "Tracking with hmac needs NOTATION_TRACK_KEY" }
+        }
+        if source.params.contains("version") {
+            let version = source.field("version")
+            if source.kind != ENV_SOURCE || version.trim().is_empty() || !track.is_empty() {
+                fail EngineError { message: "Choose either a non-empty env version or track" }
+            }
+            return Revision { text: version.clone() }
+        }
+        if track.is_empty() { return Revision { text: execution.clone() } }
+        let .Some(value) = source.local(env)? else {
+            let message = "${source.field("key")} is not set"
+            let text = previous ?? fail EngineError { message: message.clone() }
+            return Revision { text: text.clone(), warnings: ["$message. Its value was not checked for a change."] }
+        }
+        Revision { text: tracked(hashes, source, key, value)? }
+    }
+
+    fn load(source: Source, revision: str) -> str fails { EngineError } {
+        let key = env.get("NOTATION_TRACK_KEY") ?? ""
+        let value = source.local(env)? ?? fail EngineError { message: "${source.field("key")} is not set" }
+        if value.is_empty() { fail EngineError { message: "Empty credential" } }
+        if !source.field("track").is_empty() && tracked(hashes, source, key, value)? != revision {
+            fail EngineError { message: "The credential changed after deploy read it. Run deploy again." }
+        }
+        value
+    }
+}
+
+// Keep the 128 MiB scrypt working set out of concurrent jobs. A second
+// read at load time can reuse the digest only for exactly the same input.
+priv fn tracked(
+    hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, source: Source, key: str, value: str,
+) -> str fails { EngineError } {
+    if value.is_empty() { fail EngineError { message: "Empty credential" } }
+    let track = source.field("track")
+    if track != "scrypt" { return track_revision(track, key, source.salt, value)? }
+    let input = "${source.salt}\0$value"
+    let id = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
+    std.sync.Shared.with_mutex(hashes) { mut cache =>
+        if cache.get_cloned(id) is .Some(digest) { return digest }
+        let digest = track_revision(track, key, source.salt, value)?
+        cache.insert(id.clone(), digest.clone())
+        digest
+    }
+}
