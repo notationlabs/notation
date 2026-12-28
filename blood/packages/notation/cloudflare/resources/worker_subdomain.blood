@@ -42,12 +42,8 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
     let name = i.text("ScriptName")
-    let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
-    if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
-        fail .NotFound("the Worker $name isn't served on workers.dev")
-    }
     let account_call = notation.cloudflare.Call { path: "${notation.cloudflare.account_path(i)?}/workers/subdomain" }
     let account = notation.cloudflare.api(account_call) catch {
         // The account has no subdomain, but the Worker is there.
@@ -58,8 +54,18 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
     if subdomain.is_empty() {
         fail .Refused("the Cloudflare account has no workers.dev subdomain")
     }
+    "https://$name.$subdomain.workers.dev"
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let name = i.text("ScriptName")
+    let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
+        fail .NotFound("the Worker $name isn't served on workers.dev")
+    }
+    let url = origin(i)?
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
-    out.insert("Url", notation.value("https://$name.$subdomain.workers.dev"))
+    out.insert("Url", notation.value(url))
     if i.params.contains("PreviewsEnabled") {
         out.insert("PreviewsEnabled", notation.at(worker, "subdomain.previews_enabled"))
     }
@@ -78,4 +84,32 @@ pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails {
         path: path(i)?,
         body: notation.cloudflare.object([("subdomain", subdomain)]).encode(),
     })?
+}
+
+/// Confirm a lost PATCH by reading. A retry after a crash can finish just
+/// the route, provided the same version is still serving.
+pub fn deploy(
+    i: notation.Instance, identity: notation.Identity, version: str,
+) -> (str, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let worker = notation.cloudflare.worker_script.verify(i, identity, version)?
+    let previews = notation.cloudflare.param(i, "PreviewsEnabled").as_bool() ?? true
+    let changed = notation.at(worker, "subdomain.enabled").as_bool() != .Some(true)
+        || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
+    if changed {
+        turn_on(i) catch {
+            notation.Fault.Unknown(_) => (),
+            _ => ?,
+        }
+        for attempt in 0..30 {
+            if attempt > 0 { notation.cloudflare.Client.wait(1000) }
+            let route = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+            if notation.at(route, "subdomain.enabled").as_bool() == .Some(true)
+                && notation.at(route, "subdomain.previews_enabled").as_bool() == .Some(previews) {
+                let _ = notation.cloudflare.worker_script.verify(i, identity, version)?
+                return (origin(i)?, true)
+            }
+        }
+        fail .Refused("Could not confirm workers.dev settings")
+    }
+    (origin(i)?, false)
 }

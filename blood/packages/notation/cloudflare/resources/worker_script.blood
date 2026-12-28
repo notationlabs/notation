@@ -87,7 +87,7 @@ priv fn secret_bindings(
 }
 
 /// Reads the code, and fails if it isn't the code that was planned.
-priv fn read_code(i: notation.Instance) -> Vec<u8> needs { std.sys.Fs } fails { notation.Fault } {
+pub fn read_code(i: notation.Instance) -> Vec<u8> needs { std.sys.Fs } fails { notation.Fault } {
     let file = notation.cloudflare.param(i, "CodeFilePath").as_str() ?? ""
     let bytes = std.sys.Fs.read(file) catch {
         std.sys.IoError { .. } => fail .Refused("could not read $file"),
@@ -160,8 +160,14 @@ priv fn version_call(
     move secrets: Vec<std.json.Value>,
     previous: Vec<ObjectClass> = [],
 ) -> notation.cloudflare.Call fails { notation.Fault } {
+    version_request(i, upload_modules(i, code)?, move secrets, previous, .Null)?
+}
+
+priv fn version_request(
+    i: notation.Instance, modules: Vec<Module>, move secrets: Vec<std.json.Value>,
+    previous: Vec<ObjectClass>, annotations: std.json.Value,
+) -> notation.cloudflare.Call fails { notation.Fault } {
     let main = notation.cloudflare.param(i, "MainModule")
-    let modules = upload_modules(i, code)?
     let bindings = notation.items(notation.cloudflare.param(i, "Bindings"))
     bindings.append_move(move secrets)
     let hosted = classes(i.params)?
@@ -171,6 +177,7 @@ priv fn version_call(
         method: "POST",
         path: "${path(i, "workers")?}/versions?deploy=true",
         body: notation.cloudflare.object([
+            ("annotations", annotations.clone()),
             ("main_module", main),
             ("modules", notation.value(modules)),
             ("compatibility_date", notation.cloudflare.param(i, "CompatibilityDate")),
@@ -317,6 +324,17 @@ priv fn secret_names(version: std.json.Value) -> Vec<str> {
     ]
 }
 
+priv fn create_call(i: notation.Instance, tags: Vec<str>) -> notation.cloudflare.Call fails { notation.Fault } {
+    let body = settings(i)
+    body.insert("name", notation.value(i.text("ScriptName")))
+    if !tags.is_empty() { body.insert("tags", notation.value(tags)) }
+    notation.cloudflare.Call {
+        method: "POST",
+        path: "${notation.cloudflare.account_path(i)?}/workers/workers",
+        body: std.json.encode(body),
+    }
+}
+
 /// Makes the Worker with its settings, and then a version with the code. Refuses
 /// a name that is there already, and doesn't fail with `Exists`, as the Worker
 /// may belong to something that Notation doesn't manage.
@@ -332,13 +350,7 @@ pub fn create(
         fail .Refused("Cannot move $ids to a new Worker. Deploy $name first without the namespaces, then move them in a later deploy.")
     }
     let upload = version_call(i, read_code(i)?, secret_bindings(i, "")?)?
-    let body = settings(i)
-    body.insert("name", notation.value(name))
-    let request = notation.cloudflare.Call {
-        method: "POST",
-        path: "${notation.cloudflare.account_path(i)?}/workers/workers",
-        body: std.json.encode(body),
-    }
+    let request = create_call(i, [])?
     let _ = notation.cloudflare.ask(request) catch {
         notation.cloudflare.Failure { fault, code } => fail if code == "10040" {
             notation.Fault.Refused("A Worker named $name already exists in the Cloudflare account, and this deployment did not create it. Deploy doesn't take over a Worker that it didn't create, as that would replace its code and settings. Give the Worker another ID, or delete the existing Worker and deploy again.")
@@ -369,6 +381,14 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
     out.insert("CompatibilityDate", notation.at(version, "compatibility_date"))
     let flags = notation.value(notation.items(notation.at(version, "compatibility_flags")))
     out.insert("CompatibilityFlags", notation.cloudflare.in_order_of(i, "CompatibilityFlags", flags))
+    read_settings(i, worker, mut out)
+    if missing_secrets(i, version) is .Some(names) {
+        out.insert("Secrets", names)
+    }
+    out
+}
+
+priv fn read_settings(i: notation.Instance, worker: std.json.Value, mut out: Map<str, std.json.Value>) {
     if i.params.contains("Logpush") {
         out.insert("Logpush", notation.value(notation.at(worker, "logpush").as_bool() ?? false))
     }
@@ -389,10 +409,6 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
         ]
         out.insert("TailConsumers", notation.cloudflare.in_order_of(i, "TailConsumers", notation.value(consumers)))
     }
-    if missing_secrets(i, version) is .Some(names) {
-        out.insert("Secrets", names)
-    }
-    out
 }
 
 /// Cloudflare returns names only. Keep each present secret's marker so

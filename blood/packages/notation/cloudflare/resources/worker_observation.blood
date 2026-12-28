@@ -42,6 +42,16 @@ priv fn latest(i: notation.Instance) -> str needs { notation.cloudflare.Client }
     id
 }
 
+priv fn newest(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let versions = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i, "workers")?}/versions" })?
+    if !versions.is_array() { fail .Refused("Invalid Worker version list") }
+    let list = notation.items(versions)
+    if list.is_empty() { return "" }
+    let id = field(list[0], "id")
+    if id.is_empty() { fail .Refused("Missing Worker version ID") }
+    id
+}
+
 priv enum Await {
     Existing
     Created
@@ -53,16 +63,14 @@ priv fn observe(
     i: notation.Instance, worker: std.json.Value, identity: notation.Identity, expected: Await, elapsed: u64,
 ) -> Option<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let id = latest(i)?
-    let versions = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i, "workers")?}/versions" })?
-    if !versions.is_array() { fail .Refused("Invalid Worker version list") }
-    let list = notation.items(versions)
-    if id.is_empty() && list.is_empty() {
+    let upload = newest(i)?
+    if id.is_empty() && upload.is_empty() {
         check_empty(worker, identity)?
         // After a crash the two lists can both be empty for up to 14.3 seconds.
         if expected is .Created || (expected is .Existing && elapsed >= 20) { return .Some(.Null) }
         return .None
     }
-    if id.is_empty() || list.is_empty() || field(list[0], "id") != id { return .None }
+    if id.is_empty() || upload != id { return .None }
     if expected is .Id(want) && want != id { return .None }
     let version = notation.cloudflare.api(notation.cloudflare.Call {
         path: "${path(i, "workers")?}/versions/${notation.cloudflare.segment(id)?}?include=modules",
