@@ -74,6 +74,16 @@ describe("serveState", () => {
     return { first, second };
   }
 
+  it("sends driver fields to Blood and keeps the store version local", async () => {
+    const { first, second } = await twoMachines();
+    const record = { ...bus("a", "a"), driver: { $type: "undefined" } };
+    expect(await first.ask({ op: "lock" })).toEqual({});
+    expect(await first.ask({ op: "write", record })).toEqual({});
+    expect(await first.ask({ op: "records" })).toEqual({ records: [record] });
+    expect(await first.ask({ op: "unlock" })).toEqual({});
+    expect(await second.ask({ op: "records" })).toEqual({ records: [record] });
+  });
+
   it("refuses a second lock while the first one is held", async () => {
     const { first, second } = await twoMachines();
     expect(await first.ask({ op: "lock" })).toEqual({});
