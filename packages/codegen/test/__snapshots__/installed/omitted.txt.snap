@@ -46,6 +46,7 @@ cloudflare/d1/database read: GET /accounts/{account_id}/d1/database/{database_id
 cloudflare/dns/record read: GET /zones/{zone_id}/dns_records/{dns_record_id} leaves out include_shadow_metadata, which no field maps. Whether `meta` says which NS records hide a record.
 cloudflare/flagship/flag create: POST /accounts/{account_id}/flagship/apps/{app_id}/flags leaves out type, which no field maps. Deprecated. Flagship ignores it and infers the type from `variations`, but refuses a value outside `boolean`, `string`, `number` and `json`.
 cloudflare/flagship/flag update: PUT /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} leaves out type, which no field maps. Deprecated. Flagship ignores it and infers the type from `variations`, but refuses a value outside `boolean`, `string`, `number` and `json`.
+cloudflare/pipelines/stream update: PATCH /accounts/{account_id}/pipelines/v1/streams/{stream_id} leaves out jurisdiction, which no field maps. Only the current value is accepted.
 cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
 cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have
 cloudflare/queues/queue-tags read: GET /accounts/{account_id}/tags leaves out resource_type, which no field maps

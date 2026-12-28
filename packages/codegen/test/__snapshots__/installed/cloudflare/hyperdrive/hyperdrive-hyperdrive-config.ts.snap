@@ -1,0 +1,584 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConfigInput,
+  ReplaceConfigInput,
+  GetConfigOutput,
+} from "@notation/blueprints-cloudflare/hyperdrive";
+import { values } from "@notation/blueprints-cloudflare/hyperdrive/config";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { hyperdrive } from "src/api/hyperdrive";
+
+export type HyperdriveHyperdriveConfigKey = {
+  AccountId: string;
+  HyperdriveConfigId: string;
+};
+
+export type HyperdriveHyperdriveConfigCreateParams = {
+  AccountId: string;
+  HyperdriveConfigName: string;
+  Origin: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Origin"]["value"]
+  >;
+  Caching?: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Caching"]["value"]
+  >;
+  Mtls?: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Mtls"]["value"]
+  >;
+  OriginConnectionLimit?: number;
+  Integration?: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Integration"]["value"]
+  >;
+};
+
+export type HyperdriveHyperdriveConfigUpdateParams = {
+  HyperdriveConfigName: string;
+  Origin: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Origin"]["value"]
+  >;
+  Caching?: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Caching"]["value"]
+  >;
+  Mtls?: v.InferOutput<
+    (typeof hyperdriveHyperdriveConfigItems)["Mtls"]["value"]
+  >;
+  OriginConnectionLimit?: number;
+};
+
+export type HyperdriveHyperdriveConfigReadResult = {
+  CreatedOn?: string;
+  ModifiedOn?: string;
+  RestartedOn?: string;
+};
+
+export type HyperdriveHyperdriveConfigSchema = {
+  Key: HyperdriveHyperdriveConfigKey;
+  CreateParams: HyperdriveHyperdriveConfigCreateParams;
+  UpdateParams: HyperdriveHyperdriveConfigUpdateParams;
+  ReadResult: HyperdriveHyperdriveConfigReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns HyperdriveConfigId.
+// TODO: depend on cloudflare/hyperdrive/mtls-certificate-binding, which has no
+//   resource in the package yet.
+// TODO: depend on cloudflare/connectivity/service, which has no resource in the
+//   package yet.
+// TODO: origin.host: optional, since the validator can't check that it is
+//   required when origin.service_id is unset.
+// TODO: origin.access_client_id: optional, since the validator can't check that
+//   it is required when origin.access_client_secret is set.
+// TODO: origin.access_client_secret: optional, since the validator can't check
+//   that it is required when origin.access_client_id is set.
+const hyperdriveHyperdriveConfig = resource<HyperdriveHyperdriveConfigSchema>({
+  type: "cloudflare/hyperdrive/HyperdriveHyperdriveConfig",
+  provider: "@notation/cloudflare/resources",
+});
+
+const hyperdriveHyperdriveConfigItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the configuration. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 hexadecimal characters.
+  // TODO: Compared across patches, replaces and restarts.
+  /**
+   * The identifier that Cloudflare gives the configuration.
+   *
+   * Constraint: 32 hexadecimal characters
+   */
+  HyperdriveConfigId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 2048 characters matching ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/hyperdrive/configs
+  //   with 2007 invalid input: A name with anything but lowercase letters, digits
+  //   and hyphens, or with a hyphen at either end.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/hyperdrive/configs
+  //   with 2007 invalid input: A name longer than 2048 characters.
+  // TODO: Cloudflare refuses in every call that sets it with 2017 already
+  //   exists: The name of another configuration.
+  /**
+   * The name of the configuration, unique in the account.
+   *
+   * Constraint: 1 to 2048 characters matching ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+   */
+  HyperdriveConfigName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: required, since PUT
+  //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id} refuses a request
+  //   without it, though POST /accounts/{account_id}/hyperdrive/configs accepts
+  //   one.
+  // TODO: required when integration is unset, which the schema may not check.
+  // TODO: A replace can send back the origin that a read returned, with the
+  //   password added. Without the password it is refused.
+  // TODO: A patch can change the database, user, password or scheme alone. A
+  //   patch of the host without the port, or of the port without the host, is
+  //   refused.
+  // TODO: origin.scheme: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: Any
+  //   other scheme.
+  // TODO: origin.database: check: 1 to 2048 characters.
+  // TODO: origin.database: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: More
+  //   than 2048 characters.
+  // TODO: origin.user: check: 1 to 2048 characters.
+  // TODO: origin.user: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: More
+  //   than 2048 characters.
+  // TODO: origin.password: check: 1 to 2048 characters.
+  // TODO: origin.password: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: More
+  //   than 2048 characters.
+  // TODO: origin.host: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: A
+  //   private or loopback IP address.
+  // TODO: origin.host: required when origin.service_id is unset, which the
+  //   schema may not check.
+  // TODO: origin.host: accepted only when origin.service_id is unset.
+  // TODO: origin.port: check: 1 to 65535.
+  // TODO: origin.port: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2007 invalid input: 0.
+  // TODO: origin.port: Cloudflare refuses in POST
+  //   /accounts/{account_id}/hyperdrive/configs with 2003 invalid input: 65536 or
+  //   more.
+  // TODO: origin.port: Cloudflare refuses when origin.access_client_id is set
+  //   in POST /accounts/{account_id}/hyperdrive/configs with 2007 invalid input:
+  //   Any port with the Access fields.
+  // TODO: origin.port: accepted only when origin.service_id is unset.
+  // TODO: origin.access_client_id: required when origin.access_client_secret is
+  //   set, which the schema may not check.
+  // TODO: origin.access_client_secret: required when origin.access_client_id is
+  //   set, which the schema may not check.
+  // TODO: origin.access_client_secret: Whether a read returns the Client
+  //   Secret.
+  // TODO: origin.service_id: when the cloudflare/connectivity/service doesn't
+  //   exist, Cloudflare refuses the call with 2007 invalid input.
+  // TODO: GET /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id} doesn't
+  //   return it.
+  /** The database that Hyperdrive connects to, and how it reaches it. */
+  Origin: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The protocol of the database. */
+      scheme: v.picklist(values["origin.scheme"]),
+      /**
+       * The name of the database.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      database: v.string(),
+      /**
+       * The user that Hyperdrive logs in as.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      user: v.string(),
+      /**
+       * The user's password.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      password: v.string(),
+      /** The host of a public database or of an Access-protected Tunnel. */
+      host: v.optional(v.string()),
+      /**
+       * The port of a public database.
+       *
+       * Constraint: 1 to 65535
+       */
+      port: v.optional(v.pipe(v.number(), v.integer())),
+      /** The Client ID of the Access service token for a database behind a Tunnel. */
+      access_client_id: v.optional(v.string()),
+      /** The Client Secret of the Access service token. */
+      access_client_secret: v.optional(v.string()),
+      /** The Workers VPC service that Hyperdrive connects through. */
+      service_id: v.optional(v.string()),
+    }),
+  },
+  // TODO: Hyperdrive does not purge or invalidate cached answers when the
+  //   database is written to.
+  // TODO: A change of the caching settings reaches later queries within 30
+  //   seconds: after max_age was lowered to 1, or caching was disabled, reads
+  //   then returned the new row.
+  // TODO: A change of the name keeps cached answers.
+  // TODO: Queries that use STABLE or VOLATILE functions are not cached, and
+  //   names of such functions in SQL comments can stop caching. Responses over 50
+  //   MB are not cached.
+  // TODO: caching.max_age: check: 0 to 3600.
+  // TODO: caching.max_age: Cloudflare refuses in every call that sets it with
+  //   2007 invalid input: A number with disabled set to true.
+  // TODO: caching.max_age: Cloudflare refuses in every call that sets it with
+  //   2007 invalid input: A value over 3600.
+  // TODO: caching.max_age: accepted only when caching.disabled is unset.
+  // TODO: caching.stale_while_revalidate: check: 0 or more.
+  // TODO: caching.stale_while_revalidate: Cloudflare refuses in every call that
+  //   sets it with 2007 invalid input: A number with disabled set to true.
+  // TODO: caching.stale_while_revalidate: Cloudflare refuses in every call that
+  //   sets it with 2007 invalid input: A negative value.
+  // TODO: caching.stale_while_revalidate: accepted only when caching.disabled
+  //   is unset.
+  /** How Hyperdrive caches the answers of read queries. */
+  Caching: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether caching is disabled.
+       *
+       * Default: `false`.
+       */
+      disabled: v.optional(v.boolean()),
+      /**
+       * The longest time, in seconds, that an answer is served from the cache.
+       *
+       * Constraint: 0 to 3600
+       *
+       * Default: the read leaves it out.
+       */
+      max_age: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The further time, in seconds, that a stale answer can be served while Hyperdrive refreshes it.
+       *
+       * Constraint: 0 or more
+       *
+       * Default: the read leaves it out.
+       */
+      stale_while_revalidate: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: accepted only when origin.service_id is unset.
+  // TODO: A change of only the TLS settings is checked by connecting to the
+  //   database.
+  // TODO: mtls.ca_certificate_id: when the
+  //   cloudflare/hyperdrive/mtls-certificate-binding doesn't exist, Cloudflare
+  //   refuses the call with 2034 invalid input.
+  // TODO: mtls.ca_certificate_id: A CA certificate that did not sign the
+  //   certificate of the database fails the connection check with 2015, also
+  //   without sslmode.
+  // TODO: mtls.ca_certificate_id: Writing a configuration that names a
+  //   certificate enables it. The MtlsCertificateBinding blueprint describes what
+  //   follows from that.
+  // TODO: mtls.ca_certificate_id: An empty string fails with a 500 and changes
+  //   nothing.
+  // TODO: mtls.mtls_certificate_id: when the
+  //   cloudflare/hyperdrive/mtls-certificate-binding doesn't exist, Cloudflare
+  //   refuses the call with 2034 invalid input.
+  // TODO: mtls.mtls_certificate_id: The id of a CA certificate sent as the
+  //   client certificate fails the connection check with 2015, as does the id of
+  //   a client certificate sent as the CA.
+  // TODO: mtls.mtls_certificate_id: A successful connection with a client
+  //   certificate, and whether a caller can remove it.
+  // TODO: mtls.sslmode: Cloudflare refuses when origin.scheme is postgres or
+  //   postgresql in POST /accounts/{account_id}/hyperdrive/configs with 2007
+  //   invalid input: disable, prefer, or a MySQL mode.
+  // TODO: mtls.sslmode: Cloudflare refuses when mtls.ca_certificate_id is unset
+  //   in POST /accounts/{account_id}/hyperdrive/configs, PUT
+  //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id}, PATCH
+  //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id} with 2007 invalid
+  //   input: verify-ca or verify-full without ca_certificate_id.
+  // TODO: mtls.sslmode: Cloudflare refuses when mtls.ca_certificate_id is set
+  //   in POST /accounts/{account_id}/hyperdrive/configs with 2007 invalid input:
+  //   require with ca_certificate_id.
+  /** TLS settings of the connection to the database. */
+  Mtls: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The CA certificate that the database's certificate is verified against.
+       *
+       * Default: the read leaves it out.
+       */
+      ca_certificate_id: v.optional(v.string()),
+      /**
+       * The client certificate that Hyperdrive presents to the database.
+       *
+       * Default: the read leaves it out.
+       */
+      mtls_certificate_id: v.optional(v.string()),
+      /**
+       * How the certificate of the database is verified.
+       *
+       * Default: the read leaves it out.
+       */
+      sslmode: v.optional(v.picklist(values["mtls.sslmode"])),
+    }),
+  },
+  // TODO: check: 5 to about 20 on the free plan, 5 to 1500 on the paid plan.
+  // TODO: Cloudflare refuses in every call that sets it with 2021 invalid
+  //   input: A value below 5 or above the maximum of the plan.
+  // TODO: A lower limit applies to the pool without a restart, though not
+  //   always at once. Queries that find no free connection fail with "Timed out
+  //   while waiting for an open slot in the pool.".
+  /**
+   * The soft maximum of connections that Hyperdrive opens to the database.
+   *
+   * Constraint: 5 to about 20 on the free plan, 5 to 1500 on the paid plan
+   *
+   * Default: `60`.
+   */
+  OriginConnectionLimit: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: required when origin is unset, which the schema may not check.
+  // TODO: A successful PlanetScale integration and what reads return for it.
+  // TODO: integration.database_name: check: 1 to 2048 characters.
+  // TODO: integration.database_branch_name: check: 1 to 2048 characters.
+  // TODO: integration.organization_name: check: 1 to 2048 characters.
+  // TODO: integration.custom_database_name: check: Up to 2048 characters.
+  /**
+   * A PlanetScale database that Cloudflare provisions credentials for, instead of an origin.
+   *
+   * Default: the read leaves it out.
+   */
+  Integration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The integration provider. */
+      provider: v.picklist(values["integration.provider"]),
+      /**
+       * The PlanetScale database.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      database_name: v.string(),
+      /**
+       * The PlanetScale database branch.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      database_branch_name: v.string(),
+      /**
+       * The PlanetScale organization.
+       *
+       * Constraint: 1 to 2048 characters
+       */
+      organization_name: v.string(),
+      /** The protocol of the database. */
+      scheme: v.picklist(values["integration.scheme"]),
+      /**
+       * The database name to connect to.
+       *
+       * Constraint: Up to 2048 characters
+       */
+      custom_database_name: v.optional(v.string()),
+    }),
+  },
+  // TODO: Compared across patches, replaces and restarts.
+  /** When the configuration was created. */
+  CreatedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the configuration was last written. */
+  ModifiedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /**
+   * When the connection pool was last restarted.
+   *
+   * Default: the read leaves it out.
+   */
+  RestartedOn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: HyperdriveHyperdriveConfigCreateParams,
+): CreateConfigInput => ({
+  account_id: params.AccountId,
+  name: params.HyperdriveConfigName,
+  origin: params.Origin && {
+    scheme: params.Origin.scheme,
+    database: params.Origin.database,
+    user: params.Origin.user,
+    password: params.Origin.password,
+    host: params.Origin.host,
+    port: params.Origin.port,
+    access_client_id: params.Origin.access_client_id,
+    access_client_secret: params.Origin.access_client_secret,
+    service_id: params.Origin.service_id,
+  },
+  caching: params.Caching && {
+    disabled: params.Caching.disabled,
+    max_age: params.Caching.max_age,
+    stale_while_revalidate: params.Caching.stale_while_revalidate,
+  },
+  mtls: params.Mtls && {
+    ca_certificate_id: params.Mtls.ca_certificate_id,
+    mtls_certificate_id: params.Mtls.mtls_certificate_id,
+    sslmode: params.Mtls.sslmode,
+  },
+  origin_connection_limit: params.OriginConnectionLimit,
+  integration: params.Integration && {
+    provider: params.Integration.provider,
+    database_name: params.Integration.database_name,
+    database_branch_name: params.Integration.database_branch_name,
+    organization_name: params.Integration.organization_name,
+    scheme: params.Integration.scheme,
+    custom_database_name: params.Integration.custom_database_name,
+  },
+});
+
+const updateRequest = (
+  key: HyperdriveHyperdriveConfigKey,
+  params: HyperdriveHyperdriveConfigUpdateParams,
+): ReplaceConfigInput => ({
+  account_id: key.AccountId,
+  hyperdrive_id: key.HyperdriveConfigId,
+  name: params.HyperdriveConfigName,
+  origin: params.Origin && {
+    scheme: params.Origin.scheme,
+    database: params.Origin.database,
+    user: params.Origin.user,
+    password: params.Origin.password,
+    host: params.Origin.host,
+    port: params.Origin.port,
+    access_client_id: params.Origin.access_client_id,
+    access_client_secret: params.Origin.access_client_secret,
+    service_id: params.Origin.service_id,
+  },
+  caching: params.Caching && {
+    disabled: params.Caching.disabled,
+    max_age: params.Caching.max_age,
+    stale_while_revalidate: params.Caching.stale_while_revalidate,
+  },
+  mtls: params.Mtls && {
+    ca_certificate_id: params.Mtls.ca_certificate_id,
+    mtls_certificate_id: params.Mtls.mtls_certificate_id,
+    sslmode: params.Mtls.sslmode,
+  },
+  origin_connection_limit: params.OriginConnectionLimit,
+});
+
+const keyRequest = (key: HyperdriveHyperdriveConfigKey) => ({
+  account_id: key.AccountId,
+  hyperdrive_id: key.HyperdriveConfigId,
+});
+
+const readParams = (output: GetConfigOutput) => ({
+  HyperdriveConfigName: output.name,
+  Caching: output.caching,
+  Mtls: output.mtls,
+  OriginConnectionLimit: output.origin_connection_limit,
+  Integration: output.integration,
+  CreatedOn: output.created_on,
+  ModifiedOn: output.modified_on,
+  RestartedOn: output.restarted_on,
+});
+
+/**
+ * The origin database that Workers reach through Hyperdrive, with its caching,
+ * TLS and connection pool settings.
+ *
+ * Follows the blueprint `cloudflare/hyperdrive/config` at version 1.0.0.
+ */
+export const HyperdriveHyperdriveConfig = hyperdriveHyperdriveConfig
+  .defineSchema(hyperdriveHyperdriveConfigItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 2017
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await hyperdrive.createConfig(createRequest(params));
+        return { HyperdriveConfigId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetConfigOutput | undefined;
+      try {
+        output = await hyperdrive.getConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, hyperdrive.getConfig);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "HyperdriveHyperdriveConfig was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id} can
+    //   make the step instead of PUT
+    //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id}.
+    // TODO: after PUT
+    //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id}, make POST
+    //   /accounts/{account_id}/hyperdrive/configs/{hyperdrive_id}/restart when
+    //   the connection pool is restarted.
+    // TODO: Patches of different fields that overlap are both applied.
+    // TODO: An update does not purge cached answers, also when the origin
+    //   changes. New queries use the new origin without a new deployment of the
+    //   Worker.
+    // TODO: A change of the origin replaces the database and user values that
+    //   the Worker binding shows. These are generated values, not those of the
+    //   origin.
+    // TODO: Cloudflare says that an update does not tear down the existing
+    //   connection pool, and that new connections use the new information.
+    // TODO: A successful change to an Access or VPC origin, or from one.
+    update: async (key, _patch, params) => {
+      try {
+        await hyperdrive.replaceConfig(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Queries through a Worker that binds the deleted configuration fail
+    //   with 58000 "Hyperdrive config deleted.", also queries whose answers were
+    //   cached.
+    // TODO: A configuration that is deleted while a patch of its origin is sent
+    //   stays deleted.
+    // TODO: The delete does not close the idle database connections of the
+    //   configuration. They stayed open for more than 10 minutes, about as long
+    //   as those of a configuration that was not deleted.
+    delete: async (key) => {
+      try {
+        await hyperdrive.deleteConfig(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, hyperdrive.deleteConfig);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type HyperdriveHyperdriveConfigInstance = InstanceType<
+  typeof HyperdriveHyperdriveConfig
+>;

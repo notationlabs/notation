@@ -1,0 +1,431 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateStreamInput,
+  UpdateStreamInput,
+  GetStreamOutput,
+} from "@notation/blueprints-cloudflare/pipelines";
+import { values } from "@notation/blueprints-cloudflare/pipelines/stream";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { pipelines } from "src/api/pipelines";
+
+export type PipelinesStreamKey = {
+  AccountId: string;
+  StreamId: string;
+};
+
+export type PipelinesStreamCreateParams = {
+  AccountId: string;
+  StreamName: string;
+  Jurisdiction?: (typeof values)["jurisdiction"][number];
+  Format?: v.InferOutput<(typeof pipelinesStreamItems)["Format"]["value"]>;
+  Schema?: v.InferOutput<(typeof pipelinesStreamItems)["Schema"]["value"]>;
+  Http?: v.InferOutput<(typeof pipelinesStreamItems)["Http"]["value"]>;
+  WorkerBinding?: v.InferOutput<
+    (typeof pipelinesStreamItems)["WorkerBinding"]["value"]
+  >;
+};
+
+export type PipelinesStreamUpdateParams = {
+  Http?: v.InferOutput<(typeof pipelinesStreamItems)["Http"]["value"]>;
+  WorkerBinding?: v.InferOutput<
+    (typeof pipelinesStreamItems)["WorkerBinding"]["value"]
+  >;
+};
+
+export type PipelinesStreamReadResult = {
+  CreatedAt?: string;
+  ModifiedAt?: string;
+  Version?: number;
+  Endpoint?: string;
+};
+
+export type PipelinesStreamSchema = {
+  Key: PipelinesStreamKey;
+  CreateParams: PipelinesStreamCreateParams;
+  UpdateParams: PipelinesStreamUpdateParams;
+  ReadResult: PipelinesStreamReadResult;
+};
+
+// TODO: GET, PATCH and DELETE take the ID and not the name.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns StreamId.
+// TODO: format.type: optional, since the validator can't check that it is
+//   required when format is set.
+// TODO: http.enabled: optional, since the validator can't check that it is
+//   required when http is set.
+// TODO: http.authentication: optional, since the validator can't check that it
+//   is required when http is set.
+// TODO: worker_binding.enabled: optional, since the validator can't check that
+//   it is required when worker_binding is set.
+const pipelinesStream = resource<PipelinesStreamSchema>({
+  type: "cloudflare/pipelines/PipelinesStream",
+  provider: "@notation/cloudflare/resources",
+});
+
+const pipelinesStreamItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The Cloudflare account that owns the stream. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 lowercase hexadecimal characters.
+  /**
+   * The ID that Cloudflare gives the stream. Pipelines list it, Worker bindings use it and the ingest hostname contains it.
+   *
+   * Constraint: 32 lowercase hexadecimal characters.
+   */
+  StreamId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 ASCII letters, digits and underscores. Unique in the
+  //   account without regard to case.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: A name of
+  //   more than 128 characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: An empty
+  //   name.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: A name
+  //   with a hyphen, space, dot or non-ASCII letter.
+  // TODO: A leading digit, a leading underscore and uppercase letters are
+  //   accepted and kept.
+  /**
+   * The name of the stream. Pipeline SQL refers to the stream by this name.
+   *
+   * Constraint: 1 to 128 ASCII letters, digits and underscores. Unique in the account without regard to case.
+   */
+  StreamName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the stream was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** When the stream was last modified, as Cloudflare reports it. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The version of the stream. Pipelines record the version that they use. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The URL that receives events over HTTP. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: A value
+  //   other than default and fedramp.
+  // TODO: A PATCH refuses to change the jurisdiction with the message
+  //   jurisdiction cannot be changed after creation.
+  /**
+   * The jurisdiction of the stream.
+   *
+   * Default: `default`.
+   */
+  Jurisdiction: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.jurisdiction),
+  },
+  // TODO: format.type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 1011 invalid input:
+  //   parquet or avro.
+  // TODO: format.type: required when format is set, which the schema may not
+  //   check.
+  // TODO: format.unstructured: Send each event of a stream without a schema as
+  //   {"value": ...}. The endpoint accepts other objects, and they are lost.
+  /**
+   * How the endpoint reads events.
+   *
+   * Default: `{"type":"json"}`.
+   */
+  Format: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The format of the events. */
+      type: v.optional(v.picklist(values["format.type"])),
+      /** Whether the stream takes any JSON object instead of a schema. */
+      unstructured: v.optional(v.boolean()),
+      /** Returned as sent. Its effect on delivery is not recorded. */
+      timestamp_format: v.optional(
+        v.picklist(values["format.timestamp_format"]),
+      ),
+      /** Returned as sent. Its effect on delivery is not recorded. */
+      decimal_encoding: v.optional(
+        v.picklist(values["format.decimal_encoding"]),
+      ),
+    }),
+  },
+  // TODO: A stream accepts events that do not match its schema and drops them
+  //   during processing.
+  // TODO: schema.fields[].type: The API also accepts other spellings, such as
+  //   utf8, bytes, f64 and decimal128. They are named in the error for an unknown
+  //   type, and their behaviour is not tested.
+  /**
+   * The columns of the stream.
+   *
+   * Default: `{"fields":[{"name":"value","type":"json","required":true}]}`.
+   */
+  Schema: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** The columns. */
+      fields: v.optional(
+        v.array(
+          v.object({
+            /** The name of the column. */
+            name: v.optional(v.string()),
+            /** The type of the column. */
+            type: v.optional(v.picklist(values["schema.fields[].type"])),
+            /** Whether an event must have the field. */
+            required: v.optional(v.boolean()),
+            /** Returned as sent. Events and query output use name. */
+            sql_name: v.optional(v.string()),
+            /** Returned as sent. Its effect is not recorded. */
+            metadata_key: v.optional(v.string()),
+            /**
+             * The unit of a numeric timestamp.
+             *
+             * Default: the read leaves it out.
+             */
+            unit: v.optional(v.picklist(values["schema.fields[].unit"])),
+            /** The fields of a struct, in the same form as the fields of the schema. */
+            fields: v.optional(v.array(v.unknown())),
+            /** The type of the entries of a list, in the form of a field without a name. */
+            items: v.optional(v.unknown()),
+          }),
+        ),
+      ),
+      /** Returned as sent. Its effect is not recorded. */
+      inferred: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: An HTTP change reaches the endpoint some time after the PATCH
+  //   returns. Wait for the endpoint to behave as expected before relying on a
+  //   change.
+  // TODO: http.enabled: required when http is set, which the schema may not
+  //   check.
+  // TODO: http.authentication: required when http is set, which the schema may
+  //   not check.
+  // TODO: http.cors.origins: check: At most 5 entries, each an http or https
+  //   URL without a path, or *.
+  // TODO: http.cors.origins: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: More than
+  //   5 origins.
+  // TODO: http.cors.origins: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: A value
+  //   without an http or https scheme, or with a path or a trailing slash.
+  // TODO: GET /accounts/{account_id}/pipelines/v1/streams/{stream_id} doesn't
+  //   return it.
+  /** The HTTP ingest settings. */
+  Http: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether the stream has an HTTP endpoint.
+       *
+       * Default: `true`.
+       */
+      enabled: v.optional(v.boolean()),
+      /**
+       * Whether a POST to the endpoint needs an API token.
+       *
+       * Default: `false`.
+       */
+      authentication: v.optional(v.boolean()),
+      /**
+       * The CORS settings of the endpoint.
+       *
+       * Default: `{}`.
+       */
+      cors: v.optional(
+        v.object({
+          /**
+           * The origins that browsers may post from.
+           *
+           * Constraint: At most 5 entries, each an http or https URL without a path, or *.
+           */
+          origins: v.optional(v.array(v.string())),
+        }),
+      ),
+    }),
+  },
+  // TODO: Wrangler names the stream of a pipelines binding in the stream field,
+  //   which holds the stream ID. The older field name, pipeline, is still
+  //   accepted.
+  // TODO: A Worker binds to the stream ID. send fails while worker_binding is
+  //   disabled, starting some time after the PATCH. The upload of a Worker is
+  //   still accepted while it is disabled.
+  // TODO: A binding does not move to a new stream with the same name. After the
+  //   stream is deleted, send fails and an upload that names the old ID is
+  //   refused.
+  // TODO: The upload of a Worker refuses the name of a stream and an ID that no
+  //   stream has.
+  // TODO: worker_binding.enabled: required when worker_binding is set, which
+  //   the schema may not check.
+  /** The Worker binding settings. */
+  WorkerBinding: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Whether Workers can send through a binding.
+       *
+       * Default: `true`.
+       */
+      enabled: v.optional(v.boolean()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: PipelinesStreamCreateParams,
+): CreateStreamInput => ({
+  account_id: params.AccountId,
+  name: params.StreamName,
+  jurisdiction: params.Jurisdiction,
+  format: params.Format && {
+    type: params.Format.type,
+    unstructured: params.Format.unstructured,
+    timestamp_format: params.Format.timestamp_format,
+    decimal_encoding: params.Format.decimal_encoding,
+  },
+  schema: params.Schema && {
+    fields: params.Schema.fields,
+    inferred: params.Schema.inferred,
+  },
+  http: params.Http && {
+    enabled: params.Http.enabled,
+    authentication: params.Http.authentication,
+    cors: { origins: params.Http.cors?.origins },
+  },
+  worker_binding: params.WorkerBinding && {
+    enabled: params.WorkerBinding.enabled,
+  },
+});
+
+const updateRequest = (
+  key: PipelinesStreamKey,
+  params: PipelinesStreamUpdateParams,
+): UpdateStreamInput => ({
+  account_id: key.AccountId,
+  stream_id: key.StreamId,
+  http: params.Http && {
+    enabled: params.Http.enabled,
+    authentication: params.Http.authentication,
+    cors: { origins: params.Http.cors?.origins },
+  },
+  worker_binding: params.WorkerBinding && {
+    enabled: params.WorkerBinding.enabled,
+  },
+});
+
+const keyRequest = (key: PipelinesStreamKey) => ({
+  account_id: key.AccountId,
+  stream_id: key.StreamId,
+});
+
+const readParams = (output: GetStreamOutput) => ({
+  StreamName: output.name,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+  Version: output.version,
+  Endpoint: output.endpoint,
+  Jurisdiction: output.jurisdiction,
+  Format: output.format,
+  Schema: output.schema,
+  WorkerBinding: output.worker_binding,
+});
+
+/**
+ * A durable buffer that receives events over HTTP or from a Worker binding, for
+ * pipelines to read.
+ *
+ * Follows the blueprint `cloudflare/pipelines/stream` at version 1.1.0.
+ */
+export const PipelinesStream = pipelinesStream
+  .defineSchema(pipelinesStreamItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 1003
+    //   already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await pipelines.createStream(createRequest(params));
+        return { StreamId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetStreamOutput | undefined;
+      try {
+        output = await pipelines.getStream(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, pipelines.getStream);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("PipelinesStream was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PATCH
+    //   /accounts/{account_id}/pipelines/v1/streams/{stream_id} leaves out
+    //   jurisdiction, which no field maps. Only the current value is accepted.
+    update: async (key, _patch, params) => {
+      try {
+        await pipelines.updateStream(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The endpoint can accept requests for a short time after DELETE
+    //   returns.
+    delete: async (key) => {
+      try {
+        await pipelines.deleteStream(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type PipelinesStreamInstance = InstanceType<typeof PipelinesStream>;

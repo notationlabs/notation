@@ -71,17 +71,26 @@ const r2BucketTagsItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: At most 25 pairs. Keys: 1 to 256 Unicode letters, digits, `_`,
-  //   `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+  // TODO: check: At most 25 pairs. Keys: 1 to 256 letters or decimal digits of
+  //   any script, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+  //   The lengths count code points.
   // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1014
-  //   invalid input: an empty key, or a key with a space or `:`.
+  //   invalid input: an empty key, or a key with any other character, such as a
+  //   space, `:`, `/`, a line break, a combining mark, an emoji or a number that
+  //   isn't a decimal digit.
   // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1002
-  //   invalid input: a value that is not a string.
+  //   invalid input: a value that is not a string or `null`, or a key or value
+  //   with an unpaired surrogate.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1032
+  //   invalid input: a value with U+0000.
   // TODO: a change removes the entries that it leaves out.
+  // TODO: The letters and digits of a key are those of Unicode 15.0. Later ones
+  //   are refused.
+  // TODO: A value is returned as sent, and `null` as an empty string.
   /**
    * Key-value pairs on the bucket.
    *
-   * Constraint: At most 25 pairs. Keys: 1 to 256 Unicode letters, digits, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+   * Constraint: At most 25 pairs. Keys: 1 to 256 letters or decimal digits of any script, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters. The lengths count code points.
    *
    * Default: `{}`.
    */
@@ -98,6 +107,10 @@ const r2BucketTagsItems = {
   },
   // TODO: a precondition of PUT /accounts/{account_id}/tags, DELETE
   //   /accounts/{account_id}/tags.
+  // TODO: The ETag of an untagged bucket also works as `If-Match`, so a first
+  //   write can require that the bucket has no tags.
+  // TODO: Of several PUTs that are sent at the same time with the same
+  //   `If-Match`, two can succeed.
   /** A hash of the tags, for conditional writes. */
   Etag: {
     propertyType: "computed",
@@ -149,7 +162,7 @@ const readParams = (output: GetBucketTagsOutput) => ({
  * The resource tags of an R2 bucket, held by Resource Tagging separately from
  * the bucket.
  *
- * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.1.0.
  */
 export const R2BucketTags = r2BucketTags
   .defineSchema(r2BucketTagsItems)
