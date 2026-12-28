@@ -92,6 +92,10 @@ pub shareable service State {
     fn record(id: str) -> Option<Record> fails { EngineError } {
         record_of(State.records()?, id)
     }
+    /// The deployed resources that currently or previously depend on `id`.
+    fn dependents(id: str, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> fails { EngineError } {
+        dependents_in(State.records()?, id, in_code, retired)
+    }
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
@@ -288,7 +292,12 @@ priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
 
 priv struct RecordCache {
     priv loaded: bool = false
+    priv indexed: bool = false
     priv by_id: Map<str, Record> = Map.new()
+    /// Reverse edge index: target ID -> IDs of records that reference it.
+    priv dependents: Map<str, Set<str>> = Map.new()
+    /// Records whose `depends_on` is `.None` and fall back to `in_code`.
+    priv legacy: Set<str> = Set.new()
 }
 
 priv fn open_cache() -> std.sync.Shared<std.sync.Mutex<RecordCache>> {
@@ -297,6 +306,82 @@ priv fn open_cache() -> std.sync.Shared<std.sync.Mutex<RecordCache>> {
 
 priv fn close_cache(move cache: std.sync.Shared<std.sync.Mutex<RecordCache>>) {
     std.sync.Shared.release_mutex(move cache)
+}
+
+priv fn record_targets(record: Record) -> Vec<str> {
+    let out: Vec<str> = []
+    if record.depends_on is .Some(deps) {
+        out.append_cloned(deps)
+    }
+    if record.pending_update is .Some(update) {
+        out.append_cloned(update.depends_on)
+    }
+    for old in record.retired {
+        out.append_cloned(old.depends_on)
+    }
+    out
+}
+
+priv fn index_record(mut state: RecordCache, record: Record) {
+    if record.depends_on.is_none() {
+        let _ = state.legacy.insert(record.id.clone())
+    }
+    for target in record_targets(record) {
+        let ids = state.dependents.get_cloned(target) ?? Set.new<str>()
+        if ids.insert(record.id.clone()) {
+            state.dependents.insert(target.clone(), move ids)
+        }
+    }
+}
+
+priv fn unindex_record(mut state: RecordCache, record: Record) {
+    let _ = state.legacy.remove(record.id)
+    for target in record_targets(record) {
+        if state.dependents.get_cloned(target) is .Some(ids) && ids.remove(record.id) {
+            if ids.is_empty() {
+                let _ = state.dependents.remove(target)
+            } else {
+                state.dependents.insert(target.clone(), move ids)
+            }
+        }
+    }
+}
+
+priv fn append_dependents(
+    record: Record,
+    target: str,
+    in_code: Map<str, Vec<str>>,
+    retired: bool,
+    mut out: Vec<notation.Dependent>,
+) {
+    if record.id == target {
+        return
+    }
+    if !(retired && in_code.contains(record.id)) && record.current_edges(in_code).contains(target) {
+        out.push(notation.Dependent {
+            id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone(),
+        })
+    }
+    for old in record.retired {
+        if old.depends_on.contains(target) {
+            out.push(notation.Dependent {
+                id: record.id.clone(), kind: record.kind.clone(), params: old.params.clone(),
+            })
+        }
+    }
+}
+
+priv fn dependents_in(
+    records: Vec<Record>,
+    target: str,
+    in_code: Map<str, Vec<str>>,
+    retired: bool,
+) -> Vec<notation.Dependent> {
+    let out: Vec<notation.Dependent> = []
+    for record in records {
+        append_dependents(record, target, in_code, retired, mut out)
+    }
+    out
 }
 
 priv fn load_cache(mut state: RecordCache) needs { State } fails { EngineError } {
@@ -308,6 +393,18 @@ priv fn load_cache(mut state: RecordCache) needs { State } fails { EngineError }
         state.by_id.insert(record.id.clone(), move record)
     }
     state.loaded = true
+}
+
+priv fn ensure_indexed(mut state: RecordCache) {
+    if state.indexed {
+        return
+    }
+    for id in state.by_id.keys_view() {
+        if state.by_id.get_view(id) is .Some(record) {
+            index_record(mut state, record)
+        }
+    }
+    state.indexed = true
 }
 
 /// Keeps the deployment's records in memory while the lock is held.
@@ -337,10 +434,48 @@ pub layer State.Cached: State needs { State } {
         }
     }
 
+    fn dependents(id: str, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut state =>
+            load_cache(mut state)?
+            ensure_indexed(mut state)
+            let candidates: Vec<str> = []
+            let seen: Set<str> = Set.new()
+            if state.dependents.get_view(id) is .Some(ids) {
+                for dep in ids.items_view() {
+                    if dep != id && seen.insert(dep.clone()) {
+                        candidates.push(dep.clone())
+                    }
+                }
+            }
+            for dep in state.legacy.items_view() {
+                if dep != id && seen.insert(dep.clone()) {
+                    candidates.push(dep.clone())
+                }
+            }
+            if candidates.is_empty() {
+                return []
+            }
+            candidates.sort()
+            let out: Vec<notation.Dependent> = []
+            for dep in candidates {
+                if state.by_id.get_view(dep) is .Some(record) {
+                    append_dependents(record, id, in_code, retired, mut out)
+                }
+            }
+            out
+        }
+    }
+
     fn write(record: Record) fails { EngineError } {
         State.write(record)?
         std.sync.Shared.with_mutex(cache) { mut state =>
             if state.loaded {
+                if state.indexed {
+                    if state.by_id.get_cloned(record.id) is .Some(old) {
+                        unindex_record(mut state, old)
+                    }
+                    index_record(mut state, record)
+                }
                 state.by_id.insert(record.id.clone(), record.clone())
             }
         }
@@ -350,7 +485,9 @@ pub layer State.Cached: State needs { State } {
         State.remove(id)?
         std.sync.Shared.with_mutex(cache) { mut state =>
             if state.loaded {
-                let _ = state.by_id.remove(id)
+                if state.by_id.remove(id) is .Some(old) && state.indexed {
+                    unindex_record(mut state, old)
+                }
             }
         }
     }

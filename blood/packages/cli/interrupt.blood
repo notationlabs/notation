@@ -134,6 +134,11 @@ priv layer State.UntilSignal: State needs { State, Interrupts } {
         State.record(id)?
     }
 
+    fn dependents(id: str, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> fails { EngineError } {
+        go_on()?
+        State.dependents(id, in_code, retired)?
+    }
+
     fn write(record: Record) fails { EngineError } {
         // The engine writes one of these before it creates or updates.
         if record.last_operation == .Creating || record.pending_update.is_some() {
