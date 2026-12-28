@@ -528,30 +528,50 @@ test "deploy and destroy delete a custom resource that another deploy adds just 
     } } }
 }
 
-@skip("Plan leaves out the change of the links")
-test "plan shows what a replacement changes in a cycle, even if the first resource has drifted" {
+/// Plans and deploys a change of a cycle whose first resource, `p`, may have
+/// drifted. `changes` is the change of `q`, which `p` links to. Returns what the
+/// plan showed for `p`, and what is wrong after the deploy.
+priv fn drifted_cycle(drifted: bool, grows: bool, changes: (mut Part) -> ()) -> (Decision, str, str) needs { Tools, Lab } {
+    Lab.put(World {})
+    let app: Vec<Part> = [part("p", .Worker, [link("q")]), part("q", .Opaque, [Use { id: "p", taken: .Serial }])]
+    assert deploy_code(code_with_cycle(app, "p")) == ""
+    let world = Lab.world()
+    for thing in mut world.things {
+        if drifted && thing.owner == "p" { thing.params.insert("Size", notation.value(9u64)) }
+    }
+    Lab.put(world)
+    arm(.None)
+    changes(mut app[1])
+    if grows { app[0].uses.push(Use { id: "q", taken: .Link }) }
+    let .Ok(plan) = plan_code(code_with_cycle(app, "p")) else { assert false; return (.Noop, "", "") }
+    let node = plan.nodes.find({ n => n.id == "p" }).unwrap_or(plan.nodes[0].clone())
+    let shown = if node.diff is .Some(diff) { notation.value(diff).encode() } else { "" }
+    assert deploy_code(code_with_cycle(app, "p")) == ""
+    let left = std.text.join(differences(Lab.world(), app), ", ")
+    // The next deploy repairs the rest.
+    arm(.None)
+    assert deploy_code(code_with_cycle(app, "p")) == ""
+    assert differences(Lab.world(), app).is_empty()
+    (node.decision, shown, left)
+}
+
+test "plan shows both the drift of a resource in a cycle and the change that a replacement makes to it" {
     provide { Simulation } {
-        for drifted in [false, true] {
-            Lab.put(World {})
-            let app: Vec<Part> = [part("p", .Worker, [link("q")]), part("q", .Opaque, [Use { id: "p", taken: .Serial }])]
-            assert deploy_code(code_with_cycle(app, "p")) == ""
-            if drifted {
-                let world = Lab.world()
-                for thing in mut world.things {
-                    if thing.owner == "p" { thing.params.insert("Size", notation.value(9u64)) }
-                }
-                Lab.put(world)
-            }
-            arm(.None)
-            let next = app.clone()
-            next[1].path = 1
-            let .Ok(plan) = plan_code(code_with_cycle(next, "p")) else { assert false; return }
-            let node = plan.nodes.find({ n => n.id == "p" })
-            let shown = notation.value(node.map({ move n => n.diff })).encode()
-            assert shown.contains("Links")
-            assert deploy_code(code_with_cycle(next, "p")) == ""
-            assert differences(Lab.world(), next).is_empty()
-        }
+        let (decision, shown, left) = drifted_cycle(false, false, { mut q => q.path = 1 })
+        assert decision == .Update && shown.contains("Links") && !shown.contains("Size")
+        assert left == ""
+        // Plan can't know if the links will change. If they do, the drift waits.
+        let (decision, shown, left) = drifted_cycle(true, false, { mut q => q.path = 1 })
+        assert decision == .DriftUpdate && shown.contains("Links") && shown.contains("Size")
+        assert left == "p has an old size"
+        // The link of `q` stays the same, so deploy repairs the drift.
+        let (decision, shown, left) = drifted_cycle(true, false, { mut q => q.size = 2 })
+        assert decision == .DriftUpdate && !shown.contains("Links") && shown.contains("Size")
+        assert left == ""
+        // The code changes the links, so the drift is sure to wait.
+        let (decision, shown, left) = drifted_cycle(true, true, { mut _q => {} })
+        assert decision == .Update && shown.contains("Links") && !shown.contains("Size")
+        assert left == "p has an old size"
     }
 }
 

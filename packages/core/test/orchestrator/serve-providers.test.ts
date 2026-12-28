@@ -1,4 +1,4 @@
-import { resource } from "@notation/resource";
+import { resource, UNKNOWN_AFTER_APPLY } from "@notation/resource";
 import {
   providerSession,
   type ProviderRequest,
@@ -8,9 +8,9 @@ import { expect, it } from "vitest";
 
 const Host = resource<{
   Key: { Name: string };
-  CreateParams: { Name: string; Rooms?: string[] };
-  UpdateParams: { Rooms?: string[] };
-  ReadResult: { Name: string; Rooms?: string[] };
+  CreateParams: { Name: string; Rooms?: string[]; Floors?: number };
+  UpdateParams: { Rooms?: string[]; Floors?: number };
+  ReadResult: { Name: string; Rooms?: string[]; Floors?: number };
 }>({ type: "test/host/Host", provider: "test" })
   .defineSchema({
     Name: {
@@ -25,11 +25,13 @@ const Host = resource<{
       presence: "optional",
       value: v.array(v.string()),
     },
+    Floors: { propertyType: "param", presence: "optional", value: v.number() },
   })
   .defineOperations({
     create: async () => {},
     update: async () => {},
     delete: async () => {},
+    read: async () => ({ Name: "host", Rooms: ["a"], Floors: 9 }),
     rejectChange: (previous, desired) =>
       previous.Rooms && !desired?.Rooms ? "This deletes the rooms" : undefined,
   });
@@ -69,3 +71,32 @@ it("doesn't check it in the first pass of a deploy, which leaves out params", as
     session()({ ...change, mayKeep: false } as unknown as ProviderRequest),
   ).resolves.toMatchObject({ decision: "update" });
 });
+
+it.each([
+  {
+    rooms: ["b"],
+    expected: { decision: "update", diff: { updated: { Rooms: { 0: "b" } } } },
+  },
+  {
+    // Deploy repairs the drift if the rooms turn out to stay the same.
+    rooms: UNKNOWN_AFTER_APPLY,
+    expected: {
+      decision: "drift-update",
+      diff: { updated: { Rooms: UNKNOWN_AFTER_APPLY, Floors: 1 } },
+    },
+  },
+])(
+  "shows drift of a cycle's placeholder only if deploy may repair it: $expected.decision",
+  async ({ rooms, expected }) => {
+    const { previous } = change;
+    const planned = await session()({
+      ...change,
+      previous: { ...previous, params: { ...previous.params, Floors: 1 } },
+      params: { Name: "host", Rooms: rooms, Floors: 1 },
+      mayKeep: true,
+      drift: true,
+    } as unknown as ProviderRequest);
+    expect(planned).toMatchObject(expected);
+    expect(planned).toHaveProperty("diff.updated", expected.diff.updated);
+  },
+);

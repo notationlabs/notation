@@ -26,6 +26,7 @@ import {
   holdCreated,
   holdCredential,
   holdsCredential,
+  keepsResource,
   revealCredentials,
   type CredentialTarget,
   createStepRunner,
@@ -45,6 +46,7 @@ import {
   takeoverParams,
   toEmitStep,
   updatableParams,
+  withDrift,
   withPossibleDrift,
   workflowRegistry,
   type EmitStep,
@@ -403,10 +405,11 @@ async function decide(
     resource.read &&
     (partial || action.decision === "noop" || action.decision === "update")
   ) {
-    const settled =
-      action.decision === "update" && !partial
+    const unchanged =
+      action.decision === "update"
         ? paramsWithoutChange(resource, previous, params)
         : params;
+    const settled = unchanged ?? (partial ? params : undefined);
     if (settled) {
       const driftRead = request.observed
         ? { kind: "present" as const, ...request.observed }
@@ -420,7 +423,12 @@ async function decide(
           );
       const drift = decideDriftAction({ resource, params: settled, driftRead });
       if (action.decision === "update") {
-        action = withPossibleDrift(action, drift);
+        // As in the planner of the TypeScript engine. An update that is sure
+        // to happen leaves the drift to the next deploy.
+        if (unchanged) action = withPossibleDrift(action, drift);
+        else if (!keepsResource(drift.decision)) {
+          action = withDrift(action, drift);
+        }
       } else if (
         action.decision === "noop" ||
         drift.decision === "drift-recreate"

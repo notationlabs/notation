@@ -444,19 +444,19 @@ priv fn decide(
         return change
     }
     let settled = params.clone()
-    if change.decision == .Update && !placeholder {
+    let certain = false
+    if change.decision == .Update {
         for name in change.names {
-            if !has_unknown(params.get_cloned(name) ?? .Null) {
-                return change
-            }
             if record.params.get_cloned(name) is .Some(value) {
                 settled.insert(name.clone(), move value)
             } else {
                 let _ = settled.remove(name)
             }
         }
-        if compare(kind, record, settled, false).decision != .Noop {
-            return change
+        certain = !may_disappear(change, params) || compare(kind, record, settled, false).decision != .Noop
+        if certain {
+            if !placeholder { return change }
+            settled = params.clone()
         }
     }
     let live = match options.observed {
@@ -492,6 +492,10 @@ priv fn decide(
         return change
     }
     drift.decision = if drift.decision == .Replace { .DriftReplace } else { .DriftUpdate }
+    if certain && drift.decision == .DriftUpdate {
+        // The update leaves the drift to the next deploy.
+        return change
+    }
     if change.decision == .Update {
         // The plan includes both changes. A real update skips the drift read.
         for name in change.names {
@@ -503,6 +507,25 @@ priv fn decide(
         drift.replace_fields = [ReplaceField { name: f.name.clone(), known: false } for f in drift.replace_fields]
     }
     drift
+}
+
+/// Whether every changed param is unknown until apply, so that deploy may find
+/// no change.
+priv fn may_disappear(change: Change, params: Map<str, std.json.Value>) -> bool {
+    !change.names.any({ name => !has_unknown(params.get_cloned(name) ?? .Null) })
+}
+
+/// The second plan of a placeholder doesn't read it again. Adds the drift that
+/// the first one found, unless deploy is sure to make another change, which
+/// leaves the drift to the next deploy.
+priv fn add_first_drift(mut change: Change, first: PlanNode, params: Map<str, std.json.Value>) {
+    if first.decision != .DriftUpdate || !(change.decision == .Noop || (change.decision == .Update && may_disappear(change, params))) {
+        return
+    }
+    let diff = first.diff.clone() ?? Diff {}
+    include_diff(mut diff, change.diff)
+    change.diff = move diff
+    change.decision = .DriftUpdate
 }
 
 /// What the engine has to know about the resource's type.
@@ -786,6 +809,7 @@ pub fn make_plan(
                 detect_drift: !step.full && !recovering && !applying && options.detect_drift,
                 placeholder: is_placeholder(step), override: options.override_loss_protection.contains(node.id), may_keep: true,
             })?
+            if replacing is .Some(at) { add_first_drift(mut change, nodes[at], node.params) }
             if recovering {
                 node.may_take_over = .Some(true)
                 if change.decision == .Replace && can_recover(kind, record) {

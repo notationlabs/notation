@@ -345,6 +345,45 @@ it.each([
   },
 );
 
+// `p` is the placeholder, and its links take the revision of `m`. Deploy
+// repairs the drift of `p` only if the revision turns out to stay the same.
+it.each([{ moves: true }, { moves: false }])(
+  "shows the drift of a cycle's placeholder and what a change of another member does to it, when that moves the revision: $moves",
+  async ({ moves }) => {
+    const { Item, ...world } = createWorld({ moves });
+    const runtime = createRuntime({
+      registry: world.registry,
+      driftDetection: true,
+    });
+    const declare = (label: string) => {
+      const p: any = new Item("p", {
+        config: { name: "p", label: "1", from: "constant" } as any,
+      });
+      const m: any = new Item("m", {
+        config: { name: "m", label, from: p.outputRef("arn") } as any,
+      });
+      p.contribute({ links: [m.outputRef("revision")] });
+      return [p, m] as any as Declared;
+    };
+    await runtime.deploy("initial", declare("1"));
+    world.live.get("p")!.label = "changed";
+
+    const { nodes, calls } = await planAndDeploy(
+      { Item, ...world },
+      runtime,
+      () => declare("2"),
+    );
+
+    expect(nodes.p).toMatchObject({
+      decision: "drift-update",
+      diff: { updated: { label: "1", links: expect.anything() } },
+    });
+    expect(nodes.m).toMatchObject({ decision: "update" });
+    expect(calls).toEqual(["update m", "update p"]);
+    runtime.close();
+  },
+);
+
 it("shows what deploy does with the resources that use a resource that is gone", async () => {
   const { world, runtime } = await start({});
   // `d` takes the label of `b`, and `e` the name, which the new `b` keeps.
