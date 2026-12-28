@@ -111,7 +111,7 @@ Parameter-level `rejectReplace` checks cannot be bypassed with `--override-loss-
 
 ## Cleanup
 
-When you remove a resource from code, the next `notation deploy` deletes it and its data. The plan shows it as `delete-orphan` (`-`). Deploy deletes these resources last, in reverse dependency order. If an orphan's provider package is no longer available, Notation warns and leaves it in place, with the orphans that it depends on. `notation plan` shows these as `keep-orphan` (`!`).
+When you remove a resource from code, the next `notation deploy` deletes it. The plan shows it with a `-`. If the resource has data, such as the messages in a queue, deploy asks before it deletes them. Deploy deletes these resources last, in reverse dependency order. If an orphan's provider package is no longer available, Notation warns and leaves it in place, with the orphans that it depends on. `notation plan` shows these with a `!`.
 
 [`notation destroy`](../cli/destroy.md) tears down every resource tracked in a stage in reverse dependency order:
 

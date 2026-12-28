@@ -57,7 +57,7 @@ const SubpathQueue = defineQueue(
 const Source = credentialSourceResource<{
   Params: { key: string };
   Value: string;
-}>({ deletes: false, type: "test/acme/Source", provider: "@acme/sources" })
+}>({ type: "test/acme/Source", provider: "@acme/sources" })
   .defineSchema({
     key: { propertyType: "param", presence: "required", value: v.string() },
     revision: {

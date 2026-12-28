@@ -4,14 +4,7 @@ When a stateful deploy or destroy stops partway, run the same command again. Not
 
 ## Re-running an interrupted run
 
-[`notation deploy`](../cli/deploy.md) and [`notation destroy`](../cli/destroy.md) print an execution ID before they call any cloud API:
-
-```txt [Terminal]
-Deploying orders:prod
-Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
-```
-
-The execution ID names the run in log lines and in the deployment hold. You don't pass it back: if the run stops, run the same command again, and the new run gets a new execution ID.
+If [`notation deploy`](../cli/deploy.md) or [`notation destroy`](../cli/destroy.md) stops, run the same command again:
 
 ```sh [Terminal]
 @pm.run("notation", "deploy --stage prod")

@@ -55,7 +55,9 @@ export type PlanNode = {
   type: string;
   group?: { type: string; id: string };
   decision: PlanDecision;
+  deletes?: string | false;
   changes?: ParamChange[];
+  ignoredDrift?: string[];
   diff?: PlanDiff;
   replaceFields?: ReplaceField[];
   replaceOrder?: ReplaceOrder;
@@ -108,6 +110,8 @@ Optional fields are omitted from JSON output unless applicable to the node:
 | `decision` | Planned action for this node |
 | `group` | The construct that declares the resource with others, such as a Lambda function and its role |
 | `changes` | One entry for each field that changes, in the order of the schema |
+| `deletes` | The name of the data that this change deletes, such as `"messages"`, or `false` if it deletes none. Set on nodes that delete a copy |
+| `ignoredDrift` | Fields that were updated a short time ago, and that the provider still returns with their old value |
 | `diff` | Added, deleted, and updated comparable parameters |
 | `replaceFields` | Triggering fields on `replace` and `drift-replace` nodes |
 | `replaceOrder` | Replacement ordering on `replace` and `drift-replace` |

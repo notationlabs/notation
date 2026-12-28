@@ -1284,7 +1284,7 @@ function declareSourced(
   const Source = credentialSourceResource<{
     Params: { key: string };
     Value: string;
-  }>({ type: "test/credentials/Source", deletes: false, provider: "test" })
+  }>({ type: "test/credentials/Source", provider: "test" })
     .defineSchema({
       key: { propertyType: "param", presence: "required", value: v.string() },
       revision: {

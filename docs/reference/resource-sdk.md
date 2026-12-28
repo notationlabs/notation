@@ -44,9 +44,11 @@ export function isResourceClass(
 ```ts [@notation/resource]
 export type ResourceType = `${string}/${string}/${string}`;
 
-export type DefineResourceMeta = {
+export type DefineResourceMeta<Params = any> = {
   type: ResourceType;
   provider: string;
+  deletes: string | false | ((deleted: Params) => string | false);
+  readLag?: number | ((field: string) => number);
   blocksDeleteOf?: ResourceType[];
   deleteTakesDependents?: boolean;
   replaceCreatesFirst?: boolean;
@@ -60,6 +62,8 @@ Each metadata field controls a specific reconciler behaviour:
 | :--- | :--- |
 | `type` | Unique three-segment identifier such as `"acme/webhooks/WebhookEndpoint"` |
 | `provider` | Package or subpath specifier exporting the resource class |
+| `deletes` | The name of the data that a delete loses, such as `"messages"`, or `false`. Pass a function if it depends on the params of the copy that gets deleted |
+| `readLag` | How many seconds after an update `read` can still return the old values. `plan` and `deploy` ignore an old value for that time, instead of reporting drift. Pass a function if it differs by field |
 | `blocksDeleteOf` | Dependency types this resource must delete before and recreate after during delete-first replacement |
 | `deleteTakesDependents` | Passes `{ dependents }` as the fourth argument to `delete` |
 | `replaceCreatesFirst` | Replaces create-first without `physicalName` when each creation yields a distinct key |

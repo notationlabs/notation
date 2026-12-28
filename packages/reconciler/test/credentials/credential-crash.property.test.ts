@@ -404,7 +404,6 @@ function define(live: Live, single = false) {
   // A value outside notation, which deploy loads and cannot rotate.
   const Stored = credentialSourceResource<any>({
     type: "test/graph/Stored",
-    deletes: false,
     provider: "test",
   })
     .defineSchema({

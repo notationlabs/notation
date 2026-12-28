@@ -17,7 +17,7 @@ export const loads: string[] = [];
 export const TestSource = credentialSourceResource<{
   Params: { key: string };
   Value: string;
-}>({ type: "test/sources/TestSource", deletes: false, provider: "test" })
+}>({ type: "test/sources/TestSource", provider: "test" })
   .defineSchema({
     key: { propertyType: "param", presence: "required", value: v.string() },
     revision: {

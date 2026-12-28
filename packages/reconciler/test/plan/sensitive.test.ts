@@ -171,7 +171,6 @@ it("hides sensitive source params in notices, warnings and the source plan", asy
     Value: string;
   }>({
     type: "test/plan/source",
-    deletes: false,
     provider: "test",
   })
     .defineSchema({

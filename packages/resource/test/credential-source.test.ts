@@ -10,7 +10,7 @@ import { string } from "./validators";
 const Env = credentialSourceResource<{
   Params: { key: string };
   Value: string;
-}>({ type: "test/sources/Env", deletes: false, provider: "test" })
+}>({ type: "test/sources/Env", provider: "test" })
   .defineSchema({
     key: { propertyType: "param", presence: "required", value: string() },
     revision: {
@@ -66,7 +66,6 @@ describe("credentialSourceResource", () => {
     expect(() =>
       credentialSourceResource<{ Params: { key: string }; Value: string }>({
         type: "test/sources/Pair",
-        deletes: false,
         provider: "test",
       }).defineSchema({
         key: { propertyType: "param", presence: "required", value: string() },

@@ -173,7 +173,7 @@ The output prints `Planning notation-starter:dev` followed by one `+ create` lin
 
 ## Deploy to AWS
 
-Deploying prints a recovery execution ID and provisions each resource in dependency order.
+Notation creates the resources in the order of their dependencies.
 
 Deploy the `dev` stage:
 
@@ -181,21 +181,18 @@ Deploy the `dev` stage:
 @pm.run("notation", "deploy")
 ```
 
-Notation prints `→ create` decisions and live lifecycle events (`…` and `✓`), then saves resource outputs in the store.
+Each resource gets a row when it's created. At the end, Notation prints the result and the URL of your API:
+
+```txt [Terminal]
+✓ Deployed notation-starter:dev in 21.4s
+  + 10 resources created
+
+aws:api:todo-api: https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com
+```
 
 ## Inspect the endpoint
 
-Open the local dashboard to view deployed resources and copy your API Gateway URL.
-
-Start the dashboard server:
-
-```sh [Terminal]
-@pm.run("dashboard")
-```
-
-Open `http://localhost:6682`, select `aws:api:todo-api`, and copy the link under **Open in AWS console** (`https://<api-id>.execute-api.<region>.amazonaws.com`). Press `Ctrl+C` when finished.
-
-Send a request to verify the live endpoint:
+Send a request to the URL that the deploy printed. `notation status` prints it again:
 
 ```sh [Terminal]
 curl https://<api-id>.execute-api.<region>.amazonaws.com/todos
@@ -225,7 +222,7 @@ Save the file, wait for the redeploy to complete, and re-run `curl` against `/to
 
 ## Tear down
 
-Remove the AWS resources for `notation-starter:dev` and their state records:
+Remove the AWS resources for `notation-starter:dev` and their state records. `destroy` asks before it deletes them:
 
 ```sh [Terminal]
 @pm.run("destroy")

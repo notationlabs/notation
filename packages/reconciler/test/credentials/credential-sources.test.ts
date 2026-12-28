@@ -49,7 +49,7 @@ function defineResources(outside: Outside) {
   const Stored = credentialSourceResource<{
     Params: { key: string; label?: string };
     Value: string;
-  }>({ type: "test/sources/Stored", deletes: false, provider: "test" })
+  }>({ type: "test/sources/Stored", provider: "test" })
     .defineSchema({
       key: { propertyType: "param", presence: "required", value: v.string() },
       label: {

@@ -39,7 +39,7 @@ function defineFetchedSource(outside: Outside, name: string) {
   return credentialSourceResource<{
     Params: { key: string };
     Value: string;
-  }>({ type: `test/prefetch/${name}`, deletes: false, provider: "test" })
+  }>({ type: `test/prefetch/${name}`, provider: "test" })
     .defineSchema({
       key: { propertyType: "param", presence: "required", value: v.string() },
       revision: {
@@ -581,7 +581,7 @@ describe("prefetch", () => {
     const Plain = credentialSourceResource<{
       Params: { key: string };
       Value: string;
-    }>({ type: "test/prefetch/Plain", deletes: false, provider: "test" })
+    }>({ type: "test/prefetch/Plain", provider: "test" })
       .defineSchema({
         key: { propertyType: "param", presence: "required", value: v.string() },
         revision: {

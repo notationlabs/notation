@@ -39,7 +39,6 @@ export const OnePasswordSecret =
   credentialSourceResource<OnePasswordSecretSchema>({
     type: "1password/secrets/OnePasswordSecret",
     provider: "@notation/1password/resources",
-    deletes: false,
   })
     .defineSchema({
       /** An `op://<vault>/<item>/[<section>/]<field>` secret reference. */

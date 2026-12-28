@@ -296,7 +296,7 @@ it("preserves the decision for an old source and separates sources with the same
     credentialSourceResource<{
       Params: { key: string; version: string };
       Value: string;
-    }>({ type: "std/sources/Env", deletes: false, provider })
+    }>({ type: "std/sources/Env", provider })
       .defineSchema({
         key: { propertyType: "param", presence: "required", value: v.string() },
         version: {

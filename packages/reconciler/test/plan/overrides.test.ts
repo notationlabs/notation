@@ -407,7 +407,7 @@ describe("createPlan with a requested replace", () => {
       const Source = credentialSourceResource<{
         Params: { key: string };
         Value: string;
-      }>({ type: "test/replace/source", deletes: false, provider: "test" })
+      }>({ type: "test/replace/source", provider: "test" })
         .defineSchema({
           key: {
             propertyType: "param",
