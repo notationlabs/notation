@@ -150,11 +150,21 @@ priv fn restore(id: str, prior: Option<Record>) needs { State } fails { EngineEr
 }
 
 priv fn take_over(
-    kind: notation.Kind, observed: Record, replaced: Option<Record>,
+    kind: notation.Kind, observed: Record, replaced: Option<Record>, attempted: Option<Record> = .None,
 ) -> Option<Record> needs { Cloud, State, Progress, std.sys.Clock } fails { EngineError } {
     let i = observed.instance()
     if replaced is .Some(old) && same_key(kind, observed.output, old.output) {
-        State.write(old)?
+        // A lost reply leaves either instance at this key. Keep both sets
+        // of edges and recheck the fields that the replacement could have changed.
+        let restored = old.clone()
+        if attempted is .Some(sent) {
+            let pending = old.pending_update.clone() ?? PendingUpdate { depends_on: [], fields: [] }
+            restored.pending_update = .Some(PendingUpdate {
+                depends_on: united(pending.depends_on, sent.depends_on.clone() ?? []),
+                fields: united(pending.fields, compare(kind, old, sent.params, false).names),
+            })
+        }
+        State.write(restored)?
         fail failed(i, "create", .Exists("The resource being replaced still exists at the same key. Deploy cannot take it over as its own replacement."))
     }
     let next = observed.clone()
@@ -268,7 +278,7 @@ priv fn create(
                         },
                     }
                     if existing is .Some(found) {
-                        return take_over(kind, found, replaced)?
+                        return take_over(kind, found, replaced, if attempts > 1 { .Some(record.clone()) } else { .None })?
                     }
                 }
                 if attempts == 1 { restore(i.id, restore_to)? }
@@ -282,7 +292,7 @@ priv fn create(
                 std.time.sleep(std.time.millis(1000))
                 let existing = lookup(kind, record, true) catch { fault => fail failed(i, "create", fault) }
                 if existing is .Some(found) {
-                    return take_over(kind, found, replaced)?
+                    return take_over(kind, found, replaced, .Some(record.clone()))?
                 }
                 State.renew()?
                 continue

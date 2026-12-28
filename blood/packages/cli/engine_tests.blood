@@ -13,6 +13,7 @@ priv fn settle(app: Vec<Part>) -> str needs { Tools, Lab } {
     }
     if !failure.is_empty() { return "deploy failed: $failure" }
     let wrong = differences(world, app)
+    wrong.append_cloned(missing_edges(world))
     if !wrong.is_empty() { return std.text.join(wrong, ", ") }
     let lost = untracked(world)
     if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
@@ -45,6 +46,7 @@ priv fn damage(app: Vec<Part>, failure: str) -> str needs { Lab } {
     world.mistakes = [m.clone() for m in world.mistakes if !m.contains("is deleted while")]
     Lab.put(world)
     let lost = untracked(world)
+    lost.append_cloned(missing_edges(world))
     if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
     if !world.mistakes.is_empty() { return std.text.join(world.mistakes, ", ") }
     let wrong = differences(world, app)
@@ -77,11 +79,6 @@ priv fn recovers(mut t: std.Tape) -> bool needs { Tools, Lab } {
     let failure = run_deploy(next)
     let calls = Lab.world().calls
     let broken = damage(next, failure)
-    // Neither engine can tell a replacement whose reply was lost from an old
-    // instance that is still going away. The record goes back to the old one,
-    // and only a deploy of the same code is sure to replace it again. An older
-    // version can miss a param that it never declared.
-    if failure.contains("still exists at the same key") { after = next.clone() }
     if broken.is_empty() && t.pick(3) == 2 {
         // The deploy that recovers can go wrong too.
         arm(.Some((1 + t.pick(8), troubles()[t.pick(6)])))
@@ -115,16 +112,13 @@ test "a series of interrupted deploys, each with other code, can still be finish
             t.show("deploy 0", drawn_text(app))
             if refused(settle(app)) { return true }
             let broken = ""
-            let same = false
             for step in 1..4 {
-                if !same { app = drawn_change(mut t, app) }
+                app = drawn_change(mut t, app)
                 let at = 1 + t.pick(10)
                 let trouble = troubles()[t.pick(6)]
                 arm(.Some((at, trouble)))
                 let failure = run_deploy(app)
                 t.show("deploy $step", "${drawn_text(app)} with $trouble at $at: $failure")
-                // Only the same code is sure to finish this. See `recovers`.
-                same = failure.contains("still exists at the same key")
                 broken = damage(app, failure)
                 if !broken.is_empty() { break }
             }

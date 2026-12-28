@@ -30,6 +30,7 @@ describe("recoverable creates", () => {
       /** Create makes nothing, and throws this. */
       failCreate?: Error;
       keepOnDelete?: boolean;
+      loseReply?: boolean;
       /** The params that read does not return. */
       unread?: string[];
     } = {};
@@ -64,6 +65,9 @@ describe("recoverable creates", () => {
             );
           }
           remote.set(params.name, { ...params });
+          if (control.loseReply) {
+            throw new ResourceCreationUnknownError("lost reply");
+          }
         },
         read: async (key: any) => {
           const found = remote.get(key.name);
@@ -559,6 +563,35 @@ describe("recoverable creates", () => {
         lastOperation: "create",
         params: { path: "/other/" },
       });
+      runtime.close();
+    });
+
+    it("keeps the dependencies of a replacement that lost its reply at the old key", async () => {
+      const { Named, remote, control } = defineNamed("test/durable/lost-link");
+      const item = (name: string, path = "/") =>
+        new Named(name, { config: { name, path } as any });
+      const target = item("target");
+      const resources = [target, item("app")];
+      const runtime = createRuntime(resources, "lost-link");
+      await runtime.run("first");
+
+      const replacement = item("app", "/new");
+      replacement.dependOn(target);
+      resources[1] = replacement;
+      control.loseReply = true;
+      await expect(runtime.run("second")).resolves.toMatchObject({
+        status: "suspended",
+      });
+      runtime.advance(1_000);
+      await expect(runtime.run("second")).rejects.toThrow(
+        "Cannot create the replacement",
+      );
+      expect(remote.get("app")?.path).toBe("/new");
+      const record = await runtime.state.get("app");
+      expect(record?.pendingUpdate?.dependsOn).toContain("target");
+      control.loseReply = false;
+      await runtime.run("third");
+      expect((await runtime.state.get("app"))?.dependsOn).toEqual(["target"]);
       runtime.close();
     });
 

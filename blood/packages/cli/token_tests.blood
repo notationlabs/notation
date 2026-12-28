@@ -7,7 +7,7 @@ test "every consumer of a token has its current value after a deploy" (seed: u64
     provide { Simulation } {
         verify.property(seed: seed, trials: 60) { mut t =>
             Lab.put(World {})
-            let app = with_token(mut t, drawn_app(mut t, 4))
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
             let next = change_takers(mut t, drawn_change(mut t, app))
             t.show("app", drawn_text(app))
             t.show("next", drawn_text(next))
@@ -25,7 +25,7 @@ test "the next deploy repairs the consumers of a token after anything goes wrong
     provide { Simulation } {
         verify.property(seed: seed, trials: 60) { mut t =>
             Lab.put(World {})
-            let app = with_token(mut t, drawn_app(mut t, 4))
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
             let next = change_takers(mut t, drawn_change(mut t, app))
             if refused(settle(app)) { return true }
             let trouble = troubles()[t.pick(6)]
@@ -111,5 +111,54 @@ test "a token that came back without its value is not created twice" {
         Lab.put(world)
         assert settle(app) == ""
         assert Lab.world().things.filter({ thing => thing.owner == "token" }).len() == 1
+    }
+}
+
+priv fn shared_tokens() -> Vec<Part> {
+    let app = token_and(["a", "b"])
+    app.push(part("second", .Token, []))
+    for i in 1..3 { app[i].uses.push(Use { id: "second", taken: .Secret }) }
+    app
+}
+
+test "a late rotation of both tokens refreshes a shared consumer and its reader" {
+    provide { Simulation } {
+        let app = shared_tokens()
+        app.push(part("reader", .Given, [Use { id: "a", taken: .Revision }]))
+        assert settle(app) == ""
+        let world = Lab.world()
+        // Only the drift read of b reveals that it needs both values again.
+        world.things = [thing.clone() for thing in world.things if thing.owner != "b"]
+        Lab.put(world)
+        assert run_deploy(app) == ""
+        let calls = Lab.world().calls
+        assert calls.contains("rotate token") && calls.contains("rotate second")
+        assert calls.filter({ call => call == "update a" }).len() == 1
+        assert calls.contains("update reader")
+        assert differences(Lab.world(), app).is_empty()
+        assert settle(app) == ""
+    }
+}
+
+test "an unavailable value stops a replacement before it deletes the consumer" {
+    provide { Simulation } {
+        for cascade in [false, true] {
+            let world = World {}
+            let kind = test_kind(.Token)
+            kind.rotates = []
+            world.kinds.insert(type_of(.Token), move kind)
+            let_block(mut world, .Worker, [.Given])
+            Lab.put(world)
+            let app = token_and(["a"])
+            app.push(part("parent", .Given, []))
+            app[1].uses.push(link("parent"))
+            assert settle(app) == ""
+            if cascade { app[2].path = 1 } else { app[1].path = 1 }
+            app.push(part("independent", .Given, []))
+            let failure = run_deploy(app)
+            assert failure.contains("token.Value")
+            assert run_plan(app).err() == .Some(failure.clone())
+            assert Lab.world().effects == 0
+        }
     }
 }

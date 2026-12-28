@@ -1,0 +1,29 @@
+namespace notation.cli
+
+test "a replacement with a lost reply at the old key keeps both possible dependencies" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("old", .Given, []), part("new", .Given, []), part("user", .Route, [link("old")])]
+        assert settle(app) == ""
+        let original = app.clone()
+        app[2].uses = [key("new")]
+        // Delete, remove the record, save the creating record, then create.
+        arm(.Some((4, .LoseReply)))
+        assert run_deploy(app).contains("still exists at the same key")
+        let world = Lab.world()
+        assert world.calls == ["delete user", "create user"]
+        assert missing_edges(world).is_empty()
+        world.refused_keys = ["user"]
+        Lab.put(world)
+        arm(.None)
+        assert !run_destroy([]).is_empty()
+        assert Lab.world().calls.is_empty()
+        assert Lab.world().mistakes.is_empty()
+        refuse_keys([])
+        let before_retry = Lab.world()
+        assert settle(app) == ""
+        Lab.put(before_retry)
+        assert deploy_code(code_of(original), DeployOptions { detect_drift: false }) == ""
+        assert differences(Lab.world(), original).is_empty()
+    }
+}

@@ -343,7 +343,8 @@ pub fn compare(
         }
     }
     for name in pending {
-        if !before.contains(name) && !after.contains(name) && kind.updatable.contains(name) {
+        // A replacement whose reply was lost could have added a fixed field.
+        if !before.contains(name) && !after.contains(name) && (kind.updatable.contains(name) || kind.fixed.contains(name)) {
             names.push(name.clone())
         }
     }
@@ -443,7 +444,8 @@ priv fn decide(
             fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
         }
     }
-    if !detect_drift || (change.decision.replaces() && !placeholder) {
+    // A provider without a read can only compare against the last write.
+    if !kind.reads || !detect_drift || (change.decision.replaces() && !placeholder) {
         return change
     }
     let settled = params.clone()
@@ -810,7 +812,8 @@ pub fn make_plan(
             let recovering = record.last_operation == .Creating
             let change = decide(kind, record, node.params, Comparison {
                 requested: options.replaces(node.id),
-                detect_drift: !step.full && !recovering && !applying && options.detect_drift,
+                // Only deploy can finish an outstanding read and commit its outputs.
+                detect_drift: !step.full && !recovering && !record.needs_read && !applying && options.detect_drift,
                 placeholder: is_placeholder(step), override: options.override_loss_protection.contains(node.id), may_keep: true,
             })?
             if replacing is .Some(at) { add_first_drift(mut change, nodes[at], node.params) }
@@ -947,6 +950,17 @@ pub fn make_plan(
             || node.replace_fields.any({ f => f.known })
         if renewed && options.credentials.any({ t => t.id == node.id }) {
             fail PlanError { message: "Cannot supply credentials when replacing ${node.id}. A new instance issues new values." }
+        }
+        // A replacement cannot keep the previous binding. Check unavailable
+        // values now, but defer rotation until earlier consumers have succeeded.
+        if renewed && !before.is_empty() {
+            for ref in tokens_needed(node.params, Map.new()) {
+                if applying && record_of(records, ref.id) is .Some(producer)
+                    && Cloud.kind(producer.kind, producer.params) is .Some(schema) && schema.rotates.contains(ref.name) {
+                    continue
+                }
+                require_value(mut rotate, ref)
+            }
         }
         for ref in tokens_needed(node.params, before) {
             require_value(mut rotate, ref)
