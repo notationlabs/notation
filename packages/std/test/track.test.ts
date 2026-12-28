@@ -1,4 +1,8 @@
 import crypto from "node:crypto";
+import { decideSource } from "@notation/reconciler";
+import { collectResourceGraph } from "@notation/resource";
+import { sources } from "src/resources";
+import vectors from "../../../blood/packages/cli/track.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { trackRevision } from "src/track";
 
@@ -45,4 +49,19 @@ describe("trackRevision", () => {
       /^hmac:[0-9a-f]{64}$/,
     );
   });
+});
+
+it("agrees with Blood on tracked revisions and marker versions", async () => {
+  vi.stubEnv("NOTATION_TRACK_KEY", vectors.key);
+  for (const { params, revision, version } of vectors.cases) {
+    const track = params.track as "hmac" | "scrypt";
+    const { resources } = await collectResourceGraph(() => {
+      new sources.Env(vectors.id, { config: { ...params, track } });
+    });
+    const actual = await trackRevision(track, vectors, vectors.value);
+    expect(actual).toBe(revision);
+    const source = resources[0] as InstanceType<typeof sources.Env>;
+    const change = decideSource(source, undefined, params, { revision });
+    expect(change.output).toMatchObject({ value: { $credential: { version } } });
+  }
 });

@@ -1,0 +1,150 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/stateless/dotenv-file.ts and Node's parseEnv.
+
+priv fn dotenv_name(line: str) -> str {
+    let name = line.trim()
+    if name.starts_with("export ") || name.starts_with("export\t") {
+        return name[7..name.len()].trim()
+    }
+    name
+}
+
+priv fn parse_dotenv(input: str) -> Map<str, str> {
+    let text = input.replace("\r", "")
+    let fields: Map<str, str> = Map.new()
+    let start: u64 = 0
+    while start < text.len() {
+        let end = text.find_from("\n", start) ?? text.len()
+        let offset = start
+        let line = text[start..end].trim()
+        start = end + 1
+        if line.is_empty() || line.starts_with("#") { continue }
+        let equals = line.find("=") ?? continue
+        let name = dotenv_name(line[0..equals])
+        if name.is_empty() { continue }
+        let value = line[equals + 1..line.len()].trim()
+        if value.starts_with("\"") || value.starts_with("'") || value.starts_with("`") {
+            let quote = value[0..1].clone()
+            let open = text.find_from(line, offset) ?? offset
+            let first = open + line.len() - value.len() + 1
+            if (try text.find_from(quote, first)) is .Ok(close) {
+                let raw = text[first..close].clone()
+                fields.insert(name, if quote == "\"" { raw.replace("\\n", "\n") } else { raw.clone() })
+                start = (text.find_from("\n", close) ?? text.len()) + 1
+                continue
+            }
+        }
+        let hash = value.find("#") ?? value.len()
+        fields.insert(name, value[0..hash].trim())
+    }
+    fields
+}
+
+priv fn assignment(key: str, value: str) -> str fails { EngineError } {
+    if !value.trim().is_empty() && !value.contains("\r") && !value.contains("\n") && !value.contains("\0") {
+        for quote in ["", "'", "\"", "`"] {
+            if !quote.is_empty() && value.contains(quote) { continue }
+            let entry = "$key=$quote$value$quote"
+            if parse_dotenv(entry).get_cloned(key) == .Some(value.clone()) { return entry }
+        }
+    }
+    fail EngineError { message: "Cannot safely write $key as a single dotenv assignment" }
+}
+
+priv fn edit_dotenv(text: str, key: str, value: str) -> str fails { EngineError } {
+    let entry = assignment(key, value)?
+    let before = parse_dotenv(text)
+    let next = text.clone()
+    let unsafe = EngineError { message: "Cannot safely edit $key in the dotenv file" }
+    if before.contains(key) {
+        let found = false
+        let start: u64 = 0
+        for line in text.split("\n") {
+            if (try line.find("=")) is .Ok(eq) && dotenv_name(line[0..eq]) == key {
+                if found || parse_dotenv(line).get_cloned(key) != before.get_cloned(key) { fail unsafe }
+                found = true
+                let end = start + line.len() - if line.ends_with("\r") { 1 } else { 0 }
+                next = "${text[0..start]}$entry${text[end..text.len()]}"
+            }
+            start += line.len() + 1
+        }
+        if !found { fail unsafe }
+    } else {
+        let nl = if text.contains("\r\n") { "\r\n" } else { "\n" }
+        if !text.is_empty() && !text.ends_with("\n") { next.push(nl) }
+        next.push("$entry$nl")
+    }
+    let after = parse_dotenv(next)
+    before.insert(key.clone(), value.clone())
+    if before != after { fail unsafe }
+    next
+}
+
+priv fn dotenv_text(path: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => "",
+        _ => fail EngineError { message: "Could not read $path" },
+    }
+}
+
+priv fn dotenv_file(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { EngineError } {
+    let stat = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        _ => fail EngineError { message: "Could not inspect $path" },
+    }
+    if stat.kind != .File || stat.nlink != 1 {
+        fail EngineError { message: "Expected a regular file without links at $path" }
+    }
+    .Some(stat)
+}
+
+priv fn check_dotenv_key(key: str) fails { EngineError } {
+    let valid = !key.is_empty()
+    let first = true
+    for c in key.chars() {
+        if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (!first && c >= '0' && c <= '9')) {
+            valid = false
+        }
+        first = false
+    }
+    if !valid { fail EngineError { message: "Invalid dotenv key" } }
+}
+
+priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails E) -> Decision
+    needs { std.sys.Fs, std.sys.Process } fails { EngineError, E } {
+    check_dotenv_key(key)?
+    let before = dotenv_file(path)?
+    let text = dotenv_text(path)?
+    let current = parse_dotenv(text).get_cloned(key)
+    if current is .Some(existing) && !overwrite {
+        if existing.trim().is_empty() { fail EngineError { message: "$key is empty in $path" } }
+        return .Noop
+    }
+    let lock = "$path.notation-lock"
+    std.sys.Fs.create_dir_mode(lock, 448) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not lock $path at $lock" },
+    }
+    defer { std.sys.Fs.remove_tree(lock) catch { std.sys.IoError { .. } => {} } }
+    try {
+        let git = std.sys.command("git")
+        git.args = ["check-ignore", "-q", "--", path.clone()]
+        let checked: Option<std.sys.Output> = try std.sys.Process.run(git)
+        if checked.is_none() {
+            fail EngineError { message: "$path must be untracked and ignored by Git" }
+        }
+        let value = load()?
+        if current == .Some(value.clone()) { return .Noop }
+        let next = edit_dotenv(text, key, value)?
+        std.sys.write_text("$lock/.gitignore", "*\n")?
+        std.sys.Fs.write("$lock/next", std.bytes.of_str(next))?
+        if dotenv_file(path)? != before || dotenv_text(path)? != text {
+            fail EngineError { message: "$path changed during the write" }
+        }
+        std.sys.Fs.rename("$lock/next", path)?
+        if current.is_some() { Decision.Update } else { Decision.Create }
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not safely write $path" },
+        _ => ?,
+    }
+}
