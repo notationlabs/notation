@@ -290,14 +290,17 @@ priv fn run_phase(
     counts: std.sync.Shared<std.sync.Mutex<Counts>>,
 ) needs {
     std.tasks.Tasks, notation.cli.Progress, notation.cli.Cloud, notation.cli.FrontEnd,
-    std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
 } fails { notation.cli.EngineError, notation.cli.PlanError } {
     let run_id = "blood:${notation.cli.new_id()?}"
     provide {
-        notation.cli.Credentials.Session("", false, []),
+        notation.cli.Sources.Live(std.sys.Env.snapshot()),
         notation.cli.State.Sqlite(db.clone(), "bench:dev", move run_id),
     } {
-        provide { CountingState(counts) } {
+        provide {
+            notation.cli.Credentials.Session([], true),
+            CountingState(counts),
+        } {
             let options = notation.cli.DeployOptions {
                 detect_drift: true,
                 concurrency,
