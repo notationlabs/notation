@@ -117,7 +117,7 @@ describeE2e("WorkflowsScriptTriggers", () => {
   }
 
   async function decision(): Promise<string | undefined> {
-    const { nodes } = JSON.parse(await project.notation(["plan", "--json"]));
+    const { nodes } = await project.plan();
     return nodes.find((node: { id: string }) => node.id === "triggers:api")
       ?.decision;
   }
@@ -230,17 +230,11 @@ describeE2e("WorkflowsScriptTriggers", () => {
     writeProject({ triggers: simple, jurisdiction: "us" });
     const ids = ["workflow:build", "workflow:audit"];
     const override = ids.flatMap((id) => ["--override-loss-protection", id]);
-    const { nodes } = JSON.parse(
-      await project.notation([
-        "plan",
-        "--json",
-        ...ids.flatMap((id) => ["--replace", id]),
-        ...override,
-      ]),
-    );
-    const replaced = (nodes as { id: string; instanceHash: string }[]).filter(
-      ({ id }) => ids.includes(id),
-    );
+    const { nodes } = await project.plan([
+      ...ids.flatMap((id) => ["--replace", id]),
+      ...override,
+    ]);
+    const replaced = nodes.filter(({ id }) => ids.includes(id));
     await project.notation([
       "deploy",
       ...replaced.flatMap(({ id, instanceHash }) => [

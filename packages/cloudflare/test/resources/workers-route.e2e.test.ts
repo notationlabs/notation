@@ -150,7 +150,7 @@ describeWithZone("WorkersRoute", () => {
   it("changes nothing on the next deploy", async () => {
     const before = await routes();
 
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     for (const id of ["route:api", "route:quiet"]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "noop" }),

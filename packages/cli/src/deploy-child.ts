@@ -6,7 +6,7 @@ import {
 import { spawn as nodeSpawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Logger } from "./logger";
-import { createPrettyRenderer } from "./output";
+import { createTextRenderer } from "./output";
 
 export type DeployChildOptions = {
   deployment: Pick<Deployment, "app" | "stage" | "state">;
@@ -39,7 +39,7 @@ export function deployInChild({
   spawn = nodeSpawn,
   proc = process,
 }: DeployChildOptions): Promise<number | null> {
-  const emit = createPrettyRenderer(logger);
+  const emit = createTextRenderer(logger);
   const command = bloodCli ?? process.execPath;
   const args = [
     ...(bloodCli

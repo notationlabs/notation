@@ -54,7 +54,7 @@ describeE2e("Queue", () => {
   }
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -210,9 +210,11 @@ describeE2e("Queue", () => {
     });
 
     const override = ["--override-loss-protection", "queue:jobs"];
-    const { nodes } = JSON.parse(
-      await project.notation(["plan", "--replace", "queue:jobs", ...override]),
-    ) as { nodes: { id: string; instanceHash: string }[] };
+    const { nodes } = (await project.plan([
+      "--replace",
+      "queue:jobs",
+      ...override,
+    ])) as { nodes: { id: string; instanceHash: string }[] };
     const { instanceHash } = nodes.find(({ id }) => id === "queue:jobs")!;
     await project.notation([
       "deploy",

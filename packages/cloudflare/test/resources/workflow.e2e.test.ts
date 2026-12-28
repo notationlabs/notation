@@ -129,7 +129,7 @@ describeE2e("Workflow", () => {
   }
 
   const decisions = async () => {
-    const { nodes } = JSON.parse(await project.notation(["plan", "--json"]));
+    const { nodes } = await project.plan();
     return Object.fromEntries(
       nodes.map((node: { id: string; decision: string }) => [
         node.id,

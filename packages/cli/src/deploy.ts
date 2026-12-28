@@ -9,6 +9,7 @@ import {
   type Overrides,
 } from "@notation/core";
 import { randomUUID } from "node:crypto";
+import { CliError, withoutChanges } from "./cli-error";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
 import { runInterruptibly } from "./interrupt";
@@ -36,7 +37,7 @@ export async function deploy(
   opts: DeployCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  const output = opts.output ?? "pretty";
+  const output = opts.output ?? "text";
   const emit = createEventRenderer(output, logger);
 
   if (
@@ -45,14 +46,14 @@ export async function deploy(
       opts.driftDetection === false ||
       opts.concurrency !== undefined)
   ) {
-    throw new Error(
+    throw new CliError(
       "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --no-drift-detection or --concurrency.",
     );
   }
-  assertHashesGiven(deployment, opts);
+  await withoutChanges(() => assertHashesGiven(deployment, opts));
 
   if (opts.compile !== false && !deployment.declare) {
-    await compile(deployment, { logger });
+    await withoutChanges(() => compile(deployment, { logger }));
   }
   logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
 
@@ -65,7 +66,7 @@ export async function deploy(
   const { state } = deployment;
   const store =
     typeof state === "object" && "declare" in state && !state.url
-      ? await deployStateStore(deployment, state, "deploy", output === "pretty")
+      ? await deployStateStore(deployment, state, "deploy", output === "text")
       : undefined;
 
   try {

@@ -71,12 +71,10 @@ describeE2e("KVValue", () => {
   });
 
   it("writes the value again with --replace", async () => {
-    const plan = JSON.parse(
-      await project.notation(["plan", "--replace", "config:routes"]),
-    );
+    const plan = await project.plan(["--replace", "config:routes"]);
     const node = plan.nodes.find(
       ({ id }: { id: string }) => id === "config:routes",
-    );
+    )!;
     expect(node).toMatchObject({ replaceOrder: "delete-first" });
     await project.notation([
       "deploy",

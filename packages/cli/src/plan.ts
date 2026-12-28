@@ -6,16 +6,22 @@ import {
   resolveDeploymentId,
   ResourcesFailedError,
   shellQuote,
+  scrubError,
   UnobtainableCredentialError,
   type Deployment,
   type Plan,
   type PlanNode,
+  type ReconcilerEventEmitter,
   type Overrides,
 } from "@notation/core";
+import { withoutChanges } from "./cli-error";
 import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
-import { createPrettyRenderer, type OutputMode } from "./output";
-import { redirectStdoutToStderr } from "./stdio";
+import {
+  createJsonOutput,
+  createTextRenderer,
+  type OutputMode,
+} from "./output";
 
 export type CommandTarget = {
   config?: string;
@@ -55,33 +61,16 @@ export async function plan(
   opts: PlanCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  // The events are progress, so they stay pretty. In JSON output they go to
-  // stderr, and stdout carries only the plan.
-  if (opts.output === "json") {
-    const emit = createPrettyRenderer(logger, process.stderr);
-    let result: Plan;
-    const { restore } = redirectStdoutToStderr();
-    try {
-      if (!deployment.declare) {
-        await compile(deployment, { logger });
-      }
-      result = await withDeployCommands(deployment, opts, () =>
-        planApp({ deployment, emit, overrides: opts.overrides }),
-      );
-    } finally {
-      restore();
-    }
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  if (opts.output && opts.output !== "text") {
+    await planAsJson(deployment, opts, opts.output, logger);
     return;
   }
 
-  const emit = createPrettyRenderer(logger);
-  if (!deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
-  const result = await withDeployCommands(deployment, opts, () =>
-    planApp({ deployment, emit, overrides: opts.overrides }),
+  const result = await createPlan(
+    deployment,
+    opts,
+    createTextRenderer(logger),
+    logger,
   );
   printPlanSummary(result, logger, opts.overrides);
   if (opts.overrides) {
@@ -89,6 +78,72 @@ export async function plan(
       `\nTo deploy this plan:\n  notation deploy ${targetFlags(deployment, opts)} ${overrideFlags(result, opts.overrides)}`,
     );
   }
+}
+
+/** Plan changes nothing, so every error from it says so. */
+function createPlan(
+  deployment: Deployment,
+  opts: PlanCommandOptions,
+  emit: ReconcilerEventEmitter,
+  logger: Logger,
+): Promise<Plan> {
+  return withoutChanges(async () => {
+    if (!deployment.declare) await compile(deployment, { logger });
+    logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
+    return withDeployCommands(deployment, opts, () =>
+      planApp({ deployment, emit, overrides: opts.overrides }),
+    );
+  });
+}
+
+/**
+ * Prints the reconciler's events, a `plan.resource` for each resource, and a
+ * `plan.finished` with the result, also when the plan fails.
+ */
+async function planAsJson(
+  deployment: Deployment,
+  opts: PlanCommandOptions,
+  mode: Exclude<OutputMode, "text">,
+  logger: Logger,
+): Promise<void> {
+  const { emit, print, restore } = createJsonOutput(mode);
+  try {
+    const { nodes, createdAt } = await createPlan(
+      deployment,
+      opts,
+      emit,
+      logger,
+    );
+    for (const node of nodes) print({ event: "plan.resource", ...node });
+    print({
+      event: "plan.finished",
+      status: "ok",
+      createdAt,
+      counts: countDecisions(nodes),
+    });
+  } catch (error) {
+    const scrubbed = scrubError(error);
+    print({
+      event: "plan.finished",
+      status: "failed",
+      error:
+        scrubbed instanceof Error
+          ? { name: scrubbed.name, message: scrubbed.message }
+          : { message: String(scrubbed) },
+    });
+    throw error;
+  } finally {
+    restore();
+  }
+}
+
+/** Counts the resources by decision, without the decisions that none has. */
+function countDecisions(nodes: PlanNode[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const { decision } of nodes) {
+    counts[decision] = (counts[decision] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /**

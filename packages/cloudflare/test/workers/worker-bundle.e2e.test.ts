@@ -237,7 +237,7 @@ describeE2e("worker()", () => {
   it("plans an in-place update when the route table changes and keeps the namespace on deploy", async () => {
     writeProject({ "/": "home", "/about": "about" });
 
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     for (const id of ["bundle:router", "worker:router"]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "update" }),

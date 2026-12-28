@@ -102,7 +102,7 @@ describeE2e("ArtifactsNamespace", () => {
   it("plans and changes nothing on the next deploy", async () => {
     const before = [await getNamespace(agents), await getNamespace(drafts)];
 
-    const plan = JSON.parse(await project.notation(["plan"]));
+    const plan = await project.plan();
     expect(
       plan.nodes.map((node: { decision: string }) => node.decision),
     ).toEqual(["noop", "noop"]);
@@ -129,15 +129,14 @@ describeE2e("ArtifactsNamespace", () => {
   it("replaces only an empty namespace with --replace and --override-loss-protection", async () => {
     const replace = async () => {
       const override = ["--override-loss-protection", "namespace:agents"];
-      const plan = await project.notation([
-        "plan",
+      const { nodes } = await project.plan([
         "--replace",
         "namespace:agents",
         ...override,
       ]);
-      const { instanceHash } = JSON.parse(plan).nodes.find(
-        (node: { id: string }) => node.id === "namespace:agents",
-      );
+      const { instanceHash } = nodes.find(
+        (node) => node.id === "namespace:agents",
+      )!;
       await project.notation([
         "deploy",
         "--replace",

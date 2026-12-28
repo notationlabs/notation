@@ -1,4 +1,5 @@
 import type { Deployment } from "@notation/core";
+import type { Logger } from "../src/logger";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type AppOptions = { deployment: Deployment; executionId: string };
@@ -38,7 +39,12 @@ const { destroy } = await import("../src/destroy");
 
 describe.each([
   { command: "deploy", run: deploy, app: deployApp },
-  { command: "destroy", run: destroy, app: destroyApp },
+  {
+    command: "destroy",
+    run: (deployment: Deployment, opts: { logger: Logger }) =>
+      destroy(deployment, { ...opts, yes: true }),
+    app: destroyApp,
+  },
 ])("$command execution ID", ({ run, app }) => {
   beforeEach(() => {
     app.mockClear();

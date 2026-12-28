@@ -85,7 +85,7 @@ describeE2e("D1DatabaseTags", () => {
   }
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,

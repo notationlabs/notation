@@ -45,7 +45,7 @@ describeE2e("R2LocalUploads", () => {
     (await localUploads("GET", name)).result.enabled;
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,

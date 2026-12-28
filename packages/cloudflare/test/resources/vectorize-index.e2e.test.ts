@@ -149,16 +149,15 @@ describeE2e("VectorizeIndex", () => {
   });
 
   it("replaces the index with --replace and --override-loss-protection", async () => {
-    const plan = await project.notation([
-      "plan",
+    const { nodes } = await project.plan([
       "--replace",
       "index:products",
       "--override-loss-protection",
       "index:products",
     ]);
-    const { instanceHash } = JSON.parse(plan).nodes.find(
-      (node: { id: string }) => node.id === "index:products",
-    );
+    const { instanceHash } = nodes.find(
+      (node) => node.id === "index:products",
+    )!;
     await project.notation([
       "deploy",
       "--replace",

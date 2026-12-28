@@ -116,7 +116,7 @@ describeE2e("$workflow", () => {
   });
 
   it("changes nothing in a second deploy", async () => {
-    const { nodes } = JSON.parse(await project.notation(["plan", "--json"]));
+    const { nodes } = await project.plan();
     expect(
       nodes.filter((node: { decision: string }) => node.decision !== "noop"),
     ).toEqual([]);

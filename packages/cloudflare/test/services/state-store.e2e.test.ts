@@ -44,9 +44,7 @@ describeE2e("Managed Cloudflare state store", () => {
       CLOUDFLARE_ACCOUNT_ID: "",
       CLOUDFLARE_API_TOKEN: "",
     };
-    const plan = async () =>
-      JSON.parse(await project.notation(["plan", "--json"], { env: client }))
-        .nodes;
+    const plan = async () => (await project.plan([], { env: client })).nodes;
     installPreviousRuntime(project);
     configure(name, "cloudflare-previous");
     await project.notation("deploy", { env });

@@ -1,5 +1,6 @@
 import type { Deployment, Plan } from "@notation/core";
 import { expect, it, vi } from "vitest";
+import { ExitCode, exitCodeOf } from "../src/cli-error";
 
 const deployment: Deployment = {
   app: "orders-app",
@@ -13,22 +14,9 @@ const { planApp } = vi.hoisted(() => ({
 }));
 
 vi.mock("@notation/core", async (importOriginal) => ({
-  formatOverrides: (await importOriginal<typeof import("@notation/core")>())
-    .formatOverrides,
-  shellQuote: (await importOriginal<typeof import("@notation/core")>())
-    .shellQuote,
-  findCredentialOverride: (
-    await importOriginal<typeof import("@notation/core")>()
-  ).findCredentialOverride,
-  UnobtainableCredentialError: (
-    await importOriginal<typeof import("@notation/core")>()
-  ).UnobtainableCredentialError,
-  unobtainableCredentialMessage: (
-    await importOriginal<typeof import("@notation/core")>()
-  ).unobtainableCredentialMessage,
+  ...(await importOriginal<typeof import("@notation/core")>()),
   createLoggerReconcilerSubscriber: () => () => undefined,
   planApp,
-  resolveDeploymentId: (d: Deployment) => `${d.app}:${d.stage}`,
 }));
 vi.mock("../src/compile", () => ({ compile: vi.fn(async () => undefined) }));
 
@@ -415,7 +403,24 @@ it("reads the replace of a delete-first dependency, not its retired instance", a
   ]);
 });
 
-it("writes the order of a replace in the JSON plan", async () => {
+async function planJson() {
+  const chunks: string[] = [];
+  const write = vi
+    .spyOn(process.stdout, "write")
+    .mockImplementation((chunk) => chunks.push(String(chunk)) > 0);
+  const error = await plan(deployment, {
+    output: "json",
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  }).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  write.mockRestore();
+  const events = chunks.join("").trimEnd().split("\n");
+  return { error, events: events.map((line) => JSON.parse(line)) };
+}
+
+it("prints a JSON event for each resource, and the result last", async () => {
   const node = {
     id: "role",
     type: "test/plan/role",
@@ -424,20 +429,36 @@ it("writes the order of a replace in the JSON plan", async () => {
     params: {},
     dependsOn: [],
   };
-  planApp.mockResolvedValueOnce({ createdAt: "", nodes: [node] });
-  const chunks: string[] = [];
-  const write = vi
-    .spyOn(process.stdout, "write")
-    .mockImplementation((chunk) => chunks.push(String(chunk)) > 0);
+  planApp.mockResolvedValueOnce({ createdAt: "now", nodes: [node] });
 
-  try {
-    await plan(deployment, { output: "json", logger: { ...console } });
-  } finally {
-    write.mockRestore();
-  }
+  expect((await planJson()).events).toEqual([
+    { version: 1, event: "plan.resource", ...node },
+    {
+      version: 1,
+      event: "plan.finished",
+      status: "ok",
+      createdAt: "now",
+      counts: { replace: 1 },
+    },
+  ]);
+});
 
-  const output = chunks.join("");
-  expect(JSON.parse(output).nodes).toEqual([node]);
+it("prints a JSON result for a plan that fails", async () => {
+  const failure = new Error("Can't read the state");
+  planApp.mockRejectedValueOnce(failure);
+
+  const { error, events } = await planJson();
+
+  expect(error).toBe(failure);
+  expect(exitCodeOf(error)).toBe(ExitCode.Unchanged);
+  expect(events).toEqual([
+    {
+      version: 1,
+      event: "plan.finished",
+      status: "failed",
+      error: { name: "Error", message: "Can't read the state" },
+    },
+  ]);
 });
 
 it("prints a resource that only rotates a credential", async () => {
@@ -649,7 +670,7 @@ it("quotes a value in the deploy command that the shell would split or expand", 
   const logger = { ...console, info: (line: string) => lines.push(line) };
 
   await plan(
-    { ...deployment, stage: "pr 12" },
+    { ...deployment, stage: "pr-12" },
     {
       logger,
       overrides: { replace: [{ id: "queue:it's" }] },
@@ -658,7 +679,7 @@ it("quotes a value in the deploy command that the shell would split or expand", 
   );
 
   expect(lines.at(-1)).toBe(
-    "\nTo deploy this plan:\n  notation deploy --config 'my app/notation.config.ts' --stage 'pr 12' --replace 'queue:it'\\''s@3c1f9a02'",
+    "\nTo deploy this plan:\n  notation deploy --config 'my app/notation.config.ts' --stage pr-12 --replace 'queue:it'\\''s@3c1f9a02'",
   );
 });
 

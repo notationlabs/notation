@@ -1,5 +1,13 @@
 #!/usr/bin/env node
-import { InvalidArgumentError, Option, program } from "commander";
+import {
+  CommanderError,
+  InvalidArgumentError,
+  Option,
+  program,
+} from "commander";
+import { existsSync } from "node:fs";
+import { version } from "../package.json";
+import { CliError, ExitCode, withoutChanges } from "./cli-error";
 import { compile } from "./compile";
 import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
@@ -14,7 +22,10 @@ import {
 } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
+import { formatHelp, recoveryOptions } from "./help";
 import { defaultLogger } from "./logger";
+import { createCommand } from "./package-manager";
+import { styler } from "./style";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
@@ -22,6 +33,7 @@ import { connectState, deployStateStore } from "./state";
 import { bloodDashboard, dashboard } from "./dashboard";
 import {
   NodeDurableRuntime,
+  configPath,
   loadProject,
   resolveDeployment,
   resolveDeploymentId,
@@ -35,43 +47,36 @@ import {
 // this call are mapped, and the bundle is imported later.
 process.setSourceMapsEnabled(true);
 
-const configOption = [
-  "--config <path>",
-  "config file to use (defaults to the nearest notation.config.ts)",
-] as const;
-const stageOption = [
-  "--stage <stage>",
-  "stage to deploy to (defaults to defaultStage in the config)",
-] as const;
-const jsonOption = [
-  "--json",
-  "print JSON (the default when stdout is not a terminal, outside CI)",
-] as const;
+const configOption = ["--config <path>", "Config file to use"] as const;
+const stageOption = ["--stage <stage>", "Stage to use"] as const;
+const jsonOption = ["--json", "Print an event as JSON on each line"] as const;
 const collect = (value: string, previous: string[] = []) => [
   ...previous,
   value,
 ];
+const recoveryOption = (flags: string, description: string) =>
+  new Option(flags, description)
+    .argParser<string[]>(collect)
+    .helpGroup(recoveryOptions);
 const replaceOption = (hash: string) =>
-  [
+  recoveryOption(
     `--replace <id${hash}>`,
-    `replace the resource with this ID in state, as for a param that forces replacement (repeatable)`,
-    collect,
-  ] as const;
+    "Replace this resource, even if its params haven't changed (repeatable)",
+  );
 const credentialOption = (hash: string) =>
-  [
+  recoveryOption(
     `--credential <id.credential${hash}=variable>`,
-    "give deploy the value of a credential without rotate, from the environment variable (repeatable)",
-    collect,
-  ] as const;
-const overrideLossProtectionOption = [
-  "--override-loss-protection <id>",
-  "replace a resource that --replace names, though its class refuses the replace (repeatable)",
-  collect,
-] as const;
+    "Take the value of a credential from an environment variable (repeatable)",
+  );
+const overrideLossProtectionOption = () =>
+  recoveryOption(
+    "--override-loss-protection <id>",
+    "Replace a resource in --replace, even if its class refuses (repeatable)",
+  );
 const concurrencyOption = () =>
   new Option(
     "--concurrency <count>",
-    "how many resources to change at once (defaults to 10)",
+    "How many resources to change at once (default 10)",
   ).argParser((value) => {
     const count = Number(value);
     if (!Number.isInteger(count) || count < 1) {
@@ -79,16 +84,28 @@ const concurrencyOption = () =>
     }
     return count;
   });
-const prettyOption = () =>
-  new Option(
-    "--pretty",
-    "print pretty output (the default on a terminal or in CI)",
-  ).conflicts("json");
+const prettyOption = () => new Option("--pretty", "Indent the JSON");
+
+program
+  .name("notation")
+  .usage("[command]")
+  .version(version, "-v, --version", "Print the version")
+  .helpOption("-h, --help", "Print help for the command")
+  .helpCommand(false)
+  .configureHelp({ formatHelp })
+  .configureOutput({
+    outputError: (text, write) =>
+      write(
+        `${styler(process.stderr)("red", "✗")} ${text.replace(/^error: /, "")}`,
+      ),
+  })
+  .exitOverride();
 
 program
   .command("compile")
+  .option(...stageOption)
   .option(...configOption)
-  .description("Compile Notation App")
+  .description("Build without deploying")
   .action(async (options) => {
     const project = await load(options);
     await compile(resolveBuild(project));
@@ -101,7 +118,7 @@ program
   .addOption(new Option("--fake").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Start Notation Dashboard")
+  .description("Browse the state in a browser")
   .action(async (options) => {
     if (options.app !== undefined) {
       await bloodDashboard(options);
@@ -110,7 +127,7 @@ program
     const project = await load(options);
 
     if (project.config.state === false) {
-      throw new Error("Dashboard is unavailable with state: false.");
+      throw new CliError("Dashboard is unavailable with state: false");
     }
     const deployment = resolveDeploymentIdentity(project, {
       stage: options.stage,
@@ -128,19 +145,22 @@ program
   .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Deploy Notation App")
+  .description("Create or update your app")
   .option(...jsonOption)
   .addOption(prettyOption())
-  .option("--no-compile", "deploy the existing build without compiling")
-  .option("--no-drift-detection", "skip drift detection")
-  .option(...replaceOption("@hash"))
-  .option(...overrideLossProtectionOption)
-  .option(...credentialOption("@hash"))
+  .option("--no-compile", "Deploy the existing build")
+  .option(
+    "--no-drift-detection",
+    "Don't check for changes made outside Notation",
+  )
+  .addOption(replaceOption("@hash"))
+  .addOption(overrideLossProtectionOption())
+  .addOption(credentialOption("@hash"))
   .addOption(concurrencyOption())
   .action(async (options) => {
     const deployment = await loadDeployment(options);
     await deploy(deployment, {
-      output: outputMode(options),
+      output: resolveOutputMode(options),
       compile: options.compile,
       driftDetection: options.driftDetection,
       concurrency: options.concurrency,
@@ -152,7 +172,8 @@ program
 
 const stateCommand = program
   .command("state")
-  .description("Manage the project's state store");
+  .description("Manage the state store")
+  .helpCommand(false);
 
 stateCommand
   .command("connect", { hidden: true })
@@ -167,7 +188,7 @@ stateCommand
 
 stateCommand
   .command("deploy")
-  .description("Provision or upgrade the managed state store")
+  .description("Create or upgrade the state store")
   .addOption(new Option("--app <name>").hideHelp())
   .addOption(new Option("--blood-state <descriptor>").hideHelp())
   .option(...configOption)
@@ -189,7 +210,7 @@ stateCommand
       );
     }
 
-    const pretty = outputMode(options) === "pretty";
+    const pretty = resolveOutputMode(options) === "text";
     const { runtime, url } = await deployStateStore(
       deployment,
       store,
@@ -202,26 +223,29 @@ stateCommand
 
 program
   .command("destroy")
+  .option("--yes", "Destroy without asking")
   .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Destroy Notation App")
+  .description("Delete your app")
   .option(...jsonOption)
   .addOption(prettyOption())
   .addOption(concurrencyOption())
   .action(async (options) => {
     const deployment = await loadDeployment(options);
     if (deployment.state === false) {
-      throw new Error("Destroy is unavailable with state: false.");
+      throw new CliError("Destroy is unavailable with state: false");
     }
     await destroy(deployment, {
-      output: outputMode(options),
+      output: resolveOutputMode(options),
       concurrency: options.concurrency,
+      yes: options.yes,
+      config: options.config,
     });
   });
 
 program
-  .command("graph")
+  .command("graph", { hidden: true })
   .addOption(new Option("--files").hideHelp())
   .addOption(new Option("--sources").hideHelp())
   .addOption(
@@ -230,7 +254,7 @@ program
   .addOption(new Option("--apply-stateless").hideHelp())
   .addOption(new Option("--blood-stateless").hideHelp())
   .addOption(new Option("--blood-manifest").hideHelp())
-  .option("--no-compile", "read an existing build")
+  .option("--no-compile", "Read the existing build")
   .option(...configOption)
   .option(...stageOption)
   .description(
@@ -270,22 +294,19 @@ program
   .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Plan Notation App")
-  .option(
-    "--json",
-    "print the plan as JSON (the default when stdout is not a terminal, outside CI)",
-  )
+  .description("See what a deploy would change")
+  .option(...jsonOption)
   .addOption(prettyOption())
-  .option(...replaceOption("[@hash]"))
-  .option(...overrideLossProtectionOption)
-  .option(...credentialOption("[@hash]"))
+  .addOption(replaceOption("[@hash]"))
+  .addOption(overrideLossProtectionOption())
+  .addOption(credentialOption("[@hash]"))
   .action(async (options) => {
     const deployment = await loadDeployment(options);
     if (deployment.state === false) {
-      throw new Error("Plan is unavailable with state: false.");
+      throw new CliError("Plan is unavailable with state: false");
     }
     await plan(deployment, {
-      output: outputMode(options),
+      output: resolveOutputMode(options),
       overrides: parseOverrides(options),
       config: options.config,
       viaBlood: options.viaBlood,
@@ -296,7 +317,7 @@ program
   .command("viz")
   .option(...configOption)
   .option(...stageOption)
-  .description("Visualise Notation App")
+  .description("Print a link to a diagram")
   .action(async (options) => {
     const project = await load(options);
     await visualise(resolveDeployment(project, { stage: options.stage }));
@@ -307,7 +328,7 @@ program
   .addOption(new Option("--blood-cli <executable>").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Watch Notation App")
+  .description("Deploy each time you save")
   .action(async (options) => {
     const project = await load(options);
     const deployment = resolveDeployment(project, { stage: options.stage });
@@ -320,19 +341,6 @@ program
 
     await watch(deployment, { bloodCli: options.bloodCli });
   });
-
-// When neither flag is passed and stdout is not a terminal, the output is
-// JSON. A CI system that does not set CI would otherwise log JSON with no
-// explanation.
-function outputMode(options: { json?: boolean; pretty?: boolean }) {
-  const mode = resolveOutputMode(options);
-  if (mode === "json" && !options.json) {
-    process.stderr.write(
-      "stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.\n",
-    );
-  }
-  return mode;
-}
 
 async function projectStore(options: { stage?: string; config?: string }) {
   const project = await load(options);
@@ -349,23 +357,51 @@ async function loadDeployment(options: {
 }) {
   if (options.bloodManifest) {
     if (options.config) {
-      throw new Error("A Blood manifest supplies its own config.");
+      throw new CliError("A Blood manifest supplies its own config");
     }
-    return bloodDeployment(options.stage);
+    return withoutChanges(() => bloodDeployment(options.stage));
   }
-  return resolveDeployment(await load(options), { stage: options.stage });
+  const project = await load(options);
+  return withoutChanges(() =>
+    resolveDeployment(project, { stage: options.stage }),
+  );
 }
 
 async function load(options: { config?: string }) {
   if (options.config !== undefined) setConfigFile(options.config);
-  return loadProject();
+  if (!existsSync(configPath())) {
+    throw options.config === undefined
+      ? new CliError("No notation.config.ts found for this project", {
+          fix: {
+            text: "To start a new project, run:",
+            command: createCommand(),
+          },
+        })
+      : new CliError(`Config file not found: ${configPath()}`);
+  }
+  return withoutChanges(loadProject);
 }
 
 process.exitCode = await runWithErrorHandling(
-  () => program.parseAsync(process.argv),
+  () => withUsageErrors(() => program.parseAsync(process.argv)),
   {
     logger: defaultLogger,
     command: process.argv[2] ?? program.name(),
     debug: Boolean(process.env.NOTATION_DEBUG),
   },
 );
+
+/**
+ * Commander prints its own errors, and also throws after it prints the help
+ * or the version.
+ */
+async function withUsageErrors(
+  run: () => Promise<unknown>,
+): Promise<ExitCode | void> {
+  try {
+    await run();
+  } catch (error) {
+    if (!(error instanceof CommanderError)) throw error;
+    return error.exitCode === 0 ? ExitCode.Ok : ExitCode.Unchanged;
+  }
+}

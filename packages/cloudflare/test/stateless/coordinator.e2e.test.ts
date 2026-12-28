@@ -84,14 +84,16 @@ describeE2e("Stateless Durable coordinator", () => {
       );
     }
 
-    const run = (command: "deploy" | "destroy" | string[], token: string) =>
-      project.notation(command, {
-        config,
-        env: {
-          NOTATION_STATE_TOKEN: token,
-          NOTATION_DATABASE_PATH: ":memory:",
-        },
-      });
+    const options = (token: string) => ({
+      config,
+      env: {
+        NOTATION_STATE_TOKEN: token,
+        NOTATION_DATABASE_PATH: ":memory:",
+      },
+    });
+    const run = (command: "deploy" | "destroy", token: string) =>
+      project.notation(command, options(token));
+    const plan = (token: string) => project.plan([], options(token));
 
     async function checkpoint(token: string) {
       const runtime = await vi.waitFor(
@@ -121,9 +123,7 @@ describeE2e("Stateless Durable coordinator", () => {
     expect(await kvNamespacesWithPrefix(app)).toEqual([]);
     expect(await checkpoint(first)).toBeUndefined();
     cache(original);
-    await expect(run(["plan", "--json"], second)).rejects.toThrow(
-      "Could not connect",
-    );
+    await expect(plan(second)).rejects.toThrow("Could not connect");
     await run("deploy", first);
     const created = await kvNamespacesWithPrefix(app);
     expect(created).toHaveLength(1);
@@ -154,8 +154,7 @@ describeE2e("Stateless Durable coordinator", () => {
     await health(first, upgraded[0], 200);
     expect(await namespaceIdOf(name, "State")).toBe(namespace);
     cache(renamed);
-    const plan = JSON.parse(await run(["plan", "--json"], first));
-    expect(plan.nodes).toMatchObject([{ decision: "update" }]);
+    expect((await plan(first)).nodes).toMatchObject([{ decision: "update" }]);
     await run("deploy", first);
     expect(await kvNamespacesWithPrefix(app)).toEqual([{ id, title: renamed }]);
     expect(await checkpoint(first)).toMatchObject({
@@ -171,12 +170,10 @@ describeE2e("Stateless Durable coordinator", () => {
     });
     await vi.waitFor(
       async () => {
-        await expect(run(["plan", "--json"], first)).rejects.toThrow(
-          "Could not connect",
-        );
-        expect(
-          JSON.parse(await run(["plan", "--json"], second)).nodes,
-        ).toMatchObject([{ decision: "noop" }]);
+        await expect(plan(first)).rejects.toThrow("Could not connect");
+        expect((await plan(second)).nodes).toMatchObject([
+          { decision: "noop" },
+        ]);
       },
       { timeout: 60000, interval: 2000 },
     );
