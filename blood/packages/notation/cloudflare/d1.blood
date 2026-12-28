@@ -80,3 +80,26 @@ pub fn d1_database(options: D1DatabaseOptions) -> D1Database needs { Infra } {
 pub fn D1Database.database_id(db: D1Database) -> notation.Output {
     notation.output(db.id.text(), "DatabaseId")
 }
+
+/// Manages the complete set of tags for this database.
+pub fn D1Database.tags(db: D1Database, id: str, tags: Vec<(str, str)>) needs { Infra } {
+    declare_database_tags(id, notation.value(db.database_id()), tags)
+}
+
+/// Tags a database created outside this deployment.
+pub fn d1_database_tags(id: str, database_id: str, tags: Vec<(str, str)>) needs { Infra } {
+    if !uuid(database_id) || std.text.lower(database_id) != database_id {
+        notation.Infra.refuse("Give $id the lowercase UUID of a D1 database. Cloudflare stores tags for a name or uppercase ID separately.")
+    }
+    declare_database_tags(id, notation.value(database_id), tags)
+}
+
+priv fn declare_database_tags(id: str, database_id: std.json.Value, tags: Vec<(str, str)>) needs { Infra } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("DatabaseId", database_id.clone())
+    params.insert("Tags", tag_fields(id, tags))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/d1/D1DatabaseTags", params, fixed: ["AccountId", "DatabaseId"],
+    })
+}

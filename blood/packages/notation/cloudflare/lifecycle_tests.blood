@@ -298,6 +298,12 @@ priv fn scenarios() -> Vec<Scenario> {
         ],
     })
     out.push(Scenario {
+        name: "D1 database tags", kind: "d1/D1DatabaseTags",
+        params: r#"{"AccountId":"a","DatabaseId":"01234567-89ab-cdef-0123-456789abcdef","Tags":{"team":"api"}}"#,
+        empty: [ok("GET $A/tags", r#"{"tags":{},"etag":"v1"}"#)],
+        there: [ok("GET $A/tags", r#"{"tags":{"team":"api"},"etag":"v2"}"#)],
+    })
+    out.push(Scenario {
         name: "KV namespace", kind: "kv/KVNamespace",
         params: r#"{"AccountId":"a","Title":"t"}"#,
         ids: r#"{"NamespaceId":"n1"}"#,

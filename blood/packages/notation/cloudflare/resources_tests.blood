@@ -27,7 +27,7 @@ const DEPLOYMENTS: str = r#"{"deployments":[{"versions":[{"version_id":"v1","per
 priv fn echo(call: Call) -> Answer {
     if call.method == "PUT" && call.path == "/accounts/a/tags" {
         if call.headers.contains("If-Match: v1") { return bad(412, 1019, "changed") }
-        return bad(400, 1, "Missing If-Match")
+        return bad(400, 1, call.body)
     }
     if call.method != "GET" {
         return bad(400, 1, call.body)
@@ -146,6 +146,10 @@ test "CORS and lock policies keep their distinct empty and date representations"
 
 test "R2 settings respect concurrent tags and a missing catalog token" {
     assert tag_key("team.name")
+    assert tag_key("équipe.x-1_")
+    assert !tag_key("équipe")
+    assert !tag_key("a".repeat(257))
+    assert !tag_value("a".repeat(1025))
     assert !tag_key("team name")
     provide { Client.Echo, std.sys.MemFs } {
         let tags = instance("r2/R2BucketTags", r#"{"AccountId":"a","BucketName":"b","Tags":{"team":"api"}}"#)
@@ -360,5 +364,30 @@ test "D1 names can end in punctuation but must start with a letter or digit" {
     assert database_name("a".repeat(255))
     for name in ["", "_a", "-a", "a b", "a.b", "é", "a\n", "a".repeat(256)] {
         assert !database_name(name)
+    }
+}
+
+test "D1 tags refuse a concurrent write and report an empty set as missing" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let tags = instance("d1/D1DatabaseTags", r#"{"AccountId":"a","DatabaseId":"01234567-89ab-cdef-0123-456789abcdef","Tags":{"team":"api"}}"#)
+        assert (try read(tags)) is .Err(.NotFound(_))
+        assert creating(tags).contains("already has tags")
+        let request = updating(tags, ["Tags"])
+        assert request.contains(r#""resource_type":"d1_database""#)
+        assert request.contains(r#""resource_id":"01234567-89ab-cdef-0123-456789abcdef""#)
+        assert request.contains(r#""tags":{"team":"api"}"#)
+    }
+}
+
+test "D1 tags require a lowercase UUID and distinct keys" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            d1_database_tags("by-name", "orders", [("team", "api")])
+            d1_database_tags("by-id", "01234567-89AB-CDEF-0123-456789ABCDEF", [("team", "api")])
+            d1_database_tags("repeated", "01234567-89ab-cdef-0123-456789abcdef", [("team", "api"), ("team", "shop")])
+        }
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        assert errors.contains("by-name") && errors.contains("by-id") && errors.contains("distinct key")
     }
 }

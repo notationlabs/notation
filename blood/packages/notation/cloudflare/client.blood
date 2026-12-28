@@ -342,3 +342,13 @@ pub fn valid_dns_label(name: str) -> bool {
 pub fn js_order(a: str, b: str) -> std.Ordering {
     std.slice.cmp(std.utf16.utf8_to_utf16(a), std.utf16.utf8_to_utf16(b))
 }
+
+priv fn uuid(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if text.byte(i) != '-' { return false }
+        } else if !std.text.is_ascii_hexdigit(text.byte(i)) { return false }
+    }
+    true
+}
