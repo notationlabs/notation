@@ -411,6 +411,16 @@ priv fn ensure_indexed(mut state: RecordCache) {
     state.indexed = true
 }
 
+priv fn invalidate_cache(cache: std.sync.Shared<std.sync.Mutex<RecordCache>>) {
+    std.sync.Shared.with_mutex(cache) { mut state =>
+        state.loaded = false
+        state.indexed = false
+        state.by_id.clear()
+        state.dependents.clear()
+        state.legacy.clear()
+    }
+}
+
 /// Keeps the deployment's records in memory while the lock is held.
 /// Every write, remove and renew still goes straight to the backing store.
 pub layer State.Cached: State needs { State } {
@@ -471,7 +481,12 @@ pub layer State.Cached: State needs { State } {
     }
 
     fn write(record: Record) fails { EngineError } {
-        State.write(record)?
+        State.write(record) catch {
+            fault => {
+                invalidate_cache(cache)
+                fail fault
+            },
+        }
         std.sync.Shared.with_mutex(cache) { mut state =>
             if state.loaded {
                 if state.indexed {
@@ -486,7 +501,12 @@ pub layer State.Cached: State needs { State } {
     }
 
     fn remove(id: str) fails { EngineError } {
-        State.remove(id)?
+        State.remove(id) catch {
+            fault => {
+                invalidate_cache(cache)
+                fail fault
+            },
+        }
         std.sync.Shared.with_mutex(cache) { mut state =>
             if state.loaded {
                 if state.by_id.remove(id) is .Some(old) && state.indexed {

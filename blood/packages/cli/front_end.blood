@@ -21,6 +21,8 @@ pub shareable service FrontEnd {
     fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError }
     /// Writes a generated file after the engine has decided to change it.
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError }
+    /// Whether `params` can read outputs of resources outside `depends_on` and `refs(false)`.
+    fn dynamic_refs(_resource: notation.Resource) -> bool { false }
     /// The params of a resource, with the outputs of the resources in `known`. A
     /// part that needs any other output is `{"$unknown": "after-apply"}`.
     fn params(
@@ -146,6 +148,8 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
         let _ = ask_program(program, notation.value(request))?
     }
 
+    fn dynamic_refs(_resource: notation.Resource) -> bool { true }
+
     fn params(
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
@@ -235,6 +239,10 @@ pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy:
 
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } {
         wanted.clone()
+    }
+
+    fn dynamic_refs(resource: notation.Resource) -> bool {
+        !resource.provider.is_empty()
     }
 
     fn params(
