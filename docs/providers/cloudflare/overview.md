@@ -253,7 +253,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
 | `queues` | `Queue`, `QueueConsumer`, `QueueTags` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| `d1` | `D1Database` |
+| `d1` | `D1Database`, `D1DatabaseTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
