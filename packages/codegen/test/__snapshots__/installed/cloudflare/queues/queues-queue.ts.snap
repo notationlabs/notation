@@ -77,12 +77,15 @@ const queuesQueueItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: 1 to 63 characters, starting and ending with a letter or
-  //   digit. Dashes are permitted. ASCII uppercase and underscores are rejected.
+  // TODO: check: 1 to 63 characters that match
+  //   `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/queues/{queue_id},
+  //   PATCH /accounts/{account_id}/queues/{queue_id} with 11009 already exists:
+  //   the name of another queue.
   /**
    * The name used by name filters and Worker queue bindings.
    *
-   * Constraint: 1 to 63 characters, starting and ending with a letter or digit. Dashes are permitted. ASCII uppercase and underscores are rejected.
+   * Constraint: 1 to 63 characters that match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`.
    */
   QueueName: {
     propertyType: "param",
@@ -251,7 +254,7 @@ const readParams = (output: GetQueueOutput) => ({
  * An account-owned queue that stores messages for delivery to an attached
  * consumer.
  *
- * Follows the blueprint `cloudflare/queues/queue` at version 1.0.0.
+ * Follows the blueprint `cloudflare/queues/queue` at version 1.1.0.
  */
 export const QueuesQueue = queuesQueue
   .defineSchema(queuesQueueItems)

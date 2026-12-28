@@ -158,13 +158,15 @@ const accessApplicationPolicyItems = {
     presence: "optional",
     value: v.pipe(v.number(), v.integer()),
   },
-  // TODO: check: At most 150 characters.
+  // TODO: check: At most 150 bytes in UTF-8.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: a string of more than 150 bytes in UTF-8.
   // TODO: A policy without a name, or with an empty one, is created and
   //   returned without `name`. Names are not unique.
   /**
    * The name of the policy.
    *
-   * Constraint: At most 150 characters.
+   * Constraint: At most 150 bytes in UTF-8.
    */
   ApplicationPolicyName: {
     propertyType: "param",
@@ -207,10 +209,14 @@ const accessApplicationPolicyItems = {
   //   while the policy has the rule.
   // TODO: An `azureAD` rule is returned with an extra member `name`, which is
   //   empty.
-  // TODO: An address without a prefix is returned with one, such as
-  //   `192.0.2.1/32`, and the host bits of a range are cleared. A country code is
-  //   returned in capitals and an email domain in lower case. An email address is
-  //   returned as sent.
+  // TODO: An address without a prefix length is returned with one, such as
+  //   `192.0.2.1/32`, the host bits of a range are cleared, and an IPv6 address
+  //   is returned in its short form. A country code is returned in capitals and
+  //   an email domain in lower case. An email address keeps its case, and spaces
+  //   around it are removed.
+  // TODO: Write an IPv4 address in IPv4 form. The IPv4-mapped form without a
+  //   prefix length, such as `::ffff:192.0.2.1`, is accepted but stored as the
+  //   range `::/32`, which the address doesn't match.
   // TODO: A rule that names a Gateway list, a device posture check, a login
   //   method, or the identity provider of `azureAD`, `okta`, `saml`, `oidc` or
   //   `auth_context` is accepted when that resource does not exist.
@@ -1118,7 +1124,7 @@ const readParams = (output: GetApplicationPolicyOutput) => ({
  * Rules that decide who gets into one Access application, which no other
  * application can use.
  *
- * Follows the blueprint `cloudflare/access/application-policy` at version 1.0.2.
+ * Follows the blueprint `cloudflare/access/application-policy` at version 1.1.0.
  */
 export const AccessApplicationPolicy = accessApplicationPolicy
   .defineSchema(accessApplicationPolicyItems)

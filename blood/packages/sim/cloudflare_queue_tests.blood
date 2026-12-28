@@ -1,0 +1,36 @@
+namespace notation.sim
+
+@derive(notation.cloudflare.QueueHandler)
+pub fn sort_parcels(_batch: notation.cloudflare.QueueBatch<Parcel>) {}
+
+test "a Worker queue retries with the same message ID then delivers to the dead-letter Worker" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "sim")
+        provide { notation.cloudflare.Provider.Program, notation.Infra.Program(notation.App { name: "post", default_stage: "dev" }) } {
+            let parcels = notation.cloudflare.queue(id: "parcels", name: "post-dev-parcels")
+            let lost = notation.cloudflare.queue(id: "lost", name: "post-dev-lost")
+            let sorter = notation.cloudflare.worker("sorter", .Entrypoint, .{
+                url: false, compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                methods: [sort_parcels.queue()], bindings: [("PARCELS", .Queue(parcels))],
+            })
+            let _ = parcels.consumer("delivery", .{
+                target: .Worker(sorter.script_name()), dead_letter_queue: .Some(.Queue(lost)), max_retries: .Some(1),
+            })
+            let _ = lost.consumer("lost-delivery", .{ target: .Worker(sorter.script_name()) })
+        }
+        let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert worker_env(manifest, "worker:sorter").contains("PARCELS")
+        let parcels = manifest.resources.find({ r => r.id == "parcels" }) ?? fail std.NotFound {}
+        let waiting: Vec<Delivery> = []
+        send_to_worker(manifest, parcels, r#"{"id":"x","weight":3}"#, "2026-10-12T00:00:00Z", mut waiting)?
+        let first = waiting[0].clone()
+        assert first.function == "queue:sorter" && sort_parcels.handle(first.request) is .Ok(_)
+        let _ = return_message(manifest, first, mut waiting)?
+        let second = waiting[1].clone()
+        let retry = std.json.decode<notation.cloudflare.QueueBatch<Parcel>>(second.request.body)?
+        assert retry.queue == "post-dev-parcels" && retry.messages[0].id == "sim-0" && retry.messages[0].attempts == 2
+        let _ = return_message(manifest, second, mut waiting)?
+        let dead = std.json.decode<notation.cloudflare.QueueBatch<Parcel>>(waiting[2].request.body)?
+        assert dead.queue == "post-dev-lost" && dead.messages[0].body.id == "x" && dead.messages[0].attempts == 1
+    }
+}

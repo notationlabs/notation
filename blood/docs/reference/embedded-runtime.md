@@ -182,6 +182,8 @@ Cloudflare Workers expose bindings through `notation.cloudflare.Env`, and Durabl
 | `notation.cloudflare.json<T>(name)` | Reads and decodes a `json` binding |
 | `notation.cloudflare.version_metadata(name)` | Decodes `VersionMetadata` with `id`, `tag`, and `timestamp` |
 | `notation.cloudflare.store_secret(name)` | Reads a Secrets Store binding value |
+| `notation.cloudflare.d1_query<T>(name, query, args, allow_replicas)` | Decodes rows as `Vec<T>`. A failed query raises `D1Error { name, message }` |
+| `notation.cloudflare.queue_send(name, body, delay_seconds)` | Sends JSON. A failed send raises `QueueSendError { name, message }` |
 | `notation.cloudflare.kv_get(name, key, cache_ttl)` | Reads an optional string from a KV namespace |
 | `notation.cloudflare.kv_put(name, key, value)` | Writes a string value to a KV namespace |
 | `notation.cloudflare.kv_delete(name, key)` | Deletes a key from a KV namespace |
@@ -198,7 +200,7 @@ Cloudflare Workers expose bindings through `notation.cloudflare.Env`, and Durabl
 
 `read_kv_json` returns `.None` only when the key is missing. A stored document that fails JSON parsing or decoding as `T` fails with `notation.cloudflare.KvJsonError { key, message }` even if `T` has optional fields.
 
-`notation.cloudflare.Env.Sim` supports `plain_text`, `json` without unresolved outputs, and `kv_namespace` operations (`kv-get`, `kv-put`, `kv-delete`). Calling other operations under `sim` stops execution and reports that `workerd` is required.
+`notation.cloudflare.Env.Sim` supports `plain_text`, `json` without unresolved outputs, `queue-send`, and `kv_namespace` operations (`kv-get`, `kv-put`, `kv-delete`). Calling other operations under `sim` stops execution and reports that `workerd` is required.
 
 ### `notation.cloudflare.Storage`
 

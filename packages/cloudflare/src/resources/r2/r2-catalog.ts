@@ -5,10 +5,7 @@ import {
   type OutputRef,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import type {
-  EnableCatalogInput,
-  GetCatalogOutput,
-} from "@notation/blueprints-cloudflare/r2";
+import type { GetCatalogOutput } from "@notation/blueprints-cloudflare/r2";
 import {
   values,
   type CatalogJurisdiction,
@@ -141,14 +138,12 @@ async function enable(
   token: string | null | undefined,
   mapError: typeof mapToStandardError,
 ): Promise<void> {
-  const request: Omit<EnableCatalogInput, "credential"> = {
-    ...catalogRequest(key),
-    jurisdiction: key.Jurisdiction,
-    ...(token && { credential: { token } }),
-  };
   try {
-    // The client's type requires `credential`, which Cloudflare doesn't.
-    await r2.enableCatalog(request as EnableCatalogInput);
+    await r2.enableCatalog({
+      ...catalogRequest(key),
+      jurisdiction: key.Jurisdiction,
+      ...(token && { credential: { token } }),
+    });
   } catch (error) {
     const known = matchError(error, r2.enableCatalog);
     // The bucket doesn't exist.
@@ -179,7 +174,7 @@ function hasToken(config: object): boolean {
  * was enabled elsewhere isn't deleted by a later destroy. Cloudflare deletes
  * only a catalog without namespaces and tables.
  *
- * Follows the blueprint `cloudflare/r2/catalog` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/catalog` at version 1.1.0.
  */
 export const R2Catalog = r2CatalogSchema
   .defineOperations({

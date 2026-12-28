@@ -78,6 +78,10 @@ export type WorkersVersionDependencies = {
 //   package yet.
 // TODO: depend on cloudflare/flagship/app, which has no resource in the package
 //   yet.
+// TODO: depend on cloudflare/pipelines/stream, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/hyperdrive/config, which has no resource in the
+//   package yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
 // TODO: bindings[].key_jwk: optional, since the validator can't check that it
@@ -286,6 +290,12 @@ const workersVersionItems = {
   //   schema may not check.
   // TODO: bindings[].id: accepted only when bindings[].type is d1 or
   //   hyperdrive.
+  // TODO: bindings[].id: when the cloudflare/hyperdrive/config doesn't exist,
+  //   Cloudflare refuses the call with 10157 invalid input.
+  // TODO: bindings[].id: Binding a Hyperdrive configuration needs no Hyperdrive
+  //   permission: a token with only Workers Scripts Write uploaded a version that
+  //   bound one that it couldn't read. Anyone who can upload a Worker to the
+  //   account can bind a configuration and query its database.
   // TODO: bindings[].part: required when bindings[].type is data_blob or
   //   text_blob or wasm_module, which the schema may not check.
   // TODO: bindings[].part: accepted only when bindings[].type is data_blob or
@@ -320,6 +330,8 @@ const workersVersionItems = {
   // TODO: bindings[].pipeline: required when bindings[].type is pipelines,
   //   which the schema may not check.
   // TODO: bindings[].pipeline: accepted only when bindings[].type is pipelines.
+  // TODO: bindings[].pipeline: when the cloudflare/pipelines/stream doesn't
+  //   exist, Cloudflare refuses the call with 10165 invalid input.
   // TODO: bindings[].stream: required when bindings[].type is k2, which the
   //   schema may not check.
   // TODO: bindings[].stream: accepted only when bindings[].type is k2.
@@ -493,7 +505,7 @@ const workersVersionItems = {
           name: v.string(),
           /** Identifier of the D1 database to bind to. */
           database_id: v.string(),
-          /** Identifier of the D1 database to bind to. */
+          /** Identifier of the D1 database or Hyperdrive configuration to bind to. */
           id: v.optional(v.string()),
         }),
         v.object({
@@ -558,7 +570,7 @@ const workersVersionItems = {
           type: v.literal("hyperdrive"),
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
-          /** Identifier of the D1 database to bind to. */
+          /** Identifier of the D1 database or Hyperdrive configuration to bind to. */
           id: v.string(),
         }),
         v.object({
@@ -624,7 +636,7 @@ const workersVersionItems = {
           type: v.literal("pipelines"),
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
-          /** Name of the Pipeline to bind to. */
+          /** ID of the Basin Pipelines stream that receives the events the binding sends. */
           pipeline: v.string(),
         }),
         v.object({
@@ -1200,7 +1212,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.5.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.7.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)

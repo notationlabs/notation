@@ -86,8 +86,9 @@ const r2CorsPolicyItems = {
   // TODO: A rule accepts only `id`, `allowed.origins`, `allowed.methods`,
   //   `allowed.headers`, `exposeHeaders` and `maxAgeSeconds`. Other properties in
   //   a rule are refused with 10029. Other properties beside `rules` are dropped.
-  // TODO: Reads return the rules as sent, in order, without adding defaults for
-  //   omitted properties.
+  // TODO: Reads return the rules in the order sent, without adding defaults for
+  //   omitted properties. PUT changes only origins: it removes the white space
+  //   around an origin, and origins that a rule repeats.
   // TODO: A change reaches the responses of the bucket's public URL. In rare
   //   cases that takes up to 30 seconds.
   // TODO: A preflight request that the policy allows gets status 204 with the
@@ -113,16 +114,35 @@ const r2CorsPolicyItems = {
   //   input: More than one `*`.
   // TODO: rules[].allowed.origins: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10040 invalid
-  //   input: A `*` port, or a value that isn't an origin such as `nonsense`.
+  //   input: A `*` in the port, a port that isn't a number or is above 65535, an
+  //   IPv6 host without brackets or with a `*`, a `*` with spaces around it, or a
+  //   value that isn't an origin such as `nonsense`.
   // TODO: rules[].allowed.origins: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 invalid
   //   input: [].
+  // TODO: rules[].allowed.origins: Write an origin in the form that a browser
+  //   sends: lower case, without a path, a trailing slash or the scheme's default
+  //   port, and with a non-ASCII host in its `xn--` form. PUT stores other forms,
+  //   but they match no browser. In an origin with a `*`, only the case of the
+  //   host doesn't matter.
+  // TODO: rules[].allowed.origins: A port is a number up to 65535, or empty,
+  //   and is stored as sent.
+  // TODO: rules[].allowed.origins: A `*` can be the host, or the end of an
+  //   origin without a port. An IPv6 host is written in brackets.
   // TODO: rules[].allowed.headers: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10040 invalid
   //   input: An empty string as a header.
+  // TODO: rules[].allowed.headers: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10034 invalid
+  //   input: More than one `*`.
+  // TODO: rules[].allowed.headers: A header matches in any case. Spaces around
+  //   it are stored, and then it doesn't match.
   // TODO: rules[].maxAgeSeconds: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 unknown: A
   //   number with a fraction.
+  // TODO: rules[].maxAgeSeconds: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/cors with 10001 unknown:
+  //   1e21.
   /**
    * The CORS rules, in order.
    *
@@ -186,7 +206,7 @@ const readParams = (output: GetBucketCorsOutput) => ({
  * The rules that decide which cross-origin browser requests to a bucket's
  * objects succeed.
  *
- * Follows the blueprint `cloudflare/r2/cors` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/cors` at version 1.1.0.
  */
 export const R2CorsPolicy = r2CorsPolicy
   .defineSchema(r2CorsPolicyItems)

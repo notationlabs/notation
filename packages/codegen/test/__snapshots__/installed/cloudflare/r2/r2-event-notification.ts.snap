@@ -84,10 +84,19 @@ const r2EventNotificationItems = {
     secondaryKey: true,
     value: v.picklist(values.jurisdiction),
   },
+  // TODO: Cloudflare refuses in GET
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id},
+  //   PUT
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id},
+  //   DELETE
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+  //   with 10004 invalid input: a value that isn't a queue ID, such as a queue
+  //   name.
   // TODO: when the cloudflare/queues/queue doesn't exist, Cloudflare refuses
   //   the call with 11000 not found.
   // TODO: The reads return the queue ID with hyphens, while the Queues calls
-  //   return it without them. These calls accept both forms.
+  //   return it without them. These calls accept both forms, in lower or upper
+  //   case.
   /** The queue that receives the messages. */
   QueueId: {
     propertyType: "param",
@@ -106,10 +115,14 @@ const r2EventNotificationItems = {
   // TODO: A rule can't be changed in place. PUT of the same filters with
   //   another description is refused as an overlap, so delete the rule and then
   //   add the new one.
-  // TODO: PUT refuses a rule that can match the same event as another rule of
-  //   the same queue, and then adds none of the request's rules.
+  // TODO: PUT refuses a rule that overlaps another rule of the same queue, and
+  //   then adds none of the request's rules. Two rules overlap when they share an
+  //   action, one prefix starts with the other, and one suffix ends with the
+  //   other. Case matters, and `*` stands only for itself.
   // TODO: Rules on different queues can match the same events.
   // TODO: `ruleId` and `createdAt` in a PUT rule are ignored.
+  // TODO: Reads return the rules of a queue, and the actions of a rule, in the
+  //   order in which they were added.
   // TODO: rules[].actions: check: At least one of `PutObject`, `CopyObject`,
   //   `DeleteObject`, `CompleteMultipartUpload`, `AbortMultipartUpload`,
   //   `LifecycleDeletion`, without duplicates.
@@ -122,6 +135,24 @@ const r2EventNotificationItems = {
   //   `DeleteObject` and `LifecycleDeletion` match objects that are removed.
   // TODO: rules[].actions: A message for a delete has no object size or ETag,
   //   and a message for a copy names the source object.
+  // TODO: rules[].prefix: check: At most 1,024 bytes in UTF-8.
+  // TODO: rules[].prefix: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+  //   with 11014 invalid input: more than 1,024 bytes in UTF-8.
+  // TODO: rules[].prefix: It is stored as sent, except that an unpaired
+  //   surrogate becomes U+FFFD.
+  // TODO: rules[].suffix: check: At most 1,024 bytes in UTF-8.
+  // TODO: rules[].suffix: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+  //   with 11014 invalid input: more than 1,024 bytes in UTF-8.
+  // TODO: rules[].suffix: It is stored as sent, except that an unpaired
+  //   surrogate becomes U+FFFD.
+  // TODO: rules[].description: check: At most 1,024 bytes in UTF-8.
+  // TODO: rules[].description: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/event_notifications/r2/{bucket_name}/configuration/queues/{queue_id}
+  //   with 11014 invalid input: more than 1,024 bytes in UTF-8.
+  // TODO: rules[].description: It is stored as sent, except that an unpaired
+  //   surrogate becomes U+FFFD.
   // TODO: rules[].ruleId: an output inside an input value, left out.
   // TODO: rules[].createdAt: an output inside an input value, left out.
   // TODO: GET
@@ -142,17 +173,23 @@ const r2EventNotificationItems = {
         /**
          * Only keys with this prefix send a message.
          *
+         * Constraint: At most 1,024 bytes in UTF-8.
+         *
          * Default: ``.
          */
         prefix: v.optional(v.string()),
         /**
          * Only keys with this suffix send a message.
          *
+         * Constraint: At most 1,024 bytes in UTF-8.
+         *
          * Default: ``.
          */
         suffix: v.optional(v.string()),
         /**
          * A label for the rule.
+         *
+         * Constraint: At most 1,024 bytes in UTF-8.
          *
          * Default: the read leaves it out.
          */
@@ -203,7 +240,7 @@ const readParams = (output: GetEventNotificationRulesOutput) => ({
  * The rules by which a bucket sends a message to a queue when its objects
  * change.
  *
- * Follows the blueprint `cloudflare/r2/event-notification` at version 1.1.0.
+ * Follows the blueprint `cloudflare/r2/event-notification` at version 1.2.0.
  */
 export const R2EventNotification = r2EventNotification
   .defineSchema(r2EventNotificationItems)

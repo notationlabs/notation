@@ -180,13 +180,14 @@ priv fn methods(owner: str, script: str, handlers: Vec<Method>, on_object: bool)
         if !seen.insert(method.name.clone()) {
             notation.Infra.refuse("$owner declares ${method.name} twice")
         }
-        if on_object && method.name == "tail" {
-            notation.Infra.refuse("Declare a tail handler on the Worker that hosts $owner")
+        let event = method.name == "tail" || method.name == "queue"
+        if on_object && event {
+            notation.Infra.refuse("Declare a ${method.name} handler on the Worker that hosts $owner")
         }
         if !on_object && method.signature.needs.contains("notation.cloudflare.Storage") {
             notation.Infra.refuse("${method.signature.path} needs the storage of a Durable Object")
         }
-        let id = if method.name == "tail" { "tail:$owner" } else { "rpc:$owner:${method.name}" }
+        let id = if event { "${method.name}:$owner" } else { "rpc:$owner:${method.name}" }
         let handler = method.signature.function(id, if on_object { "DurableObject" } else { "Worker" }, script)
         handler.method = .Some(notation.Method { owner: owner.clone(), name: method.name.clone() })
         notation.Infra.add_function(move handler)

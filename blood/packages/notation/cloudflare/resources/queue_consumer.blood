@@ -1,0 +1,98 @@
+namespace notation.cloudflare.queue_consumer
+
+// TypeScript: packages/cloudflare/src/resources/queues/queue-consumer.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("DeadLetterQueue", .Null)
+    defaults.insert("BatchSize", notation.value(10u64))
+    defaults.insert("MaxRetries", notation.value(3u64))
+    defaults.insert("RetryDelay", notation.value(0u64))
+    defaults.insert("MaxConcurrency", .Null)
+    defaults.insert("MaxWaitTimeMs", notation.value(5000u64))
+    defaults.insert("VisibilityTimeoutMs", notation.value(30000u64))
+    notation.Kind {
+        primary: "ConsumerId", secondary: ["AccountId", "QueueId"], required: ["ConsumerId"], stable: ["ConsumerId"],
+        fixed: ["Type", "ScriptName"], blocks: ["cloudflare/queues/Queue", "cloudflare/workers/WorkerScript"],
+        updatable: ["DeadLetterQueue", "BatchSize", "MaxRetries", "RetryDelay", "MaxConcurrency", "MaxWaitTimeMs", "VisibilityTimeoutMs"],
+        defaults,
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/queues/${notation.cloudflare.segment(i.text("QueueId"))?}/consumers"
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "${path(i)?}/${notation.cloudflare.segment(i.text("ConsumerId"))?}"
+}
+
+priv fn body(i: notation.Instance) -> str {
+    let settings = notation.cloudflare.object([
+        ("batch_size", notation.cloudflare.param(i, "BatchSize")),
+        ("max_retries", notation.cloudflare.param(i, "MaxRetries")),
+        ("retry_delay", notation.cloudflare.param(i, "RetryDelay")),
+        ("max_concurrency", notation.cloudflare.param(i, "MaxConcurrency")),
+        ("max_wait_time_ms", notation.cloudflare.param(i, "MaxWaitTimeMs")),
+        ("visibility_timeout_ms", notation.cloudflare.param(i, "VisibilityTimeoutMs")),
+    ])
+    notation.cloudflare.object([
+        ("type", notation.cloudflare.param(i, "Type")),
+        ("script_name", notation.cloudflare.param(i, "ScriptName")),
+        ("dead_letter_queue", notation.cloudflare.param(i, "DeadLetterQueue")),
+        ("settings", settings),
+    ]).encode()
+}
+
+priv fn existing(i: notation.Instance) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let list = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    if !list.is_array() { fail .Refused("Cloudflare did not return the queue's consumers") }
+    if list.len() == 0 { return .None }
+    let id = notation.at(notation.items(list)[0], "consumer_id").as_str() ?? ""
+    if id.is_empty() { fail .Refused("Cloudflare did not return the queue consumer ID") }
+    .Some(id)
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let call = notation.cloudflare.Call { method: "POST", path: path(i)?, body: body(i) }
+    let taken = notation.Fault.Refused("The queue ${i.text("QueueId")} already has a consumer. A queue can have only one. To change its ID, deploy without the consumer, then add it back and deploy again.")
+    let id = notation.cloudflare.create_named(call, "consumer_id", "11004", taken) { try existing(i) }?
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("ConsumerId", notation.value(id))
+    out
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.Call { path: one(i)? })?
+    let settings = notation.at(found, "settings")
+    let out = notation.cloudflare.key_of(i, ["AccountId", "QueueId", "ConsumerId"])
+    let kind = notation.at(found, "type").as_str() ?? ""
+    out.insert("Type", notation.value(kind))
+    let dead = notation.at(found, "dead_letter_queue").as_str() ?? ""
+    out.insert("DeadLetterQueue", if dead.is_empty() { .Null } else { notation.value(dead) })
+    out.insert("BatchSize", notation.at(settings, "batch_size"))
+    out.insert("MaxRetries", notation.at(settings, "max_retries"))
+    out.insert("RetryDelay", notation.at(settings, "retry_delay"))
+    if kind == "worker" {
+        out.insert("ScriptName", notation.at(found, "script"))
+        out.insert("MaxConcurrency", notation.at(settings, "max_concurrency"))
+        out.insert("MaxWaitTimeMs", notation.at(settings, "max_wait_time_ms"))
+    } else if kind == "http_pull" {
+        // Cloudflare also reports a wait time for pull consumers, which they cannot set.
+        out.insert("VisibilityTimeoutMs", notation.at(settings, "visibility_timeout_ms"))
+    } else {
+        fail .Refused("Cloudflare did not return a known queue consumer type")
+    }
+    out
+}
+
+pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "PUT", path: one(i)?, body: body(i) })?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: one(i)? }) catch {
+        notation.Fault.NotFound(_) => return,
+        fault => fail fault,
+    }
+}

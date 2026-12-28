@@ -141,17 +141,19 @@ const artifactsRepositoryItems = {
     presence: "optional",
     value: v.string(),
   },
-  // TODO: check: At most 1,024 characters. An empty string is allowed.
+  // TODO: check: At most 1,024 Unicode code points. An empty string is allowed.
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos with 10100
-  //   invalid input: a description over 1,024 characters, or `null`.
+  //   invalid input: a description over 1,024 code points, or `null`.
   // TODO: Cloudflare refuses in POST
   //   /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{source_name}/fork
   //   with 10101 invalid input: a description over 1,024 characters, or `null`.
+  // TODO: It is returned as sent, except that an unpaired surrogate becomes
+  //   three U+FFFD characters.
   /**
    * A description of the repository.
    *
-   * Constraint: At most 1,024 characters. An empty string is allowed.
+   * Constraint: At most 1,024 Unicode code points. An empty string is allowed.
    *
    * Default: `null`.
    */
@@ -168,6 +170,9 @@ const artifactsRepositoryItems = {
   //   invalid input: a branch name that breaks the constraints.
   // TODO: Use `listRefs` and read `head.target` to identify the branch Git
   //   clones.
+  // TODO: Creation accepts some branches that Git refuses, such as `a//b`,
+  //   `a/.b`, `a.lock` or `HEAD`. Check the name with `git check-ref-format
+  //   --branch` first.
   /**
    * The default branch that the repository metadata reports.
    *
@@ -291,7 +296,7 @@ const readParams = (output: GetRepositoryOutput) => ({
  * A Git repository that Artifacts hosts in a namespace. Git clients clone,
  * fetch and push through its remote URL with a repository token.
  *
- * Follows the blueprint `cloudflare/artifacts/repository` at version 1.0.2.
+ * Follows the blueprint `cloudflare/artifacts/repository` at version 1.1.0.
  */
 export const ArtifactsRepository = artifactsRepository
   .defineSchema(artifactsRepositoryItems)

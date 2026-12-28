@@ -1,0 +1,84 @@
+namespace notation.cloudflare.tags
+
+// TypeScript: packages/cloudflare/src/resources/{d1/d1-database-tags,queues/queue-tags,r2/r2-bucket-tags}.ts
+
+pub struct Target {
+    pub key: str
+    pub resource_type: str
+    pub owner: str
+    pub label: str
+    pub advice: str
+    pub pending: Option<str> = .None
+}
+
+pub const D1: Target = Target {
+    label: "D1 database",
+    advice: "Put all tags in the same resource. To change its ID, deploy without the tags, then add them back and deploy again.",
+    key: "DatabaseId", resource_type: "d1_database", owner: "cloudflare/d1/D1Database",
+}
+pub const QUEUE: Target = Target {
+    label: "queue",
+    advice: "Put all tags in the same resource. To change its ID, deploy without the tags, then add them back and deploy again.",
+    key: "QueueId", resource_type: "queue", owner: "cloudflare/queues/Queue",
+}
+pub const R2: Target = Target {
+    label: "bucket",
+    advice: "Cloudflare keeps tags after deleting a bucket. Check for tags from an earlier bucket of the same name.",
+    key: "BucketName", resource_type: "r2_bucket", owner: "cloudflare/r2/R2Bucket", pending: .Some("1008"),
+}
+
+pub fn kind(target: Target) -> notation.Kind {
+    notation.Kind {
+        primary: target.key.clone(), secondary: ["AccountId"], updatable: ["Tags"], blocks: [target.owner.clone()],
+    }
+}
+
+priv fn call(target: Target, i: notation.Instance, method: str) -> notation.cloudflare.Call fails { notation.Fault } {
+    let id = i.text(target.key)
+    let path = "${notation.cloudflare.account_path(i)?}/tags"
+    if method == "PUT" {
+        let body = notation.cloudflare.object([
+            ("resource_type", notation.value(target.resource_type)), ("resource_id", notation.value(id)),
+            ("tags", notation.cloudflare.param(i, "Tags")),
+        ])
+        return notation.cloudflare.Call { method: "PUT", path, body: body.encode() }
+    }
+    notation.cloudflare.Call {
+        method: method.clone(), path: "$path?resource_id=${notation.cloudflare.segment(id)?}&resource_type=${target.resource_type}",
+    }
+}
+
+priv fn empty(result: std.json.Value) -> bool {
+    let tags = notation.at(result, "tags")
+    tags is .Object { .. } && tags.len() == 0
+}
+
+pub fn create(target: Target, i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let conflict = "The ${target.label} ${i.text(target.key)} already has tags. ${target.advice}"
+    notation.cloudflare.claim(
+        call(target, i, "GET")?, call(target, i, "PUT")?, conflict, empty, [], target.pending.clone(), true,
+    )?
+}
+
+pub fn read(target: Target, i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let result = notation.cloudflare.api(call(target, i, "GET")?)?
+    if empty(result) { fail .NotFound("The resource has no tags") }
+    let tags = notation.at(result, "tags")
+    if !(tags is .Object { .. }) { fail .Refused("Cloudflare did not return the tags") }
+    let out = notation.cloudflare.key_of(i, ["AccountId", target.key.clone()])
+    out.insert("Tags", tags)
+    out
+}
+
+pub fn update(target: Target, i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let request = call(target, i, "PUT")?
+    if target.pending is .Some(code) {
+        let _ = notation.cloudflare.r2_bucket.ask_new(request, code) catch { notation.cloudflare.Failure { fault, .. } => fail fault }
+    } else {
+        let _ = notation.cloudflare.api(request)?
+    }
+}
+
+pub fn delete(target: Target, i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(call(target, i, "DELETE")?)?
+}

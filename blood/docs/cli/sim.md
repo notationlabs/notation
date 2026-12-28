@@ -14,6 +14,7 @@ Run `sim` in the folder of your app:
 | `sim <function> <body>` | Invokes a non-HTTP function such as a queue consumer |
 | `sim rpc:<worker>:<method> <args>` | Calls a Worker RPC method with a JSON array |
 | `sim rpc:object:<namespace>:<name>:<method> <args>` | Calls a Durable Object RPC method with a JSON array |
+| `sim queue:<worker> <batch>` | Delivers one JSON batch directly to a Worker queue handler |
 | `sim tail:<worker> <events>` | Delivers a JSON array of trace events to a tail handler |
 | `sim event <bus> <event>` | Publishes a JSON event to an EventBridge bus |
 | `sim tick <schedule> [time]` | Triggers an EventBridge schedule at an RFC 3339 time |
@@ -31,7 +32,7 @@ Run `sim` in the folder of your app:
 | `--stage <name>` | Evaluates declarations for another stage |
 | `--api <id>` | Selects a specific API when routes conflict |
 
-`--header`, `-H`, and `--base64` are rejected for `event`, `tick`, RPC, and `tail` calls. `--claims` is valid only for API routes configured with a JWT authorizer. `--api` requires an HTTP method and a path starting with `/`.
+`--header`, `-H`, and `--base64` are rejected for `event`, `tick`, RPC, `queue`, and `tail` calls. `--claims` is valid only for API routes configured with a JWT authorizer. `--api` requires an HTTP method and a path starting with `/`.
 
 ## HTTP routes and CORS
 
@@ -54,7 +55,18 @@ A route without a `{proxy+}` catch-all segment is chosen before any route with o
 - Regular routes append configured CORS headers when the `Origin` header is permitted.
 - Responses for `HEAD` and status codes `204`, `205`, and `304` omit the body.
 
-## Queues and retries
+## Cloudflare Queues
+
+Call a producer to exercise [Worker delivery](../providers/cloudflare/queues.md), or send a batch directly to a handler.
+
+```sh [Terminal]
+sim GET 'submit?id=42'
+sim queue:submit '{"queue":"shop--dev--jobs","messages":[{"id":"m1","timestamp":"2026-10-12T00:00:00Z","attempts":1,"body":{"id":"42"}}]}'
+```
+
+For producer calls, `sim` delivers each message immediately as a separate batch, retries failures up to `max_retries`, then forwards to the declared dead-letter queue or drops the message. It skips paused queues and HTTP pull consumers. It does not persist messages, wait for delays or call external Workers. Direct batch calls run once.
+
+## SQS queues and retries
 
 Call a queue consumer directly by its function ID to exercise the handler once:
 
@@ -120,7 +132,7 @@ sim tail:logger '[{"outcome":"ok","logs":[],"exceptions":[]}]'
 
 RPC calls and `tail` calls require a JSON array argument. For Durable Objects, the object name follows the namespace ID (`object:<namespace>:<name>`). Fetch and RPC handlers on the same named object share that object's stored keys.
 
-`sim` passes `kv_namespace`, `json`, `plain_text`, `service`, and `durable_object_namespace` bindings into handlers. Service and Durable Object binding calls run inside the target Blood handler with that handler's own bindings, and earlier writes are visible to later reads in the same request.
+`sim` passes `queue`, `kv_namespace`, `json`, `plain_text`, `service`, and `durable_object_namespace` bindings into handlers. Service and Durable Object binding calls run inside the target Blood handler with that handler's own bindings, and earlier writes are visible to later reads in the same request.
 
 Nested handler calls stop at a depth of 16 calls or 100 total binding calls to handlers in a single request. Calling an external service without a Blood handler stops the run. See [Workers](../providers/cloudflare/workers.md) and [Durable Objects](../providers/cloudflare/durable-objects.md) for binding declarations.
 
@@ -147,7 +159,7 @@ ship {"id":"1","item":"tea"}
 | `read` | Read a key from KV or Durable Object storage |
 | `write` | Wrote a key to KV or Durable Object storage |
 | `delete` | Deleted a key from KV or Durable Object storage |
-| `send` | Enqueued a message on an SQS queue |
+| `send` | Sent a message to Cloudflare Queues or SQS |
 | `publish` | Published an event to an EventBridge bus |
 | `return` | Returned an HTTP response or function value |
 | `fail` | Returned an error payload |
@@ -166,7 +178,7 @@ On the first run, when `.notation/sim.json` does not exist, `sim` seeds the file
 | :--- | :--- |
 | Runtime format | Runs Blood source directly rather than compiled WebAssembly or JavaScript |
 | Auth verification | Skips JWT signature verification and identity provider calls |
-| Storage and secrets | Omits R2, Durable Object SQL, and Worker secrets |
+| Storage and secrets | Omits D1, R2, Durable Object SQL, and Worker secrets |
 | Worker traces | Runs `tail` only with trace event arrays you supply |
 | EventBridge | Supports only Lambda targets and omits asynchronous retries |
 | Cloud environment | Does not simulate IAM checks or access to a deployed account |

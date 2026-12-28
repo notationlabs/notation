@@ -127,8 +127,8 @@ priv fn is_missing(code: str) -> bool {
     let codes: Vec<str> = [
         // A KV key and a KV namespace.
         "10009", "10013",
-        // A queue.
-        "11000",
+        // A queue, a consumer or a D1 database.
+        "11000", "11006", "7404",
         // A DNS record, an Artifacts namespace or repository, and a Vectorize index.
         "81044", "10200", "3000",
         // An R2 bucket and a custom domain.
@@ -341,4 +341,14 @@ pub fn valid_dns_label(name: str) -> bool {
 /// The order of strings in JavaScript, including non-BMP characters.
 pub fn js_order(a: str, b: str) -> std.Ordering {
     std.slice.cmp(std.utf16.utf8_to_utf16(a), std.utf16.utf8_to_utf16(b))
+}
+
+priv fn uuid(text: str) -> bool {
+    if text.len() != 36 { return false }
+    for i in 0..36 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if text.byte(i) != '-' { return false }
+        } else if !std.text.is_ascii_hexdigit(text.byte(i)) { return false }
+    }
+    true
 }

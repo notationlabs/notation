@@ -103,15 +103,16 @@ const accessPolicyItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: At most 150 characters.
-  // TODO: Cloudflare refuses in at least one of the calls that set it with
-  //   12130 invalid input: a string of more than 150 characters.
+  // TODO: check: At most 150 bytes in UTF-8.
+  // TODO: Cloudflare refuses in every call that sets it with 12130 invalid
+  //   input: a string of more than 150 bytes in UTF-8.
   // TODO: A policy without a name, or with an empty one, is created and
   //   returned without `name`. Names are not unique.
+  // TODO: Spaces and line breaks at the end of a name are kept.
   /**
    * The name of the policy.
    *
-   * Constraint: At most 150 characters.
+   * Constraint: At most 150 bytes in UTF-8.
    */
   PolicyName: {
     propertyType: "param",
@@ -148,16 +149,35 @@ const accessPolicyItems = {
   //   calls that set it with 12130 invalid input: `service_token_tag`.
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   12130 invalid input: `auth_context`, which only `require` takes.
+  // TODO: Cloudflare refuses in every call that sets it with 12130 invalid
+  //   input: an empty `email` or `email_domain`.
   // TODO: A rule is an object with one member, which names its kind. An object
   //   with two kinds is stored as two rules.
   // TODO: An Access group or a service token that a rule names can't be deleted
   //   while the policy has the rule.
   // TODO: An `azureAD` rule is returned with an extra member `name`, which is
   //   empty.
-  // TODO: An address without a prefix is returned with one, such as
-  //   `192.0.2.1/32`, and the host bits of a range are cleared. A country code is
-  //   returned in capitals and an email domain in lower case. An email address is
-  //   returned as sent.
+  // TODO: An address without a prefix length is returned with one, such as
+  //   `192.0.2.1/32`, the host bits of a range are cleared, and an IPv6 address
+  //   is returned in its short form. A country code is returned in capitals and
+  //   an email domain in lower case. An email address keeps its case.
+  // TODO: Write an IPv4 address in IPv4 form. The IPv4-mapped form without a
+  //   prefix length, such as `::ffff:192.0.2.1`, is accepted but stored as the
+  //   range `::/32`, which the address doesn't match. In `exclude`, such a rule
+  //   doesn't stop the visitor.
+  // TODO: Spaces, tabs, U+00A0 and the control character U+0085 around the
+  //   values of `email`, `email_domain`, `login_method`, `auth_method`,
+  //   `azureAD`, `email_list`, `ip_list`, `device_posture`, `external_evaluation`
+  //   and `cloudflare_account_member` rules are removed, and spaces around those
+  //   of `auth_context`. Those around the values of `common_name`,
+  //   `github-organization`, `okta`, `saml` and `oidc` are kept.
+  // TODO: The text of an `email` or `email_domain` rule isn't checked, except
+  //   that it can't be empty.
+  // TODO: A `github-organization`, `saml` or `oidc` rule is accepted without an
+  //   identity provider. A `github-organization` is then returned with an extra
+  //   member `id`, which is empty.
+  // TODO: The scores of a `user_risk_score` rule are returned in lower case,
+  //   and each one once.
   // TODO: A rule that names a Gateway list, a device posture check, a login
   //   method, or the identity provider of `azureAD`, `okta`, `saml`, `oidc` or
   //   `auth_context` is accepted when that resource does not exist.
@@ -374,6 +394,15 @@ const accessPolicyItems = {
       }),
     ),
   },
+  // TODO: Cloudflare refuses when decision is non_identity or bypass in every
+  //   call that sets it with 12130 invalid input: a rule about an identity, such
+  //   as `email`, `login_method` or `saml`, in a `non_identity` or `bypass`
+  //   policy, and `any_valid_service_token` or `certificate` in a `bypass`
+  //   policy.
+  // TODO: Cloudflare refuses when decision is unset in every call that sets it
+  //   with 12130 invalid input: `service_token_tag`.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with
+  //   12130 invalid input: `auth_context`, which only `require` takes.
   // TODO: A match stops the policy from matching, whatever `include` and
   //   `require` say.
   // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
@@ -593,6 +622,13 @@ const accessPolicyItems = {
       }),
     ),
   },
+  // TODO: Cloudflare refuses when decision is non_identity or bypass in every
+  //   call that sets it with 12130 invalid input: a rule about an identity, such
+  //   as `email`, `login_method` or `saml`, in a `non_identity` or `bypass`
+  //   policy, and `any_valid_service_token` or `certificate` in a `bypass`
+  //   policy.
+  // TODO: Cloudflare refuses when decision is unset in every call that sets it
+  //   with 12130 invalid input: `service_token_tag`.
   // TODO: A visitor that misses one of them does not match the policy.
   // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
   //   it.
@@ -830,6 +866,8 @@ const accessPolicyItems = {
     presence: "optional",
     value: v.string(),
   },
+  // TODO: Cloudflare refuses when decision is unset in every call that sets it
+  //   with 12130 invalid input: `true` in a policy that isn't `allow`.
   /**
    * Whether a visitor must write a reason when they log in.
    *
@@ -840,9 +878,14 @@ const accessPolicyItems = {
     presence: "optional",
     value: v.boolean(),
   },
+  // TODO: check: At most 500 bytes in UTF-8.
+  // TODO: Cloudflare refuses in every call that sets it with 12130 invalid
+  //   input: a string of more than 500 bytes in UTF-8.
   // TODO: It is stored also when `purpose_justification_required` is not set.
   /**
    * The text above the field for the reason.
+   *
+   * Constraint: At most 500 bytes in UTF-8.
    *
    * Default: the read leaves it out.
    */
@@ -863,10 +906,28 @@ const accessPolicyItems = {
     presence: "optional",
     value: v.boolean(),
   },
+  // TODO: check: Each group has exactly one of `email_addresses` and
+  //   `email_list_uuid`. The error also names `idp_group`, which the API
+  //   reference doesn't have.
+  // TODO: Cloudflare refuses in every call that sets it with 12130 invalid
+  //   input: a group without approvers, or with both kinds of them.
+  // TODO: The groups are stored also when `approval_required` is not `true`.
+  // TODO: approval_groups[].approvals_needed: Cloudflare refuses in every call
+  //   that sets it with 12130 invalid input: more than the group has
+  //   `email_addresses`.
+  // TODO: approval_groups[].email_addresses: Cloudflare refuses in every call
+  //   that sets it with 12130 invalid input: text that isn't an email address.
+  // TODO: approval_groups[].email_addresses: Spaces and U+0085 around an
+  //   address are kept, unlike in an `email` rule. An empty list next to an
+  //   `email_list_uuid` is dropped.
+  // TODO: approval_groups[].email_list_uuid: It is returned in the case that
+  //   was sent.
   // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
   //   it.
   /**
    * Who can approve.
+   *
+   * Constraint: Each group has exactly one of `email_addresses` and `email_list_uuid`. The error also names `idp_group`, which the API reference doesn't have.
    *
    * Default: the read leaves it out.
    */
@@ -884,11 +945,18 @@ const accessPolicyItems = {
       }),
     ),
   },
+  // TODO: connection_rules.ssh: Cloudflare refuses in every call that sets it
+  //   with 12130 invalid input: neither `usernames` nor `allow_email_alias:
+  //   true`.
+  // TODO: connection_rules.ssh.usernames: It is returned as `null` when only
+  //   `allow_email_alias` was sent.
   // TODO: connection_rules.ssh.capabilities: Cloudflare refuses in at least one
   //   of the calls that set it with 12130 invalid input: an object in which no
   //   member is `true`.
   // TODO: connection_rules.ssh.capabilities: Without it, Access allows a shell,
   //   commands and SFTP. A member that is left out of the object is `false`.
+  // TODO: connection_rules.rdp.allowed_clipboard_local_to_remote_formats: An
+  //   empty list is returned as if it wasn't sent.
   // TODO: GET /accounts/{account_id}/access/policies/{policy_id} doesn't return
   //   it.
   /**
@@ -1097,7 +1165,7 @@ const readParams = (output: GetPolicyOutput) => ({
 /**
  * Rules that decide who gets into the Access applications that use the policy.
  *
- * Follows the blueprint `cloudflare/access/policy` at version 1.0.3.
+ * Follows the blueprint `cloudflare/access/policy` at version 1.1.0.
  */
 export const AccessPolicy = accessPolicy
   .defineSchema(accessPolicyItems)

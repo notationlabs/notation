@@ -29,6 +29,8 @@ const refused: Record<string, string> = {
   "cloudflare/email-sending/message": "The blueprint has no delete operation",
   "cloudflare/email-sending/sending-domain":
     "PATCH /zones/{zone_id}/email/sending/subdomains/{subdomain_id} sends preview_enabled, which the request can't set",
+  "cloudflare/hyperdrive/mtls-certificate-binding":
+    "POST /accounts/{account_id}/hyperdrive/mtls/bind sends enabled, which the request can't set",
   "cloudflare/queues/queue-consumer":
     "PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} sends type, which the update can't send, since the param is immutable. The blueprint doesn't record that PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} leaves type unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PUT /accounts/{account_id}/queues/{queue_id}/consumers/{consumer_id} would",
   "cloudflare/r2/catalog-maintenance": "The blueprint has no delete operation",
@@ -77,9 +79,17 @@ const typeErrors: Record<string, string[]> = {
   ],
   "cloudflare/flagship/app": ["TS2307 Cannot find module 'src/api/flagship'"],
   "cloudflare/flagship/flag": ["TS2307 Cannot find module 'src/api/flagship'"],
-  "cloudflare/r2/catalog": [
-    "TS2322 Type '{ token: string; } | undefined' is not assignable",
-    "TS2322 Type '{ token: string; } | undefined' is not assignable",
+  "cloudflare/hyperdrive/config": [
+    "TS2307 Cannot find module 'src/api/hyperdrive'",
+  ],
+  "cloudflare/pipelines/pipeline": [
+    "TS2307 Cannot find module 'src/api/pipelines'",
+  ],
+  "cloudflare/pipelines/sink": [
+    "TS2307 Cannot find module 'src/api/pipelines'",
+  ],
+  "cloudflare/pipelines/stream": [
+    "TS2307 Cannot find module 'src/api/pipelines'",
   ],
   "cloudflare/r2/event-notification": [
     "TS2339 Property 'ruleId' does not exist",
@@ -176,8 +186,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 84 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(84);
+  it("are the 89 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(89);
   });
 
   it("include each refused blueprint", () => {

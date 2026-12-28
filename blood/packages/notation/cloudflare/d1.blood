@@ -1,0 +1,105 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/d1
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum D1Jurisdiction {
+    Eu
+    Us
+    Fedramp
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum D1Location {
+    Wnam
+    Enam
+    Weur
+    Eeur
+    Apac
+    Oc
+}
+
+@derive(std.Json, Copy)
+@std.Json(rename_all: "kebab-case")
+pub enum ReadReplicationMode {
+    Auto
+    Disabled
+}
+
+pub struct D1DatabaseOptions {
+    pub id: str
+    pub name: str
+    pub jurisdiction: Option<D1Jurisdiction> = .None
+    pub primary_location_hint: Option<D1Location> = .None
+    pub read_replication_mode: Option<ReadReplicationMode> = .None
+}
+
+@derive(Copy)
+pub struct D1Database {
+    pub id: notation.Id
+}
+
+priv fn database_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !std.text.is_ascii_alpha(c) && !std.text.is_ascii_digit(c) && (i == 0 || (c != '-' && c != '_')) {
+            return false
+        }
+    }
+    true
+}
+
+/// Creates an empty database. Manage its tables and migrations separately.
+pub fn d1_database(options: D1DatabaseOptions) -> D1Database needs { Infra } {
+    let id = notation.resource_id("cloudflare.d1_database", options.id)
+    if !database_name(options.name) {
+        notation.Infra.refuse("Give $id a database name of 1 to 255 ASCII letters, digits, hyphens or underscores, starting with a letter or digit.")
+    }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("DatabaseName", notation.value(options.name))
+    if options.jurisdiction is .Some(area) {
+        params.insert("Jurisdiction", notation.value(area))
+    }
+    if options.primary_location_hint is .Some(hint) {
+        params.insert("PrimaryLocationHint", notation.value(hint))
+    }
+    if options.read_replication_mode is .Some(mode) {
+        params.insert("ReadReplicationMode", notation.value(mode))
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.text(), kind: "cloudflare/d1/D1Database", params,
+        fixed: ["AccountId", "DatabaseName", "Jurisdiction"],
+    })
+    D1Database { id }
+}
+
+pub fn D1Database.database_id(db: D1Database) -> notation.Output {
+    notation.output(db.id.text(), "DatabaseId")
+}
+
+/// Manages the complete set of tags for this database.
+pub fn D1Database.tags(db: D1Database, id: str, tags: Vec<(str, str)>) needs { Infra } {
+    declare_database_tags(id, notation.value(db.database_id()), tags)
+}
+
+/// Tags a database created outside this deployment.
+pub fn d1_database_tags(id: str, database_id: str, tags: Vec<(str, str)>) needs { Infra } {
+    if !uuid(database_id) || std.text.lower(database_id) != database_id {
+        notation.Infra.refuse("Give $id the lowercase UUID of a D1 database. Cloudflare stores tags for a name or uppercase ID separately.")
+    }
+    declare_database_tags(id, notation.value(database_id), tags)
+}
+
+priv fn declare_database_tags(id: str, database_id: std.json.Value, tags: Vec<(str, str)>) needs { Infra } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("DatabaseId", database_id.clone())
+    params.insert("Tags", tag_fields(id, tags))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/d1/D1DatabaseTags", params, fixed: ["AccountId", "DatabaseId"],
+    })
+}

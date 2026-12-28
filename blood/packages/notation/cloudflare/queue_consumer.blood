@@ -1,0 +1,88 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/queues/queue-consumer.ts
+
+pub enum QueueTarget {
+    Worker(notation.Output)
+    Script(str)
+    HttpPull
+}
+
+pub enum DeadLetterQueue {
+    Queue(Queue)
+    Name(str)
+}
+
+pub struct QueueConsumerOptions {
+    pub target: QueueTarget
+    pub dead_letter_queue: Option<DeadLetterQueue> = .None
+    pub batch_size: Option<u64> = .None
+    pub max_retries: Option<u64> = .None
+    pub retry_delay: Option<u64> = .None
+    pub max_concurrency: Option<u64> = .None
+    pub max_wait_time_ms: Option<u64> = .None
+    pub visibility_timeout_ms: Option<u64> = .None
+}
+
+pub fn Queue.consumer(q: Queue, id: str, options: QueueConsumerOptions) -> notation.Output needs { Infra } {
+    declare_consumer(id, notation.value(q.queue_id()), options)
+}
+
+/// Attaches a consumer to a queue created outside this deployment.
+pub fn queue_consumer(id: str, queue_id: str, options: QueueConsumerOptions) -> notation.Output needs { Infra } {
+    declare_consumer(id, external_queue_id(id, queue_id), options)
+}
+
+priv fn declare_consumer(id: str, queue_id: std.json.Value, options: QueueConsumerOptions) -> notation.Output needs { Infra } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("QueueId", queue_id.clone())
+    let pull = options.target is .HttpPull
+    params.insert("Type", notation.value(if pull { "http_pull" } else { "worker" }))
+    match options.target {
+        .Worker(output) => {
+            if output.of.name != "ScriptName" { notation.Infra.refuse("Pass the Worker's script_name() to $id") }
+            params.insert("ScriptName", notation.value(output))
+        },
+        .Script(name) => {
+            if name.is_empty() { notation.Infra.refuse("Give $id the name of the Worker") }
+            params.insert("ScriptName", notation.value(name))
+        },
+        .HttpPull => {},
+    }
+    if pull && (options.max_concurrency.is_some() || options.max_wait_time_ms.is_some()) {
+        notation.Infra.refuse("Only a Worker consumer can set max_concurrency or max_wait_time_ms on $id")
+    }
+    if !pull && options.visibility_timeout_ms.is_some() {
+        notation.Infra.refuse("Only an HTTP pull consumer can set visibility_timeout_ms on $id")
+    }
+    if options.dead_letter_queue is .Some(target) {
+        let name = match target {
+            .Queue(dead) => notation.value(dead.name()),
+            .Name(name) => {
+                if name.len() > 63 || !valid_dns_label(name) { notation.Infra.refuse("Give $id a valid dead-letter queue name") }
+                notation.value(name)
+            },
+        }
+        params.insert("DeadLetterQueue", name)
+    }
+    let settings: Vec<(str, Option<u64>, u64, u64)> = [
+        ("BatchSize", options.batch_size, 1, 100),
+        ("MaxRetries", options.max_retries, 0, 100),
+        ("RetryDelay", options.retry_delay, 0, 86_400),
+        ("MaxConcurrency", options.max_concurrency, 1, 250),
+        ("MaxWaitTimeMs", options.max_wait_time_ms, 0, 60_000),
+        ("VisibilityTimeoutMs", options.visibility_timeout_ms, 0, 43_200_000),
+    ]
+    for (field, setting, min, max) in settings {
+        if setting is .Some(value) {
+            if value < min || value > max { notation.Infra.refuse("Set $field on $id to a value from $min to $max") }
+            params.insert(field.clone(), notation.value(value))
+        }
+    }
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/queues/QueueConsumer", params,
+        fixed: ["AccountId", "QueueId", "Type", "ScriptName"],
+    })
+    notation.output(id, "ConsumerId")
+}

@@ -1,0 +1,55 @@
+namespace notation.sim
+
+/// Deliver one message per batch. Retries keep its ID and original timestamp.
+priv fn send_to_worker(
+    manifest: notation.Manifest, queue: notation.Resource, body: str, timestamp: str, mut waiting: Vec<Delivery>,
+) fails { SimError } {
+    if (queue.params.get_cloned("DeliveryPaused") ?? .Null).as_bool() == .Some(true) { return }
+    let name = (queue.params.get_cloned("QueueName") ?? .Null).as_str() ?? queue.id.clone()
+    let consumers = [r.clone() for r in manifest.resources if r.kind == "cloudflare/queues/QueueConsumer"
+        && notation.outputs_in(r.params.get_cloned("QueueId") ?? .Null).contains(queue.id)]
+    if consumers.len() > 1 { fail .Failed("Only one consumer can read $name") }
+    if consumers.is_empty() { return }
+    let params = consumers[0].params.clone()
+    if (params.get_cloned("Type") ?? .Null).as_str() == .Some("http_pull") { return }
+    let scripts = notation.outputs_in(params.get_cloned("ScriptName") ?? .Null)
+    let handler = manifest.functions.find({ f =>
+        scripts.contains(f.resource) && f.method is .Some(method) && method.name == "queue"
+    }) ?? fail .Failed("No Blood queue handler for $name. Use workerd to run an external Worker.")
+    let message = notation.cloudflare.QueueMessage<std.json.Value> {
+        id: "sim-${waiting.len()}", timestamp: timestamp.clone(), attempts: 1,
+        body: std.json.Value.parse(body) ?? fail .Failed("Invalid JSON message for $name"),
+    }
+    let batch = notation.cloudflare.QueueBatch<std.json.Value> { queue: name, messages: [message] }
+    let target = params.get_cloned("DeadLetterQueue") ?? .Null
+    let dead = notation.outputs_in(target).get_cloned(0)
+    let retries = std.num.parse_u64((params.get_cloned("MaxRetries") ?? .Null).encode()) ?? 3
+    waiting.push(Delivery {
+        function: handler.id.clone(), request: notation.Request { body: std.json.encode(batch) },
+        caller: .WorkerQueue { id: queue.id.clone(), retries, dead, external: target.as_str() },
+    })
+}
+
+priv fn retry_worker(
+    manifest: notation.Manifest, call: Delivery, mut waiting: Vec<Delivery>,
+) -> Option<str> fails { SimError } {
+    let .WorkerQueue { id, retries, dead, external } = call.caller else { return .None }
+    let batch = std.json.decode<notation.cloudflare.QueueBatch<std.json.Value>>(call.request.body)
+        ?? fail .Failed("Invalid batch for $id")
+    let message = batch.messages[0].clone()
+    if message.attempts <= retries {
+        message.attempts += 1
+        let retry = notation.cloudflare.QueueBatch<std.json.Value> { queue: batch.queue.clone(), messages: [message.clone()] }
+        waiting.push(Delivery {
+            function: call.function.clone(), request: notation.Request { body: std.json.encode(retry) }, caller: call.caller.clone(),
+        })
+        return .Some("retry  $id ${message.attempts} of ${retries + 1}")
+    }
+    if dead is .Some(target) && manifest.resources.find({ r => r.id == target }) is .Some(queue) {
+        let body = message.body.encode()
+        send_to_worker(manifest, queue, body, message.timestamp, mut waiting)?
+        return .Some("move   $target $body")
+    }
+    if external is .Some(name) { return .Some("move   $name ${message.body.encode()}") }
+    .Some("drop   $id ${message.body.encode()}")
+}
