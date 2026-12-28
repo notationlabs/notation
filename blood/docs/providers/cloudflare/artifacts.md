@@ -31,7 +31,13 @@ Pass the namespace handle to `.Artifacts` in the [Worker bindings](./workers.md#
 worker.add_bindings([("AGENTS", .Artifacts(agents))])
 ```
 
-Deploy reads the namespace name from the `Namespace` output. In a JavaScript Worker, call `env.AGENTS.create(name)` to create a repository. You manage repositories created this way yourself.
+Deploy reads the namespace name from the `Namespace` output. A Blood handler that needs `notation.cloudflare.Env` can list the repositories. The call fails with `notation.cloudflare.BadBinding` if it cannot decode the result.
+
+```blood [runtime/repositories.blood]
+let page = notation.cloudflare.rpc<std.json.Value>("AGENTS", "list")?
+```
+
+In a JavaScript Worker, call `env.AGENTS.list()` to list repositories or `env.AGENTS.create(name)` to create one. You manage repositories created this way yourself.
 
 ## Declare a repository
 

@@ -367,6 +367,7 @@ Omit `script` when calling `endpoint.route`, which binds the route to the Worker
 | `.InitialSecret(notation.Credential)` | Stateless initial secret set on first ownership |
 | `.GenerateSecret { destination, bytes }` | Stateless generated random secret |
 | `.Service(str)` | Service binding targeting another Worker ID |
+| `.Workflow(Workflow)` | [Workflow](./workflows.md#declare-and-bind-a-workflow) on this Worker or another Worker |
 | `.DurableObject(DurableObject)` | Durable Object namespace binding |
 | `.Kv(Namespace)` | Workers KV namespace binding |
 | `.Vectorize(VectorIndex)` | [Vectorize index](./vectorize.md) |

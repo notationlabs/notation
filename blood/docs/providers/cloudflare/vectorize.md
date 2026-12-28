@@ -30,7 +30,13 @@ Pass the index handle to `.Vectorize` in the [Worker bindings](./workers.md#shar
 search.add_bindings([("PRODUCTS", .Vectorize(products))])
 ```
 
-Deploy reads the index name from the `IndexName` output. In a JavaScript Worker, call `env.PRODUCTS.query(vector)` to find the nearest matches.
+Deploy reads the index name from the `IndexName` output. A Blood handler that needs `notation.cloudflare.Env` can query by vector ID. The call fails with `notation.cloudflare.BadBinding` if it cannot decode the result.
+
+```blood [runtime/search.blood]
+let result = notation.cloudflare.rpc<std.json.Value>("PRODUCTS", "queryById", [notation.value(id)])?
+```
+
+In a JavaScript Worker, call `env.PRODUCTS.queryById(id)`.
 
 ## Dimensions and metric
 
