@@ -157,6 +157,8 @@ priv fn watch_app(request: Request) needs {
             }
             for event in events {
                 let file = event.path.replace(root, "")
+                // Linux reports a path in the watched folder "." with "./".
+                if file.starts_with("./") { file = file[2..file.len()].clone() }
                 if !files.contains(file) { files.push(move file) }
             }
             if files.any({ file => file == "package.blood" || file.ends_with("/package.blood") }) {
