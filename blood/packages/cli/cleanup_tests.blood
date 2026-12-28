@@ -70,3 +70,46 @@ test "a pending move protects both targets until deploy sends the final link" {
         }
     }
 }
+
+test "an unavailable orphan keeps a retired instance and its dependencies" {
+    provide { Simulation } {
+        let app: Vec<Part> = [
+            part("parent", .Given, []), part("a", .Opaque, [link("parent")]), part("user", .Given, [link("a")]),
+        ]
+        assert settle(app) == ""
+        let world = Lab.world()
+        for record in mut world.records {
+            if record.id == "user" { record.kind = "test/Unavailable" }
+        }
+        Lab.put(world)
+        let next: Vec<Part> = [part("a", .Opaque, [])]
+        next[0].path = 1
+        assert run_deploy(next) == ""
+        assert Lab.world().calls == ["create a"]
+        assert Lab.world().records[0].retired.len() == 1
+        let plan = make_plan(State.records()?, code_of(next), DeployOptions {}, false)?
+        assert !plan.nodes.any({ node => node.decision == .DeleteRetired || node.decision == .DeleteOrphan })
+        arm(.None)
+        assert run_destroy(next) == ""
+        assert Lab.world().effects == 0
+        assert Lab.world().things.len() == 4
+    }
+}
+
+test "a protected blocker refuses the whole cascade before the first delete" {
+    provide { Simulation } {
+        let world = World { guarded: ["guard"] }
+        let kind = test_kind(.Route)
+        kind.checks_changes = true
+        world.kinds.insert(type_of(.Route), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [
+            part("a", .Given, []), part("first", .Route, [link("a")]), part("guard", .Route, [link("a")]),
+        ]
+        assert settle(app) == ""
+        app[0].path = 1
+        assert run_plan(app).err() == .Some("guard is guarded")
+        assert run_deploy(app) == "guard is guarded"
+        assert Lab.world().effects == 0
+    }
+}
