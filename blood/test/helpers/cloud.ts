@@ -34,7 +34,7 @@ type Worker = { name: string; logpush: boolean; version?: Version };
 type Workflow = {
   script_name: string;
   class_name: string;
-  schedules: { cron: string }[];
+  schedules?: { cron: string }[];
   scriptVersion: string;
 };
 type Namespace = { title: string; keys: Map<string, string> };
@@ -46,8 +46,11 @@ const json = (value: unknown, status = 200): Reply => ({
 });
 const result = (value: unknown) =>
   json({ success: true, result: value, result_info: {} });
-const cloudflareError = (status: number, code: number, message: string) =>
-  json({ success: false, errors: [{ code, message }] }, status);
+export const cloudflareError = (
+  status: number,
+  code: number,
+  message: string,
+) => json({ success: false, errors: [{ code, message }] }, status);
 const awsError = (type: string, message: string) =>
   json({ __type: type, message }, 400);
 
@@ -377,7 +380,11 @@ export class FakeCloud {
           name,
           script_name,
           class_name,
-          schedules: schedules.toSorted((a, b) => a.cron.localeCompare(b.cron)),
+          schedules: schedules?.length
+            ? schedules.toSorted((a, b) =>
+                Buffer.compare(Buffer.from(a.cron), Buffer.from(b.cron)),
+              )
+            : undefined,
         });
       }
     }
@@ -550,7 +557,7 @@ export class FakeCloud {
         );
       }
       this.workers.delete(name);
-      return result(null);
+      return json({ success: true });
     }
     return undefined;
   }

@@ -101,13 +101,17 @@ priv fn workers(edits: Vec<str>) needs { notation.cloudflare.Infra } {
     if edits.contains("workflow") {
         let report = notation.cloudflare.workflow(
             id: "report", class_name: setting(edits, "class") ?? "Report",
-            schedules: ["5 9 * * MON", "10 4 * * FRI"], steps: .Some(50), concurrency: .Some(3),
+            schedules: if has(edits, "schedules") { ["5 9 * * MON", "10 4 * * FRI"] } else { [] },
+            steps: .Some(50), concurrency: .Some(3),
             success_retention: .Some(.Duration("12 hours")),
         )
         api.add_bindings([("REPORT", .Workflow(report)), ("WEB", .Service("web"))])
-        let _ = notation.cloudflare.worker("web", .File("web.mjs"), .{
+        let web = notation.cloudflare.worker("web", .File("web.mjs"), .{
             compatibility_date: date, url: false,
-            bindings: [("REPORT", .Workflow(report)), ("API", .Service("api"))],
+            bindings: [("REPORT", .Workflow(report))],
         })
+        if has(edits, "api-service") {
+            web.add_bindings([("API", .Service("api"))])
+        }
     }
 }

@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { engines, expectSettled, using } from "./helpers/checks";
+import { changes, engines, expectSettled, using } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 const handler = 'export default {fetch() {return new Response("ok")}}';
@@ -10,6 +13,12 @@ function script(project: Project, id: string) {
   expect(worker.version?.id).toBeTruthy();
   expect(record.output.VersionId).toBe(worker.version!.id);
   expect(record.params.Bindings).toEqual(worker.version!.bindings);
+  expect(worker.version!.modules).toMatchObject([
+    {
+      name: `${id}.mjs`,
+      content_base64: readFileSync(join(project.dir, `${id}.mjs`), "base64"),
+    },
+  ]);
   return worker;
 }
 
@@ -24,12 +33,6 @@ test.each(engines)(
     await project.deploy(app, ...using(first));
     await expectSettled(project, app);
     const api = script(project, "api");
-    expect(api.version!.modules).toMatchObject([
-      {
-        name: "api.mjs",
-        content_base64: Buffer.from(handler).toString("base64"),
-      },
-    ]);
     const [db] = cloud.databases.keys();
     const bindings = [
       { type: "d1", name: "DB", database_id: db },
@@ -153,7 +156,7 @@ test.each(engines)(
 );
 
 test.each(engines)(
-  "recover a Worker that %s created without a version",
+  "recover Workers that %s created without a version",
   async (first) => {
     await using project = await Project.create();
     const { cloud } = project;
@@ -161,30 +164,29 @@ test.each(engines)(
     await modules(project, "api");
     cloud.refuse = ({ name }) =>
       name.endsWith("/versions")
-        ? {
-            status: 400,
-            body: JSON.stringify({
-              success: false,
-              errors: [
-                {
-                  code: 10068,
-                  message:
-                    "The uploaded script has no registered event handlers. Please visit the following website for more information: https://developers.cloudflare.com/workers/runtime-apis/handlers/.",
-                },
-              ],
-            }),
-          }
+        ? cloudflareError(
+            400,
+            10068,
+            "The uploaded script has no registered event handlers. Please visit the following website for more information: https://developers.cloudflare.com/workers/runtime-apis/handlers/.",
+          )
         : undefined;
     await expect(project.deploy(app, ...using(first))).rejects.toThrow(
       /no registered event handlers/,
     );
-    expect(cloud.workers.size).toBe(1);
-    const [empty] = cloud.workers.values();
-    expect(empty!.version).toBeUndefined();
+    // Blood can start the peer before retrying the placeholder's upload.
+    // TypeScript can stop with just the placeholder.
+    const empty = [...cloud.workers.values()];
+    expect(empty.length).toBeGreaterThan(0);
+    for (const worker of empty) {
+      expect(worker.version).toBeUndefined();
+    }
     expect(cloud.workflows.size).toBe(0);
     cloud.refuse = undefined;
     await project.deploy(app, ...using(second));
-    expect(cloud.workers.get(empty!.name)).toBe(empty);
+    for (const worker of empty) {
+      expect(cloud.workers.get(worker.name)).toBe(worker);
+    }
+    expect(cloud.workers.size).toBe(2);
     await expectSettled(project, app);
     expectWorkflow(project, "api");
   },
@@ -202,13 +204,7 @@ test.each(engines)(
     await modules(project, "api", "Report", "return 42");
     cloud.refuse = ({ name }) =>
       name === `PUT /workflows/${flow}`
-        ? {
-            status: 400,
-            body: JSON.stringify({
-              success: false,
-              errors: [{ code: 10002, message: "workflows.api.error.body" }],
-            }),
-          }
+        ? cloudflareError(400, 10002, "workflows.api.error.body")
         : undefined;
     await expect(project.deploy(app, ...using(first))).rejects.toThrow(
       /refused the config/i,
@@ -234,7 +230,7 @@ test.each(engines)(
     const api = script(project, "api");
     const found = cloud.workflows.get(flow)!;
     found.class_name = "Changed";
-    found.schedules = [];
+    delete found.schedules;
     cloud.resetRequests();
     await project.deploy(app, ...using(engine));
     expect(cloud.writes).toEqual([`PUT /workflows/${flow}`]);
@@ -250,5 +246,65 @@ test.each(engines)(
     ]);
     await expectSettled(project, app);
     expectWorkflow(project, "api");
+
+    const manual = app + " without=schedules";
+    cloud.resetRequests();
+    await project.deploy(manual, ...using(engine));
+    expect(cloud.writes).toEqual([`PUT /workflows/${flow}`]);
+    expect(cloud.workflows.get(flow)!.schedules ?? []).toEqual([]);
+    await expectSettled(project, manual);
+  },
+);
+
+test.each(engines)(
+  "restore a missing host and break the cycle created with %s",
+  async (first) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    const second = first === "blood" ? "typescript" : "blood";
+    // Web refers to the API only through the workflow. Moving the export
+    // to web breaks the cycle without changing either binding declaration.
+    const combined = app + " data without=api-service";
+    await modules(project, "api");
+    await project.deploy(combined, ...using(first));
+    await expectSettled(project, combined);
+    const original = script(project, "api");
+    const web = script(project, "web");
+    const report = {
+      name: "REPORT",
+      type: "workflow",
+      workflow_name: flow,
+      class_name: "Report",
+    };
+    expect(web.version!.bindings).toEqual([
+      { ...report, script_name: original.name },
+    ]);
+
+    cloud.workers.delete(original.name);
+    cloud.resetRequests();
+    await project.deploy(combined, ...using(second));
+    await expectSettled(project, combined);
+    const api = script(project, "api");
+    expect(api.version!.id).not.toBe(original.version!.id);
+    expect(api.version!.bindings).toEqual(original.version!.bindings);
+    expect(cloud.workflows.get(flow)!.scriptVersion).toBe(api.version!.id);
+    expect(cloud.writes).not.toContain(`DELETE /workflows/${flow}`);
+
+    await modules(project, "web");
+    for (const engine of engines) {
+      expect(changes(await project.plan(combined, ...using(engine)))).toEqual([
+        "update worker:api",
+        "update worker:api:code",
+        "update worker:web",
+        "update worker:web:code",
+        "update workflow:report",
+      ]);
+    }
+    await project.deploy(combined, ...using(first));
+    await expectSettled(project, combined);
+    expect(web.version!.bindings).toEqual([report]);
+    expect(cloud.workflows.get(flow)!.scriptVersion).toBe(web.version!.id);
+    await project.destroy(combined, ...using(second));
+    expect(cloud.inventory()).toEqual([]);
   },
 );
