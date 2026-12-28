@@ -22,7 +22,15 @@ pub fn declare_search() needs { notation.cloudflare.Infra } {
 
 Include the app and stage in `name`, because Deploy fails when the account already has an index with that name. Call `products.name()` to expose the deployed index name as an [output](../../core/outputs-and-contributions.md).
 
-Workers cannot bind a Vectorize index in Blood yet. Insert and query vectors through [Cloudflare's REST API](https://developers.cloudflare.com/api/resources/vectorize/).
+## Bind an index to a Worker
+
+Pass the index handle to `.Vectorize` in the [Worker bindings](./workers.md#shared-bindings).
+
+```blood [infra/search.blood]
+search.add_bindings([("PRODUCTS", .Vectorize(products))])
+```
+
+Deploy reads the index name from the `IndexName` output. In a JavaScript Worker, call `env.PRODUCTS.query(vector)` to find the nearest matches.
 
 ## Dimensions and metric
 

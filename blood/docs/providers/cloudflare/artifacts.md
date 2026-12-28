@@ -21,7 +21,17 @@ pub fn declare_repositories() needs { notation.cloudflare.Infra } {
 
 Include the app and stage in `name`, because Deploy fails when the account already has a namespace with that name. Cloudflare ignores case when comparing names, so `Agents` and `agents` cannot both exist.
 
-Call `agents.name()` to pass the namespace name as an [output](../../core/outputs-and-contributions.md) to other resources. Workers cannot bind an Artifacts namespace yet. Programs that create repositories dynamically can use [Cloudflare's REST API](https://developers.cloudflare.com/artifacts/).
+Call `agents.name()` to pass the namespace name as an [output](../../core/outputs-and-contributions.md) to other resources.
+
+## Bind a namespace to a Worker
+
+Pass the namespace handle to `.Artifacts` in the [Worker bindings](./workers.md#shared-bindings).
+
+```blood [infra/repositories.blood]
+worker.add_bindings([("AGENTS", .Artifacts(agents))])
+```
+
+Deploy reads the namespace name from the `Namespace` output. In a JavaScript Worker, call `env.AGENTS.create(name)` to create a repository. You manage repositories created this way yourself.
 
 ## Declare a repository
 

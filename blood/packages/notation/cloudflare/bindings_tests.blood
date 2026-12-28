@@ -1,0 +1,35 @@
+namespace notation.cloudflare
+
+priv layer TestAccount: Provider {
+    fn account_id() -> str { "account" }
+}
+
+test "Worker bindings read the Vectorize and Artifacts names from their resources" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { TestAccount, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let index = vectorize_index(
+                id: "index:products", name: "shop-products", config: .Dimensions { dimensions: 768, metric: .Cosine },
+            )
+            let repos = artifacts_namespace(id: "namespace:agents", name: "shop-agents")
+            let api = worker("api", .File("api.mjs"), .{
+                compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                bindings: [("PRODUCTS", .Vectorize(index))],
+            })
+            api.add_bindings([("AGENTS", .Artifacts(repos))])
+        }
+        let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        let api = manifest.resources.find({ resource => resource.id == "worker:api" }) ?? fail NotFound {}
+        let bindings = notation.items(api.params.get_cloned("Bindings") ?? .Null)
+        assert bindings.len() == 2
+        assert notation.same(bindings[0], object([
+            ("type", notation.value("vectorize")), ("name", notation.value("PRODUCTS")),
+            ("index_name", notation.value(notation.output("index:products", "IndexName"))),
+        ]))
+        assert notation.same(bindings[1], object([
+            ("type", notation.value("artifacts")), ("name", notation.value("AGENTS")),
+            ("namespace", notation.value(notation.output("namespace:agents", "Namespace"))),
+        ]))
+        assert api.depends_on.contains("index:products")
+        assert api.depends_on.contains("namespace:agents")
+    }
+}

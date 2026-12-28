@@ -369,6 +369,8 @@ Omit `script` when calling `endpoint.route`, which binds the route to the Worker
 | `.Service(str)` | Service binding targeting another Worker ID |
 | `.DurableObject(DurableObject)` | Durable Object namespace binding |
 | `.Kv(Namespace)` | Workers KV namespace binding |
+| `.Vectorize(VectorIndex)` | [Vectorize index](./vectorize.md) |
+| `.Artifacts(ArtifactsNamespace)` | [Artifacts namespace](./artifacts.md) for Git repositories |
 | `.R2(Bucket)` | R2 bucket binding forwarding non-default jurisdiction |
 | `.StoreSecret(StoredSecret)` | Secrets Store secret binding |
 | `.WorkerLoader` | Dynamic Worker Loader binding |
