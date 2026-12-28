@@ -24,7 +24,29 @@ export const uploadEvents = new queues.Queue("queue:uploads", {
 
 Put the app and stage in `QueueName`, because deploy fails when the account already has a queue with the name.
 
-`$worker` can't bind a queue yet, so a Worker can't send messages to the queue through its `env`.
+## Send messages from a Worker
+
+Return the queue from `bindings()`. Deploy then creates the queue before the Worker, and `env.UPLOADS` has the type `Queue`:
+
+```ts [runtime/api.ts]
+import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+import { uploadEvents } from "../infra/uploads";
+
+export const api = $worker({
+  id: "api",
+  compatibilityDate: "2026-10-12",
+  bindings: () => ({ UPLOADS: uploadEvents }),
+});
+
+export default {
+  async fetch(request, env) {
+    await env.UPLOADS.send({ path: new URL(request.url).pathname });
+    return new Response(null, { status: 202 });
+  },
+} satisfies WorkerHandler<typeof api>;
+```
+
+The same Worker can also be the queue's consumer.
 
 ## Process messages with a Worker
 
@@ -158,7 +180,7 @@ This protection covers only a replace. When you remove the queue from your code,
 
 Cloudflare deletes the consumer of a queue with the queue. It refuses to delete a queue in these cases:
 
-- A Worker has a producer binding to the queue.
+- A Worker has a producer binding to the queue. When you remove the queue and its binding from your code together, Notation first deploys the Worker without the binding. A replace of the queue with `--replace` fails while a Worker binds it, so remove the binding and deploy first.
 - The consumer of another queue uses the queue as its dead-letter queue. When a `QueueConsumer` of the same deployment does, Notation first removes the dead-letter queue from the consumer, or deletes the consumer.
 - An R2 bucket has event notification rules for the queue. When an `R2EventNotification` of the same deployment manages the rules, Notation deletes them first.
 

@@ -24,7 +24,29 @@ export const agents = new artifacts.ArtifactsNamespace("namespace:agents", {
 
 Put the app and stage in `Namespace`, because deploy fails when the account already has a namespace with the name. Cloudflare ignores case when it compares names, so `Agents` and `agents` can't both exist.
 
-`$worker` can't bind an Artifacts namespace yet. A program that creates repositories itself, such as one for each agent, can use [Cloudflare's REST API](https://developers.cloudflare.com/artifacts/).
+## Create repositories from a Worker
+
+A Worker can create repositories itself, such as one for each agent. Return the namespace from `bindings()`. Deploy then creates the namespace before the Worker, and `env.AGENTS` has the type `Artifacts`:
+
+```ts [runtime/agents.ts]
+import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+import { agents } from "../infra/repositories";
+
+export const agentsWorker = $worker({
+  id: "agents",
+  compatibilityDate: "2026-10-12",
+  bindings: () => ({ AGENTS: agents }),
+});
+
+export default {
+  async fetch(_request, env) {
+    const { repos } = await env.AGENTS.list();
+    return Response.json(repos.map((repo) => repo.name));
+  },
+} satisfies WorkerHandler<typeof agentsWorker>;
+```
+
+`env.AGENTS.create(name)` creates a repository. Notation doesn't manage repositories that a Worker creates. A program outside Cloudflare can use [Cloudflare's REST API](https://developers.cloudflare.com/artifacts/).
 
 ## Declare a repository
 

@@ -1,9 +1,13 @@
 import type * as cf from "@cloudflare/workers-types";
 import type { CredentialRef, Input } from "@notation/resource";
 import type { Json } from "src/json";
+import type { ArtifactsNamespaceInstance } from "src/resources/artifacts/artifacts-namespace";
+import type { D1DatabaseInstance } from "src/resources/d1/d1-database";
 import type { KVNamespaceInstance } from "src/resources/kv/kv-namespace";
+import type { QueueInstance } from "src/resources/queues/queue";
 import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
 import type { SecretsStoreSecretInstance } from "src/resources/secrets-store/secrets-store-secret";
+import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
 
 // The runtime build also loads this module, so it must only import types.
 
@@ -50,10 +54,11 @@ export type JsonValue<T> = T extends string | number | boolean | null
 /**
  * A value that a Worker can bind: a Durable Object namespace, another Worker
  * (a service binding), a credential of a resource (a Worker secret), a
- * `SecretsStoreSecret`, an R2 bucket, a KV namespace, a value from `json()`,
- * a Worker Loader from `workerLoader()`, or a string (plain text). A plain text binding can be an output ref or a
- * derived value, such as `` text`${api.url}/callback` ``, which deploy fills
- * in.
+ * `SecretsStoreSecret`, an R2 bucket, a KV namespace, a D1 database, a queue
+ * to send messages to, a Vectorize index, an Artifacts namespace, a value from
+ * `json()`, a Worker Loader from `workerLoader()`, or a string (plain text). A
+ * plain text binding can be an output ref or a derived value, such as
+ * `` text`${api.url}/callback` ``, which deploy fills in.
  */
 export type BindingValue =
   | Input<string>
@@ -62,6 +67,10 @@ export type BindingValue =
   | SecretsStoreSecretInstance
   | R2BucketInstance
   | KVNamespaceInstance
+  | D1DatabaseInstance
+  | QueueInstance
+  | VectorizeIndexInstance
+  | ArtifactsNamespaceInstance
   | JsonBinding<any>
   | WorkerLoaderBinding
   | { readonly "~worker": { bindings: Bindings } };
@@ -125,9 +134,17 @@ type BindingType<V> =
             ? cf.R2Bucket
             : V extends KVNamespaceInstance
               ? cf.KVNamespace
-              : V extends SecretsStoreSecretInstance
-                ? cf.SecretsStoreSecret
-                : string;
+              : V extends D1DatabaseInstance
+                ? cf.D1Database
+                : V extends QueueInstance
+                  ? cf.Queue
+                  : V extends VectorizeIndexInstance
+                    ? cf.Vectorize
+                    : V extends ArtifactsNamespaceInstance
+                      ? cf.Artifacts
+                      : V extends SecretsStoreSecretInstance
+                        ? cf.SecretsStoreSecret
+                        : string;
 
 /**
  * The `env` type of a Worker's handlers: `WorkerEnv<typeof worker>`. A

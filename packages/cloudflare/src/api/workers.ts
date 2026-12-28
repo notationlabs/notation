@@ -51,6 +51,26 @@ export const bindingSchema = v.variant("type", [
     jurisdiction: v.optional(v.picklist(values["bindings[].jurisdiction"])),
   }),
   v.object({
+    type: v.literal("d1"),
+    name: v.string(),
+    database_id: v.string(),
+  }),
+  v.object({
+    type: v.literal("queue"),
+    name: v.string(),
+    queue_name: v.string(),
+  }),
+  v.object({
+    type: v.literal("vectorize"),
+    name: v.string(),
+    index_name: v.string(),
+  }),
+  v.object({
+    type: v.literal("artifacts"),
+    name: v.string(),
+    namespace: v.string(),
+  }),
+  v.object({
     type: v.literal("json"),
     name: v.string(),
     json: v.any(),
