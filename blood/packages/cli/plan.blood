@@ -422,6 +422,9 @@ priv fn decide(
     let requested = options.requested
     let detect_drift = options.detect_drift
     let placeholder = options.placeholder
+    if !requested && !kind.finds && record.last_operation != .Creating && !known_key(kind, record.instance()) {
+        fail PlanError { message: key_unknown(record) }
+    }
     if !kind.provider.is_empty() {
         let result = provider_check(ProviderChange {
             previous: record.clone(), params: params.clone(), requested, override: options.override,
@@ -794,7 +797,8 @@ pub fn make_plan(
                 }
             } else {
                 node.instance_hash = .Some(instance_hash(deployment, kind, record))
-                check_change(resource, kind, change, record, node.params, options, is_placeholder(step))?
+                // Plan gives a placeholder all of its params, unlike deploy's first pass.
+                check_change(resource, kind, change, record, node.params, options, false)?
             }
             node.decision = change.decision
             if !recovering && (change.decision == .Noop || change.decision.updates() || applying) {

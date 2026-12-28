@@ -103,13 +103,16 @@ priv fn apply_jobs(
 
 /// Each member runs twice only if it needs a placeholder. Keep both passes
 /// together so a resource outside the cycle sees the finished outputs.
+/// `started` counts the members whose first pass started.
 priv fn apply_unit(
     unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>>,
+    mut started: u64,
 ) needs { Tools } fails { EngineError, PlanError } {
     let created: Set<str> = Set.new()
     let first = evaluation.clone()
     first.placeholders = unit.placeholders.clone()
     for id in unit.members {
+        started += 1
         let resource = declaration(wanted, id)?
         let placeholder = unit.placeholders.contains(id)
         first.exclude = if placeholder { unit.members.clone() } else { [] }
@@ -129,6 +132,42 @@ priv fn apply_unit(
     for id in unit.placeholders {
         let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
     }
+}
+
+/// Whether other resources can use the resource as its record describes it. The
+/// record isn't enough, because a delete whose reply was lost leaves it as it was.
+priv fn is_usable(record: Record) -> bool needs { Cloud, Progress } {
+    if record.last_operation == .Creating || record.pending_update.is_some() || record.needs_read { return false }
+    if record.category == "credential-source" { return true }
+    let kind = Cloud.kind(record.kind, record.params) ?? return false
+    if !kind.reads { return true }
+    let live = look(record.instance()) catch { EngineError { .. } => .None }
+    live.is_some()
+}
+
+/// A replacement first deletes what blocks it. If the replacement then fails,
+/// this creates those resources again, against what is there now. Returns their
+/// IDs. What depends on them stays blocked, because a change to it could make a
+/// loop of resources that block one another's deletion. The first `started`
+/// members of the unit already had their turn.
+priv fn restore_deleted(work: Work, i: u64, started: u64) -> Vec<str> needs { Tools } fails { EngineError, PlanError } {
+    let restored: Vec<str> = []
+    let .Apply { units, wanted, options, evaluation, recorded, .. } = work else { return restored }
+    let current = evaluation.clone()
+    current.placeholders = units[i].placeholders.clone()
+    for id in units[i].members.slice(started, units[i].members.len()) {
+        let records = State.records()?
+        if !recorded.contains(id) || record_of(records, id).is_some() { continue }
+        let resource = declaration(wanted, id)?
+        let ready = true
+        for parent in resource.depends_on {
+            ready = ready && record_of(records, parent) is .Some(record) && is_usable(record)
+        }
+        if !ready { continue }
+        let _ = apply(resource, wanted, options, current, false, false)?
+        restored.push(id.clone())
+    }
+    restored
 }
 
 /// `edges` gives the order. It can include edges of code that was never
@@ -186,14 +225,15 @@ priv fn delete_jobs(
 }
 
 priv enum Work {
-    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>> }
+    Apply { units: Vec<Unit>, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>>, recorded: Vec<str> }
     Delete { order: Vec<Record>, in_code: Map<str, Vec<str>>, destroying: bool }
 }
 
 priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
-    try {
+    let started: u64 = 0
+    let outcome = try {
         match work {
-            .Apply { units, wanted, options, evaluation, rotate } => apply_unit(units[i], wanted, options, evaluation, rotate)?,
+            .Apply { units, wanted, options, evaluation, rotate, .. } => apply_unit(units[i], wanted, options, evaluation, rotate, mut started)?,
             .Delete { order, in_code, destroying } => {
                 let record = order[i]
                 let reason: Removal = if destroying {
@@ -212,6 +252,24 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
         EngineError { message, stop } => if stop { .Stopped(message) } else { .Failed(message) },
         PlanError { message } => .Failed(message),
     }
+    let .Failed(reason) = outcome else { return outcome }
+    let restored = restore_deleted(work, i, started) catch {
+        EngineError { message, stop } => return if stop { .Stopped(message) } else { .Failed("$reason\n$message") },
+        PlanError { message } => return .Failed("$reason\n$message"),
+    }
+    if restored.is_empty() { return .Failed(reason.clone()) }
+    .Failed("$reason\n${std.text.join(restored, ", ")} $RESTORED")
+}
+
+const RESTORED: str = "was deleted for a replacement and created again"
+
+/// The outcome of a job that can't run because of `reason`.
+priv fn blocked_outcome(work: Work, i: u64, reason: str) -> Outcome needs { Tools } {
+    let restored = restore_deleted(work, i, 0) catch {
+        EngineError { message, stop } => return if stop { .Stopped(message) } else { .Failed(message) },
+        PlanError { message } => return .Failed(message),
+    }
+    if restored.is_empty() { .Blocked(reason.clone()) } else { .Restored(reason.clone()) }
 }
 
 priv fn cleanup(

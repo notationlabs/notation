@@ -101,7 +101,6 @@ test "a late rotation that replaces a worker keeps what depends on it" {
     }
 }
 
-@skip("The next deploy creates a second one and reports success. The TypeScript engine fails")
 test "a create that didn't return the ID isn't repeated without a word" {
     provide { Simulation } {
         for shape in [Shape.Opaque, .Token, .Found] {
@@ -114,9 +113,45 @@ test "a create that didn't return the ID isn't repeated without a word" {
             arm(.None)
             let second = run_deploy(app)
             let count = Lab.world().things.filter({ thing => thing.owner == "a" }).len()
-            assert count == 1 || !second.is_empty()
+            assert count == 1
+            if shape == .Found {
+                // Its tag leads to it.
+                assert second.is_empty()
+                assert settle(app) == ""
+                continue
+            }
+            assert second.contains("--replace a")
+            assert run_plan(app).err() == .Some(second.clone())
+            // The user deletes it in the console, and then replaces it.
+            let left = Lab.world()
+            let stuck = left.clone()
+            left.things = []
+            Lab.put(left)
+            let again = DeployOptions { replace: [ReplaceTarget { id: "a", hash: .Some(hash_of(app, "a")?) }] }
+            assert deploy_code(code_of(app), again) == ""
+            assert settle(app) == ""
+            // Destroy, and a deploy of code without it, give up on it. They
+            // can't send the cloud a delete without an ID.
+            for destroying in [true, false] {
+                Lab.put(stuck)
+                arm(.None)
+                if destroying {
+                    destroy(code_of(app))?
+                } else {
+                    assert run_deploy([]) == ""
+                }
+                assert Lab.world().calls.is_empty()
+                assert Lab.world().records.is_empty()
+            }
         }
     }
+}
+
+priv fn hash_of(app: Vec<Part>, id: str) -> str needs { Tools } fails { EngineError } {
+    let wanted = code_of(app)
+    let record = record_of(State.records()?, id) ?? fail EngineError { message: "No record of $id" }
+    let kind = Cloud.kind(record.kind, record.params) ?? fail EngineError { message: "No type ${record.kind}" }
+    instance_hash("${wanted.app}:${wanted.stage}", kind, record)
 }
 
 /// Deploys `old`, then `next` with one refused deletion of `id`, and then `next`
@@ -205,7 +240,6 @@ priv fn cycle() -> Vec<Part> {
     [part("p", .Worker, [link("q")]), part("q", .Given, [Use { id: "p", taken: .Serial }])]
 }
 
-@skip("Every deploy fails until the output is in the state. The TypeScript engine reads it")
 test "deploy reads an output that the state misses before the rest of the cycle needs it" {
     provide { Simulation } {
         Lab.put(World {})
@@ -247,7 +281,6 @@ priv fn hosting(namespaces: Vec<str>) -> notation.Manifest {
     wanted
 }
 
-@skip("Plan shows an update. Deploy refuses it, after it has changed other resources")
 test "plan refuses to delete the namespace of a worker that is in a cycle" {
     provide { Simulation } {
         let world = World {}
@@ -265,7 +298,6 @@ test "plan refuses to delete the namespace of a worker that is in a cycle" {
     }
 }
 
-@skip("It stays deleted until the next deploy. The TypeScript engine creates it again")
 test "what was deleted for a replacement comes back if the replacement fails" {
     provide { Simulation } {
         Lab.put(World {})
@@ -284,6 +316,125 @@ test "what was deleted for a replacement comes back if the replacement fails" {
                 assert world.things.any({ thing => thing.owner == "d" })
             }
             Lab.put(before)
+        }
+        assert found
+    }
+}
+
+/// The world after a deploy of `next` in which the cloud refuses to delete `id`.
+priv fn refuse_delete(old: Vec<Part>, next: Vec<Part>, id: str) -> str needs { Tools, Lab } {
+    assert settle(old) == ""
+    let before = Lab.world()
+    for at in 1..60 {
+        Lab.put(before)
+        arm(.Some((at, .Refuse)))
+        let failure = run_deploy(next)
+        let kept = Lab.world().things.any({ thing => thing.owner == id && thing.serial == live_serial(before, id) })
+        if kept && failure.contains("the cloud refused $id") { return failure }
+    }
+    "no refused delete"
+}
+
+priv fn live_serial(world: World, id: str) -> u64 {
+    (world.things.find({ thing => thing.owner == id }).map({ move thing => thing.serial })) ?? 0
+}
+
+test "only what a failed replacement deleted is created again" {
+    provide { Simulation } {
+        Lab.put(World {})
+        // `n` is new, and `e` uses `d`. Both have to wait for the next deploy.
+        let old: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")]), part("e", .Opaque, [link("d")])]
+        let next: Vec<Part> = [
+            part("y", .Given, []), part("d", .Route, [link("y")]), part("e", .Opaque, [link("d")]), part("n", .Opaque, [link("y")]),
+        ]
+        next[0].path = 1
+        next[2].size = 2
+        let failure = refuse_delete(old, next, "y")
+        assert failure.contains("d blocked by y. It was deleted for a replacement and created again.")
+        assert failure.contains("e blocked by d")
+        assert failure.contains("n blocked by y")
+        let calls = Lab.world().calls
+        assert std.text.join(calls, ", ") == "delete d, create d"
+        assert settle(next) == ""
+    }
+}
+
+test "a resource stays deleted if what it needs is gone too" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
+        assert settle(app) == ""
+        let next = app.clone()
+        next[0].path = 1
+        let before = Lab.world()
+        let found = false
+        for at in 1..20 {
+            Lab.put(before)
+            arm(.Some((at, .Refuse)))
+            let failure = run_deploy(next)
+            let world = Lab.world()
+            // The delete of `y` worked, and the create didn't.
+            if failure.contains("the cloud refused y") && !world.things.any({ thing => thing.owner == "y" }) {
+                found = true
+                assert failure.contains("d blocked by y")
+                assert !failure.contains("created again")
+                assert !world.calls.contains("create d")
+            }
+            assert settle(next) == ""
+        }
+        assert found
+    }
+}
+
+test "a resource stays deleted if what it needs may be gone" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
+        assert settle(app) == ""
+        let next = app.clone()
+        next[0].path = 1
+        let before = Lab.world()
+        let found = false
+        for at in 1..20 {
+            Lab.put(before)
+            // The cloud deletes `y`, but the reply is lost.
+            arm(.Some((at, .LoseReply)))
+            let failure = run_deploy(next)
+            let world = Lab.world()
+            if failure.contains("no reply for y") && std.text.join(world.calls, ", ") == "delete d, delete y" {
+                found = true
+                assert failure.contains("d blocked by y")
+                assert world.mistakes.is_empty()
+            }
+            assert settle(next) == ""
+        }
+        assert found
+    }
+}
+
+test "a member of a cycle comes back if a replacement in the cycle fails" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let old: Vec<Part> = [
+            part("p", .Worker, [link("d")]), part("y", .Given, [Use { id: "p", taken: .Serial }]), part("d", .Route, [link("y")]),
+        ]
+        assert deploy_code(code_with_cycle(old, "p")) == ""
+        let next = old.clone()
+        next[1].path = 1
+        let before = Lab.world()
+        let found = false
+        for at in 1..20 {
+            Lab.put(before)
+            arm(.Some((at, .Refuse)))
+            let failure = deploy_code(code_with_cycle(next, "p"))
+            let world = Lab.world()
+            if failure.contains("the cloud refused y") && live_serial(world, "y") == live_serial(before, "y") {
+                found = true
+                assert live_serial(world, "d") > 0
+            }
+            arm(.None)
+            assert deploy_code(code_with_cycle(next, "p")) == ""
+            assert differences(Lab.world(), next).is_empty()
         }
         assert found
     }

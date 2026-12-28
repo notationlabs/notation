@@ -391,7 +391,8 @@ async function decide(
           resource,
           stateNode: previous,
           params,
-          partial,
+          // Plan, which sets `mayKeep`, sends all the params of a placeholder.
+          partial: partial && !mayKeep,
           mayKeep,
           ...(requested && {
             replaceOverride: { overrideLossProtection: request.override },

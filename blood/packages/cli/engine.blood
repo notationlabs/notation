@@ -90,6 +90,7 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
     let jobs = apply_jobs(units, wanted, records, blocked)?
     run_jobs(jobs, options.concurrency, .Apply {
         units: move units, wanted: wanted.clone(), options: options.clone(), evaluation: move evaluation, rotate,
+        recorded: [record.id.clone() for record in records],
     })?
     // Delete retired instances only after the dependents have moved.
     cleanup(State.records()?, wanted, false, options.concurrency)?
@@ -114,7 +115,7 @@ priv fn look(
 ) -> Option<Map<str, std.json.Value>> needs { Cloud, Progress } fails { EngineError } {
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
     let target = i.clone()
-    let find = i.get(kind.primary).is_none() || kind.primary_keys.any({ key => i.get(key).is_none() })
+    let find = !known_key(kind, i)
     if find && !kind.finds {
         return .None
     }
@@ -224,6 +225,11 @@ priv fn apply(
         }
         check_change(resource, kind, change, record, params, options, placeholder)?
         if placeholder && (change.decision == .Noop || change.decision.updates()) {
+            // The other members read its outputs before its second pass.
+            if !missing_outputs(record, kind).is_empty() {
+                assert_can_read(record, kind)?
+                let _ = finish_read(record, false, true)?
+            }
             // Keep the live bindings until all of their targets are ready.
             return took_over
         }
@@ -243,9 +249,7 @@ priv fn apply(
         }
         if change.decision == .Noop {
             if !missing_outputs(record, kind).is_empty() {
-                if !kind.reads {
-                    assert_outputs(record, kind)?
-                }
+                assert_can_read(record, kind)?
                 let (finished, _) = finish_read(record)?
                 record = move finished
             }
@@ -393,6 +397,11 @@ priv fn assert_outputs(record: Record, kind: notation.Kind) fails { EngineError 
     }
 }
 
+/// A missing output of a type that has no read can't be recovered.
+priv fn assert_can_read(record: Record, kind: notation.Kind) fails { EngineError } {
+    if !kind.reads { assert_outputs(record, kind)? }
+}
+
 priv fn read_outputs(
     i: notation.Instance, retry: bool,
 ) -> Observation needs { Cloud, Progress, std.sys.Clock } fails { notation.Fault } {
@@ -415,8 +424,9 @@ priv fn read_outputs(
 
 /// A failed read keeps the key and the immutable values from before an
 /// update. A successful read replaces those values before checking them.
+/// With `keep_pending`, an update that stopped halfway still has to be repeated.
 priv fn finish_read(
-    record: Record, resuming: bool = false,
+    record: Record, resuming: bool = false, keep_pending: bool = false,
 ) -> (Record, Option<Observation>) needs { Tools } fails { EngineError } {
     let i = record.instance()
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
@@ -464,7 +474,7 @@ priv fn finish_read(
     next.output = saved(record.kind, next.output)
     assert_outputs(next, kind)?
     next.needs_read = false
-    next.pending_update = .None
+    if !keep_pending { next.pending_update = .None }
     State.write(next)?
     if record.last_operation == .Update {
         for name in kind.stable {

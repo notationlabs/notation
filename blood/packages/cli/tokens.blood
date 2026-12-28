@@ -355,7 +355,7 @@ priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fail
     }
     let refreshed: Set<str> = Set.new()
     for i in 0..units.len() {
-        if !(result.results[i] is .Done) {
+        if !(result.results[i] is .Done) && !(result.results[i] is .Restored(_)) {
             continue
         }
         for id in units[i].members {

@@ -12,13 +12,13 @@ notation deploy --stage prod --live
 
 Because both the Blood and TypeScript engines share the same state record format, you can retry an interrupted run with `--engine blood` or `--engine typescript`.
 
-| What the old run left | What the next run does |
-| :--- | :--- |
-| Finished resources | Reads their state records and skips them when they match the code |
-| An unfinished create | Looks up the saved physical name or key and takes over the live resource |
-| An unfinished update | Treats sent fields and both old and new dependencies as uncertain until confirmed |
-| Credentials | Reloads external sources and rotates rotatable tokens if a consumer needs them |
-| The deployment hold | Acquires it after the old run clears it or after its 60-second lease expires |
+| What the old run left | What the next run does                                                            |
+| :-------------------- | :-------------------------------------------------------------------------------- |
+| Finished resources    | Reads their state records and skips them when they match the code                 |
+| An unfinished create  | Looks up the saved physical name or key and takes over the live resource          |
+| An unfinished update  | Treats sent fields and both old and new dependencies as uncertain until confirmed |
+| Credentials           | Reloads external sources and rotates rotatable tokens if a consumer needs them    |
+| The deployment hold   | Acquires it after the old run clears it or after its 60-second lease expires      |
 
 ## Unfinished creates
 
@@ -29,15 +29,17 @@ Before sending a create request, Deploy saves a `creating` record with the resou
 
 How Deploy searches depends on where the resource's key comes from:
 
-| Key origin | Recovery behavior |
-| :--- | :--- |
-| Parameter such as a name | Reads the resource directly at that key |
-| Provider-assigned with lookup | Calls the provider lookup using unique declared fields |
-| Provider-assigned without lookup | Warns and creates the resource again |
+| Key origin                       | Recovery behavior                                      |
+| :------------------------------- | :----------------------------------------------------- |
+| Parameter such as a name         | Reads the resource directly at that key                |
+| Provider-assigned with lookup    | Calls the provider lookup using unique declared fields |
+| Provider-assigned without lookup | Warns and creates the resource again                   |
 
 Cloudflare `DNSRecord`, `KVNamespace`, `Queue`, and `WorkersRoute` fail creation when the record, title, name, or route pattern already exists rather than creating a duplicate. If an earlier interrupted create made one of those resources, delete it in Cloudflare and deploy again.
 
 Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
+
+If the provider confirms a create but returns no ID, and the type has no lookup, `plan` and `deploy` stop instead of creating a second resource. Delete the resource in the provider console, then run `plan --live --replace <id>` and the `deploy` command that it prints. `destroy` only removes such a resource from state, because Deploy can't delete it without its ID.
 
 ## Unfinished updates
 

@@ -67,9 +67,9 @@ priv fn delete_instance(
                 target.outputs.insert(name.clone(), value.clone())
             }
         }
-        if !known_key(kind, target) {
-            return .Skipped("key-unknown")
-        }
+    }
+    if !known_key(kind, target) {
+        return .Skipped("key-unknown")
     }
     State.renew()?
     try { Cloud.delete(target, dependents, instance is .Retired)? } catch {

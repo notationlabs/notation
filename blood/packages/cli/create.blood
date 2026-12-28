@@ -22,8 +22,17 @@ priv fn recorded_key(
     key
 }
 
+/// A reply can leave out the ID, or have an empty one.
 priv fn known_key(kind: notation.Kind, i: notation.Instance) -> bool {
-    !primary_fields(kind).any({ name => i.get(name).is_none() })
+    !primary_fields(kind).any({ name =>
+        let value = i.get(name) ?? .Null
+        value.is_null() || value.as_str() == .Some("")
+    })
+}
+
+/// Another create would make a second resource, so the user has to decide.
+priv fn key_unknown(record: Record) -> str {
+    "The provider created ${record.id} without returning its complete key, so deploy can't find it. Delete it at the provider if it is there. Then run plan with --replace ${quoted(record.id)}, and run the command that it prints."
 }
 
 priv fn same_key(
@@ -286,23 +295,32 @@ priv fn create(
         record.output = creation_output(i, move result.output) catch {
             fault => {
                 // The resource exists, so the next deploy has to find it.
-                State.write(with_key(record, key))?
+                let made = with_key(record, key)
+                let lost = !kind.finds && !known_key(kind, made.instance())
+                if lost { made.last_operation = .Create }
+                State.write(made)?
+                if lost { fault = .Refused(key_unknown(record)) }
                 fail failed(i, "create", scrub_fault(fault, sent, i))
             },
         }
         for (name, value) in entries(record.params) {
             record.output.insert(name.clone(), value.clone())
         }
-        record.last_operation = .Create
         record.retired = [old.clone() for old in retired if !old.has_key(kind, record.output)]
         let complete = known_key(kind, record.instance())
+        // If the key can be looked up, the next deploy finishes this create.
+        record.last_operation = if complete || !kind.finds { .Create } else { .Creating }
         record.needs_read = kind.reads && complete
         State.write(record)?
         if !result.problem.is_empty() {
             fail failed(i, "create", .Refused(result.problem))
         }
         if !complete {
-            fail failed(i, "create", .Refused("The provider did not return the complete key of ${i.id}"))
+            fail failed(i, "create", .Refused(if kind.finds {
+                "The provider did not return the complete key of ${i.id}. The next deploy looks for it."
+            } else {
+                key_unknown(record)
+            }))
         }
         let _ = finish_read(record)?
         operation(i, "create", "success")
