@@ -443,7 +443,8 @@ priv fn decide(
             fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
         }
     }
-    if !detect_drift || (change.decision.replaces() && !placeholder) {
+    // A provider without a read can only compare against the last write.
+    if !kind.reads || !detect_drift || (change.decision.replaces() && !placeholder) {
         return change
     }
     let settled = params.clone()

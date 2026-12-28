@@ -1,0 +1,24 @@
+namespace notation.cli
+
+test "a resource without a read trusts the record but still needs its required outputs" {
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Given)
+        kind.reads = false
+        kind.required = []
+        world.kinds.insert(type_of(.Given), kind.clone())
+        Lab.put(world)
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        world = Lab.world()
+        kind.required = ["Serial"]
+        world.kinds.insert(type_of(.Given), move kind)
+        Lab.put(world)
+        for size in 0..3 {
+            app[0].size = size
+            assert run_deploy(app).contains("Serial")
+            assert run_plan(app).is_err()
+            assert Lab.world().calls.is_empty()
+        }
+    }
+}
