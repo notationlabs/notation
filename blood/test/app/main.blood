@@ -35,6 +35,10 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("workers") {
+        workers(edits)
+        return
+    }
     if edits.contains("d1") {
         let db = notation.cloudflare.d1_database(
             id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",
@@ -80,5 +84,30 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
     }
     if edits.contains("twice") {
         let _ = notation.aws.event_bus(id: "audit")
+    }
+}
+
+priv fn workers(edits: Vec<str>) needs { notation.cloudflare.Infra } {
+    let date = std.time.Date { year: 2026, month: 10, day: 12 }
+    let api = notation.cloudflare.worker("api", .File("api.mjs"), .{ compatibility_date: date, url: false })
+    if edits.contains("data") {
+        let db = notation.cloudflare.d1_database(id: "database:orders", name: "inventory-orders")
+        let index = notation.cloudflare.vectorize_index(
+            id: "index:products", name: "inventory-products", config: .Dimensions { dimensions: 768, metric: .Cosine },
+        )
+        let repos = notation.cloudflare.artifacts_namespace(id: "namespace:agents", name: "inventory-agents")
+        api.add_bindings([("DB", .D1(db)), ("PRODUCTS", .Vectorize(index)), ("AGENTS", .Artifacts(repos))])
+    }
+    if edits.contains("workflow") {
+        let report = notation.cloudflare.workflow(
+            id: "report", class_name: setting(edits, "class") ?? "Report",
+            schedules: ["5 9 * * MON", "10 4 * * FRI"], steps: .Some(50), concurrency: .Some(3),
+            success_retention: .Some(.Duration("12 hours")),
+        )
+        api.add_bindings([("REPORT", .Workflow(report)), ("WEB", .Service("web"))])
+        let _ = notation.cloudflare.worker("web", .File("web.mjs"), .{
+            compatibility_date: date, url: false,
+            bindings: [("REPORT", .Workflow(report)), ("API", .Service("api"))],
+        })
     }
 }
