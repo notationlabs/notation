@@ -45,7 +45,9 @@ export async function serveRequests<Request>(
         return decoded.value;
       }
     }
-    throw new Error("Missing reply from Blood");
+    throw new Error(
+      "The Blood CLI did not answer the credential request. Check that both CLI versions match and retry.",
+    );
   }
   for await (const line of lines) {
     let response: string;

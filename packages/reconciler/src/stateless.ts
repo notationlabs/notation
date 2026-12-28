@@ -322,7 +322,9 @@ export function statelessRun(scope: NameScope, native?: NativeSources) {
             if (decision === "input" && deploy.input) {
               const input = await loadRef(deploy.input);
               if (typeof input !== "string") {
-                throw new Error("Expected a string credential");
+                throw new Error(
+                  `The input to writer '${id}' is not a string. Choose a source that returns a string.`,
+                );
               }
               decision = await native.ask({ input });
             }
@@ -330,7 +332,9 @@ export function statelessRun(scope: NameScope, native?: NativeSources) {
               await report(decision);
               changed = true;
             } else if (decision !== "noop") {
-              throw new Error("Missing credential write decision");
+              throw new Error(
+                `Blood returned no write decision for '${id}'. Check that both CLI versions match.`,
+              );
             }
           } else if (generate) {
             await deploy.initialise(context, generate);

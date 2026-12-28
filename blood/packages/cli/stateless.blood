@@ -18,7 +18,7 @@ priv struct DriverReply {
 
 priv fn driver_reply(response: std.json.Value) -> DriverReply needs { Progress } fails { EngineError } {
     let reply = std.json.decode<DriverReply>(from_durable(response).encode()) catch {
-        std.json.Bad { .. } => fail EngineError { message: "Invalid reply from the stateless provider" },
+        std.json.Bad { .. } => fail EngineError { message: "The stateless driver returned an invalid reply. Check that the TypeScript CLI and Blood CLI versions match." },
     }
     for event in reply.events { Progress.event(event) }
     if reply.failure is .Some(message) { fail EngineError { message: message.clone() } }
@@ -30,7 +30,7 @@ priv fn run_stateless(
 ) needs { Progress } fails { EngineError, E } {
     let prepare = DriverRequest { op: "prepare", manifest: manifest.clone() }
     let reply = driver_reply(exchange(literal(notation.value(prepare)))?)?
-    let order = reply.order ?? fail EngineError { message: "Missing stateless deployment order" }
+    let order = reply.order ?? fail EngineError { message: "The stateless driver returned no deployment order. Check that the TypeScript CLI and Blood CLI versions match." }
     for id in order {
         let request = DriverRequest { op: "apply", id: id.clone() }
         let _ = driver_reply(exchange(notation.value(request))?)?
@@ -43,7 +43,7 @@ priv fn driver_source(wanted: notation.Manifest, id: str) -> notation.Resource f
             return resource.clone()
         }
     }
-    fail EngineError { message: "Unknown stateless credential source" }
+    fail EngineError { message: "The driver requested an unknown built-in credential '$id'. Check the source ID and the installed TypeScript CLI version." }
 }
 
 priv fn initial_input(wanted: notation.Manifest, resource: notation.Resource) -> std.json.Value fails { EngineError } {
@@ -58,7 +58,7 @@ priv fn initial_input(wanted: notation.Manifest, resource: notation.Resource) ->
             }
         }
     }
-    fail EngineError { message: "Missing initial value for ${resource.id}" }
+    fail EngineError { message: "Resource '${resource.id}' has no initial value for ${source_of(wanted, resource)?.address()}. Supply a credential, a random byte count or a Worker that initialises it." }
 }
 
 // A writer can ask for its input only after confirming that it needs it.
@@ -75,7 +75,7 @@ priv fn read_stateless(
             response = ask_reporting(program, notation.value(revision.text))?
         } else if notation.at(response, "load").as_str() is .Some(id) {
             let source = source_of(wanted, driver_source(wanted, id)?)?
-            let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "Missing source revision" }
+            let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "The driver supplied no revision for resource '$id' using ${source.address()}. Check that the TypeScript CLI and Blood CLI versions match." }
             response = ask_reporting(program, notation.value(Sources.load(source, revision)?))?
         } else {
             return response
@@ -91,16 +91,17 @@ priv fn stateless_exchange(
     loop {
         if notation.at(response, "write").as_str() is .Some(id) {
             let writer = driver_source(wanted, id)?
-            if !writer.writer { fail EngineError { message: "Expected a credential writer" } }
+            if !writer.writer { fail EngineError { message: "Resource '$id' is read-only. Declare a credential writer for this destination." } }
             let input = initial_input(wanted, writer)?
-            let action = write_secret(source_of(wanted, writer)?, writer.params.contains("value")) {
+            let source = source_of(wanted, writer)?
+            let action = write_secret(source, writer.params.contains("value")) {
                 if credential_of(input).is_some() {
                     let reply = read_stateless(program, wanted, notation.value("input"))?
-                    notation.at(reply, "input").as_str() ?? fail EngineError { message: "Expected a credential input" }
+                    notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
                 } else {
                     generate_secret(input)?
                 }
-            }?
+            } catch { problem => fail source.failure(problem) }
             response = read_stateless(program, wanted, notation.value(action))?
         } else {
             return response
