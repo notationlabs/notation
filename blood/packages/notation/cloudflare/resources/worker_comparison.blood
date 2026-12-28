@@ -1,0 +1,188 @@
+namespace notation.cloudflare.worker_script
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.stateless.ts
+
+pub struct Revisions {
+    pub hashes: Map<str, str>
+    pub message: str
+    pub initial: Set<str>
+}
+
+pub fn revisions(versions: Map<str, str>) -> Revisions fails { notation.Fault } {
+    let names = [name.clone() for name in versions.keys_view()]
+    names.sort_by { a, b => notation.cloudflare.js_order(a, b) }
+    let hashes: Map<str, str> = Map.new()
+    let initial: Set<str> = Set.new()
+    let parts: Vec<str> = []
+    for name in names {
+        let revision = versions.get_cloned(name) ?? ""
+        if revision.is_empty() || name.trim().is_empty() { fail .Refused("Missing Worker secret name or revision") }
+        if revision == "initial" { let _ = initial.insert(name.clone()) }
+        let input = std.json.encode<Vec<str>>([name.clone(), revision.clone()])
+        let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(input)), .UrlNoPad)
+        hashes.insert(name.clone(), hash.clone())
+        parts.push(move hash)
+    }
+    let message = std.text.join(parts, " ")
+    if message.len() > 1000 { fail .Refused("Secret versions exceed the 1000-byte Worker message limit") }
+    Revisions { hashes, message, initial }
+}
+
+priv fn field(object: std.json.Value, key: str) -> str {
+    if object.get_view(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+priv fn same_modules(version: std.json.Value, main: str, modules: Vec<Module>) -> bool fails { notation.Fault } {
+    let entry = field(version, "main_module")
+    let names: Set<str> = Set.new()
+    let equal = main == entry
+    let .Some(.List { items }) = version.get_view("modules") else { fail .Refused("Missing Worker modules") }
+    for index in 0..items.len() {
+        let part = items[index]
+        let name = field(part, "name")
+        let bytes = field(part, "content_base64")
+        let kind = field(part, "content_type")
+        if name.is_empty() || bytes.is_empty() || !names.insert(name.clone()) {
+            fail .Refused("Invalid Worker modules")
+        }
+        equal = equal && modules.any({ m =>
+            m.name == name && m.content_base64 == bytes && (kind.is_empty() || kind == m.content_type)
+        })
+    }
+    if !names.contains(entry) { fail .Refused("Missing Worker entry module") }
+    equal && names.len() == modules.len()
+}
+
+priv fn binding_fields(kind: str) -> Vec<str> fails { notation.Fault } {
+    match kind {
+        "version_metadata" | "worker_loader" => [],
+        "plain_text" => ["text"],
+        "json" => ["json"],
+        "durable_object_namespace" => ["class_name", "script_name"],
+        "service" => ["service"],
+        "secrets_store_secret" => ["store_id", "secret_name"],
+        "kv_namespace" => ["namespace_id"],
+        "d1" => ["database_id"],
+        "queue" => ["queue_name"],
+        "vectorize" => ["index_name"],
+        "artifacts" => ["namespace"],
+        "r2_bucket" => ["bucket_name", "jurisdiction"],
+        "workflow" => ["workflow_name", "class_name", "script_name"],
+        _ => fail .Refused("Refusing to replace unreadable Worker bindings"),
+    }
+}
+
+priv fn normal_binding(binding: std.json.Value) -> std.json.Value fails { notation.Fault } {
+    let kind = field(binding, "type")
+    let allowed = binding_fields(kind)?
+    let data = notation.members(binding)
+    if kind == "service" && field(binding, "environment") == "production" { let _ = data.remove("environment") }
+    if kind == "durable_object_namespace" { let _ = data.remove("namespace_id") }
+    if kind == "d1" && field(binding, "id") == field(binding, "database_id") { let _ = data.remove("id") }
+    for key in data.keys_view() {
+        if key != "type" && key != "name" && !allowed.contains(key) {
+            fail .Refused("Unsupported fields on binding ${field(binding, "name")}")
+        }
+    }
+    for key in allowed {
+        if (key == "script_name" || key == "jurisdiction") && !data.contains(key) { continue }
+        if !data.contains(key) || (key != "json" && notation.at(binding, key).as_str().is_none()) {
+            fail .Refused("Invalid Worker binding ${field(binding, "name")}")
+        }
+    }
+    notation.value(data)
+}
+
+priv struct Bindings {
+    priv plain: Map<str, std.json.Value> = Map.new()
+    priv namespaces: Map<str, str> = Map.new()
+    priv secrets: Set<str> = Set.new()
+}
+
+priv fn bindings(
+    list: std.json.Value, exports: Map<str, std.json.Value>, secrets: Revisions, live: bool,
+) -> Bindings fails { notation.Fault } {
+    let result = Bindings {}
+    if !list.is_null() && !list.is_array() { fail .Refused("Invalid Worker bindings") }
+    for binding in notation.items(list) {
+        let name = field(binding, "name")
+        if name.trim().is_empty() || result.plain.contains(name) || result.secrets.contains(name) {
+            fail .Refused("Invalid or duplicate binding name")
+        }
+        let kind = field(binding, "type")
+        if secrets.hashes.contains(name) {
+            if !live || kind != "secret_text" { fail .Refused("Duplicate Worker secret binding $name") }
+            let _ = result.secrets.insert(name.clone())
+            continue
+        }
+        if kind == "durable_object_namespace" && field(binding, "script_name").is_empty() {
+            let class_name = field(binding, "class_name")
+            let id = field(binding, "namespace_id")
+            if !exports.contains(class_name) || (live && id.is_empty()) || (result.namespaces.get_cloned(class_name) ?? id.clone()) != id {
+                fail .Refused("Unexpected Durable Object namespace")
+            }
+            result.namespaces.insert(class_name.clone(), id.clone())
+        }
+        result.plain.insert(name.clone(), normal_binding(binding)?)
+    }
+    if result.namespaces.len() != exports.len() { fail .Refused("Missing Durable Object namespace binding") }
+    result
+}
+
+priv struct Desired {
+    priv exports: Map<str, std.json.Value>
+    priv plain: Map<str, std.json.Value>
+    priv modules: Vec<Module>
+}
+
+priv fn desired(i: notation.Instance, code: Vec<u8>, secrets: Revisions) -> Desired fails { notation.Fault } {
+    let hosted = classes(i.params)?
+    let exports = export_classes(hosted, [], [])
+    let ids: Set<str> = Set.new()
+    for ns in hosted {
+        if ns.container || !ids.insert(ns.id.clone()) || exports.len() != hosted.len() {
+            fail .Refused("Stateless Workers need unique namespace IDs and classes without containers")
+        }
+    }
+    if !classes(i.params, "BoundDurableObjects")?.is_empty() || i.params.contains("DurableObjectTransferSources") {
+        fail .Refused("Durable Object transfers require state")
+    }
+    let declared = bindings(notation.cloudflare.param(i, "Bindings"), exports, secrets, false)?
+    Desired { exports, plain: declared.plain.clone(), modules: upload_modules(i, code)? }
+}
+
+pub struct Serving {
+    pub id: str = ""
+    pub current: bool = false
+    pub namespaces: Map<str, str> = Map.new()
+    pub inherit: Set<str> = Set.new()
+}
+
+priv fn flags(list: std.json.Value) -> std.json.Value {
+    notation.cloudflare.sorted(notation.value(notation.items(list)), true)
+}
+
+priv fn compare(
+    i: notation.Instance, wanted: Desired, secrets: Revisions, version: std.json.Value,
+) -> Serving fails { notation.Fault } {
+    let exports = version.get("exports") ?? notation.cloudflare.object([])
+    if !notation.same(exports, notation.value(wanted.exports)) {
+        fail .Refused("Refusing to replace Durable Object exports")
+    }
+    let live = bindings(version.get("bindings") ?? .Null, wanted.exports, secrets, true)?
+    let versions = field(version.get("annotations") ?? .Null, "workers/message").split(" ")
+    let inherit: Set<str> = Set.new()
+    for name in secrets.hashes.keys_view() {
+        if live.secrets.contains(name) && versions.contains(secrets.hashes.get_cloned(name) ?? "") {
+            let _ = inherit.insert(name.clone())
+        } else if secrets.initial.contains(name) {
+            fail .Refused("Refusing to replace existing Worker secret $name")
+        }
+    }
+    let current = same_modules(version, i.text("MainModule"), wanted.modules)?
+        && field(version, "compatibility_date") == i.text("CompatibilityDate")
+        && flags(version.get("compatibility_flags") ?? .Null) == flags(notation.cloudflare.param(i, "CompatibilityFlags"))
+        && notation.same(notation.value(live.plain), notation.value(wanted.plain))
+        && inherit.len() == secrets.hashes.len()
+    Serving { id: field(version, "id"), current, namespaces: live.namespaces.clone(), inherit }
+}
