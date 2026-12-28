@@ -2,61 +2,40 @@
 
 Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Moving from TypeScript](docs/core/moving-from-typescript.md) before moving an existing deployment.
 
-## Create a Blood app
+## Create an app
 
-Install Blood 0.0.23, a C compiler and Node.js 22.13 or newer. The Blood starter requires `create-notation` 0.6.0 or later.
+Install Blood 0.0.23, a C compiler and Git. Then build the commands `notation` and `sim`, and create an app:
 
 ```sh
-npm create notation@latest todos -- --blood
+curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.notation/bin:$PATH"
+notation new todos
 cd todos
-npm run plan
-npm run sim -- GET /todos
+sim GET /todos
+notation plan
 ```
 
-These commands run locally. The simulator returns one example todo. Edit `app/shared/todos.blood` to change it. The starter builds the native CLI and simulator in `.notation/sdk/bin`. After cloning an app, install its dependencies and run `npm run tools` to build both commands.
+`sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [quickstart](docs/core/quickstart.md) explains the files and deploys the app to AWS.
 
-## Try the orders example
+Blood apps don't need Node.js. Some [optional features](docs/cli/overview.md#nodejs-companion-features), such as the shared store and the dashboard, use the TypeScript packages.
 
-From the root of the Notation repository, build the CLI and simulator.
+## Work on this checkout
+
+From the root of the repository, build the commands and try the orders example:
 
 ```sh
-cd blood
 blood pkg fetch
-mkdir -p .out
-blood build notation.cli.main -o .out/notation
-blood build notation.sim.main -o .out/sim
-export PATH="$PWD/.out:$PATH"
-cd examples/orders
+mkdir -p blood/.out
+blood build notation.cli.main -o blood/.out/notation
+blood build notation.sim.main -o blood/.out/sim
+export PATH="$PWD/blood/.out:$PATH"
+cd blood/examples/orders
 notation plan
 sim GET /status
 ```
 
-The [simulator](docs/cli/sim.md) runs the handlers on your machine. A plain `notation deploy` writes to `.notation/fake`. Add `--live` to use your cloud account.
-
-The [Blood quickstart](docs/core/quickstart.md) follows an order through the shop. On the Deploy documentation site, choose **Blood** or **TypeScript** to see the same topic in either language.
-
-The native engine reads SQLite directly. Keep the matching TypeScript tools installed for shared state, credential sources, JavaScript bundles, installed provider classes and the dashboard. The [CLI overview](docs/cli/overview.md#when-you-need-node) explains which process handles each task.
-
-## Start an app from this checkout
-
-Use Node 22.13 or newer and the repository's version of pnpm. From the repository root, run the following commands.
-
-```sh
-pnpm install
-pnpm --recursive --workspace-concurrency=1 --filter './packages/**' run build
-node packages/create-notation/dist/index.js examples/todos --blood --workspace
-cd examples/todos
-pnpm run plan
-pnpm run sim GET /todos
-```
-
-`--blood` selects the Blood template. `--workspace` links the packages in this checkout. The starter builds the native tools into `.notation/sdk`. Run `pnpm run tools` again after cloning the app or updating the SDK.
-
-Start with `app/infra/api.blood` for the route and `app/runtime/todos.blood` for the handler. The simulator supplies one example todo. The live handler fetches todos from JSONPlaceholder. Both use the service in `app/shared/todos.blood`.
-
-For a live deploy, install Clang, Zig and zip. Set your AWS credentials and `AWS_REGION`. The starter uses [shared state](docs/core/state.md#shared-state) on Cloudflare, so set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` too. Run `pnpm run deploy --live`. The first deploy saves the state token in the ignored file `app/.env` and writes the store URL to `app/main.blood`. Keep the token private and commit the URL.
-
-Use `pnpm run notation plan --live --engine typescript` to check the deployment with the TypeScript engine. Run `pnpm run destroy --live` to remove the app's resources. The shared store remains available to other stages.
+To test the installer with a branch that you haven't pushed, run `NOTATION_REPO="file://$PWD" sh blood/install.sh <branch>`. Apps that you create with it fetch the package from your checkout, so set `BLOOD_PKG_ALLOW_LOCAL=1`.
 
 ## Learn the model
 

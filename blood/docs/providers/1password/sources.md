@@ -23,7 +23,7 @@ Declare the source with `notation.one_password` and bind it with `.Secret(...)` 
 ```blood [infra/billing.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let stripe_key = notation.one_password(
         id: "stripe-key",
         reference: "op://Orders/Stripe/credential",
@@ -37,14 +37,14 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/billing.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let stripe_key = notation.one_password(
         id: "stripe-key",
         reference: "op://Orders/Stripe/credential",
         track: .Some(.Hmac),
     )
 
-    let api = cloudflare.worker("api", .File("index.mjs"),
+    let api = notation.cloudflare.worker("api", .File("index.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [("STRIPE_KEY", .Secret(stripe_key))],
     )
@@ -53,7 +53,7 @@ pub fn infra() needs { cloudflare.Infra } {
 
 ::
 
-A Lambda handler with `aws.Env` reads `aws.Env.get("STRIPE_KEY")?`. A Worker handler with `cloudflare.Env` reads `cloudflare.text("STRIPE_KEY")`. To share one secret across multiple Workers, pass the credential into Cloudflare [Secrets Store](../cloudflare/secrets.md).
+A Lambda handler with `notation.aws.Env` reads `notation.aws.Env.get("STRIPE_KEY")?`. A Worker handler with `notation.cloudflare.Env` reads `notation.cloudflare.text("STRIPE_KEY")`. To share one secret across multiple Workers, pass the credential into Cloudflare [Secrets Store](../cloudflare/secrets.md).
 
 ## Track field changes
 

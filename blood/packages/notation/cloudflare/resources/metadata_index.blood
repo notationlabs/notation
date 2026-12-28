@@ -1,4 +1,4 @@
-namespace cloudflare.metadata_index
+namespace notation.cloudflare.metadata_index
 
 // TypeScript: packages/cloudflare/src/resources/vectorize/vectorize-metadata-index.ts
 
@@ -12,11 +12,11 @@ pub fn kind() -> notation.Kind {
 }
 
 priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
-    "${cloudflare.vectorize_index.path(i)?}/metadata_index"
+    "${notation.cloudflare.vectorize_index.path(i)?}/metadata_index"
 }
 
-priv fn list(i: notation.Instance) -> Vec<std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let result = cloudflare.api(cloudflare.Call { path: "${path(i)?}/list" })?
+priv fn list(i: notation.Instance) -> Vec<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let result = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i)?}/list" })?
     let stored = notation.at(result, "metadataIndexes")
     if !(stored is .List { .. }) {
         fail .Refused("Cloudflare returned no list of metadata indexes for ${i.id}")
@@ -40,11 +40,11 @@ priv fn expected(i: notation.Instance) -> str fails { notation.Fault } {
 
 // Cloudflare queues the mutation. Its replicas can briefly disagree, so
 // require two consecutive reads and never post the mutation a second time.
-priv fn wait_for(i: notation.Instance, present: bool) needs { cloudflare.Client } fails { notation.Fault } {
+priv fn wait_for(i: notation.Instance, present: bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let seen = false
     let message = "Cloudflare hasn't confirmed the metadata index change for ${i.id}"
     for _ in 1..notation.MAX_OPERATION_ATTEMPTS {
-        cloudflare.Client.wait(30_000)
+        notation.cloudflare.Client.wait(30_000)
         let stored = list(i) catch {
             notation.Fault.NotFound(_) => {
                 if !present { return }
@@ -74,7 +74,7 @@ priv fn wait_for(i: notation.Instance, present: bool) needs { cloudflare.Client 
     fail .Unknown(message)
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let _ = expected(i)?
     let stored = list(i) catch {
         notation.Fault.NotFound(_) => [],
@@ -83,35 +83,35 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
     if lookup(i, stored).is_some() {
         fail .Refused("The Vectorize index ${i.text("IndexName")} already has a metadata index on ${i.text("PropertyName")}")
     }
-    let _ = cloudflare.ask(cloudflare.Call {
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
         method: "POST", path: "${path(i)?}/create",
-        body: cloudflare.object([
-            ("propertyName", cloudflare.param(i, "PropertyName")),
-            ("indexType", cloudflare.param(i, "IndexType")),
+        body: notation.cloudflare.object([
+            ("propertyName", notation.cloudflare.param(i, "PropertyName")),
+            ("indexType", notation.cloudflare.param(i, "IndexType")),
         ]).encode(),
     }) catch {
-        cloudflare.Failure { code: "40004", .. } => .Null,
-        cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { code: "40004", .. } => .Null,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
         _ => ?,
     }
     wait_for(i, true)?
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     if lookup(i, list(i)?).is_none() {
         fail .NotFound("No Vectorize metadata index for ${i.id}")
     }
-    cloudflare.key_of(i, ["AccountId", "IndexName", "PropertyName"])
+    notation.cloudflare.key_of(i, ["AccountId", "IndexName", "PropertyName"])
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let _ = cloudflare.ask(cloudflare.Call {
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
         method: "POST", path: "${path(i)?}/delete",
-        body: cloudflare.object([("propertyName", cloudflare.param(i, "PropertyName"))]).encode(),
+        body: notation.cloudflare.object([("propertyName", notation.cloudflare.param(i, "PropertyName"))]).encode(),
     }) catch {
-        cloudflare.Failure { code: "40005", .. } => return,
-        cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { code: "40005", .. } => return,
+        notation.cloudflare.Failure { fault, .. } => fail fault,
         _ => ?,
     }
     wait_for(i, false)?

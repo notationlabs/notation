@@ -47,7 +47,7 @@ pub service Infra {
     fn contribute(id: str, param: str, value: std.json.Value)
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
     fn add_function(move function: Function)
-    fn add_namespace(move options: cloudflare.DurableObjectOptions)
+    fn add_namespace(move options: notation.cloudflare.DurableObjectOptions)
     fn offer(move offer: Offer)
     fn function(resource: str) -> Option<Function>
     fn refuse(move problem: str)
@@ -66,11 +66,11 @@ A handler cannot request services under `std.`, `notation.`, `aws.`, or `cloudfl
 
 | Deriver | Allowed built-in services |
 | :--- | :--- |
-| `aws.Lambda` | `aws.Env` |
-| `cloudflare.Worker` | `cloudflare.Env` |
-| `cloudflare.Object` | `cloudflare.Env`, `cloudflare.Storage` |
-| `cloudflare.Rpc` | `cloudflare.Env`, `cloudflare.Storage` |
-| `cloudflare.Tail` | `cloudflare.Env` |
+| `notation.aws.Lambda` | `notation.aws.Env` |
+| `notation.cloudflare.Worker` | `notation.cloudflare.Env` |
+| `notation.cloudflare.Object` | `notation.cloudflare.Env`, `notation.cloudflare.Storage` |
+| `notation.cloudflare.Rpc` | `notation.cloudflare.Env`, `notation.cloudflare.Storage` |
+| `notation.cloudflare.Tail` | `notation.cloudflare.Env` |
 
 Custom application services declared in your package namespace are allowed in `needs` and matched against `Infra.offer` registrations during graph finalization.
 
@@ -108,7 +108,7 @@ pub struct Manifest {
     pub resources: Vec<Resource>
     pub functions: Vec<Function> = []
     @std.Json(omit_empty)
-    pub namespaces: Map<str, cloudflare.DurableObjectOptions> = Map.new()
+    pub namespaces: Map<str, notation.cloudflare.DurableObjectOptions> = Map.new()
 }
 
 @derive(std.Json, Eq)

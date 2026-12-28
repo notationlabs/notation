@@ -7,7 +7,7 @@ priv fn names_of(waiting: Vec<Delivery>) -> Vec<str> {
 }
 
 priv fn as_on_lambda(call: Delivery) -> bool {
-    let deployed = aws.requests_in(call.request.event.encode())[0].clone()
+    let deployed = notation.aws.requests_in(call.request.event.encode())[0].clone()
     std.json.encode(deployed) == std.json.encode(call.request)
 }
 

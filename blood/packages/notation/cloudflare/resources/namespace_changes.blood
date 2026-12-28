@@ -1,4 +1,4 @@
-namespace cloudflare.worker_script
+namespace notation.cloudflare.worker_script
 
 // TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts,
 // rejectNamespaceLoss and durableObjectExports
@@ -83,7 +83,7 @@ pub fn check_namespaces(
 }
 
 priv fn sqlite_class() -> std.json.Value {
-    cloudflare.object([("type", notation.value("durable-object")), ("storage", notation.value("sqlite"))])
+    notation.cloudflare.object([("type", notation.value("durable-object")), ("storage", notation.value("sqlite"))])
 }
 
 priv fn export_classes(
@@ -98,7 +98,7 @@ priv fn export_classes(
             continue
         }
         let now = hosted.find { ns => ns.id == old.id }
-        exports.insert(old.name.clone(), cloudflare.object([
+        exports.insert(old.name.clone(), notation.cloudflare.object([
             ("type", notation.value("durable-object")),
             ("state", notation.value(if now.is_some() { "renamed" } else { "deleted" })),
             ("renamed_to", match now { .Some(ns) => notation.value(ns.name), .None => .Null }),

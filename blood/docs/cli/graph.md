@@ -7,7 +7,7 @@
 Close standard input to print only the graph line and exit:
 
 ```sh [Terminal]
-@pm.run("notation", "graph --stage dev </dev/null")
+notation graph --stage dev </dev/null
 ```
 
 For scripting where a package manager prints a banner, call the project's native binary directly or redirect standard error separately.
@@ -53,7 +53,7 @@ For stateless apps, `notation graph` prints this first line and exits immediatel
 For a stateful app, keep standard input open and send one JSON request per line. After compiling once, reuse the build and query a queue resource:
 
 ```sh [Terminal]
-echo '{"id":"sqs-queue:orders","outputs":{}}' | @pm.run("notation", "graph --no-compile")
+echo '{"id":"sqs-queue:orders","outputs":{}}' | notation graph --no-compile
 ```
 
 Each request and reply occupies a single line, bounded to 128 MiB per input line:
@@ -74,7 +74,7 @@ When `evaluation.apply` is `true`, unresolved values fail the request and the re
 Select a TypeScript config explicitly when both project files sit in the same directory:
 
 ```sh [Terminal]
-@pm.run("notation", "graph --config notation.config.ts --stage dev </dev/null")
+notation graph --config notation.config.ts --stage dev </dev/null
 ```
 
 For TypeScript configs, `notation graph` forwards the request to `@notation/cli` so mapped outputs and provider-specific parameter logic stay inside the process that loaded the app. See the [TypeScript graph reference](../../../docs/cli/graph.md) for details on the TypeScript side of the protocol.

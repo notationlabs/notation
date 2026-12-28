@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/workers-routing/workers-route.ts
 

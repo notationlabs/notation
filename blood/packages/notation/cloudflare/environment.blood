@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 /// A Worker's bindings for the current request. Only the generated Worker
 /// imports the host call, so a handler can run with a test layer too.

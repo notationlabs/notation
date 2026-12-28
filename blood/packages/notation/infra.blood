@@ -2,7 +2,7 @@ namespace notation
 
 /// Collects the resources that infra code declares.
 ///
-/// Infra code gets this from the `Infra` of a provider, such as `aws.Infra`. The
+/// Infra code gets this from the `Infra` of a provider, such as `notation.aws.Infra`. The
 /// operations after `stage` are for provider packages.
 pub service Infra {
     /// The app's name.
@@ -18,7 +18,7 @@ pub service Infra {
     fn contribute(id: str, param: str, value: std.json.Value)
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
     fn add_function(move function: Function)
-    fn add_namespace(move options: cloudflare.DurableObjectOptions)
+    fn add_namespace(move options: notation.cloudflare.DurableObjectOptions)
     fn offer(move offer: Offer)
     /// The function whose main resource is `resource`.
     fn function(resource: str) -> Option<Function>
@@ -484,7 +484,7 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
         std.sync.Shared.with_mutex(run) { mut r => r.manifest.functions.push(move function) }
     }
 
-    fn add_namespace(move options: cloudflare.DurableObjectOptions) {
+    fn add_namespace(move options: notation.cloudflare.DurableObjectOptions) {
         std.sync.Shared.with_mutex(run) { mut r =>
             let id = options.id.clone()
             if r.manifest.namespaces.contains(id) {

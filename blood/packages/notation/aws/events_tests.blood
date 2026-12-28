@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 @derive(Lambda)
 priv fn upload(

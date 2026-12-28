@@ -14,7 +14,7 @@ describe.concurrent("flags", () => {
   test("a mistake prints the reason and the usage, and does nothing", async () => {
     await using project = await Project.create();
     const mistakes: [string, RegExp][] = [
-      ["", /^notation compile/],
+      ["", /^notation new/],
       ["deplyo", /unknown command: deplyo/],
       ["deploy extra", /unknown command: deploy extra/],
       ["destroy --yes", /unknown option --yes/],

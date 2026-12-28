@@ -14,29 +14,26 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test blood` | Run the built Blood CLI against a fake cloud                |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
-| `pok playground` | Run the private Blood playground on localhost               |
 
 ## Developing the Blood SDK
 
 Install Blood 0.0.23 and a C compiler. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
 
 ```sh
-cd blood
 blood pkg fetch
-blood check packages
-blood test packages
-blood test examples/orders
-blood test examples/shop
-blood lint packages
+blood check blood/packages
+blood test blood/packages
+blood test blood/examples/orders
+blood test blood/examples/shop
+blood lint blood/packages
 ```
 
-`blood test` compiles only what the tests reach, so `blood check packages` can fail when the tests pass. Run both.
+`blood test` compiles only what the tests reach, so `blood check blood/packages` can fail when the tests pass. Run both.
 
 The tests of the deploy engine run it against a simulated cloud and state store (`blood/packages/cli/world_tests.blood`). They draw random apps, change them, and make one call go wrong. By default they try 8 seeds. After a change to the engine, search more of them:
 
 ```sh
-cd blood
-blood test packages/cli/engine_tests.blood packages/cli/token_tests.blood --release --seeds 1000:400
+blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.blood --release --seeds 1000:400
 ```
 
 A failure prints the app, the change and what went wrong, with a command that replays it.
@@ -58,7 +55,7 @@ The tests are in `blood/test`. The setup builds the CLI, the simulator and a sma
 | `state.test.ts`      | State files that are damaged, or shared with other apps and programs             |
 | `agreement.test.ts`  | That `--engine blood` and `--engine typescript` plan and record the same         |
 | `flags.test.ts`      | Wrong flags, declarations and settings                                           |
-| `starter.test.ts`    | The app that `create-notation --blood` makes                                     |
+| `starter.test.ts`    | `blood/install.sh`, and the app that `notation new` makes                        |
 | `watch.test.ts`      | `notation watch` on edits that work, an edit that doesn't, and Ctrl-C            |
 
 `pok test slow blood` kills runs at more points, and in the middle of reads. Run it when you change the order in which the engine calls the cloud and writes its state. To run one file, pass its name to Vitest:
@@ -75,13 +72,11 @@ CI runs these tests, but not the slow ones.
 npx vitest run packages/resource/test/blood-agreement.property.test.ts --update
 ```
 
-The [Blood quickstart](blood/docs/core/quickstart.md) builds the native CLI and simulator. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
+The [Blood README](blood/README.md#work-on-this-checkout) shows how to build the native CLI and simulator. Blood users install both with `blood/install.sh`, which builds the latest `v*` tag, and their apps fetch `blood/packages/notation` from the same tag. The npm packages contain no Blood code. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.
 
-## Documentation and playground
+## Documentation
 
 `docs/site.ts` pairs the TypeScript pages in `docs/` with the Blood pages in `blood/docs/`. Give both pages the same path under their language root. When a topic has a different name, use `slugByLanguage` and `labelByLanguage` as in the migration guides.
-
-The playground and its guides in `blood/playground/` stay local. Run `pok playground` from the repository root and open [localhost:4700](http://localhost:4700). The editor saves changes to a copy of the shop in `blood/.out/playground/`. The terminal command `reset` discards those edits, the simulated data and the local deployment.
 
 ## Tests
 
@@ -226,11 +221,11 @@ The accounts need:
 - Cloudflare: a token with Edit on Workers Scripts, Workers R2 Storage, Workers
   KV Storage, Containers, Secrets Store, Vectorize, Artifacts, Access: Policies
   and Account API Tokens, and on DNS and Workers Routes of the test zone. It
-  also needs Tag Write, for the tags of R2 buckets, Queues Edit, for queues and
-  for the check for leftover queues that ends every test file, and Workers R2
-  Data Catalog Write, for the `R2Catalog` test. The account needs a workers.dev
-  subdomain, a Secrets Store, a Zero Trust organization and the Workers Paid
-  plan.
+  also needs Tag Write, for the tags of R2 buckets and queues, Queues Edit and
+  D1 Edit, for queues, for D1 databases and for the check for leftovers of both
+  that ends every test file, and Workers R2 Data Catalog Write, for the
+  `R2Catalog` test. The account needs a workers.dev subdomain, a Secrets Store,
+  a Zero Trust organization and the Workers Paid plan.
 - AWS: an IAM user with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.
@@ -249,29 +244,22 @@ Delete a repository in the Cloudflare registry with
 
 ## Publishing Packages
 
-Create a changeset for each change that needs a version bump.
+Create a changeset, when a change should result in a version bump:
 
-```sh
+```
 pok changeset
 ```
 
-On `main`, apply the changesets to the affected packages.
+From the main branch, consolidate changesets, bumping the versions of affected packages:
 
-```sh
+```
 pok version
 ```
 
-When a starter needs a new framework package, publish the framework first.
-For example, `create-notation` 0.6.0 installs `@notation/blood` when someone
-passes `--blood`. The release tool can't infer this dependency from the
-starter's manifest.
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
 
-```sh
-pok publish --packages framework
+Then publish every version that isn't on the NPM registry yet:
+
+```
 pok publish
 ```
-
-Wait for the first command to confirm that npm serves the framework packages.
-The second publishes the remaining versions, including `create-notation`.
-For releases where either group can go first, `pok publish` alone publishes
-every version missing from npm.

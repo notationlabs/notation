@@ -1,8 +1,8 @@
 namespace orders
 
 /// What happens to orders.
-@derive(aws.EventBus)
-@aws.EventBus(id: "order-events")
+@derive(notation.aws.EventBus)
+@notation.aws.EventBus(id: "order-events")
 pub service OrderEvents {
     fn order_placed(order: Order)
     fn order_shipped(shipment: Shipment)

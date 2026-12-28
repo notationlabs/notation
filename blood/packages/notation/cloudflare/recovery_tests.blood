@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // A Worker's forced delete, and the ID of a resource whose create lost its
 // answer.

@@ -2,14 +2,14 @@ namespace inventory
 
 /// The tests edit the app through INVENTORY, such as `visibility=60 without=mail`.
 /// One compiled program can then declare every version of the app.
-pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { cloudflare.NoAccount } {
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.NoAccount } {
     let edits = (std.sys.Env.var("INVENTORY") ?? "").split(" ")
     let app = notation.App {
         name: setting(edits, "app") ?? "inventory",
         default_stage: setting(edits, "default-stage") ?? "dev",
         typescript_cli: std.sys.Env.var("NOTATION_TYPESCRIPT_CLI") ?? "",
     }
-    provide { aws.Provider.Program, cloudflare.Provider.Program, notation.Infra.Program(app) } {
+    provide { notation.aws.Provider.Program, notation.cloudflare.Provider.Program, notation.Infra.Program(app) } {
         infra(edits)
     }
 }
@@ -34,20 +34,20 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
     !edits.contains("without=$part")
 }
 
-priv fn infra(edits: Vec<str>) needs { aws.Infra, cloudflare.Infra } {
+priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
     if has(edits, "jobs") {
         let fifo: Option<bool> = if edits.contains("fifo") { .Some(true) } else { .None }
-        let failed = aws.queue<str>(id: "failed", fifo: fifo)
-        let jobs = aws.queue<str>(
+        let failed = notation.aws.queue<str>(id: "failed", fifo: fifo)
+        let jobs = notation.aws.queue<str>(
             id: "jobs", fifo: fifo, visibility_timeout: .Some(number(edits, "visibility", 30)),
         )
         jobs.dead_letters(failed, after: number(edits, "tries", 3))
     }
     if has(edits, "audit") {
-        let _ = aws.event_bus(id: "audit")
+        let _ = notation.aws.event_bus(id: "audit")
     }
     if has(edits, "settings") {
-        let settings = cloudflare.kv_namespace(
+        let settings = notation.cloudflare.kv_namespace(
             id: "settings", title: setting(edits, "title") ?? "inventory-settings",
         )
         settings.value("greeting", setting(edits, "key") ?? "greeting", setting(edits, "greeting") ?? "hello")
@@ -56,14 +56,14 @@ priv fn infra(edits: Vec<str>) needs { aws.Infra, cloudflare.Infra } {
         }
     }
     if has(edits, "mail") {
-        let _ = cloudflare.queue(
+        let _ = notation.cloudflare.queue(
             id: "mail", name: setting(edits, "mail") ?? "inventory-mail", delivery_delay: number(edits, "delay", 0),
         )
     }
     if has(edits, "photos") {
-        let _ = cloudflare.r2_bucket(id: "photos", name: setting(edits, "photos") ?? "inventory-photos")
+        let _ = notation.cloudflare.r2_bucket(id: "photos", name: setting(edits, "photos") ?? "inventory-photos")
     }
     if edits.contains("twice") {
-        let _ = aws.event_bus(id: "audit")
+        let _ = notation.aws.event_bus(id: "audit")
     }
 }

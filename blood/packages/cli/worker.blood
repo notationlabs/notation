@@ -57,7 +57,7 @@ priv fn build_worker(function: notation.Function, wanted: notation.Manifest) nee
         std.sys.write_text("$dir/package.blood", """
 Package {
     name: "$name"
-    deps: [Dep { name: "$package" }, Dep { name: "notation" }]
+    deps: [Dep { name: "$package", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
     ffi: Ffi {
         symbols: ${std.json.encode(symbols)}
         common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
@@ -68,7 +68,7 @@ Package {
         command("blood", [
             "build", name.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", wasm.clone(),
         ])?
-        let modules = cloudflare.worker_script.modules(host, std.sys.Fs.read(wasm)?)
+        let modules = notation.cloudflare.worker_script.modules(host, std.sys.Fs.read(wasm)?)
         std.sys.write_text(file, modules)?
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not build $file" },
@@ -95,13 +95,13 @@ priv fn read_input(size: u64) -> str needs { Host } {
     (move bytes).into_str() ?? ""
 }
 
-priv layer Environment: cloudflare.Env needs { Host } {
+priv layer Environment: notation.cloudflare.Env needs { Host } {
     fn invoke(binding: str, operation: str, payload: str) -> str {
         read_input(Host.invoke(binding, operation, payload).to_u64())
     }
 }
 
-priv layer Store: cloudflare.Storage needs { Host } {
+priv layer Store: notation.cloudflare.Storage needs { Host } {
     fn invoke(operation: str, payload: str) -> str {
         read_input(Host.invoke("", operation, payload).to_u64())
     }
@@ -113,9 +113,9 @@ priv layer Store: cloudflare.Storage needs { Host } {
 priv fn entry_point(symbol: str, function: notation.Function) -> str {
     let layers: Vec<str> = ["Environment"]
     for need in function.needs {
-        if need == "cloudflare.Storage" {
+        if need == "notation.cloudflare.Storage" {
             layers.push("Store")
-        } else if need != "cloudflare.Env" {
+        } else if need != "notation.cloudflare.Env" {
             layers.push("$need.Live")
         }
     }

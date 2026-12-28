@@ -1,12 +1,12 @@
-namespace aws.sqs_queue
+namespace notation.aws.sqs_queue
 
 /// Keeps the bodies of the calls.
-priv layer Client.Kept(move bodies: std.sync.Shared<std.sync.Mutex<Vec<str>>>): aws.Client {
+priv layer Client.Kept(move bodies: std.sync.Shared<std.sync.Mutex<Vec<str>>>): notation.aws.Client {
     fn aws_region() -> str { "eu-west-1" }
 
-    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+    fn send(call: notation.aws.Call) -> notation.aws.Answer fails { notation.Fault } {
         std.sync.Shared.with_mutex(bodies) { mut b => b.push(call.body.clone()) }
-        aws.Answer { status: 200, error: "", body: "{}" }
+        notation.aws.Answer { status: 200, error: "", body: "{}" }
     }
 
     fn wait(milliseconds: u64) {}

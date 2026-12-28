@@ -1,4 +1,4 @@
-namespace cloudflare.r2_bucket
+namespace notation.cloudflare.r2_bucket
 
 // TypeScript: packages/cloudflare/src/resources/r2/{r2-bucket,bucket-lag}.ts
 
@@ -27,10 +27,10 @@ pub fn call(
     method: str,
     rest: str,
     body: std.json.Value,
-) -> cloudflare.Call fails { notation.Fault } {
-    cloudflare.Call {
+) -> notation.cloudflare.Call fails { notation.Fault } {
+    notation.cloudflare.Call {
         method: method.clone(),
-        path: "${cloudflare.account_path(i)?}/r2/buckets/${cloudflare.segment(i.text("BucketName"))?}$rest",
+        path: "${notation.cloudflare.account_path(i)?}/r2/buckets/${notation.cloudflare.segment(i.text("BucketName"))?}$rest",
         headers: [jurisdiction(i)],
         body: if body.is_null() { "" } else { body.encode() },
     }
@@ -39,9 +39,9 @@ pub fn call(
 /// Makes a call for a part of a bucket that can be new. For some seconds after
 /// the bucket's create, Cloudflare can answer that it doesn't exist. Such a call
 /// changed nothing, so this makes it again for about a minute.
-pub fn ask_new(call: cloudflare.Call, pending: str = "10006") -> std.json.Value needs { cloudflare.Client } fails { cloudflare.Failure } {
+pub fn ask_new(call: notation.cloudflare.Call, pending: str = "10006") -> std.json.Value needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
     for _ in 1..notation.MAX_OPERATION_ATTEMPTS {
-        match (try cloudflare.ask(call)) {
+        match (try notation.cloudflare.ask(call)) {
             .Ok(result) => return result.clone(),
             .Err(failure) => {
                 if failure.code != pending {
@@ -49,9 +49,9 @@ pub fn ask_new(call: cloudflare.Call, pending: str = "10006") -> std.json.Value 
                 }
             },
         }
-        cloudflare.Client.wait(2000)
+        notation.cloudflare.Client.wait(2000)
     }
-    cloudflare.ask(call)?
+    notation.cloudflare.ask(call)?
 }
 
 priv fn taken(i: notation.Instance) -> notation.Fault {
@@ -60,37 +60,37 @@ priv fn taken(i: notation.Instance) -> notation.Fault {
 
 /// Refuses a name that is there already, and doesn't fail with `Exists`, as the
 /// bucket may belong to something that Notation doesn't manage.
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    match (try cloudflare.api(call(i, "GET", "", .Null)?)) {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    match (try notation.cloudflare.api(call(i, "GET", "", .Null)?)) {
         .Ok(_) => fail taken(i),
         // No create went out, so the engine must not take the bucket over.
         .Err(.NotFound(_)) => (),
         .Err(fault) => fail .Refused(fault.message()),
     }
-    let hint = cloudflare.param(i, "LocationHint")
+    let hint = notation.cloudflare.param(i, "LocationHint")
     if hint.as_str() is .Some(text) {
         hint = notation.value(std.text.lower(text))
     }
-    let request = cloudflare.Call {
+    let request = notation.cloudflare.Call {
         method: "POST",
-        path: "${cloudflare.account_path(i)?}/r2/buckets",
+        path: "${notation.cloudflare.account_path(i)?}/r2/buckets",
         headers: [jurisdiction(i)],
-        body: cloudflare.object([
+        body: notation.cloudflare.object([
             ("name", notation.value(i.text("BucketName"))),
             ("locationHint", hint),
-            ("storageClass", cloudflare.param(i, "StorageClass")),
+            ("storageClass", notation.cloudflare.param(i, "StorageClass")),
         ]).encode(),
     }
-    let _ = cloudflare.ask(request) catch {
-        cloudflare.Failure { fault, code } => fail if code == "10004" { taken(i) } else { fault },
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { fault, code } => fail if code == "10004" { taken(i) } else { fault },
     }
     Map.new()
 }
 
 /// Leaves out the location hint, as Cloudflare can place the bucket elsewhere.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let bucket = cloudflare.api(call(i, "GET", "", .Null)?)?
-    let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let bucket = notation.cloudflare.api(call(i, "GET", "", .Null)?)?
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
     let class = notation.at(bucket, "storage_class").as_str() ?? "Standard"
     out.insert("StorageClass", notation.value(class))
     out
@@ -98,20 +98,20 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare
 
 /// Changes the storage class of new objects. A changed location hint doesn't
 /// move a bucket, so it does nothing.
-pub fn update(i: notation.Instance, changed: Vec<str>) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
     if !changed.contains("StorageClass") {
         return
     }
     let request = call(i, "PATCH", "", .Null)?
-    let class = cloudflare.param(i, "StorageClass").as_str() ?? "Standard"
+    let class = notation.cloudflare.param(i, "StorageClass").as_str() ?? "Standard"
     request.headers.push("cf-r2-storage-class: $class")
-    let _ = cloudflare.api(request)?
+    let _ = notation.cloudflare.api(request)?
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let request = call(i, "DELETE", "", .Null)?
-    let _ = cloudflare.ask(request) catch {
-        cloudflare.Failure { fault, code } => fail if code == "10008" {
+    let _ = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { fault, code } => fail if code == "10008" {
             notation.Fault.Refused("The bucket ${i.text("BucketName")} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.")
         } else {
             fault
@@ -158,22 +158,22 @@ pub fn renamed(value: std.json.Value, format: RuleFormat) -> std.json.Value {
 /// settings. Check ownership on every attempt, including after propagation
 /// delays. An unanswered GET cannot have created the resource.
 pub fn claim(
-    check: cloudflare.Call,
-    change: cloudflare.Call,
+    check: notation.cloudflare.Call,
+    change: notation.cloudflare.Call,
     conflict: str,
     empty: fn(std.json.Value) -> bool,
     missing: Vec<str> = [],
     pending: str = "10006",
     match_etag: bool = false,
-) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     for attempt in 0..notation.MAX_OPERATION_ATTEMPTS {
         let retry = attempt + 1 < notation.MAX_OPERATION_ATTEMPTS
         let request = change.clone()
-        let previous: Option<std.json.Value> = match (try cloudflare.ask(check)) {
+        let previous: Option<std.json.Value> = match (try notation.cloudflare.ask(check)) {
             .Ok(value) => .Some(value.clone()),
             .Err(error) if missing.contains(error.code) => .None,
             .Err(error) if error.code == pending && retry => {
-                cloudflare.Client.wait(2000)
+                notation.cloudflare.Client.wait(2000)
                 continue
             },
             .Err(error) => fail .Refused(error.fault.message()),
@@ -188,13 +188,13 @@ pub fn claim(
                 request.headers.push("If-Match: $etag")
             }
         }
-        let _ = cloudflare.ask(request) catch {
-            cloudflare.Failure { code, .. } if code == pending && retry => {
-                cloudflare.Client.wait(2000)
+        let _ = notation.cloudflare.ask(request) catch {
+            notation.cloudflare.Failure { code, .. } if code == pending && retry => {
+                notation.cloudflare.Client.wait(2000)
                 continue
             },
-            cloudflare.Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
-            cloudflare.Failure { fault, .. } => fail fault,
+            notation.cloudflare.Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
+            notation.cloudflare.Failure { fault, .. } => fail fault,
         }
         return Map.new()
     }

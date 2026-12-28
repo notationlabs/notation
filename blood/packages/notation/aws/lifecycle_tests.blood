@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // Every AWS type against a scripted account: what a read reports for a resource
 // that is there, and what each operation reports when a call of it gets no

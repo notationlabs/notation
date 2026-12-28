@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/r2/{r2-cors-policy,r2-bucket-lock-configuration}.ts
 

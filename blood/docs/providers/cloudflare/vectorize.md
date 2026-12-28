@@ -6,12 +6,12 @@ Deploying Vectorize resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE
 
 ## Declare an index
 
-Call `cloudflare.vectorize_index` inside an infrastructure function that `needs { cloudflare.Infra }`:
+Call `notation.cloudflare.vectorize_index` inside an infrastructure function that `needs { notation.cloudflare.Infra }`:
 
 ```blood [infra/search.blood]
-pub fn declare_search() needs { cloudflare.Infra } {
+pub fn declare_search() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let products = cloudflare.vectorize_index(
+    let products = notation.cloudflare.vectorize_index(
         id: "index:products",
         name: "$prefix--products",
         description: .Some("Embeddings of product descriptions"),
@@ -37,7 +37,7 @@ Set `dimensions` to match the output length of your embedding model. The metric 
 Instead of setting dimensions and metric manually, pass `.Preset` to match a supported embedding model:
 
 ```blood [infra/search.blood]
-let articles = cloudflare.vectorize_index(
+let articles = notation.cloudflare.vectorize_index(
     id: "index:articles",
     name: "$prefix--articles",
     config: .Preset("@cf/baai/bge-base-en-v1.5"),
@@ -103,7 +103,7 @@ Removing an index declaration or running `notation destroy --live` deletes the i
 
 ### VectorizeIndex
 
-`cloudflare.vectorize_index(options: VectorizeOptions) -> VectorIndex` declares `cloudflare/vectorize/VectorizeIndex`, deriving `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and returning a handle with `index.name()` exposing `IndexName`:
+`notation.cloudflare.vectorize_index(options: VectorizeOptions) -> VectorIndex` declares `cloudflare/vectorize/VectorizeIndex`, deriving `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and returning a handle with `index.name()` exposing `IndexName`:
 
 | Option | Description |
 | :--- | :--- |

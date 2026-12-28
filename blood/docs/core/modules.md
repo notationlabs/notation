@@ -9,7 +9,7 @@ This AWS example pairs shared types and a queue service with a handler in `runti
 ```blood [runtime/checkout.blood]
 namespace shop.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {
@@ -24,9 +24,9 @@ pub fn checkout(
 ```blood [infra/shop.blood]
 namespace shop
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
-    let api = aws.api(id: "shop")
+    let api = notation.aws.api(id: "shop")
     api.post("/orders", runtime.checkout.lambda())
 }
 ```
@@ -50,8 +50,8 @@ pub struct Receipt {
 ```blood [shared/services.blood]
 namespace shop
 
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: Order)
 }
@@ -65,8 +65,8 @@ Deploy organizes files by convention across three directories:
 
 | Directory | Description |
 | :--- | :--- |
-| `infra/` | Declares APIs, queues, namespaces, routes, and permissions using `aws.Infra` or `cloudflare.Infra` |
-| `runtime/` | Defines handler functions derived with `aws.Lambda` or `cloudflare.Worker` |
+| `infra/` | Declares APIs, queues, namespaces, routes, and permissions using `notation.aws.Infra` or `notation.cloudflare.Infra` |
+| `runtime/` | Defines handler functions derived with `notation.aws.Lambda` or `notation.cloudflare.Worker` |
 | `shared/` | Holds JSON structs, error types, service interfaces, and pure helpers shared by both |
 
 ## Namespaces and default IDs
@@ -78,14 +78,14 @@ Multiple files can share a namespace, and multiple handlers can live in one file
 ```blood [runtime/views.blood]
 namespace shop.runtime.views
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn record(visit: shop.Visit) -> u64 needs { shop.ViewCounts } {
     let total = (shop.ViewCounts.get(visit.page) ?? 0) + 1
     shop.ViewCounts.put(visit.page, total)
     total
 }
 
-@derive(cloudflare.Worker)
+@derive(notation.cloudflare.Worker)
 pub fn count(page: str) -> u64 needs { shop.ViewCounts.Read } {
     shop.ViewCounts.Read.get(page) ?? 0
 }
@@ -100,15 +100,15 @@ Several handlers can share the same backing resource while exposing narrower cap
 ```blood [shared/services.blood]
 namespace shop
 
-@derive(cloudflare.Kv)
-@cloudflare.Kv(id: "view-counts")
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
 pub service ViewCounts {
     fn get(page: str) -> Option<u64>
     fn put(page: str, count: u64)
 }
 
-@derive(cloudflare.Kv)
-@cloudflare.Kv(id: "view-counts")
+@derive(notation.cloudflare.Kv)
+@notation.cloudflare.Kv(id: "view-counts")
 pub service ViewCounts.Read {
     fn get(page: str) -> Option<u64>
 }
@@ -120,7 +120,7 @@ Declare the namespace once with `ViewCounts.kv()`. Both handlers bind to the sam
 
 The declaration program runs on the machine invoking the CLI and collects your resource graph. Each deployed Lambda or Worker is a separate compiled program rooted at its generated `<fn>.handle` entry point, providing live layers for every service listed in the handler's `needs` clause.
 
-Handlers can only request application services plus the runtime environment service for their platform (`aws.Env` for Lambda, `cloudflare.Env` for Workers). Infrastructure services such as `aws.Infra` or `cloudflare.Infra` cannot appear in a handler's `needs` clause.
+Handlers can only request application services plus the runtime environment service for their platform (`notation.aws.Env` for Lambda, `notation.cloudflare.Env` for Workers). Infrastructure services such as `notation.aws.Infra` or `notation.cloudflare.Infra` cannot appear in a handler's `needs` clause.
 
 ## Passing deploy values
 
@@ -139,19 +139,19 @@ let checkout = runtime.checkout.lambda_with(
 ```
 
 ```blood [runtime/checkout.blood (AWS)]
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
-) -> shop.Receipt needs { shop.Orders, aws.Env } fails { aws.MissingVariable } {
-    let prefix = aws.Env.get("ORDER_PREFIX")?
+) -> shop.Receipt needs { shop.Orders, notation.aws.Env } fails { notation.aws.MissingVariable } {
+    let prefix = notation.aws.Env.get("ORDER_PREFIX")?
     shop.Orders.send(order)
     shop.Receipt { item: "$prefix-${order.item}", status: "accepted" }
 }
 ```
 
 ```blood [infra/api.blood (Cloudflare)]
-let cache = cloudflare.kv_namespace(id: "orders-cache", title: "orders-cache")
-let options = cloudflare.WorkerOptions {
+let cache = notation.cloudflare.kv_namespace(id: "orders-cache", title: "orders-cache")
+let options = notation.cloudflare.WorkerOptions {
     compatibility_date: .{ year: 2026, month: 10, day: 12 },
     bindings: [
         ("ORDERS_CACHE", .Kv(cache)),
@@ -162,12 +162,12 @@ runtime.api.worker(options)
 ```
 
 ```blood [runtime/api.blood (Cloudflare)]
-@derive(cloudflare.Worker)
-pub fn api(key: str) -> Option<str> needs { cloudflare.Env } fails { cloudflare.BadBinding } {
-    cloudflare.kv_get("ORDERS_CACHE", key)?
+@derive(notation.cloudflare.Worker)
+pub fn api(key: str) -> Option<str> needs { notation.cloudflare.Env } fails { notation.cloudflare.BadBinding } {
+    notation.cloudflare.kv_get("ORDERS_CACHE", key)?
 }
 ```
 
 ::
 
-On AWS, `aws.Env.get` reads only variables declared for that function. During local simulation, `aws.Env.Sim` returns `.Text` values and stops if a handler requests an undeployed `.Output` value.
+On AWS, `notation.aws.Env.get` reads only variables declared for that function. During local simulation, `notation.aws.Env.Sim` returns `.Text` values and stops if a handler requests an undeployed `.Output` value.

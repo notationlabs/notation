@@ -4,7 +4,7 @@
 
 ## Usage
 
-Run `sim` through your project's script runner:
+Run `sim` in the folder of your app:
 
 | Command | Behavior |
 | :--- | :--- |
@@ -40,9 +40,9 @@ A path starting with `/` targets an API Gateway route. Supported methods are `GE
 Send a query, a JSON payload, and a request header:
 
 ```sh [Terminal]
-@pm.run("sim", "GET '/prices/tea?quantity=2'")
-@pm.run("sim", "POST /orders '{\"id\":\"1\",\"item\":\"tea\"}'")
-@pm.run("sim", "GET /orders -H 'X-Tenant: acme'")
+sim GET '/prices/tea?quantity=2'
+sim POST /orders '{"id":"1","item":"tea"}'
+sim GET /orders -H 'X-Tenant: acme'
 ```
 
 A route without a `{proxy+}` catch-all segment is chosen before any route with one. After that, static path segments rank above `{param}` parameters. If two APIs tie on the same route, `sim` asks you to pass `--api <id>`.
@@ -59,13 +59,13 @@ A route without a `{proxy+}` catch-all segment is chosen before any route with o
 Call a queue consumer directly by its function ID to exercise the handler once:
 
 ```sh [Terminal]
-@pm.run("sim", "ship '{\"id\":\"1\",\"item\":\"tea\"}'")
+sim ship '{"id":"1","item":"tea"}'
 ```
 
 To exercise queue delivery, retries, and dead-letter routing, call the producer route that sends to the queue:
 
 ```sh [Terminal]
-@pm.run("sim", "POST /orders '{\"id\":\"1\",\"item\":\"tea\"}'")
+sim POST /orders '{"id":"1","item":"tea"}'
 ```
 
 When a handler sends a message to a queue, `sim` delivers it to the function with an enabled event source mapping on that queue. If two functions read the same queue, `sim` stops with an error, because SQS gives each message to only one of them. If a consumer fails, `sim` retries immediately up to the queue's configured `maxReceiveCount` and prints `retry <queue> <attempt> of <max>`. After the final attempt, `sim` delivers the message to the dead-letter queue and prints `move <dlq> <body>`.
@@ -77,7 +77,7 @@ Without a dead-letter redrive policy, `sim` prints `retry <queue> until the mess
 Supply simulated claims as a JSON object when testing a route with a JWT authorizer:
 
 ```sh [Terminal]
-@pm.run("sim", "GET /profile --claims '{\"sub\":\"ann\",\"cognito:groups\":[\"members\"]}'")
+sim GET /profile --claims '{"sub":"ann","cognito:groups":["members"]}'
 ```
 
 Claim values can be strings, numbers, booleans, or arrays of strings. Arrays are formatted as bracketed space-separated strings to match API Gateway HTTP API payloads. Null values and nested objects are rejected.
@@ -93,8 +93,8 @@ Claim values can be strings, numbers, booleans, or arrays of strings. Arrays are
 Publish an event to the default bus or a named bus, or trigger a schedule directly:
 
 ```sh [Terminal]
-@pm.run("sim", "event default '{\"source\":\"aws.s3\",\"detail-type\":\"Object Created\",\"detail\":{\"object\":{\"key\":\"invoice.pdf\"}}}'")
-@pm.run("sim", "tick digest 2030-12-24T09:00:00Z")
+sim event default '{"source":"aws.s3","detail-type":"Object Created","detail":{"object":{"key":"invoice.pdf"}}}'
+sim tick digest 2030-12-24T09:00:00Z
 ```
 
 For `event`, the bus name `default` targets the default bus and any other name targets a named bus. The JSON payload must include `source`, `detail-type`, and `detail`. `sim` fills in `version`, `id`, `account`, `region`, `time`, and `resources` before matching enabled rules.
@@ -110,12 +110,12 @@ For `tick`, the RFC 3339 timestamp is optional and defaults to the current wall 
 A target that does not start with `/` routes to a Worker or Durable Object by its declared ID:
 
 ```sh [Terminal]
-@pm.run("sim", "POST views-record '{\"page\":\"/\"}'")
-@pm.run("sim", "GET 'views-count?page=/'")
-@pm.run("sim", "rpc:service:add '[20,22]'")
-@pm.run("sim", "GET object:visits:alice/")
-@pm.run("sim", "rpc:object:visits:alice:seen '[]'")
-@pm.run("sim", "tail:logger '[{\"outcome\":\"ok\",\"logs\":[],\"exceptions\":[]}]'")
+sim POST views-record '{"page":"/"}'
+sim GET 'views-count?page=/'
+sim rpc:service:add '[20,22]'
+sim GET object:visits:alice/
+sim rpc:object:visits:alice:seen '[]'
+sim tail:logger '[{"outcome":"ok","logs":[],"exceptions":[]}]'
 ```
 
 RPC calls and `tail` calls require a JSON array argument. For Durable Objects, the object name follows the namespace ID (`object:<namespace>:<name>`). Fetch and RPC handlers on the same named object share that object's stored keys.

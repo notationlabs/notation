@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/cli",
-  "version": "0.39.1",
+  "version": "0.40.0",
   "files": [
     "bin",
     "dist",
@@ -17,7 +17,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts packages/cli/"
+    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --dir ."
   },
   "dependencies": {
     "@notation/build": "workspace:*",

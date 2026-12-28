@@ -2,23 +2,24 @@
 
 Notation Deploy ships a native `notation` binary that builds, previews, deploys, and inspects Blood applications – and can also run TypeScript projects configured with `notation.config.ts`. Every command isolates state per stage and chooses human-readable or JSON output automatically.
 
-## Project setup
+## Install
 
-Create a project with `create-notation --blood` so your workspace includes `@notation/blood`, the native tools under `.notation/sdk`, and npm scripts wired to run inside `app/`:
+The install script builds `notation` and [`sim`](./sim.md) from source, and puts them in `~/.notation/bin`:
 
 ```sh [Terminal]
-@pm.dlx("create-notation@latest orders --blood")
+curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.notation/bin:$PATH"
+```
+
+Pass a version to install a specific release, such as `sh install.sh v0.40.0`. Use the same version for the package `notation` in your `package.blood`. `notation new` does this for you:
+
+```sh [Terminal]
+notation new orders
 cd orders
 ```
 
-The generated `package.json` includes a `notation` script that runs `cd app && ../.notation/sdk/bin/notation`, plus shorthands such as `plan`, `deploy`, `destroy`, `compile`, `watch`, `dashboard`, `viz`, and `sim`. Run CLI commands through the script:
-
-```sh [Terminal]
-@pm.run("notation", "state deploy --live")
-@pm.run("notation", "plan --stage prod --live")
-```
-
-For apps using a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first `plan` so the store URL is recorded in `app/main.blood`. Do not run `npx notation` or `@pm.dlx("notation")` – the npm package named `notation` is a different project.
+If your app has a [shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first live plan so that `main.blood` has the URL of the store.
 
 ## Commands
 
@@ -26,6 +27,7 @@ The native `notation` binary exposes these commands:
 
 | Command | Purpose |
 | :--- | :--- |
+| `notation new <dir>` | Creates an app with an API and a Lambda function |
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and reconciles resources to match your code |
 | [`notation state deploy`](./state-deploy.md) | Provisions or upgrades a managed shared state Worker without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying resources |
@@ -81,7 +83,7 @@ Without `--config`, the CLI searches upward from your working directory for `not
 Pass `--config` to target an app outside your current directory:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --config apps/orders/package.blood --stage prod --live")
+notation plan --config apps/orders/package.blood --stage prod --live
 ```
 
 If `NOTATION_DATABASE_PATH` is a relative path other than `:memory:`, the CLI resolves it against your original working directory before switching into the project directory. `plan` preserves `--config` in follow-up `deploy` commands it prints.
@@ -91,7 +93,7 @@ If `NOTATION_DATABASE_PATH` is a relative path other than `:memory:`, the CLI re
 Every deployment targets `<app>:<stage>`. Pass `--stage <name>` to override `default_stage`:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --stage prod --live")
+notation deploy --stage prod --live
 ```
 
 Both app and stage names must be name-safe: 1 to 32 lowercase ASCII letters, digits, or single hyphens, with no leading, trailing, or double hyphens. If neither `--stage` nor `default_stage` is set, the command exits with code `1`.
@@ -101,14 +103,20 @@ Both app and stage names must be name-safe: 1 to 32 lowercase ASCII letters, dig
 The default engine is `blood`. To run a live `plan`, `deploy`, `destroy`, or `watch` using the TypeScript reconciler instead, pass `--engine typescript` together with `--live`:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live --engine typescript")
+notation plan --stage prod --live --engine typescript
 ```
 
 The project language controls how declarations are evaluated; `--engine` selects which reconciler applies them. See [Moving from TypeScript](../core/moving-from-typescript.md) for parity details.
 
 ## Node.js companion features
 
-Core Blood commands, local SQLite state, and direct AWS and Cloudflare provider calls run natively without Node.js. A starter project sets `typescript_cli` in `app/main.blood` so the native CLI can delegate specific features to `@notation/cli` on Node.js 22.13 or newer:
+Core Blood commands, local SQLite state, and direct AWS and Cloudflare provider calls run natively without Node.js. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+
+```sh [Terminal]
+@pm.add("@notation/cli @notation/aws @notation/cloudflare")
+```
+
+pnpm links packages into `node_modules`, and Blood refuses links beside its source files. With pnpm, [put the Blood files in a folder of their own](../core/project-config.md#keep-both-languages-in-the-same-project).
 
 | Feature | Role of Node.js |
 | :--- | :--- |
@@ -120,7 +128,7 @@ Core Blood commands, local SQLite state, and direct AWS and Cloudflare provider 
 | Installed providers | Loads third-party resource classes and stateless drivers |
 | Dashboard | Serves the local inspection UI |
 
-For Blood apps, set `typescript_cli` relative to the package directory, such as `"../node_modules/.bin/notation"`.
+The CLI looks for `node_modules/.bin/notation` in the folder of `package.blood`. If the packages are somewhere else, set `typescript_cli` in `notation.App`.
 
 ## Output formatting
 
@@ -135,7 +143,7 @@ Pass `--json` for structured output (`Plan` JSON for `plan`, `{ "url": ... }` fo
 In JSON mode, banners and warnings go to `stderr` so `stdout` stays valid JSON. Invoke the binary directly from `app/` so package manager output does not mix into `stdout`:
 
 ```sh [Terminal]
-./.notation/sdk/bin/notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
+notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
 ```
 
 During `deploy --json` and `destroy --json`, each event line on `stdout` carries `"version": 1`:

@@ -3,7 +3,7 @@ namespace notation
 // packages/resource/test/blood-agreement.property.test.ts writes the cases,
 // with the answers that TypeScript gives.
 
-priv const CORPUS: str = "packages/notation/agreement.jsonl"
+priv const CORPUS: str = "blood/packages/notation/agreement.jsonl"
 
 /// Reads the cases when the tests run in the workspace or in one of its packages.
 priv fn corpus() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {

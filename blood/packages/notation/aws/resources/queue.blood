@@ -1,4 +1,4 @@
-namespace aws.sqs_queue
+namespace notation.aws.sqs_queue
 
 // TypeScript: packages/aws/src/resources/sqs/queue.ts
 
@@ -39,8 +39,8 @@ priv fn default_of(name: str) -> str {
 priv fn sqs(
     operation: str,
     params: Map<str, std.json.Value>,
-) -> std.json.Value needs { aws.Client } fails { notation.Fault } {
-    aws.json_call("sqs", "1.0", "AmazonSQS.$operation", params)?
+) -> std.json.Value needs { notation.aws.Client } fails { notation.Fault } {
+    notation.aws.json_call("sqs", "1.0", "AmazonSQS.$operation", params)?
 }
 
 /// SQS takes every attribute as text.
@@ -48,7 +48,7 @@ priv fn attribute(value: std.json.Value) -> std.json.Value {
     notation.value(value.as_str() ?? value.encode())
 }
 
-pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let url = notation.at(sqs("GetQueueUrl", notation.pick(i.params, ["QueueName"]))?, "QueueUrl")
     if url.is_null() {
         fail .NotFound("No SQS queue named ${i.text("QueueName")}")
@@ -66,7 +66,7 @@ priv fn fifo(i: notation.Instance) -> bool fails { notation.Fault } {
     enabled
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let is_fifo = fifo(i)?
     if is_fifo != i.text("QueueName").ends_with(".fifo") {
         fail .Refused("The name ${i.text("QueueName")} must end in .fifo exactly when the queue is FIFO")
@@ -97,7 +97,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Clie
     notation.pick(notation.members(sqs("CreateQueue", params)?), ["QueueUrl"])
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let query: Map<str, std.json.Value> = Map.new()
     query.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
     let all: Vec<str> = ["All"]
@@ -122,7 +122,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     out
 }
 
-pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
     let attributes: Map<str, std.json.Value> = Map.new()
     let is_fifo = fifo(i)?
     let only_fifo: Vec<str> = ["ContentBasedDeduplication", "DeduplicationScope", "FifoThroughputLimit"]
@@ -142,7 +142,7 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fail
     let _ = sqs("SetQueueAttributes", params)?
 }
 
-pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let params: Map<str, std.json.Value> = Map.new()
     params.insert("QueueUrl", i.get("QueueUrl") ?? .Null)
     let _ = sqs("DeleteQueue", params)?

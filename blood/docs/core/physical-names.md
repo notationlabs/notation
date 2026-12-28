@@ -13,7 +13,7 @@ Declare resources with stable logical IDs rather than embedding stage names manu
 ```blood [infra/orders.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let _ = Orders.queue()
     let _ = Ledger.queue_with(fifo: .Some(true))
 }
@@ -22,7 +22,7 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/orders.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let _ = runtime.orders.worker(
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
     )
@@ -76,11 +76,11 @@ Read `notation.Infra.app()` and `notation.Infra.stage()` to include the app and 
 ```blood [infra/storage.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let app = notation.Infra.app()
     let stage = notation.Infra.stage()
 
-    let _ = cloudflare.r2_bucket(
+    let _ = notation.cloudflare.r2_bucket(
         id: "bucket:receipts",
         name: "$app--$stage--receipts",
         jurisdiction: .Default,

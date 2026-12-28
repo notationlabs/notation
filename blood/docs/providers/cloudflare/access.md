@@ -1,6 +1,6 @@
 # Access
 
-Cloudflare Access protects applications with login rules. Use `cloudflare.access_policy` to manage reusable Access policies that one or more applications can share. Notation Deploy manages the policy itself and leaves Access applications and policy attachments to you.
+Cloudflare Access protects applications with login rules. Use `notation.cloudflare.access_policy` to manage reusable Access policies that one or more applications can share. Notation Deploy manages the policy itself and leaves Access applications and policy attachments to you.
 
 Grant `CLOUDFLARE_API_TOKEN` the **Access: Policies Write** permission on the account (see [Cloudflare Overview](./overview.md)).
 
@@ -11,8 +11,8 @@ This policy allows visitors with an `example.com` email address, blocks one cont
 ```blood [infra/access.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
-    let staff = cloudflare.access_policy(
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let staff = notation.cloudflare.access_policy(
         id: "policy:staff",
         name: "orders--dev--staff",
         decision: .Allow,
@@ -23,7 +23,7 @@ pub fn infra() needs { cloudflare.Infra } {
 }
 ```
 
-`cloudflare.access_policy` returns a `notation.Output` for `PolicyId`. Keep `id` stable across deployments. `name` is the dashboard label, up to 150 UTF-8 bytes, and Cloudflare allows duplicate names.
+`notation.cloudflare.access_policy` returns a `notation.Output` for `PolicyId`. Keep `id` stable across deployments. `name` is the dashboard label, up to 150 UTF-8 bytes, and Cloudflare allows duplicate names.
 
 A policy has no effect until you attach it to an application in the Cloudflare dashboard or through the [Cloudflare Access API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/).
 
@@ -40,10 +40,10 @@ In the Cloudflare dashboard, `.Deny` appears as **Block** and `.NonIdentity` app
 
 ## Filter visitors with rules
 
-Pass variants of `cloudflare.AccessRule` in `include`, `exclude`, and `require`. Use `.Some(value)` or `.None` for optional fields such as `team`, `account_id`, and optional `identity_provider_id` values.
+Pass variants of `notation.cloudflare.AccessRule` in `include`, `exclude`, and `require`. Use `.Some(value)` or `.None` for optional fields such as `team`, `account_id`, and optional `identity_provider_id` values.
 
 ```blood [infra/access.blood]
-let ci = cloudflare.access_policy(
+let ci = notation.cloudflare.access_policy(
     id: "policy:ci",
     name: "orders--prod--ci",
     decision: .NonIdentity,
@@ -69,7 +69,7 @@ Cloudflare accepts nonexistent IDs for Gateway lists, device posture checks, and
 An `.Allow` policy can prompt visitors for a reason and require approval before opening a session:
 
 ```blood [infra/access.blood]
-let production = cloudflare.access_policy(
+let production = notation.cloudflare.access_policy(
     id: "policy:production",
     name: "orders--prod--operations",
     decision: .Allow,
@@ -90,10 +90,10 @@ Only `.Allow` policies can set `purpose_justification_required: true`. Setting `
 
 ## Restrict SSH and RDP sessions
 
-For Cloudflare infrastructure applications, pass `ssh` and `rdp` rules on `cloudflare.access_policy`:
+For Cloudflare infrastructure applications, pass `ssh` and `rdp` rules on `notation.cloudflare.access_policy`:
 
 ```blood [infra/access.blood]
-let bastion = cloudflare.access_policy(
+let bastion = notation.cloudflare.access_policy(
     id: "policy:bastion",
     name: "orders--prod--bastion",
     decision: .Allow,
@@ -116,7 +116,7 @@ For `ssh`, supply at least one non-empty Unix username or set `allow_email_alias
 Deploy updates policies in place, and changes propagate to every application using the policy within seconds.
 
 - `notation plan --live` detects edits or deletions made outside Deploy and restores declared fields on the next deploy, clearing omitted fields such as `session_duration` or `purpose_justification_prompt`.
-- Browser isolation, independent MFA, and the policy resolution account are not modeled by `cloudflare.access_policy`; Deploy preserves those settings on update and ignores external changes to them.
+- Browser isolation, independent MFA, and the policy resolution account are not modeled by `notation.cloudflare.access_policy`; Deploy preserves those settings on update and ignores external changes to them.
 - Moving a policy to a different `CLOUDFLARE_ACCOUNT_ID` is blocked. Restore the account ID or deploy to another stage.
 - Cloudflare refuses to delete a policy that is still attached to an application. Detach the policy from every application before removing the declaration or running [`notation destroy --live`](../../cli/destroy.md).
 
@@ -126,13 +126,13 @@ Because Cloudflare permits duplicate policy names, Deploy never recovers a lost 
 
 ### Policy options
 
-`cloudflare.access_policy(options)` accepts `cloudflare.AccessPolicyOptions`, requires `cloudflare.Infra`, and returns a `notation.Output` for `PolicyId`:
+`notation.cloudflare.access_policy(options)` accepts `notation.cloudflare.AccessPolicyOptions`, requires `notation.cloudflare.Infra`, and returns a `notation.Output` for `PolicyId`:
 
 | Option | Description |
 | :--- | :--- |
 | `id` | Required resource ID identifying the declaration in state |
 | `name` | Required dashboard label up to 150 UTF-8 bytes |
-| `decision` | Required `cloudflare.AccessDecision` variant |
+| `decision` | Required `notation.cloudflare.AccessDecision` variant |
 | `include` | Required non-empty `Vec<AccessRule>` where any match applies |
 | `exclude` | Optional `Vec<AccessRule>` blocking matching visitors |
 | `require` | Optional `Vec<AccessRule>` where all rules must match |
@@ -150,7 +150,7 @@ Because Cloudflare permits duplicate policy names, Deploy never recovers a lost 
 
 ### Rule variants
 
-`cloudflare.AccessRule` exposes these variants:
+`notation.cloudflare.AccessRule` exposes these variants:
 
 | Variant | Matches |
 | :--- | :--- |

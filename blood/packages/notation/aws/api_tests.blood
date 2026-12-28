@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 test "a route path that API Gateway would never match is refused" {
     for path in ["/", "/todos", "/todos/{id}", "/files/{proxy+}", "/a/{b}/c"] {

@@ -79,17 +79,17 @@ test "nested calls to Workers return to the caller's request and bindings" {
 
 test "a Durable Object lists its keys in order, without those of another object" {
     let call = Call { function: "object:a", request: .{}, store: Map.new() }
-    call.request.event = cloudflare.object([("objectName", value("x/y"))])
+    call.request.event = notation.cloudflare.object([("objectName", value("x/y"))])
     call.store.insert("object:a:x/other", "0")
-    provide { std.sys.Stdio.Null, Sim.Program(call), cloudflare.Storage.Sim } {
+    provide { std.sys.Stdio.Null, Sim.Program(call), notation.cloudflare.Storage.Sim } {
         for key in ["b", "a", "c"] {
-            cloudflare.storage_put(key, key)
+            notation.cloudflare.storage_put(key, key)
         }
-        assert cloudflare.storage_delete("b")
-        assert !cloudflare.storage_delete("b")
-        cloudflare.storage_put("b", "again")
-        assert cloudflare.storage_list<str>()?.keys_view() == ["a", "b", "c"]
-        assert cloudflare.storage_get<str>("b")? == .Some("again")
-        assert cloudflare.storage_get<str>("missing")? is .None
+        assert notation.cloudflare.storage_delete("b")
+        assert !notation.cloudflare.storage_delete("b")
+        notation.cloudflare.storage_put("b", "again")
+        assert notation.cloudflare.storage_list<str>()?.keys_view() == ["a", "b", "c"]
+        assert notation.cloudflare.storage_get<str>("b")? == .Some("again")
+        assert notation.cloudflare.storage_get<str>("missing")? is .None
     }
 }

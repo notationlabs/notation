@@ -1,12 +1,12 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/event-bridge
 
 /// Makes a service an EventBridge event bus. Each operation publishes a type of
 /// event, whose detail is the parameter:
 ///
-///     @derive(aws.EventBus)
-///     @aws.EventBus(id: "order-events")
+///     @derive(notation.aws.EventBus)
+///     @notation.aws.EventBus(id: "order-events")
 ///     pub service OrderEvents {
 ///         fn order_placed(order: Order)
 ///         fn order_shipped(shipment: Shipment)
@@ -72,7 +72,7 @@ pub struct EventBusOptions {
 }
 
 pub struct EventOptions {
-    /// What publishes the event, such as `aws.s3`.
+    /// What publishes the event, such as `notation.aws.s3`.
     pub source: str
     /// The event's name, such as `Object Created`.
     pub detail_type: str
@@ -136,16 +136,16 @@ priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
 
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
-    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.Provider")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Provider")?)
     let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
-    let client_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.Client")?)
+    let client_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Client")?)
     let env_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "std.sys.Env")?)
     let stdio_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "std.sys.Stdio")?)
-    let bus_node_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "aws.Bus")?)
-    let event_def = std.meta.declared_use(s, "aws.Event")?
+    let bus_node_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.aws.Bus")?)
+    let event_def = std.meta.declared_use(s, "notation.aws.Event")?
     let bus_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
 
-    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "aws.EventBus")?)
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "notation.aws.EventBus")?)
     let path_e = std.meta.str_lit(mut b, info.path)
     let source_e = std.meta.str_lit(mut b, info.path.split(".")[0])
     let detail = std.meta.param(mut b, 0)
@@ -168,7 +168,7 @@ priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
         let type_e = std.meta.str_lit(mut b, pascal(name))
         let event_ty = std.meta.push_ty(mut b, .Named { def: event_def, args: [detail_ty] })
         let event = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "aws.bus_event")?,
+            callee: std.meta.declared_use(s, "notation.aws.bus_event")?,
             type_args: [detail_ty],
             has_member: false,
             member: "",
@@ -181,14 +181,14 @@ priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
             std.meta.read_arg(detail),
         ]
         let simulated = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "aws.sim_publish")?,
+            callee: std.meta.declared_use(s, "notation.aws.sim_publish")?,
             type_args: [detail_ty],
             has_member: false,
             member: "",
             args: publish_args.clone(),
         })
         let published = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "aws.publish")?,
+            callee: std.meta.declared_use(s, "notation.aws.publish")?,
             type_args: [detail_ty],
             has_member: false,
             member: "",
@@ -207,11 +207,11 @@ priv fn event_bus_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.m
         type_args: [],
         fields: events,
     })
-    let new_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.declare_event_bus")?, [
+    let new_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.declare_event_bus")?, [
         std.meta.read_arg(id_e),
         std.meta.read_arg(path_e),
     ])
-    let default_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "aws.declare_default_event_bus")?, [
+    let default_bus = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.aws.declare_default_event_bus")?, [
         std.meta.read_arg(id_e),
         std.meta.read_arg(path_e),
     ])
@@ -410,7 +410,7 @@ pub fn bus_event<T>(bus: Bus, source: str, detail_type: str) -> Event<T> {
 
 /// A type of event that the app's functions don't publish, such as one from S3:
 ///
-///     aws.default_event_bus().event<Upload>(source: "aws.s3", detail_type: "Object Created")
+///     notation.aws.default_event_bus().event<Upload>(source: "aws.s3", detail_type: "Object Created")
 pub fn Bus.event<T>(bus: Bus, options: EventOptions) -> Event<T> {
     bus_event<T>(bus, options.source, options.detail_type)
 }
@@ -596,7 +596,7 @@ pub type RateValue = u64 where self > 0
 
 /// Every `value` minutes, hours or days, from when the schedule is deployed:
 ///
-///     aws.rate(1, .Day).subscribe(runtime.digest.lambda())
+///     notation.aws.rate(1, .Day).subscribe(runtime.digest.lambda())
 pub fn rate(value: RateValue, unit: RateUnit) -> Schedule {
     let name = match unit {
         .Minute => "minute",
@@ -614,7 +614,7 @@ priv fn count(number: u64, name: str) -> str {
 /// At the times of a cron expression, in UTC. AWS has a field for the year, and
 /// the day of the month or the day of the week has to be `?`:
 ///
-///     aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda())
+///     notation.aws.cron("0 9 ? * MON-FRI *").subscribe(runtime.report.lambda())
 pub fn cron(expression: str) -> Schedule {
     let fields = [field.clone() for field in expression.split(" ") if !field.is_empty()]
     let problem: Option<str> = if fields.len() != 6 {

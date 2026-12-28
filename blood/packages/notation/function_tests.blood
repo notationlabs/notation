@@ -7,9 +7,9 @@ priv struct Basket { priv items: Vec<str> }
 @Error(status: 409)
 pub struct Full { pub size: u64 }
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 priv fn add_to(
-    basket: str, @aws.Lambda(header: "X-Count") count: Option<u64>, gift: Option<bool>, body: Basket,
+    basket: str, @notation.aws.Lambda(header: "X-Count") count: Option<u64>, gift: Option<bool>, body: Basket,
 ) -> str fails { Full } {
     if body.items.len() > 2 {
         fail Full { size: body.items.len() }
@@ -17,7 +17,7 @@ priv fn add_to(
     "$basket ${count ?? 1} ${gift ?? false} ${std.text.join(body.items, "+")}"
 }
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 priv fn tidy() {}
 
 priv fn basket_request(body: str) -> Request {
@@ -54,7 +54,7 @@ test "a handler's own error has its status, and nothing returned is null" {
 
 test "the infrastructure knows what a function takes" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
-        provide { aws.Provider.Program, Infra.Program(App { name: "shop", default_stage: "dev" }) } {
+        provide { notation.aws.Provider.Program, Infra.Program(App { name: "shop", default_stage: "dev" }) } {
             let node = add_to.lambda()
             assert node.id.text() == "add_to"
         }

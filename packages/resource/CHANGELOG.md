@@ -1,5 +1,18 @@
 # @notation/resource
 
+## 0.40.0
+
+### Minor Changes
+
+- 74d0ea4: Declare apps in Blood and run either Blood or TypeScript declarations with either deployment engine. Keep existing resource IDs, SQLite records and shared state when switching. Blood users install the native CLI and simulator with `blood/install.sh`, and apps fetch the package `notation` from Git.
+
+  Lambda updates preserve unchanged credentials and keep secret values out of state. EventBridge `once` schedules require a whole UTC minute between 1970 and 2199.
+
+### Patch Changes
+
+- e037054: Upgrade to `@notation/blueprints-cloudflare` 0.14 and `@notation/blueprints-core` 0.2.2. The client recognises more errors of DNS records and Workers routes.
+  - @notation/utils@0.40.0
+
 ## 0.39.1
 
 ### Patch Changes

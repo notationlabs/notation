@@ -47,7 +47,7 @@ Worker code uses `FileParams` from `worker.blood` with `file_path` and `source_s
 `files.blood` handles hashing, archiving, drift reads, and cleanup for file-backed resources:
 
 - **Plain `std/fs/File` resources** – `build_inputs()` computes the hex SHA-256 directly from disk when `sourceSha256` is absent. `read_file()` re-hashes on read and fails if the input file changed after deployment started.
-- **Container images** – `build_inputs()` computes `Tag` through `cloudflare.container_image.tag()`.
+- **Container images** – `build_inputs()` computes `Tag` through `notation.cloudflare.container_image.tag()`.
 - **Blood Lambda archives** – `write_blood_file()` verifies `sourceSha256` against `.notation/build/<id>/bootstrap`, rejects paths outside `.notation/build/` or containing `..`, sets the file mtime with `touch -t 198001010000`, removes any existing zip, and packs `bootstrap` using `zip -X -q -j` to preserve the executable bit without timestamp drift.
 - **Provider hashes and cleanup** – `read_file()` returns base64 `fileSha256` matching cloud `CodeSha256` fields. `delete_file()` removes only generated zips and `dist/.bundles/<id>` directories whose current on-disk hash still matches state outputs, preserving plain input files and newer builds.
 

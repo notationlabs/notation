@@ -67,20 +67,17 @@ jobs:
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
       - name: Fetch dependencies
-        working-directory: blood
         run: blood pkg fetch
 
       # The tests don't reach all of the CLI, so they can pass without this.
       - name: Check
-        working-directory: blood
-        run: blood check
+        run: blood check blood/packages blood/examples blood/test
 
       - name: Test
-        working-directory: blood
         run: |
-          blood test packages
-          blood test examples/orders
-          blood test examples/shop
+          blood test blood/packages
+          blood test blood/examples/orders
+          blood test blood/examples/shop
 
       - uses: pnpm/action-setup@v6
 

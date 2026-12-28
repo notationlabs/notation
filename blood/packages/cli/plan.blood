@@ -280,7 +280,7 @@ pub fn resolve_params(
     }
     let _ = provider_config(resource, mut config)
     if resource.kind == "cloudflare/dns/DNSRecord" {
-        cloudflare.dns.normalize(mut out)
+        notation.cloudflare.dns.normalize(mut out)
     }
     if resource.kind == "cloudflare/r2/R2EventNotification" {
         // TypeScript reads QueueId before deriving any params. While the ID
@@ -290,7 +290,7 @@ pub fn resolve_params(
                 out.insert(name.clone(), unknown())
             }
         } else {
-            cloudflare.r2_event_notification.normalize(mut out)
+            notation.cloudflare.r2_event_notification.normalize(mut out)
         }
     }
     if resource.kind == TOKEN && !has_unknown(notation.value(out)) {
@@ -433,7 +433,7 @@ priv fn decide(
     }
     let change = compare(kind, record, params, requested)
     if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
-        try { aws.gateway.check_stage(record.params, params)? } catch {
+        try { notation.aws.gateway.check_stage(record.params, params)? } catch {
             fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
         }
     }
@@ -524,7 +524,7 @@ priv fn check_names(kind: notation.Kind, id: str, params: Map<str, std.json.Valu
 
 priv fn validate_params(i: notation.Instance) needs { Cloud } fails { PlanError } {
     validate_secrets(i)?
-    let form: Option<cloudflare.kv_value.Form> = match i.kind {
+    let form: Option<notation.cloudflare.kv_value.Form> = match i.kind {
         "cloudflare/kv/KVJsonValue" => .Some(.Json),
         "cloudflare/kv/KVValue" => .Some(.Text),
         _ => .None,
@@ -532,7 +532,7 @@ priv fn validate_params(i: notation.Instance) needs { Cloud } fails { PlanError 
     if form is .Some(encoding) {
         let value = i.params.get_view("Value") ?? fail PlanError { message: "${i.id} needs Value" }
         if !has_unknown(value) {
-            let _ = cloudflare.kv_value.validate(encoding, i.id, plain(value)) catch {
+            let _ = notation.cloudflare.kv_value.validate(encoding, i.id, plain(value)) catch {
                 fault => fail PlanError { message: fault.message() },
             }
         }
@@ -595,8 +595,8 @@ pub fn check_change(
     if !replace && record.kind == "cloudflare/containers/ContainerApplication"
         && record.params.get_view("Configuration") is .Some(previous)
         && params.get_view("Configuration") is .Some(desired) && !has_unknown(desired) {
-        let before = cloudflare.container_application.network_mode(previous)
-        let after = cloudflare.container_application.network_mode(desired)
+        let before = notation.cloudflare.container_application.network_mode(previous)
+        let after = notation.cloudflare.container_application.network_mode(desired)
         if before != after {
             fail PlanError { message: "Cloudflare can't change the network mode of ${resource.id} from $before to $after. Keep $before or replace the application. Its containers stop until the replacement starts." }
         }
@@ -618,7 +618,7 @@ priv fn check_namespace_loss(
         return
     }
     try {
-        cloudflare.worker_script.check_namespaces(record.params, desired)?
+        notation.cloudflare.worker_script.check_namespaces(record.params, desired)?
     } catch {
         fault => {
             let hint = if requested { " To replace it, pass --override-loss-protection ${record.id} with --replace." } else { "" }

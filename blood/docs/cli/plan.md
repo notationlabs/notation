@@ -7,13 +7,13 @@ Notation Deploy provides `notation plan` to compile your project and preview eve
 Pass `--live` to evaluate your project against the real stage state and provider `read` calls:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --live")
-@pm.run("notation", "plan --stage prod --live")
+notation plan --live
+notation plan --stage prod --live
 ```
 
 A live plan compiles your artifacts, evaluates the resource graph, reads unchanged resources for drift detection, and checks credential source revisions. Unlike [`notation deploy`](./deploy.md), `plan` always compiles on `--live` and never skips drift checks.
 
-When using a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store), `plan` requires the store URL to be pinned in `app/main.blood`. Run [`notation state deploy --live`](./state-deploy.md) first before planning a new app. `plan` rejects `stateless: true`.
+When using a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store), `plan` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) first before planning a new app. `plan` rejects `stateless: true`.
 
 Without `--live`, Blood apps preview against local records in `.notation/fake/<app>--<stage>.json` with no cloud calls. Plans that include credential sources or installed provider classes require `--live`.
 
@@ -86,7 +86,7 @@ Plan: 1 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unch
 To pipe the JSON cleanly to tools like `jq`, invoke the native binary directly from `app/` so package manager output does not appear on `stdout`:
 
 ```sh [Terminal]
-./.notation/sdk/bin/notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
+notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
 ```
 
 See [Plan schema](../reference/plan-schema.md) for every field in the JSON output.
@@ -151,7 +151,7 @@ If no cycle member can act as a placeholder, `plan` fails with exit code `1`.
 Pass `--replace <id>` to preview replacing a recorded resource whose parameters are unchanged. Add `--override-loss-protection <id>` if the resource is protected:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live --replace uploads --override-loss-protection uploads")
+notation plan --stage prod --live --replace uploads --override-loss-protection uploads
 ```
 
 Whenever `--replace` or `--credential` is passed, `plan` prints a ready-to-run `notation deploy` command with resolved 8-character `@<instanceHash>` values:
@@ -173,7 +173,7 @@ To deploy this plan:
 When a consumer needs a non-rotatable credential, pass `--live --credential <id>.<name>=<VARIABLE>` to preview downstream changes before exporting the secret:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --live --credential webhook-app.signingSecret=WEBHOOK_APP_SIGNING_SECRET")
+notation plan --stage prod --live --credential webhook-app.signingSecret=WEBHOOK_APP_SIGNING_SECRET
 ```
 
 During `plan`, `@<hash>` is optional and the environment variable does not need to be set. The printed follow-up `deploy` command includes the resolved `@<instanceHash>`.

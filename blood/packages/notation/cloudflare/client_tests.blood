@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // What `ask_page` makes of the answers to a call.
 

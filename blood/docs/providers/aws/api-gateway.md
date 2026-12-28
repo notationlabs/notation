@@ -40,7 +40,7 @@ pub struct Price {
 namespace orders.runtime
 
 /// Creates an order from a JSON body.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn create_order(order: orders.NewOrder) -> orders.OrderAccepted {
     orders.OrderAccepted {
         order_id: order.order_id.clone(),
@@ -49,7 +49,7 @@ pub fn create_order(order: orders.NewOrder) -> orders.OrderAccepted {
 }
 
 /// Returns the total price for a quantity of an item.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn price(
     item: str,
     quantity: Option<u64>,
@@ -66,8 +66,8 @@ pub fn price(
 ```blood [infra/api.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
     api.get("/prices/{item}", runtime.price.lambda())
     api.post("/orders", runtime.create_order.lambda())
 }
@@ -75,25 +75,25 @@ pub fn infra() needs { aws.Infra } {
 
 ::
 
-Each `aws.api(...)` call provisions an HTTP API (`ProtocolType: "HTTP"`) with an auto-deploying `$default` stage serving from the root URL. Connect routes with `get`, `post`, `put`, `patch`, or `delete`. You can reuse one `aws.Function` handle across multiple routes, and Deploy shares a single `LambdaIntegration` and `LambdaPermission` per function per API.
+Each `notation.aws.api(...)` call provisions an HTTP API (`ProtocolType: "HTTP"`) with an auto-deploying `$default` stage serving from the root URL. Connect routes with `get`, `post`, `put`, `patch`, or `delete`. You can reuse one `notation.aws.Function` handle across multiple routes, and Deploy shares a single `LambdaIntegration` and `LambdaPermission` per function per API.
 
 Test the route locally with `sim`:
 
 ```sh [Terminal]
-@pm.run("sim", "GET /prices/tea?quantity=2")
+sim GET /prices/tea?quantity=2
 ```
 
 ## Read request parameters
 
-A scalar parameter reads a matching path parameter first, then a query parameter. `Option<T>` allows the parameter to be absent. A struct parameter reads JSON from the request body. Use `@aws.Lambda(...)` parameter attributes to select another source:
+A scalar parameter reads a matching path parameter first, then a query parameter. `Option<T>` allows the parameter to be absent. A struct parameter reads JSON from the request body. Use `@notation.aws.Lambda(...)` parameter attributes to select another source:
 
 | Parameter | Source |
 | :--- | :--- |
-| `@aws.Lambda(header: "X-Tenant") tenant: str` | HTTP request header |
-| `@aws.Lambda(cookie: "sid") session: str` | Request cookie |
-| `@aws.Lambda(body: true) count: u64` | Scalar JSON value in the body |
-| `@aws.Lambda(text: true) message: str` | Full UTF-8 request body |
-| `@aws.Lambda(bytes: true) content: Vec<u8>` | Raw request bytes, decoding base64 when flagged |
+| `@notation.aws.Lambda(header: "X-Tenant") tenant: str` | HTTP request header |
+| `@notation.aws.Lambda(cookie: "sid") session: str` | Request cookie |
+| `@notation.aws.Lambda(body: true) count: u64` | Scalar JSON value in the body |
+| `@notation.aws.Lambda(text: true) message: str` | Full UTF-8 request body |
+| `@notation.aws.Lambda(bytes: true) content: Vec<u8>` | Raw request bytes, decoding base64 when flagged |
 | `request: notation.Request` | Request fields and raw AWS event |
 
 Path templates such as `/prices/{item}` bind `{item}` to the parameter named `item`. A final greedy segment such as `/files/{path+}` captures the remaining path, for example `photos/cat.png` from `/files/photos/cat.png`.
@@ -107,10 +107,10 @@ Handlers returning a JSON-serializable value respond with HTTP `200` and `conten
 ```blood [runtime/upload.blood]
 namespace orders.runtime
 
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn upload(
-    @aws.Lambda(bytes: true) content: Vec<u8>,
-    @aws.Lambda(cookie: "sid") session: str,
+    @notation.aws.Lambda(bytes: true) content: Vec<u8>,
+    @notation.aws.Lambda(cookie: "sid") session: str,
 ) -> notation.Response {
     let reply = notation.Response.binary(content, status: 201)
     reply.headers.insert("location", "/files/latest")
@@ -123,23 +123,23 @@ Use `notation.Response.text(...)`, `notation.Response.json(...)`, or `notation.R
 
 ## Configure CORS and stage settings
 
-Pass `cors`, `stage`, and API metadata options directly to `aws.api(...)`:
+Pass `cors`, `stage`, and API metadata options directly to `notation.aws.api(...)`:
 
 ```blood [infra/api.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(
         id: "orders",
         description: .Some("Public orders API"),
-        cors: .Some(aws.Cors {
+        cors: .Some(notation.aws.Cors {
             allow_origins: .Some(["https://orders.example.org"]),
             allow_methods: .Some(["GET", "POST"]),
             allow_headers: .Some(["Content-Type", "Authorization"]),
             max_age: .Some(600),
         }),
-        stage: aws.StageOptions {
-            defaults: .Some(aws.RouteSettings {
+        stage: notation.aws.StageOptions {
+            defaults: .Some(notation.aws.RouteSettings {
                 detailed_metrics_enabled: .Some(true),
             }),
         },
@@ -151,19 +151,19 @@ When a deploy removes a field from `Cors`, API Gateway requires deleting the COR
 
 ## Require a JWT
 
-Derive `aws.Claims` on a struct to decode verified JWT claims from `$request.header.Authorization`. Attach protected routes to the authorizer returned by `api.jwt_authorizer<C>(...)`, and keep public routes on `api`:
+Derive `notation.aws.Claims` on a struct to decode verified JWT claims from `$request.header.Authorization`. Attach protected routes to the authorizer returned by `api.jwt_authorizer<C>(...)`, and keep public routes on `api`:
 
 ::code-group
 
 ```blood [shared/auth.blood]
 namespace orders
 
-@derive(aws.Claims)
+@derive(notation.aws.Claims)
 pub struct Customer {
     pub sub: str
-    @aws.Claims(name: "cognito:username")
+    @notation.aws.Claims(name: "cognito:username")
     pub username: Option<str>
-    @aws.Claims(name: "cognito:groups")
+    @notation.aws.Claims(name: "cognito:groups")
     pub groups: Vec<str>
 }
 
@@ -178,7 +178,7 @@ pub struct Profile {
 namespace orders.runtime
 
 /// Returns profile details for the authenticated caller.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn profile(customer: orders.Customer) -> orders.Profile {
     orders.Profile {
         name: customer.username.clone() ?? "customer ${customer.sub}",
@@ -190,8 +190,8 @@ pub fn profile(customer: orders.Customer) -> orders.Profile {
 ```blood [infra/api.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
     api.get("/status", runtime.status.lambda())
 
     let customers = api.jwt_authorizer<Customer>(
@@ -206,14 +206,14 @@ pub fn infra() needs { aws.Infra } {
 
 ::
 
-API Gateway passes every JWT claim value as text. `@derive(aws.Claims)` converts numbers, booleans, options, and space-delimited or bracketed `Vec<str>` claim lists automatically. Missing claim lists become empty vectors.
+API Gateway passes every JWT claim value as text. `@derive(notation.aws.Claims)` converts numbers, booleans, options, and space-delimited or bracketed `Vec<str>` claim lists automatically. Missing claim lists become empty vectors.
 
 If a handler reads no claims, declare the authorizer as `api.jwt_authorizer<()>(...)`. Blood enforces at compile time that a function taking `orders.Customer` cannot be attached to an unguarded `api.get(...)` call, and Deploy enforces at plan time that the route's authorizer claims type matches the handler's claims parameter. When a route passes multiple scopes to `with_scopes`, a token carrying any one of those scopes qualifies.
 
 Test a protected route locally with `sim`. The simulator supplies the configured issuer and first audience when omitted, checks `iss`, `aud`, `client_id`, `exp`, `nbf`, and `iat`, and returns `401` for invalid credentials or `403` for missing scopes or claims. It does not verify cryptographic token signatures:
 
 ```sh [Terminal]
-@pm.run("sim", "GET /profile", "--claims", "{\"sub\":\"ann\",\"cognito:groups\":[\"members\"]}")
+sim GET /profile --claims '{"sub":"ann","cognito:groups":["members"]}'
 ```
 
 ## Read the API endpoint
@@ -223,9 +223,9 @@ Call `api.endpoint()` to obtain a deploy-time `notation.Output` for the deployed
 ```blood [infra/webhook.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
-    let webhook = aws.lambda(
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
+    let webhook = notation.aws.lambda(
         id: "webhook",
         code: .File("external/webhook.mjs"),
         env: [("ORDERS_API_URL", .Output(api.endpoint()))],
@@ -237,23 +237,23 @@ pub fn infra() needs { aws.Infra } {
 
 ### API options
 
-`aws.api(options)` accepts `aws.ApiOptions`:
+`notation.aws.api(options)` accepts `notation.aws.ApiOptions`:
 
 | Option | Description |
 | :--- | :--- |
 | `id` | Required logical API identifier |
-| `cors` | Optional `aws.Cors` configuration for cross-origin requests |
+| `cors` | Optional `notation.aws.Cors` configuration for cross-origin requests |
 | `description` | Optional API description string |
 | `disable_execute_api_endpoint` | Optional flag disabling the default execute-api endpoint |
 | `version` | Optional API version string |
 | `tags` | Optional map of AWS resource tags |
-| `stage` | Optional `aws.StageOptions` for the `$default` stage |
+| `stage` | Optional `notation.aws.StageOptions` for the `$default` stage |
 
-`id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores; changing it replaces the API. `aws.api(...)` always configures `ProtocolType: "HTTP"` and an auto-deploying `$default` stage.
+`id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores; changing it replaces the API. `notation.aws.api(...)` always configures `ProtocolType: "HTTP"` and an auto-deploying `$default` stage.
 
 ### CORS options
 
-`aws.Cors` maps to API Gateway `CorsConfiguration`:
+`notation.aws.Cors` maps to API Gateway `CorsConfiguration`:
 
 | Field | Description |
 | :--- | :--- |
@@ -266,22 +266,22 @@ pub fn infra() needs { aws.Infra } {
 
 ### Stage options
 
-`aws.StageOptions` configures the auto-deploying `$default` stage:
+`notation.aws.StageOptions` configures the auto-deploying `$default` stage:
 
 | Field | Description |
 | :--- | :--- |
 | `description` | Stage description string |
 | `tags` | Map of stage resource tags |
 | `variables` | Map of API Gateway stage variables |
-| `access_logs` | `aws.AccessLogSettings` with `destination_arn` and `format` |
-| `defaults` | Default `aws.RouteSettings` applied to all routes |
-| `routes` | Per-route `aws.RouteSettings` keyed by route key |
+| `access_logs` | `notation.aws.AccessLogSettings` with `destination_arn` and `format` |
+| `defaults` | Default `notation.aws.RouteSettings` applied to all routes |
+| `routes` | Per-route `notation.aws.RouteSettings` keyed by route key |
 
-`aws.RouteSettings` accepts `detailed_metrics_enabled`, `throttling_burst_limit`, and `throttling_rate_limit`.
+`notation.aws.RouteSettings` accepts `detailed_metrics_enabled`, `throttling_burst_limit`, and `throttling_rate_limit`.
 
 ### API and authorizer methods
 
-`aws.Api` and `aws.Authorizer<C>` expose these methods:
+`notation.aws.Api` and `notation.aws.Authorizer<C>` expose these methods:
 
 | Method | Description |
 | :--- | :--- |
@@ -299,11 +299,11 @@ pub fn infra() needs { aws.Infra } {
 | `authorizer.patch(path, fn)` | Adds a JWT-protected `PATCH` route |
 | `authorizer.delete(path, fn)` | Adds a JWT-protected `DELETE` route |
 
-`api.get` through `api.delete` accept `aws.Function<E>` with no claims parameter. `authorizer.get` through `authorizer.delete` accept any `aws.Function<E, D>` and check claims compatibility during planning.
+`api.get` through `api.delete` accept `notation.aws.Function<E>` with no claims parameter. `authorizer.get` through `authorizer.delete` accept any `notation.aws.Function<E, D>` and check claims compatibility during planning.
 
 ### JWT authorizer options
 
-`aws.JwtOptions` configures `api.jwt_authorizer<C>(...)`:
+`notation.aws.JwtOptions` configures `api.jwt_authorizer<C>(...)`:
 
 | Option | Description |
 | :--- | :--- |
@@ -315,7 +315,7 @@ pub fn infra() needs { aws.Infra } {
 
 ### Claims derive
 
-`@derive(aws.Claims)` generates `claims_type()`, `from_token()`, and an `aws.Lambda` marker impl for a struct:
+`@derive(notation.aws.Claims)` generates `claims_type()`, `from_token()`, and an `notation.aws.Lambda` marker impl for a struct:
 
 | Supported field type | Behavior |
 | :--- | :--- |
@@ -324,7 +324,7 @@ pub fn infra() needs { aws.Infra } {
 | Optional scalars | Allows missing scalar claims with `Option<T>` |
 | String lists | Splits bracketed or space-delimited `Vec<str>` claims and returns empty when absent |
 
-Use `@aws.Claims(name: "claim-name")` on a field when the token claim name differs from the Blood field name.
+Use `@notation.aws.Claims(name: "claim-name")` on a field when the token claim name differs from the Blood field name.
 
 ### Request and response types
 

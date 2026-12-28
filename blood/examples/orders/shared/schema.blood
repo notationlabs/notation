@@ -1,11 +1,11 @@
 namespace orders
 
-@derive(aws.Claims)
+@derive(notation.aws.Claims)
 pub struct Customer {
     pub sub: str
-    @aws.Claims(name: "cognito:username")
+    @notation.aws.Claims(name: "cognito:username")
     pub username: Option<str>
-    @aws.Claims(name: "cognito:groups")
+    @notation.aws.Claims(name: "cognito:groups")
     pub groups: Vec<str>
 }
 
@@ -21,14 +21,14 @@ pub struct Basket {
     pub address: Address
 }
 
-@derive(std.Json, aws.Detail)
+@derive(std.Json, notation.aws.Detail)
 @std.Json(rename_all: "camelCase")
 pub struct Address {
     pub street: str
     pub country: str
 }
 
-@derive(std.Json, aws.Detail)
+@derive(std.Json, notation.aws.Detail)
 pub struct Order {
     pub customer: str
     /// In pence.

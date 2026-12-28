@@ -1,4 +1,4 @@
-namespace aws.mapping
+namespace notation.aws.mapping
 
 // TypeScript: packages/aws/src/resources/lambda/lambda-event-source-mapping.ts
 
@@ -17,17 +17,17 @@ pub fn kind() -> notation.Kind {
     }
 }
 
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let made = aws.function.lambda("POST", API, i.params)?
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let made = notation.aws.function.lambda("POST", API, i.params)?
     notation.pick(notation.members(made), ["UUID"])
 }
 
-pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let query = "EventSourceArn=${aws.percent(i.text("EventSourceArn"))}&FunctionName=${aws.percent(i.text("FunctionName"))}"
+pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let query = "EventSourceArn=${notation.aws.percent(i.text("EventSourceArn"))}&FunctionName=${notation.aws.percent(i.text("FunctionName"))}"
     let marker = ""
     let found: Map<str, std.json.Value> = Map.new()
     while true {
-        let page = aws.function.lambda("GET", "$API?$query$marker", Map.new())?
+        let page = notation.aws.function.lambda("GET", "$API?$query$marker", Map.new())?
         for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
             if notation.at(mapping, "State").as_str() == .Some("Deleting") {
                 continue
@@ -41,7 +41,7 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
         if next.is_empty() {
             break
         }
-        marker = "&Marker=${aws.percent(next)}"
+        marker = "&Marker=${notation.aws.percent(next)}"
     }
     if found.contains("UUID") {
         return found
@@ -50,12 +50,12 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
 }
 
 /// Waits until the mapping works.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     for attempt in 1..=notation.MAX_OPERATION_ATTEMPTS {
         if attempt > 1 {
-            aws.Client.wait(1000)
+            notation.aws.Client.wait(1000)
         }
-        let mapping = aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
+        let mapping = notation.aws.function.lambda("GET", "$API/${i.text("UUID")}", Map.new())?
         let state = notation.at(mapping, "State").as_str() ?? ""
         let pending: Vec<str> = ["Creating", "Enabling", "Disabling", "Updating", "Deleting"]
         if !pending.contains(state) {
@@ -76,7 +76,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client
     fail .Refused("Event source mapping ${i.text("UUID")} is still changing after ${notation.MAX_OPERATION_ATTEMPTS} attempts")
 }
 
-pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
     let params: Map<str, std.json.Value> = Map.new()
     for name in changed {
         let default_value = match name {
@@ -91,9 +91,9 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fail
         }
         params.insert(name.clone(), i.params.get_cloned(name) ?? default_value)
     }
-    let _ = aws.function.lambda("PUT", "$API/${i.text("UUID")}", params)?
+    let _ = notation.aws.function.lambda("PUT", "$API/${i.text("UUID")}", params)?
 }
 
-pub fn delete(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
-    let _ = aws.function.lambda("DELETE", "$API/${i.text("UUID")}", Map.new())?
+pub fn delete(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
+    let _ = notation.aws.function.lambda("DELETE", "$API/${i.text("UUID")}", Map.new())?
 }

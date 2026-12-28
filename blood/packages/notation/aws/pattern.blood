@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/event-bridge/pattern.ts
 // What EventBridge can match:
@@ -6,7 +6,7 @@ namespace aws
 
 /// Lets infra code pick events by the fields of their detail:
 ///
-///     @derive(std.Json, aws.Detail)
+///     @derive(std.Json, notation.aws.Detail)
 ///     pub struct Order { pub id: str, pub total: u64 }
 ///
 ///     Order.pattern(id: .StartsWith("web-"), total: .AtLeast(100))
@@ -336,14 +336,14 @@ priv fn detail_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     for f in s.fields() {
         let .Some((option, arg)) = option_of(s, f.ty) else { continue }
         let (name, args): (str, Vec<std.meta.Ty>) = match option {
-            "text" => ("aws.Text", []),
-            "number" => ("aws.Number", [arg]),
-            "choice" => ("aws.Choice", [arg]),
-            _ => ("aws.Pattern", [arg]),
+            "text" => ("notation.aws.Text", []),
+            "number" => ("notation.aws.Number", [arg]),
+            "choice" => ("notation.aws.Choice", [arg]),
+            _ => ("notation.aws.Pattern", [arg]),
         }
         let ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: args.clone() })
         let any = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "aws.any_$option")?,
+            callee: std.meta.declared_use(s, "notation.aws.any_$option")?,
             type_args: args,
             has_member: false,
             member: "",
@@ -359,13 +359,13 @@ priv fn detail_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let self_ty = std.meta.named_ty(mut b, s.target)
     let options_ty = std.meta.push_ty(mut b, .Emitted { item: 0 })
     let pattern_ty = std.meta.push_ty(mut b, .Named {
-        def: std.meta.declared_use(s, "aws.Pattern")?,
+        def: std.meta.declared_use(s, "notation.aws.Pattern")?,
         args: [self_ty],
     })
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let options = std.meta.param(mut b, 0)
     let body = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "aws.pattern_of")?,
+        callee: std.meta.declared_use(s, "notation.aws.pattern_of")?,
         type_args: [self_ty, options_ty],
         has_member: false,
         member: "",

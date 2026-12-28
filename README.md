@@ -38,15 +38,18 @@ For TypeScript, run
 npm create notation@latest my-app
 ```
 
-For Blood, install Blood 0.0.23 and a C compiler, then run
+This needs Node.js 22.13 or newer. For Blood, install Blood 0.0.23, a C compiler and Git, then run
 
 ```sh
-npm create notation@latest my-app -- --blood
+curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.notation/bin:$PATH"
+notation new my-app
 cd my-app
-npm run sim -- GET /todos
+sim GET /todos
 ```
 
-Both starters need Node.js 22.13 or newer. See [Moving from TypeScript](blood/docs/core/moving-from-typescript.md) to use Blood with an existing deployment.
+See [Moving from TypeScript](blood/docs/core/moving-from-typescript.md) to use Blood with an existing deployment.
 
 See also: [Getting Started Guide](https://notation.dev/docs)<sup>↗</sup>
 

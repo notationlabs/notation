@@ -1,6 +1,7 @@
 export * as access from "./access";
 export * as artifacts from "./artifacts";
 export * as containers from "./containers";
+export * as d1 from "./d1";
 export * as dns from "./dns";
 export * as queues from "./queues";
 export * as r2 from "./r2";

@@ -1,6 +1,6 @@
 # Queues
 
-A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and manages its settings.
+A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and its consumer, and manages their settings and the queue's tags.
 
 Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Queues: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
@@ -24,7 +24,68 @@ export const uploadEvents = new queues.Queue("queue:uploads", {
 
 Put the app and stage in `QueueName`, because deploy fails when the account already has a queue with the name.
 
-Notation has no resource for the consumer of a queue yet, and `$worker` can't bind a queue yet. Add the consumer in the Cloudflare dashboard or with Wrangler.
+`$worker` can't bind a queue yet, so a Worker can't send messages to the queue through its `env`.
+
+## Process messages with a Worker
+
+A consumer connects a queue to what processes its messages, and a queue can have only one. For a Worker, first export a `queue` handler. Cloudflare calls the handler with a batch of messages:
+
+```ts [runtime/uploads.ts]
+import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+
+export const uploadsWorker = $worker({
+  id: "uploads",
+  compatibilityDate: "2026-10-12",
+});
+
+export default {
+  async queue(batch) {
+    for (const message of batch.messages) {
+      console.log("upload", message.body);
+    }
+  },
+} satisfies WorkerHandler<typeof uploadsWorker>;
+```
+
+Then declare the consumer with `queues.QueueConsumer`. This consumer also has a dead-letter queue, which gets each message that still fails after its last retry:
+
+```ts [infra/uploads.ts]
+import { uploadsWorker } from "../runtime/uploads";
+
+const failedUploads = new queues.Queue("queue:failed-uploads", {
+  config: { QueueName: `${app}--${stage}--failed-uploads` },
+});
+
+new queues.QueueConsumer("consumer:uploads", {
+  config: {
+    QueueId: uploadEvents.outputRef("QueueId"),
+    Type: "worker",
+    ScriptName: uploadsWorker.scriptName,
+    DeadLetterQueue: failedUploads.outputRef("QueueName"),
+    MaxRetries: 5,
+  },
+});
+```
+
+- `ScriptName` also takes the `scriptName` of a [`worker()`](./workers.md#external-workers), or `script.outputRef("ScriptName")` of a `workers.WorkerScript`. Deploy fails when the Worker has no `queue` handler.
+- Take the name of the dead-letter queue from its `Queue`, as in the example. If no queue has the name, Cloudflare creates one, and `notation destroy` doesn't delete it.
+- Without `DeadLetterQueue`, Cloudflare deletes a message after its last retry.
+
+## Pull messages over HTTP
+
+A consumer of the type `http_pull` lets a program outside Cloudflare fetch the messages. This consumer hides a message from other clients for a minute after a client pulled it:
+
+```ts [infra/uploads.ts]
+new queues.QueueConsumer("consumer:uploads", {
+  config: {
+    QueueId: uploadEvents.outputRef("QueueId"),
+    Type: "http_pull",
+    VisibilityTimeoutMs: 60_000,
+  },
+});
+```
+
+The program pulls and acknowledges messages through [Cloudflare's REST API](https://developers.cloudflare.com/queues/configuration/pull-consumers/).
 
 ## Send R2 events to a queue
 
@@ -68,6 +129,25 @@ export const uploadEvents = new queues.Queue("queue:uploads", {
 
 The queue still accepts messages while it is paused, and messages still expire. To resume delivery, remove `DeliveryPaused` and deploy.
 
+## Tags
+
+Declare a `queues.QueueTags` to label a queue, such as with the team that owns it, for Cloudflare's [Resource Tagging](https://developers.cloudflare.com/resource-tagging/). A queue has one set of tags, so put all of them in one resource:
+
+```ts [infra/uploads.ts]
+new queues.QueueTags("tags:uploads", {
+  config: {
+    QueueId: uploadEvents.outputRef("QueueId"),
+    Tags: { team: "platform", environment: stage },
+  },
+});
+```
+
+The `CLOUDFLARE_API_TOKEN` also needs the **Tag Write** permission on the account.
+
+Deploy fails when the queue already has tags, so tags that were set outside Notation are never replaced. Once deploy has set the tags, it sets back tags that change elsewhere, and removes tags that were added elsewhere. Removing the resource deletes the tags. Cloudflare keeps the tags of a deleted queue, so [`notation destroy`](../../cli/destroy.md) deletes the tags before the queue.
+
+Deploy also fails when you change the resource's `id`, because the queue still has the tags of the old `id`. To change it, deploy without the resource, then add it with the new `id` and deploy again. The queue has no tags between the two deploys.
+
 ## Change or delete a queue
 
 Deploy changes the name and the settings in place, and the queue keeps its ID. When you remove a setting from your code, deploy sets it back to Cloudflare's default. A new `MessageRetentionPeriod` can also apply to messages that are already in the queue, so a shorter period can delete old messages.
@@ -76,11 +156,17 @@ Cloudflare sets the jurisdiction only when it creates a queue. `notation plan` a
 
 This protection covers only a replace. When you remove the queue from your code, the next deploy deletes the queue and its messages. [`notation destroy`](../../cli/destroy.md) also deletes them.
 
-Cloudflare refuses to delete a queue in these cases:
+Cloudflare deletes the consumer of a queue with the queue. It refuses to delete a queue in these cases:
 
 - A Worker has a producer binding to the queue.
-- Another queue uses the queue as its dead-letter queue.
+- The consumer of another queue uses the queue as its dead-letter queue. When a `QueueConsumer` of the same deployment does, Notation first removes the dead-letter queue from the consumer, or deletes the consumer.
 - An R2 bucket has event notification rules for the queue. When an `R2EventNotification` of the same deployment manages the rules, Notation deletes them first.
+
+## Change or delete a consumer
+
+Deploy changes the dead-letter queue and the settings in place, and sets a setting that you remove from your code back to its default. Cloudflare can't change `Type` or `ScriptName`, so Notation deletes the consumer and creates another one. The queue isn't deleted, but it has no consumer for a moment.
+
+Deploy fails when the queue already has a consumer that Notation didn't create. It also fails when you change the ID of the `QueueConsumer`. In that case, deploy without the consumer first, then add it with the new ID and deploy again.
 
 ## Reference
 
@@ -101,3 +187,37 @@ The output `QueueId` is the ID that Cloudflare gives the queue. Read it with `.o
 Deploy fails when the account already has a queue with the name, so it never takes over a queue that was created outside Notation. If a deploy stops while it creates the queue, the next deploy can fail this way too, and `notation destroy` doesn't delete that queue. Delete it at Cloudflare, then deploy again.
 
 `notation plan` finds a queue that was deleted outside Notation, and a name or setting that was changed there. It doesn't compare the jurisdiction. It also doesn't compare the retention period when your code doesn't set `MessageRetentionPeriod`.
+
+### `QueueConsumer`
+
+`queues.QueueConsumer` (`cloudflare/queues/QueueConsumer`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `QueueId` | Required immutable ID of the queue, such as the `QueueId` output of a `Queue`: 32 hexadecimal digits in lower case. The queue's name isn't accepted |
+| `Type` | Required immutable type: `"worker"` or `"http_pull"` |
+| `ScriptName` | Immutable name of the Worker that gets the messages. Required for `worker`, and refused for `http_pull` |
+| `DeadLetterQueue` | Optional name of the queue that gets a message after its last retry. It must have the same jurisdiction as the consumer's queue |
+| `BatchSize` | Optional most messages in a batch, from 1 to 100. `10` by default |
+| `MaxRetries` | Optional number of retries of a message, from 0 to 100. `3` by default |
+| `RetryDelay` | Optional seconds before a message is retried, from 0 to 86,400. `0` by default. It doesn't apply when an HTTP client asks for a retry, so the client has to send its own `delay_seconds` |
+| `MaxConcurrency` | Optional most invocations of the Worker at the same time, from 1 to 250. Without it, Cloudflare scales them. Only for `worker` |
+| `MaxWaitTimeMs` | Optional milliseconds that Cloudflare waits for a batch to fill, from 0 to 60,000. `5000` by default. Only for `worker` |
+| `VisibilityTimeoutMs` | Optional milliseconds for which other clients don't get a message that a client pulled, from 0 to 43,200,000 (12 hours). `30000` by default. Only for `http_pull` |
+
+The output `ConsumerId` is the ID that Cloudflare gives the consumer.
+
+`notation plan` fails when the config has a parameter of the other type, or when a `worker` consumer has no `ScriptName`. It finds a consumer that was deleted outside Notation, and each parameter that was changed there, also one that your code doesn't set.
+
+If a deploy stops while it creates the consumer, the next deploy can fail because the queue already has a consumer. Delete that consumer at Cloudflare, then deploy again.
+
+### `QueueTags`
+
+`queues.QueueTags` (`cloudflare/queues/QueueTags`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `QueueId` | Required immutable ID of the queue, such as the `QueueId` output of a `Queue`: 32 hexadecimal digits in lower case. The queue's name isn't accepted |
+| `Tags` | Required object of 1 to 25 tags. A key has 1 to 256 letters or digits of any script, `_`, `.` or `-`, and is case-sensitive. A value is a string of up to 1024 characters, which can be empty |
+
+Write an accented letter in a key as one character, because Cloudflare refuses a letter that is followed by a combining accent. Replacing the queue with `--replace` deletes the tags first and sets them again on the new queue.

@@ -1,6 +1,6 @@
 # AWS Lambda
 
-Deploy AWS Lambda functions written in Blood alongside their event triggers, environment bindings, limits, and IAM policies with Notation Deploy. Deriving `aws.Lambda` generates typed `lambda()`, `lambda_with()`, and `handle()` helpers for each function.
+Deploy AWS Lambda functions written in Blood alongside their event triggers, environment bindings, limits, and IAM policies with Notation Deploy. Deriving `notation.aws.Lambda` generates typed `lambda()`, `lambda_with()`, and `handle()` helpers for each function.
 
 For project setup, AWS credentials, and IAM deploy permissions, see [AWS Overview](./overview.md).
 
@@ -29,8 +29,8 @@ pub struct OutOfStock {
     pub order_id: str
 }
 
-@derive(aws.Queue)
-@aws.Queue(id: "orders")
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "orders")
 pub service Orders {
     fn send(order: NewOrder)
 }
@@ -40,7 +40,7 @@ pub service Orders {
 namespace orders.runtime
 
 /// Accepts an order and places it on the orders queue.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn create_order(
     order: orders.NewOrder,
 ) -> orders.Receipt needs { orders.Orders } fails { orders.OutOfStock } {
@@ -58,13 +58,13 @@ pub fn create_order(
 ```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let _ = Orders.queue()
     let create = runtime.create_order.lambda_with(
         timeout: .Some(10),
         memory: .Some(256),
     )
-    let api = aws.api(id: "orders")
+    let api = notation.aws.api(id: "orders")
     api.post("/orders", create)
 }
 ```
@@ -73,20 +73,20 @@ pub fn infra() needs { aws.Infra } {
 
 Because `create_order` writes `needs { orders.Orders }`, declaring `Orders.queue()` automatically injects the queue URL environment variable and `sqs:SendMessage` permission into the function's role.
 
-By default, Deploy derives the logical ID from the function's path – `create_order` becomes `create_order`, and `orders.runtime.orders.create` becomes `orders-create`. Pass `id: .Some("create-order")` to `lambda_with()` to keep an existing ID after renaming a function. Reuse the returned `aws.Function` handle whenever several triggers invoke the same Lambda.
+By default, Deploy derives the logical ID from the function's path – `create_order` becomes `create_order`, and `orders.runtime.orders.create` becomes `orders-create`. Pass `id: .Some("create-order")` to `lambda_with()` to keep an existing ID after renaming a function. Reuse the returned `notation.aws.Function` handle whenever several triggers invoke the same Lambda.
 
 ## Environment variables
 
-Declare `needs { aws.Env }` on a handler to read variables bound through `env` on `lambda_with()`, `aws.lambda()`, or `add_env()`:
+Declare `needs { notation.aws.Env }` on a handler to read variables bound through `env` on `lambda_with()`, `notation.aws.lambda()`, or `add_env()`:
 
 ::code-group
 
 ```blood [runtime/greeting.blood]
 namespace orders.runtime
 
-@derive(aws.Lambda)
-pub fn greeting() -> str needs { aws.Env } fails { aws.MissingVariable } {
-    let title = aws.Env.get("STORE_TITLE")?
+@derive(notation.aws.Lambda)
+pub fn greeting() -> str needs { notation.aws.Env } fails { notation.aws.MissingVariable } {
+    let title = notation.aws.Env.get("STORE_TITLE")?
     "Welcome to $title"
 }
 ```
@@ -94,7 +94,7 @@ pub fn greeting() -> str needs { aws.Env } fails { aws.MissingVariable } {
 ```blood [infra/greeting.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let api_key = notation.env(id: "payments-key", key: "PAYMENTS_API_KEY", version: .Some("v1"))
     let page = runtime.greeting.lambda_with(env: [("STORE_TITLE", .Text("Orders"))])
     page.add_env([("API_KEY", .Secret(api_key))])
@@ -103,7 +103,7 @@ pub fn infra() needs { aws.Infra } {
 
 ::
 
-Variable names must be distinct within a function, start with an ASCII letter, and contain at least two letters, digits, or underscores. Deploy refuses any function whose serialized environment variables exceed AWS Lambda's 4,096-byte limit. `aws.Env.get` fails with `aws.MissingVariable` if the handler reads a name that was not declared.
+Variable names must be distinct within a function, start with an ASCII letter, and contain at least two letters, digits, or underscores. Deploy refuses any function whose serialized environment variables exceed AWS Lambda's 4,096-byte limit. `notation.aws.Env.get` fails with `notation.aws.MissingVariable` if the handler reads a name that was not declared.
 
 When you bind a [credential](../../core/secrets.md) with `.Secret(...)`, state records its source and version rather than its plaintext value. Updating an unrelated variable preserves the existing secret value in Lambda. Drift detection catches a deleted key, though it cannot detect that a value under the same key changed outside Deploy. Change the credential version and deploy again to rotate or restore the secret value.
 
@@ -113,35 +113,35 @@ The local simulator resolves `.Text(...)` bindings and stops when a handler read
 
 Every Lambda receives an execution role trusting `lambda.amazonaws.com`, a CloudWatch Logs group with 30-day retention, and an inline role policy allowing `logs:CreateLogStream` and `logs:PutLogEvents` on that log group. Deploy creates the log group and inline policy before the function, and destroys the function before the log group and policy.
 
-Services like `aws.Queue` and `aws.EventBus` supply their own least-privilege grants when a function needs them. Add extra statements with `policy` on `lambda_with()` or `aws.lambda()`, or by calling `add_policy()` on a function handle:
+Services like `notation.aws.Queue` and `notation.aws.EventBus` supply their own least-privilege grants when a function needs them. Add extra statements with `policy` on `lambda_with()` or `notation.aws.lambda()`, or by calling `add_policy()` on a function handle:
 
 ```blood [infra/notify.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let queue = Orders.queue()
-    let notify = aws.lambda(
+    let notify = notation.aws.lambda(
         id: "notify",
         code: .File("external/notify.mjs"),
         env: [("ORDERS_URL", .Output(queue.url()))],
         policy: [queue.grant([.SendMessage])],
     )
     notify.add_policy([
-        aws.grant(["sqs:GetQueueAttributes"], queue.arn()),
+        notation.aws.grant(["sqs:GetQueueAttributes"], queue.arn()),
     ])
 }
 ```
 
-Each entry in `policy` is an IAM statement JSON value produced by `aws.grant()`, a resource `.grant()` helper, or `notation.value(...)` when you need extra fields such as `Condition`.
+Each entry in `policy` is an IAM statement JSON value produced by `notation.aws.grant()`, a resource `.grant()` helper, or `notation.value(...)` when you need extra fields such as `Condition`.
 
 ## Limits
 
-Set timeout, memory, and reserved concurrency through `lambda_with()` or `aws.lambda()`:
+Set timeout, memory, and reserved concurrency through `lambda_with()` or `notation.aws.lambda()`:
 
 ```blood [infra/workers.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let fulfill = runtime.fulfill.lambda_with(
         timeout: .Some(30),
         memory: .Some(256),
@@ -160,15 +160,15 @@ For SQS consumers, a failed invocation marks only that message as failed in `bat
 
 ## External code
 
-Use `aws.lambda()` to deploy handlers written in another language, prebuilt `.zip` archives, or Node [bundles](../../authoring/bundles.md). Paths are relative to your app directory:
+Use `notation.aws.lambda()` to deploy handlers written in another language, prebuilt `.zip` archives, or Node [bundles](../../authoring/bundles.md). Paths are relative to your app directory:
 
 ```blood [infra/external.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
 
-    let pricing = aws.lambda(
+    let pricing = notation.aws.lambda(
         id: "pricing",
         code: .File("external/pricing.py"),
         runtime: "python3.12",
@@ -181,7 +181,7 @@ pub fn infra() needs { aws.Infra } {
         platform: .Node,
         entry: "external/webhook.ts",
     )
-    let webhook = aws.lambda(
+    let webhook = notation.aws.lambda(
         id: "webhook",
         code: .Bundle(webhook_bundle),
         memory: .Some(256),
@@ -193,7 +193,7 @@ pub fn infra() needs { aws.Infra } {
 
 For `.File("external/pricing.py")`, Deploy archives the file as a zip and sets the AWS handler to `pricing.lookup`. For `.Bundle(...)`, the bundle platform must be `.Node`, and Deploy sets the handler to `index.<handler>`.
 
-External functions created with `aws.lambda()` return `aws.Function<()>` and receive the raw AWS event. Use `aws.lambda_for<Order>(...)` when an external function subscribes to a typed [SQS queue](./sqs.md) or [EventBridge event](./event-bridge.md).
+External functions created with `notation.aws.lambda()` return `notation.aws.Function<()>` and receive the raw AWS event. Use `notation.aws.lambda_for<Order>(...)` when an external function subscribes to a typed [SQS queue](./sqs.md) or [EventBridge event](./event-bridge.md).
 
 ## Build and runtime target
 
@@ -203,17 +203,17 @@ External functions created with `aws.lambda()` return `aws.Function<()>` and rec
 
 ### Derive outputs
 
-`@derive(aws.Lambda)` generates three items for a function:
+`@derive(notation.aws.Lambda)` generates three items for a function:
 
 | Item | Description |
 | :--- | :--- |
-| `{fn}.lambda()` | Declares the Lambda with default `aws.LambdaOptions` |
-| `{fn}.lambda_with(options)` | Declares the Lambda with custom `aws.LambdaOptions` |
+| `{fn}.lambda()` | Declares the Lambda with default `notation.aws.LambdaOptions` |
+| `{fn}.lambda_with(options)` | Declares the Lambda with custom `notation.aws.LambdaOptions` |
 | `{fn}.handle(request)` | Adapter invoked by the Lambda runtime API and simulator |
 
 ### Function options
 
-`aws.LambdaOptions` configures functions declared with `lambda_with()`:
+`notation.aws.LambdaOptions` configures functions declared with `lambda_with()`:
 
 | Option | Description |
 | :--- | :--- |
@@ -221,32 +221,32 @@ External functions created with `aws.lambda()` return `aws.Function<()>` and rec
 | `timeout` | Maximum execution duration in seconds |
 | `memory` | Memory allocation in megabytes |
 | `concurrency` | Reserved concurrent executions |
-| `env` | List of `(name, aws.Variable)` environment bindings |
+| `env` | List of `(name, notation.aws.Variable)` environment bindings |
 | `policy` | List of IAM statement JSON values for the execution role |
 
 `timeout` accepts `1` to `900` seconds and defaults to `3` in AWS. `memory` accepts `128` to `10240` MB and defaults to `128` in AWS. `id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores; changing it replaces the function.
 
 ### External function options
 
-`aws.ExternalLambda` configures `aws.lambda()` and `aws.lambda_for<E>()`:
+`notation.aws.ExternalLambda` configures `notation.aws.lambda()` and `notation.aws.lambda_for<E>()`:
 
 | Option | Description |
 | :--- | :--- |
 | `id` | Required logical function ID |
-| `code` | Required `aws.LambdaCode` source |
+| `code` | Required `notation.aws.LambdaCode` source |
 | `handler` | Exported handler function name |
 | `runtime` | AWS Lambda runtime identifier |
 | `timeout` | Maximum execution duration in seconds |
 | `memory` | Memory allocation in megabytes |
 | `concurrency` | Reserved concurrent executions |
-| `env` | List of `(name, aws.Variable)` environment bindings |
+| `env` | List of `(name, notation.aws.Variable)` environment bindings |
 | `policy` | List of IAM statement JSON values for the execution role |
 
 `handler` defaults to `"handler"` and `runtime` defaults to `"nodejs22.x"`. External functions omit `Architectures` in the AWS request so Lambda selects the runtime default.
 
 ### Code variants
 
-`aws.LambdaCode` selects how Deploy packages an external function:
+`notation.aws.LambdaCode` selects how Deploy packages an external function:
 
 | Variant | Description |
 | :--- | :--- |
@@ -256,7 +256,7 @@ External functions created with `aws.lambda()` return `aws.Function<()>` and rec
 
 ### Environment variable bindings
 
-`aws.Variable` represents values passed to `env` and `add_env()`:
+`notation.aws.Variable` represents values passed to `env` and `add_env()`:
 
 | Variant | Description |
 | :--- | :--- |
@@ -268,31 +268,31 @@ External functions created with `aws.lambda()` return `aws.Function<()>` and rec
 
 ### Environment service
 
-Handlers needing environment bindings declare `needs { aws.Env }`:
+Handlers needing environment bindings declare `needs { notation.aws.Env }`:
 
 | Item | Description |
 | :--- | :--- |
-| `aws.Env.get(name)` | Returns the declared variable string or fails with `aws.MissingVariable` |
-| `aws.MissingVariable` | Error struct carrying `name: str` |
-| `aws.Env.Live(names)` | Live layer enforcing the declared allowlist against `std.sys.Env` |
-| `aws.Env.Sim` | Simulator layer reading text bindings from the simulated call |
+| `notation.aws.Env.get(name)` | Returns the declared variable string or fails with `notation.aws.MissingVariable` |
+| `notation.aws.MissingVariable` | Error struct carrying `name: str` |
+| `notation.aws.Env.Live(names)` | Live layer enforcing the declared allowlist against `std.sys.Env` |
+| `notation.aws.Env.Sim` | Simulator layer reading text bindings from the simulated call |
 
 ### Function handle and helpers
 
-`aws.Function<E, C = ()>` exposes its logical `id` and these methods:
+`notation.aws.Function<E, C = ()>` exposes its logical `id` and these methods:
 
 | Function | Description |
 | :--- | :--- |
 | `function.arn()` | Output reference for `FunctionArn` |
 | `function.name()` | Output reference for `FunctionName` |
-| `function.add_env(entries)` | Adds `(str, aws.Variable)` environment bindings |
+| `function.add_env(entries)` | Adds `(str, notation.aws.Variable)` environment bindings |
 | `function.add_policy(statements)` | Appends IAM statements to the inline role policy |
-| `aws.grant(actions, target)` | Builds an IAM `Allow` statement for `actions` on `target` |
-| `aws.policy(actions, target)` | Builds a `2012-10-17` IAM policy document with one `Allow` statement |
-| `aws.allow(id, actions, target)` | Contributes an IAM `Allow` policy to a function role policy |
-| `aws.offer_to_lambda(...)` | Offers an env variable and IAM grant to any Lambda needing a service |
+| `notation.aws.grant(actions, target)` | Builds an IAM `Allow` statement for `actions` on `target` |
+| `notation.aws.policy(actions, target)` | Builds a `2012-10-17` IAM policy document with one `Allow` statement |
+| `notation.aws.allow(id, actions, target)` | Contributes an IAM `Allow` policy to a function role policy |
+| `notation.aws.offer_to_lambda(...)` | Offers an env variable and IAM grant to any Lambda needing a service |
 
-`aws.Function` derives `Copy`, so you can pass a handle to multiple routes, queues, or rules without cloning it.
+`notation.aws.Function` derives `Copy`, so you can pass a handle to multiple routes, queues, or rules without cloning it.
 
 ### Provisioned resources
 

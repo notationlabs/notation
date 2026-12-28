@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 /// Storage belongs to the current Durable Object. The Worker itself cannot
 /// ask for this service.

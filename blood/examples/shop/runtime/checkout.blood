@@ -1,7 +1,7 @@
 namespace shop.runtime
 
 /// Takes an order and puts it on the queue.
-@derive(aws.Lambda)
+@derive(notation.aws.Lambda)
 pub fn checkout(
     order: shop.Order,
 ) -> shop.Receipt needs { shop.Orders } fails { shop.SoldOut } {

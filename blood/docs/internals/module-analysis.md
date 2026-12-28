@@ -22,11 +22,11 @@ Provider derivers configure `FunctionNode` descriptors that determine the genera
 
 | Deriver | Generated methods |
 | :--- | :--- |
-| `aws.Lambda` | `lambda`, `lambda_with`, `handle` |
-| `cloudflare.Worker` | `worker`, `handle` |
-| `cloudflare.Object` | `object`, `handle` |
-| `cloudflare.Rpc` | `rpc`, `rpc_with`, `call`, `handle` |
-| `cloudflare.Tail` | `tail`, `handle` |
+| `notation.aws.Lambda` | `lambda`, `lambda_with`, `handle` |
+| `notation.cloudflare.Worker` | `worker`, `handle` |
+| `notation.cloudflare.Object` | `object`, `handle` |
+| `notation.cloudflare.Rpc` | `rpc`, `rpc_with`, `call`, `handle` |
+| `notation.cloudflare.Tail` | `tail`, `handle` |
 
 When `FunctionNode.default_options` is set (`Lambda` and `Rpc`), `function_items()` generates both `<fn>.<node>` using defaults and `<fn>.<node>_with(options)`. When `default_options` is absent (`Worker`, `Object`), `<fn>.<node>` requires options directly. `Tail` takes no options and verifies a single `std.Vec` parameter returning unit.
 
@@ -34,9 +34,9 @@ When `FunctionNode.default_options` is set (`Lambda` and `Rpc`), `function_items
 
 `function_items()` rejects any target whose `def_info(s, s.target).shape` is not `.Fn`. It then walks `sig.needs` and resolves each required service to its full path. Paths beginning with `std.`, `notation.`, `aws.`, or `cloudflare.` are rejected unless present in `node.services`:
 
-- **`aws.Lambda`** – Allows `aws.Env`.
-- **`cloudflare.Worker` and `cloudflare.Tail`** – Allow `cloudflare.Env`.
-- **`cloudflare.Object` and `cloudflare.Rpc`** – Allow `cloudflare.Env` and `cloudflare.Storage`.
+- **`notation.aws.Lambda`** – Allows `notation.aws.Env`.
+- **`notation.cloudflare.Worker` and `notation.cloudflare.Tail`** – Allow `notation.cloudflare.Env`.
+- **`notation.cloudflare.Object` and `notation.cloudflare.Rpc`** – Allow `notation.cloudflare.Env` and `notation.cloudflare.Storage`.
 
 Two naming helpers map compiler paths to graph identifiers:
 
@@ -56,7 +56,7 @@ Two naming helpers map compiler paths to graph identifiers:
 | Text or bytes attribute | Raw body via `notation.Request.text` or `notation.Request.bytes` |
 | Raw request parameter | Whole `notation.Request` passed directly without decoding |
 | Claims trait implementation | Token claims decoded via `node.claims` reader |
-| RPC positional argument | Indexed JSON element decoded via `cloudflare.read_argument` |
+| RPC positional argument | Indexed JSON element decoded via `notation.cloudflare.read_argument` |
 
 Each parameter accepts at most one wire attribute (`header`, `cookie`, `body`, `text`, or `bytes`), and `header`/`cookie` require a scalar or optional scalar type. A function accepts at most one body parameter, at most one `notation.Request`, and at most one claims parameter. Optional bodies are rejected, and `Rpc` methods cannot return `notation.Response`.
 

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/api/{client,errors}.ts, and the clients in
 // @notation/blueprints-cloudflare, which list the errors of each call.

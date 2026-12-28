@@ -2,7 +2,7 @@ namespace notation
 
 /// A resource handle holds up to 64 bytes of its logical ID.
 ///
-/// `Id` is `Copy`, so a handle such as `aws.QueueNode` can be passed to
+/// `Id` is `Copy`, so a handle such as `notation.aws.QueueNode` can be passed to
 /// several functions without `.clone()`.
 @derive(Copy)
 pub struct Id {
@@ -33,7 +33,7 @@ impl std.Show for Id {
     }
 }
 
-/// The ID that infra code gives to `declared_by`, such as `aws.api`. An ID that
+/// The ID that infra code gives to `declared_by`, such as `notation.aws.api`. An ID that
 /// isn't valid stops the plan.
 pub fn checked_id(declared_by: str, text: str) -> Id needs { Infra } {
     if is_id(text) {
@@ -74,7 +74,7 @@ pub struct ServiceAttrs {
 }
 
 /// The ID in the attribute of the service that a derive is on, which is for the
-/// trait `derived`, such as `aws.Queue`.
+/// trait `derived`, such as `notation.aws.Queue`.
 pub fn service_id(s: std.meta.Schema, derived: str) -> str fails { std.meta.Refused } {
     let id = ""
     if std.meta.def_info(s, s.target).shape is .Service { attrs, .. } {

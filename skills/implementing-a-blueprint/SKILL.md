@@ -19,15 +19,8 @@ The resource is notation's code and is edited by hand. The generator only writes
 
 ## Implementing a blueprint
 
-1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one. Read the blueprint without its evidence, which is a large part of the file. Each note keeps its `status`:
-
-   ```sh
-   jq 'walk(if type == "object" then del(.claims, .sources, .tests) else . end)' <blueprint JSON file>
-   ```
-
-   Then check that the token of the e2e tests can create and delete the resource. If it lacks a permission, tell the user at once, and go on with the rest of the work.
-
-2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider".
+1. Create a git worktree from the `main` branch of the notation repository, unless you are already in a new one.
+2. Run `node packages/codegen/src/cli.ts <blueprint JSON file>`, such as `packages/cloudflare/node_modules/@notation/blueprints-cloudflare/r2/bucket.json`. It writes the resource module, unless it exists, and then typechecks the package. If the provider package has no client of the service, or no error mappers, add them first, as described in "Adding a provider". Then read the draft together with the blueprint's facts, as described in "Reading a blueprint". Check that the token of the e2e tests has the `permission` of each call that the resource makes. If it lacks one, tell the user at once, and go on with the rest of the work.
 3. Finish the draft by hand:
    - Work through each `TODO`. Check a constraint in the schema, decide what to do about each behaviour, and delete the TODO.
    - Check how each call's errors are handled. The draft makes each call in a `try`, and ends each `catch` by throwing what one of the provider package's error mappers returns, described below. Handle an error that the resource treats in its own way before the mapper, such as a `not found` error of a delete, which means the resource is already gone.
@@ -40,11 +33,45 @@ The resource is notation's code and is edited by hand. The generator only writes
    - Check one param against another in `deriveParams`, which runs at plan. The validator of a field sees only that field.
    - Delete the dependencies that the resource doesn't need.
    - Export the resource from the service's `index.ts`, and work through "Files to change with a new resource".
-4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap as soon as you find it, following the proving-a-behaviour skill, because live proofs can take longer than the resource. Record each result in the blueprint, then change the resource by hand. Have another subagent try to disprove the new facts, following the reviewing-a-blueprint skill, before you merge a resource that relies on them.
+4. Whenever you need a behaviour that is missing from the blueprint, or that a note gives the status `assumed` or `unverified`, it is a gap in the blueprint. Start a subagent for each gap as soon as you find it, following the proving-a-behaviour skill, because live proofs can take longer than the resource. Record each result in the blueprint, then change the resource by hand. Have other subagents try to disprove the new facts, following the reviewing-a-blueprint skill, before you merge a resource that relies on them. Start them as soon as you have the facts, while you still have tests or docs to write, and give unrelated facts to separate subagents that run at the same time. Tell each one what the resource does with the fact, and to test the values and conditions that a user is likely to meet, not every possible value.
 5. Write unit tests, and an e2e test that deploys the resource: create, a second deploy that changes nothing, a change, a resource deleted outside notation, a resource that already exists, and destroy. `matchError` compares the error's message as well as its code, so copy the provider's full message into a mock. The e2e tests are skipped without credentials and the run still passes, so check that they ran.
-6. When the e2e test passes, open the PR as a draft, so that CI runs the full suite while you review. On your machine, run only the tests that the change affects.
+6. When the e2e test passes, open the PR as a draft, so that CI runs the full suite while you review. On your machine, run only the tests that the change affects, such as `pnpm --filter @notation/cloudflare test:e2e r2-bucket-tags` for a single e2e test file.
 7. Review and finish the PR as the execute-plan skill describes. If the resource changed after the last e2e run, run it again. Don't merge a resource whose e2e test hasn't passed.
-8. Report each fact you needed that the blueprint lacked, with the call, the response and the test that proves it. A claim about the provider in a comment or in the docs needs the same evidence, or a fact in the blueprint. Also report any blueprint work that is still running.
+8. Report each fact you needed that the blueprint lacked, with the call, the response and the test that proves it. A claim about the provider in a comment or in the docs needs the same evidence, or a fact in the blueprint. Before you finish, go through each such claim that you added, also in the tests, and find its evidence. If it has none, prove it, limit it to what you observed, or remove it. Also report any blueprint work that is still running.
+9. Make sure that these facts get back into the blueprint. If you lead the work, this is your job, also when a subagent found the fact. Unless the blueprints repository has the fact by then, create a GitHub issue in `notationlabs/blueprints` for each blueprint, with the facts, their evidence, the code of the tests, and a link to the PR. If you can't create issues, say so in your report, and put everything in it that the issue needs.
+
+### Reading a blueprint
+
+Read the draft, then the facts, before you change the draft. Run this command on its own, because a tool can cut off a long output. If it's still cut off, write it to a file outside the repository and read all of the file:
+
+```sh
+pok show cloudflare/r2/bucket --facts
+```
+
+The draft has the types, the requests and a `TODO` for most behaviours. If the generator refuses the blueprint, write the module by hand from the facts. The facts have everything that the blueprint records about the resource, except the sources and tests that prove it. Go through the facts from top to bottom, and decide what each one means for the resource:
+
+| In the facts                               | What to do                                                                                                                                                             |
+| :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `! verified`                               | Rely on it. Handle it in the resource, tell the user about it in the docs, or decide that it doesn't matter to this resource                                           |
+| `! assumed`, `! unverified`                | Don't rely on it. If the resource needs it, it's a gap, as step 4 describes                                                                                            |
+| `? disputed`                               | Follow what a test observed, not what the documentation says. The text after the reason gives both sides                                                               |
+| `+ tested`                                 | Rely on it as on a verified note. Look here for behaviour that would make the resource report something false, such as an update that the provider accepts and ignores |
+| `+ documented`                             | Use it, but expect that the provider can behave differently                                                                                                            |
+| `x`                                        | Refuse the input in the schema, when a validator can express it, so that the config fails before deploy calls the provider                                             |
+| `constraints`, `limits`                    | Add the ones that apply to a field's value to its validator. Put a limit on the account in the docs only if users are likely to reach it                               |
+| `readWhenNeverSet`, `clearRequest`         | Use them for the field's `default`, and for what an update sends when a field is removed from the config                                                               |
+| `references`, `whenMissing`, `whenDeleted` | Use them for the order of deletes and for the dependencies                                                                                                             |
+| Errors                                     | Check which calls return each error, and copy its full message into the mocks                                                                                          |
+
+The inputs and outputs of the calls are types in the client, such as `dist/r2.d.ts` in the folder of the Blueprints package. Read the ones that the resource uses there.
+
+The facts and these types are all that you need to write the resource. Open an item with `--details` only when you doubt a claim and want to see its test. Put everything that you need in one command, because every turn reads your whole context again:
+
+```sh
+pok show cloudflare/r2/bucket --field storage_class --details; pok show cloudflare/r2/bucket --operation delete --details
+```
+
+Don't read the JSON file or use `--full`. They repeat the facts with their evidence, at several times the size. Give a subagent the command to run, not a copy of the output.
 
 ### Working in a live account
 

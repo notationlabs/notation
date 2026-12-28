@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { isNameSafe } from "@notation/core/config";
-import { setBloodApp, setConfigApp, toNameSafe } from "../src/app-name";
+import { setConfigApp, toNameSafe } from "../src/app-name";
 
 describe("toNameSafe", () => {
   it.each([
@@ -38,15 +38,4 @@ describe("setConfigApp", () => {
       'The starter notation.config.ts has no app: "notation-starter" to replace',
     );
   });
-});
-
-it("sets the Blood app and its state store together", async () => {
-  const main = await readFile(
-    path.join(import.meta.dirname, "../templates/blood/app/main.blood"),
-    "utf8",
-  );
-  const updated = setBloodApp(main, "my-app");
-  expect(updated).toContain('name: "my-app"');
-  expect(updated).toContain('name: "my-app-state"');
-  expect(updated).not.toContain("notation-starter");
 });

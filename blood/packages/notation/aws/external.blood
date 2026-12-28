@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/lambda/lambda.ts
 

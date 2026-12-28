@@ -302,7 +302,7 @@ priv fn first_call(manifest: notation.Manifest, asked: Asked) -> First needs { s
                 fail .Failed("Supply a JSON array with ${how_to_call(manifest, f)}")
             }
             if method.name != "tail" {
-                request = cloudflare.rpc_request(method.owner, name, request.event)
+                request = notation.cloudflare.rpc_request(method.owner, name, request.event)
                 request.body = asked.second.clone()
             }
             return .Invoke(Delivery { function: f.id.clone(), request, caller: .User })
@@ -355,7 +355,7 @@ priv fn call(asked: Asked) -> Vec<Step> needs { std.sys.Process, std.sys.Fs, std
         let call = waiting[next].clone()
         next += 1
         let workers = environments(manifest, call.function)
-        let variables = aws.variables(manifest, call.function)
+        let variables = notation.aws.variables(manifest, call.function)
         let request = notation.Call {
             function: call.function.clone(),
             request: call.request.clone(),

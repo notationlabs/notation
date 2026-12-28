@@ -71,7 +71,7 @@ pub enum BadRequest {
     UnreadableClaim { name: str }
 }
 
-/// The attributes of a function's parameter, as in `@aws.Lambda(header: "X-Tenant")`.
+/// The attributes of a function's parameter, as in `@notation.aws.Lambda(header: "X-Tenant")`.
 pub struct ParamAttrs {
     /// The header that the parameter's value comes from.
     pub header: str = ""

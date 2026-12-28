@@ -93,14 +93,14 @@ let key = notation.env(
 checkout.add_env([("PAYMENT_KEY", .Secret(key))])
 ```
 
-On AWS Lambda, use `aws.Variable.Secret(cred)`. On Cloudflare Workers, use one of the binding variants below:
+On AWS Lambda, use `notation.aws.Variable.Secret(cred)`. On Cloudflare Workers, use one of the binding variants below:
 
 | Binding variant | Behavior |
 | :--- | :--- |
 | `.Secret(cred)` | Binds a Worker secret updated on deploy |
 | `.InitialSecret(cred)` | Sets a stateless Worker secret once on initial ownership |
 | `.GenerateSecret { destination, bytes }` | Generates random bytes for a deferred writer during stateless install |
-| `.StoreSecret(stored)` | Binds a `cloudflare.StoredSecret` from Secrets Store |
+| `.StoreSecret(stored)` | Binds a `notation.cloudflare.StoredSecret` from Secrets Store |
 
 `InitialSecret` and `GenerateSecret` are valid only in stateless apps (`notation.App.stateless = true`).
 
@@ -110,9 +110,9 @@ Two Cloudflare helpers declare provider-managed credentials and return handles d
 
 | Helper | Resource type |
 | :--- | :--- |
-| `cloudflare.secrets_store(id)` | `cloudflare/secrets-store/SecretsStore` |
+| `notation.cloudflare.secrets_store(id)` | `cloudflare/secrets-store/SecretsStore` |
 | `store.secret(id, cred)` | `cloudflare/secrets-store/SecretsStoreSecret` |
-| `cloudflare.account_token(options)` | `cloudflare/tokens/AccountToken` |
+| `notation.cloudflare.account_token(options)` | `cloudflare/tokens/AccountToken` |
 
 `account_token` accepts `id`, `policies` (each with `effect`, `permission_groups`, and `resources` using `.Account`, `.All(name)`, or `.Within { parent, resources }`), optional `request_ip` (`allowed` / `denied`), `expires_on`, and `not_before`. It returns `notation.credential(id, "Value")`.
 

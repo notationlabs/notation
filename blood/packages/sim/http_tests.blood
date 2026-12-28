@@ -31,7 +31,7 @@ test "a request has the same parts as on Lambda" {
             let cookies: Vec<str> = if has_cookies { ["a=1", "b=2"] } else { [] }
             let found = sent_to(manifest, "GET", "/parcels/${encoded(id)}?$query", request) ?? return false
             let .Ok(call) = found else { return false }
-            let deployed = aws.requests_in(call.request.event.encode())[0].clone()
+            let deployed = notation.aws.requests_in(call.request.event.encode())[0].clone()
             call.request.path.get_cloned("id") == .Some(id)
                 && call.request.cookies == cookies && !call.request.headers.contains("cookie")
                 && std.json.encode(deployed) == std.json.encode(call.request)
@@ -142,13 +142,13 @@ test "the claims of a token reach the function as on Lambda" {
         assert call.function == "sim-whoami"
         assert call.request.claims.get_cloned("groups") == .Some("[a b]")
         assert call.request.claims.get_cloned("level") == .Some("3")
-        let deployed = aws.requests_in(call.request.event.encode())[0].clone()
+        let deployed = notation.aws.requests_in(call.request.event.encode())[0].clone()
         assert std.json.encode(deployed) == std.json.encode(call.request)
     }
 }
 
 test "a browser only gets the headers that let it read an allowed request" {
-    let policy = aws.Cors {
+    let policy = notation.aws.Cors {
         allow_origins: .Some(["https://a.example", "http://*"]),
         allow_methods: .Some(["GET", "PUT"]),
         allow_headers: .Some(["X-Tenant", "Accept"]),

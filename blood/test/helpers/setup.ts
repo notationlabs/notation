@@ -21,16 +21,16 @@ declare module "vitest" {
   }
 }
 
-const blood = join(import.meta.dirname, "../..");
-const out = join(blood, ".out/test");
+const root = join(import.meta.dirname, "../../..");
+const out = join(root, "blood/.out/test");
 
 function hash(patterns: string[]): string {
   const sum = createHash("sha256").update(
     execFileSync("blood", ["--version"], { encoding: "utf8" }),
   );
-  for (const file of globSync(patterns, { cwd: blood }).sort()) {
+  for (const file of globSync(patterns, { cwd: root }).sort()) {
     if (file.includes(".notation") || file.endsWith("_tests.blood")) continue;
-    sum.update(file).update(readFileSync(join(blood, file)));
+    sum.update(file).update(readFileSync(join(root, file)));
   }
   return sum.digest("hex");
 }
@@ -48,7 +48,7 @@ function build(entry: string, name: string, sources: string[], flags = [""]) {
   execFileSync(
     "blood",
     ["build", entry, "-o", program, ...flags.filter(Boolean)],
-    { cwd: blood, stdio: ["ignore", "ignore", "inherit"] },
+    { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );
   writeFileSync(stamp, wanted);
   return program;
@@ -56,27 +56,30 @@ function build(entry: string, name: string, sources: string[], flags = [""]) {
 
 /** Builds what the tests run. The compiler runs once at a time. */
 export default function setup(project: TestProject): void {
-  const typescriptCli = join(blood, "../packages/cli/dist/index.js");
+  const typescriptCli = join(root, "packages/cli/dist/index.js");
   if (!existsSync(typescriptCli)) {
     throw new Error("Run pok build first. These tests use the TypeScript CLI.");
   }
   mkdirSync(out, { recursive: true });
-  execFileSync("blood", ["pkg", "fetch"], { cwd: blood, stdio: "ignore" });
-  const sdk = "packages/notation/**/*.blood";
+  execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
+  const sdk = "blood/packages/notation/**/*.blood";
   project.provide(
     "notation",
-    build("notation.cli.main", "notation", [sdk, "packages/cli/**/*.blood"]),
+    build("notation.cli.main", "notation", [
+      sdk,
+      "blood/packages/cli/**/*.blood",
+    ]),
   );
   project.provide(
     "sim",
-    build("notation.sim.main", "sim", [sdk, "packages/sim/**/*.blood"]),
+    build("notation.sim.main", "sim", [sdk, "blood/packages/sim/**/*.blood"]),
   );
   project.provide(
     "fixture",
     build(
       "inventory.main",
       "inventory",
-      [sdk, "test/app/**/*.blood"],
+      [sdk, "blood/test/app/**/*.blood"],
       ["--dev"],
     ),
   );

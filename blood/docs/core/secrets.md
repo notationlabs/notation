@@ -13,7 +13,7 @@ Declare a source and bind it with `.Secret(...)` on a Cloudflare Worker or AWS L
 ```blood [infra/secrets.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let stripe_key = notation.env(
         id: "stripe-key",
         key: "STRIPE_KEY",
@@ -28,12 +28,12 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/secrets.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let stripe_key = notation.env(
         id: "stripe-key",
         key: "STRIPE_KEY",
     )
-    let _ = cloudflare.worker("checkout", .File("checkout.mjs"),
+    let _ = notation.cloudflare.worker("checkout", .File("checkout.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [("STRIPE_KEY", .Secret(stripe_key))],
     )
@@ -46,7 +46,7 @@ Export the variable in the shell that runs plan or deploy:
 
 ```sh [Terminal]
 export STRIPE_KEY="sk_test_..."
-@pm.run("notation", "deploy --live")
+notation deploy --live
 ```
 
 Always bind credentials with `.Secret(...)` and pass the reference whole. Plain text or JSON bindings can appear in plans and state, and putting a credential inside `notation.all`, `.map`, or `notation.Joined` fails validation. Reading credential sources requires `--live`.
@@ -139,14 +139,14 @@ Keep destination files untracked and ignored by Git. For stateless Workers, bind
 
 ## Minted credentials
 
-Resources that generate credentials on creation – such as `cloudflare.account_token` in [Cloudflare Secrets](../providers/cloudflare/secrets.md) – return a `notation.Credential` handle just like external sources:
+Resources that generate credentials on creation – such as `notation.cloudflare.account_token` in [Cloudflare Secrets](../providers/cloudflare/secrets.md) – return a `notation.Credential` handle just like external sources:
 
 ```blood [infra/tokens.blood]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
-    let store = cloudflare.secrets_store("account-store")
-    let deploy_token = cloudflare.account_token(
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let store = notation.cloudflare.secrets_store("account-store")
+    let deploy_token = notation.cloudflare.account_token(
         id: "receipts-token",
         policies: [
             .{

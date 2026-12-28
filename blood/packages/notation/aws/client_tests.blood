@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // What the client makes of an answer, and `send` of an error.
 

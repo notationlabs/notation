@@ -1,5 +1,40 @@
 # @notation/cloudflare
 
+## 0.40.0
+
+### Minor Changes
+
+- 99af94a: Add `access.AccessPolicy` to `@notation/cloudflare/resources`, which manages a reusable policy of Cloudflare Access. Plan fails for a rule that the policy's decision can't have, and for an IPv4 address written as IPv6, which Cloudflare would store as a much larger range.
+- 3f1c381: Add `artifacts.ArtifactsNamespace` to `@notation/cloudflare/resources`, which creates and deletes a Cloudflare Artifacts namespace. Cloudflare can't change a namespace, so deploy fails when its name or jurisdiction changes, unless you pass `--replace` and `--override-loss-protection`.
+- 47365f1: Add `artifacts.ArtifactsRepository` to `@notation/cloudflare/resources`, which creates and deletes a Git repository in a Cloudflare Artifacts namespace. Cloudflare can't change a repository, so deploy fails when its config changes, unless you pass `--replace` and `--override-loss-protection`. When a namespace is replaced, each of its repositories needs both flags too.
+- 74d0ea4: Declare apps in Blood and run either Blood or TypeScript declarations with either deployment engine. Keep existing resource IDs, SQLite records and shared state when switching. Blood users install the native CLI and simulator with `blood/install.sh`, and apps fetch the package `notation` from Git.
+
+  Lambda updates preserve unchanged credentials and keep secret values out of state. EventBridge `once` schedules require a whole UTC minute between 1970 and 2199.
+
+- ca84d89: Add `d1.D1Database` to `@notation/cloudflare/resources`, which creates a Cloudflare D1 database and manages its read replication. Deploy fails when the account already has a database with the name, and refuses a change of name or jurisdiction, because it would delete the database's data. The API token needs the D1 Edit permission.
+- 9ee638c: Add `queues.QueueConsumer` to `@notation/cloudflare/resources`, which connects a Cloudflare queue to a Worker with a `queue` handler, or lets HTTP clients pull its messages. It manages the dead-letter queue, batches, retries and concurrency. Deploy fails when the queue already has a consumer that notation didn't create, and `notation plan` refuses a setting that the type of consumer doesn't have. A deploy of a `queues.Queue` no longer fails when Cloudflare doesn't find the new queue straight away.
+- 5031841: Add `queues.Queue` to `@notation/cloudflare/resources`, which creates a Cloudflare queue and manages its name, delivery delay, pause and message retention. Deploy fails when the account already has a queue with the name, and refuses a change of jurisdiction, because it would delete the queue's messages. An `r2.R2EventNotification` can take its `QueueId` from the queue. The API token needs the Queues Edit permission.
+- 69e34be: Add `r2.R2BucketLockConfiguration` to `@notation/cloudflare/resources`, which sets the lock rules of an R2 bucket. Deploy fails when the bucket already has lock rules that notation didn't create, and refuses two rules with the same `Id`, because Cloudflare can silently store only one of them.
+- 8eb8e8a: Add `r2.R2BucketTags` to `@notation/cloudflare/resources`, which sets the tags of an R2 bucket. Deploy fails when the bucket already has tags that notation didn't set, and `notation plan` refuses a bucket outside the `default` jurisdiction, because Cloudflare doesn't allow tags there. The API token needs the Tag Write permission.
+- d85e314: Add `r2.R2Catalog` to `@notation/cloudflare/resources`, which turns on Basin Catalog, an Apache Iceberg REST catalog, for an R2 bucket. It can store the API token with which Cloudflare maintains the catalog's tables. Deploy fails when the bucket already has a catalog that notation didn't enable, and never deletes a catalog that has namespaces or tables. The API token of the deploy needs the Workers R2 Data Catalog Write permission.
+- bc042c4: Add `r2.R2CorsPolicy` to `@notation/cloudflare/resources`, which sets the CORS policy of an R2 bucket. Deploy fails when the bucket already has a policy that notation didn't create, and refuses origins that Cloudflare accepts but never matches, such as `https://example.com/`.
+- 8bf853d: Add `r2.R2EventNotification` to `@notation/cloudflare/resources`, which sends messages to a Cloudflare queue when the objects of an R2 bucket change. It takes the ID of the queue, such as the `QueueId` of a `queues.Queue`. Deploy fails when the bucket already has rules for the queue that notation didn't set, and `notation plan` refuses rules that overlap.
+- 83b0e35: Add `r2.R2LocalUploads` to `@notation/cloudflare/resources`, which turns on local uploads for an R2 bucket. Deploy fails when they are already on and notation didn't turn them on, and `notation plan` refuses a bucket outside the `default` jurisdiction, because Cloudflare doesn't allow local uploads there.
+- e67c337: Add `workflows.WorkflowsScriptTriggers` to `@notation/cloudflare/resources`, which sets the event triggers of a Worker. A trigger names an event, such as a push to an Artifacts repository, and the workflows that it starts. Deploy fails when the Worker already has triggers that notation didn't set.
+
+### Patch Changes
+
+- e037054: Upgrade to `@notation/blueprints-cloudflare` 0.14 and `@notation/blueprints-core` 0.2.2. The client recognises more errors of DNS records and Workers routes.
+- 01bc47f: Upgrade to `@notation/blueprints-cloudflare` 0.15, which adds D1 and Queues, and `@notation/blueprints-aws-eventbridge` 0.5.
+- a4f965b: Upgrade to `@notation/blueprints-cloudflare` 0.16, which adds Flagship.
+- Updated dependencies [74d0ea4]
+- Updated dependencies [e037054]
+  - @notation/core@0.40.0
+  - @notation/resource@0.40.0
+  - @notation/build@0.40.0
+  - @notation/std@0.40.0
+  - @notation/utils@0.40.0
+
 ## 0.39.1
 
 ### Patch Changes

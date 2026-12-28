@@ -90,8 +90,8 @@ In `read_plain`, a missing parameter passes `"null"` to `std.json.decode<T>`. Wh
 
 Worker and Durable Object methods apply specialized signature rules:
 
-- **`cloudflare.Rpc`** – Reads positional JSON arguments through `cloudflare.read_argument`, accepts any `std.Json` argument and return type (or `()`), and refuses returning `notation.Response`.
-- **`cloudflare.Tail`** – Requires exactly one `Vec<...>` parameter and a unit `()` return type.
+- **`notation.cloudflare.Rpc`** – Reads positional JSON arguments through `notation.cloudflare.read_argument`, accepts any `std.Json` argument and return type (or `()`), and refuses returning `notation.Response`.
+- **`notation.cloudflare.Tail`** – Requires exactly one `Vec<...>` parameter and a unit `()` return type.
 
 Mismatched RPC argument counts or JSON decoding errors fail the call before executing the method body.
 

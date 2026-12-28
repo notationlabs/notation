@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 @derive(std.Json)
 priv struct Fetch {

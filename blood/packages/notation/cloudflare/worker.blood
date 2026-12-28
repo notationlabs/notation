@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/workers/worker.ts
 
@@ -99,11 +99,11 @@ pub fn derive_worker(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
         notation.derive_function(s, .{
             name: "worker",
-            declare: "cloudflare.declare_worker",
-            handle: "cloudflare.Endpoint",
-            provider: "cloudflare.Provider",
-            options: "cloudflare.WorkerOptions",
-            services: ["cloudflare.Env"],
+            declare: "notation.cloudflare.declare_worker",
+            handle: "notation.cloudflare.Endpoint",
+            provider: "notation.cloudflare.Provider",
+            options: "notation.cloudflare.WorkerOptions",
+            services: ["notation.cloudflare.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -132,7 +132,7 @@ priv fn program(name: str, fetch: Option<notation.Signature>, options: WorkerOpt
     })
     script(name, options, "worker:$name:code", "index.mjs", group)
     notation.Infra.offer(notation.Offer {
-        service: "cloudflare.Env", kind: "Worker", contributions: [],
+        service: "notation.cloudflare.Env", kind: "Worker", contributions: [],
     })
     if fetch is .Some(signature) {
         notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
@@ -152,7 +152,7 @@ pub enum WorkerCode {
 /// Declares a JavaScript module, a bundle or a Blood entrypoint without fetch.
 pub fn worker(id: str, code: WorkerCode, options: WorkerOptions) -> Endpoint<()> needs { Infra } {
     if options.id.is_some() {
-        notation.Infra.refuse("Give cloudflare.worker its ID once, as the first argument")
+        notation.Infra.refuse("Give notation.cloudflare.worker its ID once, as the first argument")
     }
     if !(code is .Entrypoint) && !options.methods.is_empty() {
         notation.Infra.refuse("Export methods from the module of $id or use a Blood entrypoint")

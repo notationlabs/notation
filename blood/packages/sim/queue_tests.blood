@@ -114,7 +114,7 @@ test "a message has the same request as on Lambda" {
             let sent = waiting[0].request.clone()
             let records: Map<str, Vec<std.json.Value>> = Map.new()
             records.insert("Records", [sent.event.clone()])
-            std.json.encode(aws.requests_in(std.json.encode(records))[0]) == std.json.encode(sent)
+            std.json.encode(notation.aws.requests_in(std.json.encode(records))[0]) == std.json.encode(sent)
         }
     }
 }

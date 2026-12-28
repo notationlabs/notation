@@ -1,4 +1,4 @@
-namespace cloudflare.worker_script
+namespace notation.cloudflare.worker_script
 
 // TypeScript: packages/cloudflare/src/resources/workers/worker-script.ts,
 // findTransfers and transferNamespaces
@@ -23,10 +23,10 @@ priv struct Transfers {
 /// Cloudflare can return a short page before the end. A preview can have
 /// the same script and class as the namespace that owns the objects.
 priv fn namespace_page(i: notation.Instance, page: u64) -> Vec<std.json.Value> needs {
-    cloudflare.Client
+    notation.cloudflare.Client
 } fails { notation.Fault } {
-    let path = "${cloudflare.account_path(i)?}/workers/durable_objects/namespaces?page=$page&per_page=1000"
-    let result = cloudflare.api(cloudflare.Call { path })?
+    let path = "${notation.cloudflare.account_path(i)?}/workers/durable_objects/namespaces?page=$page&per_page=1000"
+    let result = notation.cloudflare.api(notation.cloudflare.Call { path })?
     if !(result is .List { .. }) && !result.is_null() {
         fail .Refused("Cloudflare returned an invalid list of Durable Object namespaces")
     }
@@ -35,7 +35,7 @@ priv fn namespace_page(i: notation.Instance, page: u64) -> Vec<std.json.Value> n
 
 pub fn namespace_id(
     i: notation.Instance, script: str, name: str,
-) -> Option<str> needs { cloudflare.Client } fails { notation.Fault } {
+) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
     for page in 1..101 {
         let items = namespace_page(i, page)?
         if items.is_empty() {
@@ -51,7 +51,7 @@ pub fn namespace_id(
     fail .Refused("Cloudflare listed more than 100 pages of namespaces without finding $script.$name")
 }
 
-priv fn account_classes(i: notation.Instance) -> Vec<AccountClass> needs { cloudflare.Client } fails { notation.Fault } {
+priv fn account_classes(i: notation.Instance) -> Vec<AccountClass> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let result: Vec<AccountClass> = []
     for page in 1..101 {
         let items = namespace_page(i, page)?
@@ -126,8 +126,8 @@ priv fn source_of(
 
 priv fn find_transfers(
     i: notation.Instance, previous: Vec<ObjectClass>,
-) -> Transfers needs { cloudflare.Client } fails { notation.Fault } {
-    let sources = notation.items(cloudflare.param(i, "DurableObjectTransferSources"))
+) -> Transfers needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let sources = notation.items(notation.cloudflare.param(i, "DurableObjectTransferSources"))
     let result = Transfers {}
     let listed = false
     for ns in classes(i.params)? {
@@ -152,8 +152,8 @@ priv fn find_transfers(
 /// First publish a version that expects each class but doesn't bind it yet.
 /// The old host then transfers it. Other classes keep their SQLite storage.
 priv fn transfer(
-    i: notation.Instance, upload: cloudflare.Call, found: Transfers,
-) needs { cloudflare.Client } fails { notation.Fault } {
+    i: notation.Instance, upload: notation.cloudflare.Call, found: Transfers,
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let body = std.json.Value.parse(upload.body) ?? fail .Refused("Invalid Worker version")
     let fields = notation.members(body)
     let exports = notation.members(notation.at(body, "exports"))
@@ -164,7 +164,7 @@ priv fn transfer(
             origins.push(item.from.clone())
         }
         let _ = incoming.insert(item.name.clone())
-        exports.insert(item.name.clone(), cloudflare.object([
+        exports.insert(item.name.clone(), notation.cloudflare.object([
             ("type", notation.value("durable-object")),
             ("storage", notation.value("sqlite")),
             ("state", notation.value("expecting-transfer")),
@@ -182,14 +182,14 @@ priv fn transfer(
     }
     fields.insert("bindings", notation.value(bindings))
     fields.insert("exports", notation.value(exports))
-    let _ = cloudflare.api(cloudflare.Call { method: "POST", path: upload.path.clone(), body: std.json.encode(fields) })?
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "POST", path: upload.path.clone(), body: std.json.encode(fields) })?
     for origin in origins {
         let remaining: Map<str, std.json.Value> = Map.new()
         for other in found.account {
             if other.script == origin {
                 let moving = found.moves.any { item => item.from == origin && item.name == other.name }
                 let export = if moving {
-                    cloudflare.object([
+                    notation.cloudflare.object([
                         ("type", notation.value("durable-object")),
                         ("state", notation.value("transferred")),
                         ("transferred_to", notation.value(i.text("ScriptName"))),
@@ -200,11 +200,11 @@ priv fn transfer(
                 remaining.insert(other.name.clone(), move export)
             }
         }
-        let _ = cloudflare.api(cloudflare.Call {
+        let _ = notation.cloudflare.api(notation.cloudflare.Call {
             method: "PATCH",
-            path: "${cloudflare.account_path(i)?}/workers/scripts/${cloudflare.segment(origin)?}/settings",
+            path: "${notation.cloudflare.account_path(i)?}/workers/scripts/${notation.cloudflare.segment(origin)?}/settings",
             field: .Some(.Text("settings")),
-            body: cloudflare.object([("exports", notation.value(remaining))]).encode(),
+            body: notation.cloudflare.object([("exports", notation.value(remaining))]).encode(),
         })?
     }
 }

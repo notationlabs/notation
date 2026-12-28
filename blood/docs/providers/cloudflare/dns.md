@@ -1,6 +1,6 @@
 # DNS
 
-Declare DNS records inside an existing Cloudflare zone using `cloudflare.dns_record`. Notation Deploy creates each declared record, updates it in place when its name or value changes, and deletes it when you remove the declaration from your Blood code.
+Declare DNS records inside an existing Cloudflare zone using `notation.cloudflare.dns_record`. Notation Deploy creates each declared record, updates it in place when its name or value changes, and deletes it when you remove the declaration from your Blood code.
 
 Give `CLOUDFLARE_API_TOKEN` the **DNS: Edit** permission on the zone (see [Cloudflare Overview](./overview.md)). The zone must already exist because Deploy has no resource for creating a zone.
 
@@ -14,7 +14,7 @@ namespace orders
 pub fn infra() needs { notation.Infra } {
     let zone_id = "023e105f4ecef8ad9ca31a8372d0c353"
 
-    let _ = cloudflare.dns_record(
+    let _ = notation.cloudflare.dns_record(
         id: "record:www",
         zone_id: zone_id.clone(),
         name: "www.example.com",
@@ -24,7 +24,7 @@ pub fn infra() needs { notation.Infra } {
 }
 ```
 
-`cloudflare.dns_record` returns a `notation.Output` for `RecordId`. Keep `id` stable when you change the record's address or settings.
+`notation.cloudflare.dns_record` returns a `notation.Output` for `RecordId`. Keep `id` stable when you change the record's address or settings.
 
 - Deploy refuses short relative names such as `www` and verifies that the name belongs to the zone.
 - `proxied: .Some(true)` routes traffic through Cloudflare, so DNS responds with Cloudflare's addresses and matching [Worker routes](./workers.md#routes) can handle requests.
@@ -32,10 +32,10 @@ pub fn infra() needs { notation.Infra } {
 
 ## Declare structured records
 
-The `cloudflare.DnsValue` variant selects the record type and requires every field for that type. Lower priority values come first for `MX` and `URI` records.
+The `notation.cloudflare.DnsValue` variant selects the record type and requires every field for that type. Lower priority values come first for `MX` and `URI` records.
 
 ```blood [infra/dns.blood]
-let _ = cloudflare.dns_record(
+let _ = notation.cloudflare.dns_record(
     id: "record:mail",
     zone_id: zone_id.clone(),
     name: "example.com",
@@ -44,7 +44,7 @@ let _ = cloudflare.dns_record(
     comment: .Some("Primary mail server"),
 )
 
-let _ = cloudflare.dns_record(
+let _ = notation.cloudflare.dns_record(
     id: "record:issuer",
     zone_id: zone_id.clone(),
     name: "example.com",
@@ -55,7 +55,7 @@ let _ = cloudflare.dns_record(
 For records that depend on another resource output, use `.CnameOutput(ref)` or `.TxtOutput(ref)`. Deploy waits for the referenced [output](../../core/outputs-and-contributions.md) before creating the record.
 
 ```blood [infra/dns.blood]
-let _ = cloudflare.dns_record(
+let _ = notation.cloudflare.dns_record(
     id: "record:verify",
     zone_id: zone_id.clone(),
     name: "_verify.example.com",
@@ -89,19 +89,19 @@ Deploy also refuses records that Cloudflare forbids beside another record at the
 
 ### Record options
 
-`cloudflare.dns_record(options)` accepts `cloudflare.DnsOptions` and returns a `notation.Output` for `RecordId`:
+`notation.cloudflare.dns_record(options)` accepts `notation.cloudflare.DnsOptions` and returns a `notation.Output` for `RecordId`:
 
 | Option | Description |
 | :--- | :--- |
 | `id` | Required resource ID identifying the declaration in state |
 | `zone_id` | Required Cloudflare zone ID |
 | `name` | Required full DNS record name including the zone suffix |
-| `value` | Required `cloudflare.DnsValue` variant selecting type and data |
+| `value` | Required `notation.cloudflare.DnsValue` variant selecting type and data |
 | `ttl` | Optional TTL in seconds as `Option<u64>` |
 | `proxied` | Optional Cloudflare proxy flag as `Option<bool>` |
 | `comment` | Optional single-line note as `Option<str>` |
 
-`cloudflare.dns_record` requires `notation.Infra`. Prefix the first label of `name` with `*` for a wildcard record.
+`notation.cloudflare.dns_record` requires `notation.Infra`. Prefix the first label of `name` with `*` for a wildcard record.
 
 - `ttl` defaults to `.None`, which sends Cloudflare's automatic TTL (`1`). Explicit values accept `1` or `30` to `86400` seconds; standard zones require at least `60` seconds, while Enterprise zones accept down to `30`.
 - `proxied` defaults to `.None` (`false`). Setting `.Some(true)` works only on `A`, `AAAA`, and `CNAME` records with automatic TTL.
@@ -110,7 +110,7 @@ Deploy also refuses records that Cloudflare forbids beside another record at the
 
 ### Record values
 
-`cloudflare.DnsValue` maps each DNS record type to its required fields:
+`notation.cloudflare.DnsValue` maps each DNS record type to its required fields:
 
 | Variant | Fields |
 | :--- | :--- |
@@ -122,18 +122,18 @@ Deploy also refuses records that Cloudflare forbids beside another record at the
 | `.CnameOutput(ref)` | Target hostname from a `notation.Output` |
 | `.Dnskey { flags, protocol, algorithm, public_key }` | `u16` flags, `u8` protocol, `u8` algorithm, and `str` key |
 | `.Ds { key_tag, algorithm, digest_type, digest }` | `u16` key tag, `u8` algorithm, `u8` digest type, and `str` digest |
-| `.Https(service)` | `cloudflare.DnsService` struct |
-| `.Loc(location)` | `cloudflare.DnsLocation` struct |
+| `.Https(service)` | `notation.cloudflare.DnsService` struct |
+| `.Loc(location)` | `notation.cloudflare.DnsLocation` struct |
 | `.Mx { priority, host }` | `u16` priority and `str` mail host |
 | `.Naptr { order, preference, flags, service_name, regex, replacement }` | Two `u16` values and four `str` fields |
 | `.Ns(host)` | Nameserver hostname string |
 | `.Openpgpkey(key)` | Public key string |
 | `.Ptr(host)` | Target hostname string |
-| `.Smimea(cert)` | `cloudflare.DnsCertificate` struct |
+| `.Smimea(cert)` | `notation.cloudflare.DnsCertificate` struct |
 | `.Srv { priority, weight, port, target }` | Three `u16` values and `str` target |
 | `.Sshfp { algorithm, kind, fingerprint }` | Two `u8` values and `str` fingerprint |
-| `.Svcb(service)` | `cloudflare.DnsService` struct |
-| `.Tlsa(cert)` | `cloudflare.DnsCertificate` struct |
+| `.Svcb(service)` | `notation.cloudflare.DnsService` struct |
+| `.Tlsa(cert)` | `notation.cloudflare.DnsCertificate` struct |
 | `.Txt(text)` | Record text string |
 | `.TxtOutput(ref)` | Record text from a `notation.Output` |
 | `.Uri { priority, weight, target }` | Two `u16` values and `str` target |
@@ -142,7 +142,7 @@ Content variants reject empty or whitespace-only strings before calling Cloudfla
 
 ### Supporting structs
 
-`cloudflare.DnsService`, `cloudflare.DnsCertificate`, and `cloudflare.DnsLocation` carry structured record payloads:
+`notation.cloudflare.DnsService`, `notation.cloudflare.DnsCertificate`, and `notation.cloudflare.DnsLocation` carry structured record payloads:
 
 | Struct | Fields |
 | :--- | :--- |
@@ -150,7 +150,7 @@ Content variants reject empty or whitespace-only strings before calling Cloudfla
 | `DnsCertificate` | `usage: u8`, `selector: u8`, `matching_type: u8`, `certificate: str` |
 | `DnsLocation` | Coordinates, `altitude`, `size`, `precision_horz`, and `precision_vert` |
 
-`cloudflare.DnsLocation` requires `lat_degrees`, `lat_minutes`, `lat_seconds`, `lat_direction`, `long_degrees`, `long_minutes`, `long_seconds`, `long_direction`, `altitude`, `size`, `precision_horz`, and `precision_vert`.
+`notation.cloudflare.DnsLocation` requires `lat_degrees`, `lat_minutes`, `lat_seconds`, `lat_direction`, `long_degrees`, `long_minutes`, `long_seconds`, `long_direction`, `altitude`, `size`, `precision_horz`, and `precision_vert`.
 
 - `lat_degrees` is `0` to `90` with direction `"N"` or `"S"`; `long_degrees` is `0` to `180` with direction `"E"` or `"W"`.
 - `lat_minutes` and `long_minutes` are `0` to `59`; `lat_seconds` and `long_seconds` are `0` to `59.999` in thousandths.

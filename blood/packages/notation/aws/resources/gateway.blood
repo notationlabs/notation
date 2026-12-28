@@ -1,4 +1,4 @@
-namespace aws.gateway
+namespace notation.aws.gateway
 
 // TypeScript: packages/aws/src/resources/api-gateway
 
@@ -38,8 +38,8 @@ priv fn call(
     method: str,
     path: str,
     params: Map<str, std.json.Value>,
-) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
-    let found = aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false)) catch {
+) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
+    let found = notation.aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false)) catch {
         fault => if fault.message().starts_with("ConflictException") {
             fail .Exists(fault.message())
         } else {
@@ -88,12 +88,12 @@ pub fn api_kind() -> notation.Kind {
     }
 }
 
-pub fn create_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn create_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     notation.pick(call("POST", "", body(i))?, ["ApiId"])
 }
 
 /// AWS lets several APIs have the same name, but Notation makes each name once.
-pub fn find_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn find_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     find("", "Name", i.text("Name"), "ApiId")?
 }
 
@@ -103,14 +103,14 @@ priv fn find(
     name: str,
     value: str,
     key: str,
-) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let next = ""
     let match_id: Option<std.json.Value> = .None
     while true {
         let page = if next.is_empty() {
             call("GET", path, Map.new())?
         } else {
-            call("GET", "$path?nextToken=${aws.percent(next)}", Map.new())?
+            call("GET", "$path?nextToken=${notation.aws.percent(next)}", Map.new())?
         }
         for item in notation.items(page.get_cloned("Items") ?? .Null) {
             let found = renamed(notation.members(item), true)
@@ -132,19 +132,19 @@ priv fn find(
     out
 }
 
-pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
     let out = api_settings("/$id")?
-    let xml = aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
-    let account = aws.between(xml, "<Account>", "</Account>")
+    let xml = notation.aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
+    let account = notation.aws.between(xml, "<Account>", "</Account>")
     out.insert(
         "ExecuteApiSourceArn",
-        notation.value("arn:aws:execute-api:${aws.Client.aws_region()}:$account:$id/*/*"),
+        notation.value("arn:aws:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),
     )
     out
 }
 
-pub fn update_api(i: notation.Instance, changed: Vec<str>) needs { aws.Client } fails { notation.Fault } {
+pub fn update_api(i: notation.Instance, changed: Vec<str>) needs { notation.aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
     let path = "/$id"
     let current = if changed.contains("CorsConfiguration") || changed.contains("Tags") {
@@ -165,7 +165,7 @@ pub fn update_api(i: notation.Instance, changed: Vec<str>) needs { aws.Client } 
     }
 }
 
-pub fn delete_api(i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete_api(i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let _ = call("DELETE", "/${i.text("ApiId")}", Map.new())?
 }
 
@@ -237,14 +237,14 @@ pub fn part_kind(part: Part) -> notation.Kind {
 pub fn create_part(
     part: Part,
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     notation.pick(call("POST", part.path(i), body(i))?, [part.key()])
 }
 
 pub fn find_part(
     part: Part,
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let name = if part == .Route { "RouteKey" } else { "Name" }
     find(part.path(i), name, i.text(name), part.key())?
 }
@@ -252,7 +252,7 @@ pub fn find_part(
 pub fn read_part(
     part: Part,
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { aws.Client } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let out = call("GET", one(part, i), Map.new())?
     if part == .Stage {
         read_stage(mut out, i.params)
@@ -276,7 +276,7 @@ pub fn update_part(
     part: Part,
     i: notation.Instance,
     changed: Vec<str>,
-) needs { aws.Client } fails { notation.Fault } {
+) needs { notation.aws.Client } fails { notation.Fault } {
     let path = one(part, i)
     let removable: Vec<str> = match part {
         .Stage => ["ClientCertificateId"],
@@ -324,7 +324,7 @@ pub fn update_part(
         }
         if changed.contains("RequestParameters") {
             for key in removed(object(current, "RequestParameters"), object(params, "RequestParameters")) {
-                let _ = call("DELETE", "$path/requestparameters/${aws.percent(key)}", Map.new())?
+                let _ = call("DELETE", "$path/requestparameters/${notation.aws.percent(key)}", Map.new())?
             }
         }
     }
@@ -336,6 +336,6 @@ pub fn update_part(
     }
 }
 
-pub fn delete_part(part: Part, i: notation.Instance) needs { aws.Client } fails { notation.Fault } {
+pub fn delete_part(part: Part, i: notation.Instance) needs { notation.aws.Client } fails { notation.Fault } {
     let _ = call("DELETE", one(part, i), Map.new())?
 }

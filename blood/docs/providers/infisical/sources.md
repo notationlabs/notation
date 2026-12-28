@@ -21,7 +21,7 @@ Declare a credential source with `notation.infisical`, passing the Infisical pro
 ```blood [infra/webhooks.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let signing_key = notation.infisical(
         id: "webhook-key",
         project_id: "your-infisical-project-id",
@@ -31,7 +31,7 @@ pub fn infra() needs { cloudflare.Infra } {
         track: .Some(.Hmac),
     )
 
-    let api = cloudflare.worker("api", .File("index.mjs"),
+    let api = notation.cloudflare.worker("api", .File("index.mjs"),
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
         bindings: [("WEBHOOK_KEY", .Secret(signing_key))],
     )
@@ -41,7 +41,7 @@ pub fn infra() needs { cloudflare.Infra } {
 ```blood [infra/webhooks.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let signing_key = notation.infisical(
         id: "webhook-key",
         project_id: "your-infisical-project-id",
@@ -57,12 +57,12 @@ pub fn infra() needs { aws.Infra } {
 
 ::
 
-A Worker handler with `cloudflare.Env` reads `cloudflare.text("WEBHOOK_KEY")`. A Lambda handler with `aws.Env` reads `aws.Env.get("WEBHOOK_KEY")?`.
+A Worker handler with `notation.cloudflare.Env` reads `notation.cloudflare.text("WEBHOOK_KEY")`. A Lambda handler with `notation.aws.Env` reads `notation.aws.Env.get("WEBHOOK_KEY")?`.
 
 To share one secret across multiple Workers, pass the credential into Cloudflare [Secrets Store](../cloudflare/secrets.md) and bind `.StoreSecret(...)` on each Worker:
 
 ```blood [infra/webhooks.blood]
-let store = cloudflare.secrets_store("account-store")
+let store = notation.cloudflare.secrets_store("account-store")
 let shared_key = store.secret("webhook-secret", signing_key)
 api.add_bindings([("WEBHOOK_SECRET", .StoreSecret(shared_key))])
 ```

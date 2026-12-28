@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript has nothing like this, because Lambda's Node.js runtime does it.
 // The protocol: https://docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html
@@ -6,9 +6,9 @@ namespace aws
 /// What a function on Lambda uses to get its events. A program that runs a
 /// function on Lambda looks like this:
 ///
-///     provide { aws.Events.Lambda } {
-///         while aws.Events.next() is .Some(request) {
-///             aws.Events.reply(shop.runtime.price.handle(request))
+///     provide { notation.aws.Events.Lambda } {
+///         while notation.aws.Events.next() is .Some(request) {
+///             notation.aws.Events.reply(shop.runtime.price.handle(request))
 ///         }
 ///     }
 pub service Events {

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // Every Cloudflare type against a scripted account: what a read reports for a
 // resource that is there or isn't, and what each operation reports when a call

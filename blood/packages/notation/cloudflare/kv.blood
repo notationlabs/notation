@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/kv/kv-namespace.ts
 
@@ -141,15 +141,15 @@ priv fn kv_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let b = std.meta.builder(s)
     let infra_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Infra")?)
     let sim_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.Sim")?)
-    let host_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Env")?)
-    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "cloudflare.Provider")?)
+    let host_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.cloudflare.Env")?)
+    let provider_ty = std.meta.named_ty(mut b, std.meta.declared_use(s, "notation.cloudflare.Provider")?)
     let unit_ty = std.meta.push_ty(mut b, .Unit)
-    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "cloudflare.Kv")?)
+    let id_e = std.meta.str_lit(mut b, notation.service_id(s, "notation.cloudflare.Kv")?)
     let path_e = std.meta.str_lit(mut b, notation.outer_service(info.path))
 
     let sim = operations(s, mut b, id_e, "sim")?
     let live = operations(s, mut b, id_e, "live")?
-    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "cloudflare.declare_kv")?, [
+    let declared = std.meta.fn_call(mut b, std.meta.declared_use(s, "notation.cloudflare.declare_kv")?, [
         std.meta.read_arg(id_e),
         std.meta.read_arg(path_e),
     ])
@@ -182,7 +182,7 @@ priv fn operations(
             args.push(std.meta.read_arg(arg))
         }
         let body = std.meta.push_expr(mut b, .Call {
-            callee: std.meta.declared_use(s, "cloudflare.${layer_name}_${op.sig.name}")?,
+            callee: std.meta.declared_use(s, "notation.cloudflare.${layer_name}_${op.sig.name}")?,
             type_args: [stored_ty],
             has_member: false,
             member: "",

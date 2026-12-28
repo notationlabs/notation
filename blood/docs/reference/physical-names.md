@@ -110,7 +110,7 @@ Deploy checks identifier and name uniqueness across four points:
 | Worker bindings and secrets | `missing_outputs` and `contribute_to` reject duplicate names |
 | Provider pre-create checks | `create_named` and `find_api` refuse adopting conflicting names |
 
-`declared_twice` suppresses duplicate reports for owned child resources such as `lambda:ship:role` when `lambda:ship` itself is already reported. For Cloudflare resources that assign an account ID on creation, `cloudflare.create_named` checks whether the name already exists before issuing `POST`, refuses conflicts, and retries lookup up to 5 times with a 1000 ms pause after ambiguous network errors.
+`declared_twice` suppresses duplicate reports for owned child resources such as `lambda:ship:role` when `lambda:ship` itself is already reported. For Cloudflare resources that assign an account ID on creation, `notation.cloudflare.create_named` checks whether the name already exists before issuing `POST`, refuses conflicts, and retries lookup up to 5 times with a 1000 ms pause after ambiguous network errors.
 
 ## Explicit names
 
@@ -119,7 +119,7 @@ Resources without `NameRule` entries take their cloud name directly from paramet
 ```blood [infra/storage.blood]
 let app = notation.Infra.app()
 let stage = notation.Infra.stage()
-let bucket = cloudflare.r2_bucket(
+let bucket = notation.cloudflare.r2_bucket(
     id: "receipts",
     name: "$app--$stage--receipts",
 )

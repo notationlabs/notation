@@ -1,5 +1,0 @@
-Package {
-    name: "starter"
-    entry: "starter.main"
-    deps: [Dep { name: "notation" }]
-}

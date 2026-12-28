@@ -77,9 +77,10 @@ export type Project = {
  * `notation.config.ts` whose app is `runPrefix`. After the tests, destroys
  * the deployment, which deletes what its state records, runs the cleanups
  * that the tests registered, and checks that the account has no Worker, R2
- * bucket, KV namespace, queue or container application left whose name starts
- * with `runPrefix`. It fails and names any it finds, but doesn't delete them, as
- * the account also contains resources that the tests didn't create.
+ * bucket, KV namespace, D1 database, queue or container application left whose
+ * name starts with `runPrefix`. It fails and names any it finds, but doesn't
+ * delete them, as the account also contains resources that the tests didn't
+ * create.
  */
 export function useProject({
   stage = "e2e",
@@ -223,6 +224,9 @@ async function leftovers({
     ),
     ...(await kvNamespacesWithPrefix(runPrefix)).map(
       (namespace) => `KV namespace ${namespace.title} (${namespace.id})`,
+    ),
+    ...(await databasesWithPrefix(runPrefix)).map(
+      (database) => `D1 database ${database.name} (${database.uuid})`,
     ),
     ...(await queuesWithPrefix(runPrefix)).map(
       (queue) => `Queue ${queue.queue_name} (${queue.queue_id})`,
@@ -500,6 +504,37 @@ export async function kvNamespacesWithPrefix(
     }
   }
   return found;
+}
+
+export type AccountDatabase = {
+  uuid: string;
+  name: string;
+  jurisdiction?: string | null;
+  /** Only the details of a database have it, not the list. */
+  read_replication?: { mode: string };
+};
+
+/** The account's D1 databases whose name starts with `prefix`. */
+export async function databasesWithPrefix(
+  prefix: string,
+): Promise<AccountDatabase[]> {
+  const found: AccountDatabase[] = [];
+  for (let page = 1; ; page++) {
+    // The list matches the name anywhere in a database's name, in any case.
+    const response = await api<AccountDatabase[]>(
+      "GET",
+      `/d1/database?name=${prefix}&page=${page}&per_page=1000`,
+    );
+    if (!response.success) {
+      throw new Error(
+        `Listing D1 databases failed: ${JSON.stringify(response.errors)}`,
+      );
+    }
+    found.push(
+      ...response.result.filter(({ name }) => name.startsWith(prefix)),
+    );
+    if (response.result.length < 1000) return found;
+  }
 }
 
 export type AccountQueue = {

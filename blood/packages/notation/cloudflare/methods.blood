@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: WorkerEntrypoint and DurableObject in
 // packages/cloudflare/src/workers/declaration.ts.
@@ -44,11 +44,11 @@ priv fn rpc_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
     }
     let b = std.meta.builder(s)
     let items = notation.function_items(s, .{
-        name: "rpc", declare: "cloudflare.declare_rpc", handle: "cloudflare.Method",
-        typed_handle: false, provider: "cloudflare.Provider", options: "cloudflare.RpcOptions",
-        default_options: .Some("cloudflare.RpcOptions.default"),
-        argument_reader: .Some("cloudflare.read_argument"),
-        services: ["cloudflare.Env", "cloudflare.Storage"],
+        name: "rpc", declare: "notation.cloudflare.declare_rpc", handle: "notation.cloudflare.Method",
+        typed_handle: false, provider: "notation.cloudflare.Provider", options: "notation.cloudflare.RpcOptions",
+        default_options: .Some("notation.cloudflare.RpcOptions.default"),
+        argument_reader: .Some("notation.cloudflare.read_argument"),
+        services: ["notation.cloudflare.Env", "notation.cloudflare.Storage"],
     }, mut b)?
     let values: Vec<std.meta.ListItem> = []
     for param in sig.params {
@@ -60,12 +60,12 @@ priv fn rpc_items(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
         values.push(.Value { expr: encoded })
     }
     let client_ty = std.meta.push_ty(mut b, .Named {
-        def: std.meta.declared_use(s, "cloudflare.RpcCall")?, args: [sig.return_type],
+        def: std.meta.declared_use(s, "notation.cloudflare.RpcCall")?, args: [sig.return_type],
     })
     let method = std.meta.str_lit(mut b, info.name)
     let args = std.meta.push_expr(mut b, .List { items: move values, clause: .None })
     let empty = std.meta.ty_node(s, sig.return_type) is .Unit
-    let client = if empty { "cloudflare.rpc_void" } else { "cloudflare.rpc_call" }
+    let client = if empty { "notation.cloudflare.rpc_void" } else { "notation.cloudflare.rpc_call" }
     let call = std.meta.push_expr(mut b, .Call {
         callee: std.meta.declared_use(s, client)?,
         type_args: if empty { [] } else { [sig.return_type] }, member: "", has_member: false,
@@ -161,9 +161,9 @@ pub fn derive_tail(s: std.meta.Schema) -> std.meta.DerivePlan {
     }
     try {
         notation.derive_function(s, .{
-            name: "tail", declare: "cloudflare.declare_tail", handle: "cloudflare.Method",
-            typed_handle: false, provider: "cloudflare.Provider", options: "",
-            services: ["cloudflare.Env"],
+            name: "tail", declare: "notation.cloudflare.declare_tail", handle: "notation.cloudflare.Method",
+            typed_handle: false, provider: "notation.cloudflare.Provider", options: "",
+            services: ["notation.cloudflare.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -183,7 +183,7 @@ priv fn methods(owner: str, script: str, handlers: Vec<Method>, on_object: bool)
         if on_object && method.name == "tail" {
             notation.Infra.refuse("Declare a tail handler on the Worker that hosts $owner")
         }
-        if !on_object && method.signature.needs.contains("cloudflare.Storage") {
+        if !on_object && method.signature.needs.contains("notation.cloudflare.Storage") {
             notation.Infra.refuse("${method.signature.path} needs the storage of a Durable Object")
         }
         let id = if method.name == "tail" { "tail:$owner" } else { "rpc:$owner:${method.name}" }

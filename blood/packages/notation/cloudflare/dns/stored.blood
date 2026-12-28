@@ -1,4 +1,4 @@
-namespace cloudflare.dns
+namespace notation.cloudflare.dns
 
 // TypeScript: packages/cloudflare/src/resources/dns/stored-form.ts
 

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // These tests make no calls to Cloudflare. `Client.Echo` answers the calls. It
 // refuses a call that writes, with the call's body as the message, so that a

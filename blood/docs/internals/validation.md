@@ -39,7 +39,7 @@ Providers call `Infra.refuse(problem)` for invalid option combinations. At the e
 `validate_params()` in `blood/packages/cli/plan.blood` checks resolved parameters for native resource types before planning and again during apply before generating names:
 
 - `validate_secrets()` in `blood/packages/cli/credentials.blood` verifies credential markers appear only in allowed fields such as `WorkerScript.Secrets`, `R2Catalog.Token`, `SecretsStoreSecret.Value`, and `LambdaFunction.Environment.Variables`, skipping values that contain `$unknown`.
-- `cloudflare.kv_value.validate()` verifies KV text and JSON encodings when `Value` contains no `$unknown`.
+- `notation.cloudflare.kv_value.validate()` verifies KV text and JSON encodings when `Value` contains no `$unknown`.
 - `validate_container()` in `blood/packages/cli/containers.blood` checks image repository names, registry auth, application names, `MaxInstances`, `Configuration`, and `Constraints`.
 
 `check_names()` rejects any concrete user-supplied value for a parameter listed in `kind.names`.

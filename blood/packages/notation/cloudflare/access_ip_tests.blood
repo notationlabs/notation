@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 test "Access stores a network prefix without host bits" {
     assert access_ip_range("192.0.2.9/31") == .Some("192.0.2.8/31")

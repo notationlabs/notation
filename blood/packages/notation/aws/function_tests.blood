@@ -1,4 +1,4 @@
-namespace aws.function
+namespace notation.aws.function
 
 // GetFunction returns every environment variable in plain text. A read can
 // reach the plan and the state, so none of the secret ones may stay in it.
@@ -10,23 +10,23 @@ priv struct Lambda {
     priv sent: Vec<str> = []
 }
 
-priv fn Lambda.answer(mut l: Lambda, call: aws.Call) -> aws.Answer {
+priv fn Lambda.answer(mut l: Lambda, call: notation.aws.Call) -> notation.aws.Answer {
     if call.method != "GET" {
         l.sent.push(call.body.clone())
-        return aws.Answer { status: 200, error: "", body: "{}" }
+        return notation.aws.Answer { status: 200, error: "", body: "{}" }
     }
     if call.path.ends_with("code-signing-config") {
-        return aws.Answer { status: 200, error: "", body: "{}" }
+        return notation.aws.Answer { status: 200, error: "", body: "{}" }
     }
     let n = if l.reads < l.configurations.len() { l.reads } else { l.configurations.len() - 1 }
     l.reads += 1
-    aws.Answer { status: 200, error: "", body: "{\"Configuration\":${l.configurations[n]}}" }
+    notation.aws.Answer { status: 200, error: "", body: "{\"Configuration\":${l.configurations[n]}}" }
 }
 
-priv layer Client.Listed(move lambda: std.sync.Shared<std.sync.Mutex<Lambda>>): aws.Client {
+priv layer Client.Listed(move lambda: std.sync.Shared<std.sync.Mutex<Lambda>>): notation.aws.Client {
     fn aws_region() -> str { "eu-west-1" }
 
-    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+    fn send(call: notation.aws.Call) -> notation.aws.Answer fails { notation.Fault } {
         std.sync.Shared.with_mutex(lambda) { mut l => l.answer(call) }
     }
 

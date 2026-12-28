@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/aws",
-  "version": "0.39.1",
+  "version": "0.40.0",
   "sideEffects": false,
   "exports": {
     "./lambda": {
@@ -25,7 +25,7 @@
     "build": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts packages/aws/"
+    "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --dir ."
   },
   "dependencies": {
     "@aws-sdk/client-sts": "^3.1164.0",

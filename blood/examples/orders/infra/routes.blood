@@ -1,7 +1,7 @@
 namespace orders
 
-priv fn routes() needs { aws.Infra } {
-    let api = aws.api(id: "orders")
+priv fn routes() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders")
     api.get("/status", runtime.status.lambda())
 
     let customers = api.jwt_authorizer<Customer>(

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/workers/durable-object.ts
 
@@ -69,12 +69,12 @@ pub fn derive_object(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
         notation.derive_function(s, .{
             name: "object",
-            declare: "cloudflare.declare_object",
-            handle: "cloudflare.DurableObject",
+            declare: "notation.cloudflare.declare_object",
+            handle: "notation.cloudflare.DurableObject",
             typed_handle: false,
-            provider: "cloudflare.Provider",
-            options: "cloudflare.ObjectOptions",
-            services: ["cloudflare.Env", "cloudflare.Storage"],
+            provider: "notation.cloudflare.Provider",
+            options: "notation.cloudflare.ObjectOptions",
+            services: ["notation.cloudflare.Env", "notation.cloudflare.Storage"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -103,7 +103,7 @@ priv fn declare_class(fetch: Option<notation.Signature>, options: ObjectOptions)
     if options.class_name == "default" {
         notation.Infra.refuse("The default export of ${options.host} is its fetch handler. Give ${ns.id} a different class name.")
     }
-    notation.Infra.offer(notation.Offer { service: "cloudflare.Storage", kind: "Worker", contributions: [] })
+    notation.Infra.offer(notation.Offer { service: "notation.cloudflare.Storage", kind: "Worker", contributions: [] })
     if fetch is .Some(signature) {
         notation.Infra.add_function(signature.function("object:${ns.id}", "DurableObject", "worker:${options.host}"))
     }

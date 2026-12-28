@@ -13,8 +13,8 @@ Wire a dead-letter queue and pass queue outputs into `checkout`, or share a Work
 ```blood [infra/orders.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let failed = aws.queue<Order>(id: "orders-failed")
+pub fn infra() needs { notation.aws.Infra } {
+    let failed = notation.aws.queue<Order>(id: "orders-failed")
     let queue = Orders.queue()
     queue.dead_letters(failed, after: 3)
 
@@ -23,7 +23,7 @@ pub fn infra() needs { aws.Infra } {
         env: [("ORDER_QUEUE_URL", .Output(queue.url()))],
         policy: [queue.grant([.SendMessage])],
     )
-    let api = aws.api(id: "orders-api")
+    let api = notation.aws.api(id: "orders-api")
     api.post("/orders", checkout)
 }
 ```
@@ -31,13 +31,13 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/workers.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let date = std.time.Date { year: 2026, month: 10, day: 12 }
-    let orders = cloudflare.worker("orders", .File("orders.mjs"),
+    let orders = notation.cloudflare.worker("orders", .File("orders.mjs"),
         compatibility_date: date,
         url: false,
     )
-    let _ = cloudflare.worker("receipts", .File("receipts.mjs"),
+    let _ = notation.cloudflare.worker("receipts", .File("receipts.mjs"),
         compatibility_date: date,
         bindings: [
             ("ORDERS", .Service("orders")),
@@ -63,18 +63,18 @@ Format a label from a Worker script name and a summary string from an SQS queue'
 namespace orders
 
 pub fn wire_summaries(
-    queue: aws.QueueNode<Order>,
-    checkout: aws.Function<Order>,
-) needs { aws.Infra } {
+    queue: notation.aws.QueueNode<Order>,
+    checkout: notation.aws.Function<Order>,
+) needs { notation.aws.Infra } {
     let details = notation.all([queue.url(), queue.arn()])
     let summary = details.map { fields: Vec<str> => "${fields[0]}|${fields[1]}" }
     checkout.add_env([("QUEUE_SUMMARY", .Derived(summary))])
 }
 
 pub fn wire_worker_label(
-    orders: cloudflare.Endpoint<()>,
-    receipts: cloudflare.Endpoint<()>,
-) needs { cloudflare.Infra } {
+    orders: notation.cloudflare.Endpoint<()>,
+    receipts: notation.cloudflare.Endpoint<()>,
+) needs { notation.cloudflare.Infra } {
     let label = orders.script_name().map { name: str => "Orders from $name" }
     receipts.add_bindings([("ORDERS_LABEL", .Derived(label))])
 }
@@ -93,7 +93,7 @@ Call `notation.state_output(resource_id, field)` inside a contribution to read t
 ```blood [infra/transfer.blood]
 namespace orders
 
-pub fn record_previous_worker(audit: cloudflare.Document) needs { cloudflare.Infra } {
+pub fn record_previous_worker(audit: notation.cloudflare.Document) needs { notation.cloudflare.Infra } {
     let old_name = notation.state_output("worker:orders", "ScriptName")
     audit.contribute(AuditPatch { previous_worker: .Some(old_name) })
 }
@@ -111,16 +111,16 @@ Attach environment variables and permissions to `checkout` from separate helpers
 namespace orders
 
 pub fn attach_orders_queue(
-    checkout: aws.Function<Order>,
-    queue: aws.QueueNode<Order>,
-) needs { aws.Infra } {
+    checkout: notation.aws.Function<Order>,
+    queue: notation.aws.QueueNode<Order>,
+) needs { notation.aws.Infra } {
     checkout.add_policy([queue.grant([.SendMessage])])
 }
 
 pub fn attach_orders_endpoint(
-    checkout: aws.Function<Order>,
-    api: aws.Api,
-) needs { aws.Infra } {
+    checkout: notation.aws.Function<Order>,
+    api: notation.aws.Api,
+) needs { notation.aws.Infra } {
     let endpoint = notation.Joined {
         parts: [notation.value(api.endpoint()), notation.value("/orders")],
     }

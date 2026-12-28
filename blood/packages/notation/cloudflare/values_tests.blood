@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // The values that are changed on the way to Cloudflare and back. A difference
 // after the round trip is a change on every plan.

@@ -68,11 +68,15 @@ const refused: Record<string, string> = {
  */
 const typeErrors: Record<string, string[]> = {
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
-  "cloudflare/d1/database-tags": ["TS2307 Cannot find module 'src/api/d1'"],
-  "cloudflare/d1/database": ["TS2307 Cannot find module 'src/api/d1'"],
+  // `D1Database` names the output `DatabaseId`.
+  "cloudflare/d1/database-tags": ["TS2339 Property 'Uuid' does not exist"],
+  // The create returns `uuid`, which the client types as optional.
+  "cloudflare/d1/database": ["TS2322 Type '(params: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
+  "cloudflare/flagship/app": ["TS2307 Cannot find module 'src/api/flagship'"],
+  "cloudflare/flagship/flag": ["TS2307 Cannot find module 'src/api/flagship'"],
   "cloudflare/r2/catalog": [
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
     "TS2322 Type '{ token: string; } | undefined' is not assignable",
@@ -172,8 +176,8 @@ const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
 describe("the installed blueprints", () => {
-  it("are the 82 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(82);
+  it("are the 84 of the provider packages' Blueprints packages", () => {
+    expect(files).toHaveLength(84);
   });
 
   it("include each refused blueprint", () => {

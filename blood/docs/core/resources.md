@@ -13,8 +13,8 @@ Declare resources with stable logical IDs without embedding the stage name. A KV
 ```blood [infra/orders.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders-api")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders-api")
     let orders = Orders.queue_with(visibility_timeout: .Some(60))
     let checkout = runtime.checkout.lambda_with(id: .Some("checkout"))
     api.post("/orders", checkout)
@@ -24,10 +24,10 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/orders.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let app = notation.Infra.app()
     let stage = notation.Infra.stage()
-    let settings = cloudflare.kv_namespace(
+    let settings = notation.cloudflare.kv_namespace(
         id: "orders-kv",
         title: "$app--$stage--orders-settings",
     )
@@ -57,7 +57,7 @@ Access the returned handle to contribute extra configuration or permissions whil
 ```blood [infra/orders.blood (AWS)]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
+pub fn infra() needs { notation.aws.Infra } {
     let queue = Orders.queue()
     let checkout = runtime.checkout.lambda_with(id: .Some("checkout"))
 
@@ -69,10 +69,10 @@ pub fn infra() needs { aws.Infra } {
 ```blood [infra/orders.blood (Cloudflare)]
 namespace orders
 
-pub fn infra() needs { cloudflare.Infra } {
+pub fn infra() needs { notation.cloudflare.Infra } {
     let app = notation.Infra.app()
     let stage = notation.Infra.stage()
-    let config_kv = cloudflare.kv_namespace(
+    let config_kv = notation.cloudflare.kv_namespace(
         id: "orders-kv",
         title: "$app--$stage--orders-config",
     )
@@ -105,8 +105,8 @@ Wire an API endpoint and a queue URL into `checkout` using output handles:
 ```blood [infra/orders.blood]
 namespace orders
 
-pub fn infra() needs { aws.Infra } {
-    let api = aws.api(id: "orders-api")
+pub fn infra() needs { notation.aws.Infra } {
+    let api = notation.aws.api(id: "orders-api")
     let queue = Orders.queue()
     let checkout = runtime.checkout.lambda_with(id: .Some("checkout"))
 

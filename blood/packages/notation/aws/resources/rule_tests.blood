@@ -1,4 +1,4 @@
-namespace aws.rule
+namespace notation.aws.rule
 
 /// EventBridge with a rule or without one. It keeps the operations that it gets.
 priv struct TestBridge {
@@ -7,7 +7,7 @@ priv struct TestBridge {
     priv calls: Vec<str> = []
 }
 
-priv fn TestBridge.answer(mut bridge: TestBridge, call: aws.Call) -> aws.Answer {
+priv fn TestBridge.answer(mut bridge: TestBridge, call: notation.aws.Call) -> notation.aws.Answer {
     let operation = call.headers[1].replace("x-amz-target: AWSEvents.", "")
     bridge.calls.push(operation.clone())
     let there = bridge.has_rule
@@ -38,17 +38,17 @@ priv fn TestBridge.answer(mut bridge: TestBridge, call: aws.Call) -> aws.Answer 
         _ => "{}",
     }
     if !there && operation == "DescribeRule" {
-        return aws.Answer { status: 400, error: "", body: "{\"__type\":\"ResourceNotFoundException\"}" }
+        return notation.aws.Answer { status: 400, error: "", body: "{\"__type\":\"ResourceNotFoundException\"}" }
     }
-    aws.Answer { status: 200, error: "", body }
+    notation.aws.Answer { status: 200, error: "", body }
 }
 
-priv layer TestClient(move bridge: std.sync.Shared<std.sync.Mutex<TestBridge>>): aws.Client {
+priv layer TestClient(move bridge: std.sync.Shared<std.sync.Mutex<TestBridge>>): notation.aws.Client {
     fn aws_region() -> str {
         "eu-west-1"
     }
 
-    fn send(call: aws.Call) -> aws.Answer fails { notation.Fault } {
+    fn send(call: notation.aws.Call) -> notation.aws.Answer fails { notation.Fault } {
         std.sync.Shared.with_mutex(bridge) { mut b => b.answer(call) }
     }
 

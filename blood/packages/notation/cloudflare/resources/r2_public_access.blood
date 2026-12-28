@@ -1,4 +1,4 @@
-namespace cloudflare.r2_public_access
+namespace notation.cloudflare.r2_public_access
 
 // TypeScript: packages/cloudflare/src/resources/r2/r2-public-access.ts
 
@@ -21,26 +21,26 @@ pub fn kind() -> notation.Kind {
 priv fn wait_for(
     i: notation.Instance,
     enabled: bool,
-) -> std.json.Value needs { cloudflare.Client } fails { cloudflare.Failure, notation.Fault } {
-    let request = cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?
-    let domain = cloudflare.r2_bucket.ask_new(request)?
+) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure, notation.Fault } {
+    let request = notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?
+    let domain = notation.cloudflare.r2_bucket.ask_new(request)?
     for _ in 0..20 {
         if notation.at(domain, "enabled").as_bool() == .Some(enabled) {
             break
         }
-        cloudflare.Client.wait(2000)
-        domain = cloudflare.r2_bucket.ask_new(request)?
+        notation.cloudflare.Client.wait(2000)
+        domain = notation.cloudflare.r2_bucket.ask_new(request)?
     }
     domain
 }
 
 /// Refuses access that is on already. Something else turned it on, and a delete
 /// of this resource would turn it off.
-pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     // Nothing is changed yet. A lost answer to the check must not make the
     // engine take over access that someone else turned on.
     let before = wait_for(i, false) catch {
-        cloudflare.Failure { fault, .. } => fail .Refused(fault.message()),
+        notation.cloudflare.Failure { fault, .. } => fail .Refused(fault.message()),
         notation.Fault.NotFound(message) => fail .Refused(message.clone()),
         notation.Fault.Unknown(message) => fail .Refused(message.clone()),
         _ => ?,
@@ -48,31 +48,31 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudfla
     if notation.at(before, "enabled").as_bool() == .Some(true) {
         fail .Refused("The bucket ${i.text("BucketName")} already has public access through ${notation.at(before, "domain").as_str() ?? "r2.dev"}. Turn it off in the dashboard and deploy again, or remove the R2PublicAccess resource.")
     }
-    let request = cloudflare.r2_bucket.call(i, "PUT", PATH, cloudflare.object([("enabled", notation.value(true))]))?
-    let _ = cloudflare.r2_bucket.ask_new(request) catch {
-        cloudflare.Failure { fault, .. } => fail fault,
+    let request = notation.cloudflare.r2_bucket.call(i, "PUT", PATH, notation.cloudflare.object([("enabled", notation.value(true))]))?
+    let _ = notation.cloudflare.r2_bucket.ask_new(request) catch {
+        notation.cloudflare.Failure { fault, .. } => fail fault,
     }
     // So that the read after the create finds the access on.
     let _ = wait_for(i, true) catch {
-        cloudflare.Failure { fault, .. } => fail .Unknown(fault.message()),
+        notation.cloudflare.Failure { fault, .. } => fail .Unknown(fault.message()),
         _ => ?,
     }
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { cloudflare.Client } fails { notation.Fault } {
-    let found = cloudflare.api(cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?)?
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?)?
     if notation.at(found, "enabled").as_bool() != .Some(true) {
         fail .NotFound("the r2.dev domain of the bucket ${i.text("BucketName")} isn't public")
     }
     let domain = notation.at(found, "domain").as_str() ?? ""
-    let out = cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
+    let out = notation.cloudflare.key_of(i, ["AccountId", "BucketName", "Jurisdiction"])
     out.insert("Domain", notation.value(domain))
     out.insert("Url", notation.value("https://$domain"))
     out
 }
 
-pub fn delete(i: notation.Instance) needs { cloudflare.Client } fails { notation.Fault } {
-    let body = cloudflare.object([("enabled", notation.value(false))])
-    let _ = cloudflare.api(cloudflare.r2_bucket.call(i, "PUT", PATH, body)?)?
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let body = notation.cloudflare.object([("enabled", notation.value(false))])
+    let _ = notation.cloudflare.api(notation.cloudflare.r2_bucket.call(i, "PUT", PATH, body)?)?
 }

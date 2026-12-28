@@ -1,90 +1,111 @@
 # Quickstart
 
-Deploy an HTTP API and Lambda function written in Blood to AWS with Notation Deploy. Deploy tracks the resources it creates in a managed state store on Cloudflare so you can update the same app from another machine.
+Create an HTTP API and a Lambda function in Blood, run them on your machine, and then deploy them to AWS.
 
-## Prerequisites
+You need Blood 0.0.23, a C compiler and Git. The [deploy step](#deploy-to-aws) lists what else you need for AWS.
 
-Install the build tools and configure both cloud accounts before you start:
+## Install
 
-| Prerequisite | Requirement |
-| :--- | :--- |
-| Blood | Version 0.0.23 with a C compiler on your `PATH` |
-| Node.js | Version 22.13 or newer |
-| Cross-compilation tools | Clang, Zig, and `zip` for building Lambda deployment archives |
-| AWS credentials | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or `AWS_PROFILE` |
-| [AWS permissions](../providers/aws/overview.md) | Create, update, and delete IAM roles, Lambda functions, API Gateway APIs, and CloudWatch log groups |
-| [Cloudflare credentials](../providers/cloudflare/overview.md) | `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` |
-| Cloudflare subdomain | A `workers.dev` subdomain shown under **Workers & Pages** in the Cloudflare dashboard |
-
-Export your target AWS region and credentials before running CLI commands. If you use an AWS access key, export its two variables in place of `AWS_PROFILE`:
+The install script builds two commands from source, `notation` and `sim`, and puts them in `~/.notation/bin`:
 
 ```sh [Terminal]
-export AWS_REGION=us-east-1
-export AWS_PROFILE="your-aws-profile"
-export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
-export CLOUDFLARE_API_TOKEN="your-cloudflare-api-token"
+curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
+sh install.sh
+export PATH="$HOME/.notation/bin:$PATH"
 ```
 
-## Scaffold the project
+Add the `export` line to your shell profile. Run the script again to update the commands.
 
-`create-notation` installs `@notation/blood`, the CLI, and the provider packages, then compiles the native CLI and simulator into `.notation/sdk/bin`.
-
-Create a Blood starter project in `./todos`:
+## Create an app
 
 ```sh [Terminal]
-@pm.dlx("create-notation@latest todos --blood")
-```
-
-npm may warn that esbuild has an install script that is not allowed to run. You can ignore that warning because Deploy does not need it.
-
-Initialise Git so the CLI can confirm that `app/.env` is ignored before saving your state token. Skip `git init` inside an existing repository.
-
-```sh [Terminal]
+notation new todos
 cd todos
-git init
 ```
 
-Run the `tools` script later if you clone the project fresh or upgrade `@notation/blood`.
+The app is a Blood package with one dependency, the package `notation`. Blood fetches it from Git at the same version as your commands:
+
+```blood [package.blood]
+Package {
+    name: "todos"
+    entry: "todos.main"
+    deps: [
+        Dep {
+            name: "notation"
+            source: .Git { url: "https://github.com/notationlabs/notation.git", tag: "v0.40.0", path: "blood/packages/notation" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+        }
+    ]
+}
+```
+
+`caps` lists what the package may use on your computer. `notation new` also writes `package.lock`, which pins the exact commit. Commit both files.
+
+## Run it locally
+
+Send a request to the route with the [simulator](../cli/sim.md):
+
+```sh [Terminal]
+sim GET /todos
+```
+
+```text [output]
+todos GET /todos
+  return 200 [{"id":1,"userId":1,"title":"Try the simulator","completed":true}]
+```
+
+Run the app's tests:
+
+```sh [Terminal]
+blood test
+```
+
+Then list the resources that a deploy would create:
+
+```sh [Terminal]
+notation plan
+```
+
+These commands work without a cloud account. Commands contact AWS only if you add `--live`.
 
 ## Project files
 
-The scaffold places the Blood application in `app/` and wraps CLI invocations in root `package.json` scripts. Choose an unused state store `name` in `app/main.blood` before deploying.
+::code-group
 
-```blood [app/main.blood]
-namespace starter
+```blood [main.blood]
+namespace todos
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
-    let store = notation.SharedState {
-        name: "todos-state",
-        token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
-    }
-    let app = notation.App {
-        name: "todos",
-        default_stage: "dev",
-        state: .Some(store),
-        typescript_cli: "../node_modules/.bin/notation",
-    }
-    provide { aws.Provider.Program, notation.Infra.Program(app) } {
+    let app = notation.App { name: "todos", default_stage: "dev" }
+    provide { notation.aws.Provider.Program, notation.Infra.Program(app) } {
         infra()
     }
 }
 ```
 
-Inspect the generated application files:
+```blood [infra/api.blood]
+namespace todos
 
-::code-group
-
-```blood [app/runtime/todos.blood]
-namespace starter.runtime
-
-@derive(aws.Lambda)
-pub fn todos() -> Vec<starter.Todo> needs { starter.Todos } fails { starter.Unavailable } {
-    starter.Todos.list()?
+pub fn infra() needs { notation.aws.Infra } {
+    notation.Infra.offer(notation.Offer {
+        service: "todos.Todos", kind: "Lambda", contributions: [],
+    })
+    let api = notation.aws.api(id: "todo-api")
+    api.get("/todos", runtime.todos.lambda_with(timeout: .Some(5)))
 }
 ```
 
-```blood [app/shared/todos.blood]
-namespace starter
+```blood [runtime/todos.blood]
+namespace todos.runtime
+
+@derive(notation.aws.Lambda)
+pub fn todos() -> Vec<todos.Todo> needs { todos.Todos } fails { todos.Unavailable } {
+    todos.Todos.list()?
+}
+```
+
+```blood [shared/todos.blood]
+namespace todos
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
@@ -121,20 +142,8 @@ pub layer Todos.Sim: Todos {
 }
 ```
 
-```blood [app/infra/api.blood]
-namespace starter
-
-pub fn infra() needs { aws.Infra } {
-    notation.Infra.offer(notation.Offer {
-        service: "starter.Todos", kind: "Lambda", contributions: [],
-    })
-    let api = aws.api(id: "todo-api")
-    api.get("/todos", runtime.todos.lambda_with(timeout: .Some(5)))
-}
-```
-
-```blood [app/todos_tests.blood]
-namespace starter
+```blood [todos_tests.blood]
+namespace todos
 
 test "GET /todos returns the todos" {
     provide { Todos.Sim } {
@@ -156,7 +165,7 @@ test "GET /todos fails if the todos can't be fetched" {
 
 test "the app has a route for the todos" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
-        provide { aws.Provider.Program, notation.Infra.Program(notation.App { name: "todos", default_stage: "dev" }) } {
+        provide { notation.aws.Provider.Program, notation.Infra.Program(notation.App { name: "todos", default_stage: "dev" }) } {
             infra()
         }
         let app = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
@@ -165,162 +174,70 @@ test "the app has a route for the todos" {
 }
 ```
 
-```blood [app/package.blood]
-Package {
-    name: "starter"
-    entry: "starter.main"
-    deps: [Dep { name: "notation" }]
-}
-```
-
 ```blood [workspace.blood]
-Workspace {
-    members: ["app", "app/.notation/*", ".notation/sdk/packages/notation"]
-}
-```
-
-```json [package.json]
-{
-  "private": true,
-  "name": "todos",
-  "scripts": {
-    "tools": "notation-build-tools",
-    "test": "blood test app",
-    "notation": "cd app && ../.notation/sdk/bin/notation",
-    "compile": "cd app && ../.notation/sdk/bin/notation compile",
-    "plan": "cd app && ../.notation/sdk/bin/notation plan",
-    "dashboard": "cd app && ../.notation/sdk/bin/notation dashboard",
-    "deploy": "cd app && ../.notation/sdk/bin/notation deploy",
-    "destroy": "cd app && ../.notation/sdk/bin/notation destroy",
-    "viz": "cd app && ../.notation/sdk/bin/notation viz",
-    "watch": "cd app && ../.notation/sdk/bin/notation watch",
-    "sim": "cd app && ../.notation/sdk/bin/sim"
-  }
-}
+Workspace { members: [".", ".notation/*"] }
 ```
 
 ::
 
-`Todos.Live` runs inside AWS Lambda when deployed, while `Todos.Sim` returns fixture data during local simulation.
-
-## Create the state store
-
-Before you deploy, check that:
-
-::box{green}
-
-- [ ] `echo $AWS_REGION` prints your region
-
-  :tint[If not, run the [exports](#prerequisites) again.]
-
-- [ ] `aws sts get-caller-identity` shows the right account
-
-  :tint[Needs the AWS CLI. If it is wrong, check your exports.]
-
-- [ ] `git check-ignore app/.env` prints `app/.env`
-
-  :tint[If not, run `git init`.]
-
-::
-
-Deploy the [managed state store](./state.md) first so you can preview the AWS plan before provisioning resources:
-
-```sh [Terminal]
-@pm.run("notation", "state deploy --live")
-```
-
-Confirm the store deployment if prompted. For a new store, Deploy generates a state token when `NOTATION_STATE_TOKEN` is missing from `app/.env` and writes it there. Deploy uses that token to authenticate with the store Worker and uses your Cloudflare API token to create the Worker.
-
-Verify that `app/main.blood` now pins the store Worker's `url`. If the CLI prints the URL instead, add `url` to `notation.SharedState` alongside `name` and `token`. Commit `app/main.blood`, keep `app/.env` private, and back up the token securely.
-
-## Preview changes
-
-Run a live plan to read state for `todos:dev` and preview AWS changes without modifying cloud resources:
-
-```sh [Terminal]
-@pm.run("notation", "plan --live")
-```
-
-The output prints `Planning todos:dev` followed by `+ create` lines for the API Gateway API, Lambda function, IAM role, role policy, log group, and route, ending with a summary.
+| File | What it does |
+| :--- | :--- |
+| `main.blood` | Names the app and chooses its cloud provider |
+| `infra/api.blood` | Declares the API and connects the route to the function |
+| `runtime/todos.blood` | The Lambda function |
+| `shared/todos.blood` | The service `Todos`. `Todos.Live` runs on AWS and `Todos.Sim` runs in the simulator |
+| `todos_tests.blood` | Tests the function and the route |
+| `workspace.blood` | Lets Blood build the programs that `notation` writes to `.notation/` |
 
 ## Deploy to AWS
 
-Deploying compiles the Blood Lambda binary, packages `bootstrap` into a zip archive, and creates each resource in dependency order:
+Install Clang, Zig and `zip`, which build the archive for Lambda. Your AWS account needs [these permissions](../providers/aws/overview.md). Then set your region and credentials:
 
 ```sh [Terminal]
-@pm.run("notation", "deploy --live")
+export AWS_REGION=us-east-1
+export AWS_PROFILE="your-aws-profile"
 ```
 
-Deploy prints `→ create` decisions and live lifecycle events, then saves resource outputs in the state store.
-
-## Inspect the endpoint
-
-Start the local dashboard against the live store to inspect deployed resources and copy the API Gateway URL:
+If you use an access key, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in place of `AWS_PROFILE`. Preview the changes and deploy them:
 
 ```sh [Terminal]
-@pm.run("notation", "dashboard --live")
+notation plan --live
+notation deploy --live
 ```
 
-Open `http://localhost:6682`, select `api:todo-api`, and copy the endpoint URL (`https://<api-id>.execute-api.<region>.amazonaws.com`). Press `Ctrl+C` when finished.
+Deploy records what it created in `.notation/workflows.db`. **Keep this file**, because Deploy needs it to update or delete the resources. To deploy the same app from several machines, use a [shared store](./state.md).
 
-Send a request to verify the deployed Lambda:
+Look up the address of the API with the AWS CLI, and call it:
 
 ```sh [Terminal]
+aws apigatewayv2 get-apis --query 'Items[].[Name,ApiEndpoint]' --output table
 curl https://<api-id>.execute-api.<region>.amazonaws.com/todos
 ```
 
-The Lambda returns JSON from `jsonplaceholder.typicode.com` with HTTP status `200`. The endpoint is public until you [tear it down](#tear-down).
+The function returns todos from `jsonplaceholder.typicode.com`. The API is public until you [delete it](#tear-down).
 
-## Iterate with watch mode
-
-Watch mode monitors workspace packages imported by your app and redeploys changes on save:
+## Deploy on each edit
 
 ```sh [Terminal]
-@pm.run("notation", "watch --live")
+notation watch --live
 ```
 
-Update `todos` in `app/runtime/todos.blood` to return only the first five items:
+Change `todos` to return only the first five items:
 
-```blood [app/runtime/todos.blood]
-@derive(aws.Lambda)
-pub fn todos() -> Vec<starter.Todo> needs { starter.Todos } fails { starter.Unavailable } {
-    let items = starter.Todos.list()?
+```blood [runtime/todos.blood]
+@derive(notation.aws.Lambda)
+pub fn todos() -> Vec<todos.Todo> needs { todos.Todos } fails { todos.Unavailable } {
+    let items = todos.Todos.list()?
     if items.len() > 5 { items.slice(0, 5) } else { items }
 }
 ```
 
-Save the file, wait for the redeploy to finish, and re-run `curl` against `/todos` to see five items. Press `Ctrl+C` to stop watching. Editing `package.blood`, the app name, stage, or state store exits `watch` so you can restart cleanly.
-
-## Simulate locally
-
-You can test handlers and preview resource changes locally without AWS or Cloudflare calls.
-
-Run the tests in `app/todos_tests.blood`. They call the handler with a layer in place of the real API, and check that the app declares the route:
-
-```sh [Terminal]
-@pm.run("test")
-```
-
-Run the route through the [simulator](../cli/sim.md), which supplies `Todos.Sim`:
-
-```sh [Terminal]
-@pm.run("sim", "GET /todos")
-```
-
-Run `plan` without `--live` to inspect the declaration graph against a local preview file under `.notation/fake`:
-
-```sh [Terminal]
-@pm.run("plan")
-```
-
-Omitting `--live` makes no cloud calls and cannot verify IAM permissions or detect live drift. Always pass `--live` when targeting real AWS or Cloudflare accounts.
+Save the file, wait for the deploy to finish, and call the API again. Press `Ctrl+C` to stop. If you change `package.blood`, the app name, the stage or the store, start `watch` again.
 
 ## Tear down
 
-Remove the AWS resources for `todos:dev` and their records from the state store:
+Delete the resources of the stage `dev`:
 
 ```sh [Terminal]
-@pm.run("notation", "destroy --live")
+notation destroy --live
 ```
-
-`destroy` leaves the state store Worker running because other stages can share it. To finish cleaning up, delete the `todos-state` Worker in Cloudflare once no stage needs its data.

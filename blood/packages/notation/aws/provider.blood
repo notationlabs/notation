@@ -1,6 +1,6 @@
-namespace aws
+namespace notation.aws
 
-/// Infra code that declares AWS resources writes `needs { aws.Infra }`.
+/// Infra code that declares AWS resources writes `needs { notation.aws.Infra }`.
 pub bundle Infra = { notation.Infra, Provider }
 
 /// The region isn't here, because only the engine will need it. The

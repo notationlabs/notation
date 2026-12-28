@@ -1,4 +1,4 @@
-namespace aws
+namespace notation.aws
 
 // TypeScript: packages/aws/src/lambda/lambda.ts
 
@@ -69,13 +69,13 @@ pub fn derive_lambda(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
         notation.derive_function(s, .{
             name: "lambda",
-            declare: "aws.declare_lambda",
-            handle: "aws.Function",
-            provider: "aws.Provider",
-            options: "aws.LambdaOptions",
-            default_options: .Some("aws.LambdaOptions.default"),
-            claims: .Some("aws.read_claims"),
-            services: ["aws.Env"],
+            declare: "notation.aws.declare_lambda",
+            handle: "notation.aws.Function",
+            provider: "notation.aws.Provider",
+            options: "notation.aws.LambdaOptions",
+            default_options: .Some("notation.aws.LambdaOptions.default"),
+            claims: .Some("notation.aws.read_claims"),
+            services: ["notation.aws.Env"],
         })?
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
@@ -274,7 +274,7 @@ pub fn declare_lambda<E, C>(
 ) -> Function<E, C> needs { Infra } {
     let name = options.id.clone() ?? default_id.clone()
     let id = notation.checked_id("a function", name)
-    notation.Infra.offer(notation.Offer { service: "aws.Env", kind: "Lambda", contributions: [] })
+    notation.Infra.offer(notation.Offer { service: "notation.aws.Env", kind: "Lambda", contributions: [] })
     declare_function(id, options, Code.Bootstrap)
     notation.Infra.add_function(signature.function(name, "Lambda", lambda_resource(id)))
     Function { id }

@@ -1,4 +1,4 @@
-namespace cloudflare
+namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/r2/{r2-local-uploads,r2-bucket-tags,r2-catalog}.ts
 

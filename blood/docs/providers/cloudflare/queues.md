@@ -6,12 +6,12 @@ Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` 
 
 ## Declare a queue
 
-Call `cloudflare.queue` inside an infrastructure function that `needs { cloudflare.Infra }`. Include the app and stage in `name` so each deployment gets its own queue:
+Call `notation.cloudflare.queue` inside an infrastructure function that `needs { notation.cloudflare.Infra }`. Include the app and stage in `name` so each deployment gets its own queue:
 
 ```blood [infra/uploads.blood]
-pub fn declare_uploads() needs { cloudflare.Infra } {
+pub fn declare_uploads() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let upload_events = cloudflare.queue(
+    let upload_events = notation.cloudflare.queue(
         id: "queue:uploads",
         name: "$prefix--uploads",
         message_retention_period: .Some(86_400),
@@ -19,7 +19,7 @@ pub fn declare_uploads() needs { cloudflare.Infra } {
 }
 ```
 
-Deploy fails when the account already has a queue with the same name. `cloudflare.queue` returns the `QueueId` [output](../../core/outputs-and-contributions.md).
+Deploy fails when the account already has a queue with the same name. `notation.cloudflare.queue` returns the `QueueId` [output](../../core/outputs-and-contributions.md).
 
 Deploy does not declare queue consumers or Worker queue bindings yet. Configure consumers in the Cloudflare dashboard or with Wrangler.
 
@@ -28,14 +28,14 @@ Deploy does not declare queue consumers or Worker queue bindings yet. Configure 
 Pass `.Queue(upload_events)` to a bucket's [event notification](./r2.md#event-notifications) so Cloudflare sends a message whenever objects change:
 
 ```blood [infra/uploads.blood]
-pub fn declare_uploads() needs { cloudflare.Infra } {
+pub fn declare_uploads() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let upload_events = cloudflare.queue(
+    let upload_events = notation.cloudflare.queue(
         id: "queue:uploads",
         name: "$prefix--uploads",
         message_retention_period: .Some(86_400),
     )
-    let uploads = cloudflare.r2_bucket(
+    let uploads = notation.cloudflare.r2_bucket(
         id: "bucket:uploads",
         name: "$prefix--uploads",
     )
@@ -52,7 +52,7 @@ Deploy creates the queue before adding the bucket's notification rules, and [`no
 Set `delivery_paused: true` to stop delivering messages to consumers while investigating a failing consumer:
 
 ```blood [infra/uploads.blood]
-let upload_events = cloudflare.queue(
+let upload_events = notation.cloudflare.queue(
     id: "queue:uploads",
     name: "$prefix--uploads",
     message_retention_period: .Some(86_400),
@@ -84,7 +84,7 @@ Cloudflare refuses to delete a queue when any of these references exist:
 
 ### Queue
 
-`cloudflare.queue(options: QueueOptions) -> notation.Output` declares `cloudflare/queues/Queue`, derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and returns the `QueueId` output.
+`notation.cloudflare.queue(options: QueueOptions) -> notation.Output` declares `cloudflare/queues/Queue`, derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and returns the `QueueId` output.
 
 | Option | Description |
 | :--- | :--- |
