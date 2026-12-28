@@ -46,7 +46,7 @@ priv layer Env.Database: Env {
     }
 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct OrderRow {
     priv id: u64
 }

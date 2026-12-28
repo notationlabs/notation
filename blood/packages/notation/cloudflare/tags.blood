@@ -6,7 +6,7 @@ priv fn tag_key(key: str) -> bool {
     let n: u64 = 0
     for c in key.chars() {
         n += 1
-        if c != '_' && c != '.' && c != '-' && !std.text.is_alphanumeric(c) { return false }
+        if c != '_' && c != '.' && c != '-' && !tag_letter_or_digit(c) { return false }
     }
     n >= 1 && n <= 256
 }

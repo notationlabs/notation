@@ -144,13 +144,18 @@ test "CORS and lock policies keep their distinct empty and date representations"
     }
 }
 
-test "R2 settings respect concurrent tags and a missing catalog token" {
-    assert tag_key("team.name")
-    assert tag_key("équipe.x-1_")
-    assert !tag_key("équipe")
-    assert !tag_key("a".repeat(257))
+test "Cloudflare tag keys allow letters and decimal digits across scripts" {
+    for key in ["team.name", "équipe.x-1_", "中文", "٣", "ª", "𝒜".repeat(256)] {
+        assert tag_key(key)
+    }
+    for key in ["", "team name", "équipe", "a²", "Ⅳ", "😀", "a".repeat(257)] {
+        assert !tag_key(key)
+    }
+    assert tag_value("😀".repeat(1024))
     assert !tag_value("a".repeat(1025))
-    assert !tag_key("team name")
+}
+
+test "R2 settings respect concurrent tags and a missing catalog token" {
     provide { Client.Echo, std.sys.MemFs } {
         let tags = instance("r2/R2BucketTags", r#"{"AccountId":"a","BucketName":"b","Tags":{"team":"api"}}"#)
         assert (try read(tags)) is .Err(.NotFound(_))
