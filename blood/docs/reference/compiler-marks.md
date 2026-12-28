@@ -4,7 +4,7 @@ Notation Deploy replaces TypeScript JSDoc `@declaration` and `@resource` marks w
 
 ## Function derive rules
 
-`notation.aws.Lambda`, `notation.cloudflare.Worker`, `notation.cloudflare.Object`, `notation.cloudflare.Rpc`, and `notation.cloudflare.Tail` share `notation.function_items` for adapter generation and parameter binding.
+`notation.aws.Lambda`, `notation.cloudflare.Worker`, `notation.cloudflare.Object`, `notation.cloudflare.Rpc`, `notation.cloudflare.QueueHandler`, and `notation.cloudflare.Tail` share `notation.function_items` for adapter generation and parameter binding.
 
 ### Generated IDs and service scoping
 
@@ -139,7 +139,7 @@ Applies to fetch functions and generates `<fn>.worker(options)` and `<fn>.handle
 | `WorkerOptions.observability` | `Observability` with `enabled` and `head_sampling_rate` in `0` to `1` |
 | `WorkerOptions.logpush` | Enables Logpush when `true` |
 | `WorkerOptions.bindings` | List of `(name, notation.cloudflare.Binding)` pairs |
-| `WorkerOptions.methods` | Attached `notation.cloudflare.Method` RPC or tail handlers |
+| `WorkerOptions.methods` | Attached `notation.cloudflare.Method` RPC, queue or tail handlers |
 | `WorkerOptions.tail_consumers` | IDs of other Workers receiving tail events |
 | `WorkerOptions.identity` | Optional `notation.Identity` for stateless Workers |
 
@@ -164,7 +164,7 @@ Applies to a Durable Object fetch function and generates `<fn>.object(options)` 
 | `ObjectOptions.protect` | Defaults to `true` to guard against accidental deletion |
 | `ObjectOptions.container` | Optional `notation.cloudflare.Container` configuration |
 
-`ObjectOptions.methods` cannot include a tail handler; declare tail handlers on the hosting Worker instead.
+`ObjectOptions.methods` cannot include queue or tail handlers. Declare them on the hosting Worker.
 
 ### `@derive(notation.cloudflare.Rpc)`
 
@@ -178,6 +178,10 @@ Applies to functions with JSON-serializable positional arguments and a JSON retu
 | Client handle | `notation.cloudflare.RpcCall<T>` with `.named()`, `.send()`, and `.send_to()` |
 
 `notation.cloudflare.Storage` is allowed only when the RPC method is attached to a Durable Object, not a plain Worker. Reserved runtime names (`constructor`, `prototype`, `__proto__`, `dup`, `then`, `fetch`, `connect`, `alarm`, `webSocketMessage`, `webSocketClose`, `webSocketError`, `tail`, `tailStream`, `queue`, `scheduled`, `email`, `ctx`, `env`) are refused.
+
+### `@derive(notation.cloudflare.QueueHandler)`
+
+A [queue handler](../providers/cloudflare/queues.md) takes a single `notation.cloudflare.QueueBatch<T>` and returns `()`. The derive generates `<fn>.queue()` for the Worker's `methods` list and `<fn>.handle(request)` for batch delivery. A handler can use `notation.cloudflare.Env` and user services.
 
 ### `@derive(notation.cloudflare.Tail)`
 

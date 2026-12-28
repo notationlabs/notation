@@ -326,7 +326,7 @@ Passed to `<fn>.worker(options)` and `notation.cloudflare.worker(id, code, optio
 | `observability` | `Observability` settings for Workers Logs |
 | `logpush` | Enables Logpush for `workers_trace_events` |
 | `bindings` | List of `(str, Binding)` pairs exposed on `notation.cloudflare.Env` |
-| `methods` | List of RPC or tail `Method` handlers |
+| `methods` | List of RPC, queue or tail `Method` handlers |
 | `tail_consumers` | List of Worker IDs receiving this Worker's tail events |
 | `identity` | Optional `notation.Identity` for stateless deployments |
 
@@ -370,6 +370,7 @@ Omit `script` when calling `endpoint.route`, which binds the route to the Worker
 | `.Workflow(Workflow)` | [Workflow](./workflows.md#declare-and-bind-a-workflow) on this Worker or another Worker |
 | `.DurableObject(DurableObject)` | Durable Object namespace binding |
 | `.Kv(Namespace)` | Workers KV namespace binding |
+| `.Queue(Queue)` | [Queue](./queues.md) producer bound by the `QueueName` output |
 | `.D1(D1Database)` | [D1 database](./d1.md) bound by its `DatabaseId` output |
 | `.Vectorize(VectorIndex)` | [Vectorize index](./vectorize.md) |
 | `.Artifacts(ArtifactsNamespace)` | [Artifacts namespace](./artifacts.md) for Git repositories |
@@ -388,6 +389,7 @@ Plain-text, JSON, output, joined, and derived bindings are stored in state and p
 | `notation.cloudflare.json<T>(name)` | Decodes a JSON binding as `T` |
 | `notation.cloudflare.version_metadata(name)` | Reads `id`, `tag`, and `timestamp` metadata |
 | `notation.cloudflare.store_secret(name)` | Reads a Secrets Store secret value |
+| `notation.cloudflare.queue_send(name, body, delay_seconds)` | Sends one JSON message to a [queue](./queues.md) |
 | `notation.cloudflare.d1_query<T>(name, query, args, allow_replicas)` | Runs a prepared [D1 statement](./d1.md#query-d1-from-a-worker) and returns `Vec<T>` |
 | `notation.cloudflare.kv_get(name, key, cache_ttl)` | Reads a KV key as `Option<str>` |
 | `notation.cloudflare.kv_put(name, key, value)` | Writes a string value to KV |

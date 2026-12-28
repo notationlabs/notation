@@ -27,9 +27,9 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Workers KV Storage: Edit | KV namespaces and values |
 | Workers R2 Storage: Edit | R2 buckets |
 | D1: Edit | D1 databases |
-| Tag: Write | D1 database tags and R2 bucket tags |
+| Tag: Write | D1 database, queue and R2 bucket tags |
 | Workers R2 Data Catalog: Write | Basin Catalog |
-| Queues: Edit | Queues |
+| Queues: Edit | Queues and consumers |
 | Workers Routes: Edit | Worker routes on a zone |
 | Access Policies: Write | Access policies |
 | DNS: Edit | DNS records on a zone |
@@ -218,7 +218,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Workers | `WorkerScript`, `WorkerSubdomain` |
 | Workers routing | `WorkersRoute` |
 | Workflows | `Workflow`, `WorkflowsScriptTriggers` |
-| Queues | `Queue` |
+| [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
