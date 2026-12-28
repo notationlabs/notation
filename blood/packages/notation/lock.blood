@@ -1,0 +1,13 @@
+namespace notation
+
+/// The lock that lets a deploy change its resources.
+pub shareable service Lock {
+    /// Fails if another deploy took the lock. A client calls it before each
+    /// request that changes a cloud, after everything that can wait.
+    fn confirm() fails { Fault }
+}
+
+/// For a command that takes no lock.
+pub layer Lock.Unused: Lock {
+    fn confirm() fails { Fault } {}
+}

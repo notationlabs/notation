@@ -71,7 +71,7 @@ priv fn delete_instance(
     if !known_key(kind, target) {
         return .Skipped("key-unknown")
     }
-    State.renew()?
+    State.confirm()?
     try { Cloud.delete(target, dependents, instance is .Retired)? } catch {
         notation.Fault.NotFound(_) => return .Deleted,
         fault => return .Refused(scrub_fault(fault, target, target).message()),

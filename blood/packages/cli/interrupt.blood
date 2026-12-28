@@ -139,9 +139,11 @@ priv layer State.UntilSignal: State needs { State, Interrupts } {
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
 
-    fn renew() fails { EngineError } {
+    fn renew() fails { EngineError } { State.renew()? }
+
+    fn confirm() fails { EngineError } {
         go_on()?
-        State.renew()?
+        State.confirm()?
     }
 
     fn unlock() { State.unlock() }

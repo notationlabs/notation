@@ -1,10 +1,14 @@
-import { resource, UNKNOWN_AFTER_APPLY } from "@notation/resource";
+import {
+  beforeChange,
+  resource,
+  UNKNOWN_AFTER_APPLY,
+} from "@notation/resource";
 import {
   providerSession,
   type ProviderRequest,
 } from "src/orchestrator/serve-providers";
 import * as v from "valibot";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const Host = resource<{
   Key: { Name: string };
@@ -100,3 +104,73 @@ it.each([
     expect(planned).toHaveProperty("diff.updated", expected.diff.updated);
   },
 );
+
+/** A session with a resource whose create makes two changes. */
+function twoChanges() {
+  const sent: string[] = [];
+  const Pair = resource({ type: "test/host/Pair", provider: "test" })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => {
+        for (const change of ["first", "second"]) {
+          await beforeChange();
+          sent.push(change);
+        }
+      },
+      delete: async () => {},
+    });
+  const ask = providerSession(
+    [new Pair("pair") as never],
+    { app: "shop", stage: "prod" },
+    "apply",
+  );
+  type Reply = { confirm: string };
+  const create = () =>
+    ask({
+      op: "create",
+      instance: {
+        id: "pair",
+        type: "test/host/Pair",
+        config: {},
+        params: {},
+        outputs: {},
+      },
+    }) as Promise<Reply>;
+  const resume = (id: string, lost?: string) =>
+    ask({ op: "resume", id, lost }) as Promise<Reply>;
+  return { sent, create, resume };
+}
+
+it("asks whether the deploy still has the lock before each change", async () => {
+  const { sent, create, resume } = twoChanges();
+  const first = await create();
+  const other = await create();
+  expect(sent).toEqual([]);
+  const second = await resume(first.confirm);
+  expect(sent).toEqual(["first"]);
+  expect(await resume(second.confirm)).toEqual({ output: {} });
+  expect(sent).toEqual(["first", "second"]);
+
+  expect(await resume(other.confirm, "Lost the lock")).toEqual({
+    fault: "unknown",
+    message: "Lost the lock",
+  });
+  expect(sent).toHaveLength(2);
+});
+
+it("asks again when the answer about the lock took too long", async () => {
+  vi.useFakeTimers();
+  try {
+    const { sent, create, resume } = twoChanges();
+    const first = await create();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const again = await resume(first.confirm);
+    expect(again.confirm).not.toBe(first.confirm);
+    expect(sent).toEqual([]);
+
+    await resume(again.confirm);
+    expect(sent).toEqual(["first"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

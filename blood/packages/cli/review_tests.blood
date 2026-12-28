@@ -479,6 +479,7 @@ priv layer LateOrphan: State needs { State, Lab } {
         State.lock()?
     }
     fn renew() fails { EngineError } { State.renew()? }
+    fn confirm() fails { EngineError } { State.confirm()? }
     fn unlock() { State.unlock() }
 }
 

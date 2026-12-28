@@ -91,6 +91,12 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         }
     }
 
+    fn confirm() fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            commit(file, id, execution, "", [])?
+        }
+    }
+
     fn unlock() {
         try {
             commit(file, id, execution, UPSERT, [

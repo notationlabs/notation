@@ -172,6 +172,7 @@ priv fn module(function: notation.Function) -> str {
 priv fn lambda_program(name: str, function: notation.Function, wanted: notation.Manifest) -> str {
     let layers: Vec<str> = ["notation.aws.Events.Lambda"]
     if function.needs.any({ need => need != "notation.aws.Env" }) {
+        layers.push("notation.Lock.Unused")
         layers.push("notation.aws.Client.Curl(notation.aws.settings())")
     }
     for need in function.needs {

@@ -98,8 +98,11 @@ pub shareable service State {
     /// Stops other deploys of the same deployment until `unlock`.
     /// A lease with a renewal interval needs a timer until the last write.
     fn lock() -> Option<std.time.Duration> fails { EngineError }
-    /// Check ownership before a cloud operation that has no preceding write.
+    /// Extends the lease. The timer calls it.
     fn renew() fails { EngineError }
+    /// Fails unless this run still has the lock. Called before each request that
+    /// changes the cloud.
+    fn confirm() fails { EngineError }
     fn unlock()
 }
 
@@ -168,6 +171,8 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     }
 
     fn renew() fails { EngineError } {}
+
+    fn confirm() fails { EngineError } {}
 
     fn unlock() {
         std.sync.Shared.with_mutex(held) { mut locks =>

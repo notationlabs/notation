@@ -355,7 +355,7 @@ priv layer Client.NoEnv: std.sys.Env {
 test "curl doesn't run without an API token" {
     provide { std.sys.Host } {
         provide { Client.NoEnv } {
-            provide { Client.Curl(has_token()) } {
+            provide { notation.Lock.Unused, Client.Curl(has_token()) } {
                 assert (try Client.send(Call { path: "/user" })).err() is .Some(fault)
                     && fault is .Refused(text) && text.starts_with("Set CLOUDFLARE_API_TOKEN")
             }

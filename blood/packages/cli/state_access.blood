@@ -1,0 +1,111 @@
+namespace notation.cli
+
+// TypeScript: accessState in packages/cli/src/state.ts
+
+/// Where the shared state is, and what opens it.
+@derive(std.Json)
+pub struct StateAccess {
+    pub url: str
+    pub token: str
+}
+
+/// A token in the environment needs no other program. The TypeScript CLI loads
+/// a token from any other source, and makes a managed store that isn't there yet.
+priv fn access_state(
+    wanted: notation.Manifest, state: notation.SharedState, request: Request,
+) -> StateAccess needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let access = if state.token is .Env(name) && !state.url.is_empty() {
+        StateAccess { url: state.url.clone(), token: std.sys.Env.var(name) ?? fail EngineError { message: "$name is not set" } }
+    } else {
+        ask_access(wanted.typescript_cli, access_args(wanted, state, request))?
+    }
+    if access.token.trim().is_empty() {
+        fail EngineError { message: "The state token must be a non-empty string" }
+    }
+    access.url = state_origin(access.url)?
+    access
+}
+
+/// The address without a slash at the end. The token must not go to another
+/// path, or over a connection that others can read.
+priv fn state_origin(url: str) -> str fails { EngineError } {
+    let origin = if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() }
+    let host = if std.text.lower(origin).starts_with("https://") { origin["https://".len()..origin.len()].clone() } else { "" }
+    if host.is_empty() || host.contains("/") || host.contains("?") || host.contains("#") || host.contains("@") {
+        fail EngineError { message: "The URL of the state store must be an HTTPS origin without a path, credentials or query string" }
+    }
+    origin
+}
+
+priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, request: Request) -> Vec<str> {
+    let args: Vec<str> = [
+        "state", "access", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
+    ]
+    if state.token is .Project {
+        if !state.url.is_empty() {
+            args.push("--url")
+            args.push(state.url.clone())
+        } else {
+            args.push("--store")
+            args.push(state.name.clone())
+        }
+        if request.config is .Some(path) {
+            args.push("--config")
+            args.push(path.clone())
+        }
+    } else {
+        args.push("--blood-state")
+        args.push(std.json.encode(state))
+    }
+    if request.command is .Deploy && state.url.is_empty() {
+        args.push("--deploy")
+    }
+    args
+}
+
+priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(client)?
+    let output = std.sys.Process.run_status(std.sys.Command {
+        program: client.clone(), args: move args, cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
+    }) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not run $client from @notation/cli" },
+    }
+    if !(output.status is .Code(0)) {
+        fail EngineError { message: "Could not open the state store" }
+    }
+    std.json.decode<StateAccess>(output.stdout.trim()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store" },
+    }
+}
+
+/// Asks before a deploy makes a store, as `notation state deploy` does.
+priv fn confirm_store(name: str) needs { std.sys.Env, std.sys.Stdio } fails { CliError } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) || !(std.sys.Env.var("CI") ?? "").is_empty() {
+        return
+    }
+    let prompt = "Connect to state store $name or create it if missing? [y/N] "
+    let reply = std.bytes.Bytes.new()
+    try {
+        std.sys.Stdio.write_err_bytes(prompt)?
+        let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
+    } catch {
+        std.sys.IoError { .. } => fail .Failed("Could not confirm the state store"),
+    }
+    let answer = std.text.lower((reply.to_str() ?? "").trim())
+    if answer != "yes" && answer != "y" {
+        fail .Failed("Deployment cancelled")
+    }
+}
+
+priv fn provision(wanted: notation.Manifest, pretty: bool) needs { std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
+    let .Some(state) = wanted.state else {
+        fail .Usage("Give the app a managed SharedState to use state deploy")
+    }
+    if state.name.is_empty() {
+        fail .Usage("Give SharedState the name of the Worker to provision")
+    }
+    run_tool(wanted.typescript_cli, [
+        "state", "deploy", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
+        "--blood-state", std.json.encode(state), if pretty { "--pretty" } else { "--json" },
+    ])?
+}

@@ -38,7 +38,7 @@ pub enum BuildMode {
 }
 
 /// An app in Blood. Its manifest has the params, with references to outputs.
-pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd needs {
+pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd, Provider needs {
     Cloud, Progress, std.sys.Process, std.sys.Fs
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {

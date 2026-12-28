@@ -566,6 +566,11 @@ priv layer SimulatedState: State needs { Lab } {
         if world.stopped || evicted(world) { fail stopped_error() }
         Lab.renewed()
     }
+    fn confirm() fails { EngineError } {
+        let world = Lab.world()
+        if world.stopped || evicted(world) { fail stopped_error() }
+        Lab.renewed()
+    }
     fn unlock() {}
 }
 

@@ -4,7 +4,29 @@ namespace notation.cli
 
 /// Provider classes live in the same process as the declarations that use them.
 pub shareable service Provider {
-    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError }
+    fn exchange(_request: std.json.Value) -> std.json.Value fails { EngineError } {
+        fail EngineError { message: "No TypeScript provider session" }
+    }
+}
+
+@derive(std.Json)
+priv struct Resume {
+    priv op: str = "resume"
+    priv id: str
+    @std.Json(omit_empty)
+    priv lost: str = ""
+}
+
+/// Runs an operation of a provider class. Its reply can be a question whether
+/// this run still has the lock, before each request that changes the provider.
+priv fn run_operation(request: std.json.Value) -> std.json.Value needs { Provider, State } fails { EngineError } {
+    let answer = Provider.exchange(request)?
+    while notation.at(answer, "confirm").as_str() is .Some(id) {
+        let lost = ""
+        State.confirm() catch { EngineError { message, .. } => { lost = message } }
+        answer = Provider.exchange(notation.value(Resume { id, lost }))?
+    }
+    answer
 }
 
 @derive(std.Json)
@@ -48,8 +70,8 @@ priv struct ProviderReply {
     priv problem: str = ""
 }
 
-priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider } fails { notation.Fault } {
-    let answer = Provider.exchange(notation.value(request)) catch {
+priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider, State } fails { notation.Fault } {
+    let answer = run_operation(notation.value(request)) catch {
         EngineError { message, .. } => {
             // Losing the process after a create leaves its outcome uncertain.
             if request.op == "create" {
@@ -76,7 +98,7 @@ priv fn provider_reply(id: str, answer: std.json.Value) -> ProviderReply fails {
 
 /// Native resource types keep their own providers. A type supplied by the app
 /// uses its class in code, or the package recorded in state for an orphan.
-pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress } {
+pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress, State } {
     let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = registry()
     defer close_registry(move catalog)
 
@@ -95,7 +117,7 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
     fn from_graph() -> bool { declared }
 
     fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
-        from_durable(Provider.exchange(request)?)
+        from_durable(run_operation(request)?)
     }
 
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {

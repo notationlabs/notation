@@ -115,6 +115,9 @@ priv fn docker(
         command.push(arg.clone())
     }
     for n in 1..31 {
+        if action == "push" {
+            notation.cloudflare.Client.before_change()?
+        }
         let result = notation.piped("docker", command.clone(), input)?
         if result.status is .Code(0) {
             return result.stdout.trim().clone()
