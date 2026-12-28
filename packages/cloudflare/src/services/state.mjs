@@ -1,18 +1,44 @@
 import { RuntimeObject } from "@notation/durable/cloudflare";
+import { durableValueCodec } from "@notation/durable/runtime";
 
 // The stores that packages/reconciler/src/durable/stores.ts defines.
 const RECORDS = "notation/resource-state";
 const LOCK = "notation/deployment-hold";
+const ROTATIONS = "notation/deployment-applied";
+
+/** Whether a store has the state that a read creates it with. */
+const INITIAL = {
+  [RECORDS]: (state) => state === null,
+  [LOCK]: (state) => state.holder === null,
+  [ROTATIONS]: (state) => state.executionId === null,
+};
+
+const WRITES = [
+  "insertStore",
+  "commitStoreMutation",
+  "commitStoreDeletion",
+  "deleteStore",
+];
 
 const LEASE = 60_000;
 
 class Refusal extends Error {}
 
 /**
- * The state of one deployment. The TypeScript engine writes through Durable's WebSocket, and the Blood
+ * The state of one deployment. It refuses a change to the state by an
+ * execution that doesn't have the lock.
+ *
+ * The TypeScript engine writes through Durable's WebSocket, and the Blood
  * engine with the operations of `fetch`.
  */
 export class State extends RuntimeObject() {
+  constructor(ctx, env) {
+    super(ctx, env);
+    // Durable calls this in the transaction of each write, after the write.
+    // An error undoes the write.
+    this.host.hooks.beforeReplyWrite = (call) => this.#check(call);
+  }
+
   /**
    * Runs one operation of the Blood engine, which sends it again until it gets
    * an answer. A repeated operation gives the same result.
@@ -111,6 +137,52 @@ export class State extends RuntimeObject() {
       name,
       id,
       state,
+    );
+  }
+
+  #check({ client, method, args }) {
+    if (client !== "stores" || !WRITES.includes(method)) return;
+    const [change] = durableValueCodec.decode(args).value;
+    const { name } = change.definition;
+    if (!(name in INITIAL)) return;
+    if (method === "insertStore") {
+      // A read adds the row that it doesn't find.
+      if (INITIAL[name](change.snapshot.state)) return;
+    } else if (method === "commitStoreMutation" && name === LOCK) {
+      this.#checkLock(change);
+      return;
+    } else if (method === "commitStoreMutation" && name === ROTATIONS) {
+      // This write has no step.
+      if (this.#hasLock(change.nextState.executionId)) return;
+    } else if (method !== "deleteStore" && name === RECORDS) {
+      if (this.#hasLock(change.stepId?.executionId)) return;
+    }
+    throw new Error("Another deploy took the lock, so this change is refused");
+  }
+
+  #checkLock({ id, expected, nextState, stepId }) {
+    const before = expected.state.holder;
+    const after = nextState.holder;
+    if (!after) return;
+    if (after.executionId !== before?.executionId) {
+      if (after.executionId !== stepId?.executionId) {
+        throw new Error(
+          "This version of Notation can't deploy to this state store. Update Notation.",
+        );
+      }
+      if (before?.expiresAt > this.host.clock()) {
+        throw new Error("Another deploy still has the lock");
+      }
+    }
+    // The clock of the client can be wrong.
+    this.ctx.storage.sql.exec(
+      `UPDATE stores SET state = json_set(state, '$.holder.expiresAt', ?)
+       WHERE store_name = ? AND store_id = ?
+         AND json_extract(state, '$.holder.executionId') = ?`,
+      this.host.clock() + LEASE,
+      LOCK,
+      id,
+      after.executionId,
     );
   }
 
