@@ -1,0 +1,55 @@
+namespace notation.cli
+
+test "an older version is told from a newer one by its numbers" {
+    for (older, newer) in [("0.9.0", "0.40.0"), ("0.40.0", "0.40.1"), ("0.40.9", "1.0.0"), ("0.41.0-next.1", "0.41.0")] {
+        assert is_older(older, newer)
+        assert !is_older(newer, older)
+    }
+    assert !is_older("0.40.0", "0.40.0")
+}
+
+priv fn installed(folder: str, name: str, version: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let package = "$folder/node_modules/$name"
+    std.sys.Fs.make_dir_all(package)?
+    std.sys.write_text("$package/package.json", "{\"name\":\"$name\",\"version\":\"$version\"}")?
+}
+
+/// What the command says if the app has `version` of the package.
+priv fn complaint(folder: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    installed(folder, "@notation/cli", version)?
+    installed(folder, "@notation/aws", version)?
+    installed(folder, "@notation/durable", "0.12.1")?
+    // The program isn't there, so without a complaint the start fails.
+    match try start_program("$folder/node_modules/.bin/notation", ["graph"]) {
+        .Ok(program) => { std.sync.Shared.release_mutex_with(move program) { move child => child.abort() }; "" },
+        .Err(e) => e.message.clone(),
+    }
+}
+
+test "the command doesn't start another version of the package, and says how to update the older one" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("notation")?
+        defer (move temp).close_quiet()
+        let app = std.path.join(temp.path(), "apps/shop")
+        std.sys.Fs.make_dir_all(app)?
+        std.sys.write_text("$app/package.json", """
+            {
+              "dependencies": { "@notation/aws": "^0.1.0", "@notation/durable": "^0.12.0", "left-pad": "1" },
+              "devDependencies": { "@notation/cli": "^0.1.0" }
+            }
+        """)?
+
+        let newer = complaint(app, "99.0.0")?
+        assert newer.contains("The notation command is version $VERSION, but your app has version 99.0.0 of the @notation/cli package.")
+        assert newer.contains("To update the command, run:")
+        assert newer.contains("sh install.sh v99.0.0\n")
+
+        let older = complaint(app, "0.1.0")?
+        assert older.contains("To update the package, run:\n\n  npm install @notation/aws@$VERSION @notation/cli@$VERSION\n")
+        // The lockfile of a workspace is at its root.
+        std.sys.write_text("${temp.path()}/pnpm-lock.yaml", "")?
+        assert complaint(app, "0.1.0")?.contains("\n  pnpm add @notation/aws@$VERSION @notation/cli@$VERSION\n")
+
+        assert complaint(app, VERSION)?.starts_with("could not run ")
+    }
+}

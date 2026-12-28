@@ -318,7 +318,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
 /// See `run_locked` for `can_load` and the result.
 priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
-    Interrupts
+    Interrupts, std.sys.Fs
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -332,7 +332,7 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_lo
 }
 
 priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, std.sys.Process, std.sys.Stdio, Interrupts
+    Tools, std.sys.Process, std.sys.Stdio, Interrupts, std.sys.Fs
 } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {

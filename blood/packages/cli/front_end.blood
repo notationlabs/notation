@@ -108,7 +108,7 @@ const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd, Provider needs { std.sys.Process, Progress } fails { EngineError } {
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, deploy)?
     defer close_program(move program)
 
@@ -190,7 +190,7 @@ priv fn graph_inputs(
 
 priv fn open_extensions(
     app: notation.Manifest, deploy: bool,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     start_program(app.typescript_cli, [
         "graph", "--blood-manifest", "--providers", if deploy { "apply" } else { "plan" },
     ])?
@@ -199,7 +199,7 @@ priv fn open_extensions(
 /// A Blood app can import resource types from installed packages. The
 /// provider owns their schema, derivations and contribution functions.
 pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy: bool): FrontEnd, Provider needs {
-    FrontEnd, std.sys.Process, Progress
+    FrontEnd, std.sys.Process, Progress, std.sys.Fs
 } fails { EngineError } {
     let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_extensions(app, deploy)?
     defer close_program(move program)
@@ -291,7 +291,7 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 
 priv fn open_program(
     stage: Option<str>, mode: BuildMode, config: str, deploy: bool,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let args = graph_args(stage, mode, config, deploy)
     args.push("--providers")
     args.push(if deploy { "apply" } else { "plan" })
@@ -324,7 +324,8 @@ priv fn protocol_pipes() -> std.sys.SpawnOptions {
 priv fn start_program(
     executable: str,
     move args: Vec<str>,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(executable)?
     let child = std.sys.spawn_io(std.sys.Command {
         program: executable.clone(),
         args: move args,
@@ -372,7 +373,7 @@ priv fn unknown_notice(notice: std.json.Value) -> str {
     if notation.at(notice, "message").as_str() is .Some(message) {
         return "! $message"
     }
-    "! Could not show a message from your app's @notation/cli package. Its version probably differs from your notation command. Install the same version of the package and the command."
+    "! Notation sent a progress update that it can't show. This is a bug in Notation, and the command carries on. Please report it at https://github.com/notationlabs/notation/issues"
 }
 
 priv fn ask_program(

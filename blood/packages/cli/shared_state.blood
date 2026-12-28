@@ -48,7 +48,7 @@ priv fn state_args(wanted: notation.Manifest, state: notation.SharedState, reque
     args
 }
 
-priv fn provision(wanted: notation.Manifest, pretty: bool) needs { std.sys.Process } fails { CliError, EngineError } {
+priv fn provision(wanted: notation.Manifest, pretty: bool) needs { std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
     let .Some(state) = wanted.state else {
         fail .Usage("Give the app a managed SharedState to use state deploy")
     }
@@ -72,7 +72,7 @@ priv struct StateRequest {
 
 /// The TypeScript client stays connected to the coordinator until the
 /// command ends. It renews the lease while this process calls the cloud.
-pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process, Progress } fails { EngineError } {
+pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment)?
     defer close_program(move program)
 
@@ -129,7 +129,7 @@ priv fn open_state(
     client: str,
     move args: Vec<str>,
     deployment: str,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, Progress } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let program = start_program(client, move args)?
     let line = try {
         std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }

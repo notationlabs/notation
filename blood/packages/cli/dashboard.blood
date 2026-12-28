@@ -2,7 +2,7 @@ namespace notation.cli
 
 // TypeScript: packages/cli/src/dashboard.ts and packages/dashboard/server
 
-priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process } fails { EngineError } {
+priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let args: Vec<str> = ["dashboard", "--app", wanted.app.clone(), "--stage", wanted.stage.clone()]
     if !live {
         args.push("--fake")
@@ -15,7 +15,8 @@ priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process
 
 /// The watcher and dashboard print while they run. Give them the terminal
 /// instead of collecting their output until they exit.
-priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process } fails { EngineError } {
+priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(program)?
     try {
         let result = foreground(std.sys.Command {
             program: program.clone(),
