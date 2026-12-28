@@ -62,9 +62,13 @@ const advance = (ms) => {
 
 const kill = args.kill; // { at, match?, nth? }
 let killSeen = 0;
+// Later builds start an ID with the provider and the type, such as
+// `test:upgrade-item:a`, and step keys can encode the colons. The cases name
+// resources by the last part, which every build has.
+const shortId = (text) => text.replace(/test(:|%3A)[\w-]+\1/g, "");
 function maybeKill(at, detail = "") {
   if (!kill || kill.at !== at) return;
-  if (kill.match && !new RegExp(kill.match).test(detail)) return;
+  if (kill.match && !new RegExp(kill.match).test(shortId(detail))) return;
   killSeen += 1;
   if (killSeen !== (kill.nth ?? 1)) return;
   trace({ kind: "KILL", at, detail });
@@ -94,7 +98,12 @@ const s = (o) => o; // schema helper
 // A param-keyed item. `name` is the key. `path` is immutable. `size` updates.
 // With `generated`, deploy generates `name`, so a replace creates first.
 function itemClass(type, { generated = false } = {}) {
-  return R.resource({ type, provider: "test", blocksDeleteOf: [] })
+  return R.resource({
+    type,
+    provider: "test",
+    blocksDeleteOf: [],
+    deletes: false,
+  })
     .defineSchema({
       name: s({
         presence: "required",
@@ -201,7 +210,7 @@ function itemClass(type, { generated = false } = {}) {
 // An item whose key, `id`, the provider assigns. With `find`, deploy can
 // look it up by `name`.
 function assignedClass(type, { find }) {
-  return R.resource({ type, provider: "test" })
+  return R.resource({ type, provider: "test", deletes: false })
     .defineSchema({
       id: s({
         presence: "required",
@@ -274,7 +283,7 @@ function assignedClass(type, { find }) {
 // A producer of a credential `Key`, which a rotate replaces. The previous
 // key is revoked at once.
 function producerClass(type) {
-  return R.resource({ type, provider: "test" })
+  return R.resource({ type, provider: "test", deletes: false })
     .defineSchema({
       name: s({
         presence: "required",
@@ -540,7 +549,7 @@ async function inspect() {
   const records = [];
   for (const node of await state.values()) {
     const snap = await state.snapshot(node.id);
-    records.push({ version: snap.version, ...node });
+    records.push({ version: snap.version, ...node, id: shortId(node.id) });
   }
   const executions = {};
   for (const id of args.executions ?? []) {
