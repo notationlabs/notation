@@ -1,5 +1,9 @@
-import { expect } from "vitest";
+import { availableParallelism } from "node:os";
+import { expect, test } from "vitest";
 import type { PlanNode, Project, StateRecord } from "./project";
+
+// Each check runs a few processes that mostly wait for one another.
+const workers = Math.max(4, Math.floor(availableParallelism() / 2));
 
 export type Engine = "blood" | "typescript";
 export const engines: Engine[] = ["blood", "typescript"];
@@ -35,6 +39,8 @@ export function recordedInventory(records: StateRecord[]): string[] {
           return `database ${output.DatabaseId}`;
         case "cloudflare/d1/D1DatabaseTags":
           return `database tags ${output.DatabaseId}`;
+        case "cloudflare/tokens/AccountToken":
+          return `token ${output.TokenId}`;
         case "cloudflare/kv/KVNamespace":
           return `namespace ${output.NamespaceId}`;
         case "cloudflare/kv/KVValue":
@@ -86,4 +92,60 @@ export async function expectSettled(
     );
   }
   expect(project.cloud.unknown, "calls the fake cloud lacks").toEqual([]);
+}
+
+/** Runs checks side by side, and reports every one that fails. */
+export async function forEach<T>(
+  items: T[],
+  label: (item: T) => string,
+  check: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = [...items];
+  const failures: Error[] = [];
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        try {
+          await check(item);
+        } catch (error) {
+          failures.push(
+            new Error(`${label(item)}\n${(error as Error).message}`),
+          );
+        }
+      }
+    }),
+  );
+  if (failures.length) {
+    const messages = failures.map(({ message }) => message).join("\n\n");
+    throw new AggregateError(
+      failures,
+      `${failures.length} of ${items.length} failed\n\n${messages}`,
+    );
+  }
+}
+
+export type KnownFault = { reason: string; error: RegExp };
+
+/**
+ * A test of a fault that we know about. It passes while `run` fails, and each
+ * failure matches `error`. It fails when the fault is gone, so that someone
+ * makes it a normal test.
+ */
+export function testKnownFault(
+  name: string,
+  { reason, error }: KnownFault,
+  run: () => Promise<void>,
+): void {
+  test(`${name} (known fault: ${reason})`, async () => {
+    const failure = await run().then(
+      () => undefined,
+      (thrown: Error) => thrown,
+    );
+    if (!failure) {
+      throw new Error("This fault is gone. Replace testKnownFault with test.");
+    }
+    const failures: Error[] =
+      failure instanceof AggregateError ? failure.errors : [failure];
+    if (!failures.every(({ message }) => error.test(message))) throw failure;
+  });
 }
