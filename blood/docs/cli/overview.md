@@ -110,7 +110,7 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood credential sources and writers, local SQLite state, and direct AWS and Cloudflare provider calls run natively without Node.js. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+Blood handles built-in credential sources and writers, local SQLite state, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
@@ -126,8 +126,8 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | TypeScript engine | Runs the TypeScript reconciler for live commands |
 | Shared state | Resolves the state token, deploys the coordinator, connects and holds the lease |
 | Custom credential sources | Runs the TypeScript source class |
-| External bundles | Builds JavaScript bundles and packages runtime files |
-| Installed providers | Loads third-party resource classes and runs stateless apps that include resources beyond built-in credential sources and writers |
+| External bundles | Builds JavaScript bundles and reads external Worker exports |
+| Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |
 | Dashboard | Serves the local inspection UI |
 
 The CLI looks for `node_modules/.bin/notation` in the folder of `package.blood`. If the packages are somewhere else, set `typescript_cli` in `notation.App`.

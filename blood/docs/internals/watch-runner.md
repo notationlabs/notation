@@ -75,7 +75,7 @@ Deploy routes watch commands based on the active project config and `--engine` f
 | TypeScript config | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
 | Blood on TypeScript engine | `run_typescript()` pipes `provider_graph` output into `deploy --pretty --blood-manifest` when `--engine typescript` is set |
 | Native Blood stateful | Runs `once()` directly with `detect_drift` forced to `false` |
-| Native Blood stateless | Delegates to `FrontEnd.deploy_stateless()` on each change without opening state |
+| Native Blood stateless | Reads the destinations again on each change without opening state |
 
 For TypeScript configs, `watch_typescript()` passes `--stage` when set so the TypeScript watcher tracks Rolldown bundle inputs, including linked workspace packages, and spawns the Blood executable after each successful build. For Blood projects passing `--engine typescript`, `run_typescript()` appends `--no-drift-detection` unless the app is stateless.
 

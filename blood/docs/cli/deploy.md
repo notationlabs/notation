@@ -190,7 +190,11 @@ When `notation.App` sets `stateless: true`, `notation deploy --live` runs each s
 notation deploy --stage prod --live
 ```
 
-Stateless deploys differ from stateful deploys:
+Blood deploys built-in files, credentials, KV namespaces and values, Workers and their `workers.dev` routes directly. JavaScript builds, inspection of external module exports and installed TypeScript drivers still need Node.js.
+
+Give each Worker an explicit `identity` with a name and owner. Deploy checks the owner tag before changing an existing Worker. It refuses split traffic and waits for the newest upload to serve all traffic. On a retry after interruption, deploy waits at least 20 seconds before treating an existing Worker as empty. If a published version already matches, deploy can finish the route without publishing again.
+
+Stateless deploys have these limits.
 
 - **No state store or lock** – Deploy writes no SQLite database and takes no stage hold. Run only one deploy at a time against the same targets.
 - **Removed resources stay live** – Removing a declaration from code does not delete the resource at the provider.

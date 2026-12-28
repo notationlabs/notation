@@ -89,7 +89,7 @@ Four cross-language modes fall out of this wiring:
 - **TypeScript app on the Blood engine** – `FrontEnd.TypeScript` keeps `notation graph --config ... --providers` open as a child process while the Blood engine plans and reconciles.
 - **Blood front end on the TypeScript engine** – Passing `--engine typescript` calls `run_typescript()` in `typescript.blood`, piping `provider_graph(wanted)` into `node_modules/.bin/notation <cmd> --blood-manifest`.
 
-Stateless apps skip `State` altogether and delegate `deploy` and `watch` to `FrontEnd.deploy_stateless()`, which invokes `notation graph --blood-stateless`.
+Stateless apps skip `State`. For built-in resources, Blood orders the declarations by dependency and keeps outputs in memory for the current deploy or watch pass. A Blood app with custom TypeScript drivers uses `notation graph --blood-stateless` so the drivers can share their graph.
 
 ## Cross-language contracts
 

@@ -10,17 +10,14 @@ priv fn generated_file(kind: str) -> bool {
     is_bundle(kind) || kind == "std/fs/Zip"
 }
 
-priv fn needs_builder(resource: notation.Resource) -> bool {
-    is_bundle(resource.kind) || (resource.kind == "std/fs/Zip" && resource.params.contains("sourceFilePath"))
-}
-
-/// The TypeScript packager fixes the archive's time and compression. Reusing
-/// it keeps the same source file from producing a different Lambda hash.
 priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let build = false
     for resource in mut wanted.resources {
-        if resource.kind == "std/fs/File" && !resource.params.contains("sourceSha256")
-            && resource.params.get_cloned("filePath") is .Some(value) && value.as_str() is .Some(path) {
+        let zip = resource.kind == "std/fs/Zip"
+        let input = if zip { "sourceFilePath" } else { "filePath" }
+        if (zip || resource.kind == "std/fs/File") && !resource.params.contains("sourceSha256")
+            && resource.params.get_cloned(input) is .Some(value) && value.as_str() is .Some(path) {
+            if zip { resource.params.insert("filePath", notation.value("$path.zip")) }
             let bytes = std.sys.Fs.read(path) catch {
                 std.sys.IoError { .. } => fail EngineError { message: "could not read $path for ${resource.id}" },
             }
@@ -32,7 +29,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
             }
             resource.params.insert("Tag", notation.value(tag))
         }
-        build = build || needs_builder(resource)
+        build = build || is_bundle(resource.kind)
     }
     if !build {
         return
@@ -41,7 +38,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
     defer close_program(move program)
     let exports: Map<str, std.json.Value> = Map.new()
     for resource in mut wanted.resources {
-        if needs_builder(resource) {
+        if is_bundle(resource.kind) {
             let answer = ask_program(program, literal(notation.value(resource)))?
             let fields = answer.get_view("params") ?? fail EngineError {
                 message: "The TypeScript packager gave no params for ${resource.id}",
@@ -99,8 +96,6 @@ priv fn write_blood_file(
         let _ = ask_program(program, literal(notation.value(request)))?
         return
     }
-    // Lambda needs the executable bit on bootstrap. The timestamp is fixed
-    // so that the same program makes the same archive.
     let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
     let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
     let bytes = std.sys.Fs.read(source) catch {
@@ -109,17 +104,34 @@ priv fn write_blood_file(
     if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
         fail EngineError { message: "$source changed since the plan. Start a new deploy." }
     }
-    if !source.starts_with("$BUILD_DIR/") || !source.ends_with("/bootstrap") || !zip.starts_with("$BUILD_DIR/")
-        || !zip.ends_with(".zip") || source.split("/").contains("..") || zip.split("/").contains("..") {
-        fail EngineError { message: "Invalid bootstrap archive for ${resource.id}" }
+    let bootstrap = zip != "$source.zip" && source.starts_with("$BUILD_DIR/") && source.ends_with("/bootstrap")
+        && zip.starts_with("$BUILD_DIR/") && zip.ends_with(".zip")
+        && !source.split("/").contains("..") && !zip.split("/").contains("..")
+    if zip != "$source.zip" && !bootstrap {
+        fail EngineError { message: "Invalid archive output for ${resource.id}" }
     }
-    command("touch", ["-t", "198001010000", source.clone()])?
-    if std.sys.Fs.exists(zip) ?? true {
-        try { std.sys.Fs.remove(zip)? } catch {
-            std.sys.IoError { .. } => fail EngineError { message: "could not remove $zip" },
+    let name = std.path.file_name(source) ?? fail EngineError { message: "Invalid archive input" }
+    let dir = std.path.parent(zip) ?? ""
+    let parent = if dir.starts_with("/") { dir.clone() } else { "./$dir" }
+    let folder = command("mktemp", ["-d", "$parent/.notation-zip.XXXXXXXX"])?.trim()
+    defer {
+        std.sys.Fs.remove_tree(folder) catch {
+            std.sys.IoError { .. } => Progress.line("Could not remove staged archive files at $folder"),
         }
     }
-    let _ = command("zip", ["-X", "-q", "-j", zip.clone(), source.clone()])?
+    // Normalise the copy so packaging never touches the user's file.
+    let file = "$folder/input/$name"
+    try {
+        std.sys.Fs.create_dir_mode("$folder/input", 448)?
+        std.sys.Fs.write(file, bytes)?
+        let _ = command("chmod", [if bootstrap { "755" } else { "644" }, file.clone()])?
+        let _ = command("touch", ["-t", "198001010000", file.clone()])?
+        let _ = command("zip", ["-X", "-q", "-j", "$folder/out.zip", file.clone()])?
+        std.sys.Fs.rename("$folder/out.zip", zip)?
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Could not write $zip" },
+        _ => ?,
+    }
 }
 
 priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {

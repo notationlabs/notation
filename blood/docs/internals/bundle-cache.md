@@ -48,30 +48,25 @@ Worker code uses `FileParams` from `worker.blood` with `file_path` and `source_s
 
 - **Plain `std/fs/File` resources** – `build_inputs()` computes the hex SHA-256 directly from disk when `sourceSha256` is absent. `read_file()` re-hashes on read and fails if the input file changed after deployment started.
 - **Container images** – `build_inputs()` computes `Tag` through `notation.cloudflare.container_image.tag()`.
-- **Blood Lambda archives** – `write_blood_file()` verifies `sourceSha256` against `.notation/build/<id>/bootstrap`, rejects paths outside `.notation/build/` or containing `..`, sets the file mtime with `touch -t 198001010000`, removes any existing zip, and packs `bootstrap` using `zip -X -q -j` to preserve the executable bit without timestamp drift.
+- **Single-file archives** – Both engines check the source hash and stage a copy with a fixed timestamp and permissions. They use `zip -X -q -j` and rename the finished archive into place. Lambda bootstraps keep the executable bit. Packaging never changes the original file.
 - **Provider hashes and cleanup** – `read_file()` returns base64 `fileSha256` matching cloud `CodeSha256` fields. `delete_file()` removes only generated zips and `dist/.bundles/<id>` directories whose current on-disk hash still matches state outputs, preserving plain input files and newer builds.
 
 ## Delegated bundles and TypeScript cache
 
-When `needs_builder()` matches a `build/bundle/Bundle` or a `std/fs/Zip` with `sourceFilePath`, `build_inputs()` delegates packaging to the TypeScript CLI:
+Blood delegates JavaScript bundling to the TypeScript CLI.
 
 ```mermaid [delegated bundle build flow]
 flowchart TD
-  RES["Bundle or std/fs/Zip"] --> IN["build_inputs() spawns notation graph --files"]
+  RES["JavaScript bundle"] --> IN["build_inputs() spawns notation graph --files"]
   IN --> CACHE["TypeScript cache (dist/.bundles/id/inputs.json)"]
   CACHE --> PARAMS["Returns resolved params and exports"]
   PARAMS --> FB["Stores FileBuild on Resource"]
   FB --> WRITE["Apply calls write_blood_file() with expected hash"]
 ```
 
-During `write_blood_file()`, Blood sends `{ id, type, write: <expected hash>, params }` back to `notation graph --files`. `file_request()` extracts `FileSha256` for `build/bundle/Bundle` and `sourceSha256` for `std/fs/Zip`, so the packager rejects any output that no longer matches the planned hash.
+During `write_blood_file()`, Blood sends `{ id, type, write: <expected hash>, params }` back to `notation graph --files`. The packager checks `FileSha256` before writing the bundle.
 
 On the TypeScript side, `packages/build/src/bundle/cache.ts` stores `dist/.bundles/<id>/inputs.json` covering the entry, platform, sorted virtual modules, resolved Rolldown options, project `files` globs, and tool versions. A cache hit requires matching key, unchanged input file hashes, and an artifact matching `fileSha256`. Builds whose inputs changed mid-compile are marked unsettled and skip writing `inputs.json` (see [TypeScript Bundle Cache](../../../docs/internals/bundle-cache.md)).
-
-| Resource type | Hash key sent on write |
-| :--- | :--- |
-| `build/bundle/Bundle` | `FileSha256` |
-| `std/fs/Zip` | `sourceSha256` |
 
 `FileBuild` keeps only the packager executable path (`client`) and original declaration `inputs` so virtual module source text stays out of persisted `params`.
 

@@ -125,6 +125,10 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         }
         return
     }
+    if edits.contains("archive") {
+        notation.zip("archive", "sample.py")
+        return
+    }
     if edits.contains("stateless-worker") {
         stateless_worker(edits)
         return

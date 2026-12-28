@@ -81,8 +81,8 @@ priv struct GraphRequest {
 | :--- | :--- |
 | `graph --config ... --providers plan\|apply` | Hosts a TypeScript app and its providers for `FrontEnd.TypeScript` |
 | `graph --blood-manifest --providers plan\|apply` | Loads installed TypeScript providers for `FrontEnd.Extended` |
-| `graph --blood-stateless` | Runs stateless provider drivers for a Blood manifest |
-| `graph --files` | Builds delegated bundles/zips and inspects external Worker exports |
+| `graph --blood-stateless` | Runs a stateless Blood manifest that includes installed TypeScript drivers |
+| `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
 | `state connect / state deploy --blood-state` | Connects to or provisions a shared state Worker |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |

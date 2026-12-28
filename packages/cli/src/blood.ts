@@ -1,6 +1,15 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, rename } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { bundle, type BundleOptions } from "@notation/build/resources";
@@ -311,8 +320,22 @@ async function declareBloodGraph(manifest: Manifest) {
     if (type === "build/bundle/Bundle") {
       return bundle((node.build?.inputs ?? params) as BundleOptions);
     }
-    if (type === "std/fs/Zip" && bootstraps.has(id)) {
-      return bootstrapZip(id, bootstraps.get(id)!);
+    if (type === "std/fs/Zip") {
+      const name = bootstraps.get(id);
+      if (name !== undefined) {
+        if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
+          throw new Error("Invalid Lambda ID");
+        }
+        return bloodZip(
+          id,
+          `.notation/build/${name}/bootstrap`,
+          `.notation/build/${name}.zip`,
+        );
+      }
+      if (typeof params.sourceFilePath !== "string") {
+        throw new Error("Missing zip source");
+      }
+      return bloodZip(id, params.sourceFilePath);
     }
     const Resource = registry.get(type);
     if (!Resource) throw new Error(`No installed provider exports ${type}`);
@@ -473,12 +496,13 @@ async function declareStateless(manifest: Manifest) {
 
 const run = promisify(execFile);
 
-/** The Lambda runtime needs an executable named bootstrap. Match the path,
- * mode and timestamp that the native file builder uses for the archive. */
-function bootstrapZip(id: string, name: string): BaseResource {
-  if (!/^[a-zA-Z0-9_-]+$/.test(name)) throw new Error("Invalid Lambda ID");
-  const sourceFilePath = `.notation/build/${name}/bootstrap`;
-  const filePath = `.notation/build/${name}.zip`;
+/** Matches the native packager so an engine switch keeps the Lambda hash. */
+function bloodZip(
+  id: string,
+  sourceFilePath: string,
+  bootstrap?: string,
+): BaseResource {
+  const filePath = bootstrap ?? `${sourceFilePath}.zip`;
   const archive = new fs.Zip(id, { config: { sourceFilePath } });
   const derive = archive.deriveParams.bind(archive);
   archive.deriveParams = async (options) => ({
@@ -486,20 +510,28 @@ function bootstrapZip(id: string, name: string): BaseResource {
     filePath,
   });
   const build = async (params: fs.ZipSchema["CreateParams"]) => {
-    const hash = createHash("sha256")
-      .update(await readFile(sourceFilePath))
-      .digest("hex");
+    const bytes = await readFile(sourceFilePath);
     if (
-      hash !== params.sourceSha256 ||
+      createHash("sha256").update(bytes).digest("hex") !==
+        params.sourceSha256 ||
       params.filePath !== filePath ||
       params.sourceFilePath !== sourceFilePath
     ) {
       throw new Error(`${sourceFilePath} changed since the plan.`);
     }
-    await run("touch", ["-t", "198001010000", sourceFilePath]);
-    const output = `${filePath}.${process.pid}.zip`;
-    await run("zip", ["-X", "-q", "-j", output, sourceFilePath]);
-    await rename(output, filePath);
+    const folder = await mkdtemp(resolve(dirname(filePath), ".notation-zip."));
+    try {
+      const input = join(folder, "input", basename(sourceFilePath));
+      await mkdir(dirname(input));
+      await writeFile(input, bytes);
+      await chmod(input, bootstrap ? 0o755 : 0o644);
+      await run("touch", ["-t", "198001010000", input]);
+      const output = join(folder, "out.zip");
+      await run("zip", ["-X", "-q", "-j", output, input]);
+      await rename(output, filePath);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   };
   archive.create = build;
   archive.update = async (_key, _patch, params) => build(params);

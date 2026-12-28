@@ -96,9 +96,10 @@ pub fn deploy(
     let enabled = notation.at(worker, "subdomain.enabled").as_bool() == .Some(true)
     let changed = !enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
     if changed {
-        turn_on(i) catch {
-            notation.Fault.Unknown(_) => (),
-            _ => ?,
+        let failure = match (try turn_on(i)) {
+            .Ok(_) => notation.Fault.Refused("Could not confirm workers.dev settings"),
+            .Err(.Unknown(_)) => notation.Fault.Unknown("No reply to the route update and could not confirm workers.dev settings"),
+            .Err(fault) => fail fault.clone(),
         }
         for attempt in 0..30 {
             if attempt > 0 { notation.cloudflare.Client.wait(1000) }
@@ -109,7 +110,7 @@ pub fn deploy(
                 return (origin(i)?, enabled, true)
             }
         }
-        fail .Refused("Could not confirm workers.dev settings")
+        fail failure
     }
     (origin(i)?, enabled, false)
 }

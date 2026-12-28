@@ -13,7 +13,6 @@ import {
   type Deployment,
 } from "@notation/core";
 import { bundle, type BundleOptions } from "@notation/build/resources";
-import { fs } from "@notation/std/resources";
 import { compile } from "./compile";
 import { fromBlood, type Manifest } from "./blood";
 import { redirectStdoutToStderr } from "./stdio";
@@ -98,7 +97,6 @@ export async function bloodStateless() {
 
 type BuildInput = { id: string; write?: string; inspect?: boolean } & (
   | { type: "std/fs/File"; params: { filePath: string } }
-  | { type: "std/fs/Zip"; params: { sourceFilePath: string } }
   | { type: "build/bundle/Bundle"; params: BundleOptions }
 );
 
@@ -131,17 +129,8 @@ export async function buildFiles() {
         if (file.type === "std/fs/File") {
           return { exports: await workerExports(file.params.filePath) };
         }
-        if (file.type === "std/fs/Zip") {
-          const archive = new fs.Zip(file.id, {
-            config: { sourceFilePath: file.params.sourceFilePath },
-          });
-          const params = await archive.getParams();
-          return await buildFile(file.id, params, file.write, () =>
-            archive.create(params, {} as never),
-          );
-        }
         if (file.type !== "build/bundle/Bundle") {
-          throw new Error("Expected a zip or a bundle");
+          throw new Error("Expected a bundle");
         }
         const source = bundle(file.params);
         if (source.id !== file.id) {
