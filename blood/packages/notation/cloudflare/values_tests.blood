@@ -1,0 +1,49 @@
+namespace notation.cloudflare
+
+// The values that are changed on the way to Cloudflare and back. A difference
+// after the round trip is a change on every plan.
+
+/// A JSON document, as a KV value can hold.
+priv fn document(mut t: std.Tape, depth: u64) -> std.json.Value {
+    let keys: Vec<str> = ["b", "a", "", "é", "Z", "10", "2"]
+    let kinds: u64 = if depth == 0 { 5 } else { 7 }
+    match t.pick(kinds) {
+        0 => .Null,
+        1 => notation.value(t.bool()),
+        2 => notation.value(t.int_span(-1000, 1000)),
+        3 => notation.value(t.int_span(-1000, 1000).to_f64() / 8.0),
+        4 => notation.value(keys[t.pick(keys.len())].clone()),
+        5 => notation.value([document(mut t, depth - 1) for _ in 0..t.pick(4)]),
+        _ => {
+            let out: Map<str, std.json.Value> = Map.new()
+            for _ in 0..t.pick(4) {
+                out.insert(keys[t.pick(keys.len())].clone(), document(mut t, depth - 1))
+            }
+            notation.value(out)
+        },
+    }
+}
+
+test "a KV JSON value reads back as it was declared" {
+    verify.property(seed: 5, trials: 300) { mut t =>
+        let declared = document(mut t, 3)
+        let written = (try kv_value.validate(.Json, "x", declared)).ok() ?? "refused"
+        let read = (try std.json.Value.parse(written)).ok() ?? notation.value("unreadable")
+        notation.same(declared, read) && sorted(read, false).encode() == written
+    }
+}
+
+test "the order of lists is a change only if the items differ" {
+    verify.property(seed: 6, trials: 300) { mut t =>
+        let items = [document(mut t, 1) for _ in 0..t.pick(5)]
+        let declared = notation.value(items)
+        let i = notation.Instance { id: "x", kind: "k", params: Map.new(), outputs: Map.new() }
+        i.params.insert("Flags", declared.clone())
+        let reversed = [items[items.len() - 1 - n].clone() for n in 0..items.len()]
+        let same = in_order_of(i, "Flags", notation.value(reversed))
+        let more = items.clone()
+        more.push(notation.value("one that wasn't declared"))
+        let other = in_order_of(i, "Flags", notation.value(more))
+        same == declared && other != declared
+    }
+}

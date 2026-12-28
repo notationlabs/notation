@@ -313,7 +313,7 @@ priv fn is_placeholder(step: Step) -> bool {
 /// A peer's replacement can change the inputs of a placeholder that
 /// initially looked unchanged. Replan it against the new outputs.
 priv fn replan_index(step: Step, nodes: Vec<PlanNode>) -> Option<u64> {
-    let at = nodes.find_index({ n => n.id == step.id && (n.decision == .Noop || n.decision == .Update) }) ?? return .None
+    let at = nodes.find_index({ n => n.id == step.id && (n.decision == .Noop || n.decision.updates()) }) ?? return .None
     if nodes.any({ n => n.id != step.id && step.unit.members.contains(n.id) && n.decision != .Noop }) {
         return .Some(at)
     }

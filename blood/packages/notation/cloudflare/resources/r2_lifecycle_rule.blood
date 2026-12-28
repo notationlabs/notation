@@ -73,7 +73,8 @@ priv fn write(
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let rule = to_rule(i)?
     let id = i.text("RuleId")
-    let list = rules(i)?
+    // No write went out, so the engine must not take over someone else's rule.
+    let list = rules(i) catch { fault => fail .Refused(fault.message()) }
     if list.any({ item => is_rule(item, id) }) {
         fail .Refused("The bucket ${i.text("BucketName")} already has a lifecycle rule with the ID \"$id\". Give the rule another ID, or delete the existing rule and deploy again.")
     }

@@ -12,6 +12,9 @@ const HOLDS: str = "notation/deployment-hold"
 const LEASE_MILLIS: i64 = 60_000
 const RENEW_MILLIS: i64 = 15_000
 
+/// How long to wait for a process that is writing to the database.
+const BUSY_NANOS: u64 = 5_000_000_000
+
 /// Who is deploying. TypeScript reads and writes the same row.
 @derive(std.Json)
 priv struct Hold {
@@ -44,9 +47,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
             if !(std.sys.Fs.exists(file) ?? true) {
                 return []
             }
-            let db = open(file)?
-            defer db.close()
-            let states = record_states(mut db, id) catch { fault => fail unreadable(file, fault) }
+            let states = with_database(file) { db => try record_states(mut db, id) }?
             let out: Vec<Record> = []
             for state in states {
                 out.push(read_record(state)?)
@@ -76,10 +77,8 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         try { std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")? } catch {
             std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not make the folder of $file" },
         }
-        let db = open(file)?
-        defer db.close()
         let row = new_id()?
-        let free = take_hold(mut db, row, id, execution) catch { fault => fail unreadable(file, fault) }
+        let free = with_database(file) { db => try take_hold(mut db, row, id, execution) }?
         if !free {
             fail EngineError { stop: true, message: "Another deploy of $id is running. Run the command again when it has finished." }
         }
@@ -124,10 +123,30 @@ priv fn unreadable(path: str, fault: bsqlite.Error) -> EngineError {
     EngineError { stop: true, message: "could not use the state in $path: ${bsqlite.error_text(fault)}" }
 }
 
-priv fn open(path: str) -> bsqlite.Database needs { std.sys.Fs } fails { EngineError } {
-    let db = bsqlite.Database.open_rw(path) catch { fault => fail unreadable(path, fault) }
-    db.set_busy_timeout(std.time.millis(5000))
-    db
+/// Calls `body` again while another process has the database. bsqlite has a
+/// timeout for that, but it doesn't cover the open, or two transactions that
+/// both start to write. `body` has to be a read or a single transaction.
+@inline
+priv fn with_database<T>(
+    path: str, body: |mut bsqlite.Database| -> Result<T, bsqlite.Error>,
+) -> T needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    let deadline = std.sys.Clock.now() + BUSY_NANOS
+    while true {
+        try {
+            let db = bsqlite.Database.open_rw(path)?
+            defer db.close()
+            db.set_busy_timeout(std.time.millis(1000))
+            return body(mut db)?
+        } catch {
+            fault => {
+                if fault != .Busy || std.sys.Clock.now() > deadline {
+                    fail unreadable(path, fault)
+                }
+            },
+        }
+        std.time.sleep(std.time.millis(10))
+    }
+    fail unreadable(path, .Busy)
 }
 
 pub fn new_id() -> str needs { std.sys.Clock, std.sys.Random } fails { EngineError } {
@@ -162,6 +181,10 @@ priv fn record_states(
     mut db: bsqlite.Database,
     deployment: str,
 ) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Another deploy can be about to add the table, or was killed before it did.
+    if texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty() {
+        return []
+    }
     // A semicolon comes after a colon, so this finds the IDs that start with the
     // deployment and a colon.
     let first = store_id(deployment, "")
@@ -197,21 +220,21 @@ priv fn commit(
     params: Vec<bsqlite.OwnedVal>,
 ) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let row = new_id()?
-    let db = open(path)?
-    defer db.close()
-    let kept = db.transaction_immediate() { db =>
-        let ours = match read_hold(mut db, deployment)? {
-            .Some(holder) => holder.execution_id == execution,
-            .None => false,
-        }
-        if ours {
-            write_hold(mut db, row, deployment, execution)?
-            if !sql.is_empty() {
-                let _ = db.exec_params(sql, params)?
+    let kept = with_database(path) { db =>
+        try { db.transaction_immediate() { db =>
+            let ours = match read_hold(mut db, deployment)? {
+                .Some(holder) => holder.execution_id == execution,
+                .None => false,
             }
-        }
-        ours
-    } catch { fault => fail unreadable(path, fault) }
+            if ours {
+                write_hold(mut db, row, deployment, execution)?
+                if !sql.is_empty() {
+                    let _ = db.exec_params(sql, params)?
+                }
+            }
+            ours
+        }? }
+    }?
     if !kept {
         fail EngineError { stop: true, message: "Another deploy of $deployment started, so this one stopped" }
     }

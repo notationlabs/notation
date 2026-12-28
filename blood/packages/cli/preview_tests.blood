@@ -1,0 +1,33 @@
+namespace notation.cli
+
+// The state file of a preview, and the options that choose it.
+
+test "a second deploy of a preview is refused until the first one ends" {
+    provide { std.sys.MemFs, SilentProgress } {
+        provide { State.File("/app/.notation/fake/app--dev.json") } {
+            let _ = State.lock()?
+            assert (try State.lock()) is .Err(_)
+            State.unlock()
+            let _ = State.lock()?
+        }
+        // The first process ended without unlocking.
+        provide { State.File("/app/.notation/fake/app--dev.json") } {
+            let _ = State.lock()?
+        }
+    }
+}
+
+priv fn usage(args: Vec<str>) -> str {
+    let _ = parse(arguments(args)) catch {
+        CliError.Usage(message) => return message.clone(),
+        _ => return "other",
+    }
+    ""
+}
+
+test "conflicting stages are refused" {
+    assert usage(["deploy", "--stage", "blue"]) == ""
+    assert usage(["deploy", "--stage=blue", "--stage", "blue"]) == ""
+    assert usage(["destroy", "--stage", "blue", "--stage", "dev"]) == "--stage is both blue and dev. Choose one"
+    assert usage(["plan", "--stage", "--json"]) == "--stage needs a name"
+}

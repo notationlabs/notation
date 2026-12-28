@@ -69,7 +69,10 @@ pub layer Storage.Sim: Storage needs { notation.Sim } {
             "list" => {
                 let values: Map<str, std.json.Value> = Map.new()
                 let base = "$resource/"
-                for path in call.store.keys_view() {
+                // A Durable Object lists its keys in the order of their UTF-8 bytes.
+                let paths = [path.clone() for path in call.store.keys_view()]
+                paths.sort()
+                for path in paths {
                     if path.starts_with("$base$payload") {
                         let key = path[base.len()..path.len()].clone()
                         let raw = call.store.get_cloned(path) ?? continue

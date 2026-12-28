@@ -1,0 +1,124 @@
+namespace notation.cloudflare
+
+// A Worker's forced delete, and the ID of a resource whose create lost its
+// answer.
+
+/// An account where other Workers refer to the Worker `w`.
+priv struct Referring {
+    /// The Workers that have a service binding to `w`.
+    priv incoming: str
+    priv writes: Vec<str> = []
+}
+
+priv fn Referring.answer(mut a: Referring, call: Call) -> Answer {
+    if call.method == "DELETE" {
+        a.writes.push(call.path.clone())
+        if !call.path.ends_with("?force=true") {
+            return Answer { status: 400, body: "{\"success\":false,\"errors\":[{\"code\":10064,\"message\":\"in use\"}]}" }
+        }
+        return Answer { status: 200, body: "{\"success\":true,\"result\":null}" }
+    }
+    let result = if call.path.ends_with("/references") {
+        "{\"services\":{\"incoming\":${a.incoming}}}"
+    } else {
+        "[]"
+    }
+    Answer { status: 200, body: "{\"success\":true,\"result\":$result}" }
+}
+
+priv layer Client.Referred(move account: std.sync.Shared<std.sync.Mutex<Referring>>): Client {
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(account) { mut a => a.answer(call) }
+    }
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv fn deleting(incoming: str, managed: Vec<str>) -> (str, u64) {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value("a"))
+    params.insert("ScriptName", notation.value("w"))
+    let i = notation.Instance { id: "w", kind: "cloudflare/workers/WorkerScript", params, outputs: Map.new() }
+    let dependents: Vec<notation.Dependent> = []
+    for name in managed {
+        let other: Map<str, std.json.Value> = Map.new()
+        other.insert("AccountId", notation.value("a"))
+        other.insert("ScriptName", notation.value(name))
+        dependents.push(notation.Dependent { id: name.clone(), kind: i.kind.clone(), params: other })
+    }
+    let shared = std.sync.Shared.new_mutex(Referring { incoming: incoming.clone() })
+    let result = ""
+    provide { Client.Referred(std.sync.Shared.share(shared)) } {
+        result = match (try worker_script.delete(i, dependents)) {
+            .Ok(_) => "deleted",
+            .Err(fault) => fault.message(),
+        }
+    }
+    let writes = std.sync.Shared.with_mutex(shared) { mut a => a.writes.len() }
+    std.sync.Shared.release_mutex(move shared)
+    (result, writes)
+}
+
+test "a Worker is forced away only from Workers that the deployment also changes" {
+    let (ours, ours_writes) = deleting(r#"[{"service":"api"}]"#, ["api"])
+    assert ours == "deleted" && ours_writes == 2
+    let (theirs, theirs_writes) = deleting(r#"[{"service":"api"},{"service":"billing"}]"#, ["api"])
+    assert theirs.contains("billing") && theirs_writes == 1
+    // Cloudflare refused, but its list doesn't say why.
+    let (unclear, unclear_writes) = deleting("[]", ["api"])
+    assert unclear.contains("in use") && unclear_writes == 1
+}
+
+/// The POST gets no answer, and the list then has `listed`.
+priv struct Lost {
+    priv listed: str
+    priv posted: bool = false
+}
+
+priv fn Lost.answer(mut a: Lost, call: Call) -> Result<Answer, notation.Fault> {
+    if call.method == "POST" {
+        a.posted = true
+        return .Err(.Unknown("no answer"))
+    }
+    let result = if a.posted { a.listed.clone() } else { "[]" }
+    .Ok(Answer { status: 200, body: "{\"success\":true,\"result\":$result}" })
+}
+
+priv layer Client.Losing(move account: std.sync.Shared<std.sync.Mutex<Lost>>): Client {
+    fn send(call: Call) -> Answer fails { notation.Fault } {
+        match (std.sync.Shared.with_mutex(account) { mut a => a.answer(call) }) {
+            .Ok(answer) => Answer { status: answer.status, body: answer.body.clone() },
+            .Err(fault) => fail fault.clone(),
+        }
+    }
+    fn wait(milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv fn losing(kind: str, params: str, listed: str) -> str needs { std.sys.Fs } {
+    let fields = notation.members((try std.json.Value.parse(params)).ok() ?? .Null)
+    let i = notation.Instance { id: "x", kind: "cloudflare/$kind", params: fields, outputs: Map.new() }
+    let shared = std.sync.Shared.new_mutex(Lost { listed: listed.clone() })
+    let result = ""
+    provide { Client.Losing(std.sync.Shared.share(shared)) } {
+        result = match (try create(i)) {
+            .Ok(out) => notation.value(out).encode(),
+            .Err(.Unknown(_)) => "Unknown",
+            .Err(fault) => fault.message(),
+        }
+    }
+    std.sync.Shared.release_mutex(move shared)
+    result
+}
+
+test "a queue or namespace whose create lost its answer is found by name" {
+    provide { std.sys.MemFs } {
+        let queue = r#"{"AccountId":"a","QueueName":"q"}"#
+        assert losing("queues/Queue", queue, r#"[{"queue_name":"q","queue_id":"q1"}]"#) == r#"{"QueueId":"q1"}"#
+        assert losing("queues/Queue", queue, r#"[{"queue_name":"q2","queue_id":"q2"}]"#) == "Unknown"
+        let store = r#"{"AccountId":"a","Title":"t"}"#
+        assert losing("kv/KVNamespace", store, r#"[{"title":"t","id":"n1"}]"#) == r#"{"NamespaceId":"n1"}"#
+        // Two have the title, so neither is taken.
+        assert losing("kv/KVNamespace", store, r#"[{"title":"t","id":"n1"},{"title":"t","id":"n2"}]"#) == "Unknown"
+    }
+}

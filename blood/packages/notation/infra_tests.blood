@@ -1,0 +1,207 @@
+namespace notation
+
+const WORKER: str = "cloudflare/workers/WorkerScript"
+
+/// What infra code declares, as data, so that a test can put it in any order.
+priv struct Declared {
+    priv resources: Vec<Resource> = []
+    priv parts: Vec<Part> = []
+    priv functions: Vec<Function> = []
+    priv offers: Vec<Offer> = []
+}
+
+priv struct Part {
+    priv id: str
+    priv param: str
+    priv value: std.json.Value
+}
+
+/// Runs infra code that makes these declarations. Returns the manifest that the
+/// CLI reads, and the problems that it shows.
+priv fn printed(declared: Declared) -> (Option<Manifest>, str) needs {
+    std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Env
+} {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    provide { Infra.Program(App { name: "shop", default_stage: "dev" }) } {
+        for offer in declared.offers { Infra.offer(offer.clone()) }
+        for function in declared.functions { Infra.add_function(function.clone()) }
+        for resource in declared.resources { Infra.declare(resource.clone()) }
+        for part in declared.parts { Infra.contribute(part.id, part.param, part.value) }
+    }
+    let out = std.sys.Stdio.Capture.stdout_text() ?? ""
+    ((try std.json.decode<Manifest>(out)).ok(), std.sys.Stdio.Capture.stderr_text() ?? "")
+}
+
+priv fn declared(id: str, kind: str, fields: str) -> Resource {
+    Resource { id: id.clone(), kind: kind.clone(), params: members(std.json.Value.parse(fields) ?? .Null) }
+}
+
+priv fn list(move item: std.json.Value) -> std.json.Value {
+    let items: Vec<std.json.Value> = [item]
+    value(items)
+}
+
+priv fn queue(id: str) -> Resource {
+    declared(id, "aws/sqs/Queue", "{}")
+}
+
+priv fn find(manifest: Option<Manifest>, id: str) -> Resource {
+    if manifest is .Some(m) {
+        for resource in m.resources {
+            if resource.id == id { return resource.clone() }
+        }
+    }
+    declared("missing", "", "{}")
+}
+
+priv fn shuffled<T: std.Clone>(mut t: std.Tape, list: Vec<T>) -> Vec<T> {
+    let rest = list.clone()
+    let out: Vec<T> = []
+    while !rest.is_empty() {
+        out.push(rest.remove(t.pick(rest.len())) ?? break)
+    }
+    out
+}
+
+test "the order of contributions doesn't change the manifest" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        verify.property(seed: 1, trials: 60) { mut t =>
+            let parts: Vec<Part> = []
+            for i in 0..1 + t.pick(4) {
+                let binding: Map<str, std.json.Value> = Map.new()
+                binding.insert("name", value("b$i"))
+                binding.insert("value", value(output("queue:${t.pick(3)}", "QueueUrl")))
+                parts.push(Part { id: "worker:w", param: "Bindings", value: list(value(binding)) })
+            }
+            let code = Declared {
+                resources: [
+                    declared("worker:w", WORKER, r#"{"Bindings":[{"name":"own","text":"x"}]}"#),
+                    queue("queue:0"), queue("queue:1"), queue("queue:2"),
+                ],
+                parts,
+            }
+            let (first, problems) = printed(code)
+            code.parts = shuffled(mut t, code.parts)
+            let (second, _) = printed(code)
+            let worker = find(first, "worker:w")
+            let bindings = items(worker.params.get_cloned("Bindings") ?? .Null)
+            problems.is_empty()
+                && std.json.encode(worker) == std.json.encode(find(second, "worker:w"))
+                && bindings.len() == code.parts.len() + 1
+                && at(bindings[0], "name").as_str() == .Some("own")
+        }
+    }
+}
+
+test "a resource depends on each one that its params refer to, once" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        verify.property(seed: 2, trials: 100) { mut t =>
+            let params = draw_object(mut t, 3)
+            let base = Resource { id: "a", kind: "test/A", params: members(params), depends_on: ["queue:1"] }
+            let (manifest, problems) = printed(Declared { resources: [base, queue("queue:0"), queue("queue:1")] })
+            let edges = find(manifest, "a").depends_on
+            let wanted = outputs_in(params)
+            wanted.push("queue:1")
+            wanted.sort()
+            wanted.dedup()
+            problems.is_empty() && edges == wanted
+        }
+    }
+}
+
+test "relinking a resource that the CLI read changes nothing" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        verify.property(seed: 3, trials: 60) { mut t =>
+            let parts = [
+                Part { id: "worker:w", param: "Bindings", value: list(draw_object(mut t, 2)) }
+                for _ in 0..t.pick(3)
+            ]
+            let (manifest, _) = printed(Declared {
+                resources: [declared("worker:w", WORKER, "{}"), queue("queue:0"), queue("queue:1")], parts,
+            })
+            let before = find(manifest, "worker:w")
+            let after = before.clone()
+            relink(mut after)
+            std.json.encode(after) == std.json.encode(before)
+        }
+    }
+}
+
+test "infra code that can't be deployed prints why and no manifest" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let cases: Vec<(Declared, str)> = [
+            (Declared { resources: [queue("queue:0"), queue("queue:0")] }, "declares queue:0 more than once"),
+            (
+                Declared { resources: [declared("a", "test/A", r#"{"Url":{"$output":{"resource":"b","name":"Url"}}}"#)] },
+                "doesn't declare b",
+            ),
+            (
+                Declared { parts: [Part { id: "a", param: "Name", value: value("x") }] },
+                "adds Name to a, but doesn't declare it",
+            ),
+            (
+                Declared {
+                    resources: [declared("a", "test/A", r#"{"Policy":{"count":1}}"#)],
+                    parts: [Part { id: "a", param: "Policy", value: std.json.Value.parse(r#"{"count":2}"#)? }],
+                },
+                "different values for Policy.count",
+            ),
+            (
+                Declared { resources: [declared("a", "test/A", r#"{"X":{"$state":{"resource":"a","name":"Y"}}}"#)] },
+                "can only be used in a contribution",
+            ),
+        ]
+        for (code, reason) in cases {
+            let (manifest, problems) = printed(code)
+            assert manifest.is_none()
+            assert problems.contains(reason)
+        }
+    }
+}
+
+priv fn consumer(kind: str) -> Function {
+    Function {
+        id: "ship", path: "shop.runtime.ship", needs: ["shop.Orders", "shop.Orders.Read"],
+        kind: kind.clone(), resource: "lambda:ship",
+    }
+}
+
+priv fn orders(kind: str) -> Offer {
+    Offer {
+        service: "shop.Orders",
+        kind: kind.clone(),
+        contributions: [Contribution { suffix: "", param: "Environment", value: value("url") }],
+    }
+}
+
+test "a function gets what each service offers once, and only on the right platform" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let code = Declared {
+            resources: [declared("lambda:ship", "aws/lambda/LambdaFunction", "{}")],
+            functions: [consumer("Lambda")],
+            offers: [orders("Worker"), orders("Lambda")],
+        }
+        let (manifest, _) = printed(code)
+        let environment = find(manifest, "lambda:ship").collected.get_cloned("Environment")
+        assert environment is .Some(inputs) && inputs.parts.len() == 1
+
+        code.functions = [consumer("Worker")]
+        code.offers = [orders("Lambda")]
+        assert printed(code).1.contains("is a Worker, but only a Lambda can use shop.Orders")
+        code.offers = []
+        assert printed(code).1.contains("needs shop.Orders, but the infra code doesn't declare it")
+    }
+}
+
+test "the stage comes from the CLI, or from the app" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("NOTATION_STAGE", "prod")
+        provide { Infra.Program(App { name: "shop", default_stage: "dev" }) } {
+            assert Infra.stage() == "prod"
+        }
+        std.sys.Env.Test.unset("NOTATION_STAGE")
+        let (manifest, _) = printed(Declared {})
+        assert manifest is .Some(m) && m.stage == "dev" && m.app == "shop"
+    }
+}

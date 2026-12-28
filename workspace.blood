@@ -1,5 +1,5 @@
 Workspace {
-    members: ["blood/packages/*", "blood/examples/*", "blood/examples/shop/.notation/*", "blood/examples/orders/.notation/*"]
+    members: ["blood/packages/*", "blood/examples/*", "blood/test/*", "blood/examples/shop/.notation/*", "blood/examples/orders/.notation/*"]
     grants: [
         Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
     ]

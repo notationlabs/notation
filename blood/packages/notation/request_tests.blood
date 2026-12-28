@@ -1,0 +1,87 @@
+namespace notation
+
+priv fn request_with(name: str, text: str) -> Request {
+    let query: Map<str, str> = Map.new()
+    query.insert(name.clone(), text.clone())
+    Request { query }
+}
+
+test "text in a query string reaches the function unchanged" {
+    verify.property(seed: 1, trials: 300) { mut t =>
+        let text = t.utf8(12)
+        let request = request_with("q", text)
+        (try read_param<str>(request, "q", "", "", true)).ok() == .Some(text.clone())
+            && (try read_param<Option<str>>(request, "q", "", "", true)).ok() == .Some(.Some(text))
+    }
+}
+
+test "numbers in a query string keep their value or are refused" {
+    verify.property(seed: 2, trials: 300) { mut t =>
+        let n = t.draw<i64>()
+        let small = read_plain<u8>(.Some("$n"), false)
+        read_plain<i64>(.Some("$n"), false) == .Some(n)
+            && small.is_some() == (n >= 0 && n <= 255)
+    }
+}
+
+test "no text in a request can stop a function" {
+    verify.property(seed: 3, trials: 500) { mut t =>
+        let text = if t.bool() { t.utf8(10) } else {
+            ["null", " null ", "\"", "{", "1e999", "-", "NaN", "[1", "\\u", "true"][t.pick(10)].clone()
+        }
+        let request = Request { body: text.clone(), is_base64_encoded: t.bool() }
+        let _ = try request.text()
+        let _ = try request.bytes()
+        let _ = try read_body<Map<str, u64>>(request)
+        let _ = request.cookie(text)
+        // Leaving a parameter out is the only way to give no value.
+        let optional = read_plain<Option<u64>>(.Some(text), false)
+        optional is .None || optional is .Some(.Some(_))
+    }
+}
+
+test "a parameter that is left out is only for an optional one" {
+    let empty = Request {}
+    assert (try read_param<Option<u64>>(empty, "n", "", "", false)) is .Ok(.None)
+    assert (try read_param<u64>(empty, "n", "", "", false)) is .Err(.UnreadableParameter { name: "n" })
+    // `?n=` isn't a number, so it is a mistake and not a missing value.
+    assert (try read_param<Option<u64>>(request_with("n", ""), "n", "", "", false)).is_err()
+}
+
+test "a path parameter comes before a query parameter of the same name" {
+    let request = request_with("item", "query")
+    request.path.insert("item", "path")
+    request.headers.insert("x-item", "header")
+    assert (try read_param<str>(request, "item", "", "", true)) is .Ok("path")
+    assert (try read_param<str>(request, "item", "X-Item", "", true)) is .Ok("header")
+}
+
+test "cookies are found in the header and in API Gateway's list" {
+    verify.property(seed: 4, trials: 200) { mut t =>
+        let names = ["a", "ab", "b"]
+        let values = [std.enc.hex_str(t.bytes(4)) for _ in names]
+        let pairs = ["${names[i]}=${values[i]}=" for i in 0..names.len()]
+        let request = Request {}
+        if t.bool() {
+            request.cookies = pairs.clone()
+        } else {
+            request.headers.insert("cookie", std.text.join(pairs, "; "))
+        }
+        let i = t.pick(names.len())
+        request.cookie(names[i]) == .Some("${values[i]}=") && request.cookie("c").is_none()
+    }
+}
+
+test "a body is the same as text, as JSON and in base64" {
+    verify.property(seed: 5, trials: 200) { mut t =>
+        let text = t.utf8(12)
+        let plain = Request { body: std.json.encode(text) }
+        let encoded = Request {
+            body: std.enc.base64_str(std.bytes.of_str(plain.body), .Standard),
+            is_base64_encoded: true,
+        }
+        (try read_body<str>(plain)).ok() == .Some(text.clone())
+            && (try read_body<str>(encoded)).ok() == .Some(text)
+            && (try encoded.text()).ok() == .Some(plain.body)
+    }
+}

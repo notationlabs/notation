@@ -86,29 +86,35 @@ pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, st
         } else {
             args.push("https://$host${call.path}")
         }
-        let output = notation.run_curl(move args, call.body, move identity.env)?
-        let end = output.stdout.rfind("\n") ?? 0
-        let last = output.stdout[end..output.stdout.len()].trim()
-        let words = last.split(" ")
-        let status = std.num.parse_u64(words[0]) ?? 0
-        if status == 0 {
-            // `curl` stops with 6 or 7 if it can't connect, so AWS got nothing.
-            let reason = output.stderr.trim()
-            if output.status is .Code(6) | .Code(7) {
-                fail .Refused("could not connect to $host: $reason")
-            }
-            fail .Unknown("$host didn't answer: $reason")
-        }
-        Answer {
-            status,
-            // The name can have more after it, as in `NotFound:http://...`.
-            error: if words.len() > 1 { words[1].split(":")[0].clone() } else { "" },
-            body: output.stdout[0..end].clone(),
-        }
+        read_answer(notation.run_curl(move args, call.body, move identity.env)?, host)?
     }
 
     fn wait(milliseconds: u64) {
         std.time.sleep(std.time.millis(milliseconds.to_i64()))
+    }
+}
+
+/// What `curl` got back. Its last line has the status and the error's name.
+priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notation.Fault } {
+    let end = output.stdout.rfind("\n") ?? 0
+    let last = output.stdout[end..output.stdout.len()].trim()
+    let words = last.split(" ")
+    let status = std.num.parse_u64(words[0]) ?? 0
+    let reason = output.stderr.trim()
+    // The connection can also break after the status, in the middle of the
+    // answer.
+    if status == 0 || !(output.status is .Code(0)) {
+        // `curl` stops with 6 or 7 if it can't connect, so AWS got nothing.
+        if output.status is .Code(6) | .Code(7) {
+            fail .Refused("could not connect to $host: $reason")
+        }
+        fail .Unknown("$host didn't answer: $reason")
+    }
+    Answer {
+        status,
+        // The name can have more after it, as in `NotFound:http://...`.
+        error: if words.len() > 1 { words[1].split(":")[0].clone() } else { "" },
+        body: output.stdout[0..end].clone(),
     }
 }
 

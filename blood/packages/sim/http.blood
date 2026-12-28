@@ -86,7 +86,7 @@ priv fn answerer(
             function: "gateway", request, caller: .Http, line: "$method $target", cors: .Some(move headers),
         }, 204)
     }
-    let best: Option<(u64, notation.Resource, Map<str, str>)> = .None
+    let best: Option<(str, notation.Resource, Map<str, str>)> = .None
     let tied = false
     for r in manifest.resources {
         if r.kind != "aws/apiGateway/Route" {
@@ -99,16 +99,16 @@ priv fn answerer(
         if route_method != method {
             continue
         }
-        if match_path(pattern, path)? is .Some((score, params)) {
+        if match_path(pattern, path)? is .Some((rank, params)) {
             let highest = match best {
-                .Some((s, _, _)) => s,
-                .None => 0,
+                .Some((highest, _, _)) => highest.clone(),
+                .None => "",
             }
-            if best.is_some() && score == highest {
+            if rank == highest {
                 tied = true
-            } else if best.is_none() || score > highest {
+            } else if rank > highest {
                 tied = false
-                best = .Some((score, r.clone(), params.clone()))
+                best = .Some((rank.clone(), r.clone(), params.clone()))
             }
         }
     }
@@ -194,12 +194,14 @@ priv fn route_function(manifest: notation.Manifest, route: notation.Resource) ->
 }
 
 /// Matches a path with a route's pattern. Returns the values of the names in
-/// `{}`, and a score that is higher for a route that API Gateway prefers.
-priv fn match_path(pattern: str, path: str) -> Option<(u64, Map<str, str>)> fails { SimError } {
+/// `{}`, and a rank that sorts higher for a route that API Gateway prefers. Any
+/// route without a `{name+}` that matches comes before those with one.
+/// https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-routes.html
+priv fn match_path(pattern: str, path: str) -> Option<(str, Map<str, str>)> fails { SimError } {
     let wanted = pattern.split("/")
     let parts = path.split("/")
     let params: Map<str, str> = Map.new()
-    let score: u64 = 0
+    let rank = if pattern.ends_with("+}") { "0" } else { "1" }
     for i in 0..parts.len() {
         if i >= wanted.len() {
             return .None
@@ -211,24 +213,21 @@ priv fn match_path(pattern: str, path: str) -> Option<(u64, Map<str, str>)> fail
                 return .None
             }
             params.insert(want[1..want.len() - 2].clone(), decoded(rest, false)?)
-            for _ in i..parts.len() {
-                score = score * 3
-            }
-            return .Some((score, params))
+            return .Some((rank, params))
         }
         if want.starts_with("{") && want.ends_with("}") {
             if parts[i].is_empty() {
                 return .None
             }
             params.insert(want[1..want.len() - 1].clone(), decoded(parts[i], false)?)
-            score = score * 3 + 1
+            rank.push("1")
         } else if want == parts[i] {
-            score = score * 3 + 2
+            rank.push("2")
         } else {
             return .None
         }
     }
-    if wanted.len() == parts.len() { .Some((score, params)) } else { .None }
+    if wanted.len() == parts.len() { .Some((rank, params)) } else { .None }
 }
 
 priv fn read_query(query: str, joined: bool) -> Map<str, str> fails { SimError } {

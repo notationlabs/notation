@@ -43,7 +43,7 @@ With `stateless: true`, only `compile`, `graph`, `viz`, `deploy --live`, and `wa
 
 ## Live cloud safety gate
 
-Real cloud operations always require `--live`. Without `--live`, Blood commands run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
+Real cloud operations always require `--live`. Without `--live`, Blood commands run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
 
 Several commands and features require `--live` and exit with an error if it is omitted:
 
@@ -115,6 +115,8 @@ Core Blood commands, local SQLite state, and direct AWS and Cloudflare provider 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
 ```
+
+The `@notation` packages and the `notation` command have to be the same version. If they differ, the command stops before it uses the packages, and prints the command that updates the older of the two.
 
 pnpm links packages into `node_modules`, and Blood refuses links beside its source files. With pnpm, [put the Blood files in a folder of their own](../core/project-config.md#keep-both-languages-in-the-same-project).
 

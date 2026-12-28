@@ -110,6 +110,25 @@ priv fn blockers(graph: UseGraph, id: str) -> Vec<Blocker> fails { PlanError } {
     [Blocker { id: name.clone(), retired_only: !live.contains(name) } for name in order]
 }
 
+/// The first resource of a cycle keeps its old edges until its second pass, which
+/// comes after the other members. `cascade` can't include it once it had its
+/// first pass, because those members already refer to it. `applied` has the
+/// resources that had theirs.
+priv fn check_applied(graph: UseGraph, root: str, cascade: Vec<Blocker>, applied: Vec<str>) fails { PlanError } {
+    let direct = restrictions(graph, false)
+    let deleted: Vec<str> = [root.clone()]
+    for blocker in cascade {
+        if !blocker.retired_only { deleted.push(blocker.id.clone()) }
+    }
+    for id in deleted {
+        if applied.contains(id) { continue }
+        let user = (direct.get_cloned(id) ?? []).find({ user => applied.contains(user) }) ?? continue
+        fail PlanError {
+            message: "Cannot replace $root, because $user still uses $id and blocks its deletion. $user and $root are in a cycle, so $user can only change after $root. Deploy twice. First deploy code in which $user doesn't use $id, and $root isn't in the cycle. Then deploy this code.",
+        }
+    }
+}
+
 /// The apply order may move a dependent ahead of a replacement. TypeScript
 /// prints the plan in dependency order and reports the references at the
 /// replacement decision, before that move.
@@ -259,8 +278,12 @@ priv fn delete_blockers(
     options: DeployOptions, evaluation: Evaluation, late: bool,
 ) needs { Tools } fails { EngineError, PlanError } {
     let records = State.records()?
-    let cascade = blockers(uses(records, in_code), root.id)?
+    let graph = uses(records, in_code)
+    let cascade = blockers(graph, root.id)?
     if cascade.is_empty() { return }
+    let members = (deploy_units(wanted)?.find({ unit => unit.members.contains(root.id) }) ?? Unit { members: [] }).members
+    let applied = members.slice(0, members.find_index({ id => id == root.id }) ?? 0)
+    check_applied(graph, root.id, cascade, applied)?
     if late {
         fail EngineError { message: "Cannot replace ${root.id} after takeover. Its dependents block deletion." }
     }

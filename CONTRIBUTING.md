@@ -11,6 +11,7 @@ the commands, or `pok <command> --help` for one of them.
 | `pok test watch` | Re-run tests on change                                      |
 | `pok test e2e`   | Build, then run the end-to-end tests, except the slow tests |
 | `pok test slow`  | Run the slow tests, except the end-to-end tests             |
+| `pok test blood` | Run the built Blood CLI against a fake cloud                |
 | `pok typecheck`  | Type-check every package                                    |
 | `pok format`     | Format the repository                                       |
 
@@ -25,6 +26,50 @@ blood test blood/packages
 blood test blood/examples/orders
 blood test blood/examples/shop
 blood lint blood/packages
+```
+
+`blood test` compiles only what the tests reach, so `blood check blood/packages` can fail when the tests pass. Run both.
+
+The tests of the deploy engine run it against a simulated cloud and state store (`blood/packages/cli/world_tests.blood`). They draw random apps, change them, and make one call go wrong. By default they try 8 seeds. After a change to the engine, search more of them:
+
+```sh
+blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.blood --release --seeds 1000:400
+```
+
+A failure prints the app, the change and what went wrong, with a command that replays it.
+
+Then test the built programs as a user runs them:
+
+```sh
+pok build
+pok test blood
+```
+
+The tests are in `blood/test`. The setup builds the CLI, the simulator and a small app, and builds them again only when their sources change. Each test runs the CLI in a temp directory with real files, SQLite and signals. The tests pass `--live`, but with fake credentials. `blood/test/helpers/bin/curl` sends every cloud call to a fake cloud in the test process, so no call leaves the machine.
+
+| File                 | What its tests cover                                                             |
+| -------------------- | -------------------------------------------------------------------------------- |
+| `lifecycle.test.ts`  | An app from its first deploy to its destroy, and that deploy does what plan said |
+| `interrupt.test.ts`  | A run that is killed at a call to the cloud, then run again                      |
+| `concurrent.test.ts` | Commands that run at the same time, leases and Ctrl-C                            |
+| `state.test.ts`      | State files that are damaged, or shared with other apps and programs             |
+| `agreement.test.ts`  | That `--engine blood` and `--engine typescript` plan and record the same         |
+| `flags.test.ts`      | Wrong flags, declarations and settings                                           |
+| `starter.test.ts`    | `blood/install.sh`, and the app that `notation new` makes                        |
+| `watch.test.ts`      | `notation watch` on edits that work, an edit that doesn't, and Ctrl-C            |
+
+`pok test slow blood` kills runs at more points, and in the middle of reads. Run it when you change the order in which the engine calls the cloud and writes its state. To run one file, pass its name to Vitest:
+
+```sh
+pnpm exec vitest run --config vitest.blood.config.ts concurrent
+```
+
+CI runs these tests, but not the slow ones.
+
+`blood/packages/notation/agreement.jsonl` holds names, IDs, merges and diffs that the TypeScript SDK worked out, and the Blood tests check that they get the same ones. After a change to one of these in TypeScript, update the file from the repository root and run the Blood tests:
+
+```sh
+npx vitest run packages/resource/test/blood-agreement.property.test.ts --update
 ```
 
 The [Blood README](blood/README.md#work-on-this-checkout) shows how to build the native CLI and simulator. Blood users install both with `blood/install.sh`, which builds the latest `v*` tag, and their apps fetch `blood/packages/notation` from the same tag. The npm packages contain no Blood code. To compare the two versions of the shop, follow [Moving from TypeScript](blood/docs/core/moving-from-typescript.md#compare-the-two-shops-locally). The comparison builds the handlers and plans against temporary stores.

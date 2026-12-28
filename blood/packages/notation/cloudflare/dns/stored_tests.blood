@@ -1,0 +1,64 @@
+namespace notation.cloudflare.dns
+
+// Cloudflare returns a record in its stored form. Normalizing that form again
+// must leave it as it is, or every plan shows a change.
+
+/// Text that has the characters these functions treat in a special way.
+priv fn awkward(mut t: std.Tape) -> str {
+    let parts: Vec<str> = [
+        "a", "B", "1", "25", " ", "\t", "\"", "\\", "\\0", ";", "(", ")", "=", ".", ":", ",", "é",
+        "alpn=", "ipv6hint=", "2001:DB8::1", "::ffff:192.0.2.1",
+    ]
+    let out = if t.pick(8) == 0 { "é".repeat(100 + t.pick(100)) } else { "" }
+    let count = t.pick(12)
+    for _ in 0..count {
+        out.push(parts[t.pick(parts.len())])
+    }
+    if t.bool() { "\"$out\"" } else { out }
+}
+
+test "a stored TXT record stays as it is" {
+    verify.property(seed: 1, trials: 500) { mut t =>
+        let once = txt(awkward(mut t))
+        txt(once) == once
+    }
+}
+
+test "a stored CAA value or URI target stays as it is" {
+    verify.property(seed: 2, trials: 500) { mut t =>
+        let once = character_string(awkward(mut t))
+        character_string(once) == once
+    }
+}
+
+test "stored service parameters stay as they are" {
+    verify.property(seed: 3, trials: 500) { mut t =>
+        let once = service_params(awkward(mut t))
+        service_params(once) == once
+    }
+}
+
+test "a stored host name or address stays as it is" {
+    let labels: Vec<str> = ["api", "Example", "COM", "Bücher", "_tcp", "*", "1"]
+    let groups: Vec<str> = ["0", "1", "2001", "DB8", "ffff", "", "192.0.2.1"]
+    verify.property(seed: 4, trials: 500) { mut t =>
+        let count = 1 + t.pick(4)
+        let name = std.text.join([labels[t.pick(labels.len())].clone() for _ in 0..count], ".")
+        if t.bool() {
+            name.push(".")
+        }
+        let parts = 1 + t.pick(8)
+        let address = std.text.join([groups[t.pick(groups.len())].clone() for _ in 0..parts], ":")
+        host(host(name)) == host(name) && rooted(rooted(name)) == rooted(name) && ipv6(ipv6(address)) == ipv6(address)
+    }
+}
+
+// The expected values come from TypeScript's stored-form.ts.
+test "TXT strings are joined, escaped and split as TypeScript does" {
+    assert txt("  plain text ") == "plain text"
+    assert txt("\"a\"  b") == "\"a\"  b"
+    assert txt("\"a\" b \"\"") == "\"a\" \"b\" \"\""
+    assert txt("\"a;b\" ; \"c\"") == "\"a;b\" ; \"c\""
+    let long = txt("\"${"a".repeat(300)}\"")
+    assert long == "\"${"a".repeat(255)}\" \"${"a".repeat(45)}\""
+}

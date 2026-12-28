@@ -28,11 +28,12 @@ notation state deploy --live   provision or upgrade the app's managed store
 --no-drift-detection              skip reads of unchanged resources on deploy
 """
 
-const FAKE: str = "This made no cloud calls. Add --live to use the real cloud."
+const FAKE: str = "This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud."
 
 pub enum CliError {
     Usage(str)
     Failed(str)
+    Interrupted { status: u8, message: str }
 }
 
 @derive(Copy)
@@ -173,7 +174,14 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             }
         } else if word == "--stage" {
             i += 1
-            stage = .Some(args.get_cloned(i) ?? fail .Usage("--stage needs a name"))
+            let name = args.get_cloned(i) ?? ""
+            if name.is_empty() || name.starts_with("-") {
+                fail .Usage("--stage needs a name")
+            }
+            if stage is .Some(other) && other != name {
+                fail .Usage("--stage is both $other and $name. Choose one")
+            }
+            stage = .Some(move name)
         } else if word.starts_with("-") {
             fail .Usage("unknown option $word")
         } else {
@@ -270,36 +278,47 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
     wanted
 }
 
-priv fn run(request: Request, wanted: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
-} fails { CliError, EngineError } {
-    if !Cloud.from_graph() && !wanted.stateless && request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph {
-        let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
-        if declared && !request.live && !(request.command is .Graph) {
-            fail .Failed("Installed provider classes need --live")
-        }
-        // Look up a package from state even when the last declaration of its
-        // type has gone. Deploy checks the current records again under lock.
-        let orphans = !declared && request.live && (std.sys.Fs.exists(wanted.typescript_cli) ?? false)
-            && State.records()?.any({ r => r.category != "credential-source" && kind_of(r.kind, r.params).is_none() })
-        if declared || orphans {
-            let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
-            let writes = request.command is .Deploy | .Watch | .Destroy
-            provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
-                let extended = FrontEnd.manifest()?
-                if request.command is .Graph {
-                    Cloud.prepare([])?
-                }
-                run_with_credentials(request, extended)?
-            }
-            return
-        }
-    }
-    run_with_credentials(request, wanted)?
+/// Whether some records have types that only an installed package knows.
+priv fn needs_packages(records: Vec<Record>) -> bool {
+    records.any({ r => r.category != "credential-source" && kind_of(r.kind, r.params).is_none() })
 }
 
-priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random
+priv fn run(request: Request, wanted: notation.Manifest) needs {
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Interrupts
+} fails { CliError, EngineError } {
+    if Cloud.from_graph() || wanted.stateless || !(request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph) {
+        let _ = run_with_credentials(request, wanted, false)?
+        return
+    }
+    let declared = wanted.resources.any({ resource => !resource.provider.is_empty() })
+    if declared && !request.live && !(request.command is .Graph) {
+        fail .Failed("Installed provider classes need --live")
+    }
+    if !declared {
+        // Look up a package from state even when the last declaration of its
+        // type has gone.
+        let can_load = request.live && (std.sys.Fs.exists(wanted.typescript_cli) ?? false)
+        if !can_load || !needs_packages(State.records()?) {
+            if !run_with_credentials(request, wanted, can_load)? { return }
+            Progress.line("Another command has just added a resource from an installed package. Starting again with that package.\n")
+        }
+    }
+    let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
+    let writes = request.command is .Deploy | .Watch | .Destroy
+    provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
+        let extended = FrontEnd.manifest()?
+        if request.command is .Graph {
+            Cloud.prepare([])?
+        }
+        let _ = run_with_credentials(request, extended, false)?
+    }
+}
+
+/// See `run_locked` for `can_load` and the result.
+priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
+    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
+    Interrupts, std.sys.Fs
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
     let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
@@ -308,11 +327,13 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest) needs 
     }
     let client = wanted.typescript_cli.clone()
     provide { Credentials.Session(move client, active && !Cloud.from_graph(), request.options.credentials.clone()) } {
-        execute(request, wanted)?
+        execute(request, wanted, can_load)?
     }
 }
 
-priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.sys.Process, std.sys.Stdio } fails { CliError } {
+priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
+    Tools, std.sys.Process, std.sys.Stdio, Interrupts, std.sys.Fs
+} fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
         match request.command {
@@ -345,11 +366,11 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
             },
             .Deploy | .Watch => {
                 Progress.line("Deploying $deployment")
-                deploy(wanted, request.options)?
+                return run_locked(request, wanted, can_load)?
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                destroy(wanted, request.options.concurrency)?
+                return run_locked(request, wanted, can_load)?
             },
         }
     } catch {
@@ -357,10 +378,12 @@ priv fn execute(request: Request, wanted: notation.Manifest) needs { Tools, std.
         EngineError { message, .. } => fail .Failed(message),
         _ => ?,
     }
+    false
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Interrupts
 } fails { CliError, EngineError } {
     if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
         if !(request.command is .Deploy | .Watch) {
@@ -427,7 +450,7 @@ priv fn once(request: Request, declared_app: notation.Manifest) needs {
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -437,7 +460,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, std.os.Libc
+    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -519,7 +542,7 @@ priv fn start(request: Request) needs {
 }
 
 pub fn main() -> u8 needs {
-    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
 } {
     // A closed log reader must not kill a task between a cloud write
     // and the corresponding state write.
@@ -543,8 +566,28 @@ pub fn main() -> u8 needs {
         }
         choose_output(mut request)
         let stream = request.command is .Graph || (request.json && request.command is .Deploy | .Destroy)
-        provide { std.tasks.PoolTasks, Progress.Stdio(stream, request.command is .Deploy | .Destroy | .Watch) } {
-            start(request)?
+        let changes = request.command is .Deploy | .Destroy | .Watch
+        if changes && request.live {
+            // On Linux a signal still ends the program from a thread that started
+            // before a watcher opened. So this one opens before the pool of
+            // tasks, and `watch_signals` has its own to read from.
+            let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else {
+                fail CliError.Failed("Could not watch for Ctrl-C")
+            }
+            defer { std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} } }
+            let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex(Asked {})
+            defer std.sync.Shared.release_mutex(move asked)
+            provide { std.tasks.PoolTasks, Progress.Stdio(stream, true), Interrupts.Watched(asked) } {
+                scope {
+                    let watch = fork { watch_signals(asked) }
+                    defer std.tasks.Task.cancel(move watch)
+                    start(request)?
+                }
+            }
+        } else {
+            provide { std.tasks.PoolTasks, Progress.Stdio(stream, changes), Interrupts.Unwatched } {
+                start(request)?
+            }
         }
         0
     } catch {
@@ -555,6 +598,12 @@ pub fn main() -> u8 needs {
         CliError.Failed(message) => {
             std.sys.Stdio.eprintln(message)
             1
+        },
+        CliError.Interrupted { status, message } => {
+            if !message.is_empty() {
+                std.sys.Stdio.eprintln(message)
+            }
+            status
         },
         EngineError { message, .. } => {
             std.sys.Stdio.eprintln(message)

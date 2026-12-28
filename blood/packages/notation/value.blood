@@ -73,6 +73,17 @@ priv fn collect_outputs(value: std.json.Value, state: bool, mut found: Vec<Outpu
     }
 }
 
+/// Whether `value` stands for a value that only deploy knows. Its members say
+/// where to find that value, so `merge` and `conflict` take it whole.
+priv fn is_marker(value: std.json.Value) -> bool {
+    for name in ["$$output", "$$credential", "$$state", "$$text", "$$derived"] {
+        if value.get_view(name).is_some() {
+            return true
+        }
+    }
+    false
+}
+
 /// Adds `more` to `value`. Worker bindings and policy statements concatenate.
 /// For KV JSON and Lambda environments a list sets the whole value.
 pub fn merge(value: std.json.Value, more: std.json.Value, join_lists: bool = true) -> std.json.Value {
@@ -84,7 +95,7 @@ pub fn merge(value: std.json.Value, more: std.json.Value, join_lists: bool = tru
             }
             .List { items: items.items }
         },
-        (.Object { keys, values }, .Object { .. }) => {
+        (.Object { keys, values }, .Object { .. }) if !is_marker(value) && !is_marker(more) => {
             let out_keys: Vec<str> = []
             let out_values: Vec<std.json.Value> = []
             for i in 0..keys.len() {
@@ -116,9 +127,9 @@ pub fn conflict(value: std.json.Value, more: std.json.Value, join_lists: bool = 
     }
     match (value, more) {
         (.List { .. }, .List { .. }) if join_lists => .None,
-        (.Object { keys, values }, .Object { .. }) => {
+        (.Object { .. }, .Object { keys, values }) if !is_marker(value) && !is_marker(more) => {
             for i in 0..keys.len() {
-                if more.get_view(keys[i]) is .Some(added) && conflict(values[i], added, join_lists) is .Some(inside) {
+                if value.get_view(keys[i]) is .Some(before) && conflict(before, values[i], join_lists) is .Some(inside) {
                     return .Some(if inside.is_empty() { keys[i].clone() } else { "${keys[i]}.$inside" })
                 }
             }
@@ -178,13 +189,37 @@ priv fn canonical_input(input: std.json.Value) -> std.json.Value {
         .Object { .. } => {
             let map = members(input)
             let names = [name.clone() for name in map.keys_view()]
-            names.sort()
+            names.sort_by_key { name => key_order(name) }
             let out: Map<str, std.json.Value> = Map.new()
             for name in names {
                 out.insert(name.clone(), canonical_input(map.get_cloned(name) ?? .Null))
             }
             value(out)
         },
+        .Number { .. } => {
+            // A Blood float such as 2.0 is 2 in TypeScript.
+            let n = input.as_f64() ?? return input.clone()
+            let whole = n == n.floor() && n > -9007199254740992.0 && n < 9007199254740992.0
+            if whole { std.json.Value.from_i64(n.to_i64()) } else { input.clone() }
+        },
         _ => input.clone(),
     }
+}
+
+/// JavaScript lists the keys that are array indexes first, in the order of their
+/// numbers, and `Array.sort` compares the others as UTF-16.
+priv fn key_order(key: str) -> (u64, Vec<u8>) {
+    let index = std.num.parse_u64(key) ?? 4294967295
+    if index < 4294967295 && "$index" == key { (index, []) } else { (4294967295, utf16_order(key)) }
+}
+
+/// Bytes that sort as JavaScript sorts `text`. UTF-8 and UTF-16 order text alike,
+/// except that UTF-16 has the characters above U+FFFF before those from U+E000.
+priv fn utf16_order(text: str) -> Vec<u8> {
+    [if byte == 0xEE || byte == 0xEF { byte + 7 } else { byte } for byte in std.bytes.of_str(text)]
+}
+
+/// What contributions are sorted by. TypeScript: `sortContributions`.
+priv fn contribution_order(part: std.json.Value) -> Vec<u8> {
+    utf16_order(canonical_input(part).encode())
 }

@@ -6,7 +6,8 @@ priv fn run_typescript(
     wanted: notation.Manifest,
     options: Vec<str>,
     watching: bool,
-) needs { std.sys.Process } fails { EngineError } {
+) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(wanted.typescript_cli)?
     let args = options.clone()
     if watching {
         args[0] = "deploy"

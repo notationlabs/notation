@@ -25,6 +25,8 @@ priv enum Outcome {
     Failed(str)
     Stopped(str)
     Blocked(str)
+    /// Blocked too, but this deploy had deleted the resource and created it again.
+    Restored(str)
 }
 
 priv struct Schedule {
@@ -68,6 +70,7 @@ priv fn report_jobs(jobs: Vec<Job>, state: Schedule) fails { EngineError } {
             .Done => {},
             .Failed(message) | .Stopped(message) => errors.push(message.clone()),
             .Blocked(reason) => blocked.push("${jobs[i].id} blocked by $reason"),
+            .Restored(reason) => blocked.push("${jobs[i].id} blocked by $reason. It $RESTORED."),
             .Pending => fail EngineError { message: "Deployment interrupted before ${jobs[i].id}" },
         }
     }
@@ -117,9 +120,14 @@ priv fn run_jobs(
                 break
             }
             let outcome: Outcome = if !blocked.is_empty() {
-                .Blocked(std.text.join(blocked, ", "))
+                blocked_outcome(work, i, std.text.join(blocked, ", "))
             } else {
                 perform(work, i)
+            }
+            if !(outcome is .Done) && !(outcome is .Stopped(_)) && work is .Apply { units, .. } {
+                try { keep_values(units[i].members)? } catch {
+                    EngineError { message, .. } => outcome = .Stopped(message),
+                }
             }
             schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
         }

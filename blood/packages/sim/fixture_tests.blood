@@ -1,0 +1,111 @@
+namespace notation.sim
+
+// The manifest of a small app, made by its infra code, so that these tests also
+// notice when the SDK declares something that the simulator can't read.
+
+@derive(std.Json, notation.aws.Detail)
+pub struct Parcel {
+    pub id: str
+    pub weight: u64
+}
+
+@derive(notation.aws.Queue)
+@notation.aws.Queue(id: "parcels")
+pub service Parcels {
+    fn send(parcel: Parcel)
+}
+
+@derive(notation.aws.Claims)
+pub struct Clerk {
+    pub sub: str
+}
+
+@derive(notation.aws.Lambda)
+pub fn pack(_parcel: Parcel) {}
+
+@derive(notation.aws.Lambda)
+pub fn inspect(_parcel: Parcel) {}
+
+@derive(notation.aws.Lambda)
+pub fn weigh(_parcel: Parcel) {}
+
+@derive(notation.aws.Lambda)
+pub fn look(request: notation.Request) -> str {
+    request.raw_path.clone()
+}
+
+@derive(notation.aws.Lambda)
+pub fn whoami(clerk: Clerk) -> str {
+    clerk.sub.clone()
+}
+
+@derive(notation.aws.Lambda)
+pub fn nightly(_tick: notation.aws.Tick) {}
+
+/// Which parts of the app to leave out or add.
+priv struct Shape {
+    /// How many functions read the queue.
+    priv readers: u64 = 1
+    priv routes: Vec<str> = ["/parcels/{id}"]
+}
+
+priv fn manifest_of(shape: Shape) -> notation.Manifest needs {
+    std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Env, std.test.Asserts
+} {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    provide {
+        notation.aws.Provider.Program,
+        notation.Infra.Program(notation.App { name: "post", default_stage: "dev", stateless: true }),
+    } {
+        let pack_node = pack.lambda()
+        let weigh_node = weigh.lambda()
+        let look_node = look.lambda()
+        let whoami_node = whoami.lambda()
+
+        let queue = Parcels.queue()
+        let lost = notation.aws.queue<Parcel>(id: "lost")
+        queue.dead_letters(lost, after: 3)
+        queue.subscribe(pack_node)
+        if shape.readers > 1 {
+            queue.subscribe(inspect.lambda())
+        }
+        lost.subscribe(weigh_node)
+
+        let api = notation.aws.api(id: "post", cors: .Some(notation.aws.Cors {
+            allow_origins: .Some(["https://post.example"]),
+            allow_methods: .Some(["GET"]),
+            allow_headers: .Some(["X-Tenant"]),
+        }))
+        for route in shape.routes {
+            api.get(route, look_node)
+        }
+        let clerks = api.jwt_authorizer<Clerk>(id: "clerks", issuer: "https://id.example/", audience: ["post", "till"])
+        clerks.get("/me", whoami_node)
+        clerks.with_scopes(["parcels:read"]).get("/me/scoped", whoami_node)
+
+        let bus = notation.aws.event_bus(id: "post")
+        let arrived = bus.event<Parcel>(source: "post", detail_type: "Arrived")
+        arrived.subscribe(pack_node)
+        arrived.matching(Parcel.pattern(weight: .Above(10))).subscribe(weigh_node)
+        notation.aws.rate(1, .Day).subscribe(nightly.lambda())
+    }
+    let problems = std.sys.Stdio.Capture.stderr_text() ?? ""
+    std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text() ?? "") catch {
+        std.json.Bad { .. } => {
+            std.test.fail_msg("the app has no manifest: $problems")
+            notation.Manifest { app: "post", stage: "dev", resources: [] }
+        },
+    }
+}
+
+/// The function and the request that `first` calls, or the status that the
+/// gateway answers with.
+priv fn invoked(first: First) -> Result<Delivery, u64> {
+    match first {
+        .Invoke(call) => .Ok(call.clone()),
+        .Answer(step) => {
+            if step.outcome.reply is .Some(.Http(response)) { .Err(response.status) } else { .Err(0) }
+        },
+    }
+}
