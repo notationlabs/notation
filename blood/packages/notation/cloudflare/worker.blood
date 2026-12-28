@@ -137,7 +137,7 @@ priv fn program(name: str, fetch: Option<notation.Signature>, options: WorkerOpt
     if fetch is .Some(signature) {
         notation.Infra.add_function(signature.function(name, "Worker", "worker:$name"))
     } else if options.methods.is_empty() {
-        notation.Infra.refuse("Give $name at least one RPC method or a tail handler")
+        notation.Infra.refuse("Give $name at least one RPC method, queue handler or tail handler")
     }
     methods(name, "worker:$name", options.methods, false)
 }

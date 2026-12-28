@@ -38,3 +38,33 @@ test "Worker producers bind the queue name while tags and R2 use the ID" {
         ]))
     }
 }
+
+priv layer Env.Outbox: Env {
+    fn invoke(binding: str, operation: str, payload: str) -> str {
+        assert operation == "queue-send"
+        if binding == "FAILED" { return "Queue unavailable" }
+        let sent = std.json.Value.parse(payload) ?? .Null
+        assert binding == "JOBS" && notation.at(sent, "body") == notation.value("job-1")
+        assert notation.at(sent, "delaySeconds") == notation.value(0u64)
+        ""
+    }
+}
+
+@derive(QueueHandler)
+pub fn forward_jobs(batch: QueueBatch<str>) needs { Env } fails { QueueSendError } {
+    for message in batch.messages {
+        queue_send("JOBS", message.body, .Some(0))?
+    }
+}
+
+test "queue handlers decode batches and propagate send failures" {
+    provide { Env.Outbox } {
+        let request = notation.Request {
+            body: r#"{"queue":"input","messages":[{"id":"abc","timestamp":"2026-01-01T00:00:00Z","attempts":1,"body":"job-1"}]}"#,
+        }
+        assert forward_jobs.handle(request) is .Ok(_)
+        assert forward_jobs.handle(notation.Request { body: "{}" }) is .Failed(_)
+        assert (try queue_send("FAILED", "job-1")) is .Err(e) && e.message == "Queue unavailable"
+        assert (try queue_send("JOBS", "job-1", .Some(86401))) is .Err(_)
+    }
+}

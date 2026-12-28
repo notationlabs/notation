@@ -199,6 +199,15 @@ async function invoke(binding, action, payload, env) {
         return "";
       }
     }
+    case "queue-send": {
+      const { body, delaySeconds } = JSON.parse(payload);
+      try {
+        await binding.send(body, { contentType: "json", delaySeconds });
+        return "";
+      } catch (error) {
+        return error.message || "Queue send failed";
+      }
+    }
     case "d1-query": {
       const { query, args, allowReplicas } = JSON.parse(payload);
       try {
@@ -329,6 +338,15 @@ async function run(request, env, handler, ctx, message) {
 
 priv fn js_method(symbol: str, handler: notation.Function) -> str {
     if handler.method is .Some(method) {
+        if method.name == "queue" {
+            return """
+  async queue(batch) {
+    const messages = batch.messages.map(({ id, timestamp, attempts, body }) => ({ id, timestamp, attempts, body }));
+    await run(null, this.env, "$symbol", this.ctx, { body: JSON.stringify({ queue: batch.queue, messages }) });
+  }
+
+"""
+        }
         if method.name == "tail" {
             return """
   tail(events) {
