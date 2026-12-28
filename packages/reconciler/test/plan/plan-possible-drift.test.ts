@@ -29,7 +29,11 @@ function createWorld({ moves = false } = {}) {
   const reads: string[] = [];
   let made = 0;
   let issued = 0;
-  const Item = resource({ type: "test/possible-drift/item", provider: "test" })
+  const Item = resource({
+    type: "test/possible-drift/item",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {
@@ -95,6 +99,7 @@ function createWorld({ moves = false } = {}) {
     } as any);
   const Token = resource<any>({
     type: "test/possible-drift/token",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({

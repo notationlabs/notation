@@ -19,7 +19,7 @@ const Queue = resource<{
   CreateParams: { QueueName: string };
   UpdateParams: {};
   ReadResult: { QueueUrl: string };
-}>({ type: "test/deferred/queue", provider: "test" })
+}>({ type: "test/deferred/queue", deletes: false, provider: "test" })
   .defineSchema({
     QueueUrl: {
       propertyType: "computed",
@@ -48,7 +48,7 @@ const Fn = resource<{
   };
   UpdateParams: { Url: string; Environment?: Environment };
   ReadResult: {};
-}>({ type: "test/deferred/function", provider: "test" })
+}>({ type: "test/deferred/function", deletes: false, provider: "test" })
   .defineSchema({
     FunctionName: {
       propertyType: "param",

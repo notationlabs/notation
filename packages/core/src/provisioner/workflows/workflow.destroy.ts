@@ -34,13 +34,18 @@ export async function destroyApp({
   databasePath,
   signal,
   emit = createLoggerReconcilerSubscriber(),
+  approval,
   dryRun,
   maxOperationAttempts,
   concurrency,
 }: DestroyAppOptions) {
   return reportRun("destroy", emit, async (reporter) => {
-    const { deployment, resources } = await prepareApp(input, "destroy");
+    const { deployment, resources, accounts } = await prepareApp(
+      input,
+      "destroy",
+    );
     const options: NotationRunOptions = {
+      approval,
       dryRun,
       maxOperationAttempts,
       concurrency,
@@ -52,6 +57,7 @@ export async function destroyApp({
       executionId,
       signal,
       resources,
+      accounts,
       registry,
       emit: reporter.emit,
       reporter,

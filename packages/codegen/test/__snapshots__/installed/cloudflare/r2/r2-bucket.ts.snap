@@ -66,6 +66,8 @@ export type R2BucketSchema = {
 const r2Bucket = resource<R2BucketSchema>({
   type: "cloudflare/r2/R2Bucket",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const r2BucketItems = {

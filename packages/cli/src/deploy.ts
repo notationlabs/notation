@@ -7,6 +7,7 @@ import {
   type Deployment,
   type Overrides,
 } from "@notation/core";
+import { getApproval, withApprovalProblems } from "./approval";
 import { CliError, withoutChanges } from "./cli-error";
 import { defaultLogger, type Logger } from "./logger";
 import type { OutputMode } from "./output";
@@ -22,6 +23,10 @@ export type DeployCommandOptions = CommandTarget & {
   /** How many resources deploy may change at once. */
   concurrency?: number;
   logger?: Logger;
+  /** Loses data without asking. */
+  yes?: boolean;
+  /** Approves the losses that an earlier deploy listed under this code. */
+  approve?: string;
   /** Also prints the resources that don't change. */
   verbose?: boolean;
   /**
@@ -62,13 +67,30 @@ export async function deploy(
       ? await deployStateStore(deployment, state, "deploy", output === "text")
       : undefined;
 
+  const again = `notation deploy ${targetFlags(deployment, opts)}`;
   try {
+    // A stateless deploy never deletes a resource.
+    const approval =
+      state === false
+        ? undefined
+        : await withDeployCommands(deployment, opts, () =>
+            getApproval({
+              app,
+              workflow: "deploy",
+              output,
+              yes: opts.yes,
+              approve: opts.approve,
+              command: [again, ...sameFlags(opts)].join(" "),
+              overrides: opts.overrides,
+              runtime: store?.runtime,
+            }),
+          );
     await showRun(
       {
         app,
         workflow: "deploy",
         output,
-        again: `notation deploy ${targetFlags(deployment, opts)}`,
+        again,
         verbose: opts.verbose,
       },
       ({ emit, executionId, signal }) =>
@@ -77,21 +99,36 @@ export async function deploy(
             await deployStatelessApp({ deployment: app, emit });
             return;
           }
-          await deployApp({
-            deployment: app,
-            runtime: store?.runtime,
-            emit,
-            executionId,
-            signal,
-            driftDetection: opts.driftDetection,
-            concurrency: opts.concurrency,
-            overrides: opts.overrides,
-          });
+          await withApprovalProblems(again, () =>
+            deployApp({
+              deployment: app,
+              runtime: store?.runtime,
+              emit,
+              executionId,
+              signal,
+              driftDetection: opts.driftDetection,
+              concurrency: opts.concurrency,
+              overrides: opts.overrides,
+              approval,
+            }),
+          );
         }),
     );
   } finally {
     store?.runtime.close();
   }
+}
+
+/** The user's flags that change what deploy does. */
+function sameFlags(opts: DeployCommandOptions): string[] {
+  return [
+    ...(opts.overrides ? [formatOverrides(opts.overrides)] : []),
+    ...(opts.compile === false ? ["--no-compile"] : []),
+    ...(opts.driftDetection === false ? ["--no-drift-detection"] : []),
+    ...(opts.concurrency === undefined
+      ? []
+      : [`--concurrency ${opts.concurrency}`]),
+  ];
 }
 
 /**

@@ -11,7 +11,7 @@ const Host = resource<{
   CreateParams: { Name: string; Rooms?: string[]; Floors?: number };
   UpdateParams: { Rooms?: string[]; Floors?: number };
   ReadResult: { Name: string; Rooms?: string[]; Floors?: number };
-}>({ type: "test/host/Host", provider: "test" })
+}>({ deletes: false, type: "test/host/Host", provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",

@@ -61,6 +61,7 @@ export type VectorizeMetadataIndexDependencies = {
 const vectorizeMetadataIndex = resource<VectorizeMetadataIndexSchema>({
   type: "cloudflare/vectorize/VectorizeMetadataIndex",
   provider: "@notation/cloudflare/resources",
+  deletes: "index of existing vectors",
   // An index created again under the same name has no metadata indexes.
   blocksDeleteOf: [VectorizeIndex.type],
   readLagsCreate: true,

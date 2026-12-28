@@ -29,6 +29,7 @@ export type R2PublicAccessDependencies = {
 const r2PublicAccess = resource<R2PublicAccessSchema>({
   type: "cloudflare/r2/R2PublicAccess",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has public access off and a
   // new r2.dev domain.
   blocksDeleteOf: [R2Bucket.type],

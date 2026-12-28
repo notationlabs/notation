@@ -31,7 +31,12 @@ function setup(replaceCreatesFirst = false) {
     CreateParams: { name: string };
     UpdateParams: {};
     ReadResult: {};
-  }>({ type: "test/run/Item", provider: "test", replaceCreatesFirst })
+  }>({
+    deletes: false,
+    type: "test/run/Item",
+    provider: "test",
+    replaceCreatesFirst,
+  })
     .defineSchema({
       name: {
         propertyType: "param",

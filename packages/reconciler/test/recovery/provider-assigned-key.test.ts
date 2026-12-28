@@ -43,6 +43,7 @@ function createWorld({ rotates = true, lags = false, createFirst = false }) {
   });
   const Token = resource({
     type: "test/acknowledged/token",
+    deletes: false,
     provider: "test",
     readLagsCreate: lags,
     replaceCreatesFirst: createFirst,
@@ -102,6 +103,7 @@ function createWorld({ rotates = true, lags = false, createFirst = false }) {
     } as any);
   const Secret = resource({
     type: "test/acknowledged/secret",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({

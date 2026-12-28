@@ -158,6 +158,10 @@ afterEach(() => {
 });
 
 describe("AccountToken", () => {
+  it("reports no data loss because the app receives the replacement token", () => {
+    expect(AccountToken.deletes).toBe(false);
+  });
+
   it("creates the token with its permission groups by ID, and returns its value as a credential", async () => {
     route({});
 

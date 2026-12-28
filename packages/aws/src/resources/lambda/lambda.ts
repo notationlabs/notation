@@ -105,6 +105,7 @@ export type LambdaDependencies = {
 const lambdaFunction = resource<LambdaFunctionSchema>({
   type: "aws/lambda/LambdaFunction",
   provider: "@notation/aws/resources",
+  deletes: false,
 });
 
 const lambdaFunctionSchema = lambdaFunction.defineSchema({

@@ -52,6 +52,8 @@ export type R2CatalogDependencies = {
 const r2Catalog = resource<R2CatalogSchema>({
   type: "cloudflare/r2/R2Catalog",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // Deleting the bucket keeps its catalog, which stays listed and active. A
   // bucket recreated under the name has the same catalog.
   blocksDeleteOf: [R2Bucket.type],

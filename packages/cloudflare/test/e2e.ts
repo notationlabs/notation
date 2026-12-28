@@ -110,7 +110,9 @@ export function useProject({
     read: (file) => readFileSync(path.join(project.root, file), "utf8"),
     notation: async (command, options) => {
       const args = typeof command === "string" ? [command] : [...command];
-      if (args[0] === "destroy") args.push("--yes");
+      if (args[0] === "destroy" || (args[0] === "deploy" && state)) {
+        args.push("--yes");
+      }
       try {
         const run = promisify(execFile)(
           process.execPath,

@@ -90,6 +90,7 @@ async function run({ last, renamed, fault, drift, destroy, both }: History) {
     ReadResult: { name: string; link: string; revision: string };
   }>({
     type: "test/history/item",
+    deletes: false,
     provider: "test",
     blocksDeleteOf: ["test/history/item"],
   })

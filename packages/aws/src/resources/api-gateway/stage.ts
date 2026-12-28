@@ -44,6 +44,7 @@ type StageDependencies = {
 const stage = resource<StageSchema>({
   type: "aws/apiGateway/Stage",
   provider: "@notation/aws/resources",
+  deletes: false,
   // Deleting the API deletes its stages, and creating the API again doesn't
   // bring them back.
   blocksDeleteOf: [Api.type],

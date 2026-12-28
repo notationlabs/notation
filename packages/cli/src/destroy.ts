@@ -1,11 +1,5 @@
-import {
-  destroyApp,
-  resolveDeploymentId,
-  type Deployment,
-} from "@notation/core";
-import { CliError, ExitCode } from "./cli-error";
-import { confirm } from "./confirm";
-import { isInteractive } from "./environment";
+import { destroyApp, type Deployment } from "@notation/core";
+import { getApproval, withApprovalProblems } from "./approval";
 import { defaultLogger, type Logger } from "./logger";
 import type { OutputMode } from "./output";
 import { targetFlags } from "./plan";
@@ -18,6 +12,8 @@ export type DestroyCommandOptions = {
   logger?: Logger;
   /** Destroys without asking. */
   yes?: boolean;
+  /** Approves the list that an earlier destroy printed with this code. */
+  approve?: string;
   config?: string;
 };
 
@@ -29,44 +25,38 @@ export async function destroy(
   const app = await startRun(deployment, "destroy", output, {
     logger: opts.logger ?? defaultLogger,
   });
-  if (!opts.yes) await approve(deployment, opts, output);
+  const again = `notation destroy ${targetFlags(deployment, opts)}`;
+  const approval = await getApproval({
+    app,
+    workflow: "destroy",
+    output,
+    yes: opts.yes,
+    approve: opts.approve,
+    command: [
+      again,
+      ...(opts.concurrency === undefined
+        ? []
+        : [`--concurrency ${opts.concurrency}`]),
+    ].join(" "),
+  });
 
   await showRun(
     {
       app,
       workflow: "destroy",
       output,
-      again: `notation destroy ${targetFlags(deployment, opts)}`,
+      again,
     },
     ({ emit, executionId, signal }) =>
-      destroyApp({
-        deployment: app,
-        emit,
-        executionId,
-        signal,
-        concurrency: opts.concurrency,
-      }),
-  );
-}
-
-async function approve(
-  deployment: Deployment,
-  opts: DestroyCommandOptions,
-  output: OutputMode,
-): Promise<void> {
-  const id = resolveDeploymentId(deployment);
-  const canAsk = output === "text" && isInteractive();
-  if (canAsk && (await confirm(`Destroy ${id} and delete its data?`))) return;
-  throw new CliError(canAsk ? "Stopped" : "This destroy needs approval", {
-    exitCode: ExitCode.NeedsApproval,
-    details: ["Nothing was changed"],
-    ...(canAsk
-      ? {}
-      : {
-          fix: {
-            text: `To destroy ${id} and delete its data, run:`,
-            command: `notation destroy ${targetFlags(deployment, opts)} --yes`,
-          },
+      withApprovalProblems(again, () =>
+        destroyApp({
+          deployment: app,
+          emit,
+          executionId,
+          signal,
+          concurrency: opts.concurrency,
+          approval,
         }),
-  });
+      ),
+  );
 }

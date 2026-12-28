@@ -29,6 +29,8 @@ export type StateNode = {
    * written before edges were recorded.
    */
   dependsOn?: string[];
+  /** Previous non-sensitive values by field, with the update time in Unix milliseconds. */
+  recentUpdates?: Record<string, { at: number; previous: DurableValue }>;
   /** An unacknowledged update may have changed these fields and dependencies. */
   pendingUpdate?: { dependsOn: string[]; fields: string[] };
   /**

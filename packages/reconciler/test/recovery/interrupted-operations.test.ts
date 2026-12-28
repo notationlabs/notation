@@ -76,6 +76,7 @@ async function run({ old, next, last, fault, branch, drift }: History) {
     ReadResult: { name: string; link: string; revision: string };
   }>({
     type: "test/history/item",
+    deletes: false,
     provider: "test",
     blocksDeleteOf: ["test/history/item"],
   })
@@ -273,7 +274,7 @@ it("uses the original lookup attribute for an unfinished provider-assigned key",
     CreateParams: { label: string };
     UpdateParams: { label: string };
     ReadResult: { id: string; label: string };
-  }>({ type: "test/history/assigned", provider: "test" })
+  }>({ type: "test/history/assigned", deletes: false, provider: "test" })
     .defineSchema({
       id: {
         propertyType: "computed",
@@ -329,7 +330,7 @@ it("replays recovery of a failed read without mutating again or inventing a key"
     CreateParams: { label: string };
     UpdateParams: {};
     ReadResult: { id: string; label: string; revision: string };
-  }>({ type: "test/history/read", provider: "test" })
+  }>({ type: "test/history/read", deletes: false, provider: "test" })
     .defineSchema({
       id: {
         propertyType: "computed",

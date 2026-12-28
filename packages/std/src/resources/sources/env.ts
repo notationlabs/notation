@@ -22,6 +22,7 @@ const missing = (key: string): Missing => ({
 export const Env = credentialSourceResource<EnvSchema>({
   type: "std/sources/Env",
   provider: "@notation/std/resources",
+  deletes: false,
 })
   .defineSchema({
     /** The name of the environment variable. */

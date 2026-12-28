@@ -44,6 +44,7 @@ export type LambdaPermissionDependencies = {
 const lambdaPermission = resource<LambdaPermissionSchema>({
   type: "aws/lambda/LambdaPermission",
   provider: "@notation/aws/resources",
+  deletes: false,
 });
 
 const lambdaPermissionSchema = lambdaPermission.defineSchema({

@@ -103,6 +103,8 @@ export type AccessApplicationPolicySchema = {
 const accessApplicationPolicy = resource<AccessApplicationPolicySchema>({
   type: "cloudflare/access/AccessApplicationPolicy",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const accessApplicationPolicyItems = {

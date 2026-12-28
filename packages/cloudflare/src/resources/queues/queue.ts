@@ -41,6 +41,7 @@ export type QueueSchema = {
 const queue = resource<QueueSchema>({
   type: "cloudflare/queues/Queue",
   provider: "@notation/cloudflare/resources",
+  deletes: "messages",
   // In a run of the e2e test, Cloudflare answered the read straight after a
   // create that the queue doesn't exist. It happens rarely.
   readLagsCreate: true,

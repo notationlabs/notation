@@ -30,6 +30,7 @@ const operations = {
 
 const Role = resource<RoleApi>({
   type: "test/validation/role",
+  deletes: false,
   provider: "test",
 })
   .defineSchema({
@@ -53,6 +54,7 @@ describe("schema item types", () => {
   it("rejects a validator whose output is not the API's type", () => {
     resource<RoleApi>({
       type: "test/validation/wrong",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -82,6 +84,7 @@ describe("schema item types", () => {
     };
     resource<RoleApi>({
       type: "test/validation/transform",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -104,6 +107,7 @@ describe("schema item types", () => {
   it("requires a validator on every item", () => {
     resource<RoleApi>({
       type: "test/validation/missing",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -122,6 +126,7 @@ describe("schema item types", () => {
   it("types a field by a narrower validator's output", () => {
     const Narrow = resource<RoleApi>({
       type: "test/validation/narrow",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -157,6 +162,7 @@ describe("schema item types", () => {
 
 const AsyncRole = resource<RoleApi>({
   type: "test/validation/async",
+  deletes: false,
   provider: "test",
 })
   .defineSchema({
@@ -322,7 +328,7 @@ const PolicyHolder = resource<{
   CreateParams: { Name: string; Policy?: Policy };
   UpdateParams: { Policy?: Policy };
   ReadResult: {};
-}>({ type: "test/validation/policy-holder", provider: "test" })
+}>({ type: "test/validation/policy-holder", deletes: false, provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",
@@ -398,7 +404,7 @@ describe("values that hold unknowns", () => {
       CreateParams: { RoleName: string };
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/validation/throwing", provider: "test" })
+    }>({ type: "test/validation/throwing", deletes: false, provider: "test" })
       .defineSchema({
         RoleName: {
           propertyType: "param",
@@ -452,7 +458,7 @@ const Document = resource<{
   CreateParams: { Key: string; Value: Record<string, unknown> };
   UpdateParams: { Value: Record<string, unknown> };
   ReadResult: {};
-}>({ type: "test/validation/document", provider: "test" })
+}>({ type: "test/validation/document", deletes: false, provider: "test" })
   .defineSchema({
     Key: {
       propertyType: "param",

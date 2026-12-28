@@ -40,6 +40,12 @@ const resourceRecordSchema = v.objectWithRest(
     output: durableRecord,
     // Optional, because a record written before edges were recorded has none.
     dependsOn: v.optional(v.array(v.string())),
+    recentUpdates: v.optional(
+      v.record(
+        v.string(),
+        v.object({ at: v.number(), previous: durableValue }),
+      ),
+    ),
     pendingUpdate: v.optional(
       v.object({
         dependsOn: v.array(v.string()),

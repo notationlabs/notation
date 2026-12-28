@@ -14,7 +14,11 @@ import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import { createNotationRouter } from "src/provisioner/router";
 import { runHoldingDeployment } from "src/provisioner/workflows/hold-deployment";
 
-const Thing = resource({ type: "test/router/thing", provider: "test" })
+const Thing = resource({
+  deletes: false,
+  type: "test/router/thing",
+  provider: "test",
+})
   .defineSchema({})
   .defineOperations({
     create: async () => undefined,
@@ -51,7 +55,11 @@ describe("createNotationRouter", () => {
       runtime.deploymentId,
     );
     let active = false;
-    const Check = resource({ type: "test/router/check", provider: "test" })
+    const Check = resource({
+      deletes: false,
+      type: "test/router/check",
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => {

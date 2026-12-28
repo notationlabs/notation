@@ -6,14 +6,22 @@ import {
   resolveResourceClass,
 } from "../src/resource-registry";
 
-const TestResourceA = resource({ type: "test/service/a", provider: "test" })
+const TestResourceA = resource({
+  type: "test/service/a",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({})
   .defineOperations({
     create: (async () => ({})) as any,
     delete: async () => undefined,
   });
 
-const TestResourceB = resource({ type: "test/service/b", provider: "test" })
+const TestResourceB = resource({
+  type: "test/service/b",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({})
   .defineOperations({
     create: (async () => ({})) as any,

@@ -17,7 +17,11 @@ function createWorld() {
   const calls: string[] = [];
   const unreadable = new Set<string>();
   let clock = 1_000;
-  const Stamped = resource({ type: "test/dates/stamped", provider: "test" })
+  const Stamped = resource({
+    type: "test/dates/stamped",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {

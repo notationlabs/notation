@@ -25,7 +25,7 @@ describe("generated physical names", () => {
     const remote = new Map<string, { name: string; path: string }>();
     const calls: string[] = [];
     const control: { beforeCreate?: () => Promise<void> } = {};
-    const Generated = resource({ type, provider: "test" })
+    const Generated = resource({ type, deletes: false, provider: "test" })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {
@@ -302,6 +302,7 @@ describe("generated physical names", () => {
     const rules = new Map<string, Record<string, unknown>>();
     const Rule = resource({
       type: "test/durable/name-key-rule",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -369,7 +370,11 @@ describe("generated physical names", () => {
   it("finds a resource by its generated name, before create and after a crash during create", async () => {
     const remote = new Map<string, { name: string }>();
     const calls: string[] = [];
-    const Api = resource({ type: "test/durable/name-find", provider: "test" })
+    const Api = resource({
+      type: "test/durable/name-find",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         id: {
           presence: "required",
@@ -439,6 +444,7 @@ describe("generated physical names", () => {
     const calls: string[] = [];
     const Api = resource({
       type: "test/durable/name-find-path",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -523,6 +529,7 @@ describe("generated physical names", () => {
     };
     const Worker = resource({
       type: "test/durable/name-cycle",
+      deletes: false,
       provider: "test",
     })
       // Cast, as a resource without API types accepts no named key.

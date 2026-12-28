@@ -189,6 +189,7 @@ export type CredentialSourceClass<
   C extends Record<string, any> = ConfigParams<T>,
 > = {
   new (id: string, ...args: ResourceArgs<C, {}>): CredentialSource<T, C>;
+  readonly deletes: false;
   readonly product: string;
   resourceId(id: string): string;
   readonly type: ResourceType;
@@ -235,6 +236,7 @@ export type CredentialSourceBuilder<
 export function credentialSourceResource<
   Api extends DefineCredentialSourceApiSchema,
 >(meta: {
+  deletes: false;
   type: ResourceType;
   provider: string;
 }): CredentialSourceBuilder<Api> {
@@ -259,6 +261,7 @@ export function credentialSourceResource<
             C extends Record<string, any> = ConfigParams<T>,
           > extends CredentialSource<T, NoInfer<C>> {
             static type = meta.type;
+            static deletes = meta.deletes;
             static product = productName(meta);
             static resourceId(id: string) {
               return resourceIdFor(meta, id);

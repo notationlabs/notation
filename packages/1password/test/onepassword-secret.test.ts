@@ -196,7 +196,7 @@ function defineConsumer(log: string[]) {
     CreateParams: { name: string; Value: string };
     UpdateParams: { Value: string };
     ReadResult: {};
-  }>({ type: "test/1password/Consumer", provider: "test" })
+  }>({ type: "test/1password/Consumer", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",

@@ -55,6 +55,7 @@ export async function deployApp({
   databasePath,
   signal,
   emit = createLoggerReconcilerSubscriber(),
+  approval,
   dryRun,
   driftDetection,
   maxOperationAttempts,
@@ -62,11 +63,15 @@ export async function deployApp({
   overrides,
 }: DeployAppOptions) {
   return reportRun("deploy", emit, async (reporter) => {
-    const { deployment, resources } = await prepareApp(input, "deploy");
+    const { deployment, resources, accounts } = await prepareApp(
+      input,
+      "deploy",
+    );
     if (deployment.state === false) {
       throw new Error("Use deployStatelessApp when state: false.");
     }
     const options: DeployRunOptions = {
+      approval,
       dryRun,
       driftDetection,
       maxOperationAttempts,
@@ -80,6 +85,7 @@ export async function deployApp({
       executionId,
       signal,
       resources,
+      accounts,
       registry,
       emit: reporter.emit,
       reporter,

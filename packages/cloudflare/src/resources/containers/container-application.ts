@@ -74,6 +74,7 @@ export type ContainerApplicationDependencies = {
 const containerApplication = resource<ContainerApplicationSchema>({
   type: "cloudflare/containers/ContainerApplication",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A replaced Worker gets new namespaces, and Cloudflare deletes the old
   // ones with the old Worker. The application would be left with a
   // namespace that no longer exists, so deploy deletes it first and creates

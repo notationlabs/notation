@@ -23,6 +23,7 @@ function createWorld(existing: OnExisting, { reads = true } = {}) {
   const failing = new Set<string>();
   const Entry = resource<any>({
     type: "test/retired-key/entry",
+    deletes: false,
     provider: "test",
     replaceCreatesFirst: true,
   })

@@ -39,6 +39,7 @@ type RouteDependencies = {
 const route = resource<RouteSdkSchema>({
   type: "aws/apiGateway/Route",
   provider: "@notation/aws/resources",
+  deletes: false,
   // Deleting the API deletes its routes, and AWS refuses to delete an
   // integration or an authorizer that a route uses.
   blocksDeleteOf: [Api.type, LambdaIntegration.type, RouteAuth.type],

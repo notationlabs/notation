@@ -15,6 +15,7 @@ import {
   type Count,
 } from "./row";
 import type { Block, Screen } from "./screen";
+import { lagLines } from "./lag";
 import { noticeLines } from "./notice";
 import { providerName } from "./provider";
 
@@ -58,6 +59,8 @@ export type RunViewOptions = {
 export type RunView = {
   emit: (event: RunEvent) => void;
   print: (...lines: string[]) => void;
+  /** Prints the heading, if nothing has printed it yet. */
+  head: () => void;
   /** Prints the result and closes the screen. */
   finish: () => void;
   /** Prints what a stopped run did, and closes the screen. */
@@ -91,6 +94,7 @@ export function createRunView(opts: RunViewOptions): RunView {
   let total: number | undefined;
   let result: RunFinishedEvent | undefined;
   let lastPrint = now();
+  const warned = new Set<string>();
   let holding = false;
   let headed = false;
 
@@ -129,6 +133,7 @@ export function createRunView(opts: RunViewOptions): RunView {
       default: {
         const notice = noticeLines(style, event, screen.columns);
         if (notice.length > 0) print(...notice);
+        if ("resourceId" in event) warned.add(event.resourceId);
       }
     }
     draw();
@@ -156,8 +161,12 @@ export function createRunView(opts: RunViewOptions): RunView {
   function onFinished(event: ResourceFinishedEvent) {
     looked.add(event.resourceId);
     results.push(event);
-    if (event.outcome === "not-run") return;
+    if (event.outcome === "not-run" || event.outcome === "needs-approval") {
+      return;
+    }
     if (event.outcome === "unchanged" || event.outcome === "kept") {
+      // A warning has already said why the resource is left in place.
+      if (event.outcome === "kept" && warned.has(event.resourceId)) return;
       if (opts.verbose || event.outcome === "kept") {
         print(
           event.outcome === "kept"
@@ -344,6 +353,9 @@ export function createRunView(opts: RunViewOptions): RunView {
     clearInterval(timer);
     const failed = results.filter(({ outcome }) => outcome === "failed");
     const notRun = results.filter(({ outcome }) => outcome === "not-run");
+    const needsApproval = results.filter(
+      ({ outcome }) => outcome === "needs-approval",
+    );
     const ok = result ? result.status === "ok" : failed.length === 0;
     const time = seconds(result?.durationMs ?? now() - began, 1);
     const changed = order.length > 0;
@@ -380,16 +392,39 @@ export function createRunView(opts: RunViewOptions): RunView {
         ]),
       );
     }
+    if (needsApproval.length > 0) {
+      out.push(
+        "",
+        ...needsApproval.flatMap((event) => [
+          `${style("yellow", "!")} ${style(["yellow", "bold"], event.resourceId)}  ${style("dim", "not replaced, because it needs approval")}`,
+          ...details([`Replacing it also deletes its ${event.deletes}`]),
+        ]),
+      );
+    }
     if (changed || out.length > 0) out.push("");
     out.push(
       resultLine(ok, changed, time),
       ...(result?.error ? details([result.error.message]) : []),
       ...counts(),
     );
+    const lag = lagLines(
+      style,
+      results.map((event) => ({ ...event, id: event.resourceId })),
+    );
+    if (ok && lag.length > 0) out.push("", ...lag);
     const urls = urlLines(style, result?.urls);
     if (ok && urls.length > 0) out.push("", ...urls);
-    if (!ok) {
+    if (failed.length > 0) {
       out.push("", "Fix the error, then run:", `  ${style("cyan", again)}`);
+    } else if (needsApproval.length > 0) {
+      const replace = needsApproval.map(
+        (event) => `--replace ${event.replace}`,
+      );
+      out.push(
+        "",
+        "To approve it, run:",
+        `  ${style("cyan", [again, ...replace].join(" "))}`,
+      );
     }
     screen.finish(blocks(), ...out);
   }
@@ -410,6 +445,7 @@ export function createRunView(opts: RunViewOptions): RunView {
     const kinds: [ResourceFinishedEvent["outcome"], Count["kind"], string][] = [
       ["failed", "failed", "failed"],
       ["not-run", "not-run", "not run"],
+      ["needs-approval", "kept", "not replaced"],
       ["created", "create", "created"],
       ["updated", "update", "updated"],
       ["replaced", "replace", "replaced"],
@@ -455,6 +491,9 @@ export function createRunView(opts: RunViewOptions): RunView {
   return {
     emit,
     print,
+    head() {
+      if (opts.heading && !headed) print();
+    },
     finish,
     stop,
     close() {

@@ -25,7 +25,7 @@ function defineResource() {
     CreateParams: Params;
     UpdateParams: Omit<Params, "name">;
     ReadResult: {};
-  }>({ type: "test/plan/sensitive", provider: "test" })
+  }>({ type: "test/plan/sensitive", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -171,6 +171,7 @@ it("hides sensitive source params in notices, warnings and the source plan", asy
     Value: string;
   }>({
     type: "test/plan/source",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({

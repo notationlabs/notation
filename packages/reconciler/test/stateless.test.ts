@@ -43,7 +43,7 @@ function provider(interruptAt?: number) {
     CreateParams: { name: string; inputs: number[] };
     UpdateParams: { inputs: number[] };
     ReadResult: { total: number };
-  }>({ type: "test/graph/Sum", provider: "test" })
+  }>({ type: "test/graph/Sum", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",

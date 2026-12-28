@@ -41,6 +41,9 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 
 | Flag | Description |
 | :--- | :--- |
+| `--approve <code>` | Approves the list of deletes that an earlier `deploy` or `destroy` printed with this code |
+| `--yes` | Approves any delete on `deploy` and `destroy`, without a question |
+| `--verbose` | Also prints the resources that don't change, on `deploy` |
 | `--no-compile` | Skips compilation and deploys existing `dist/` output |
 | `--no-drift-detection` | Skips live `read` drift checks on unchanged resources |
 | `--replace <target>` | Forces replacement of a recorded resource matching state |
@@ -134,46 +137,24 @@ Notation asks questions only when `stdin` and `stdout` are both terminals. It ne
 
 `notation plan` exits with `0` when there are changes to deploy. `notation watch` exits with `1` if `notation.config.ts` changes, after a deploy that is running has finished.
 
-## Pretty symbols
-
-Pretty output formats plan summary lines and live reconciler events with distinct single-character prefixes.
-
-### Plan summary symbols
-
-`notation plan` prints each changed node using these prefixes:
+## Symbols
 
 | Symbol | Meaning |
 | :--- | :--- |
-| `+` | `create` |
-| `~` | `update`, `drift-update`, `rotate`, or `pass` |
-| `+/-` | `replace` or `drift-replace` with `replaceOrder: "create-first"` |
-| `-/+` | `replace` or `drift-replace` with `replaceOrder: "delete-first"` |
-| `±` | `drift-recreate` |
-| `-` | `delete-orphan` or `delete-retired` |
-| `!` | `keep-orphan` |
-
-`noop` nodes that rotate or pass credentials use `~`; unchanged `noop` nodes without `rotates` are omitted from the item list and counted as `unchanged` in the final summary line.
-
-### Event stream symbols
-
-Live reconciler subscribers format each `ReconcilerEvent` line by event type and status:
-
-| Symbol | Event |
-| :--- | :--- |
-| `→` | `reconciler.deploy.decision` on `stdout` |
-| `~` | `reconciler.drift.detected` with indented JSON diff on `stdout` |
-| `…` | `reconciler.operation.lifecycle` start on `stdout` |
-| `✓` | `reconciler.operation.lifecycle` success on `stdout` |
-| `-` | `reconciler.operation.lifecycle` skip on `stdout` |
-| `○` | `reconciler.operation.lifecycle` dry-run on `stdout` |
-| `✗` | `reconciler.operation.lifecycle` error on `stderr` |
-| `!` | Warning event on `stderr` |
-
-`noop` decisions are omitted from `reconciler.deploy.decision`. Error lines (`✗`) are followed by error details on `stderr`. Warning events (`!`) cover `hold.waiting`, `orphan-deletion.skipped`, `provider.load-failed`, and `source.warning`.
+| `+` | Create |
+| `~` | Update, or a new value of a credential |
+| `±` | Replace |
+| `-` | Delete |
+| `·` | Unchanged |
+| `○` | In progress |
+| `!` | A warning, a resource that is left in place, or one that has been waiting for more than 15 seconds |
+| `✗` | Failed |
+| `–` | Not run, because a resource that it needs failed |
+| `✓` | The command worked |
 
 ## NDJSON event types
 
-In JSON mode, `deploy` and `destroy` emit newline-delimited `WireReconcilerEvent` JSON objects (`EVENT_STREAM_VERSION = 1`) on `stdout`:
+With `--json`, `plan`, `deploy`, `destroy` and `status` print one event on each line. The events whose name starts with `reconciler.` have these types:
 
 ```ts [Protocol types]
 export const EVENT_STREAM_VERSION = 1 as const;
@@ -183,10 +164,20 @@ export type WireReconcilerEvent = ReconcilerEvent & {
 };
 ```
 
-Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one of these `event` discriminators:
+Each event has `version: 1` and an `event` name. The `reconciler.` events also have a `level` (`"info" | "warn" | "error"`), the time in `at`, and the `group` of the resource, if it has one.
 
 | Event | Description |
 | :--- | :--- |
+| `plan.resource` | One resource of a plan (see [Plan Schema](./plan-schema.md)) |
+| `plan.finished` | The result of `plan`, always its last event |
+| `status.resource` | One resource that is deployed |
+| `status.finished` | The result of `status`, always its last event |
+| `approval.required` | What a `deploy` or `destroy` would delete, with the `code` and the `command` that approve it. The run doesn't start |
+| `reconciler.run.started` | A deploy or destroy starts, with the `total` number of resources |
+| `reconciler.operation.waiting` | Notation waits and tries again. `message` says what it waits for, `cause` is the provider's answer, and `advice` is what you can check |
+| `reconciler.resource.finished` | What happened to a resource |
+| `reconciler.run.finished` | The result of a deploy or destroy, with the counts, the `urls` and every resource. Always the last event of a run |
+| `reconciler.state.renaming` | The first deploy or destroy after an upgrade gives the resources in state their new IDs |
 | `reconciler.operation.lifecycle` | Tracks `create`, `read`, `update`, `delete`, `rotate`, and `load` steps |
 | `reconciler.deploy.decision` | Reports the planned decision and replace order for a resource |
 | `reconciler.drift.detected` | Emits the live `diff` record for a drifted resource |
@@ -197,3 +188,22 @@ Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one o
 | `reconciler.create.repeated` | Warns that deploy creates a resource again over an unfinished create that it can't look up, which may have left a resource with no record |
 
 Lifecycle events include `operation`, `status` (`"start" | "success" | "error" | "skip" | "dry-run"`), `resourceId`, `resourceType`, and optional `reason` (`"taken-over" | "dependency-replaced" | "retired" | "read-not-implemented" | "not-created" | "key-unknown" | "passed"`), `replacedDependency`, `credential`, `errorName`, and `errorMessage`. Decision events include `resourceId`, `resourceType`, `decision` (`"create" | "update" | "replace" | "drift-update" | "drift-replace" | "drift-recreate" | "noop"`), optional `replaceFields`, `replaceOrder` (`"create-first" | "delete-first"`), and `placeholder: true`.
+
+### Results
+
+`reconciler.resource.finished` has these fields:
+
+| Field | Description |
+| :--- | :--- |
+| `resourceId`, `resourceType`, `group` | The resource |
+| `outcome` | `created`, `updated`, `replaced`, `deleted`, `unchanged`, `kept`, `failed`, `not-run`, or `needs-approval` |
+| `action` | `create`, `update`, `replace` or `delete`, if there was something to do |
+| `durationMs` | How long it took |
+| `error` | For `failed`: the `message`, the `call` to the provider, and the `cause` and `advice` of the last wait |
+| `declaredAt` | For `failed`: where your code declares the resource |
+| `exists` | For `failed`: whether the resource exists |
+| `oldCopy` | For a failed replace: whether the old copy is `kept` or `deleted` |
+| `needs` | For `not-run`: the IDs of the resources that it needs |
+| `deletes`, `replace` | For `needs-approval`: the data that a replace would delete, and the value to pass to `--replace` |
+
+`reconciler.run.finished` has `workflow`, `status` (`"ok" | "failed"`), `durationMs`, a count for each outcome, `urls` by resource ID, and the results above in `resources`. If the run failed before it reached a resource, `error.message` says why.

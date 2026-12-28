@@ -22,7 +22,11 @@ describe("apply graph", () => {
     const calls: string[] = [];
     let gate: Promise<void> | undefined;
     let onStart: (name: string) => void = () => {};
-    const Resource = resource({ type: type as ResourceType, provider: "test" })
+    const Resource = resource({
+      type: type as ResourceType,
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -264,11 +268,12 @@ describe("apply graph", () => {
         calls.push(`delete ${key.name}`);
       },
     };
-    const Bus = resource({ type: blocksType, provider: "test" })
+    const Bus = resource({ type: blocksType, deletes: false, provider: "test" })
       .defineSchema(schema)
       .defineOperations(ops as any);
     const Rule = resource({
       type: "test/durable/graph-exception-rule" as ResourceType,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [blocksType],
     })
@@ -348,11 +353,12 @@ describe("apply graph", () => {
         calls.push(`delete ${key.name}`);
       },
     };
-    const Bus = resource({ type: blocksType, provider: "test" })
+    const Bus = resource({ type: blocksType, deletes: false, provider: "test" })
       .defineSchema(schema)
       .defineOperations(ops as any);
     const Rule = resource({
       type: "test/durable/graph-exception-replay-rule" as ResourceType,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [blocksType],
     })
@@ -455,11 +461,12 @@ describe("apply graph", () => {
         remote.delete(key.name);
       },
     };
-    const Bus = resource({ type: busType, provider: "test" })
+    const Bus = resource({ type: busType, deletes: false, provider: "test" })
       .defineSchema(schema)
       .defineOperations(ops as any);
     const Rule = resource({
       type: "test/durable/graph-takeover-rule" as ResourceType,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [busType],
     })

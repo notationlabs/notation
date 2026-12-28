@@ -193,7 +193,11 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...options, workflowId });
+    await runHoldingDeployment({
+      ...options,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
   const id = "cloudflare:queue:queue:jobs";
@@ -215,6 +219,7 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             ...overrides,
             replace: [{ id, instanceHash: await instanceHash() }],

@@ -208,8 +208,16 @@ async function run(workflowId: "deploy" | "destroy", overrides?: Overrides) {
     executionId: `${workflowId}-${++executions}`,
   };
   await (workflowId === "deploy"
-    ? runHoldingDeployment({ ...options, workflowId, params: { overrides } })
-    : runHoldingDeployment({ ...options, workflowId }));
+    ? runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: overrides ? { overrides, approval: "all" } : undefined,
+      })
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 async function plan(overrides?: Overrides) {

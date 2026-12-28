@@ -189,7 +189,7 @@ it("leaves a param that has physicalName out of the config type", async () => {
     CreateParams: { RoleName: string; Path: string };
     UpdateParams: { RoleName: string };
     ReadResult: {};
-  }>({ type: "test/physical-name/role", provider: "test" })
+  }>({ type: "test/physical-name/role", deletes: false, provider: "test" })
     .defineSchema({
       RoleName: {
         propertyType: "param",

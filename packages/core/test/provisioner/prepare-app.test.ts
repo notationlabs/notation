@@ -9,6 +9,7 @@ import { readOnlyToken } from "test/state-token";
 import * as registry from "src/provisioner/resource-registry";
 import {
   checkStoreCredentials,
+  reviewApp,
   CredentialCheckError,
   deployApp,
   deployStatelessApp,
@@ -25,7 +26,11 @@ const check = vi.fn(async (provider: string) =>
   provider === aws ? identity : cfIdentity,
 );
 const create = vi.fn(async () => undefined);
-const Queue = resource({ type: "test/aws/Queue", provider: aws })
+const Queue = resource({
+  deletes: false,
+  type: "test/aws/Queue",
+  provider: aws,
+})
   .defineSchema({})
   .defineOperations({ create, delete: async () => undefined });
 const Route = resource<{
@@ -33,7 +38,7 @@ const Route = resource<{
   CreateParams: {};
   UpdateParams: {};
   ReadResult: {};
-}>({ type: "test/cloudflare/Route", provider: cloudflare })
+}>({ deletes: false, type: "test/cloudflare/Route", provider: cloudflare })
   .defineSchema({
     Url: {
       primaryKey: true,
@@ -195,4 +200,22 @@ it("stops before opening SQLite, reading a store or changing a resource", async 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("includes the account of a provider only found in state and checks it once", async () => {
+  const providerRegistry = registry.createResourceRegistry([Route]);
+  vi.spyOn(registry, "loadPlanProviderRegistry").mockResolvedValue(
+    providerRegistry,
+  );
+  vi.spyOn(registry, "loadStateProviderRegistry").mockImplementation(
+    async function* () {
+      return providerRegistry;
+    },
+  );
+  const prepared = await prepareApp(deployment, "destroy");
+  const run = { ...options, deployment: prepared };
+  const { approval } = await reviewApp(run);
+  expect(prepared.accounts).toEqual([identity, cfIdentity]);
+  await destroyApp({ ...run, approval });
+  expect(check.mock.calls).toEqual([[aws], [cloudflare]]);
 });

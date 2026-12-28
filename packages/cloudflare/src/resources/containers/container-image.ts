@@ -64,6 +64,7 @@ type Params = ContainerImageSchema["CreateParams"];
 const containerImage = resource<ContainerImageSchema>({
   type: "cloudflare/containers/ContainerImage",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const containerImageSchema = containerImage.defineSchema({

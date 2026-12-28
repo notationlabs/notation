@@ -13,6 +13,7 @@ describe("conditional state persistence", () => {
   it("rejects a state write whose snapshot another writer has moved past", async () => {
     const RaceResource = resource({
       type: "test/durable/write-race",
+      deletes: false,
       provider: "test",
     })
       // Cast: a resource declared without API types constrains every schema
@@ -65,6 +66,7 @@ describe("conditional state persistence", () => {
   it("rejects a state removal whose snapshot another writer has moved past", async () => {
     const RaceResource = resource({
       type: "test/durable/delete-race",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -106,6 +108,7 @@ describe("conditional state persistence", () => {
     let recreatedInstanceId: string | undefined;
     const RaceResource = resource({
       type: "test/durable/write-recreate-race",
+      deletes: false,
       provider: "test",
     })
       // Cast: see "rejects a state write whose snapshot another writer has
@@ -158,6 +161,7 @@ describe("conditional state persistence", () => {
     let recreatedInstanceId: string | undefined;
     const RaceResource = resource({
       type: "test/durable/delete-recreate-race",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

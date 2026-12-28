@@ -60,7 +60,10 @@ function commandSections(command: Command, helper: Help, style: Style) {
     names
       .map((name) => visible.find((child) => child.name() === name))
       .filter((child) => child !== undefined)
-      .map((child): Row => [child.name(), child.description()]);
+      .map((child): Row => [
+        child.name(),
+        child.summary() || child.description(),
+      ]);
   const groups = command.parent
     ? { "Commands:": visible.map((child) => child.name()) }
     : commandGroups;

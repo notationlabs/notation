@@ -23,7 +23,7 @@ const Worker = resource<{
   };
   UpdateParams: { Label?: string; Sources?: string[]; Bindings?: Statement[] };
   ReadResult: { Id: string; Etag: string; Arn: string; Token: string };
-}>({ type: "test/refs/worker", provider: "test" })
+}>({ type: "test/refs/worker", deletes: false, provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",

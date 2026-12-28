@@ -48,6 +48,8 @@ export type VectorizeMetadataIndexDependencies = {
 const vectorizeMetadataIndex = resource<VectorizeMetadataIndexSchema>({
   type: "cloudflare/vectorize/VectorizeMetadataIndex",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // The metadata calls report the parent as gone. Recreating the index under
   // the same name starts with an empty metadata index list.
   blocksDeleteOf: [VectorizeIndex.type],

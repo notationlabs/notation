@@ -26,6 +26,7 @@ function defineWorld() {
   const define = (name: string, blocksDeleteOf: string[] = []) =>
     resource({
       type: `test/record-edges/${name}`,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: blocksDeleteOf.map((type) => `test/record-edges/${type}`),
     } as any)

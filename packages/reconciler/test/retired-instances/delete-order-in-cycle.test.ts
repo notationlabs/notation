@@ -31,7 +31,7 @@ function defineWorld() {
     ...item.links,
   ];
   const define = (type: ResourceType, blocksDeleteOf: ResourceType[]) =>
-    resource({ type, provider: "test", blocksDeleteOf })
+    resource({ type, deletes: false, provider: "test", blocksDeleteOf })
       .defineSchema({
         name: {
           presence: "required",

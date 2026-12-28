@@ -103,6 +103,40 @@ describe("deployInChild", () => {
     );
   });
 
+  it("lists what a change would delete, and how to approve it", async () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const { spawn } = fakeSpawn(
+      [
+        JSON.stringify({
+          event: "approval.required",
+          deletes: [{ id: "aws:sqs-queue:orders", data: "messages" }],
+        }),
+      ],
+      3,
+    );
+
+    await deployInChild({
+      deployment: { app: "orders-app", stage: "prod" },
+      logger: logger(),
+      heading: "12:20:31  infra/main.ts",
+      spawn,
+    });
+
+    const text = write.mock.calls.map(([chunk]) => chunk).join("");
+    write.mockRestore();
+    expect(text).toBe(
+      [
+        "12:20:31  infra/main.ts",
+        "✗ Not deployed, because it would delete data",
+        "  - aws:sqs-queue:orders  and its messages",
+        "",
+        "To review and approve it, run this in another terminal:",
+        "  notation deploy --stage prod",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("resolves with the exit code of a child that fails", async () => {
     const { spawn } = fakeSpawn([], 1);
 

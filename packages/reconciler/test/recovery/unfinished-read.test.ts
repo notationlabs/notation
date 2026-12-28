@@ -40,7 +40,11 @@ function createWorld(appId = "app", { protect = false } = {}) {
   const replies = new Map<string, Record<string, unknown>>();
   /** How often each name was created. */
   const made = new Map<string, number>();
-  const Item = resource({ type: "test/unfinished/item", provider: "test" })
+  const Item = resource({
+    type: "test/unfinished/item",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {

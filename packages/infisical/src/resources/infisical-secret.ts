@@ -50,6 +50,7 @@ function assertNotEmpty(address: SecretAddress, value: string) {
 export const InfisicalSecret = credentialSourceResource<InfisicalSecretSchema>({
   type: "infisical/secrets/InfisicalSecret",
   provider: "@notation/infisical/resources",
+  deletes: false,
 })
   .defineSchema({
     projectId: {

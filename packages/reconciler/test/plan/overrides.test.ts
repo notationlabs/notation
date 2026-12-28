@@ -20,7 +20,11 @@ const deploymentId = "shop:prod";
 
 // Casts: a resource declared without API types constrains every schema key
 // to be a key of an `any` API schema, which no named key satisfies.
-const Queue = resource({ type: "test/replace/queue", provider: "test" })
+const Queue = resource({
+  type: "test/replace/queue",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({
     name: {
       propertyType: "param",
@@ -55,7 +59,11 @@ const Queue = resource({ type: "test/replace/queue", provider: "test" })
     delete: async () => undefined,
   });
 
-const Bucket = resource({ type: "test/replace/bucket", provider: "test" })
+const Bucket = resource({
+  type: "test/replace/bucket",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({
     name: {
       propertyType: "param",
@@ -79,6 +87,7 @@ const Bucket = resource({ type: "test/replace/bucket", provider: "test" })
 // A delete-first class whose records block the delete of a bucket.
 const Binding = resource({
   type: "test/replace/binding",
+  deletes: false,
   provider: "test",
   blocksDeleteOf: [Bucket.type],
 })
@@ -398,7 +407,7 @@ describe("createPlan with a requested replace", () => {
       const Source = credentialSourceResource<{
         Params: { key: string };
         Value: string;
-      }>({ type: "test/replace/source", provider: "test" })
+      }>({ type: "test/replace/source", deletes: false, provider: "test" })
         .defineSchema({
           key: {
             propertyType: "param",

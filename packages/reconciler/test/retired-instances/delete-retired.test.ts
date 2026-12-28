@@ -40,6 +40,7 @@ describe("create-first replacement", () => {
         id: "bus",
         type: world.Bus.type,
         decision: "delete-retired",
+        deletes: false,
         changes: [],
         retiredIndex: 0,
         retiredAt: retired.retiredAt,

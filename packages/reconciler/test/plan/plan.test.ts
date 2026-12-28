@@ -3,7 +3,11 @@ import { resource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { decideAction, decideDriftAction } from "../../src/plan";
 
-const Document = resource({ type: "test/plan/document", provider: "test" })
+const Document = resource({
+  type: "test/plan/document",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({
     key: {
       propertyType: "param",
@@ -45,7 +49,11 @@ describe("decideDriftAction", () => {
 // `retention` is unset in the remote when config leaves it unset, so it
 // declares `default: null`. `label` declares no default, and `zone` forces
 // replacement.
-const Bucket = resource({ type: "test/plan/bucket", provider: "test" })
+const Bucket = resource({
+  type: "test/plan/bucket",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({
     key: {
       propertyType: "param",

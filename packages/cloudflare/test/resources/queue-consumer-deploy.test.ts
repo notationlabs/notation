@@ -226,7 +226,11 @@ const decisions = async (options: Options = {}) =>
 
 async function run(
   workflowId: "deploy" | "destroy",
-  { replace, ...options }: Options & { replace?: string } = {},
+  {
+    replace,
+    approval,
+    ...options
+  }: Options & { replace?: string; approval?: "all" } = {},
 ) {
   const { resources } = await collect(options);
   const common = {
@@ -237,7 +241,11 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...common, workflowId });
+    await runHoldingDeployment({
+      ...common,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
   // Deploy needs the instance hash that a plan of the replace prints.
@@ -250,12 +258,13 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             replace: [{ id: replace, instanceHash }],
             overrideLossProtection: [replace],
           },
         }
-      : undefined,
+      : { approval },
   });
 }
 
@@ -393,7 +402,7 @@ it("removes the dead-letter queue from the consumer before it deletes that queue
   expect(consumerOfJobs().dead_letter_queue).toBe(failed);
   calls.length = 0;
 
-  await run("deploy");
+  await run("deploy", { approval: "all" });
 
   expect(consumerOfJobs()).not.toHaveProperty("dead_letter_queue");
   expect(writes()).toEqual(["PUT consumer", "DELETE queue"]);

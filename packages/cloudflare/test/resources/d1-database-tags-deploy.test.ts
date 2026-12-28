@@ -164,7 +164,11 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...common, workflowId });
+    await runHoldingDeployment({
+      ...common,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
   // Deploy needs the instance hash that a plan of the replace prints.
@@ -177,6 +181,7 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             replace: [{ id: replace, instanceHash }],
             overrideLossProtection: [replace],

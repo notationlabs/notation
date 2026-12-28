@@ -265,7 +265,7 @@ function isOpaque(value: object): boolean {
  * is matched by value, as a value read back from state is a new object.
  * Errors are the same if their name, message and enumerable fields are.
  */
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (!isObject(a) || !isObject(b)) return false;
   if (a instanceof Date || b instanceof Date) {

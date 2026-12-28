@@ -176,6 +176,7 @@ describe("NodeDurableRuntime", () => {
     });
     let attempts = 0;
     const PendingResource = resource({
+      deletes: false,
       type: "test/runtime/pending",
       provider: "test",
     })

@@ -260,4 +260,21 @@ describe("in a terminal", () => {
       "+ slow  0.4s",
     ]);
   });
+
+  it("says which updates the provider doesn't return yet", () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const view = createRunView({ ...options, screen: plainScreen() });
+    view.emit(
+      finished("aws:sqs-queue:orders", "unchanged", {
+        ignoredDrift: ["VisibilityTimeout"],
+      }),
+    );
+    view.emit(done("ok"));
+    view.finish();
+    const text = write.mock.calls.map(([chunk]) => chunk).join("");
+    write.mockRestore();
+    expect(text).toContain(
+      "aws:sqs-queue:orders: VisibilityTimeout was updated just now, and AWS still returns the old value",
+    );
+  });
 });

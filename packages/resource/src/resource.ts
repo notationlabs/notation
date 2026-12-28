@@ -272,6 +272,8 @@ export interface BaseResource {
   readonly deleteTakesDependents?: boolean;
   /** See `DefineResourceMeta.replaceCreatesFirst`. */
   readonly replaceCreatesFirst?: boolean;
+  /** See `DefineResourceMeta.readLag`. */
+  readonly readLag?: DefineResourceMeta["readLag"];
   /** See `DefineResourceMeta.readLagsCreate`. */
   readonly readLagsCreate?: boolean;
   /** See `ResourceOperationsOptions.rejectChange`. */
@@ -393,6 +395,7 @@ export abstract class Resource<
   abstract provider: string;
   declare readonly deleteTakesDependents?: boolean;
   declare readonly replaceCreatesFirst?: boolean;
+  declare readonly readLag?: DefineResourceMeta["readLag"];
   declare readonly readLagsCreate?: boolean;
   abstract schema: Schema;
   abstract create: (
@@ -1069,7 +1072,12 @@ function withoutUndefined(
   return defined;
 }
 
-export type DefineResourceMeta = {
+/** The data lost when deleting a copy, given that copy's saved params. */
+export type Deletes<Params> =
+  string | false | ((deleted: Params) => string | false);
+
+export type DefineResourceMeta<Params = any> = {
+  deletes: Deletes<Params>;
   type: ResourceType;
   /**
    * The types of dependency that a resource of this type must be deleted
@@ -1113,6 +1121,8 @@ export type DefineResourceMeta = {
    * that is about a minute. Without the flag, that read fails the create.
    */
   readLagsCreate?: boolean;
+  /** Seconds after an update that a read can still return a field's previous value. */
+  readLag?: number | ((field: string) => number);
   /**
    * The package or package subpath that exports this class, such as
    * `@notation/aws/resources`. Stored in state, so the class can be loaded
@@ -1297,6 +1307,7 @@ export type ResourceClass<
   Operations = {},
 > = {
   new (id: string, ...args: ResourceArgs<C, D>): Resource<T, D, C> & Operations;
+  readonly deletes: Deletes<T["params"]>;
   readonly product: string;
   resourceId(id: string): string;
   readonly type: ResourceType;
@@ -1359,7 +1370,7 @@ export type ResourceBuilder<ApiSchema extends DefineResourceApiSchema> = {
 };
 
 export function defineResource<ApiSchema extends DefineResourceApiSchema>(
-  meta: DefineResourceMeta,
+  meta: DefineResourceMeta<ApiSchema["CreateParams"]>,
 ): ResourceBuilder<ApiSchema> {
   return {
     defineSchema<
@@ -1400,6 +1411,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             >,
           > extends Resource<T, NoInfer<D>, NoInfer<C>> {
             static type = meta.type;
+            static deletes = meta.deletes;
             static product = productName(meta);
             static resourceId(id: string) {
               return resourceIdFor(meta, id);
@@ -1410,6 +1422,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             static blocksDeleteOf = meta.blocksDeleteOf ?? [];
             deleteTakesDependents = meta.deleteTakesDependents ?? false;
             replaceCreatesFirst = meta.replaceCreatesFirst ?? false;
+            readLag = meta.readLag;
             readLagsCreate = meta.readLagsCreate ?? false;
             static rejectChange = opts.rejectChange;
             get rejectChange() {

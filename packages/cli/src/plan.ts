@@ -24,6 +24,7 @@ import {
   recordNode,
   type PlanViewOptions,
 } from "./render/plan-view";
+import { lagLines } from "./render/lag";
 import { noticeLines } from "./render/notice";
 import { headerLines, loadApp, withSteps } from "./start";
 import { styler } from "./style";
@@ -92,12 +93,21 @@ function planLines(
 ): string[] {
   const counts = planCounts(result, opts.style);
   const rows = planRows(result, opts);
+  const lag = lagLines(opts.style, result.nodes);
+  const last = lag.length > 0 ? ["", ...lag] : [];
   return rows.length === 0
     ? [
         `${opts.style("green", "✓")} ${opts.style("bold", `No changes to ${deploymentId}`)}`,
         ...counts,
+        ...last,
       ]
-    : [...rows, "", opts.style("bold", `Plan for ${deploymentId}`), ...counts];
+    : [
+        ...rows,
+        "",
+        opts.style("bold", `Plan for ${deploymentId}`),
+        ...counts,
+        ...last,
+      ];
 }
 
 /** The providers' names, for the text of the step that reads from them. */

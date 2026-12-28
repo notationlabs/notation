@@ -22,6 +22,8 @@ import {
   toProjectRoot,
   type Build,
 } from "@notation/core";
+import { buildProblem } from "./build-problem";
+import { printProblem } from "./print-problem";
 import { defaultLogger, type Logger } from "./logger";
 
 export type { DeclarationModule };
@@ -50,11 +52,18 @@ export async function compile(
   logger.info(`${watch ? "Watching" : "Compiling"} infrastructure`, entryPoint);
 
   if (!watch) {
-    const { modules } = await compileInfra(entryPoint, { analyses });
-    logger.info("Compiling runtime modules");
-    await compileRuntimeModules(modules, { analyses });
+    try {
+      const { modules } = await compileInfra(entryPoint, { analyses });
+      logger.info("Compiling runtime modules");
+      await compileRuntimeModules(modules, { analyses });
+    } catch (error) {
+      throw buildProblem(error);
+    }
     return async () => {};
   }
+
+  const showProblem = (error: unknown) =>
+    printProblem(buildProblem(error), logger);
 
   let modules: DeclarationModule[] | undefined;
   let disposeRuntime = async () => {};
@@ -72,7 +81,7 @@ export async function compile(
         disposeRuntime = await compileRuntimeModules(found, {
           analyses,
           watch: true,
-          onError: (error) => logger.error(error),
+          onError: showProblem,
           onChange: opts.onChange,
         });
         // Set only after a successful start, so that a failed start is
@@ -91,11 +100,9 @@ export async function compile(
     onDeclarationModules: update,
     onChange: opts.onChange,
     onBuildFailed: (error) => {
-      logger.error(error);
+      showProblem(error);
       if (modules) return;
-      logger.info(
-        "The infrastructure build failed. Fix the errors above; watch starts deploying after the first build that succeeds.",
-      );
+      logger.info("Watch deploys as soon as the build works.");
     },
   });
   await updating;

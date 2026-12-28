@@ -36,7 +36,11 @@ vi.mock("src/orchestrator/graph", () => ({
 
 const deleted = vi.fn((_type: string) => undefined);
 const defineQueue = (type: string, provider: string) =>
-  resource({ type: type as `${string}/${string}/${string}`, provider })
+  resource({
+    deletes: false,
+    type: type as `${string}/${string}/${string}`,
+    provider,
+  })
     .defineSchema({})
     .defineOperations({
       create: async () => undefined,
@@ -53,7 +57,7 @@ const SubpathQueue = defineQueue(
 const Source = credentialSourceResource<{
   Params: { key: string };
   Value: string;
-}>({ type: "test/acme/Source", provider: "@acme/sources" })
+}>({ deletes: false, type: "test/acme/Source", provider: "@acme/sources" })
   .defineSchema({
     key: { propertyType: "param", presence: "required", value: v.string() },
     revision: {

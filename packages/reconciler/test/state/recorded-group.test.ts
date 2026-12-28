@@ -11,6 +11,7 @@ import { createRuntime } from "../helpers/deployment-runtime";
 describe("state from before groups had stable IDs", () => {
   const LegacyResource = resource({
     type: "test/durable/legacy-group",
+    deletes: false,
     provider: "test",
   })
     // Cast: a resource declared without API types constrains every schema
@@ -103,6 +104,7 @@ describe("moving a resource between groups", () => {
   const remove = vi.fn(async () => undefined);
   const MovedResource = resource({
     type: "test/durable/moved",
+    deletes: false,
     provider: "test",
   })
     // Cast: see LegacyResource.

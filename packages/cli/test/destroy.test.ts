@@ -1,6 +1,5 @@
 import type { Deployment } from "@notation/core";
 import { beforeEach, expect, it, vi } from "vitest";
-import { ExitCode } from "../src/cli-error";
 
 const deployment: Deployment = {
   app: "orders",
@@ -10,10 +9,9 @@ const deployment: Deployment = {
 };
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
-const { destroyApp, confirm, isInteractive } = vi.hoisted(() => ({
+const { destroyApp, getApproval } = vi.hoisted(() => ({
   destroyApp: vi.fn(async () => undefined),
-  confirm: vi.fn(async (_question: string) => false),
-  isInteractive: vi.fn(() => true),
+  getApproval: vi.fn(),
 }));
 vi.mock("@notation/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@notation/core")>()),
@@ -26,49 +24,39 @@ vi.mock("@notation/core", async (importOriginal) => ({
   }),
 }));
 vi.mock("../src/compile", () => ({ compile: async () => undefined }));
-vi.mock("../src/confirm", () => ({ confirm }));
-vi.mock("../src/environment", () => ({ isInteractive }));
+vi.mock("../src/approval", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/approval")>()),
+  getApproval,
+}));
 
 const { destroy } = await import("../src/destroy");
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  isInteractive.mockReturnValue(true);
-});
+beforeEach(() => vi.clearAllMocks());
 
-it("destroys once the user says yes", async () => {
-  confirm.mockResolvedValueOnce(true);
-  await destroy(deployment, { logger });
-  expect(confirm).toHaveBeenCalledWith(
-    "Destroy orders:dev and delete its data?",
+it("passes the approval on, and keeps the user's flags in the command", async () => {
+  const approval = { code: "3f9a1c07", digest: "digest" };
+  getApproval.mockResolvedValue(approval);
+  await destroy(deployment, {
+    logger,
+    config: "infra/config.ts",
+    concurrency: 2,
+  });
+  expect(getApproval).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workflow: "destroy",
+      command:
+        "notation destroy --config infra/config.ts --stage dev --concurrency 2",
+    }),
   );
-  expect(destroyApp).toHaveBeenCalledOnce();
+  expect(destroyApp).toHaveBeenCalledWith(
+    expect.objectContaining({ approval }),
+  );
 });
 
-it("changes nothing when the user says no", async () => {
-  await expect(destroy(deployment, { logger })).rejects.toMatchObject({
-    exitCode: ExitCode.NeedsApproval,
-    details: ["Nothing was changed"],
-  });
+it("deletes nothing without the approval", async () => {
+  getApproval.mockRejectedValue(new Error("This destroy needs approval"));
+  await expect(destroy(deployment, { logger })).rejects.toThrow(
+    "needs approval",
+  );
   expect(destroyApp).not.toHaveBeenCalled();
-});
-
-it("prints the command with --yes when it can't ask", async () => {
-  isInteractive.mockReturnValue(false);
-  await expect(
-    destroy(deployment, { logger, config: "infra/config.ts" }),
-  ).rejects.toMatchObject({
-    exitCode: ExitCode.NeedsApproval,
-    fix: {
-      command: "notation destroy --config infra/config.ts --stage dev --yes",
-    },
-  });
-  expect(confirm).not.toHaveBeenCalled();
-  expect(destroyApp).not.toHaveBeenCalled();
-});
-
-it("doesn't ask with --yes", async () => {
-  isInteractive.mockReturnValue(false);
-  await destroy(deployment, { logger, yes: true });
-  expect(destroyApp).toHaveBeenCalledOnce();
 });

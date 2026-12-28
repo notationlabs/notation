@@ -37,7 +37,11 @@ function app(rows = before, dryRun = false) {
     CreateParams: { QueueName: string; VisibilityTimeout: number };
     UpdateParams: { VisibilityTimeout: number };
     ReadResult: { QueueArn: string };
-  }>({ type: "aws/sqs/Queue", provider: "@notation/aws/resources" })
+  }>({
+    type: "aws/sqs/Queue",
+    deletes: false,
+    provider: "@notation/aws/resources",
+  })
     .defineSchema({
       QueueName: { ...param, immutable: true, physicalName: { maxLength: 80 } },
       VisibilityTimeout: { ...param, value: v.number() },
@@ -58,6 +62,7 @@ function app(rows = before, dryRun = false) {
     ReadResult: {};
   }>({
     type: "cloudflare/kv/KVNamespace",
+    deletes: false,
     provider: "@notation/cloudflare/resources",
   })
     .defineSchema({
@@ -291,7 +296,7 @@ it("preserves the decision for an old source and separates sources with the same
     credentialSourceResource<{
       Params: { key: string; version: string };
       Value: string;
-    }>({ type: "std/sources/Env", provider })
+    }>({ type: "std/sources/Env", deletes: false, provider })
       .defineSchema({
         key: { propertyType: "param", presence: "required", value: v.string() },
         version: {

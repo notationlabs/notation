@@ -97,7 +97,11 @@ function define(live: Live, single = false) {
     live.calls.push(`rotate ${name}`);
     return issue(name);
   };
-  const Token = resource<any>({ type: "test/graph/Token", provider: "test" })
+  const Token = resource<any>({
+    type: "test/graph/Token",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({
       scope: {
         propertyType: "param",
@@ -210,13 +214,18 @@ function define(live: Live, single = false) {
       live.secrets.delete(key.name);
     },
   };
-  const Secret = resource<any>({ type: "test/graph/Secret", provider: "test" })
+  const Secret = resource<any>({
+    type: "test/graph/Secret",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema(secretSchema(false))
     .defineOperations(secretOperations);
   // A secret that also takes the revision of another secret, in a param
   // that forces a replace.
   const Watcher = resource<any>({
     type: "test/graph/Watcher",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -239,11 +248,16 @@ function define(live: Live, single = false) {
       return { name: params.name };
     },
   };
-  const Found = resource<any>({ type: "test/graph/Found", provider: "test" })
+  const Found = resource<any>({
+    type: "test/graph/Found",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema(secretSchema(false))
     .defineOperations(foundOperations);
   const PinnedFound = resource<any>({
     type: "test/graph/PinnedFound",
+    deletes: false,
     provider: "test",
   })
     .defineSchema(secretSchema(true))
@@ -252,6 +266,7 @@ function define(live: Live, single = false) {
   // A binding blocks the delete of the secret it uses.
   const Binding = resource<any>({
     type: "test/graph/Binding",
+    deletes: false,
     provider: "test",
     blocksDeleteOf: ["test/graph/Secret", "test/graph/Watcher"],
   })
@@ -323,13 +338,18 @@ function define(live: Live, single = false) {
       live.readers.delete(key.name);
     },
   };
-  const Reader = resource<any>({ type: "test/graph/Reader", provider: "test" })
+  const Reader = resource<any>({
+    type: "test/graph/Reader",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema(readerSchema as any)
     .defineOperations(readerOperations as any);
   // A reader that only a replace changes, like a key in a KV namespace that
   // is named after an output. Another reader can block its delete.
   const Entry = resource<any>({
     type: "test/graph/Entry",
+    deletes: false,
     provider: "test",
     replaceCreatesFirst: true,
   })
@@ -363,7 +383,11 @@ function define(live: Live, single = false) {
     } as any);
 
   // A secret that is also a producer, and issues a key of its own.
-  const Relay = resource<any>({ type: "test/graph/Relay", provider: "test" })
+  const Relay = resource<any>({
+    type: "test/graph/Relay",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({
       ...secretSchema(false),
       Key: { propertyType: "credential", value: v.string() },
@@ -380,6 +404,7 @@ function define(live: Live, single = false) {
   // A value outside notation, which deploy loads and cannot rotate.
   const Stored = credentialSourceResource<any>({
     type: "test/graph/Stored",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({

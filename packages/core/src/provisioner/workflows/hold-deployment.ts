@@ -82,6 +82,7 @@ export async function runHoldingDeployment(
           registry,
           emit,
           reporter: opts.reporter,
+          accounts: opts.accounts,
         });
         try {
           return await runtime.run(router, { workflowId, executionId, params });

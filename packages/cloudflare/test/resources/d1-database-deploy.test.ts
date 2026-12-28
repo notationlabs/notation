@@ -115,7 +115,11 @@ async function run(
   };
   await (workflowId === "deploy"
     ? runHoldingDeployment({ ...options, workflowId })
-    : runHoldingDeployment({ ...options, workflowId }));
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 const writes = () =>

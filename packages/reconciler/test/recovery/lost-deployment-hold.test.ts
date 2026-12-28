@@ -23,7 +23,11 @@ function createWorld() {
   const unreadable = new Set<string>();
   /** Runs in a provider call, after the call changed the provider. */
   const during: { [operation in Operation]?: () => Promise<void> } = {};
-  const Item = resource({ type: "test/lost-hold/item", provider: "test" })
+  const Item = resource({
+    type: "test/lost-hold/item",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {

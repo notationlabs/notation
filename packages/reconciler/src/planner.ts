@@ -52,6 +52,7 @@ import {
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   decideAction,
+  deletionLoss,
   decideRecovery,
   getDependencyIds,
   keepsResource,
@@ -67,7 +68,11 @@ import {
   type ResourceAction,
   UNKNOWN_AFTER_APPLY,
 } from "./plan";
-import { workflowRegistry, type ResourceRegistry } from "./resource-registry";
+import {
+  resolveRecordClass,
+  workflowRegistry,
+  type ResourceRegistry,
+} from "./resource-registry";
 import {
   assertNamesNotSupplied,
   recordedNames,
@@ -365,6 +370,7 @@ export async function createPlan({
         driftDetection: replaceOverride ? false : detectDrift,
         resource,
         resourceParams: unchangedParams ?? params,
+        recentUpdates: stateNode?.recentUpdates,
         persistedOutput: stateNode?.output,
         emit: emitStep,
         maxOperationAttempts,
@@ -583,6 +589,7 @@ export async function createPlan({
       id: resource.id,
       type: resource.type,
       decision,
+      ...(detected.ignoredDrift ? { ignoredDrift: detected.ignoredDrift } : {}),
       ...("diff" in action && !cascadeOnly
         ? { diff: action.diff, changes: action.changes }
         : {}),
@@ -655,6 +662,7 @@ export async function createPlan({
             changes: mergeChanges(first.changes, again.changes),
           }
         : again),
+      ...(first.ignoredDrift ? { ignoredDrift: first.ignoredDrift } : {}),
       ...(rotates.length > 0 ? { rotates } : {}),
     });
   };
@@ -728,6 +736,9 @@ export async function createPlan({
     const shown = first.replaceFields ?? [];
     nodeById.set(id, {
       ...first,
+      ...(first.decision === "create" || first.decision === "drift-recreate"
+        ? { deletes: deletionLoss(classes.get(resource.type), first.params) }
+        : {}),
       decision: first.decision === "drift-replace" ? first.decision : "replace",
       replaceOrder: first.replaceOrder ?? replaceOrder(resource, false),
       replaceFields: [
@@ -854,6 +865,9 @@ export async function createPlan({
           .every((name) => containsUnknownAfterApply(again.params[name])));
     nodeById.set(placeholder.id, {
       ...again,
+      ...(mayDisappear && first.ignoredDrift
+        ? { ignoredDrift: first.ignoredDrift }
+        : {}),
       ...(drifted && mayDisappear
         ? {
             decision: "drift-update",
@@ -971,12 +985,26 @@ export async function createPlan({
       const schema =
         resourceById.get(node.id)?.schema ??
         classes.get(node.type as ResourceType)?.schema;
+      const record = stateById.get(node.id);
       const live = resourceById.get(node.id);
-      const group = live ? live.group : stateById.get(node.id)?.group;
+      const Resource = record
+        ? resolveRecordClass(classes, record)
+        : classes.get(node.type as ResourceType);
+      const replaces =
+        node.decision === "replace" || node.decision === "drift-replace";
+      const removes =
+        replaces ||
+        node.decision === "delete-retired" ||
+        node.decision === "delete-orphan";
+      const deleted = replaces && record ? record.params : params;
+      const group = live ? live.group : record?.group;
       const fields = Object.keys(schema ?? {});
       const order = (field: string) => fields.indexOf(field.split(".")[0]!);
       return {
         ...node,
+        ...(removes && node.deletes === undefined
+          ? { deletes: deletionLoss(Resource, deleted) }
+          : {}),
         ...(group ? { group: { type: group.type, id: group.id } } : {}),
         changes: (node.changes ?? []).sort(
           (a, b) => order(a.field) - order(b.field),

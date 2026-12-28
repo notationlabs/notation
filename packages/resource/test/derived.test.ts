@@ -25,7 +25,7 @@ const Queue = resource<{
   CreateParams: { QueueName: string };
   UpdateParams: {};
   ReadResult: { QueueArn: string; QueueUrl: string; Port?: number };
-}>({ type: "test/derived/queue", provider: "test" })
+}>({ type: "test/derived/queue", deletes: false, provider: "test" })
   .defineSchema({
     QueueUrl: {
       propertyType: "computed",
@@ -66,7 +66,7 @@ const Token = resource<{
   CreateParams: { Name: string };
   UpdateParams: {};
   ReadResult: {};
-}>({ type: "test/derived/token", provider: "test" })
+}>({ type: "test/derived/token", deletes: false, provider: "test" })
   .defineSchema({
     Id: {
       propertyType: "computed",
@@ -96,7 +96,7 @@ const Fn = resource<{
   };
   UpdateParams: { Url: string; Environment?: Environment };
   ReadResult: { FunctionArn: string };
-}>({ type: "test/derived/function", provider: "test" })
+}>({ type: "test/derived/function", deletes: false, provider: "test" })
   .defineSchema({
     FunctionName: {
       propertyType: "param",
@@ -500,7 +500,11 @@ describe("deriveParams", () => {
       CreateParams: { AlarmName: string; Target: string; Host: string };
       UpdateParams: { Target: string; Host: string };
       ReadResult: {};
-    }>({ type: "test/derived/alarm", provider: "test" }).defineSchema({
+    }>({
+      type: "test/derived/alarm",
+      deletes: false,
+      provider: "test",
+    }).defineSchema({
       AlarmName: {
         propertyType: "param",
         value: string(),
@@ -668,7 +672,7 @@ describe("deriveParams with a marker in config", () => {
       CreateParams: { Name: string } & NamedConfig;
       UpdateParams: NamedConfig;
       ReadResult: {};
-    }>({ type, provider: "test" })
+    }>({ type, deletes: false, provider: "test" })
       .defineSchema({
         Name: {
           propertyType: "param",

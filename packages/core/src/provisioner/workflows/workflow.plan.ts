@@ -1,6 +1,9 @@
 import {
   createLoggerReconcilerSubscriber,
   createPlan,
+  reviewChanges,
+  type Approval,
+  type CreatePlanOptions,
   type Plan,
   type ReconcilerEventEmitter,
   type Overrides,
@@ -8,7 +11,11 @@ import {
 } from "@notation/reconciler";
 import { MemoryStateBackend, type StateBackend } from "@notation/state";
 import { resolveDeploymentId, type Deployment } from "src/config/deployment";
-import { prepareApp, type PreparedApp } from "../prepare-app";
+import {
+  checkStateAccounts,
+  prepareApp,
+  type PreparedApp,
+} from "../prepare-app";
 import {
   loadPlanProviderRegistry,
   mergeResourceRegistries,
@@ -34,25 +41,57 @@ export type PlanAppOptions = {
   overrides?: Overrides;
 };
 
-export async function planApp({
-  deployment: input,
-  // Defaulted in one place: the reconciler's drift gate treats absent as on.
-  driftDetection,
-  maxOperationAttempts,
-  registry,
-  runtime: suppliedRuntime,
-  databasePath,
-  emit = createLoggerReconcilerSubscriber(),
-  overrides,
-}: PlanAppOptions): Promise<AppPlan> {
-  const { deployment, resources } = await prepareApp(input, "plan");
+export type ReviewAppOptions = Omit<
+  PlanAppOptions,
+  "deployment" | "driftDetection"
+> & { deployment: PreparedApp };
+export type AppReview = AppPlan & { approval: Approval };
+
+export async function reviewApp(options: ReviewAppOptions): Promise<AppReview> {
+  const { deployment: prepared } = options;
+  const { command, accounts } = prepared;
+  if (command === "plan" || prepared.deployment.state === false) {
+    throw new Error(
+      "Review requires an app prepared for a stateful deploy or destroy.",
+    );
+  }
+  return withPlanState(options, prepared, async (input) => {
+    const { plan, approval } = await reviewChanges(command, {
+      ...input,
+      accounts,
+    });
+    return { ...plan, approval };
+  });
+}
+
+export async function planApp(options: PlanAppOptions): Promise<AppPlan> {
+  const prepared = await prepareApp(options.deployment, "plan");
+  return withPlanState(options, prepared, createPlan);
+}
+
+async function withPlanState<T extends Plan>(
+  {
+    driftDetection,
+    maxOperationAttempts,
+    registry,
+    runtime: suppliedRuntime,
+    databasePath,
+    emit = createLoggerReconcilerSubscriber(),
+    overrides,
+  }: PlanAppOptions,
+  { deployment, resources, command, accounts }: PreparedApp,
+  build: (options: CreatePlanOptions & { deploymentId: string }) => Promise<T>,
+): Promise<T & { missingStore?: string }> {
   const plan = async (state: StateBackend, deploymentId: string) => {
     const providerRegistry = await loadPlanProviderRegistry(
       state,
       resources,
       emit,
     );
-    return createPlan({
+    if (command !== "plan") {
+      await checkStateAccounts(accounts, resources, providerRegistry);
+    }
+    return build({
       resources,
       state,
       driftDetection,

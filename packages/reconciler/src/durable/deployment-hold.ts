@@ -341,12 +341,6 @@ export async function* withDeploymentHold(
   const hold = yield* acquireDeploymentHold(step, opts);
   try {
     const guarded = guardStep(step, lease);
-    if (!opts.dryRun) {
-      yield* guarded.run("notation:resource-ids", async () => {
-        await opts.state.upgrade(lease, opts.emit);
-        return null;
-      });
-    }
     yield* body(guarded);
   } catch (error) {
     if (InfrastructureError.is(error)) throw error;
@@ -420,4 +414,17 @@ function holderId(holder: Holder): string | null {
 // A holder in the format before leases reads as expired.
 function leaseEnd(holder: Exclude<Holder, null>): number {
   return typeof holder === "string" ? 0 : holder.expiresAt;
+}
+
+/** Called inside the hold, after checking the approval against the projected IDs. */
+export async function* upgradeResourceIds(
+  step: DurableStep,
+  opts: DeploymentHoldOptions,
+) {
+  if (!opts.dryRun) {
+    yield* step.run("notation:resource-ids", async () => {
+      await opts.state.upgrade(opts.lease, opts.emit);
+      return null;
+    });
+  }
 }

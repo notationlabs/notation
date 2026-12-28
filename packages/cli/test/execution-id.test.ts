@@ -20,6 +20,11 @@ vi.mock("@notation/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@notation/core")>()),
   deployApp,
   destroyApp,
+  reviewApp: async () => ({
+    createdAt: "",
+    nodes: [],
+    approval: { code: "", digest: "" },
+  }),
   prepareApp: async (deployment: Deployment, command: string) => ({
     deployment,
     command,

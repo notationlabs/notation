@@ -15,7 +15,7 @@ describe("durable values", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: { CreatedDate: Date };
-    }>({ type: "test/durable/dated", provider: "test" })
+    }>({ type: "test/durable/dated", deletes: false, provider: "test" })
       .defineSchema({
         CreatedDate: {
           propertyType: "computed",
@@ -47,7 +47,7 @@ describe("durable values", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: { Payload: string };
-    }>({ type: "test/durable/bytes", provider: "test" })
+    }>({ type: "test/durable/bytes", deletes: false, provider: "test" })
       .defineSchema({
         Payload: {
           propertyType: "computed",
@@ -84,7 +84,7 @@ describe("durable values", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: { Payload: string };
-    }>({ type: "test/durable/bytes", provider: "test" })
+    }>({ type: "test/durable/bytes", deletes: false, provider: "test" })
       .defineSchema({
         Payload: {
           propertyType: "computed",
@@ -114,6 +114,7 @@ describe("durable values", () => {
     const contexts: unknown[] = [];
     const PendingResource = resource({
       type: "test/durable/dated-context",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

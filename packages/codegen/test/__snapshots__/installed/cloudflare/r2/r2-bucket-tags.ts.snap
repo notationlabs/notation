@@ -46,6 +46,8 @@ export type R2BucketTagsDependencies = {
 const r2BucketTags = resource<R2BucketTagsSchema>({
   type: "cloudflare/r2/R2BucketTags",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // The tags stay. They can be read, listed and deleted but not set, and a new
   // bucket with the name has them.
   blocksDeleteOf: [R2Bucket.type],

@@ -43,6 +43,9 @@ export type FlagshipAppSchema = {
 const flagshipApp = resource<FlagshipAppSchema>({
   type: "cloudflare/flagship/FlagshipApp",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  readLag: 31,
 });
 
 const flagshipAppItems = {
@@ -188,7 +191,6 @@ export const FlagshipApp = flagshipApp
 
     // TODO: make PUT /accounts/{account_id}/flagship/apps/{app_id} only when
     //   name changes.
-    // TODO: the read can show the old state for 31 seconds after the update.
     update: async (key, _patch, params) => {
       try {
         await flagship.updateApp(updateRequest(key, params));

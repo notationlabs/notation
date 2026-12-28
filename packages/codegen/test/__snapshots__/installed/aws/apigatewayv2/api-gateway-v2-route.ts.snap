@@ -74,6 +74,8 @@ export type APIGatewayV2RouteSchema = {
 const apiGatewayV2Route = resource<APIGatewayV2RouteSchema>({
   type: "aws/apigatewayv2/APIGatewayV2Route",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const apiGatewayV2RouteItems = {

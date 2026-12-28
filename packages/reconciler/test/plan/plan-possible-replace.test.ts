@@ -246,7 +246,11 @@ describe("a resource that takes a param of a resource that gets an update", () =
   function declareWorld(readable: boolean) {
     const live = new Map<string, Record<string, string>>();
     const calls: string[] = [];
-    const Item = resource({ type: "test/normalized/item", provider: "test" })
+    const Item = resource({
+      type: "test/normalized/item",
+      deletes: false,
+      provider: "test",
+    })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {
@@ -387,6 +391,7 @@ describe("a protected resource that takes an output of a resource that gets an u
     const calls: string[] = [];
     const Item = resource({
       type: "test/possible/item",
+      deletes: false,
       provider: "test",
     })
       // Cast, as a resource without API types accepts no named key.

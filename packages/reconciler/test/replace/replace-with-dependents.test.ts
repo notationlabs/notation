@@ -52,7 +52,11 @@ describe("replacement with dependents", () => {
     };
     // Cast: a resource declared without API types constrains every schema
     // key to be a key of an `any` API schema, which no named key satisfies.
-    const Bus = resource({ type: "test/durable/world-bus", provider: "test" })
+    const Bus = resource({
+      type: "test/durable/world-bus",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({ name } as any)
       .defineOperations(operations(false) as any);
     // The parent can be updated, so a child is replaced only because deploy
@@ -61,7 +65,7 @@ describe("replacement with dependents", () => {
       type: `${string}/${string}/${string}`,
       blocksDeleteOf?: `${string}/${string}/${string}`[],
     ) =>
-      resource({ type, provider: "test", blocksDeleteOf })
+      resource({ type, deletes: false, provider: "test", blocksDeleteOf })
         .defineSchema({
           name,
           parent: {

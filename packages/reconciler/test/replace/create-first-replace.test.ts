@@ -278,6 +278,7 @@ describe("create-first replacement", () => {
       };
       const Worker = resource({
         type: "test/durable/cbd-worker",
+        deletes: false,
         provider: "test",
         deleteTakesDependents: true,
       })

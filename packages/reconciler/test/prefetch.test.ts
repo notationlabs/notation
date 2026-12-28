@@ -39,7 +39,7 @@ function defineFetchedSource(outside: Outside, name: string) {
   return credentialSourceResource<{
     Params: { key: string };
     Value: string;
-  }>({ type: `test/prefetch/${name}`, provider: "test" })
+  }>({ type: `test/prefetch/${name}`, deletes: false, provider: "test" })
     .defineSchema({
       key: { propertyType: "param", presence: "required", value: v.string() },
       revision: {
@@ -101,7 +101,7 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Value: string };
     UpdateParams: { Value: string };
     ReadResult: {};
-  }>({ type: "test/prefetch/Secret", provider: "test" })
+  }>({ type: "test/prefetch/Secret", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -449,6 +449,7 @@ describe("prefetch", () => {
     let attempts = 0;
     const Pending = resource({
       type: "test/prefetch/Pending",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -580,7 +581,7 @@ describe("prefetch", () => {
     const Plain = credentialSourceResource<{
       Params: { key: string };
       Value: string;
-    }>({ type: "test/prefetch/Plain", provider: "test" })
+    }>({ type: "test/prefetch/Plain", deletes: false, provider: "test" })
       .defineSchema({
         key: { propertyType: "param", presence: "required", value: v.string() },
         revision: {
@@ -735,7 +736,7 @@ describe("prefetch", () => {
       CreateParams: { name: string; keep: boolean };
       UpdateParams: { keep: boolean };
       ReadResult: {};
-    }>({ type: "test/prefetch/Guarded", provider: "test" })
+    }>({ type: "test/prefetch/Guarded", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           propertyType: "param",

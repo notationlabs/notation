@@ -93,7 +93,7 @@ const Webhook = resource<{
   CreateParams: { Url: string };
   UpdateParams: { Url: string };
   ReadResult: { Id: string };
-}>({ type: "test/worker-url/webhook", provider: "test" })
+}>({ type: "test/worker-url/webhook", deletes: false, provider: "test" })
   .defineSchema({
     Id: {
       propertyType: "computed",

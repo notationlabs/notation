@@ -23,7 +23,7 @@ const Queue = resource<{
   CreateParams: { QueueName: string };
   UpdateParams: {};
   ReadResult: { QueueArn: string; QueueUrl: string };
-}>({ type: "test/contributions/queue", provider: "test" })
+}>({ type: "test/contributions/queue", deletes: false, provider: "test" })
   .defineSchema({
     QueueUrl: {
       propertyType: "computed",
@@ -53,7 +53,7 @@ const Policy = resource<{
   CreateParams: { PolicyName: string; PolicyDocument: PolicyDocument };
   UpdateParams: { PolicyDocument: PolicyDocument };
   ReadResult: {};
-}>({ type: "test/contributions/policy", provider: "test" })
+}>({ type: "test/contributions/policy", deletes: false, provider: "test" })
   .defineSchema({
     PolicyName: {
       propertyType: "param",
@@ -91,7 +91,7 @@ const Fn = resource<{
   };
   UpdateParams: { Environment?: Environment; Role: string };
   ReadResult: { FunctionArn: string };
-}>({ type: "test/contributions/function", provider: "test" })
+}>({ type: "test/contributions/function", deletes: false, provider: "test" })
   .defineSchema({
     FunctionName: {
       propertyType: "param",
@@ -332,6 +332,7 @@ describe("output refs", () => {
   it("keeps an output ref that is not a string whole", async () => {
     const Counter = resource({
       type: "test/contributions/counter",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -577,7 +578,7 @@ describe("plan params", () => {
     CreateParams: { logGroupName: string; retention?: number };
     UpdateParams: { retention?: number };
     ReadResult: {};
-  }>({ type: "test/contributions/log-group", provider: "test" })
+  }>({ type: "test/contributions/log-group", deletes: false, provider: "test" })
     .defineSchema({
       logGroupName: {
         propertyType: "param",

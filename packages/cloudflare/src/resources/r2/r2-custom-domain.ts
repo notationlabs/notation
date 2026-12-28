@@ -56,6 +56,8 @@ export type R2CustomDomainDependencies = {
 const r2CustomDomain = resource<R2CustomDomainSchema>({
   type: "cloudflare/r2/R2CustomDomain",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
+  readLag: 5.75,
   // Deleting the bucket detaches its custom domains, and a bucket created
   // again under the same name has none.
   blocksDeleteOf: [R2Bucket.type],

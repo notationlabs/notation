@@ -86,6 +86,7 @@ const policyDocumentValue = v.object({
 const lambdaRolePolicy = resource<LambdaRolePolicySchema>({
   type: "aws/lambda/LambdaRolePolicy",
   provider: "@notation/aws/resources",
+  deletes: false,
 });
 
 const lambdaRolePolicySchema = lambdaRolePolicy.defineSchema({

@@ -17,7 +17,7 @@ describe("refs that add no dependency", () => {
   function defineWorker(type: ResourceType) {
     const remote = new Map<string, Record<string, unknown>>();
     const calls: string[] = [];
-    const Worker = resource({ type, provider: "test" })
+    const Worker = resource({ type, deletes: false, provider: "test" })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {

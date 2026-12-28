@@ -47,6 +47,8 @@ export type D1DatabaseTagsDependencies = {
 const d1DatabaseTags = resource<D1DatabaseTagsSchema>({
   type: "cloudflare/d1/D1DatabaseTags",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // Tags can outlive the parent resource and remain associated with its
   // original ID.
   blocksDeleteOf: [D1Database.type],

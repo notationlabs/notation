@@ -19,6 +19,11 @@ const { deployApp } = vi.hoisted(() => ({ deployApp: vi.fn() }));
 vi.mock("@notation/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@notation/core")>()),
   deployApp,
+  reviewApp: async () => ({
+    createdAt: "",
+    nodes: [],
+    approval: { code: "", digest: "" },
+  }),
   prepareApp: async (deployment: Deployment) => ({
     deployment,
     command: "deploy",

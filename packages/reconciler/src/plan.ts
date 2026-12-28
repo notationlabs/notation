@@ -3,10 +3,12 @@ import {
   containsUnknownAfterApply,
   diffParams,
   paramChanges,
+  sameValue,
   type ParamChange,
   type ResourceGroupId,
   forcesReplacement,
   type BaseResource,
+  type Deletes,
   type ParamReplaceField,
   type ParamsDiffDisplay,
   type RejectChange,
@@ -16,6 +18,7 @@ import {
   withDefaults,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
+import { isLaggingRead } from "./read-lag";
 import { messageScrubber } from "./sensitive";
 import type { ReplaceOrder } from "./events";
 import type { ReplaceOverride } from "./overrides";
@@ -51,7 +54,30 @@ export function keepsResource(decision: PlanDecision): boolean {
 
 export type PlanDiff = ParamsDiffDisplay;
 
+/** Evaluate the class against the copy being removed, before hiding sensitive params. */
+export function deletionLoss(
+  Resource:
+    { readonly type: string; readonly deletes: Deletes<any> } | undefined,
+  deletedParams: Record<string, unknown>,
+): string | false {
+  if (!Resource) return "data (if any)";
+  const { deletes } = Resource;
+  const loss = typeof deletes === "function" ? deletes(deletedParams) : deletes;
+  if (loss !== false && (typeof loss !== "string" || !loss.trim())) {
+    const problem =
+      deletes === undefined ? "has no deletes" : "has an invalid deletes value";
+    throw new Error(
+      `The resource class ${Resource.type} ${problem}. Set it to the name of the data that a delete loses, such as "messages", or to false.`,
+    );
+  }
+  return loss;
+}
+
 export type PlanNode = {
+  /** What deleting this copy loses. Absent when the plan keeps it. */
+  deletes?: string | false;
+  /** Fields that still read as their value before a recent update. */
+  ignoredDrift?: string[];
   id: string;
   type: string;
   decision: PlanDecision;
@@ -150,13 +176,16 @@ export type Plan = {
 export type DriftRead =
   | {
       kind: "present";
+      readAt?: number;
       output: Record<string, unknown>;
       /** The fields of the read that failed their validator. */
       invalidFields: string[];
     }
   | { kind: "absent" };
 
-export type ResourceAction =
+export type ResourceAction = Action & { ignoredDrift?: string[] };
+
+type Action =
   | { decision: "create" }
   | { decision: "noop" }
   | { decision: "drift-recreate" }
@@ -522,6 +551,7 @@ export function decideDriftAction(opts: {
   resource: BaseResource;
   params: Record<string, unknown>;
   driftRead: DriftRead;
+  recentUpdates?: StateNode["recentUpdates"];
 }): ResourceAction {
   const { resource, params, driftRead } = opts;
   if (driftRead.kind === "absent") {
@@ -542,6 +572,23 @@ export function decideDriftAction(opts: {
   // The defaults fill the params before `pick`, so that a field that the
   // read returns is compared with the default when config leaves it unset.
   const desired = withDefaults(resource.schema, params);
+  const ignored: string[] = [];
+  if (opts.recentUpdates && driftRead.readAt !== undefined) {
+    for (const [field, entry] of Object.entries(opts.recentUpdates)) {
+      if (
+        output[field] !== undefined &&
+        desired[field] !== undefined &&
+        !driftRead.invalidFields.includes(field) &&
+        !containsUnknownAfterApply(desired[field]) &&
+        !sameValue(output[field], desired[field]) &&
+        isLaggingRead(resource, field, output[field], entry, driftRead.readAt)
+      ) {
+        ignored.push(field);
+        delete output[field];
+      }
+    }
+  }
+  const lag = ignored.length ? { ignoredDrift: ignored } : {};
   const remote = pick(output, desired);
   const { patch, diff, replaceFields, changed } = diffParams(
     resource.schema,
@@ -558,11 +605,19 @@ export function decideDriftAction(opts: {
     "cloud",
   );
   if (replaceFields.length > 0) {
-    return { decision: "drift-replace", patch, diff, changes, replaceFields };
+    return {
+      decision: "drift-replace",
+      patch,
+      diff,
+      changes,
+      replaceFields,
+      ...lag,
+    };
   }
   if (Object.keys(patch).length > 0) {
     return {
       decision: "drift-update",
+      ...lag,
       patch,
       diff,
       changes,
@@ -576,7 +631,7 @@ export function decideDriftAction(opts: {
     };
   }
 
-  return { decision: "noop" };
+  return { decision: "noop", ...lag };
 }
 
 /**

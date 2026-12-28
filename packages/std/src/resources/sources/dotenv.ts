@@ -36,6 +36,7 @@ const missing = (path: string, key: string): Missing => ({
 export const Dotenv = credentialSourceResource<DotenvSchema>({
   type: "std/sources/Dotenv",
   provider: "@notation/std/resources",
+  deletes: false,
 })
   .defineSchema({
     /** The path of the file, relative to the project root. */

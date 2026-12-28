@@ -45,6 +45,8 @@ export type ContainersImageRegistryDependencies = {
 const containersImageRegistry = resource<ContainersImageRegistrySchema>({
   type: "cloudflare/containers/ContainersImageRegistry",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const containersImageRegistryItems = {

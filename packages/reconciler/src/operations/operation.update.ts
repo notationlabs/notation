@@ -20,6 +20,7 @@ import {
   reportWait,
 } from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
+import { recentUpdates } from "../read-lag";
 import { recordMutation } from "./deferred-checks";
 import {
   getCredentialOutputs,
@@ -72,7 +73,7 @@ export async function* updateResourceOperation(
         } catch (error) {
           throw markSentVersions(error, sent);
         }
-        return { sent };
+        return { sent, updatedAt: Date.now() };
       },
       params.maxOperationAttempts,
       versions.pending,
@@ -112,6 +113,9 @@ export async function* updateResourceOperation(
         provider: params.resource.provider,
         lastOperation: "update",
         lastOperationAt: new Date().toISOString(),
+        ...(typeof result?.updatedAt === "number"
+          ? recentUpdates(params, result.updatedAt)
+          : {}),
         config: resolveOutputRefs(
           params.resource.config,
           deployLookup,

@@ -89,6 +89,7 @@ export const isBundle = (value: unknown): value is BundleLike =>
 const bundleResource = resource<BundleSchema>({
   type: bundleType,
   provider: "@notation/build/resources",
+  deletes: false,
 });
 
 const bundleSchema = bundleResource.defineSchema({

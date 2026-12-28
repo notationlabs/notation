@@ -151,7 +151,13 @@ program
   .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Create or update your app")
+  .summary("Create or update your app")
+  .description("Create or update your app. Asks first if data would be lost.")
+  .option(
+    "--approve <code>",
+    "Approve the data loss that an earlier deploy listed",
+  )
+  .option("--yes", "Approve any data loss, for scripts that run unattended")
   .option(...jsonOption)
   .addOption(prettyOption())
   .option("--verbose", "Also print the resources that don't change")
@@ -169,6 +175,8 @@ program
     await deploy(deployment, {
       output: resolveOutputMode(options),
       compile: options.compile,
+      yes: options.yes,
+      approve: options.approve,
       verbose: options.verbose,
       driftDetection: options.driftDetection,
       concurrency: options.concurrency,
@@ -231,11 +239,16 @@ stateCommand
 
 program
   .command("destroy")
-  .option("--yes", "Destroy without asking")
+  .option(
+    "--approve <code>",
+    "Approve the list that an earlier destroy printed",
+  )
+  .option("--yes", "Destroy without asking, for scripts that run unattended")
   .addOption(new Option("--blood-manifest").hideHelp())
   .option(...configOption)
   .option(...stageOption)
-  .description("Delete your app")
+  .summary("Delete your app")
+  .description("Delete your app. Lists everything and asks first.")
   .option(...jsonOption)
   .addOption(prettyOption())
   .addOption(concurrencyOption())
@@ -248,6 +261,7 @@ program
       output: resolveOutputMode(options),
       concurrency: options.concurrency,
       yes: options.yes,
+      approve: options.approve,
       config: options.config,
     });
   });

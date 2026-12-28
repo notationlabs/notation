@@ -6,6 +6,7 @@ import {
 } from "src/provisioner/resource-registry";
 
 const TestResource = resource({
+  deletes: false,
   type: "test/service/resource",
   provider: "test",
 })

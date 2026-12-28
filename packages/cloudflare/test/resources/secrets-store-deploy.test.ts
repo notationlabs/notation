@@ -218,6 +218,7 @@ async function destroy(executionId: string) {
       events.push(event);
     },
     workflowId: "destroy",
+    params: { approval: "all" },
     executionId,
   });
 }

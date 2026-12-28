@@ -7,6 +7,7 @@ import {
 import { spawn as nodeSpawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Logger } from "./logger";
+import type { ApprovalRequiredEvent } from "./approval";
 import type { RunEvent } from "./render/run-events";
 import { createRunView } from "./render/run-view";
 import { openScreen } from "./render/screen";
@@ -30,6 +31,7 @@ const forwardedSignals = ["SIGINT", "SIGTERM"] as const;
  * graph and the module cache live and die with the child, so a long-lived
  * parent (watch) never accumulates them. Events arrive as NDJSON on the
  * child's stdout, and this process shows them. Its errors arrive on stderr.
+ * A child never deletes data, because nobody can answer its question.
  *
  * The child loads the same config file again and resolves the deployment
  * from the stage. `watch` stops when the config changes, so the child reads
@@ -46,15 +48,19 @@ export function deployInChild({
   spawn = nodeSpawn,
   proc = process,
 }: DeployChildOptions): Promise<number | null> {
+  const again = `notation deploy --stage ${shellQuote(deployment.stage)}`;
   const view = createRunView({
     screen: openScreen(),
     style: styler(),
     workflow: "deploy",
     deploymentId: resolveDeploymentId(deployment),
-    again: `notation deploy --stage ${shellQuote(deployment.stage)}`,
+    again,
     heading,
   });
   let finished = false;
+  let refused: ApprovalRequiredEvent | undefined;
+  // The error that ends the child, which goes below the heading.
+  let problem = "";
   const command = bloodCli ?? process.execPath;
   const args = [
     ...(bloodCli
@@ -96,7 +102,11 @@ export function deployInChild({
     events.on("line", (line) => {
       if (!line.trim()) return;
       try {
-        const event = JSON.parse(line) as RunEvent;
+        const event = JSON.parse(line) as RunEvent | ApprovalRequiredEvent;
+        if (event.event === "approval.required") {
+          refused = event;
+          return;
+        }
         if (event.event === "reconciler.run.finished") finished = true;
         view.emit(event);
       } catch {
@@ -105,7 +115,10 @@ export function deployInChild({
     });
 
     // Goes through this process, so that it's printed above the live rows.
-    child.stderr!.on("data", (chunk) => process.stderr.write(chunk));
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      if (problem || chunk.includes("✗")) problem += chunk;
+      else process.stderr.write(chunk);
+    });
 
     child.once("error", (err) => {
       view.close();
@@ -114,12 +127,30 @@ export function deployInChild({
       reject(err);
     });
     child.once("close", (code) => {
+      if (refused) view.print(...refusal(refused, again));
+      else if (problem) view.head();
       if (received) view.stop();
       else if (finished) view.finish();
       else view.close();
+      if (problem && !refused) process.stderr.write(problem);
       stopForwarding();
       if (received) proc.kill(proc.pid, received);
       resolve(code);
     });
   });
+}
+
+/** What `watch` prints when a change would delete data. */
+function refusal({ deletes }: ApprovalRequiredEvent, again: string): string[] {
+  const style = styler();
+  return [
+    `${style("red", "✗")} ${style("bold", "Not deployed, because it would delete data")}`,
+    ...deletes.map(
+      ({ id, data }) =>
+        `  ${style("red", "-")} ${style("red", id)}  ${style(["red", "bold"], `and its ${data}`)}`,
+    ),
+    "",
+    "To review and approve it, run this in another terminal:",
+    `  ${style("cyan", again)}`,
+  ];
 }

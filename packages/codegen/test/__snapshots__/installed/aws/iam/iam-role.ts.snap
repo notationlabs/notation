@@ -62,6 +62,8 @@ export type IAMRoleSchema = {
 const iamRole = resource<IAMRoleSchema>({
   type: "aws/iam/IAMRole",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const iamRoleItems = {

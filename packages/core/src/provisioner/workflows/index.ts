@@ -1,4 +1,7 @@
 export {
+  ApprovalRequiredError,
+  type Approval,
+  type RunApproval,
   createLoggerReconcilerSubscriber,
   createNdjsonEventEmitter,
   UnobtainableCredentialError,

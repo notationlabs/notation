@@ -1,3 +1,4 @@
+import { UnapprovedLoss } from "./approval";
 import type {
   BaseResource,
   ResourceGroupId,
@@ -28,6 +29,7 @@ type Entry = {
   initial?: StateNode;
   start?: number;
   action?: ResourceResult["action"];
+  ignoredDrift?: Set<string>;
   wait?: OperationWaitingEvent;
   error?: ResourceResult["error"];
   deleted?: boolean;
@@ -109,6 +111,10 @@ export class RunReporter {
       entry.start ??= Date.now();
       if (event.event === "reconciler.deploy.decision") {
         const decision = event.decision;
+        if (event.ignoredDrift) {
+          entry.ignoredDrift ??= new Set();
+          for (const field of event.ignoredDrift) entry.ignoredDrift.add(field);
+        }
         if (decision === "replace" || decision === "drift-replace") {
           entry.action = "replace";
         } else if (decision === "create" || decision === "drift-recreate") {
@@ -196,6 +202,7 @@ export class RunReporter {
       ...eventGroup(group),
       durationMs: start === undefined ? 0 : Date.now() - start,
       ...(action ? { action } : {}),
+      ...(entry.ignoredDrift ? { ignoredDrift: [...entry.ignoredDrift] } : {}),
       outcome,
       ...details,
     };
@@ -203,7 +210,8 @@ export class RunReporter {
     await this.send({
       ...eventContext(),
       event: "reconciler.resource.finished",
-      level: outcome === "failed" ? "error" : "info",
+      level:
+        outcome === "failed" || outcome === "needs-approval" ? "error" : "info",
       resourceId: id,
       ...row,
     });
@@ -211,6 +219,14 @@ export class RunReporter {
 
   private async failed(entry: Entry, error: unknown, current?: StateNode) {
     const { resource, initial, wait, action } = entry;
+    if (error instanceof UnapprovedLoss) {
+      await this.publish(entry, "needs-approval", {
+        deletes: error.deletes,
+        replace: error.replace,
+        ...(action === "replace" ? { oldCopy: "kept" } : {}),
+      });
+      return;
+    }
     if (!entry.error) {
       const scrub = messageScrubber(
         resource?.schema ?? {},
@@ -307,10 +323,15 @@ export class RunReporter {
       kept: 0,
       unchanged: 0,
       failed: 0,
+      "needs-approval": 0,
       "not-run": 0,
     };
     for (const resource of resources) result[resource.outcome]++;
-    if (status === "failed" && result.failed === 0) {
+    if (
+      status === "failed" &&
+      result.failed === 0 &&
+      result["needs-approval"] === 0
+    ) {
       let message = getErrorDetails(error).errorMessage!;
       for (const { resource, initial } of this.entries.values()) {
         if (resource) {

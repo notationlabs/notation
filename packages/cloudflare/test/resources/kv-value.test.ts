@@ -41,6 +41,10 @@ afterEach(() => {
 });
 
 describe("KVValue", () => {
+  it("reports no data loss because the app can restore the value", () => {
+    expect(KVValue.deletes).toBe(false);
+  });
+
   const kvValue = new KVValue("kv:config", {
     config: { Key: "config", Value: "v2" },
     dependencies: {} as any,

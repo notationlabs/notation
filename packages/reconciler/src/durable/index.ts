@@ -9,7 +9,8 @@
  *                              packages to load
  *   notation:providers:<package>:emit   warning for a package that
  *                              fails to load
- *   notation:resource-ids     upgrade under the deployment hold
+ *   notation:approval          deploy checks the list of losses under the hold
+ *   notation:resource-ids      upgrade after the approval check
  *   notation:validate          deploy's check of known params, before
  *                              any change
  *   notation:overrides         deploy's check of the `--replace` and
@@ -84,8 +85,9 @@
  *                              delete-first replace that a takeover
  *                              decided inside the apply node, or that a
  *                              refresh or repair node decided
- *   *:drift-read:*             the drift read of a placeholder in its
- *                              first node
+ *   *:drift-read:*             the read that checks for drift
+ *   *:read:time                when the read was checked against the
+ *                              provider's update lag
  *   *:physical-names           the names that deploy generates for a
  *                              resource, or for its replacement
  *   *:create:remote:effect:<n> one create attempt, as a step.effect

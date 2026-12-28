@@ -59,17 +59,35 @@ export class DurableStateBackend {
   }
 
   async values(): Promise<StateNode[]> {
+    return (await this.#snapshots())
+      .map(toStateNode)
+      .filter((node) => node !== undefined);
+  }
+
+  /** Read the store identities in the same snapshot as the copies under review. */
+  async reviewSnapshot() {
+    const records: StateNode[] = [];
+    const instances = new Map<string, string>();
+    for (const snapshot of await this.#snapshots()) {
+      const node = toStateNode(snapshot);
+      if (!node) continue;
+      records.push(node);
+      instances.set(node.id, snapshot.instanceId);
+    }
+    return { records, instances };
+  }
+
+  async #snapshots(): Promise<ResourceSnapshot[]> {
     const projected = await this.#ids.projection(true);
     if (projected) {
-      return [...projected.values()].map((snapshot) => toStateNode(snapshot)!);
+      return [...projected.values()];
     }
     const ids = await this.#client.listStores(resourceStateStore);
-    const snapshots = await Promise.all(
+    return Promise.all(
       ids
         .filter((id) => id.startsWith(this.#prefix))
         .map((id) => this.#read(id)),
     );
-    return snapshots.map(toStateNode).filter((node) => node !== undefined);
   }
 
   /**

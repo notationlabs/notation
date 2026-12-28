@@ -3,6 +3,7 @@ import { string } from "valibot";
 
 export function tokenSource(value: string) {
   return credentialSourceResource<{ Params: {}; Value: string }>({
+    deletes: false,
     type: "test/state/Token",
     provider: "test",
   })

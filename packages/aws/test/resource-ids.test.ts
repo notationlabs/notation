@@ -1,3 +1,8 @@
+import { deletionLoss } from "@notation/reconciler";
+import { Api } from "src/resources/api-gateway/api";
+import { Queue } from "src/resources/sqs/queue";
+import { LambdaLogGroup } from "src/resources/lambda/lambda-log-group";
+import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import { expect, test } from "vitest";
 import { collectResourceGraph, type ResourceGraph } from "@notation/resource";
 import { api } from "src/api-gateway";
@@ -54,4 +59,11 @@ test("ids that join to the same text with a hyphen give different resource ids",
       "aws:api-permission:a-b:c",
     ]),
   );
+});
+
+test("reports what deleting each AWS resource loses", () => {
+  expect(deletionLoss(Api, {})).toBe("URL");
+  expect(deletionLoss(Queue, {})).toBe("messages");
+  expect(deletionLoss(LambdaLogGroup, {})).toBe("logs");
+  expect(deletionLoss(LambdaIamRole, {})).toBe(false);
 });

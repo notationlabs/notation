@@ -2,7 +2,7 @@ import { collectResourceGraph, type BaseResource } from "@notation/resource";
 import type { ManagedStateStore } from "src/config/config";
 import type { Deployment, DeploymentIdentity } from "src/config/deployment";
 import { getResourceGraph } from "src/orchestrator/graph";
-import { projectProvider } from "./resource-registry";
+import { projectProvider, type ResourceRegistry } from "./resource-registry";
 
 export type ProviderAccount = {
   name: string;
@@ -46,6 +46,29 @@ type Provider = {
     credentials: unknown,
   ): Promise<ProviderAccount | CredentialProblem>;
 };
+
+// State can be the only place a provider is named. Keep track of the
+// packages already checked for this preparation, including the store.
+const checkedProviders = new WeakMap<ProviderAccount[], Set<string>>();
+
+export async function checkStateAccounts(
+  accounts: ProviderAccount[],
+  resources: BaseResource[],
+  registry: ResourceRegistry,
+) {
+  const checked =
+    checkedProviders.get(accounts) ??
+    new Set(resources.map((resource) => resource.provider));
+  const missing = new Set(
+    [...registry.values()]
+      .map((Resource) => Resource.provider)
+      .filter((provider) => !checked.has(provider)),
+  );
+  if (!missing.size) return;
+  accounts.push(...(await checkProviders(missing)));
+  for (const name of missing) checked.add(name);
+  checkedProviders.set(accounts, checked);
+}
 
 /** Checks each provider in turn, in the order of their names. */
 async function checkProviders(names: Set<string>) {
@@ -134,5 +157,6 @@ export async function prepareApp(
     }
   }
   const accounts = await checkProviders(providers);
+  checkedProviders.set(accounts, providers);
   return { deployment: input, command, resources, accounts };
 }

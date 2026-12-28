@@ -35,12 +35,9 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 `watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
 
-### Removed resources
+### Changes that delete data
 
-> [!CAUTION]
-> **Saving a file can delete a resource**
->
-> If you remove or comment out a resource and save, `watch` deletes it and its data. Use a development stage.
+`watch` never deletes data. If you save a change that would, such as removing a queue from your code, that deploy stops before it changes anything. `watch` prints what would be deleted, and continues to watch your files. To approve the change, run `notation deploy` in another terminal, which asks first. Or undo the change.
 
 ### Coalesced redeploys
 

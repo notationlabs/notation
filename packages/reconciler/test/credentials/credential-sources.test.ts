@@ -49,7 +49,7 @@ function defineResources(outside: Outside) {
   const Stored = credentialSourceResource<{
     Params: { key: string; label?: string };
     Value: string;
-  }>({ type: "test/sources/Stored", provider: "test" })
+  }>({ type: "test/sources/Stored", deletes: false, provider: "test" })
     .defineSchema({
       key: { propertyType: "param", presence: "required", value: v.string() },
       label: {
@@ -83,7 +83,7 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Value: string };
     UpdateParams: { Value: string };
     ReadResult: {};
-  }>({ type: "test/sources/Secret", provider: "test" })
+  }>({ type: "test/sources/Secret", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -116,7 +116,7 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Values: Record<string, string> };
     UpdateParams: { Values: Record<string, string> };
     ReadResult: {};
-  }>({ type: "test/sources/Bundle", provider: "test" })
+  }>({ type: "test/sources/Bundle", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",

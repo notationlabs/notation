@@ -21,6 +21,7 @@ describe("durable execution and replay", () => {
     let attempts = 0;
     const PendingResource = resource({
       type: "test/durable/pending",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -80,6 +81,7 @@ describe("durable execution and replay", () => {
     const create = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/resume",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -109,6 +111,7 @@ describe("durable execution and replay", () => {
     const read = vi.fn(async () => ({ name: "app" }));
     const TestResource = resource({
       type: "test/durable/effect-read",
+      deletes: false,
       provider: "test",
     })
       // Cast: a resource declared without API types constrains every schema
@@ -155,6 +158,7 @@ describe("durable execution and replay", () => {
     const create = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/effect-no-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -198,6 +202,7 @@ describe("durable execution and replay", () => {
       const create = vi.fn(async () => ({ remoteId: `remote-${++made}` }));
       const TestResource = resource({
         type: "test/durable/assigned-key",
+        deletes: false,
         provider: "test",
       })
         .defineSchema({
@@ -254,6 +259,7 @@ describe("durable execution and replay", () => {
       .mockResolvedValue({ remoteId: "remote-1" });
     const TestResource = resource({
       type: "test/durable/effect-find",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -308,6 +314,7 @@ describe("durable execution and replay", () => {
       .mockResolvedValue({ name: "app" });
     const TestResource = resource({
       type: "test/durable/effect-throttled-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -354,6 +361,7 @@ describe("durable execution and replay", () => {
     });
     const TestResource = resource({
       type: "test/durable/effect-unfindable",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -387,6 +395,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new Error("access denied"));
     const TestResource = resource({
       type: "test/durable/effect-unknown",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -428,6 +437,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new Error("access denied"));
     const TestResource = resource({
       type: "test/durable/effect-capped",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -467,6 +477,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new ResourceNotFoundError("not found"));
     const TestResource = resource({
       type: "test/durable/effect-unknown-create",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -503,6 +514,7 @@ describe("durable execution and replay", () => {
     const remove = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/destroy-resume",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -530,6 +542,7 @@ describe("durable execution and replay", () => {
     let attempts = 0;
     const PendingDelete = resource({
       type: "test/durable/pending-delete",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -565,6 +578,7 @@ describe("durable execution and replay", () => {
   it("marks the error of a failed operation as reported", async () => {
     const FailingDelete = resource({
       type: "test/durable/failing-delete",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -596,6 +610,7 @@ describe("durable execution and replay", () => {
     let reads = 0;
     const EventuallyReadable = resource({
       type: "test/durable/eventually-readable",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -641,6 +656,7 @@ describe("durable execution and replay", () => {
   it("does not infer that not-found after a write is pending", async () => {
     const MissingAfterCreate = resource({
       type: "test/durable/missing-after-create",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

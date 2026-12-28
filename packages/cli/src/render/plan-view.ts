@@ -10,12 +10,6 @@ import { indent, row, tally, type Action } from "./row";
 import { providerName } from "./provider";
 import { fieldLines } from "./value";
 
-/** What P2 and P3 add to the plan. */
-export type ViewNode = PlanNode & {
-  /** The name of the data that a delete loses, such as `messages`. */
-  deletes?: string | false;
-};
-
 const actions: Record<
   Exclude<PlanNode["decision"], "noop" | "keep-orphan">,
   Action
@@ -41,12 +35,12 @@ export type PlanViewOptions = {
  * so that they are next to the question that deploy asks.
  */
 export function planRows(plan: Plan, opts: PlanViewOptions): string[] {
-  const nodes = byGroup(plan.nodes as ViewNode[]);
+  const nodes = byGroup(plan.nodes);
   const changed = nodes.filter(
     (node) => node.decision !== "noop" || node.rotates,
   );
   const losing = changed.filter(losesData);
-  const rows = (list: ViewNode[]) =>
+  const rows = (list: PlanNode[]) =>
     list.flatMap((node) => nodeLines(node, plan, opts));
   const safe = rows(changed.filter((node) => !losesData(node)));
   return [
@@ -63,13 +57,18 @@ export function planRows(plan: Plan, opts: PlanViewOptions): string[] {
 }
 
 /** Whether the plan deletes data with the resource. */
-export function losesData(node: ViewNode): boolean {
+export function losesData(node: PlanNode): boolean {
   const action = actionOf(node);
   return Boolean(node.deletes) && (action === "delete" || action === "replace");
 }
 
+/** Whether a replace depends on a value that isn't known yet. */
+export function mayNotHappen(node: PlanNode): boolean {
+  return Boolean(node.replaceFields) && !isCertain(node);
+}
+
 export function planCounts(plan: Plan, style: Style): string[] {
-  const nodes = plan.nodes as ViewNode[];
+  const nodes = plan.nodes;
   const count = (action: Action) =>
     nodes.filter((node) => actionOf(node) === action).length;
   const kept = nodes.filter(
@@ -103,8 +102,8 @@ function actionOf(node: PlanNode): Action | undefined {
 }
 
 /** Moves the resources of a group next to its first one. */
-function byGroup(nodes: ViewNode[]): ViewNode[] {
-  const groups = new Map<unknown, ViewNode[]>();
+function byGroup(nodes: PlanNode[]): PlanNode[] {
+  const groups = new Map<unknown, PlanNode[]>();
   for (const node of nodes) {
     const key = node.group ? JSON.stringify(node.group) : node;
     groups.set(key, [...(groups.get(key) ?? []), node]);
@@ -114,7 +113,7 @@ function byGroup(nodes: ViewNode[]): ViewNode[] {
 
 /** The row of a resource and the lines below it. */
 function nodeLines(
-  node: ViewNode,
+  node: PlanNode,
   plan: Plan,
   { style, columns, overrides }: PlanViewOptions,
 ): string[] {
@@ -153,7 +152,7 @@ function nodeLines(
   ];
 }
 
-function diffOf(node: ViewNode): DetailLine[] {
+function diffOf(node: PlanNode): DetailLine[] {
   const action = actionOf(node);
   if (action !== "update" && action !== "replace") return [];
   return (node.changes ?? []).flatMap((change) => {
@@ -185,7 +184,7 @@ function isPartOf(path: string, field: string): boolean {
 }
 
 function notices(
-  node: ViewNode,
+  node: PlanNode,
   plan: Plan,
   style: Style,
   overrides: Overrides | undefined,
@@ -237,7 +236,7 @@ function notices(
   return out;
 }
 
-function replaceSteps(node: ViewNode, data: string | undefined): string {
+function replaceSteps(node: PlanNode, data: string | undefined): string {
   const noun = nounOf(node.type);
   const andData = data ? ` and its ${data}` : "";
   const steps =
@@ -250,7 +249,7 @@ function replaceSteps(node: ViewNode, data: string | undefined): string {
     : `If it's replaced, deploy ${steps}`;
 }
 
-function isCertain(node: ViewNode | undefined): boolean {
+function isCertain(node: PlanNode | undefined): boolean {
   return node?.replaceFields?.some(({ known }) => known) ?? false;
 }
 
@@ -258,7 +257,7 @@ function isCertain(node: ViewNode | undefined): boolean {
  * The node of the resource itself. A delete-first replace lists the copies
  * that earlier replaces left before it, with the same ID.
  */
-export function recordNode(plan: Plan, id: string): ViewNode | undefined {
+export function recordNode(plan: Plan, id: string): PlanNode | undefined {
   return plan.nodes.find(
     (node) => node.id === id && node.decision !== "delete-retired",
   );

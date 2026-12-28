@@ -151,7 +151,11 @@ async function run(workflowId: "deploy" | "destroy", executionId: string) {
   };
   await (workflowId === "deploy"
     ? runHoldingDeployment({ ...options, workflowId })
-    : runHoldingDeployment({ ...options, workflowId }));
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 async function plan(overrides?: Overrides) {

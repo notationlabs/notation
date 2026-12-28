@@ -51,6 +51,7 @@ export type DNSRecordSchema = {
 const dnsRecord = resource<DNSRecordSchema>({
   type: "cloudflare/dns/DNSRecord",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const dnsRecordSchema = dnsRecord.defineSchema({

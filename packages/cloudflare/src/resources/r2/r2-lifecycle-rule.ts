@@ -93,6 +93,7 @@ export type R2LifecycleRuleDependencies = {
 const r2LifecycleRule = resource<R2LifecycleRuleSchema>({
   type: "cloudflare/r2/R2LifecycleRule",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has only Cloudflare's
   // default rule.
   blocksDeleteOf: [R2Bucket.type],

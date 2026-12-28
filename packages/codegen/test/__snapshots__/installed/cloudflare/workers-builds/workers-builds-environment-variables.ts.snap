@@ -47,6 +47,8 @@ const workersBuildsEnvironmentVariables =
   resource<WorkersBuildsEnvironmentVariablesSchema>({
     type: "cloudflare/workers-builds/WorkersBuildsEnvironmentVariables",
     provider: "@notation/cloudflare/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
   });
 
 const workersBuildsEnvironmentVariablesItems = {

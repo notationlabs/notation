@@ -48,6 +48,8 @@ export type R2SippyDependencies = {
 const r2Sippy = resource<R2SippySchema>({
   type: "cloudflare/r2/R2Sippy",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // A bucket recreated under the name of a deleted bucket has Sippy off.
   blocksDeleteOf: [R2Bucket.type],
 });

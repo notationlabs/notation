@@ -1,19 +1,14 @@
-import type { Plan } from "@notation/core";
+import type { Plan, PlanNode } from "@notation/core";
 import { describe, expect, it } from "vitest";
-import {
-  hasChanges,
-  planCounts,
-  planRows,
-  type ViewNode,
-} from "../../src/render/plan-view";
+import { hasChanges, planCounts, planRows } from "../../src/render/plan-view";
 
 const plain = (_format: unknown, text: string) => text;
 
 const node = (
   id: string,
-  decision: ViewNode["decision"],
-  more: Partial<ViewNode> = {},
-): ViewNode => ({
+  decision: PlanNode["decision"],
+  more: Partial<PlanNode> = {},
+): PlanNode => ({
   id,
   type: "aws/sqs/Queue",
   decision,
@@ -22,8 +17,8 @@ const node = (
   ...more,
 });
 
-const plan = (...nodes: ViewNode[]): Plan => ({ createdAt: "", nodes });
-const rows = (...nodes: ViewNode[]) =>
+const plan = (...nodes: PlanNode[]): Plan => ({ createdAt: "", nodes });
+const rows = (...nodes: PlanNode[]) =>
   planRows(plan(...nodes), { style: plain }).join("\n");
 
 describe("planRows", () => {
@@ -199,7 +194,7 @@ With data loss:
   });
 
   it.each<
-    [string, Partial<ViewNode> & { decision: ViewNode["decision"] }, string]
+    [string, Partial<PlanNode> & { decision: PlanNode["decision"] }, string]
   >([
     [
       "the placeholder of a cycle",

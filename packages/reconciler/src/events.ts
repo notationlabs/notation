@@ -144,6 +144,7 @@ export type DeployDecisionEvent = {
     | "drift-recreate"
     | "noop";
   replaceFields?: ReplaceField[];
+  ignoredDrift?: string[];
   /** Set with the decisions `replace` and `drift-replace`. */
   replaceOrder?: ReplaceOrder;
   /**
@@ -236,6 +237,7 @@ export type ResourceOutcome =
   | "unchanged"
   | "kept"
   | "failed"
+  | "needs-approval"
   | "not-run";
 export type ResourceResult = {
   id: string;
@@ -244,6 +246,11 @@ export type ResourceResult = {
   durationMs: number;
   action?: "create" | "update" | "replace" | "delete";
   outcome: ResourceOutcome;
+  /** Fields that still read as their value before a recent update. */
+  ignoredDrift?: string[];
+  /** For needs-approval, what would be lost and the exact --replace target. */
+  deletes?: string;
+  replace?: string;
   error?: {
     message: string;
     call?: ErrorMetadata;

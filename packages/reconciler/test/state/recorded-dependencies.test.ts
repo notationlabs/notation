@@ -14,7 +14,11 @@ import { createRuntime as createCredentialsRuntime } from "../helpers/in-memory-
 
 describe("dependency edges in state", () => {
   function defineRecorded(type: string, deleted: string[]) {
-    return resource({ type: type as ResourceType, provider: "test" })
+    return resource({
+      type: type as ResourceType,
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => undefined,
@@ -42,6 +46,7 @@ describe("dependency edges in state", () => {
     const updateSpy = vi.fn(async () => undefined);
     const Recorded = resource({
       type: "test/durable/rewired",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -78,7 +83,7 @@ describe("dependency edges in state", () => {
   it("rewrites the provider package of a resource whose class moved package", async () => {
     const updateSpy = vi.fn(async () => undefined);
     const define = (provider: string) =>
-      resource({ type: "test/durable/moved", provider })
+      resource({ type: "test/durable/moved", deletes: false, provider })
         .defineSchema({})
         .defineOperations({
           create: async () => undefined,

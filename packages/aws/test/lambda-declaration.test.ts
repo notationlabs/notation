@@ -121,7 +121,7 @@ const Token = resource<{
   CreateParams: {};
   UpdateParams: {};
   ReadResult: { Id: string };
-}>({ type: "test/lambda-declaration/token", provider: "test" })
+}>({ type: "test/lambda-declaration/token", deletes: false, provider: "test" })
   .defineSchema({
     Id: {
       propertyType: "computed",

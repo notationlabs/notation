@@ -60,6 +60,7 @@ export type PersistedResourceState = Pick<
   | "output"
   | "lastOperation"
   | "lastOperationAt"
+  | "recentUpdates"
   | "pendingUpdate"
   | "needsRead"
   | "urls"
@@ -186,6 +187,7 @@ export type CreateResourceParams = ResolvedResourceParams & {
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {
+  prior?: StateNode;
   patch: Record<string, unknown>;
   /**
    * The params in the resource's record. The update receives the value of a

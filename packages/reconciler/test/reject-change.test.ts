@@ -16,7 +16,7 @@ describe("rejectChange", () => {
       CreateParams: { name: string; keep: boolean };
       UpdateParams: { keep: boolean };
       ReadResult: {};
-    }>({ type: "test/durable/guarded", provider: "test" })
+    }>({ type: "test/durable/guarded", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           presence: "required",
@@ -72,7 +72,7 @@ describe("rejectChange", () => {
       CreateParams: { name: string; protect?: boolean };
       UpdateParams: { protect?: boolean };
       ReadResult: {};
-    }>({ type: "test/durable/protected", provider: "test" })
+    }>({ type: "test/durable/protected", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           presence: "required",
@@ -123,6 +123,7 @@ describe("rejectChange", () => {
     const Guarded = defineGuarded(calls);
     const Holder = resource({
       type: "test/durable/guarded-holder" as ResourceType,
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -170,7 +171,11 @@ describe("rejectChange", () => {
       CreateParams: { name: string; region: string };
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/durable/guarded-parent", provider: "test" })
+    }>({
+      type: "test/durable/guarded-parent",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name,
         region: {
@@ -191,6 +196,7 @@ describe("rejectChange", () => {
       ReadResult: {};
     }>({
       type: "test/durable/guarded-child",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Parent.type],
     })

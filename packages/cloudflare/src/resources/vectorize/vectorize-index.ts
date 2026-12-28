@@ -53,6 +53,7 @@ export type VectorizeIndexSchema = {
 const vectorizeIndex = resource<VectorizeIndexSchema>({
   type: "cloudflare/vectorize/VectorizeIndex",
   provider: "@notation/cloudflare/resources",
+  deletes: "vectors and metadata",
 });
 
 const vectorizeIndexSchema = vectorizeIndex.defineSchema({
