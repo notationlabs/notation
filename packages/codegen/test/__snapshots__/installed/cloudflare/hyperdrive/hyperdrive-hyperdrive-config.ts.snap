@@ -75,6 +75,8 @@ export type HyperdriveHyperdriveConfigSchema = {
 const hyperdriveHyperdriveConfig = resource<HyperdriveHyperdriveConfigSchema>({
   type: "cloudflare/hyperdrive/HyperdriveHyperdriveConfig",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const hyperdriveHyperdriveConfigItems = {

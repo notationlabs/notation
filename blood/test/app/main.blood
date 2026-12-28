@@ -36,7 +36,7 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
     if edits.contains("queues") {
-        let jobs = notation.cloudflare.queue(id: "queue:jobs", name: setting(edits, "name") ?? "inventory-jobs")
+        let jobs = notation.cloudflare.queue(id: "jobs", name: setting(edits, "name") ?? "inventory-jobs")
         let date = std.time.Date { year: 2026, month: 10, day: 12 }
         if edits.contains("workers") {
             let _ = notation.cloudflare.worker("producer", .File("producer.mjs"), .{
@@ -71,7 +71,7 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
                 options.max_retries = .Some(0)
             }
             if edits.contains("dead") {
-                let failed = notation.cloudflare.queue(id: "queue:failed", name: "inventory-failed")
+                let failed = notation.cloudflare.queue(id: "failed", name: "inventory-failed")
                 options.dead_letter_queue = .Some(.Queue(failed))
             }
             let _ = jobs.consumer("consumer:jobs", options)
@@ -84,7 +84,7 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
     }
     if edits.contains("d1") {
         let db = notation.cloudflare.d1_database(
-            id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",
+            id: "orders", name: setting(edits, "database") ?? "inventory-orders",
             jurisdiction: if edits.contains("eu") { .Some(.Eu) } else { .None },
             primary_location_hint: if edits.contains("weur") { .Some(.Weur) } else { .None },
             read_replication_mode: if edits.contains("replicas") { .Some(.Auto) } else { .None },
@@ -134,11 +134,11 @@ priv fn workers(edits: Vec<str>) needs { notation.cloudflare.Infra } {
     let date = std.time.Date { year: 2026, month: 10, day: 12 }
     let api = notation.cloudflare.worker("api", .File("api.mjs"), .{ compatibility_date: date, url: false })
     if edits.contains("data") {
-        let db = notation.cloudflare.d1_database(id: "database:orders", name: "inventory-orders")
+        let db = notation.cloudflare.d1_database(id: "orders", name: "inventory-orders")
         let index = notation.cloudflare.vectorize_index(
-            id: "index:products", name: "inventory-products", config: .Dimensions { dimensions: 768, metric: .Cosine },
+            id: "products", name: "inventory-products", config: .Dimensions { dimensions: 768, metric: .Cosine },
         )
-        let repos = notation.cloudflare.artifacts_namespace(id: "namespace:agents", name: "inventory-agents")
+        let repos = notation.cloudflare.artifacts_namespace(id: "agents", name: "inventory-agents")
         api.add_bindings([("DB", .D1(db)), ("PRODUCTS", .Vectorize(index)), ("AGENTS", .Artifacts(repos))])
     }
     if edits.contains("workflow") {

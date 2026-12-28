@@ -36,6 +36,13 @@ priv fn retry_notice(count: std.sync.Shared<std.sync.Mutex<WaitState>>, id: str,
     let message = match kind {
         "aws/lambda/LambdaFunction" => "Lambda to finish changing the function",
         "aws/lambda/LambdaEventSourceMapping" => "Lambda to finish changing the event source mapping",
+        "cloudflare/d1/D1Database" => "Cloudflare to confirm the database $operation",
+        "cloudflare/queues/Queue" => "Cloudflare to confirm the queue $operation",
+        "cloudflare/queues/QueueConsumer" => "Cloudflare to confirm the queue consumer $operation",
+        "cloudflare/workflows/Workflow" => "Cloudflare to finish changing the workflow",
+        "cloudflare/r2/R2BucketTags" | "cloudflare/r2/R2LocalUploads" | "cloudflare/r2/R2Catalog"
+            | "cloudflare/r2/R2EventNotification" | "cloudflare/r2/R2CorsPolicy" | "cloudflare/r2/R2LifecycleRule"
+            | "cloudflare/r2/R2BucketLockConfiguration" => "the R2 bucket to become available",
         "cloudflare/r2/R2CustomDomain" => "Cloudflare to issue the TLS certificate",
         "cloudflare/vectorize/VectorizeMetadataIndex" => "Cloudflare to finish changing the metadata index",
         "cloudflare/kv/KVValue" | "cloudflare/kv/KVJsonValue" => "the KV change to become visible",

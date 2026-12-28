@@ -74,7 +74,7 @@ Exactly one Worker must both bind the workflow and export its class by name. You
 
 Other Workers can bind the same handle, even under different names. Both Workers in this example are private. Call the API Worker through a service binding. Deploy uploads the host before creating the workflow, so calls to `create()` can fail until the first deployment finishes. Deploy skips workflows that no Worker binds.
 
-When switching from TypeScript, pass the same `id` as in `$workflow`. For app `shop` and stage `dev`, the example uses resource ID `workflow:order-report` and Cloudflare name `shop--dev--order-report`. The full name can contain at most 64 characters. Renaming the class or moving it to another Worker keeps the workflow. Changing the ID deletes the old workflow and its instances, including running instances.
+When switching from TypeScript, pass the same `id` as in `$workflow`. For app `shop` and stage `dev`, the example uses resource ID `cloudflare:workflow:order-report` and Cloudflare name `shop--dev--order-report`. The full name can contain at most 64 characters. Renaming the class or moving it to another Worker keeps the workflow. Changing the ID asks for approval to delete the old workflow and its instances, including running instances.
 
 ## Choose an explicit name or target a workflow with a trigger
 
@@ -160,15 +160,15 @@ When you intentionally want to replace a workflow and discard its instances, pre
 notation plan --live --replace cloudflare:workflow:order-report --override-loss-protection cloudflare:workflow:order-report
 ```
 
-Replacing a target workflow deletes its triggers temporarily until Deploy re-registers them afterward; events arriving during that gap do not start instances. If a target workflow was deleted outside Deploy, recreate it and replace the triggers resource with `--replace reports:triggers` to attach them again.
+Run the printed deploy command and review the loss of workflow instances before approving. Deploy removes the triggers while replacing their target workflow. Events during that gap do not start instances. If a target workflow was deleted outside Deploy, recreate it and replace the triggers resource with `--replace cloudflare:workflows-script-triggers:reports:triggers` to attach them again.
 
 ## Reference
 
 ### `WorkflowDeclarationOptions` and `WorkflowOptions`
 
-Pass `WorkflowDeclarationOptions` to `notation.cloudflare.workflow(options)`. Use an `id` of 1 to 64 letters, digits, underscores or hyphens. Deploy adds the `workflow:` prefix to the resource ID and generates the name as `<app>--<stage>--<id>`.
+Pass `WorkflowDeclarationOptions` to `notation.cloudflare.workflow(options)`. Use an `id` of 1 to 64 letters, digits, underscores or hyphens. Deploy adds the `cloudflare:workflow:` prefix to the resource ID and generates the name as `<app>--<stage>--<id>`.
 
-Pass `WorkflowOptions` to `worker.workflow(options)` to set the full resource ID and name yourself. Both forms accept the same class and settings.
+Pass `WorkflowOptions` to `worker.workflow(options)` to supply a declaration ID and the full Cloudflare name. A declaration ID of `workflow:order-report` gives the same resource ID as `order-report`. Both forms accept the same class and settings.
 
 | Option | Description |
 | :--- | :--- |

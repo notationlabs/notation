@@ -6,7 +6,6 @@ priv fn sensitive_fields(kind: str, params: Map<str, std.json.Value>) -> Map<str
     let fields: Map<str, Vec<str>> = Map.new()
     if Cloud.kind(kind, params) is .Some(info) {
         fields = info.sensitive.clone()
-        for key in info.hidden { fields.insert(key.clone(), []) }
     }
     match kind {
         "aws/lambda/LambdaFunction" => fields.insert("Environment", ["Variables", "*"]),

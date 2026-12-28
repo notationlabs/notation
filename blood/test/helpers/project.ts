@@ -42,6 +42,8 @@ export type PlanNode = {
   id: string;
   type: string;
   decision: string;
+  deletes?: string | false;
+  group?: { type: string; id: string };
   params: Record<string, unknown>;
   dependsOn: string[];
   replaceFields?: { name?: string }[];
