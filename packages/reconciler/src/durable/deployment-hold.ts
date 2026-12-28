@@ -161,6 +161,12 @@ export function keepDeploymentHold(params: {
   }
 
   async function renew(): Promise<void> {
+    // A timer read can have started before acquisition. If it saw the
+    // previous holder, only a new read can tell us whether we lost the hold.
+    if (status === "waiting" && renewing) {
+      await renewing.catch(() => {});
+      if (isFresh()) return;
+    }
     if (!isLost()) await renewOnce();
     // The workflow has acquired the hold before it calls this, so a
     // record that doesn't name this execution means the hold was lost.

@@ -491,6 +491,41 @@ describe("deployment hold lease", () => {
     runtime.close();
   });
 
+  it("checks the acquired hold after joining a timer read from before acquisition", async () => {
+    const deploymentId = "lease-waiting";
+    const runtime = createRuntime([], deploymentId);
+    const hold = holdOf(runtime, deploymentId);
+    const empty = await hold.get();
+    const pending = Promise.withResolvers<typeof empty>();
+    const get = vi.spyOn(hold, "get").mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const lease = durable.keepDeploymentHold({
+      storeClient: {
+        store: () => hold,
+      } as unknown as typeof runtime.storeClient,
+      deploymentId,
+      executionId: "a",
+      renewInterval: 15_000,
+    });
+
+    try {
+      vi.advanceTimersByTime(15_000);
+      expect(get).toHaveBeenCalledOnce();
+      await hold.update(() => ({
+        holder: { executionId: "a", expiresAt: Date.now() + 60_000 },
+      }));
+      const check = lease.assertHeld();
+      pending.resolve(empty);
+      await expect(check).resolves.toBeUndefined();
+      expect(lease.lost).toBe(false);
+    } finally {
+      pending.resolve(empty);
+      await lease.stop();
+      vi.useRealTimers();
+      runtime.close();
+    }
+  });
+
   it("renews the lease again when the renewal took longer than half of it", async () => {
     const runtime = createRuntime([], "lease-slow", { leaseDuration: LEASE });
     const holder = { executionId: "slow", expiresAt: 0 };
