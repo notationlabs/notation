@@ -508,10 +508,14 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
         let world = Lab.world()
         reach_cloud(world)?
-        let found = world.things.find({ thing => thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag") })
-            ?? fail .NotFound("${i.id} isn't there")
+        let matches = [
+            thing.key.clone() for thing in world.things
+            if thing.shape == .Found && thing.params.get_cloned("Tag") == i.params.get_cloned("Tag")
+        ]
+        if matches.is_empty() { fail .NotFound("${i.id} isn't there") }
+        if matches.len() > 1 { fail .Refused("ambiguous tag for ${i.id}") }
         let key: Map<str, std.json.Value> = Map.new()
-        key.insert("Id", notation.value(found.key))
+        key.insert("Id", notation.value(matches[0]))
         key
     }
 
