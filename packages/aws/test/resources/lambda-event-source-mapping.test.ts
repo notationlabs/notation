@@ -45,7 +45,7 @@ describe("LambdaEventSourceMapping", () => {
     await expect(
       createMapping().create({ EventSourceArn: queueArn, FunctionName: "app" }),
     ).rejects.toMatchObject({
-      message: "Lambda to accept the role",
+      message: "Waiting for Lambda to accept the role",
       advice: expect.stringContaining("permissions"),
       cause: expect.objectContaining({
         message: expect.stringContaining("ReceiveMessage"),

@@ -521,7 +521,7 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
     const failure = deploy("first", [], { maxOperationAttempts: 1 });
 
     await expect(failure).rejects.toThrow(
-      "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create. after 1 attempts",
+      "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create. Gave up after 1 attempt.",
     );
     await expect(failure).rejects.not.toThrow("may exist");
     expect(

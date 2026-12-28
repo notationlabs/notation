@@ -301,7 +301,12 @@ export function createRunView(opts: RunViewOptions): RunView {
       seconds: seconds(age, 0),
     });
     if (!wait) return [title];
-    if (!explain) return [`${title}, waiting for ${wait.message}`];
+    if (!explain) {
+      const waiting = /^Waiting /.test(wait.message)
+        ? `w${wait.message.slice(1)}`
+        : "waiting";
+      return [`${title}, ${waiting}`];
+    }
     entry.explained = true;
     return [title, ...details(waitDetails(wait, id))];
   }
@@ -312,9 +317,9 @@ export function createRunView(opts: RunViewOptions): RunView {
 
   function waitDetails(wait: WaitingEvent, id: string): string[] {
     return [
-      `Waiting for: ${wait.message}`,
+      wait.message.replace(/^Waiting for /, "Waiting for: "),
       ...(wait.cause ? [`${providerName(id)}: ${wait.cause}`] : []),
-      ...(wait.advice ? [`Check: ${wait.advice}`] : []),
+      ...(wait.advice ? [check(wait.advice)] : []),
     ];
   }
 
@@ -334,14 +339,17 @@ export function createRunView(opts: RunViewOptions): RunView {
     ];
     const source = call ? `${call.provider}: ` : "";
     const advice = error?.advice;
+    // Set if Notation gave up waiting. The provider's own words are then the
+    // last answer that it gave.
+    const answer =
+      error?.cause && !error.message.includes(error.cause)
+        ? error.cause
+        : undefined;
     return details([
-      ...(error ? [`${source}${error.message}`] : []),
-      // What the provider answered while Notation waited, until it gave up.
-      ...(error?.cause && !error.message.includes(error.cause)
-        ? [`Last answer: ${error.cause}`]
-        : []),
+      ...(error ? [answer ? error.message : `${source}${error.message}`] : []),
+      ...(answer ? [`${source}${answer}`] : []),
       ...(request ? [`Request: ${request.join(", ")}`] : []),
-      ...(advice ? [`Check: ${advice}`] : []),
+      ...(advice ? [check(advice)] : []),
       ...(declaredAt ? [`Source: ${declaredAt}`] : []),
       ...(oldCopy === "kept"
         ? [`Old ${nounOf(resourceType)}: still in place`]
@@ -507,6 +515,11 @@ export function createRunView(opts: RunViewOptions): RunView {
       screen.close();
     },
   };
+}
+
+/** Turns "Check that the role exists." into "Check: the role exists". */
+function check(advice: string): string {
+  return `Check: ${advice.replace(/^Check (that )?/, "").replace(/\.$/, "")}`;
 }
 
 /** The public URLs, each on its own line after the ID of its resource. */

@@ -34,8 +34,8 @@ export function reportWait(
       attempt,
       message:
         operation === "read" && ResourceNotFoundError.is(error.cause)
-          ? "the provider to find the new resource"
-          : scrub(error.message).replace(/^Waiting for /i, ""),
+          ? "Waiting for the provider to find the new resource"
+          : scrub(error.message),
       ...(cause ? { cause: scrub(cause) } : {}),
       ...(error.advice ? { advice: scrub(error.advice) } : {}),
     });
@@ -53,9 +53,19 @@ export class PendingAttemptsExhaustedError extends Error {
     readonly pending: ResourceOperationPendingError,
     readonly attempts: number,
   ) {
-    super(`${pending.message} after ${attempts} attempts`, { cause: pending });
+    super(gaveUp(pending.message, attempts), { cause: pending });
     this.name = "PendingAttemptsExhaustedError";
   }
+}
+
+function gaveUp(message: string, attempts: number): string {
+  const after = `after ${attempts} attempt${attempts === 1 ? "" : "s"}`;
+  if (/^Waiting /.test(message)) {
+    return `Gave up w${message.slice(1)} ${after}`;
+  }
+  return message.endsWith(".")
+    ? `${message} Gave up ${after}.`
+    : `${message} ${after}`;
 }
 
 /**

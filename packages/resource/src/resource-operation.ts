@@ -75,6 +75,11 @@ export class ResourceOperationPendingError extends Error {
    * resource exists.
    */
   readonly throttled: boolean;
+
+  /**
+   * What the user can check if the wait takes long, as a sentence that
+   * starts with "Check".
+   */
   readonly advice?: string;
 
   constructor(

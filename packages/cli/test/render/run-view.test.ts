@@ -35,9 +35,9 @@ const waiting = (resourceId: string): RunEvent =>
     resourceId,
     operation: "create",
     attempt: 1,
-    message: "Lambda to accept the role",
+    message: "Waiting for Lambda to accept the role",
     cause: "The role can't be assumed by Lambda.",
-    advice: "lambda.amazonaws.com can assume the role",
+    advice: "Check that lambda.amazonaws.com can assume the role.",
   }) as RunEvent;
 const total = (count: number): RunEvent => ({
   level: "info",
@@ -276,5 +276,30 @@ describe("in a terminal", () => {
     expect(text).toContain(
       "aws:sqs-queue:orders: VisibilityTimeout was updated just now, and AWS still returns the old value",
     );
+  });
+
+  it("shows the last answer from the provider once a wait gives up", () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const view = createRunView({ ...options, screen: plainScreen() });
+    view.emit(
+      finished("aws:lambda:worker", "failed", {
+        error: {
+          message:
+            "Gave up waiting for Lambda to accept the role after 30 attempts",
+          cause: "The role can't be assumed by Lambda.",
+          advice: "Check that lambda.amazonaws.com can assume the role.",
+          call: { provider: "AWS", command: "CreateFunctionCommand" },
+        },
+      }),
+    );
+    const text = write.mock.calls.map(([chunk]) => chunk).join("");
+    write.mockRestore();
+    view.close();
+    expect(text).toBe(`✗ aws:lambda:worker  create failed, 0.4s
+  Gave up waiting for Lambda to accept the role after 30 attempts
+  AWS: The role can't be assumed by Lambda.
+  Request: CreateFunctionCommand
+  Check: lambda.amazonaws.com can assume the role
+`);
   });
 });

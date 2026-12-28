@@ -63,10 +63,10 @@ Before it changes any resource, each `deploy` and `destroy` takes an exclusive h
 - **On Ctrl-C** (`SIGINT` or `SIGTERM`), the process clears the hold and then exits, so a re-run starts at once.
 - **On a crash** (`SIGKILL`, power loss, out of memory), the renewals stop and the lease expires within 60 seconds.
 
-A second run on the same stage waits while another execution holds it, and prints the holder once:
+A second run on the same stage waits until the other run finishes, and says so:
 
 ```txt [Terminal]
-! waiting for execution 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c to finish
+Waiting for another run to finish
 ```
 
 The waiting run takes the hold when the holder clears it, or when the lease that it read expires without a renewal. A live holder keeps renewing, so the waiting run waits for as long as the holder runs. Nothing needs to be cleared by hand.
