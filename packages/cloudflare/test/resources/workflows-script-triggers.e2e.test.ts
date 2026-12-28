@@ -230,10 +230,7 @@ describeE2e("WorkflowsScriptTriggers", () => {
 
   it("declares the triggers again when their workflow is replaced", async () => {
     writeProject({ triggers: simple, jurisdiction: "us" });
-    const ids = [
-      "cloudflare:workflow:build",
-      "cloudflare:workflow:audit",
-    ];
+    const ids = ["cloudflare:workflow:build", "cloudflare:workflow:audit"];
     const override = ids.flatMap((id) => ["--override-loss-protection", id]);
     const { nodes } = await project.plan([
       ...ids.flatMap((id) => ["--replace", id]),
