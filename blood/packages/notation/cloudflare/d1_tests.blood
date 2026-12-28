@@ -1,0 +1,60 @@
+namespace notation.cloudflare
+
+test "a Worker and its database tags depend on the same D1 output" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let db = d1_database(
+                id: "database:orders", name: "shop--dev--orders", jurisdiction: .Some(.Eu),
+                primary_location_hint: .Some(.Weur), read_replication_mode: .Some(.Auto),
+            )
+            db.tags("tags:orders", [("team", "orders")])
+            let _ = worker("orders", .File("orders.mjs"), .{
+                compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                bindings: [("DB", .D1(db))], url: false,
+            })
+        }
+        let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        let db = manifest.resources.find({ r => r.id == "database:orders" }) ?? fail std.NotFound {}
+        assert db.kind == "cloudflare/d1/D1Database"
+        assert db.params.get("ReadReplicationMode")? == notation.value("auto")
+        assert db.params.get("Jurisdiction")? == notation.value("eu")
+        assert db.params.get("PrimaryLocationHint")? == notation.value("weur")
+        let id = notation.value(notation.output(db.id, "DatabaseId"))
+        let tags = manifest.resources.find({ r => r.id == "tags:orders" }) ?? fail std.NotFound {}
+        assert tags.params.get("DatabaseId")? == id && tags.depends_on == [db.id.clone()]
+        let script = manifest.resources.find({ r => r.id == "worker:orders" }) ?? fail std.NotFound {}
+        assert script.depends_on.contains(db.id)
+        let entries = notation.items(script.params.get("Bindings")?)
+        assert entries.len() == 1
+        assert notation.same(entries[0], object([
+            ("name", notation.value("DB")), ("type", notation.value("d1")), ("database_id", id),
+        ]))
+    }
+}
+
+priv layer Env.Database: Env {
+    fn invoke(binding: str, operation: str, payload: str) -> str {
+        assert binding == "DB" && operation == "d1-query"
+        let request = std.json.Value.parse(payload) ?? .Null
+        if notation.at(request, "query") == notation.value("SELECT ? AS id") {
+            assert notation.at(request, "args").encode() == "[42]"
+            assert notation.at(request, "allowReplicas") == notation.value(true)
+            return r#"[{"id":42}]"#
+        }
+        ""
+    }
+}
+
+@derive(std.Json)
+priv struct OrderRow {
+    priv id: u64
+}
+
+test "D1 binds arguments separately and decodes rows" {
+    provide { Env.Database } {
+        let rows = d1_query<OrderRow>("DB", "SELECT ? AS id", [notation.value(42u64)], true)?
+        assert rows.len() == 1 && rows[0].id == 42
+        assert (try d1_query<OrderRow>("DB", "invalid")) is .Err(_)
+    }
+}

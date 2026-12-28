@@ -16,6 +16,7 @@ pub enum Binding {
     Service(str)
     DurableObject(DurableObject)
     Kv(Namespace)
+    D1(D1Database)
     R2(Bucket)
     StoreSecret(StoredSecret)
     WorkerLoader
@@ -67,6 +68,9 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             ])),
             .Kv(ns) => result.bindings.push(binding("kv_namespace", name, [
                 ("namespace_id", notation.value(notation.output(ns.id.text(), "NamespaceId"))),
+            ])),
+            .D1(db) => result.bindings.push(binding("d1", name, [
+                ("database_id", notation.value(db.database_id())),
             ])),
             .R2(bucket) => {
                 let fields: Vec<(str, std.json.Value)> = [

@@ -40,6 +40,17 @@ pub fn store_secret(name: str) -> str needs { Env } {
     Env.invoke(name, "secret", "")
 }
 
+/// Executes a prepared statement and decodes its rows. Set allow_replicas
+/// only for reads that can use a replica without a previous session bookmark.
+pub fn d1_query<T: std.Json>(
+    name: str, query: str, args: Vec<std.json.Value> = [], allow_replicas: bool = false,
+) -> Vec<T> needs { Env } fails { BadBinding } {
+    let request = object([
+        ("query", notation.value(query)), ("args", notation.value(args)), ("allowReplicas", notation.value(allow_replicas)),
+    ])
+    result<Vec<T>>(name, "d1-query", request.encode())?
+}
+
 pub fn kv_get(name: str, key: str, cache_ttl: Option<u64> = .None) -> Option<str> needs { Env } fails { BadBinding } {
     let request = object([("key", notation.value(key)), ("cacheTtl", notation.value(cache_ttl))])
     result<Option<str>>(name, "kv-get", request.encode())?
