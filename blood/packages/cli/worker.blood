@@ -199,6 +199,26 @@ async function invoke(binding, action, payload, env) {
         return "";
       }
     }
+    case "queue-send": {
+      const { body, delaySeconds } = JSON.parse(payload);
+      try {
+        await binding.send(body, { contentType: "json", delaySeconds });
+        return "";
+      } catch (error) {
+        return error.message || "Queue send failed";
+      }
+    }
+    case "d1-query": {
+      const { query, args, allowReplicas } = JSON.parse(payload);
+      try {
+        const db = allowReplicas ? binding.withSession("first-unconstrained") : binding;
+        const statement = db.prepare(query);
+        const { results } = await (args.length ? statement.bind(...args) : statement).all();
+        return JSON.stringify(results);
+      } catch (error) {
+        return JSON.stringify(error.message);
+      }
+    }
     case "kv-invalid": throw new Error("Unexpected value in KV");
     case "kv-get": {
       const { key, cacheTtl } = JSON.parse(payload);
@@ -318,6 +338,15 @@ async function run(request, env, handler, ctx, message) {
 
 priv fn js_method(symbol: str, handler: notation.Function) -> str {
     if handler.method is .Some(method) {
+        if method.name == "queue" {
+            return """
+  async queue(batch) {
+    const messages = batch.messages.map(({ id, timestamp, attempts, body }) => ({ id, timestamp, attempts, body }));
+    await run(null, this.env, "$symbol", this.ctx, { body: JSON.stringify({ queue: batch.queue, messages }) });
+  }
+
+"""
+        }
         if method.name == "tail" {
             return """
   tail(events) {

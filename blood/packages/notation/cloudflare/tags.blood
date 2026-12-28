@@ -1,0 +1,37 @@
+namespace notation.cloudflare
+
+// TypeScript: packages/cloudflare/src/resources/tags.ts
+
+priv fn tag_key(key: str) -> bool {
+    let n: u64 = 0
+    for c in key.chars() {
+        n += 1
+        // Cloudflare checks the Unicode category of non-ASCII characters.
+        if c >= 128 { continue }
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        if !letter && !(c >= '0' && c <= '9') && c != '_' && c != '.' && c != '-' { return false }
+    }
+    n >= 1 && n <= 256
+}
+
+priv fn tag_value(value: str) -> bool {
+    let n: u64 = 0
+    for c in value.chars() {
+        if c == 0 { return false }
+        n += 1
+    }
+    n <= 1024
+}
+
+priv fn tag_fields(id: str, tags: Vec<(str, str)>) -> std.json.Value needs { notation.Infra } {
+    if tags.is_empty() || tags.len() > 25 { notation.Infra.refuse("Give $id 1 to 25 tags") }
+    let fields: Map<str, str> = Map.new()
+    for (key, value) in tags {
+        if !tag_key(key) || fields.contains(key) {
+            notation.Infra.refuse("Give each tag of $id a distinct key of 1 to 256 letters, digits, underscores, periods or hyphens")
+        }
+        if !tag_value(value) { notation.Infra.refuse("A tag of $id can have up to 1024 characters and no null character") }
+        fields.insert(key.clone(), value.clone())
+    }
+    notation.value(fields)
+}

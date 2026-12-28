@@ -38,12 +38,12 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
     let write = call(i, "PUT")?
     let name = i.text("BucketName")
     if i.kind == CORS {
-        return notation.cloudflare.r2_bucket.claim(check, write,
+        return notation.cloudflare.claim(check, write,
             "The bucket $name already has a CORS policy. Declare all rules in a single policy.",
             { _ => false }, ["10059"],
         )?
     }
-    notation.cloudflare.r2_bucket.claim(check, write,
+    notation.cloudflare.claim(check, write,
         "The bucket $name already has lock rules. Removing a rule unlocks its objects immediately.",
         no_locks,
     )?

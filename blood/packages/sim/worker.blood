@@ -23,7 +23,7 @@ priv fn worker_env(manifest: notation.Manifest, script: str) -> Map<str, std.jso
             let .Some(item) = items.at_view(i) else { continue }
             let .Some(name) = notation.at(item, "name").as_str() else { continue }
             let kind = notation.at(item, "type").as_str() ?? ""
-            if kind == "kv_namespace" || kind == "json" || kind == "plain_text"
+            if kind == "queue" || kind == "kv_namespace" || kind == "json" || kind == "plain_text"
                 || kind == "service" || kind == "durable_object_namespace" {
                 result.insert(name, item.to_owned())
             }

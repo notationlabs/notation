@@ -92,16 +92,6 @@ priv fn access_duration(text: str) -> bool {
     true
 }
 
-priv fn access_list_id(text: str) -> bool {
-    if text.len() != 36 { return false }
-    for i in 0..36 {
-        if i == 8 || i == 13 || i == 18 || i == 23 {
-            if text.byte(i) != '-' { return false }
-        } else if !std.text.is_ascii_hexdigit(text.byte(i)) { return false }
-    }
-    true
-}
-
 priv fn approval_group(group: ApprovalGroup) -> std.json.Value needs { notation.Infra } {
     let count = group.approvals_needed
     if count == 0 { notation.Infra.refuse("An Access approval group needs at least one approval") }
@@ -113,7 +103,7 @@ priv fn approval_group(group: ApprovalGroup) -> std.json.Value needs { notation.
             ("email_addresses", notation.value(emails))
         },
         .EmailList(id) => {
-            if !access_list_id(id) { notation.Infra.refuse("Give the approval group the UUID of a Gateway email list") }
+            if !uuid(id) { notation.Infra.refuse("Give the approval group the UUID of a Gateway email list") }
             ("email_list_uuid", notation.value(id))
         },
     }

@@ -25,18 +25,13 @@ pub struct NotificationRule {
 }
 
 pub enum NotificationTarget {
-    Queue(notation.Output)
+    Queue(Queue)
     Id(str)
 }
 
 priv fn notification_queue(target: NotificationTarget) -> std.json.Value needs { notation.Infra } {
     match target {
-        .Queue(output) => {
-            if output.of.name != "QueueId" {
-                notation.Infra.refuse("Pass the output of notation.cloudflare.queue as the notification target")
-            }
-            notation.value(output)
-        },
+        .Queue(q) => notation.value(q.queue_id()),
         .Id(id) => {
             let queue = r2_event_notification.queue_id(id)
             let valid = queue.len() == 32

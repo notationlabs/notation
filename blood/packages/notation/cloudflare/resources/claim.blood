@@ -1,0 +1,48 @@
+namespace notation.cloudflare
+
+/// The PUTs that create settings can also overwrite someone else's
+/// settings. Check ownership on every attempt, including after propagation
+/// delays. An unanswered GET cannot have created the resource.
+pub fn claim(
+    check: Call,
+    change: Call,
+    conflict: str,
+    empty: fn(std.json.Value) -> bool,
+    missing: Vec<str> = [],
+    pending: Option<str> = .Some("10006"),
+    match_etag: bool = false,
+) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+    for attempt in 0..notation.MAX_OPERATION_ATTEMPTS {
+        let retry = attempt + 1 < notation.MAX_OPERATION_ATTEMPTS
+        let request = change.clone()
+        let previous: Option<std.json.Value> = match (try ask(check)) {
+            .Ok(value) => .Some(value.clone()),
+            .Err(error) if missing.contains(error.code) => .None,
+            .Err(error) if retry && pending == .Some(error.code.clone()) => {
+                Client.wait(2000)
+                continue
+            },
+            .Err(error) => fail .Refused(error.fault.message()),
+        }
+        if previous is .Some(value) {
+            if !empty(value) { fail .Refused(conflict.clone()) }
+            if match_etag {
+                let etag = notation.at(value, "etag").as_str() ?? ""
+                if etag.is_empty() || etag.contains("\r") || etag.contains("\n") {
+                    fail .Refused("Cloudflare did not return a valid ETag for the tags")
+                }
+                request.headers.push("If-Match: $etag")
+            }
+        }
+        let _ = ask(request) catch {
+            Failure { code, .. } if retry && pending == .Some(code.clone()) => {
+                Client.wait(2000)
+                continue
+            },
+            Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
+            Failure { fault, .. } => fail fault,
+        }
+        return Map.new()
+    }
+    fail .Refused("The resource is unavailable")
+}

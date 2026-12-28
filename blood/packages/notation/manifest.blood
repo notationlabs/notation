@@ -66,6 +66,9 @@ pub struct Manifest {
     pub functions: Vec<Function> = []
     @std.Json(omit_empty)
     pub namespaces: Map<str, notation.cloudflare.DurableObjectOptions> = Map.new()
+    /// Only workflows bound by a Worker enter the graph, once the CLI knows the host.
+    @std.Json(omit_empty)
+    pub workflows: Map<str, Resource> = Map.new()
 }
 
 /// A function of the app. The program that runs it is written from this.

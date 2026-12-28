@@ -2,7 +2,7 @@ namespace notation.cli
 
 // TypeScript: packages/reconciler/src/{apply-graph,delete-graph}.ts
 
-/// A bucket setting or a Worker's triggers can require a read before a
+/// Tags, bucket settings and Worker triggers can require a read before a
 /// write. Serialize the check and write together for each name. A computed
 /// name could match any earlier one, so its write waits for all of them.
 priv struct SettingChanges {
@@ -45,6 +45,8 @@ priv fn apply_jobs(
 ) -> Vec<Job> needs { Cloud } fails { PlanError } {
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
+    let queues = SettingChanges { field: "QueueId" }
+    let databases = SettingChanges { field: "DatabaseId" }
     let buckets = SettingChanges { field: "BucketName" }
     let triggers = SettingChanges { field: "ScriptName" }
     let changes: Map<str, u64> = Map.new()
@@ -76,6 +78,16 @@ priv fn apply_jobs(
                 buckets.chain(mut job, i, resource.params)
                 if record_of(records, id) is .Some(old) {
                     buckets.previous(mut job, i, old)
+                }
+            } else if resource.kind == "cloudflare/queues/QueueTags" || resource.kind == "cloudflare/queues/QueueConsumer" {
+                queues.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    queues.previous(mut job, i, old)
+                }
+            } else if resource.kind == "cloudflare/d1/D1DatabaseTags" {
+                databases.chain(mut job, i, resource.params)
+                if record_of(records, id) is .Some(old) {
+                    databases.previous(mut job, i, old)
                 }
             } else if resource.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
                 triggers.chain(mut job, i, resource.params)
@@ -185,6 +197,8 @@ priv fn delete_jobs(
         }
     }
     let jobs: Vec<Job> = []
+    let queues = SettingChanges { field: "QueueId" }
+    let databases = SettingChanges { field: "DatabaseId" }
     let buckets = SettingChanges { field: "BucketName" }
     let triggers = SettingChanges { field: "ScriptName" }
     let index: Map<str, u64> = Map.new()
@@ -200,6 +214,10 @@ priv fn delete_jobs(
         }
         if bucket_setting(record.kind) {
             buckets.previous(mut job, i, record)
+        } else if record.kind == "cloudflare/queues/QueueTags" || record.kind == "cloudflare/queues/QueueConsumer" {
+            queues.previous(mut job, i, record)
+        } else if record.kind == "cloudflare/d1/D1DatabaseTags" {
+            databases.previous(mut job, i, record)
         } else if record.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
             triggers.previous(mut job, i, record)
         }

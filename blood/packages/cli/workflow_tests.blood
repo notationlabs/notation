@@ -1,0 +1,124 @@
+namespace notation.cli
+
+priv layer WorkflowAccount: notation.cloudflare.Provider {
+    fn account_id() -> str { "account" }
+}
+
+priv fn workflow_app() needs { notation.cloudflare.Infra } {
+    let report = notation.cloudflare.workflow(
+        id: "order-report", class_name: "OrderReport", schedules: ["0 9 * * MON"],
+        steps: .Some(50), concurrency: .Some(3), jurisdiction: .Some(.Eu),
+        success_retention: .Some(.Duration("12 hours")), error_retention: .Some(.Milliseconds(60_000)),
+    )
+    let _ = notation.cloudflare.workflow(id: "unused", class_name: "Unused")
+    let date = std.time.Date { year: 2026, month: 10, day: 12 }
+    let web = notation.cloudflare.worker("web", .File("web.mjs"), .{ compatibility_date: date })
+    web.add_bindings([("REPORT", .Workflow(report))])
+    let api = notation.cloudflare.worker("api", .File("api.mjs"), .{
+        compatibility_date: date,
+        bindings: [("REPORT", .Workflow(report)), ("WEB", .Service("web"))],
+    })
+    api.add_bindings([("AGAIN", .Workflow(report))])
+}
+
+test "the exporting Worker runs a workflow once under both binding names, outside a Worker cycle" {
+    let app = provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { WorkflowAccount, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            workflow_app()
+        }
+        std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+    }
+    let exports: Map<str, Vec<std.json.Value>> = Map.new()
+    exports.insert("worker:api", [notation.value("OrderReport"), notation.value("Unused")])
+    link_worker_bindings(mut app, exports)?
+    let flows = [r.clone() for r in app.resources if r.kind == "cloudflare/workflows/Workflow"]
+    assert flows.len() == 1
+    let flow = flows[0]
+    assert flow.id == "workflow:order-report"
+    assert flow.group is .Some(group) && group.kind == "Worker" && group.id == "api"
+    assert flow.depends_on == ["worker:api"]
+    assert flow.params.get_cloned("AccountId") == .Some(notation.value("account"))
+    assert flow.params.get_cloned("ScriptName") == .Some(notation.value(notation.output("worker:api", "ScriptName")))
+    assert flow.params.get_cloned("ScriptVersionId") == .Some(notation.value(notation.optional_output("worker:api", "VersionId")))
+
+    let graph = provider_graph(app)
+    let config = declaration(graph, flow.id)?
+    assert config.dependencies.get_cloned("script") == .Some("worker:api")
+    assert notation.same(notation.value(config.params), std.json.Value.parse(r#"{
+        "WorkflowName":"shop--dev--order-report","ClassName":"OrderReport",
+        "Schedules":[{"cron":"0 9 * * MON"}],"Limits":{"steps":50},"Concurrency":{"limit":3},
+        "DefaultRetention":{"success_retention":"12 hours","error_retention":60000},"Jurisdiction":"eu"
+    }"#)?)
+    let api = declaration(graph, "worker:api")?
+    assert notation.same(api.params.get_cloned("Bindings") ?? .Null, std.json.Value.parse(r#"[
+        {"name":"REPORT","type":"workflow","workflow_name":"shop--dev--order-report","class_name":"OrderReport"},
+        {"name":"AGAIN","type":"workflow","workflow_name":"shop--dev--order-report","class_name":"OrderReport"}
+    ]"#)?)
+    let web = declaration(app, "worker:web")?
+    assert web.depends_on.contains(api.id)
+    assert !fixed_edges(web).contains(api.id)
+    assert !web.depends_on.contains(flow.id)
+    assert !api.depends_on.contains(flow.id)
+    let bindings = notation.items(web.params.get_cloned("Bindings") ?? .Null)
+    assert bindings.len() == 1
+    assert notation.same(bindings[0], notation.cloudflare.object([
+        ("name", notation.value("REPORT")), ("type", notation.value("workflow")),
+        ("workflow_name", notation.value("shop--dev--order-report")), ("class_name", notation.value("OrderReport")),
+        ("script_name", notation.value(notation.output(api.id, "ScriptName"))),
+    ]))
+    provide { Cloud.Fake } {
+        let units = deploy_units(app)?
+        assert units.any({ unit => unit.members.contains(api.id) && unit.members.contains(web.id) && !unit.members.contains(flow.id) })
+    }
+}
+
+test "exactly one Worker must bind the workflow and export its class" {
+    let app = provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { WorkflowAccount, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            workflow_app()
+        }
+        std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+    }
+    let exports: Map<str, Vec<std.json.Value>> = Map.new()
+    exports.insert("worker:other", [notation.value("OrderReport")])
+    let missing = try link_worker_bindings(mut app, exports)
+    assert missing is .Err(e) && e.message.contains("No Worker that binds workflow:order-report exports OrderReport")
+    exports.insert("worker:web", [notation.value("OrderReport")])
+    exports.insert("worker:api", [notation.value("OrderReport")])
+    let both = try link_worker_bindings(mut app, exports)
+    assert both is .Err(e) && e.message.contains("export OrderReport and bind workflow:order-report")
+}
+
+test "a workflow and a Durable Object with the same ID can move between Workers independently" {
+    let app = provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { WorkflowAccount, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let flow = notation.cloudflare.workflow(id: "jobs", class_name: "Process")
+            let jobs = notation.cloudflare.durable_object(id: "jobs", class_name: "Jobs")
+            for id in ["left", "right"] {
+                let _ = notation.cloudflare.worker(id, .File("$id.mjs"), .{
+                    compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                    bindings: [("PROCESS", .Workflow(flow)), ("JOBS", .DurableObject(jobs))],
+                })
+            }
+        }
+        std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+    }
+    for host in ["worker:left", "worker:right"] {
+        let wanted = app.clone()
+        let exports: Map<str, Vec<std.json.Value>> = Map.new()
+        exports.insert("worker:left", [notation.value("Jobs")])
+        exports.insert("worker:right", [])
+        let names = exports.get_cloned(host) ?? []
+        names.push(notation.value("Process"))
+        exports.insert(host.clone(), move names)
+        link_worker_bindings(mut wanted, exports)?
+        let flow = declaration(wanted, "workflow:jobs")?
+        assert flow.depends_on == [host.clone()]
+        let config = declaration(provider_graph(wanted), flow.id)?
+        assert notation.same(notation.value(config.params), std.json.Value.parse(r#"{"WorkflowName":"shop--dev--jobs","ClassName":"Process"}"#)?)
+        let left = declaration(wanted, "worker:left")?
+        let objects = notation.items(left.params.get_cloned("DurableObjectNamespaces") ?? .Null)
+        assert objects.len() == 1
+        assert notation.at(objects[0], "className").as_str() == .Some("Jobs")
+    }
+}

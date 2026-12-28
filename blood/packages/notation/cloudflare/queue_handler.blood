@@ -1,0 +1,67 @@
+namespace notation.cloudflare
+
+@derive(std.Json)
+pub struct QueueMessage<T> {
+    pub id: str
+    pub timestamp: str
+    pub attempts: u64
+    pub body: T
+}
+
+@derive(std.Json)
+pub struct QueueBatch<T> {
+    pub queue: str
+    pub messages: Vec<QueueMessage<T>>
+}
+
+@derive(std.Json, notation.Error)
+pub struct QueueSendError {
+    pub name: str
+    pub message: str
+}
+
+/// Sends one JSON message. An explicit delay overrides the queue's delivery delay.
+pub fn queue_send<T: std.Json>(name: str, body: T, delay_seconds: Option<u64> = .None) needs { Env } fails { QueueSendError } {
+    if delay_seconds is .Some(seconds) && seconds > 86_400 {
+        fail QueueSendError { name: name.clone(), message: "Use a delay of 0 to 86400 seconds" }
+    }
+    let payload: Map<str, std.json.Value> = Map.new()
+    payload.insert("body", notation.value(body))
+    if delay_seconds is .Some(seconds) { payload.insert("delaySeconds", notation.value(seconds)) }
+    let message = Env.invoke(name, "queue-send", std.json.encode(payload))
+    if !message.is_empty() { fail QueueSendError { name: name.clone(), message } }
+}
+
+/// A successful return acknowledges the whole batch. A failure retries it.
+@deriver(
+    derive_queue_handler,
+    outputs: ["fn {T}.queue", "fn {T}.handle"],
+    uses: [
+        notation.Infra, notation.Reply, notation.Request, notation.Response,
+        notation.BadRequest, notation.read_body, notation.replied_nothing,
+        notation.failed, notation.signature, std.Option, Provider, Method, declare_queue_handler, QueueBatch,
+    ],
+)
+pub trait QueueHandler {}
+
+pub fn derive_queue_handler(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let info = std.meta.def_info(s, s.target)
+    let .Fn { sig, .. } = info.shape else { return .Refuse { field: "", reason: "QueueHandler goes on a function" } }
+    if sig.params.len() != 1 || std.meta.instance_item(s, sig.params[0].ty, "notation.cloudflare.QueueBatch").is_none()
+        || !(std.meta.ty_node(s, sig.return_type) is .Unit) {
+        return .Refuse { field: "", reason: "A queue handler takes a QueueBatch and returns nothing" }
+    }
+    try {
+        notation.derive_function(s, .{
+            name: "queue", declare: "notation.cloudflare.declare_queue_handler", handle: "notation.cloudflare.Method",
+            typed_handle: false, provider: "notation.cloudflare.Provider", options: "",
+            services: ["notation.cloudflare.Env"],
+        })?
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
+pub fn declare_queue_handler(_default_id: str, signature: notation.Signature) -> Method needs { Infra } {
+    Method { name: "queue", signature: signature.clone() }
+}

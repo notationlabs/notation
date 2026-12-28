@@ -1,0 +1,70 @@
+namespace notation.cloudflare
+
+test "Worker producers bind the queue name while tags and R2 use the ID" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let jobs = queue(id: "queue:jobs", name: "jobs")
+            jobs.tags("tags:jobs", [("team", "shop")])
+            let bucket = r2_bucket(id: "uploads", name: "uploads")
+            bucket.event_notification("notify", .Queue(jobs), [.{ actions: [.PutObject] }])
+            let producer = worker("producer", .File("worker.mjs"), .{
+                compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                bindings: [("JOBS", .Queue(jobs))], url: false,
+            })
+            let failed = queue(id: "queue:failed", name: "failed")
+            let _ = jobs.consumer("consumer:jobs", .{
+                target: .Worker(producer.script_name()), dead_letter_queue: .Some(.Queue(failed)), max_retries: .Some(0),
+            })
+        }
+        let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        for id in ["tags:jobs", "notify", "consumer:jobs"] {
+            let item = manifest.resources.find({ r => r.id == id }) ?? fail std.NotFound {}
+            assert item.depends_on.contains("queue:jobs")
+            assert item.params.get("QueueId")? == notation.value(notation.output("queue:jobs", "QueueId"))
+        }
+        let consumer = manifest.resources.find({ r => r.id == "consumer:jobs" }) ?? fail std.NotFound {}
+        assert consumer.params.get("ScriptName")? == notation.value(notation.output("worker:producer", "ScriptName"))
+        assert consumer.params.get("DeadLetterQueue")? == notation.value(notation.output("queue:failed", "QueueName"))
+        assert consumer.depends_on.contains("worker:producer") && consumer.depends_on.contains("queue:failed")
+        assert consumer.params.get("MaxRetries")? == notation.value(0u64)
+        let script = manifest.resources.find({ r => r.id == "worker:producer" }) ?? fail std.NotFound {}
+        assert script.depends_on.contains("queue:jobs")
+        let entries = notation.items(script.params.get("Bindings")?)
+        assert entries.len() == 1
+        assert notation.same(entries[0], object([
+            ("name", notation.value("JOBS")), ("type", notation.value("queue")),
+            ("queue_name", notation.value(notation.output("queue:jobs", "QueueName"))),
+        ]))
+    }
+}
+
+priv layer Env.Outbox: Env {
+    fn invoke(binding: str, operation: str, payload: str) -> str {
+        assert operation == "queue-send"
+        if binding == "FAILED" { return "Queue unavailable" }
+        let sent = std.json.Value.parse(payload) ?? .Null
+        assert binding == "JOBS" && notation.at(sent, "body") == notation.value("job-1")
+        assert notation.at(sent, "delaySeconds") == notation.value(0u64)
+        ""
+    }
+}
+
+@derive(QueueHandler)
+pub fn forward_jobs(batch: QueueBatch<str>) needs { Env } fails { QueueSendError } {
+    for message in batch.messages {
+        queue_send("JOBS", message.body, .Some(0))?
+    }
+}
+
+test "queue handlers decode batches and propagate send failures" {
+    provide { Env.Outbox } {
+        let request = notation.Request {
+            body: r#"{"queue":"input","messages":[{"id":"abc","timestamp":"2026-01-01T00:00:00Z","attempts":1,"body":"job-1"}]}"#,
+        }
+        assert forward_jobs.handle(request) is .Ok(_)
+        assert forward_jobs.handle(notation.Request { body: "{}" }) is .Failed(_)
+        assert (try queue_send("FAILED", "job-1")) is .Err(e) && e.message == "Queue unavailable"
+        assert (try queue_send("JOBS", "job-1", .Some(86401))) is .Err(_)
+    }
+}
