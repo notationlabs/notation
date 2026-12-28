@@ -5,13 +5,7 @@ import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
-import {
-  graph,
-  buildFiles,
-  sources,
-  bloodStateless,
-  bloodGraph,
-} from "./graph";
+import { graph, buildFiles, bloodStateless, bloodGraph } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { defaultLogger } from "./logger";
@@ -223,7 +217,6 @@ program
 program
   .command("graph")
   .addOption(new Option("--files").hideHelp())
-  .addOption(new Option("--sources").hideHelp())
   .addOption(
     new Option("--providers <mode>").choices(["plan", "apply"]).hideHelp(),
   )
@@ -237,10 +230,6 @@ program
     "Print the resource graph as JSON, then read questions about params",
   )
   .action(async (options) => {
-    if (options.sources) {
-      await sources();
-      return;
-    }
     if (options.files) {
       await buildFiles();
       return;

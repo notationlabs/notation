@@ -36,9 +36,34 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("bound") {
+        let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
+            compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+            url: false, bindings: [("PAYMENT", .Secret(key))],
+        })
+        return
+    }
+    if edits.contains("tracked") {
+        let _ = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.dotenv(id: "file", key: "TOKEN", path: ".env", track: .Some(.Scrypt))
+        let _ = notation.env(id: "lazy", key: "MISSING", version: .Some("v1"))
+        return
+    }
+    if edits.contains("writers") {
+        if edits.contains("mixed") { notation.file("example", "package.blood") }
+        let input = notation.env(id: "input", key: "PAYMENT")
+        let token = notation.dotenv_secret(.Random(32), id: "generated", path: ".env", key: "RANDOM")
+        let _ = notation.dotenv_secret(.Initial(token), id: "copy", path: ".env", key: "COPY")
+        let _ = notation.dotenv_secret(.Value(input), id: "sync", path: ".env", key: "SYNC")
+        return
+    }
     if edits.contains("inf") {
         let options = notation.Infisical { id: "token", project_id: "project", environment: "dev", path: "web/", key: "API" }
-        if edits.contains("stateless") {
+        if edits.contains("copy") {
+            let token = notation.infisical(options)
+            let _ = notation.dotenv_secret(.Value(token), id: "copy", path: ".env", key: "COPY")
+        } else if edits.contains("stateless") {
             let _ = notation.infisical_secret(.Random(24), options)
         } else {
             let _ = notation.infisical(options)

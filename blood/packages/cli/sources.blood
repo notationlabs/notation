@@ -29,6 +29,7 @@ pub struct Revision {
 
 pub shareable service Sources {
     fn infisical() -> Infisical fails { EngineError }
+    fn prefetch(source: Source) fails { EngineError }
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
     fn load(source: Source, revision: str) -> str fails { EngineError }
 }
@@ -42,12 +43,16 @@ priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError }
 
 pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let execution: str = source_execution()?
-    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_users()
-    defer drop_users(move hashes)
+    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_strings()
+    defer drop_strings(move hashes)
     let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = new_items()
     defer drop_items(move items)
     let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = new_login()
     defer drop_login(move auth)
+
+    fn prefetch(source: Source) fails { EngineError } {
+        let _ = read_op(items, source, true)?
+    }
 
     fn infisical() -> Infisical fails { EngineError } {
         inf_client(env, auth)?
@@ -112,12 +117,12 @@ priv fn tracked(
 ) -> str fails { EngineError } {
     if value.is_empty() { fail EngineError { message: "Empty credential" } }
     let track = source.field("track")
-    if track != "scrypt" { return track_revision(track, key, source.salt, value)? }
+    if track != "scrypt" { return track_revision(source, key, value)? }
     let input = "${source.salt}\0$value"
     let id = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
     std.sync.Shared.with_mutex(hashes) { mut cache =>
         if cache.get_cloned(id) is .Some(digest) { return digest }
-        let digest = track_revision(track, key, source.salt, value)?
+        let digest = track_revision(source, key, value)?
         cache.insert(id.clone(), digest.clone())
         digest
     }

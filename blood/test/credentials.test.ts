@@ -1,97 +1,336 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import {
+  chmod,
+  link,
+  readFile,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { parseEnv } from "node:util";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
 import { Project } from "./helpers/project";
 
 const deploy = ["deploy", "--live", "--no-compile"];
 
-test.each(engines)("1Password creation and shared item reads with %s", async (engine) => {
+test.each(engines)(
+  "1Password creation and shared item reads with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    const env = {
+      OP_SAMPLE: "synthetic-credential",
+      ...(engine === "blood" && native),
+    };
+    const args = [...deploy, ...using(engine)];
+    for (const app of ["stateless op-write", "stateless op-write"]) {
+      const result = await project.ok(args, { app, env });
+      expect(JSON.stringify(result)).not.toContain(env.OP_SAMPLE);
+    }
+    const calls = await readFile(join(project.dir, "calls"), "utf8");
+    expect(calls.match(/item create/g)).toHaveLength(1);
+    expect(calls).not.toContain(env.OP_SAMPLE);
+    await writeFile(join(project.dir, "calls"), "");
+    const read = await project.ok(args, { app: "op-read", env });
+    expect(JSON.stringify(read)).not.toContain(env.OP_SAMPLE);
+    const lookups = await readFile(join(project.dir, "calls"), "utf8");
+    expect(lookups.match(/item get/g)).toHaveLength(1);
+    const records = project.records();
+    expect(records.map((r) => r.output.revision)).toEqual([
+      "version:abc:1",
+      "version:abc:1",
+    ]);
+    expect(JSON.stringify(records)).not.toContain(env.OP_SAMPLE);
+  },
+);
+
+test.each(engines)(
+  "Infisical reads, login caching and generation with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    const logins: string[] = [];
+    let saved = "";
+    let creates = 0;
+    let pinnedId = "id";
+    const pinned: string[] = [];
+    await project.write(
+      "curl",
+      `#!/bin/sh
+echo "$@" >> curl.args
+exec "${inject("curl")}" "$@"
+`,
+    );
+    await chmod(join(project.dir, "curl"), 0o700);
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url!, "http://localhost");
+      const send = (data: unknown) => res.end(JSON.stringify(data));
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (
+        url.pathname === "/oidc" &&
+        req.headers.authorization === "Bearer oidc-request"
+      ) {
+        return send({ value: "synthetic-jwt" });
+      }
+      if (url.pathname.endsWith("/login")) {
+        const login = JSON.parse(body);
+        logins.push(login.clientSecret ?? login.jwt);
+        return send({ accessToken: "synthetic-access", expiresIn: 60 });
+      }
+      if (req.headers.authorization !== "Bearer synthetic-access") {
+        res.statusCode = 403;
+        return send({ message: "denied" });
+      }
+      if (req.method === "POST") {
+        creates++;
+        saved = JSON.parse(body).secretValue;
+      }
+      if (!saved) {
+        res.statusCode = 404;
+        return send({ message: "Secret not found" });
+      }
+      const expanded =
+        url.searchParams.get("expandSecretReferences") === "true";
+      const value =
+        expanded && url.pathname.endsWith("/OTHER") ? "expanded" : saved;
+      const version = url.searchParams.get("version");
+      if (version) pinned.push(version);
+      return send({
+        secret: {
+          id: version ? pinnedId : "id",
+          version: 7,
+          secretKey: "API",
+          secretValue: value,
+        },
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const env = {
+      INFISICAL_DOMAIN: origin,
+      PATH: `${project.dir}:${process.env.PATH}`,
+      ...(engine === "blood" && native),
+    };
+    try {
+      const args = [...deploy, ...using(engine)];
+      for (let i = 0; i < 2; i++) {
+        await project.ok(args, {
+          app: "stateless inf",
+          env: { ...env, INFISICAL_TOKEN: "synthetic-access" },
+        });
+      }
+      expect(creates).toBe(1);
+      expect(saved).toMatch(/^[a-zA-Z0-9_-]{32}$/);
+      for (const auth of [
+        {
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_ID: "id",
+          INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET: "synthetic-client",
+        },
+        {
+          INFISICAL_IDENTITY_ID: "id",
+          ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/oidc`,
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-request",
+        },
+      ]) {
+        const result = await project.ok(args, {
+          app: "inf",
+          env: { ...env, ...auth },
+        });
+        const records = project.records();
+        expect(records.map((r) => r.output.revision)).toEqual([
+          expect.stringMatching(/^exec:/),
+          "version:id:7",
+        ]);
+        for (const secret of [
+          saved,
+          "synthetic-jwt",
+          "synthetic-client",
+          "synthetic-access",
+        ]) {
+          expect(JSON.stringify([result, records])).not.toContain(secret);
+        }
+      }
+      expect(logins).toEqual(["synthetic-client", "synthetic-jwt"]);
+      execFileSync("git", ["init", "-q"], { cwd: project.dir });
+      await project.write(".gitignore", ".env\n");
+      const options = {
+        app: "stateless inf copy",
+        env: { ...env, INFISICAL_TOKEN: "synthetic-access" },
+      };
+      pinnedId = "replaced";
+      const failure = await project.run(args, options);
+      expect(failure.code).not.toBe(0);
+      expect(JSON.stringify(failure)).not.toContain(saved);
+      pinnedId = "id";
+      await project.ok(args, options);
+      expect(pinned).toEqual(["7", "7"]);
+      expect(
+        parseEnv(await readFile(join(project.dir, ".env"), "utf8")).COPY,
+      ).toBe(saved);
+      if (engine === "blood") {
+        const argv = await readFile(join(project.dir, "curl.args"), "utf8");
+        for (const secret of [
+          saved,
+          "synthetic-client",
+          "synthetic-access",
+          "synthetic-jwt",
+          "oidc-request",
+        ]) {
+          expect(argv).not.toContain(secret);
+        }
+      }
+    } finally {
+      server.close();
+    }
+  },
+);
+
+const native = { NOTATION_TYPESCRIPT_CLI: "/no-node" };
+
+test("1Password errors omit command output", async () => {
   await using project = await Project.create();
-  const env = { OP_SAMPLE: "synthetic-credential" };
-  const args = [...deploy, ...using(engine)];
-  for (const app of ["stateless op-write", "stateless op-write", "op-read"]) {
-    const result = await project.ok(args, { app, env });
-    expect(JSON.stringify(result)).not.toContain(env.OP_SAMPLE);
-  }
-  const calls = await readFile(join(project.dir, "calls"), "utf8");
-  expect(calls.match(/item create/g)).toHaveLength(1);
-  expect(calls).not.toContain(env.OP_SAMPLE);
-  const records = project.records();
-  expect(records.map((r) => r.output.revision)).toEqual([
-    "version:abc:1",
-    "version:abc:1",
-  ]);
-  expect(JSON.stringify(records)).not.toContain(env.OP_SAMPLE);
+  const env = { ...native, OP_SAMPLE: "private-error-output", OP_FAIL: "1" };
+  const result = await project.run(deploy, { app: "op-read", env });
+  expect(result.code).not.toBe(0);
+  expect(JSON.stringify(result)).not.toContain(env.OP_SAMPLE);
+  expect(
+    (await project.run(deploy, { app: "stateless op-write", env })).code,
+  ).not.toBe(0);
+  expect(await readFile(join(project.dir, "calls"), "utf8")).not.toContain(
+    "item create",
+  );
 });
 
-test.each(engines)("Infisical reads, login caching and generation with %s", async (engine) => {
-  await using project = await Project.create();
-  const logins: string[] = [];
-  let saved = "";
-  let creates = 0;
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url!, "http://localhost");
-    const send = (data: unknown) => res.end(JSON.stringify(data));
-    let body = "";
-    for await (const chunk of req) body += chunk;
-    if (url.pathname === "/oidc" && req.headers.authorization === "Bearer oidc-request") {
-      return send({ value: "synthetic-jwt" });
-    }
-    if (url.pathname.endsWith("/login")) {
-      const login = JSON.parse(body);
-      logins.push(login.clientSecret ?? login.jwt);
-      return send({ accessToken: "synthetic-access", expiresIn: 60 });
-    }
-    if (req.headers.authorization !== "Bearer synthetic-access") {
-      res.statusCode = 403;
-      return send({ message: "denied" });
-    }
-    if (req.method === "POST") {
-      creates++;
-      saved = JSON.parse(body).secretValue;
-    }
-    if (!saved) {
-      res.statusCode = 404;
-      return send({ message: "Secret not found" });
-    }
-    const expanded = url.searchParams.get("expandSecretReferences") === "true";
-    const value = expanded && url.pathname.endsWith("/OTHER") ? "expanded" : saved;
-    return send({ secret: { id: "id", version: 7, secretKey: "API", secretValue: value } });
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const env = { INFISICAL_DOMAIN: origin, PATH: process.env.PATH };
-  try {
-    const args = [...deploy, ...using(engine)];
-    for (let i = 0; i < 2; i++) {
-      await project.ok(args, {
-        app: "stateless inf",
-        env: { ...env, INFISICAL_TOKEN: "synthetic-access" },
+test.each(engines)(
+  "only the Worker write receives the credential with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write(
+      "api.mjs",
+      'export default {fetch(){return new Response("ok")}}',
+    );
+    for (const PAYMENT of ["initial-sample", "rotated-sample"]) {
+      const options = {
+        app: "bound",
+        env: {
+          PAYMENT,
+          NOTATION_TRACK_KEY: "test-key",
+          ...(engine === "blood" && native),
+        },
+      };
+      const plan = await project.ok(
+        ["plan", "--live", "--json", ...using(engine)],
+        options,
+      );
+      const result = await project.ok([...deploy, ...using(engine)], options);
+      const [worker] = project.cloud.workers.values();
+      expect(worker.version!.bindings).toContainEqual({
+        name: "PAYMENT",
+        type: "secret_text",
+        text: PAYMENT,
       });
+      expect(JSON.stringify([plan, result, project.records()])).not.toContain(
+        PAYMENT,
+      );
     }
-    expect(creates).toBe(1);
-    expect(saved).toMatch(/^[a-zA-Z0-9_-]{32}$/);
-    for (const auth of [
-      { INFISICAL_UNIVERSAL_AUTH_CLIENT_ID: "id", INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET: "synthetic-client" },
-      { INFISICAL_IDENTITY_ID: "id", ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/oidc`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: "oidc-request" },
-    ]) {
-      const result = await project.ok(args, { app: "inf", env: { ...env, ...auth } });
+  },
+);
+
+test.each(engines)(
+  "tracked sources survive a switch from %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await symlink("/bin/pwd", join(project.dir, "pwd"));
+    await symlink("/usr/bin/env", join(project.dir, "env"));
+    const app = "tracked";
+    const env = { PAYMENT: 'clé\n"🐈', NOTATION_TRACK_KEY: "sample-key" };
+    const path = join(project.dir, ".env");
+    await writeFile(path, 'TOKEN="a # token"\r\n');
+    const other = engine === "typescript" ? "blood" : "typescript";
+    for (const current of [engine, other]) {
+      const result = await project.ok([...deploy, ...using(current)], {
+        app,
+        env: {
+          ...env,
+          ...(current === "blood" && { ...native, PATH: project.dir }),
+        },
+      });
       const records = project.records();
+      const text = JSON.stringify([result, records]);
+      expect(text).not.toContain("a # token");
+      expect(text).not.toContain("clé");
+      expect(text).not.toContain(env.NOTATION_TRACK_KEY);
       expect(records.map((r) => r.output.revision)).toEqual([
-        expect.stringMatching(/^exec:/),
-        "version:id:7",
+        expect.stringMatching(/^scrypt:/),
+        "v1",
+        expect.stringMatching(/^hmac:/),
       ]);
-      for (const secret of [saved, "synthetic-jwt", "synthetic-client", "synthetic-access"]) {
-        expect(JSON.stringify([result, records])).not.toContain(secret);
-      }
+      const plan = await project.ok(
+        ["plan", "--live", "--json", ...using(other)],
+        { app, env },
+      );
+      expect(
+        JSON.parse(plan.stdout).nodes.map(
+          (n: { decision: string }) => n.decision,
+        ),
+      ).toEqual(["noop", "noop", "noop"]);
     }
-    expect(logins).toEqual(["synthetic-client", "synthetic-jwt"]);
-  } finally {
-    server.close();
-  }
+    const before = project.records();
+    await writeFile(path, "TOKEN=rotated");
+    await project.ok(deploy, { app, env: { ...native, ...env } });
+    expect(project.records()[0].output.value).not.toEqual(
+      before[0].output.value,
+    );
+    await project.ok(deploy, {
+      app,
+      env: { ...native, NOTATION_TRACK_KEY: env.NOTATION_TRACK_KEY },
+    });
+    expect(project.records()[2].output.value).toEqual(before[2].output.value);
+  },
+);
+
+test.each(engines)("dotenv writes with %s", async (engine) => {
+  await using project = await Project.create();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  const app = "stateless writers";
+  const path = join(project.dir, ".env");
+  const args = [...deploy, ...using(engine)];
+  const env = { PAYMENT: "initial # value", ...(engine === "blood" && native) };
+  expect((await project.run(args, { app, env })).code).not.toBe(0);
+  await writeFile(join(project.dir, ".gitignore"), ".env\n");
+  const first = await project.ok(args, { app, env });
+  const fields = parseEnv(await readFile(path, "utf8"));
+  expect(fields.RANDOM).toMatch(/^[\w-]{43}$/);
+  expect(fields.COPY).toBe(fields.RANDOM);
+  expect(fields.SYNC).toBe(env.PAYMENT);
+  expect(JSON.stringify(first)).not.toContain(fields.RANDOM);
+  expect((await stat(path)).mode & 0o777).toBe(0o600);
+  env.PAYMENT = "rotated";
+  await project.ok(args, { app, env });
+  expect(parseEnv(await readFile(path, "utf8"))).toEqual({
+    ...fields,
+    SYNC: "rotated",
+  });
+  await link(path, join(project.dir, "alias"));
+  expect((await project.run(args, { app, env })).code).not.toBe(0);
+});
+test("stateless drivers can ask Blood to initialise a writer and copy a credential", async () => {
+  await using project = await Project.create();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  await writeFile(join(project.dir, ".gitignore"), ".env\n");
+  const env = { PAYMENT: "sample-for-mixed" };
+  const result = await project.ok(deploy, {
+    app: "stateless writers mixed",
+    env,
+  });
+  const values = parseEnv(await readFile(join(project.dir, ".env"), "utf8"));
+  expect(values.RANDOM).toMatch(/^[\w-]{43}$/);
+  expect(values.COPY).toEqual(values.RANDOM);
+  expect(values.SYNC).toEqual(env.PAYMENT);
+  expect(JSON.stringify(result)).not.toContain(env.PAYMENT);
 });

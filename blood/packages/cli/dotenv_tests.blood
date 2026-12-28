@@ -18,7 +18,7 @@ test "dotenv edits round trip without changing other keys" {
 }
 
 test "dotenv refuses an unignored destination without loading its input" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, SilentProgress } {
         let temp = std.r#test.TempDir.with_prefix("env")?
         defer (move temp).close_quiet()
         let path = "${temp.path()}/.env"

@@ -62,6 +62,8 @@ it("agrees with Blood on tracked revisions and marker versions", async () => {
     expect(actual).toBe(revision);
     const source = resources[0] as InstanceType<typeof sources.Env>;
     const change = decideSource(source, undefined, params, { revision });
-    expect(change.output).toMatchObject({ value: { $credential: { version } } });
+    expect(change.output).toMatchObject({
+      value: { $credential: { version } },
+    });
   }
 });
