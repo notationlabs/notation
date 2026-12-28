@@ -6,16 +6,16 @@ Notation Deploy identifies every deployment as `<app>:<stage>` and reads, writes
 flowchart TD
   ENGINE["Engine (plan / deploy / destroy)"] --> SVC["State service"]
   SVC --> SQL["State.Sqlite (bsqlite -> workflows.db)"]
-  SVC --> SH["State.Shared (notation state connect)"]
+  SVC --> SH["State.Shared (curl)"]
   SVC --> FILE["State.File (.notation/fake JSON)"]
   SQL --> DB["SQLite stores table"]
-  SH --> WS["Remote coordinator (WebSocket)"]
+  SH --> WS["Remote coordinator (POST)"]
   FILE --> DISK["Atomic rename + .lock file"]
 ```
 
 ## State service and record format
 
-The `State` service exposes six operations used by the planner, scheduler, and recovery code:
+The `State` service exposes these operations used by the planner, scheduler, and recovery code:
 
 | Operation | Behavior |
 | :--- | :--- |
@@ -23,7 +23,8 @@ The `State` service exposes six operations used by the planner, scheduler, and r
 | `write(record)` | Inserts or replaces one record by ID |
 | `remove(id)` | Deletes one record by ID |
 | `lock()` | Acquires exclusive access and returns an optional lease renewal interval |
-| `renew()` | Verifies ownership and refreshes the lease before unguarded cloud calls |
+| `renew()` | Refreshes the lease. A timer calls it |
+| `confirm()` | Fails unless the run still has the lock. Called before each request that changes the cloud |
 | `unlock()` | Releases the lock when the command finishes |
 
 `Record` in `state.blood` serializes directly to TypeScript's `StateNode` JSON contract in camelCase, renaming `kind` to `type` and `category` to `kind`:
@@ -91,8 +92,32 @@ If `kept` is false, `commit()` raises `EngineError { stop: true }` so the engine
 
 ## Shared state and fake file store
 
-When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. It spawns the TypeScript CLI with `state connect`, passes `--blood-state` (or `--url`/`--store` and `--config` for project tokens) plus `--deploy` when provisioning an unpinned store during `deploy`, and verifies the initial JSON line reports the expected `deploymentId`.
+When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. It reads a token in an environment variable itself. For any other source, and to create a managed store during `deploy`, it runs the TypeScript CLI with `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker separately via `provision()`.
 
-In `packages/core/src/orchestrator/serve-state.ts`, the TypeScript subprocess owns the WebSocket connection to the Cloudflare coordinator and runs `keepDeploymentHold` so the lease renews while the Blood engine waits on provider calls. It fetches all records once on `lock()`, caches each row's `version`, and checks version equality again before `updateFrom()` or `deleteFrom()`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals before connecting. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker separately via `provision()`.
+Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The token is in the environment of `curl` and the body in its input, so neither is in the list of processes.
+
+| Operation | Request | Behavior of the coordinator |
+| :--- | :--- | :--- |
+| `records` | | Returns all records with their versions |
+| `lock` | `run` | Gives the lock a new ID, and returns the ID and the records |
+| `write`, `remove` | `lock`, `id`, `expected`, `state` | Checks the lock and the expected version, changes the record, and renews the lease |
+| `renew` | `lock` | Checks the lock and renews the lease |
+| `unlock` | `lock` | Checks the lock and releases it |
+
+The coordinator in `packages/cloudflare/src/services/state.mjs` checks the ID of the lock and changes the record in the same transaction, with its own clock. Each lock has a new ID, so a write or a lock request that arrives late can't let an earlier run back in. A refusal is a `409` with `busy`, `lost`, `changed`, or `unknown`. The coordinator gives the same answer to a request that it has already carried out, so Blood repeats a request that had no answer.
+
+A lease that ended doesn't stop a run when no other run took the lock. The next request renews it.
+
+A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
+
+## Lock check before each change in the cloud
+
+A run can fall asleep and wake up after another run took the lock. So both engines confirm the lock before each request that changes a provider, also between the requests of the same resource. The lock counts as confirmed for 30 seconds after the engine sent a request that renewed the lease. After that, the engine renews the lease first. It takes the larger of the wall clock and the uptime, because either can stand still or be set back.
+
+- **Blood** – The AWS and Cloudflare clients call `notation.Lock.confirm()` directly before they start `curl`, after they waited for credentials. `DeploymentLock` in `state_lock.blood` passes the call to `State.confirm()`.
+- **TypeScript** – `guardChanges()` in `packages/reconciler/src/guard-changes.ts` checks the lock in `fetch`, and the AWS clients call `beforeChange()`.
+- **TypeScript providers with the Blood engine** – The provider process asks with `{ "confirm": "<id>" }`, and Blood answers with a `resume` request. The answer can wait in the pipe behind another operation, so the process asks again if it arrives more than 15 seconds after the question.
+
+A request that is already on its way can't be stopped. The next deploy reads the resource and repairs it.
 
 `State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.

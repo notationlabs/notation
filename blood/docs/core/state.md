@@ -124,5 +124,5 @@ The persisted provider package lets Deploy load custom resource providers during
 
 Deploy protects state at two levels:
 
-- **Deployment holds** – Live `deploy` and `destroy` runs acquire an exclusive 60-second lease on `<app>:<stage>`, renewed every 15 seconds. On a local SQLite store, a second run fails immediately until the holder finishes or its lease expires; on a shared store, it waits.
+- **Deployment holds** – Live `deploy` and `destroy` runs acquire an exclusive 60-second lease on `<app>:<stage>`, renewed every 15 seconds. A second run fails immediately until the holder finishes or its lease expires. A run that lost its lease to another run makes no more changes in the cloud.
 - **Secret markers** – Plaintext secrets and minted credentials never enter state records. External sources persist revision hashes or declared versions, and minted credentials persist opaque version markers (see [Secrets](./secrets.md)).

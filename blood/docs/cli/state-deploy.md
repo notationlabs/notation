@@ -44,7 +44,7 @@ Install the planned version of `@notation/cloudflare`, confirm the Worker name, 
 notation state deploy --live --stage dev
 ```
 
-Regular app deploys connect directly to the pinned URL and never upgrade the store Worker. If the CLI reports that the store is too old, upgrade the existing Worker so clients using Durable 0.12 can read `heap.readHistory` from the same history.
+Regular app deploys connect directly to the pinned URL and never upgrade the store Worker. If the CLI reports that the store is too old, let the active deploys of every stage finish, and then upgrade the existing Worker. The CLI needs a coordinator that checks the lock of a deployment on each write.
 
 **Run only one store deployment at a time.** Bootstrapping the coordinator takes no app lock. `--stage` selects the project settings, and multiple stages can share one Worker.
 

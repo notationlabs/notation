@@ -79,7 +79,7 @@ Because `op` cannot fetch historical item versions, `loadCredential` verifies th
 
 ## Create-only writer and state bootstrap
 
-`notation.api_credential` sets `writer: true` with `vault`, `title`, and `initialValue`, executing through `FrontEnd.deploy_stateless()` and `notation graph --blood-stateless` rather than normal credential source reads. Managed state stores also use `op` during bootstrap via `state deploy --blood-state` (`blood/packages/cli/shared_state.blood`), before normal app credential sources can run.
+`notation.api_credential` sets `writer: true` with `vault`, `title`, and `initialValue`, executing through `FrontEnd.deploy_stateless()` and `notation graph --blood-stateless` rather than normal credential source reads. Managed state stores also use `op` during bootstrap via `state deploy --blood-state` (`blood/packages/cli/state_access.blood`), before normal app credential sources can run.
 
 | Path | Execution mode |
 | :--- | :--- |

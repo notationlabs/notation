@@ -75,7 +75,7 @@ flowchart TD
   SL -- "yes" --> SL_RUN["FrontEnd.deploy_stateless()"]
   SL -- "no" --> ST{"State backend"}
   ST -- "fake" --> S_FILE["State.File (.notation/fake/)"]
-  ST -- "shared" --> S_SH["State.Shared (state connect)"]
+  ST -- "shared" --> S_SH["State.Shared (curl)"]
   ST -- "sqlite" --> S_SQL["State.Sqlite (workflows.db)"]
   S_FILE --> RUN["run, run_with_credentials, execute"]
   S_SH --> RUN
