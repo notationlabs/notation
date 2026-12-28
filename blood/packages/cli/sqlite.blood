@@ -39,15 +39,17 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let id: str = same_text(deployment)
     let execution: str = same_text(run)
 
-    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
-    defer close_gate(move access)
+    let pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> = empty_pool()
+    defer close_pool(move pool)
 
     fn records() -> Vec<Record> fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
+        std.sync.Shared.with_mutex(pool) { mut _held =>
             if !(std.sys.Fs.exists(file) ?? true) {
                 return []
             }
-            let states = with_database(file) { db => try record_states(mut db, id) }?
+            let fresh = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move fresh) { move db => db.close() }
+            let states = with_database(mut fresh, file) { db => try record_states(mut db, id) }?
             let out: Vec<Record> = []
             for state in states {
                 out.push(read_record(state)?)
@@ -57,17 +59,17 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     }
 
     fn write(record: Record) fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
+        std.sync.Shared.with_mutex(pool) { mut held =>
             let state = to_durable(notation.value(record)).encode()
-            commit(file, id, execution, UPSERT, [
+            commit(mut held, file, id, execution, UPSERT, [
                 text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
             ])?
         }
     }
 
     fn remove(record: str) fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            commit(file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
                 text(RECORDS), text(store_id(id, record)),
             ])?
         }
@@ -78,7 +80,9 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
             std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not make the folder of $file" },
         }
         let row = new_id()?
-        let free = with_database(file) { db => try take_hold(mut db, row, id, execution) }?
+        let free = std.sync.Shared.with_mutex(pool) { mut held =>
+            with_database(mut held, file) { db => try take_hold(mut db, row, id, execution) }?
+        }
         if !free {
             fail EngineError { stop: true, message: "Another deploy of $id is running. Run the command again when it has finished." }
         }
@@ -86,19 +90,38 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     }
 
     fn renew() fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            commit(file, id, execution, "", [])?
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, "", [])?
         }
     }
 
     fn unlock() {
-        try {
-            commit(file, id, execution, UPSERT, [
-                text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
-            ])?
-        } catch {
-            EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            try {
+                commit(mut held, file, id, execution, UPSERT, [
+                    text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
+                ])?
+            } catch {
+                EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
+            }
+            drain_databases(mut held)
         }
+    }
+}
+
+priv fn empty_pool() -> std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> {
+    std.sync.Shared.new_mutex(Vec.new_linear<bsqlite.Database>())
+}
+
+priv fn drain_databases(mut held: Vec<bsqlite.Database>) needs { std.sys.Fs } {
+    while (try held.pop_linear()) is .Ok(db) {
+        db.close()
+    }
+}
+
+priv fn close_pool(move pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move pool) { move held =>
+        Vec.drain_with(move held) { move db => db.close() }
     }
 }
 
@@ -128,17 +151,39 @@ priv fn unreadable(path: str, fault: bsqlite.Error) -> EngineError {
 /// both start to write. `body` has to be a read or a single transaction.
 @inline
 priv fn with_database<T>(
-    path: str, body: |mut bsqlite.Database| -> Result<T, bsqlite.Error>,
+    mut held: Vec<bsqlite.Database>,
+    path: str,
+    body: |mut bsqlite.Database| -> Result<T, bsqlite.Error>,
 ) -> T needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
     let deadline = std.sys.Clock.now() + BUSY_NANOS
     while true {
-        try {
-            let db = bsqlite.Database.open_rw(path)?
-            defer db.close()
-            db.set_busy_timeout(std.time.millis(1000))
-            return body(mut db)?
-        } catch {
-            fault => {
+        let opened = match (try held.pop_linear()) {
+            .Ok(existing) => existing,
+            .Err(_) => {
+                let fresh = bsqlite.Database.open_rw(path) catch {
+                    fault => {
+                        if fault != .Busy || std.sys.Clock.now() > deadline {
+                            fail unreadable(path, fault)
+                        }
+                        std.time.sleep(std.time.millis(10))
+                        continue
+                    },
+                }
+                fresh.set_busy_timeout(std.time.millis(1000))
+                move fresh
+            },
+        }
+        match body(mut opened) {
+            .Ok(value) => {
+                if opened.is_poisoned() {
+                    opened.close()
+                } else {
+                    held.push_linear(move opened)
+                }
+                return value
+            },
+            .Err(fault) => {
+                opened.close()
                 if fault != .Busy || std.sys.Clock.now() > deadline {
                     fail unreadable(path, fault)
                 }
@@ -213,6 +258,7 @@ priv fn read_record(state: str) -> Record fails { EngineError } {
 /// Runs a statement, if this deploy still has the deployment, and renews its
 /// lease.
 priv fn commit(
+    mut held: Vec<bsqlite.Database>,
     path: str,
     deployment: str,
     execution: str,
@@ -220,7 +266,7 @@ priv fn commit(
     params: Vec<bsqlite.OwnedVal>,
 ) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let row = new_id()?
-    let kept = with_database(path) { db =>
+    let kept = with_database(mut held, path) { db =>
         try { db.transaction_immediate() { db =>
             let ours = match read_hold(mut db, deployment)? {
                 .Some(holder) => holder.execution_id == execution,
