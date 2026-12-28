@@ -151,6 +151,13 @@ priv fn check_dotenv_key(key: str) fails { EngineError } {
     if !valid { fail EngineError { message: "Invalid dotenv key" } }
 }
 
+priv fn stage_dotenv(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 384)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
 @inline
 priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails E) -> Decision
     needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
@@ -182,7 +189,7 @@ priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails
         if current == .Some(value.clone()) { return .Noop }
         let next = edit_dotenv(text, key, value)?
         std.sys.write_text("$lock/.gitignore", "*\n")?
-        std.sys.Fs.write("$lock/next", std.bytes.of_str(next))?
+        stage_dotenv("$lock/next", next)?
         if dotenv_file(path)? != before || dotenv_text(path)? != text {
             fail EngineError { message: "$path changed during the write" }
         }
