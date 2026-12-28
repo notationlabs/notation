@@ -7,7 +7,6 @@ import {
   graphSession,
   type GraphQuery,
   serveGraph,
-  serveSources,
   serveStateless,
   serveRequests,
   setConfigFile,
@@ -84,19 +83,14 @@ export async function bloodStateless() {
         const { resources } = await getResourceGraph(declare!, scope, {
           mode: "stateless",
         });
-        return { scope, resources };
+        const nativeSources = new Set(
+          manifest.resources
+            .filter((node) => !node.provider && !node.driver)
+            .map((node) => node.id),
+        );
+        return { scope, resources, nativeSources };
       },
     );
-  } finally {
-    restore();
-  }
-}
-
-export async function sources() {
-  setConfigFile("notation.config.ts");
-  const { write, restore } = redirectStdoutToStderr();
-  try {
-    await serveSources({ input: process.stdin, write });
   } finally {
     restore();
   }

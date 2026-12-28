@@ -1,0 +1,81 @@
+namespace notation.cli
+
+priv struct Loader {
+    priv source: Source
+    priv revision: str
+    priv version: str
+    priv value: Option<str> = .None
+}
+
+priv fn new_loaders() -> std.sync.Shared<std.sync.Mutex<Map<str, Loader>>> {
+    std.sync.Shared.new_mutex(Map.new<str, Loader>())
+}
+
+priv fn drop_loaders(move loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>) {
+    std.sync.Shared.release_mutex(move loaders)
+}
+
+priv fn source_change(
+    request: SourceRead, loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>,
+) -> SourceChange needs { Sources } fails { EngineError } {
+    let source = Source {
+        id: request.id.clone(), kind: request.kind.clone(), params: request.params.clone(),
+        salt: track_salt(request.app, request.stage, request.id),
+    }
+    let previous: Option<str> = .None
+    if request.record is .Some(old) && old.last_operation != .Creating {
+        previous = (old.output.get_cloned("revision") ?? .Null).as_str()
+    }
+    let revision = Sources.read(source, previous)?
+    let version = source_version(request.id, request.params, revision.text)
+    let output = request.params.clone()
+    output.insert("revision", notation.value(revision.text))
+    output.insert("value", token_marker(request.id, "value", .Some(version.clone())))
+    if !request.plan {
+        std.sync.Shared.with_mutex(loaders) { mut saved =>
+            saved.insert(request.id.clone(), Loader {
+                source: source.clone(), revision: revision.text.clone(), version: version.clone(),
+            })
+        }
+    }
+    let change = SourceChange { decision: .Create, output, warnings: revision.warnings.clone() }
+    if request.record is .Some(old) && old.last_operation != .Creating {
+        let diff = Diff {}
+        for name in old.params.keys_view() {
+            if !request.params.contains(name) { diff.deleted.insert(name.clone(), .Null) }
+        }
+        for name in change.output.keys_view() {
+            let before = if name == "value" || name == "revision" { old.output.get_cloned(name) } else { old.params.get_cloned(name) }
+            let after = change.output.get_cloned(name) ?? .Null
+            if before is .Some(item) {
+                if !notation.same(item, after) { diff.updated.insert(name.clone(), after) }
+            } else {
+                diff.added.insert(name.clone(), after)
+            }
+        }
+        if diff.added.is_empty() && diff.deleted.is_empty() && diff.updated.is_empty() {
+            change.decision = .Noop
+        } else {
+            change.decision = .Update
+            change.diff = .Some(diff)
+        }
+    }
+    change
+}
+
+priv fn load_marker(
+    loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>, marker: std.json.Value,
+) -> str needs { Sources } fails { EngineError } {
+    let ref = credential_of(marker) ?? fail EngineError { message: "The credential marker is invalid. Check the binding and run deploy again." }
+    let missing = EngineError { message: "The marker for '${ref.id}.${ref.name}' has no current value. Check the source and run deploy again to refresh its version." }
+    if ref.name != "value" { fail missing }
+    std.sync.Shared.with_mutex(loaders) { mut saved =>
+        let loader = saved.get_cloned(ref.id) ?? fail missing
+        if loader.version != version_of(marker) { fail missing }
+        if loader.value is .Some(value) { return value.clone() }
+        let value = Sources.load(loader.source, loader.revision)?
+        loader.value = .Some(value.clone())
+        saved.insert(ref.id.clone(), loader)
+        value
+    }
+}

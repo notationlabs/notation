@@ -1,0 +1,158 @@
+namespace notation.cli
+
+priv const ENV_SOURCE: str = "std/sources/Env"
+priv const DOTENV_SOURCE: str = "std/sources/Dotenv"
+
+pub struct Source {
+    priv id: str
+    priv kind: str
+    priv params: Map<str, std.json.Value>
+    priv salt: str
+}
+
+pub fn Source.field(source: Source, name: str) -> str {
+    (source.params.get_cloned(name) ?? .Null).as_str() ?? ""
+}
+
+pub fn Source.address(source: Source) -> str {
+    let key = source.field("key")
+    if source.kind == ENV_SOURCE { return "environment variable '${key}'" }
+    if source.kind == DOTENV_SOURCE { return "key '$key' in dotenv file '${source.field("path")}'" }
+    if source.kind == OP_SOURCE { return "1Password field '${source.field("reference")}'" }
+    if source.kind == INF_SOURCE {
+        return "key '$key' in Infisical project '${source.field("projectId")}', environment '${source.field("environment")}', folder '${inf_path(source)}'"
+    }
+    "source '${source.kind}'"
+}
+
+pub fn Source.failure(source: Source, problem: EngineError) -> EngineError {
+    EngineError { message: "Resource '${source.id}' uses ${source.address()}. ${problem.message}", stop: problem.stop }
+}
+
+priv fn Source.unset(source: Source) -> str {
+    if source.kind == ENV_SOURCE { return "The variable is unset. Export it in the shell or CI job that runs Notation." }
+    "The key is missing. Add it to the file and run Notation from the project root."
+}
+
+priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } fails { EngineError } {
+    let key = source.field("key")
+    if source.kind == ENV_SOURCE { return env.get(key) }
+    if source.kind == DOTENV_SOURCE {
+        return parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key)
+    }
+    fail EngineError { message: "Notation cannot read this source type. Use env, dotenv, 1Password or Infisical, or register a custom provider." }
+}
+
+pub struct Revision {
+    priv text: str
+    priv warnings: Vec<str> = []
+}
+
+pub shareable service Sources {
+    fn infisical() -> Infisical fails { EngineError }
+    fn prefetch(source: Source) fails { EngineError }
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
+    fn load(source: Source, revision: str) -> str fails { EngineError }
+}
+
+priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError } {
+    let id = std.Uuid.v4() catch {
+        std.os.Errno { .. } => fail EngineError { message: "Notation could not get random bytes for this run. Check the system random number generator and retry." },
+    }
+    id.text()
+}
+
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let execution: str = source_execution()?
+    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_strings()
+    defer drop_strings(move hashes)
+    let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = new_items()
+    defer drop_items(move items)
+    let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = new_login()
+    defer drop_login(move auth)
+
+    fn prefetch(source: Source) fails { EngineError } {
+        let _ = read_op(items, source, true) catch { problem => fail source.failure(problem) }
+    }
+
+    fn infisical() -> Infisical fails { EngineError } {
+        inf_client(env, auth)?
+    }
+
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
+        try {
+            let key = env.get("NOTATION_TRACK_KEY") ?? ""
+            let track = source.field("track")
+            if track == "hmac" && key.is_empty() {
+                fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
+            }
+            if source.kind == OP_SOURCE || source.kind == INF_SOURCE {
+                let entry = if source.kind == OP_SOURCE {
+                    read_op(items, source)?
+                } else {
+                    read_inf(inf_client(env, auth)?, source, execution)?
+                }
+                if track.is_empty() { return Revision { text: entry.revision.clone() } }
+                return Revision { text: tracked(hashes, source, key, entry.value)? }
+            }
+            if source.params.contains("version") {
+                let version = source.field("version")
+                if source.kind != ENV_SOURCE || version.trim().is_empty() || !track.is_empty() {
+                    fail EngineError { message: "The version is invalid. Give an environment variable a nonblank version or choose a tracking method. Omit version for other sources." }
+                }
+                return Revision { text: version.clone() }
+            }
+            if track.is_empty() { return Revision { text: execution.clone() } }
+            let .Some(value) = source.local(env)? else {
+                let message = source.unset()
+                let text = previous ?? fail EngineError { message: message.clone() }
+                return Revision { text: text.clone(), warnings: ["Resource '${source.id}' uses ${source.address()}. $message Notation kept the recorded revision without checking the value."] }
+            }
+            Revision { text: tracked(hashes, source, key, value)? }
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+
+    fn load(source: Source, revision: str) -> str fails { EngineError } {
+        try {
+            let key = env.get("NOTATION_TRACK_KEY") ?? ""
+            let value = if source.kind == OP_SOURCE {
+                let entry = read_op(items, source)?
+                if source.field("track").is_empty() && entry.revision != revision {
+                    fail EngineError { message: "The 1Password item changed during deployment. Check the item and run deploy again." }
+                }
+                entry.value.clone()
+            } else if source.kind == INF_SOURCE {
+                read_inf(inf_client(env, auth)?, source, execution, revision)?.value
+            } else {
+                source.local(env)? ?? fail EngineError { message: source.unset() }
+            }
+            if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
+            if !source.field("track").is_empty() && tracked(hashes, source, key, value)? != revision {
+                fail EngineError { message: "The value changed during deployment. Check who is updating it and run deploy again." }
+            }
+            value
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+}
+
+// Keep the 128 MiB scrypt working set out of concurrent jobs. A second
+// read at load time can reuse the digest only for exactly the same input.
+priv fn tracked(
+    hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, source: Source, key: str, value: str,
+) -> str fails { EngineError } {
+    if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
+    let track = source.field("track")
+    if track != "scrypt" { return track_revision(source, key, value)? }
+    let input = "${source.salt}\0$value"
+    let id = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
+    std.sync.Shared.with_mutex(hashes) { mut cache =>
+        if cache.get_cloned(id) is .Some(digest) { return digest }
+        let digest = track_revision(source, key, value)?
+        cache.insert(id.clone(), digest.clone())
+        digest
+    }
+}

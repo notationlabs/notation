@@ -284,6 +284,7 @@ priv fn needs_packages(records: Vec<Record>) -> bool {
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
+    Sources,
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
@@ -311,13 +312,13 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
         if request.command is .Graph {
             Cloud.prepare([])?
         }
-        let _ = run_with_credentials(request, extended, false)?
+        let _ = run_with_credentials(request, extended, false, true)?
     }
 }
 
 /// See `run_locked` for `can_load` and the result.
-priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
+priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool, mixed: bool = false) -> bool needs {
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
     Interrupts, std.sys.Fs
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
@@ -325,9 +326,12 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_lo
     if active && !request.live {
         fail .Failed("Reading credential sources needs --live")
     }
-    let client = wanted.typescript_cli.clone()
-    provide { Credentials.Session(move client, active && !Cloud.from_graph(), request.options.credentials.clone()) } {
-        execute(request, wanted, can_load)?
+    provide { Credentials.Session(request.options.credentials.clone(), mixed || !Cloud.from_graph()), Progress.Redacted } {
+        execute(request, wanted, can_load) catch {
+            CliError.Failed(message) => fail .Failed(Credentials.scrub(message)),
+            CliError.Interrupted { status, message } => fail .Interrupted { status, message: Credentials.scrub(message) },
+            _ => ?,
+        }
     }
 }
 
@@ -382,6 +386,16 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest) needs {
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Interrupts
+} fails { CliError, EngineError } {
+    provide { Sources.Live(std.sys.Env.snapshot()) } {
+        run_app(request, declared_app)?
+    }
+}
+
+priv fn run_app(request: Request, declared_app: notation.Manifest) needs {
+    Sources,
     std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
@@ -530,13 +544,13 @@ priv fn start(request: Request) needs {
     if request.live || request.command is .Graph {
         provide {
             notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
-            Cloud.Live(notation.cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode),
+            Cloud.Live(notation.cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode, std.sys.Env.snapshot()),
         } {
             blood_app(request)?
         }
         return
     }
-    provide { Cloud.Fake, FrontEnd.Blood(move stage, mode) } {
+    provide { Cloud.Fake, FrontEnd.Blood(move stage, mode, std.sys.Env.snapshot()) } {
         blood_app(request)?
     }
 }

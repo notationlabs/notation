@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+case "$*" in
+  *"$OP_SAMPLE"*) exit 9 ;;
+esac
+echo "$*" >> "$HOME/calls"
+if [ -n "${OP_FAIL:-}" ]; then
+  echo "$OP_SAMPLE" >&2
+  echo "$OP_SAMPLE"
+  exit 1
+fi
+case "$2" in
+  get)
+    if [ ! -f "$HOME/item" ]; then
+      echo "\"$3\" isn't an item in the test vault" >&2
+      exit 1
+    fi
+    cat "$HOME/item"
+    ;;
+  create)
+    test -p /dev/stdin
+    test "$3" = -
+    test ! -f "$HOME/item"
+    read -r input || :
+    case "$input" in
+      *"$OP_SAMPLE"*) printf '{"id":"abc","version":1,"fields":[{"id":"credential","type":"CONCEALED","value":"%s"}]}' "$OP_SAMPLE" > "$HOME/item";;
+      *) exit 2 ;;
+    esac
+    cat "$HOME/item"
+    ;;
+  *) exit 1 ;;
+esac

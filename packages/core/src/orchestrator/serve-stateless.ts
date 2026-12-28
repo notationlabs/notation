@@ -6,25 +6,28 @@ import { serveRequests, writeNotice, type Channel } from "./line-protocol";
 type Request<Manifest> =
   { op: "prepare"; manifest: Manifest } | { op: "apply"; id: string };
 
-/** Keep provider instances and credentials in one process for a stateless
- * deploy. Only the order of writes and their events cross the pipe. */
+/** Keeps driver instances alive while Blood steps through the deployment. */
 export async function serveStateless<Manifest>(
   channel: Channel,
   load: (manifest: Manifest) => Promise<{
     scope: NameScope;
     resources: BaseResource[];
+    nativeSources?: Set<string>;
   }>,
 ) {
   const events: ReconcilerEvent[] = [];
   let work: { id: string; apply(): Promise<void> }[] | undefined;
   let index = 0;
   let failed = false;
-  await serveRequests<Request<Manifest>>(channel, async (request) => {
+  await serveRequests<Request<Manifest>>(channel, async (request, ask) => {
     if (failed) throw new Error("This stateless deployment has stopped");
     try {
       if (request.op === "prepare" && !work) {
-        const { scope, resources } = await load(request.manifest);
-        work = await statelessRun(scope).steps(resources, (event) => {
+        const { scope, resources, nativeSources } = await load(
+          request.manifest,
+        );
+        const native = nativeSources && { ids: nativeSources, ask };
+        work = await statelessRun(scope, native).steps(resources, (event) => {
           if (event.event === "reconciler.source.notice") {
             writeNotice(channel.write, event);
           } else {

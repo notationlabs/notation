@@ -1,0 +1,45 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/track.ts and computeSourceCredentialVersion.
+
+priv fn track_revision(source: Source, key: str, value: str) -> str fails { EngineError } {
+    let track = source.field("track")
+    let salt = source.salt
+    if track == "hmac" {
+        if key.is_empty() {
+            fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
+        }
+        let data = std.bytes.Bytes.new()
+        data.push_str(salt)
+        data.push_byte(0)
+        data.push_str(value)
+        let digest = std.crypto.hmac_sha256(std.bytes.of_str(key), data.view_of())
+        return "hmac:${std.enc.hex_str(digest)}"
+    }
+    if track != "scrypt" {
+        fail EngineError { message: "The tracking method is invalid. Choose hmac or scrypt." }
+    }
+    try {
+        let params = std.crypto.ScryptParams.new(17, 8, 1, 268435456)?
+        let digest = std.crypto.scrypt(std.bytes.of_str(value), std.bytes.of_str(salt), params, 32)?
+        "scrypt:${std.enc.hex_str(digest)}"
+    } catch {
+        _ => fail EngineError { message: "Notation could not compute the scrypt revision. Free at least 128 MiB of memory and retry." },
+    }
+}
+
+priv fn track_salt(app: str, stage: str, id: str) -> str {
+    let fields: Vec<str> = [app.clone(), stage.clone(), id.clone()]
+    std.json.encode(fields)
+}
+
+priv fn source_version(id: str, params: Map<str, std.json.Value>, revision: str) -> str {
+    let names = [name.clone() for name in params.keys_view()]
+    names.sort()
+    let sorted: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        sorted.insert(name.clone(), params.get_cloned(name) ?? .Null)
+    }
+    let fields: Vec<std.json.Value> = [notation.value(id), notation.value("value"), notation.value(sorted), notation.value(revision)]
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(fields))))
+}

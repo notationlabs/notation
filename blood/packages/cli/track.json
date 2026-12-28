@@ -1,0 +1,19 @@
+{
+  "app": "inventory",
+  "stage": "dev",
+  "id": "payment",
+  "value": "clé\n\"🐈",
+  "key": "sample-key",
+  "cases": [
+    {
+      "params": { "track": "hmac", "key": "PAYMENT" },
+      "revision": "hmac:66765742d383cafe7c4c866c043ad1c1b4e3159107e0a765d5b90577e22d11e3",
+      "version": "29bf72c0b49ca46c69708c11b4a07834afc4ebb465beeb253f44ef297565e6c4"
+    },
+    {
+      "params": { "track": "scrypt", "key": "PAYMENT" },
+      "revision": "scrypt:4396f2ba24873b4025c52a0d0ab563a0d6d255235bd59687c9328a4e8698ca57",
+      "version": "aa929ebdf2d958ee396b7125edf8c4ae07d203255c3177879d45db4eaa6e2f80"
+    }
+  ]
+}

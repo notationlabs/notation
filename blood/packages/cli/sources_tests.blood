@@ -1,0 +1,62 @@
+namespace notation.cli
+
+test "a tracked local read reuses a missing revision but never loads a changed value" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("local")?
+        defer (move temp).close_quiet()
+        let path = "${temp.path()}/.env"
+        let source = Source { id: "test", kind: DOTENV_SOURCE, params: Map.new(), salt: "scope" }
+        source.params.insert("key", notation.value("KEY"))
+        source.params.insert("path", notation.value(path))
+        source.params.insert("track", notation.value("scrypt"))
+        provide { Sources.Live(std.sys.Env.snapshot()) } {
+            assert (try Sources.read(source, .None)).is_err()
+            let old = Sources.read(source, .Some("last"))?
+            assert old.text == "last" && old.warnings.len() == 1
+            std.sys.write_text(path, "KEY=sample")?
+            let revision = Sources.read(source, .None)?
+            assert Sources.load(source, revision.text)? == "sample"
+            std.sys.write_text(path, "KEY=changed")?
+            assert (try Sources.load(source, revision.text)).is_err()
+        }
+    }
+}
+
+test "untracked env uses one execution ID and explicit versions need no value" {
+    provide { std.sys.Host } { provide { Sources.Live(std.sys.Env.snapshot()) } {
+        let source = Source { id: "test", kind: ENV_SOURCE, params: Map.new(), salt: "scope" }
+        source.params.insert("key", notation.value("TEST_UNSET"))
+        assert Sources.read(source, .None)?.text == Sources.read(source, .None)?.text
+        source.params.insert("version", notation.value("fixed"))
+        assert Sources.read(source, .None)?.text == "fixed"
+        assert (try Sources.load(source, "fixed")).is_err()
+    } }
+}
+
+test "plans never register a loader and deploys accept only the current marker" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("marker")?
+        defer (move temp).close_quiet()
+        let path = "${temp.path()}/.env"
+        std.sys.write_text(path, "KEY=sample")?
+        let request = SourceRead {
+            app: "app", stage: "dev", id: "src", kind: DOTENV_SOURCE,
+            params: Map.new(), record: .None, plan: true,
+        }
+        request.params.insert("key", notation.value("KEY"))
+        request.params.insert("path", notation.value(path))
+        let loaders = new_loaders()
+        defer drop_loaders(move loaders)
+        provide { Sources.Live(std.sys.Env.snapshot()) } {
+            let marker = source_change(request, loaders)?.output.get_cloned("value") ?? .Null
+            assert (try load_marker(loaders, marker)).is_err()
+            request.plan = false
+            let _ = source_change(request, loaders)?
+            let stale = token_marker("src", "value", .Some("old"))
+            assert (try load_marker(loaders, stale)).is_err()
+            assert load_marker(loaders, marker)? == "sample"
+            std.sys.write_text(path, "KEY=changed")?
+            assert load_marker(loaders, marker)? == "sample"
+        }
+    }
+}

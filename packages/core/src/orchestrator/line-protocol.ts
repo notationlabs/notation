@@ -30,9 +30,26 @@ export function writeNotice(
 /** One durable value per line. A failed request still gets exactly one reply. */
 export async function serveRequests<Request>(
   { input, write }: Channel,
-  answer: (request: Request) => Promise<unknown>,
+  answer: (
+    request: Request,
+    ask: (question: unknown) => Promise<string>,
+  ) => Promise<unknown>,
 ) {
-  for await (const line of createInterface({ input })) {
+  const lines = createInterface({ input })[Symbol.asyncIterator]();
+  async function ask(question: unknown) {
+    write(JSON.stringify(question) + "\n");
+    const reply = await lines.next();
+    if (!reply.done) {
+      const decoded = durableValueCodec.decode(reply.value);
+      if (decoded.status !== "invalid" && typeof decoded.value === "string") {
+        return decoded.value;
+      }
+    }
+    throw new Error(
+      "The Blood CLI did not answer the credential request. Check that both CLI versions match and retry.",
+    );
+  }
+  for await (const line of lines) {
     let response: string;
     try {
       const decoded = durableValueCodec.decode(line);
@@ -40,7 +57,7 @@ export async function serveRequests<Request>(
         throw new Error(decoded.message);
       }
       const encoded = durableValueCodec.encode(
-        await answer(decoded.value as Request),
+        await answer(decoded.value as Request, ask),
       );
       if (encoded.status === "invalid") {
         throw new Error(encoded.message);
