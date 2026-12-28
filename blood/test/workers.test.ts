@@ -60,19 +60,24 @@ test.each(engines)(
 const app = "workers workflow";
 const flow = "inventory--dev--report";
 
-async function modules(project: Project, host: string, cls = "Report") {
+async function modules(
+  project: Project,
+  host: "api" | "web",
+  cls = "Report",
+  body = "",
+) {
   for (const name of ["api", "web"]) {
     const source =
       name === host
         ? `import { WorkflowEntrypoint } from "cloudflare:workers";
-export class ${cls} extends WorkflowEntrypoint { async run() {} }
+export class ${cls} extends WorkflowEntrypoint { async run() { ${body} } }
 ${handler}`
         : handler;
     await project.write(`${name}.mjs`, source);
   }
 }
 
-function expectWorkflow(project: Project, host: string, cls = "Report") {
+function expectWorkflow(project: Project, host: "api" | "web", cls = "Report") {
   const api = script(project, "api");
   const web = script(project, "web");
   const owner = host === "api" ? api : web;
@@ -144,5 +149,106 @@ test.each(engines)(
     expect(cloud.inventory()).toEqual([]);
     expect(project.records()).toEqual([]);
     expect(cloud.unknown).toEqual([]);
+  },
+);
+
+test.each(engines)(
+  "recover a Worker that %s created without a version",
+  async (first) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    const second = first === "blood" ? "typescript" : "blood";
+    await modules(project, "api");
+    cloud.refuse = ({ name }) =>
+      name.endsWith("/versions")
+        ? {
+            status: 400,
+            body: JSON.stringify({
+              success: false,
+              errors: [
+                {
+                  code: 10068,
+                  message:
+                    "The uploaded script has no registered event handlers. Please visit the following website for more information: https://developers.cloudflare.com/workers/runtime-apis/handlers/.",
+                },
+              ],
+            }),
+          }
+        : undefined;
+    await expect(project.deploy(app, ...using(first))).rejects.toThrow(
+      /no registered event handlers/,
+    );
+    expect(cloud.workers.size).toBe(1);
+    const [empty] = cloud.workers.values();
+    expect(empty!.version).toBeUndefined();
+    expect(cloud.workflows.size).toBe(0);
+    cloud.refuse = undefined;
+    await project.deploy(app, ...using(second));
+    expect(cloud.workers.get(empty!.name)).toBe(empty);
+    await expectSettled(project, app);
+    expectWorkflow(project, "api");
+  },
+);
+
+test.each(engines)(
+  "retry a workflow PUT after %s deployed new code",
+  async (first) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    const second = first === "blood" ? "typescript" : "blood";
+    await modules(project, "api");
+    await project.deploy(app, ...using(first));
+    const previous = cloud.workflows.get(flow)!.scriptVersion;
+    await modules(project, "api", "Report", "return 42");
+    cloud.refuse = ({ name }) =>
+      name === `PUT /workflows/${flow}`
+        ? {
+            status: 400,
+            body: JSON.stringify({
+              success: false,
+              errors: [{ code: 10002, message: "workflows.api.error.body" }],
+            }),
+          }
+        : undefined;
+    await expect(project.deploy(app, ...using(first))).rejects.toThrow(
+      /refused the config/i,
+    );
+    expect(script(project, "api").version!.id).not.toBe(previous);
+    expect(cloud.workflows.get(flow)!.scriptVersion).toBe(previous);
+    cloud.refuse = undefined;
+    cloud.resetRequests();
+    await project.deploy(app, ...using(second));
+    expect(cloud.writes).toEqual([`PUT /workflows/${flow}`]);
+    await expectSettled(project, app);
+    expectWorkflow(project, "api");
+  },
+);
+
+test.each(engines)(
+  "repair workflow and Worker drift with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    await modules(project, "api");
+    await project.deploy(app, ...using(engine));
+    const api = script(project, "api");
+    const found = cloud.workflows.get(flow)!;
+    found.class_name = "Changed";
+    found.schedules = [];
+    cloud.resetRequests();
+    await project.deploy(app, ...using(engine));
+    expect(cloud.writes).toEqual([`PUT /workflows/${flow}`]);
+    expectWorkflow(project, "api");
+    api.logpush = true;
+    cloud.resetRequests();
+    await project.deploy(app, ...using(engine));
+    expect(api.logpush).toBe(false);
+    expect(cloud.writes).toEqual([
+      `PATCH /workers/workers/${api.name}`,
+      `POST /workers/workers/${api.name}/versions`,
+      `PUT /workflows/${flow}`,
+    ]);
+    await expectSettled(project, app);
+    expectWorkflow(project, "api");
   },
 );
