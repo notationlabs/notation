@@ -64,7 +64,9 @@ priv fn load_binding(
         let ref = credential_of(input) ?? fail EngineError { message: "Missing deferred secret" }
         let resource = driver_source(wanted, ref.id)?
         let source = source_of(wanted, resource)?
-        let action = write_secret(source, false) { generate_secret(initial)? }?
+        let action = write_secret(source, false) { generate_secret(initial)? } catch {
+            problem => fail source.failure(problem),
+        }
         decision(resource, action)
     }
     writer_input(input, run.sources, run.revisions, mut run.values)?
@@ -141,7 +143,7 @@ priv fn prepare_stateless(
             let source = source_of(wanted, resource)?
             if resource.writer {
                 if !destinations.insert(destination(source)?) {
-                    fail EngineError { message: "Multiple writers for the destination of ${resource.id}" }
+                    fail EngineError { message: "Resource '${resource.id}' shares ${source.address()} with another writer. Keep only one writer for this destination." }
                 }
                 let input = initial_input(wanted, resource)?
                 if credential_of(input) is .Some(ref) && !deps.contains(ref.id) { deps.push(ref.id.clone()) }
@@ -178,7 +180,7 @@ priv fn prepare_credential(
         let input = initial_input(wanted, resource)?
         write_secret(source, resource.params.contains("value")) {
             writer_input(input, run.sources, run.revisions, mut run.values)?
-        }?
+        } catch { problem => fail source.failure(problem) }
     } else { Decision.Noop }
     let version: Option<str> = .None
     if !deferred && !writer_only(wanted, resource) {

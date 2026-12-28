@@ -2,7 +2,7 @@ namespace notation.cli
 
 priv fn source_of(wanted: notation.Manifest, resource: notation.Resource) -> Source fails { EngineError } {
     let source = Source {
-        kind: resource.kind.clone(), params: resource.params.clone(),
+        id: resource.id.clone(), kind: resource.kind.clone(), params: resource.params.clone(),
         salt: track_salt(wanted.app, wanted.stage, resource.id),
     }
     if !resource.writer { return source }
@@ -12,10 +12,12 @@ priv fn source_of(wanted: notation.Manifest, resource: notation.Resource) -> Sou
         let vault = source.field("vault")
         let title = source.field("title")
         if vault.trim().is_empty() || title.trim().is_empty() || title.contains("/") || vault.contains("/") {
-            fail EngineError { message: "Expected a vault and title without slashes" }
+            fail EngineError { message: "Resource '${resource.id}' cannot create the 1Password item '$title' in vault '$vault'. Provide a nonblank vault and title without slashes." }
         }
         let reference = "op://$vault/$title/credential"
-        let _ = op_reference(reference)?
+        let _ = op_reference(reference) catch {
+            EngineError { message, .. } => fail EngineError { message: "Resource '${source.id}' uses '$reference'. $message" },
+        }
         source.params.clear()
         source.params.insert("reference", notation.value(reference))
     } else if source.kind == INF_SOURCE {
@@ -30,16 +32,16 @@ priv fn destination(source: Source) -> str fails { EngineError } {
         kind if kind == DOTENV_SOURCE => [source.kind.clone(), std.path.normalize(source.field("path")), source.field("key")],
         kind if kind == OP_SOURCE => [source.kind.clone(), source.field("reference")],
         kind if kind == INF_SOURCE => [source.kind.clone(), source.field("projectId"), source.field("environment"), inf_path(source), source.field("key")],
-        _ => fail EngineError { message: "Unsupported credential destination" },
+        _ => fail EngineError { message: "Resource '${source.id}' cannot write to '${source.kind}'. Choose dotenv, 1Password or Infisical." },
     }
     std.json.encode(names)
 }
 
 priv fn generate_secret(input: std.json.Value) -> str needs { std.sys.Random } fails { EngineError } {
     let size = notation.at(input, "$$random").as_u64() ?? 0
-    if size == 0 { fail EngineError { message: "Expected a positive number of random bytes" } }
+    if size == 0 { fail EngineError { message: "The initial value has no valid size. Specify a positive number of random bytes." } }
     let bytes = std.sys.Random.bytes(size) catch {
-        std.os.Errno { .. } => fail EngineError { message: "Could not generate random bytes" },
+        std.os.Errno { .. } => fail EngineError { message: "The system could not generate random bytes. Check the requested size and the OS random number generator before retrying." },
     }
     std.enc.base64_str(bytes, .UrlNoPad)
 }
@@ -50,21 +52,21 @@ priv fn write_secret(
     if source.kind == DOTENV_SOURCE {
         return write_dotenv(source.field("path"), source.field("key"), overwrite) { load()? }?
     }
-    if overwrite { fail EngineError { message: "Only dotenv can overwrite a credential" } }
+    if overwrite { fail EngineError { message: "Only dotenv can overwrite an existing credential. Use an initial value for this destination." } }
     if source.kind == OP_SOURCE {
         return write_op(op_reference(source.field("reference"))?) { load()? }?
     }
     if source.kind == INF_SOURCE { return write_inf(Sources.infisical()?, source) { load()? }? }
-    fail EngineError { message: "Unsupported credential destination" }
+    fail EngineError { message: "Resource '${source.id}' cannot write to '${source.kind}'. Choose dotenv, 1Password or Infisical." }
 }
 
 priv fn writer_input(
     input: std.json.Value, sources: Map<str, Source>, revisions: Map<str, str>, mut values: Map<str, str>,
 ) -> str needs { Sources, std.sys.Random } fails { EngineError } {
     let .Some(ref) = credential_of(input) else { return generate_secret(input)? }
-    if ref.name != "value" { fail EngineError { message: "Invalid credential reference" } }
+    if ref.name != "value" { fail EngineError { message: "The input '${ref.id}.${ref.name}' is invalid. Reference the value output of the credential source." } }
     if values.get_cloned(ref.id) is .Some(value) { return value }
-    let source = sources.get_cloned(ref.id) ?? fail EngineError { message: "Unknown source ${ref.id}" }
+    let source = sources.get_cloned(ref.id) ?? fail EngineError { message: "The input source '${ref.id}' is missing. Declare it in this app before referencing its value." }
     let revision = if revisions.get_cloned(ref.id) is .Some(saved) {
         saved.clone()
     } else {

@@ -5,7 +5,7 @@ test "a tracked local read reuses a missing revision but never loads a changed v
         let temp = std.r#test.TempDir.with_prefix("local")?
         defer (move temp).close_quiet()
         let path = "${temp.path()}/.env"
-        let source = Source { kind: DOTENV_SOURCE, params: Map.new(), salt: "scope" }
+        let source = Source { id: "test", kind: DOTENV_SOURCE, params: Map.new(), salt: "scope" }
         source.params.insert("key", notation.value("KEY"))
         source.params.insert("path", notation.value(path))
         source.params.insert("track", notation.value("scrypt"))
@@ -24,7 +24,7 @@ test "a tracked local read reuses a missing revision but never loads a changed v
 
 test "untracked env uses one execution ID and explicit versions need no value" {
     provide { std.sys.Host } { provide { Sources.Live(std.sys.Env.snapshot()) } {
-        let source = Source { kind: ENV_SOURCE, params: Map.new(), salt: "scope" }
+        let source = Source { id: "test", kind: ENV_SOURCE, params: Map.new(), salt: "scope" }
         source.params.insert("key", notation.value("TEST_UNSET"))
         assert Sources.read(source, .None)?.text == Sources.read(source, .None)?.text
         source.params.insert("version", notation.value("fixed"))

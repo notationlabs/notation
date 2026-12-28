@@ -7,7 +7,7 @@ priv fn track_revision(source: Source, key: str, value: str) -> str fails { Engi
     let salt = source.salt
     if track == "hmac" {
         if key.is_empty() {
-            fail EngineError { message: "Tracking with hmac needs NOTATION_TRACK_KEY" }
+            fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
         }
         let data = std.bytes.Bytes.new()
         data.push_str(salt)
@@ -17,14 +17,14 @@ priv fn track_revision(source: Source, key: str, value: str) -> str fails { Engi
         return "hmac:${std.enc.hex_str(digest)}"
     }
     if track != "scrypt" {
-        fail EngineError { message: "Choose hmac or scrypt for track" }
+        fail EngineError { message: "The tracking method is invalid. Choose hmac or scrypt." }
     }
     try {
         let params = std.crypto.ScryptParams.new(17, 8, 1, 268435456)?
         let digest = std.crypto.scrypt(std.bytes.of_str(value), std.bytes.of_str(salt), params, 32)?
         "scrypt:${std.enc.hex_str(digest)}"
     } catch {
-        _ => fail EngineError { message: "Could not compute scrypt revision" },
+        _ => fail EngineError { message: "Notation could not compute the scrypt revision. Free at least 128 MiB of memory and retry." },
     }
 }
 

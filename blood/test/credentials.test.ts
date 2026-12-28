@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmod,
   link,
+  mkdir,
   readFile,
   stat,
   symlink,
@@ -14,6 +15,7 @@ import { parseEnv } from "node:util";
 import { join } from "node:path";
 import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 const deploy = ["deploy", "--live", "--no-compile"];
@@ -192,6 +194,132 @@ exec "${inject("curl")}" "$@"
 
 const native = { NOTATION_TYPESCRIPT_CLI: "/no-node" };
 
+async function diagnostic(
+  project: Project,
+  app: string,
+  env: Record<string, string> = {},
+) {
+  const result = await project.run(deploy, { app, env: { ...native, ...env } });
+  expect(result.code).not.toBe(0);
+  return result.stderr + result.stdout;
+}
+
+test("local failures identify the source and explain how to supply the value", async () => {
+  await using project = await Project.create();
+  await project.write(
+    "api.mjs",
+    'export default {fetch(){return new Response("ok")}}',
+  );
+  const missingFile = await diagnostic(project, "tracked", {
+    PAYMENT: "ok",
+    NOTATION_TRACK_KEY: "fake",
+  });
+  expect(missingFile).toContain(
+    "Resource 'file' uses key 'TOKEN' in dotenv file '.env'.",
+  );
+  expect(missingFile).toContain("Add it to the file");
+  const missingKey = await diagnostic(project, "bound", { PAYMENT: "ok" });
+  expect(missingKey).toContain(
+    "Resource 'payment' uses environment variable 'PAYMENT'.",
+  );
+  expect(missingKey).toContain("NOTATION_TRACK_KEY");
+  expect(missingKey).toContain("Set the same private key");
+  const empty = await diagnostic(project, "bound", {
+    PAYMENT: "",
+    NOTATION_TRACK_KEY: "fake",
+  });
+  expect(empty).toContain(
+    "environment variable 'PAYMENT'. The value is empty.",
+  );
+  expect(empty).toContain("Set a nonempty value");
+});
+
+test("dotenv reports ignore rules and when a lock is safe to remove", async () => {
+  await using project = await Project.create();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  const app = "stateless writers";
+  const env = { PAYMENT: "private-value" };
+  const ignore = await diagnostic(project, app, env);
+  expect(ignore).toContain("Git does not ignore '.env'");
+  expect(ignore).toContain(".gitignore");
+  await project.write(".gitignore", ".env\n");
+  const lock = join(project.dir, ".env.notation-lock");
+  await mkdir(lock);
+  const message = await diagnostic(project, app, env);
+  expect(message).toMatch(
+    /Resource '(generated|sync)' uses key '(RANDOM|SYNC)' in dotenv file '.env'/,
+  );
+  expect(message).toContain(".env.notation-lock");
+  expect(message).toContain("only after confirming that no deployment");
+  expect(message).toContain("staged credentials");
+  expect(message).not.toContain(env.PAYMENT);
+  expect((await stat(lock)).isDirectory()).toBe(true);
+});
+
+test("1Password identifies missing and ambiguous fields without printing their values", async () => {
+  await using project = await Project.create();
+  const value = "fake-secret";
+  for (const [count, advice] of [
+    [0, "Check the section"],
+    [2, "use the field ID"],
+  ] as const) {
+    await project.write(
+      "item",
+      JSON.stringify({
+        id: "abc",
+        version: 1,
+        fields: Array.from({ length: count }, () => ({
+          label: "credential",
+          value,
+        })),
+      }),
+    );
+    const message = await diagnostic(project, "op-read", { OP_SAMPLE: value });
+    expect(message).toContain(
+      "Resource 'primary' uses 1Password field 'op://test/api/credential'",
+    );
+    expect(message).toContain(advice);
+    expect(message).not.toContain(value);
+  }
+});
+
+test("Infisical failures name the key, folder and identity action without the response body", async () => {
+  await using project = await Project.create();
+  let status = 404;
+  const server = createServer((_req, res) => {
+    res.statusCode = status;
+    res.end(
+      status === 404
+        ? JSON.stringify({ message: "Secret not found" })
+        : "private-response-body",
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const env = {
+    INFISICAL_DOMAIN: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    PATH: process.env.PATH!,
+    INFISICAL_TOKEN: "private-access-token",
+  };
+  try {
+    for (const [code, advice] of [
+      [404, "create a shared secret"],
+      [403, "Grant the identity"],
+      [401, "Renew the access token"],
+    ] as const) {
+      status = code;
+      const message = await diagnostic(project, "inf", env);
+      expect(message).toContain(
+        "Resource 'token' uses key 'API' in Infisical project 'project', environment 'dev', folder '/web'",
+      );
+      expect(message).toContain(advice);
+      expect(message).not.toMatch(/private-response-body|private-access-token/);
+    }
+  } finally {
+    server.close();
+  }
+});
+
 test("1Password errors omit command output", async () => {
   await using project = await Project.create();
   const env = { ...native, OP_SAMPLE: "private-error-output", OP_FAIL: "1" };
@@ -238,6 +366,97 @@ test.each(engines)(
         PAYMENT,
       );
     }
+  },
+);
+
+test.each(engines)(
+  "a Worker rejection hides raw and escaped credentials with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write(
+      "api.mjs",
+      'export default {fetch(){return new Response("ok")}}',
+    );
+    const PAYMENT = 'private-sample"\\\nvalue';
+    const escaped = JSON.stringify(PAYMENT).slice(1, -1);
+    const options = {
+      app: "bound",
+      env: {
+        PAYMENT,
+        NOTATION_TRACK_KEY: "test-key",
+        ...(engine === "blood" && native),
+      },
+    };
+    const args = [...deploy, ...using(engine)];
+    for (const phase of ["create", "update"]) {
+      if (phase === "update") {
+        project.cloud.refuse = undefined;
+        await project.ok(args, {
+          ...options,
+          env: { ...options.env, PAYMENT: "initial-secret" },
+        });
+      }
+      project.cloud.refuse = ({ name }) =>
+        name.endsWith("/versions")
+          ? cloudflareError(
+              400,
+              10068,
+              `rejected raw=${PAYMENT} escaped=${escaped}`,
+            )
+          : undefined;
+      const result = await project.run(args, options);
+      expect(result.code).not.toBe(0);
+      const hidden = engine === "blood" ? "[redacted]" : "<hidden>";
+      expect(result.stderr + result.stdout).toContain(
+        `rejected raw=${hidden} escaped=${hidden}`,
+      );
+      expect(JSON.stringify([result, project.records()])).not.toContain(
+        "private-sample",
+      );
+    }
+  },
+);
+
+test.each(engines)(
+  "a later Worker read cannot log a credential from an earlier write with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write(
+      "api.mjs",
+      'export default {fetch(){return new Response("ok")}}',
+    );
+    const PAYMENT = 'private-readback"\\\nvalue';
+    const escaped = JSON.stringify(PAYMENT).slice(1, -1);
+    let uploaded = false;
+    project.cloud.refuse = ({ name, writes }) => {
+      if (name.endsWith("/versions") && writes) {
+        uploaded = true;
+      }
+      if (uploaded && !writes) {
+        return cloudflareError(
+          400,
+          10068,
+          `read failed raw=${PAYMENT} escaped=${escaped}`,
+        );
+      }
+      return undefined;
+    };
+    const result = await project.run([...deploy, ...using(engine)], {
+      app: "bound",
+      env: {
+        PAYMENT,
+        NOTATION_TRACK_KEY: "test-key",
+        ...(engine === "blood" && native),
+      },
+    });
+    expect(result.code).not.toBe(0);
+    const hidden = engine === "blood" ? "[redacted]" : "<hidden>";
+    expect(result.stderr + result.stdout).toContain(
+      `read failed raw=${hidden} escaped=${hidden}`,
+    );
+    expect(JSON.stringify([result, project.records()])).not.toContain(
+      "private-readback",
+    );
   },
 );
 
