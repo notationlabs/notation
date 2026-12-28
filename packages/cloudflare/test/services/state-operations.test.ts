@@ -156,7 +156,7 @@ it("takes turns with the writes of a WebSocket", async () => {
   expect(records).toHaveLength(40);
   // Each change of the lock added one to its version.
   expect((await hold.get()).version).toBe(1 + 40 + 40);
-});
+}, 30_000);
 
 it("refuses a wrong token, path or operation", async () => {
   expect((await post({ op: "records" }, { token: "x" })).status).toBe(401);

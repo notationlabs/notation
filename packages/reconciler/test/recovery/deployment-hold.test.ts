@@ -4,8 +4,10 @@ import {
   ResourceOperationPendingError,
   type ResourceType,
 } from "@notation/resource";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";
 import {
@@ -392,6 +394,77 @@ describe("deployment hold lease", () => {
     await expect(runtime.lease("asleep").assertHeld()).rejects.toBeInstanceOf(
       durable.DeploymentHoldLostError,
     );
+    runtime.close();
+  });
+
+  it("sends no other request of a create once another execution took the hold", async () => {
+    const requests: string[] = [];
+    const server = createServer((request, response) => {
+      requests.push(`${request.method} ${request.url}`);
+      response.end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const send = (method: string, path: string) =>
+      fetch(`http://127.0.0.1:${port}/${path}`, { method });
+
+    const create = vi.fn(async () => {
+      await send("PUT", "first");
+      runtime.advance(LEASE * 2);
+      await send("PUT", "renewed");
+      runtime.advance(LEASE * 2);
+      await holdOf(runtime, "lease-lost-call").update(() => ({
+        holder: { executionId: "other", expiresAt: Date.now() + 60_000 },
+      }));
+      await send("GET", "read");
+      await send("PUT", "last");
+    });
+    const { Resource } = defineCounted("test/durable/lost-call", create);
+    const runtime = createRuntime([new Resource("held")], "lease-lost-call", {
+      leaseDuration: LEASE,
+    });
+
+    await expect(runtime.run("asleep")).rejects.toMatchObject({
+      name: "DeploymentHoldLostError",
+    });
+    expect(requests).toEqual(["PUT /first", "PUT /renewed", "GET /read"]);
+    expect(await runtime.state.get("held")).toMatchObject({
+      lastOperation: "creating",
+    });
+    runtime.close();
+  });
+
+  it("renews the lease again when the renewal took longer than half of it", async () => {
+    const runtime = createRuntime([], "lease-slow", { leaseDuration: LEASE });
+    const holder = { executionId: "slow", expiresAt: 0 };
+    await holdOf(runtime, "lease-slow").update(() => ({ holder }));
+    const store = runtime.storeClient.store(
+      durable.deploymentHoldStore,
+      "lease-slow",
+    );
+    let renewals = 0;
+    const lease = durable.keepDeploymentHold({
+      storeClient: {
+        store: () => ({
+          ...store,
+          get: () => store.get(),
+          updateFrom: async (...args: Parameters<typeof store.updateFrom>) => {
+            const result = await store.updateFrom(...args);
+            if (renewals++ === 0) runtime.advance(LEASE);
+            return result;
+          },
+        }),
+      } as unknown as typeof runtime.storeClient,
+      deploymentId: "lease-slow",
+      executionId: "slow",
+      duration: LEASE,
+      clock: runtime.runtime.clock,
+    });
+
+    await lease.assertHeld();
+    expect(renewals).toBe(2);
+    await lease.stop();
     runtime.close();
   });
 
