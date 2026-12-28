@@ -14,9 +14,12 @@ pub enum Binding {
     /// The Worker initializes a deferred writer during installation.
     GenerateSecret { destination: notation.Credential, bytes: u64 }
     Service(str)
+    Workflow(Workflow)
     DurableObject(DurableObject)
     Kv(Namespace)
     D1(D1Database)
+    Vectorize(VectorIndex)
+    Artifacts(ArtifactsNamespace)
     R2(Bucket)
     StoreSecret(StoredSecret)
     WorkerLoader
@@ -63,6 +66,7 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             .Service(id) => result.services.push(binding("service", name, [
                 ("service", notation.value(notation.output("worker:$id", "ScriptName"))),
             ])),
+            .Workflow(flow) => result.bindings.push(workflow_binding(name, flow)),
             .DurableObject(ns) => result.bindings.push(binding("durable_object_namespace", name, [
                 ("$$namespace", notation.value(ns.id.text())),
             ])),
@@ -71,6 +75,12 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             ])),
             .D1(db) => result.bindings.push(binding("d1", name, [
                 ("database_id", notation.value(db.database_id())),
+            ])),
+            .Vectorize(index) => result.bindings.push(binding("vectorize", name, [
+                ("index_name", notation.value(index.name())),
+            ])),
+            .Artifacts(ns) => result.bindings.push(binding("artifacts", name, [
+                ("namespace", notation.value(ns.name())),
             ])),
             .R2(bucket) => {
                 let fields: Vec<(str, std.json.Value)> = [

@@ -4,9 +4,9 @@ A Cloudflare workflow runs a multi-step job and saves the result of each complet
 
 Deploying workflows or triggers requires `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers Scripts: Edit` (see [Cloudflare Overview](./overview.md)).
 
-## Declare a workflow and schedule
+## Declare and bind a workflow
 
-Write a Worker module exporting a `WorkflowEntrypoint` subclass, declare the Worker with `notation.cloudflare.worker`, and call `.workflow(...)` on its handle. This example runs a weekly report every Monday at 09:00 UTC:
+Call `notation.cloudflare.workflow` with the name of the exported `WorkflowEntrypoint` class. Bind the returned handle with `.Workflow`. In this example the reports Worker runs a job on Mondays at 09:00 UTC. The API Worker can start the same job on demand.
 
 ::code-group
 
@@ -15,14 +15,11 @@ import { WorkflowEntrypoint } from "cloudflare:workers";
 
 export class OrderReport extends WorkflowEntrypoint {
   async run(event, step) {
-    const orders = await step.do("load orders", async () => {
+    return step.do("count orders", async () => {
       const response = await fetch("https://api.example.com/orders");
-      return response.json();
+      const orders = await response.json();
+      return { instance: event.instanceId, total: orders.length };
     });
-    return step.do("count orders", async () => ({
-      instance: event.instanceId,
-      total: orders.length,
-    }));
   }
 }
 
@@ -30,6 +27,58 @@ export default {
   fetch: () => new Response("Not found", { status: 404 }),
 };
 ```
+
+```blood [infra/reports.blood]
+namespace orders
+
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let report = notation.cloudflare.workflow(
+        id: "order-report",
+        class_name: "OrderReport",
+        schedules: ["0 9 * * MON"],
+        steps: .Some(500),
+        concurrency: .Some(10),
+        success_retention: .Some(.Duration("12 hours")),
+        error_retention: .Some(.Milliseconds(60_000)),
+        jurisdiction: .Some(.Eu),
+    )
+    let date = std.time.Date { year: 2026, month: 10, day: 12 }
+    let _ = notation.cloudflare.worker("reports", .File("external/reports.mjs"), .{
+        compatibility_date: date,
+        url: false,
+        bindings: [("REPORT", .Workflow(report))],
+    })
+    let api = notation.cloudflare.worker("api", .File("external/api.mjs"), .{
+        compatibility_date: date,
+        url: false,
+    })
+    api.add_bindings([("REPORT", .Workflow(report))])
+}
+```
+
+```js [external/api.mjs]
+export default {
+  async fetch(request, env) {
+    if (request.method !== "POST") {
+      return new Response(null, { status: 405 });
+    }
+    const instance = await env.REPORT.create();
+    return Response.json({ id: instance.id });
+  },
+};
+```
+
+::
+
+Exactly one Worker must both bind the workflow and export its class by name. You can re-export the class by name from the entry module. Deploy cannot discover it through `export *`. Use a [file or Workerd bundle](./workers.md#external-workers) for the host and install the [TypeScript CLI](../../cli/overview.md#nodejs-companion-features) so Deploy can inspect its exports.
+
+Other Workers can bind the same handle, even under different names. Both Workers in this example are private. Call the API Worker through a service binding. Deploy uploads the host before creating the workflow, so calls to `create()` can fail until the first deployment finishes. Deploy skips workflows that no Worker binds.
+
+When switching from TypeScript, pass the same `id` as in `$workflow`. For app `shop` and stage `dev`, the example uses resource ID `workflow:order-report` and Cloudflare name `shop--dev--order-report`. The full name can contain at most 64 characters. Renaming the class or moving it to another Worker keeps the workflow. Changing the ID deletes the old workflow and its instances, including running instances.
+
+## Choose an explicit name or target a workflow with a trigger
+
+For an explicit resource ID and Cloudflare name, call `worker.workflow(...)` on the host. Use this form for [event triggers](#start-an-instance-on-an-event). The example below uses the same `external/reports.mjs` file as above. Choose either declaration for a given workflow.
 
 ```blood [infra/reports.blood]
 namespace orders
@@ -51,11 +100,8 @@ pub fn infra() needs { notation.cloudflare.Infra } {
         error_retention: .Some(.Milliseconds(60_000)),
         jurisdiction: .Some(.Eu),
     )
-    // Pass `report` to `worker.triggers(...)` below to invoke it on events.
 }
 ```
-
-::
 
 You can also compile a TypeScript workflow class with `notation.bundle` using `platform: .Workerd` and pass `.Bundle(bundle)` to `notation.cloudflare.worker` (see [Bundles](../../authoring/bundles.md)).
 
@@ -68,7 +114,7 @@ You can also compile a TypeScript workflow class with `notation.bundle` using `p
 Cloudflare starts instances automatically according to `schedules`. You can also trigger an instance manually with Wrangler or the Cloudflare REST API:
 
 ```sh [Terminal]
-npx wrangler workflows trigger orders-app--dev--order-report
+npx wrangler workflows trigger shop--dev--order-report
 ```
 
 Wait about a minute after the first deploy of a new Worker before triggering an instance manually. An instance started before Cloudflare propagates the script fails with `Worker not found`.
@@ -104,7 +150,7 @@ Write retention durations with `.Milliseconds(n)` or `.Duration("12 hours")`. On
 
 ## Deploy a new version and replace workflows
 
-`worker.workflow(...)` links to both `worker.script_name()` and `worker.version_id()`. Whenever a deploy uploads a new Worker version, Deploy updates the workflow after the new version starts serving traffic. Running instances finish on the version they started with.
+Both declaration forms link to `worker.script_name()` and `worker.version_id()`. Whenever a deploy uploads a new Worker version, Deploy updates the workflow after the new version starts serving traffic. Running instances finish on the version they started with.
 
 Changing `name` or `jurisdiction` cannot happen in place. Deploy must delete the workflow along with all running and finished instances, so loss protection blocks the change by default. To preserve running instances, keep the old workflow unchanged, declare a second workflow with a new ID and name, and remove `schedules` from the old workflow until its instances finish.
 
@@ -118,14 +164,16 @@ Replacing a target workflow deletes its triggers temporarily until Deploy re-reg
 
 ## Reference
 
-### `WorkflowOptions`
+### `WorkflowDeclarationOptions` and `WorkflowOptions`
 
-Passed to `worker.workflow(options)`:
+Pass `WorkflowDeclarationOptions` to `notation.cloudflare.workflow(options)`. Use an `id` of 1 to 64 letters, digits, underscores or hyphens. Deploy adds the `workflow:` prefix to the resource ID and generates the name as `<app>--<stage>--<id>`.
+
+Pass `WorkflowOptions` to `worker.workflow(options)` to set the full resource ID and name yourself. Both forms accept the same class and settings.
 
 | Option | Description |
 | :--- | :--- |
-| `id` | Unique workflow resource ID within the deployment |
-| `name` | Account-unique immutable workflow name |
+| `id` | Unique workflow ID within the deployment |
+| `name` | Account-unique immutable workflow name, only for `worker.workflow` |
 | `class_name` | Name of the exported `WorkflowEntrypoint` class |
 | `jurisdiction` | Optional immutable region: `.Eu`, `.Us`, or `.Fedramp` |
 | `schedules` | Optional list of distinct five-field UTC cron expressions |

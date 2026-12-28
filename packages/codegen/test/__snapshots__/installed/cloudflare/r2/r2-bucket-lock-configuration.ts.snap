@@ -84,8 +84,14 @@ const r2BucketLockConfigurationItems = {
   // TODO: Cloudflare refuses two entries with the same prefix, with 10072
   //   invalid input.
   // TODO: a change removes the entries that it leaves out.
-  // TODO: Reads return the rules ordered by ID, comparing bytes, not in the
-  //   order sent. Rules with the same ID keep the order sent.
+  // TODO: Give each rule its own ID, because rules can be lost. In a bucket in
+  //   `WNAM`, `EEUR`, `APAC` or `OC`, only the last rule sent of an ID is stored
+  //   and protects objects, although PUT succeeds and lists each one. In `WEUR`
+  //   and `ENAM`, all of them are kept, in the order sent.
+  // TODO: Reads return the rules ordered by ID, not in the order sent. Buckets
+  //   in `WEUR` and `ENAM` compare the UTF-16 code units of the IDs, and buckets
+  //   in `WNAM`, `EEUR`, `APAC` and `OC` compare their UTF-8 bytes. The two
+  //   orders differ only for IDs that have characters above U+FFFF.
   // TODO: A locked object can't be overwritten or deleted. REST object writes
   //   fail with 10069, with status 409 for an upload and status 200 with
   //   `success: false` for a delete. S3 writes fail with 409
@@ -112,22 +118,39 @@ const r2BucketLockConfigurationItems = {
   // TODO: A conditional write to a locked object fails with the lock error, not
   //   with 412 `PreconditionFailed`, except for source conditions of a copy from
   //   another object.
+  // TODO: rules[].id: check: 1 to 255 UTF-16 code units.
   // TODO: rules[].id: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10072 invalid
   //   input: "".
+  // TODO: rules[].id: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10072 invalid
+  //   input: more than 255 UTF-16 code units.
+  // TODO: rules[].id: An ID with an unpaired surrogate is stored in `WNAM`,
+  //   `EEUR`, `APAC` and `OC`. In `WEUR` and `ENAM`, PUT answers 500, code 10001,
+  //   and stores nothing.
   // TODO: rules[].condition.type: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
   //   input: Another value.
-  // TODO: rules[].condition.maxAgeSeconds: check: A positive integer.
+  // TODO: rules[].condition.maxAgeSeconds: check: An integer from 1 to 2^53 -
+  //   1.
   // TODO: rules[].condition.maxAgeSeconds: Cloudflare refuses in PUT
   //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
   //   input: 0, a negative number or a fraction.
+  // TODO: rules[].condition.maxAgeSeconds: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
+  //   input: 2^53 or more.
   // TODO: rules[].condition.maxAgeSeconds: required when rules[].condition.type
   //   is Age, which the schema may not check.
-  // TODO: rules[].condition.date: check: A date or date-time. Reads return a
-  //   UTC timestamp with milliseconds.
+  // TODO: rules[].condition.date: check: A date or date-time. A time without an
+  //   offset is UTC. Reads return a UTC timestamp with milliseconds.
+  // TODO: rules[].condition.date: Cloudflare refuses in PUT
+  //   /accounts/{account_id}/r2/buckets/{bucket_name}/lock with 10040 invalid
+  //   input: an impossible day, month or hour, such as `2030-02-32`, `2030-13-01`
+  //   or `2030-01-02T25:00:00Z`.
   // TODO: rules[].condition.date: required when rules[].condition.type is Date,
   //   which the schema may not check.
+  // TODO: rules[].condition.date: A day that its month doesn't have is
+  //   accepted, and moves the end of the lock to the next month.
   /**
    * The lock rules.
    *
@@ -140,7 +163,11 @@ const r2BucketLockConfigurationItems = {
     presence: "required",
     value: v.array(
       v.object({
-        /** A label for the rule. */
+        /**
+         * A label for the rule.
+         *
+         * Constraint: 1 to 255 UTF-16 code units.
+         */
         id: v.string(),
         /** Whether the rule applies. */
         enabled: v.boolean(),
@@ -154,13 +181,13 @@ const r2BucketLockConfigurationItems = {
             /**
              * Seconds from upload, for an `Age` condition.
              *
-             * Constraint: A positive integer.
+             * Constraint: An integer from 1 to 2^53 - 1.
              */
             maxAgeSeconds: v.pipe(v.number(), v.integer()),
             /**
              * When the lock ends, for a `Date` condition.
              *
-             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             * Constraint: A date or date-time. A time without an offset is UTC. Reads return a UTC timestamp with milliseconds.
              */
             date: v.optional(v.string()),
           }),
@@ -170,13 +197,13 @@ const r2BucketLockConfigurationItems = {
             /**
              * Seconds from upload, for an `Age` condition.
              *
-             * Constraint: A positive integer.
+             * Constraint: An integer from 1 to 2^53 - 1.
              */
             maxAgeSeconds: v.optional(v.pipe(v.number(), v.integer())),
             /**
              * When the lock ends, for a `Date` condition.
              *
-             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             * Constraint: A date or date-time. A time without an offset is UTC. Reads return a UTC timestamp with milliseconds.
              */
             date: v.string(),
           }),
@@ -186,13 +213,13 @@ const r2BucketLockConfigurationItems = {
             /**
              * Seconds from upload, for an `Age` condition.
              *
-             * Constraint: A positive integer.
+             * Constraint: An integer from 1 to 2^53 - 1.
              */
             maxAgeSeconds: v.optional(v.pipe(v.number(), v.integer())),
             /**
              * When the lock ends, for a `Date` condition.
              *
-             * Constraint: A date or date-time. Reads return a UTC timestamp with milliseconds.
+             * Constraint: A date or date-time. A time without an offset is UTC. Reads return a UTC timestamp with milliseconds.
              */
             date: v.optional(v.string()),
           }),
@@ -234,7 +261,7 @@ const readParams = (output: GetBucketLockOutput) => ({
 /**
  * The rules that stop objects from being overwritten or deleted for a time.
  *
- * Follows the blueprint `cloudflare/r2/lock` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/lock` at version 1.1.0.
  */
 export const R2BucketLockConfiguration = r2BucketLockConfiguration
   .defineSchema(r2BucketLockConfigurationItems)

@@ -1,0 +1,539 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateSinkInput,
+  UpdateSinkInput,
+  GetSinkOutput,
+} from "@notation/blueprints-cloudflare/pipelines";
+import { values } from "@notation/blueprints-cloudflare/pipelines/sink";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { pipelines } from "src/api/pipelines";
+import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
+
+export type PipelinesSinkKey = {
+  AccountId: string;
+  SinkId: string;
+};
+
+export type PipelinesSinkCreateParams = {
+  AccountId: string;
+  SinkName: string;
+  Type: (typeof values)["type"][number];
+  Config: v.InferOutput<(typeof pipelinesSinkItems)["Config"]["value"]>;
+  Format?: v.InferOutput<(typeof pipelinesSinkItems)["Format"]["value"]>;
+  Schema?: v.InferOutput<(typeof pipelinesSinkItems)["Schema"]["value"]>;
+};
+
+export type PipelinesSinkUpdateParams = {
+  Config: v.InferOutput<(typeof pipelinesSinkItems)["Config"]["value"]>;
+};
+
+export type PipelinesSinkReadResult = {
+  CreatedAt?: string;
+  ModifiedAt?: string;
+  Version?: number;
+  Latest?: number;
+  UsedBy?: v.InferOutput<(typeof pipelinesSinkItems)["UsedBy"]["value"]>;
+};
+
+export type PipelinesSinkSchema = {
+  Key: PipelinesSinkKey;
+  CreateParams: PipelinesSinkCreateParams;
+  UpdateParams: PipelinesSinkUpdateParams;
+  ReadResult: PipelinesSinkReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type PipelinesSinkDependencies = {
+  bucket: R2BucketInstance;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns SinkId.
+// TODO: depend on cloudflare/tokens/account-token, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/pipelines/pipeline, which has no resource in the
+//   package yet.
+// TODO: config.credentials: optional, since the validator can't check that it
+//   is required when type is r2.
+// TODO: config.token: optional, since the validator can't check that it is
+//   required when type is basin_catalog or r2_data_catalog.
+// TODO: config.table_name: optional, since the validator can't check that it is
+//   required when type is basin_catalog or r2_data_catalog.
+const pipelinesSink = resource<PipelinesSinkSchema>({
+  type: "cloudflare/pipelines/PipelinesSink",
+  provider: "@notation/cloudflare/resources",
+});
+
+const pipelinesSinkItems = {
+  /** The account that owns the sink. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 32 characters.
+  /**
+   * The identifier that Cloudflare gives the sink.
+   *
+   * Constraint: 32 characters.
+   */
+  SinkId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/pipelines/v1/sinks
+  //   with 2 invalid input: A name with a hyphen, space or dot.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/pipelines/v1/sinks
+  //   with 2 invalid input: More than 128 characters.
+  // TODO: Cloudflare refuses in POST /accounts/{account_id}/pipelines/v1/sinks
+  //   with 2 invalid input: An empty string.
+  /**
+   * The name of the sink. Pipeline SQL refers to the sink by this name.
+   *
+   * Constraint: 1 to 128 characters.
+   */
+  SinkName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The kind of destination. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+  // TODO: config.account_id: Cloudflare refuses when type is r2 in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: An
+  //   account other than the one that owns the bucket, such as 32 zeros.
+  // TODO: config.bucket: when the cloudflare/r2/bucket doesn't exist,
+  //   Cloudflare refuses the call with 1012 invalid input.
+  // TODO: config.bucket: A Basin Catalog sink needs a bucket whose catalog
+  //   (`cloudflare/r2/catalog`) is enabled. A bucket in the `eu` jurisdiction
+  //   can't have one.
+  // TODO: config.jurisdiction: Cloudflare refuses when type is r2 in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A value
+  //   other than `default`, `eu`, `us` or `fedramp` on an `r2` sink.
+  // TODO: config.jurisdiction: Cloudflare refuses when type is r2 in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input:
+  //   `default` on an `r2` sink.
+  // TODO: config.jurisdiction: Cloudflare refuses when type is basin_catalog or
+  //   r2_data_catalog in POST /accounts/{account_id}/pipelines/v1/sinks with 1012
+  //   invalid input: `eu` on a Basin Catalog sink.
+  // TODO: config.path: accepted only when type is r2.
+  // TODO: config.partitioning: accepted only when type is r2.
+  // TODO: config.partitioning.time_pattern: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A
+  //   pattern with an invalid format specifier, such as `%Q`.
+  // TODO: config.file_naming: accepted only when type is r2.
+  // TODO: config.file_naming.strategy: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A value
+  //   other than the four strategies.
+  // TODO: config.credentials: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks, PATCH
+  //   /accounts/{account_id}/pipelines/v1/sinks/{sink_id} with 1012 invalid
+  //   input: Credentials that cannot write to the bucket.
+  // TODO: config.credentials: required when type is r2, which the schema may
+  //   not check.
+  // TODO: config.credentials: accepted only when type is r2.
+  // TODO: config.credentials.access_key_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: An
+  //   unknown access key ID.
+  // TODO: config.token: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks, PATCH
+  //   /accounts/{account_id}/pipelines/v1/sinks/{sink_id} with 1012 invalid
+  //   input: A token that the catalog does not accept.
+  // TODO: config.token: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A token
+  //   without catalog permission.
+  // TODO: config.token: required when type is basin_catalog or r2_data_catalog,
+  //   which the schema may not check.
+  // TODO: config.token: accepted only when type is basin_catalog or
+  //   r2_data_catalog.
+  // TODO: config.namespace: accepted only when type is basin_catalog or
+  //   r2_data_catalog.
+  // TODO: config.table_name: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: The name
+  //   of an existing Iceberg table.
+  // TODO: config.table_name: required when type is basin_catalog or
+  //   r2_data_catalog, which the schema may not check.
+  // TODO: config.table_name: accepted only when type is basin_catalog or
+  //   r2_data_catalog.
+  // TODO: config.table_name: The table has an extra `__ingest_ts` timestamp
+  //   column, which no schema declares.
+  // TODO: config.rolling_policy.interval_seconds: check: At least 10. The API
+  //   model gives 1, and the documentation gives 60 for Basin Catalog, which the
+  //   API does not apply.
+  // TODO: config.rolling_policy.interval_seconds: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks, PATCH
+  //   /accounts/{account_id}/pipelines/v1/sinks/{sink_id} with 1012 invalid
+  //   input: Below 10.
+  // TODO: config.rolling_policy.inactivity_seconds: check: At least 10.
+  // TODO: config.rolling_policy.inactivity_seconds: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: Below
+  //   10.
+  // TODO: config.rolling_policy.file_size_bytes: check: At least 5242880.
+  // TODO: config.rolling_policy.file_size_bytes: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: Below
+  //   5242880.
+  /** The destination of the sink. Its fields depend on `type`. */
+  Config: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The account that owns the bucket. */
+      account_id: v.optional(v.string()),
+      /** The R2 bucket that the sink writes to. */
+      bucket: v.string(),
+      /** The jurisdiction of the bucket, for an `r2` sink. */
+      jurisdiction: v.optional(v.string()),
+      /** The directory in the bucket that an `r2` sink writes files under. */
+      path: v.optional(v.string()),
+      /** How an `r2` sink divides files into directories by time. */
+      partitioning: v.optional(
+        v.object({
+          /**
+           * A strftime pattern for the directory of each file.
+           *
+           * Default: the read leaves it out.
+           */
+          time_pattern: v.optional(v.string()),
+        }),
+      ),
+      /** How an `r2` sink names its files. */
+      file_naming: v.optional(
+        v.object({
+          /** A prefix for each file name. */
+          prefix: v.optional(v.string()),
+          /** Replaces the default file suffix, such as `.parquet`. */
+          suffix: v.optional(v.string()),
+          /** How file names are generated. */
+          strategy: v.optional(
+            v.picklist(values["config.file_naming.strategy"]),
+          ),
+        }),
+      ),
+      /** The R2 S3 credentials that an `r2` sink writes with. They come from an API token (`cloudflare/tokens/account-token` or `cloudflare/tokens/user-token`). */
+      credentials: v.optional(
+        v.object({
+          /** The access key ID of an R2 API token, which is the ID of the token. */
+          access_key_id: v.string(),
+          /** The secret access key of an R2 API token. */
+          secret_access_key: v.string(),
+        }),
+      ),
+      /** The Cloudflare API token (`cloudflare/tokens/account-token` or `cloudflare/tokens/user-token`) that a Basin Catalog sink writes with. */
+      token: v.optional(v.string()),
+      /** The Iceberg namespace of the table. */
+      namespace: v.optional(v.string()),
+      /** The Iceberg table that a Basin Catalog sink writes to. */
+      table_name: v.optional(v.string()),
+      /** When the sink closes a file and starts a new one. */
+      rolling_policy: v.optional(
+        v.object({
+          /**
+           * The longest time in seconds before the sink writes a new file.
+           *
+           * Constraint: At least 10. The API model gives 1, and the documentation gives 60 for Basin Catalog, which the API does not apply.
+           *
+           * Default: the read leaves it out.
+           */
+          interval_seconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * How long in seconds the sink waits without new data before it writes a new file.
+           *
+           * Constraint: At least 10.
+           *
+           * Default: the read leaves it out.
+           */
+          inactivity_seconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The size in bytes at which the sink starts a new file.
+           *
+           * Constraint: At least 5242880.
+           *
+           * Default: the read leaves it out.
+           */
+          file_size_bytes: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: required when type is basin_catalog or r2_data_catalog, which the
+  //   schema may not check.
+  // TODO: format.type: Cloudflare refuses when type is basin_catalog or
+  //   r2_data_catalog in POST /accounts/{account_id}/pipelines/v1/sinks with 1012
+  //   invalid input: `json` on a Basin Catalog sink.
+  // TODO: format.type: POST also accepts the types `avro` and `raw_bytes`,
+  //   which the API model does not list.
+  // TODO: format.compression: Cloudflare refuses when format.type is json in
+  //   POST /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input:
+  //   `snappy` on JSON output.
+  // TODO: format.compression: Cloudflare refuses when format.type is json in
+  //   POST /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input:
+  //   `zstd` on JSON output.
+  // TODO: format.compression: Cloudflare refuses when format.type is json in
+  //   POST /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input:
+  //   `lz4` on JSON output.
+  // TODO: format.row_group_bytes: check: 1 to 1073741824.
+  // TODO: format.row_group_bytes: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: 0.
+  // TODO: format.row_group_bytes: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: More
+  //   than 1073741824.
+  // TODO: format.decimal_encoding: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A value
+  //   that the API model does not list.
+  // TODO: format.timestamp_format: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: A value
+  //   that the API model does not list.
+  // TODO: format.unstructured: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/sinks with 1012 invalid input: `true`
+  //   without a schema that has a single field `value` of type `json`.
+  /** The format of the files that the sink writes. */
+  Format: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The file format.
+       *
+       * Default: `json`.
+       */
+      type: v.picklist(values["format.type"]),
+      /**
+       * The compression of the files.
+       *
+       * Default: the read leaves it out.
+       */
+      compression: v.optional(v.picklist(values["format.compression"])),
+      /**
+       * The target size of a Parquet row group.
+       *
+       * Constraint: 1 to 1073741824.
+       *
+       * Default: the read leaves it out.
+       */
+      row_group_bytes: v.optional(v.pipe(v.number(), v.integer())),
+      /** The `decimal_encoding` of the JSON format. Returned as sent. */
+      decimal_encoding: v.optional(
+        v.picklist(values["format.decimal_encoding"]),
+      ),
+      /** The `timestamp_format` of the JSON format. Returned as sent. */
+      timestamp_format: v.optional(
+        v.picklist(values["format.timestamp_format"]),
+      ),
+      /** The `unstructured` flag of the JSON format. Returned as sent. */
+      unstructured: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: schema.fields: POST also accepts the field types `uint32`, `uint64`,
+  //   `utf8`, `bytes` and `f32`, which the API model does not list.
+  /** The schema of the events that the sink receives. */
+  Schema: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /**
+       * The fields of an event.
+       *
+       * Default: `[]`.
+       */
+      fields: v.optional(
+        v.array(
+          v.object({
+            /** The name of the field. */
+            name: v.optional(v.string()),
+            /** The data type. */
+            type: v.optional(v.picklist(values["schema.fields[].type"])),
+            /** Whether an event must have the field. */
+            required: v.optional(v.boolean()),
+            /** Returned as sent. */
+            sql_name: v.optional(v.string()),
+            /** Returned as sent. */
+            metadata_key: v.optional(v.string()),
+            /** The unit of a timestamp. */
+            unit: v.optional(v.picklist(values["schema.fields[].unit"])),
+            /** The fields of a `struct`. */
+            fields: v.optional(v.array(v.unknown())),
+            /** The entry type of a `list`. */
+            items: v.optional(v.unknown()),
+          }),
+        ),
+      ),
+      /** Whether the schema is inferred. */
+      inferred: v.optional(v.boolean()),
+    }),
+  },
+  /** When the sink was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the sink was last changed. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The version of the sink. */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The latest version of the sink. */
+  Latest: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The pipelines that use the sink. Omitted when no pipeline uses it. */
+  UsedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The pipeline ID. */
+        id: v.optional(v.string()),
+        /** The API URL of the pipeline. */
+        href: v.optional(v.string()),
+        /** The kind of the user of the sink. */
+        type: v.optional(v.picklist(values["used_by[].type"])),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (params: PipelinesSinkCreateParams): CreateSinkInput => ({
+  account_id: params.AccountId,
+  name: params.SinkName,
+  type: params.Type,
+  config: params.Config,
+  format: params.Format,
+  schema: params.Schema,
+});
+
+const updateRequest = (
+  key: PipelinesSinkKey,
+  params: PipelinesSinkUpdateParams,
+): UpdateSinkInput => ({
+  account_id: key.AccountId,
+  sink_id: key.SinkId,
+  config: params.Config && {
+    credentials: {
+      access_key_id: params.Config.credentials?.access_key_id,
+      secret_access_key: params.Config.credentials?.secret_access_key,
+    },
+    token: params.Config.token,
+    rolling_policy: params.Config.rolling_policy,
+  },
+});
+
+const keyRequest = (key: PipelinesSinkKey) => ({
+  account_id: key.AccountId,
+  sink_id: key.SinkId,
+});
+
+const readParams = (output: GetSinkOutput) => ({
+  SinkName: output.name,
+  Type: output.type,
+  Config: output.config,
+  Format: output.format,
+  Schema: output.schema,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+  Version: output.version,
+  Latest: output.latest,
+  UsedBy: output.used_by,
+});
+
+/**
+ * A destination that Basin Pipelines writes to: files in an R2 bucket or an
+ * Iceberg table in Basin Catalog.
+ *
+ * Follows the blueprint `cloudflare/pipelines/sink` at version 1.0.0.
+ */
+export const PipelinesSink = pipelinesSink
+  .defineSchema(pipelinesSinkItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 1002
+    //   already exists.
+    // TODO: A Basin Catalog sink cannot write to an R2 bucket in a different
+    //   jurisdiction.
+    // TODO: Sink output is billed by the volume of uncompressed data, at a
+    //   lower rate for JSON than for Parquet and Iceberg. Standard R2 and Basin
+    //   Catalog charges also apply.
+    // TODO: POST ignores an unknown top-level key, but refuses an unknown key
+    //   in `config`.
+    // TODO: Two `r2` sinks can write to the same bucket.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await pipelines.createSink(createRequest(params));
+        return { SinkId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSinkOutput | undefined;
+      try {
+        output = await pipelines.getSink(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, pipelines.getSink);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("PipelinesSink was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A pipeline keeps the earlier version of a sink until the caller
+    //   runs Update Pipeline Tables on the pipeline.
+    // TODO: PATCH checks new credentials against the bucket or catalog before
+    //   it creates a version, and keeps the old ones when it refuses them. The
+    //   access key ID and the secret are checked as a pair.
+    update: async (key, _patch, params) => {
+      try {
+        await pipelines.updateSink(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a Basin Catalog sink leaves its table. To use the table
+    //   name again, drop the table first.
+    delete: async (key) => {
+      try {
+        await pipelines.deleteSink(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<PipelinesSinkDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.bucket.output.AccountId,
+  }));
+
+export type PipelinesSinkInstance = InstanceType<typeof PipelinesSink>;

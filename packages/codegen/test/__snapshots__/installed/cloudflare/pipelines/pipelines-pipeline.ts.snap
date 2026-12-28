@@ -1,0 +1,318 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePipelineInput,
+  UpdatePipelineTablesInput,
+  GetPipelineOutput,
+} from "@notation/blueprints-cloudflare/pipelines";
+import { values } from "@notation/blueprints-cloudflare/pipelines/pipeline";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { pipelines } from "src/api/pipelines";
+
+export type PipelinesPipelineKey = {
+  AccountId: string;
+  PipelineId: string;
+};
+
+export type PipelinesPipelineCreateParams = {
+  AccountId: string;
+  PipelineName: string;
+  Sql: string;
+};
+
+export type PipelinesPipelineUpdateParams = {};
+
+export type PipelinesPipelineReadResult = {
+  Status?: string;
+  FailureReason?: string;
+  Outdated?: boolean;
+  CreatedAt?: string;
+  ModifiedAt?: string;
+  Tables?: v.InferOutput<(typeof pipelinesPipelineItems)["Tables"]["value"]>;
+};
+
+export type PipelinesPipelineSchema = {
+  Key: PipelinesPipelineKey;
+  CreateParams: PipelinesPipelineCreateParams;
+  UpdateParams: PipelinesPipelineUpdateParams;
+  ReadResult: PipelinesPipelineReadResult;
+};
+
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns PipelineId.
+// TODO: depend on cloudflare/pipelines/stream, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/pipelines/sink, which has no resource in the
+//   package yet.
+const pipelinesPipeline = resource<PipelinesPipelineSchema>({
+  type: "cloudflare/pipelines/PipelinesPipeline",
+  provider: "@notation/cloudflare/resources",
+});
+
+const pipelinesPipelineItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /** The account that owns the pipeline. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in GET
+  //   /accounts/{account_id}/pipelines/v1/pipelines/{pipeline_id}, DELETE
+  //   /accounts/{account_id}/pipelines/v1/pipelines/{pipeline_id}, POST
+  //   /accounts/{account_id}/pipelines/v1/pipelines/{pipeline_id}/update_tables
+  //   with 2 invalid input: an ID that is not 32 lowercase hexadecimal
+  //   characters, such as the name.
+  /** The ID that Cloudflare assigns to the pipeline. */
+  PipelineId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters: ASCII letters, digits and underscores.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/pipelines with 2 invalid input: an
+  //   empty name.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/pipelines with 2 invalid input: a name
+  //   longer than 128 characters.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/pipelines with 2 invalid input: a name
+  //   with a hyphen, space or dot.
+  /**
+   * The name of the pipeline, unique in the account without regard to case.
+   *
+   * Constraint: 1 to 128 characters: ASCII letters, digits and underscores.
+   */
+  PipelineName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/pipelines/v1/pipelines with 500 invalid input: SQL
+  //   that does not plan: bad syntax, no INSERT, a missing stream or sink, an
+  //   unknown column, an aggregation, a join, a stream as the target or a sink as
+  //   the source.
+  // TODO: Create does not say why it refuses SQL. It answers 500 with `Internal
+  //   Server Error`, which looks like a fault of the provider. `POST
+  //   /pipelines/v1/validate_sql` answers the same SQL with 422, code 1014 and a
+  //   message that names the problem.
+  // TODO: Several statements can read the same stream or different streams, and
+  //   can write to the same sink. A `WITH` clause goes between `INSERT INTO sink`
+  //   and `SELECT`.
+  // TODO: Column names keep their case, so a column with upper case letters
+  //   must be quoted. A stream name matches in any case when unquoted. A field's
+  //   `sql_name` is not a column name. The output keys are the field names.
+  // TODO: Create does not compare the query's columns with the sink's schema.
+  // TODO: Joins, aggregations and windows are not available. Only stateless
+  //   transformations and filters are.
+  /** One or more `INSERT INTO sink SELECT ... FROM stream` statements, separated by semicolons. The statements name the sinks and streams that the pipeline uses. */
+  Sql: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: `running` does not show that the pipeline can write. A pipeline on a
+  //   sink with revoked credentials is created as `running` and fails only after
+  //   it has an event to write.
+  // TODO: A failure stops every statement of the pipeline, also the ones that
+  //   write to healthy sinks.
+  // TODO: `update_tables` restarts a failed pipeline, also when no stream or
+  //   sink has changed. The pipeline fails again if the cause remains. After a
+  //   repair, events sent during the failure are written.
+  // TODO: `update_tables` mentions paused and stopped pipelines. No call sets
+  //   these states, so their status values are unknown.
+  /** Whether the pipeline is processing. `running` and `failed` were observed. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Why the pipeline failed. Absent while the pipeline runs. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Updating a sink changes nothing in a pipeline until `update_tables`.
+  //   A pipeline that was not updated keeps the sink's old credentials, so
+  //   revoking them fails it.
+  /** Whether a stream or sink has a newer version than the one that the pipeline uses. */
+  Outdated: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** When the pipeline was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the pipeline was last modified. */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: tables[].id: when the cloudflare/pipelines/stream doesn't exist,
+  //   Cloudflare refuses the call.
+  // TODO: tables[].name: when the cloudflare/pipelines/sink doesn't exist,
+  //   Cloudflare refuses the call.
+  // TODO: GET /accounts/{account_id}/pipelines/v1/pipelines/{pipeline_id}
+  //   doesn't return it.
+  /** The streams and sinks that the SQL names. Only GET and `update_tables` return it. */
+  Tables: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the stream or sink. */
+        id: v.optional(v.string()),
+        /** The name of the stream or sink. */
+        name: v.optional(v.string()),
+        /** Whether the entry is a stream or a sink. */
+        type: v.optional(v.picklist(values["tables[].type"])),
+        /** The version that the pipeline uses. */
+        version: v.optional(v.pipe(v.number(), v.integer())),
+        /** The latest version of the stream or sink. */
+        latest: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: PipelinesPipelineCreateParams,
+): CreatePipelineInput => ({
+  account_id: params.AccountId,
+  name: params.PipelineName,
+  sql: params.Sql,
+});
+
+const updateRequest = (
+  key: PipelinesPipelineKey,
+  params: PipelinesPipelineUpdateParams,
+): UpdatePipelineTablesInput => ({
+  account_id: key.AccountId,
+  pipeline_id: key.PipelineId,
+});
+
+const keyRequest = (key: PipelinesPipelineKey) => ({
+  account_id: key.AccountId,
+  pipeline_id: key.PipelineId,
+});
+
+const readParams = (output: GetPipelineOutput) => ({
+  PipelineName: output.name,
+  Sql: output.sql,
+  Status: output.status,
+  FailureReason: output.failure_reason,
+  Outdated: output.outdated,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+});
+
+/**
+ * SQL that reads events from streams and writes them to sinks.
+ *
+ * Follows the blueprint `cloudflare/pipelines/pipeline` at version 1.0.0.
+ */
+export const PipelinesPipeline = pipelinesPipeline
+  .defineSchema(pipelinesPipelineItems)
+  .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 1004
+    //   already exists.
+    // TODO: A pipeline reads the events that its stream still has: a first
+    //   pipeline also reads events sent before it was created, and events sent
+    //   while no pipeline read the stream. Events that were already written are
+    //   not read again, by this or another pipeline name. A pipeline added beside
+    //   a running one reads only new events.
+    // TODO: Events that do not match the stream's schema are dropped. The
+    //   pipeline stays `running`.
+    // TODO: A sink can serve several pipelines, and a stream can feed several
+    //   pipelines.
+    // TODO: With a Basin Catalog sink whose table exists, a new pipeline can
+    //   write the same columns or fewer. Added columns are accepted by create,
+    //   and the pipeline fails when it writes.
+    // TODO: A new pipeline must not change the type of a column of an existing
+    //   Basin Catalog table. Create accepts a query that writes a string into an
+    //   `int` column, the pipeline stays `running` and adds the row, and Basin
+    //   SQL queries of that column then fail.
+    // TODO: A pipeline with several statements is billed once for its SQL
+    //   transforms, not once per statement. One pipeline with several `INSERT`
+    //   statements can cost less than a pipeline per sink.
+    // TODO: The documentation requires the Workers Paid plan. A pricing
+    //   announcement also describes a Free allowance, so use on the Free plan is
+    //   uncertain.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      try {
+        const output = await pipelines.createPipeline(createRequest(params));
+        return { PipelineId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetPipelineOutput | undefined;
+      try {
+        output = await pipelines.getPipeline(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, pipelines.getPipeline);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("PipelinesPipeline was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: No call changes the pipeline's name or SQL. The update operation
+    //   moves the pipeline to the latest versions of its streams and sinks, such
+    //   as after a sink's credentials change, and retries a failed pipeline.
+    // TODO: A sink update can run at the same time as `update_tables`. The sink
+    //   update succeeds, `update_tables` succeeds or answers 409, and `outdated`
+    //   shows whether the pipeline is behind the sink.
+    update: async (key, _patch, params) => {
+      try {
+        await pipelines.updatePipelineTables(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a pipeline stops it. Its stream and sinks remain.
+    // TODO: Deleting a pipeline can lose events. Events that it has read and
+    //   not yet written to a file are not written, and a pipeline created again
+    //   does not read them. This contradicts the documented delivery guarantee
+    //   when the pipeline is deleted. Wait until the files are written before
+    //   deleting it.
+    // TODO: A pipeline that stops can leave incomplete multipart uploads in the
+    //   sink's bucket. They do not show in the object list, and the bucket cannot
+    //   be deleted while they exist. Abort them with the S3 API.
+    delete: async (key) => {
+      try {
+        await pipelines.deletePipeline(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, pipelines.deletePipeline);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type PipelinesPipelineInstance = InstanceType<typeof PipelinesPipeline>;

@@ -72,10 +72,22 @@ const workflowsScriptTriggersItems = {
   // TODO: triggers[].type: check: A nonempty event type.
   // TODO: triggers[].type: Cloudflare refuses in every call that sets it with
   //   10002 invalid input: An unknown event type such as invalid.
+  // TODO: triggers[].type: PUT accepts these repository events of Artifacts:
+  //   `cf.artifacts.repo.` followed by `created`, `deleted`, `forked`,
+  //   `imported`, `pushed`, `cloned`, `fetched`, `token.created` or
+  //   `token.revoked`. Other event types may exist.
   // TODO: triggers[].filter: Cloudflare refuses in every call that sets it with
   //   10002 invalid input: An unknown filter key on cf.artifacts.repo.created.
+  // TODO: triggers[].filter: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: a number or a boolean for `namespace` or `repo_name`
+  //   on cf.artifacts.repo.created.
+  // TODO: triggers[].filter: Cloudflare refuses in every call that sets it with
+  //   10002 invalid input: a string of more than 1,024 UTF-16 code units on
+  //   cf.artifacts.repo.created.
   // TODO: triggers[].filter: The request model gives the filter an empty object
   //   by default.
+  // TODO: triggers[].filter: A repository event of Artifacts takes the filter
+  //   keys `namespace` and `repo_name`. Values are returned as sent.
   // TODO: triggers[].targets: check: 1 to 100 destinations per declaration.
   // TODO: triggers[].targets: Cloudflare refuses in every call that sets it
   //   with 10002 invalid input: An empty array.
@@ -100,7 +112,7 @@ const workflowsScriptTriggersItems = {
       v.object({
         /** Constraint: A nonempty event type. */
         type: v.string(),
-        /** Source filters. The model permits strings of up to 1,024 characters, numbers and booleans. */
+        /** Source filters. The model permits strings of up to 1,024 characters, numbers and booleans. `cf.artifacts.repo.created` takes only strings. */
         filter: v.optional(v.record(v.string(), v.unknown())),
         /** Constraint: 1 to 100 destinations per declaration. */
         targets: v.array(
@@ -147,7 +159,7 @@ const readParams = (output: GetScriptTriggersOutput) => ({
  * The event declarations owned by a Worker script, with filters and target
  * workflows.
  *
- * Follows the blueprint `cloudflare/workflows/script-triggers` at version 1.1.0.
+ * Follows the blueprint `cloudflare/workflows/script-triggers` at version 1.2.0.
  */
 export const WorkflowsScriptTriggers = workflowsScriptTriggers
   .defineSchema(workflowsScriptTriggersItems)
