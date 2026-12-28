@@ -1,0 +1,66 @@
+namespace state_probe
+
+@derive(std.Json)
+priv struct Holder {
+    executionId: str
+    expiresAt: u64
+}
+
+@derive(std.Json)
+priv struct Hold {
+    holder: Option<Holder>
+}
+
+priv fn owner(snapshot: durable.StoredState) -> Option<Holder> fails { durable.Infrastructure } {
+    let lock = durable.decode_value<Hold>(snapshot.state) ?? fail durable.Infrastructure { message: "invalid hold" }
+    lock.holder
+}
+
+priv fn exercise(mode: str) needs { durable_remote.Connection, durable.Stores, std.sys.Stdio } fails { durable.Infrastructure } {
+    let lock = durable.StoreKey { name: "notation/deployment-hold", id: "shop:prod" }
+    let key = durable.StoreKey { name: "notation/resource-state", id: "shop%3Aprod:manifest" }
+    let seen = durable.Stores.read(lock)? ?? fail durable.Infrastructure { message: "missing hold" }
+    let now = durable_remote.Connection.now()
+    if owner(seen)? is .Some(other) && other.expiresAt > now {
+        std.sys.Stdio.eprintln("busy")
+        return
+    }
+    let id = "blood:${durable.Stores.new_instance()?}"
+    let duration: u64 = if mode == "late" { 1_000 } else { 60_000 }
+    let mine = Holder { executionId: id.clone(), expiresAt: now + duration }
+    let state = durable.encode_value(Hold { holder: .Some(mine) })
+    assert durable.Stores.write(lock, seen, .Replace { state })?
+    assert durable.Stores.ids(key.name)?.contains(key.id)
+    let record = durable.Stores.read(key)? ?? fail durable.Infrastructure { message: "missing file" }
+    assert record.state.contains("std/fs/File")
+    let next = durable.with_param(record.state, mode, true)
+    let current = durable.Stores.read(lock)? ?? fail durable.Infrastructure { message: "missing lease" }
+    let .Some(lease) = owner(current)? else { fail durable.Infrastructure { message: "released" } }
+    assert lease.executionId == id && lease.expiresAt > durable_remote.Connection.now()
+    assert durable.Stores.write(key, record, .Replace { state: next })?
+    let after = durable.Stores.read(key)? ?? fail durable.Infrastructure { message: "missing write" }
+    assert after.instance == record.instance && after.version == record.version + 1
+    std.sys.Stdio.eprintln("version ${record.version} -> ${after.version}")
+    if mode == "late" {
+        assert durable_remote.Connection.now() >= lease.expiresAt
+        return
+    }
+    assert !durable.Stores.write(key, record, .Delete)?
+    assert durable.Stores.write(lock, current, .Replace { state: "{\"holder\":null}" })?
+    std.sys.Stdio.eprintln("released")
+}
+
+pub fn main() fails { durable.Infrastructure } {
+    provide { std.sys.Host, http.LiteralLookup } {
+        let args = std.os.args()
+        let token = std.os.env("NOTATION_STATE_TOKEN") ?? fail durable.Infrastructure { message: "missing token" }
+        let options = durable_remote.Options {
+            url: "http://127.0.0.1:${args[0]}/shop%3Aprod", token,
+            dial: .{ allow_insecure: true, allow_private_ips: true },
+            heartbeat_ms: 5_000, reconnect_ms: 10_000,
+        }
+        provide { durable_remote.Connect(options), durable_remote.Stores } {
+            exercise(args[1])?
+        }
+    }
+}
