@@ -76,4 +76,13 @@ describe("confirm", () => {
     expect(text().split("\r\x1b[2K").at(-1)).toBe("  ● Yes / ○ No\n\n");
     expect(input.setRawMode.mock.calls).toEqual([[true], [false]]);
   });
+
+  it("gives the question a tick once the answer is Yes", async () => {
+    const { input, asked, ask, text } = terminal();
+    const result = ask();
+    await asked();
+    input.write("y\r");
+    await result;
+    expect(text()).toMatch(/\x1b\[1A\r✓ Destroy\?\n/);
+  });
 });

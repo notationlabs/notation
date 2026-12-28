@@ -264,7 +264,7 @@ export function recordNode(plan: Plan, id: string): PlanNode | undefined {
 }
 
 /** `aws/sqs/Queue` is a queue, and `aws/lambda/LambdaFunction` a function. */
-function nounOf(type: string): string {
+export function nounOf(type: string): string {
   const parts = type.split("/");
   const name = parts.at(-1)!;
   const service = parts.at(-2) ?? "";

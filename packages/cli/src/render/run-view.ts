@@ -15,6 +15,7 @@ import {
   type Count,
 } from "./row";
 import type { Block, Screen } from "./screen";
+import { nounOf } from "./plan-view";
 import { lagLines } from "./lag";
 import { noticeLines } from "./notice";
 import { providerName } from "./provider";
@@ -323,6 +324,7 @@ export function createRunView(opts: RunViewOptions): RunView {
     declaredAt,
     exists,
     oldCopy,
+    resourceType,
   }: ResourceFinishedEvent): string[] {
     const call = error?.call;
     const request = call && [
@@ -341,8 +343,12 @@ export function createRunView(opts: RunViewOptions): RunView {
       ...(request ? [`Request: ${request.join(", ")}`] : []),
       ...(advice ? [`Check: ${advice}`] : []),
       ...(declaredAt ? [`Source: ${declaredAt}`] : []),
-      ...(oldCopy === "kept" ? ["Old copy: still in place"] : []),
-      ...(oldCopy === "deleted" ? ["Old copy: deleted"] : []),
+      ...(oldCopy === "kept"
+        ? [`Old ${nounOf(resourceType)}: still in place`]
+        : []),
+      ...(oldCopy === "deleted"
+        ? [`Old ${nounOf(resourceType)}: deleted`]
+        : []),
       ...(exists && action === "create"
         ? ["The resource was created, and the next deploy continues with it"]
         : []),

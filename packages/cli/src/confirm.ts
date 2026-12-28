@@ -9,7 +9,7 @@ const otherAnswerKeys = ["left", "right", "up", "down", "tab"];
 
 export type ConfirmOptions = {
   input?: ReadStream;
-  output?: NodeJS.WritableStream;
+  output?: NodeJS.WritableStream & { columns?: number };
 };
 
 /**
@@ -72,6 +72,11 @@ export async function confirm(
   input.setRawMode(wasRaw);
   input.pause();
   yes = answer;
+  if (yes) {
+    // A long question can take several rows.
+    const rows = Math.ceil((question.length + 2) / (output.columns || 80));
+    output.write(`\x1b[${rows}A\r${title(style("green", "✓"))}`);
+  }
   output.write(`\r\x1b[2K${options()}\n\n`);
   return answer;
 }
