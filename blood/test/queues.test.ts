@@ -8,6 +8,8 @@ test.each(engines)(
     await using project = await Project.create();
     const { cloud } = project;
     const second = first === "blood" ? "typescript" : "blood";
+    cloud.externalQueueWorkers.add("inventory-worker");
+    cloud.externalQueueWorkers.add("other");
     await project.deploy("queues", ...using(first));
     await expectSettled(project, "queues");
     const [initial] = cloud.consumers.values();
@@ -78,6 +80,7 @@ test.each(engines)(
 test("queue replacement moves its tags and consumer to the new ID", async () => {
   await using project = await Project.create();
   const { cloud } = project;
+  cloud.externalQueueWorkers.add("inventory-worker");
   await project.deploy("queues", ...using("typescript"));
   const [old] = cloud.queues.keys();
   const override = ["--override-loss-protection", "queue:jobs"];

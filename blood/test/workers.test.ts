@@ -308,3 +308,151 @@ test.each(engines)(
     expect(cloud.inventory()).toEqual([]);
   },
 );
+
+const producer = `export default {
+  async fetch(request, env) {
+    await env.JOBS.send(await request.json());
+    return new Response("queued");
+  }
+}`;
+const processor = `export default {
+  async queue(batch) {
+    for (const message of batch.messages) message.ack();
+  }
+}`;
+
+// Follow the deployed binding to the queue, then the consumer to its Worker.
+// script() checks both modules against the files in this test project.
+async function sendJob(project: Project, expectedQueue: string) {
+  const { cloud } = project;
+  const sender = script(project, "producer");
+  const receiver = script(project, "processor");
+  const [binding] = sender.version!.bindings;
+  expect(binding).toEqual({
+    type: "queue",
+    name: "JOBS",
+    queue_name: expectedQueue,
+  });
+  const [id] = [...cloud.queues].find(
+    ([, q]) => q.queue_name === binding!.queue_name,
+  )!;
+  const consumer = cloud.consumers.get(id)!;
+  expect(consumer.script).toBe(receiver.name);
+  const load = async (name: string) => {
+    const [module] = cloud.workers.get(name)!.version!.modules;
+    return (
+      await import(`data:text/javascript;base64,${module!.content_base64}`)
+    ).default;
+  };
+  const api = await load(sender.name);
+  const target = await load(consumer.script!);
+  const received: unknown[] = [];
+  const request = new Request("https://inventory.test/", {
+    method: "POST",
+    body: JSON.stringify({ id: 42 }),
+  });
+  const response = await api.fetch(request, {
+    [binding!.name]: {
+      async send(body: unknown) {
+        await target.queue({
+          queue: binding!.queue_name,
+          messages: [{ body, ack: () => received.push(body) }],
+        });
+      },
+    },
+  });
+  expect(await response.text()).toBe("queued");
+  expect(received).toEqual([{ id: 42 }]);
+  return consumer;
+}
+
+test.each(engines)(
+  "detach a queue consumer before deleting its Worker or dead-letter queue, starting with %s",
+  async (first) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    const second = first === "blood" ? "typescript" : "blood";
+    await project.write("producer.mjs", producer);
+    await project.write("processor.mjs", processor);
+    const app = "queues workers dead";
+    await project.deploy(app, ...using(first));
+    await expectSettled(project, app);
+    const initial = await sendJob(project, "inventory-jobs");
+    expect(initial.dead_letter_queue).toBe("inventory-failed");
+    const [dead] = [...cloud.queues].find(
+      ([, q]) => q.queue_name === initial.dead_letter_queue,
+    )!;
+    const { queue_id: queue, consumer_id: consumer } = initial;
+    const path = `/queues/${queue}/consumers/${consumer}`;
+
+    const renamed = "queues workers limits name=renamed";
+    cloud.resetRequests();
+    await project.deploy(renamed, ...using(second));
+    await expectSettled(project, renamed);
+    const updated = await sendJob(project, "renamed");
+    expect(updated.consumer_id).toBe(consumer);
+    expect(updated.dead_letter_queue).toBeUndefined();
+    expect(updated.settings.batch_size).toBe(5);
+    expect(cloud.writes.indexOf(`PUT ${path}`)).toBeGreaterThanOrEqual(0);
+    expect(cloud.writes.indexOf(`DELETE /queues/${dead}`)).toBeGreaterThan(
+      cloud.writes.indexOf(`PUT ${path}`),
+    );
+
+    await project.deploy(app, ...using(first));
+    await expectSettled(project, app);
+    const restored = await sendJob(project, "inventory-jobs");
+    expect(restored.consumer_id).toBe(consumer);
+    expect(restored.dead_letter_queue).toBe("inventory-failed");
+    const [replacement] = [...cloud.queues].find(
+      ([, q]) => q.queue_name === restored.dead_letter_queue,
+    )!;
+    cloud.resetRequests();
+    const plan = await project.plan(
+      app,
+      ...using(first),
+      "--replace",
+      "worker:processor",
+    );
+    const hash = plan.find(
+      (node) => node.id === "worker:processor",
+    )!.instanceHash;
+    await project.deploy(
+      app,
+      ...using(second),
+      "--replace",
+      `worker:processor@${hash}`,
+    );
+    await expectSettled(project, app);
+    const moved = await sendJob(project, "inventory-jobs");
+    expect(moved.script).not.toBe(restored.script);
+    expect(moved.consumer_id).not.toBe(consumer);
+    expect(moved.queue_id).toBe(queue);
+    expect(moved.dead_letter_queue).toBe("inventory-failed");
+    const detach = cloud.writes.indexOf(`DELETE ${path}`);
+    expect(detach).toBeGreaterThanOrEqual(0);
+    expect(
+      cloud.writes.indexOf(`DELETE /workers/workers/${restored.script}`),
+    ).toBeGreaterThan(detach);
+
+    const sender = script(project, "producer");
+    cloud.resetRequests();
+    await project.destroy(app, ...using(first));
+    const deleted = (resource: string) => {
+      const index = cloud.writes.indexOf(`DELETE /${resource}`);
+      expect(index, resource).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    const detached = deleted(`queues/${queue}/consumers/${moved.consumer_id}`);
+    expect(deleted(`workers/workers/${moved.script}`)).toBeGreaterThan(
+      detached,
+    );
+    expect(deleted(`queues/${replacement}`)).toBeGreaterThan(detached);
+    const removed = deleted(`queues/${queue}`);
+    expect(removed).toBeGreaterThan(detached);
+    expect(removed).toBeGreaterThan(deleted(`workers/workers/${sender.name}`));
+    expect(removed).toBeGreaterThan(deleted("tags"));
+    expect(cloud.inventory()).toEqual([]);
+    expect(project.records()).toEqual([]);
+    expect(cloud.unknown).toEqual([]);
+  },
+);

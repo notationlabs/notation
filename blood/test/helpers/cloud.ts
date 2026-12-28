@@ -26,7 +26,12 @@ type Database = {
 };
 type Version = {
   id: string;
-  bindings: { type: string; name: string; service?: string }[];
+  bindings: {
+    type: string;
+    name: string;
+    service?: string;
+    queue_name?: string;
+  }[];
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
 };
@@ -78,6 +83,8 @@ export class FakeCloud {
   readonly databases = new Map<string, Database>();
   readonly databaseTags = new Map<string, Record<string, string>>();
   readonly namespaces = new Map<string, Namespace>();
+  /** Already deployed outside the inventory app. */
+  readonly externalQueueWorkers = new Set<string>();
   readonly consumers = new Map<string, Consumer>();
   readonly queueTags = new Map<string, Record<string, string>>();
   readonly queues = new Map<string, Queue>();
@@ -181,6 +188,9 @@ export class FakeCloud {
     for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
     for (const [id, item] of from.queueTags) this.queueTags.set(id, item);
+    for (const name of other.externalQueueWorkers) {
+      this.externalQueueWorkers.add(name);
+    }
     for (const [id, item] of from.consumers) this.consumers.set(id, item);
     for (const [id, item] of from.queues) this.queues.set(id, item);
     for (const [name, item] of from.buckets) this.buckets.set(name, item);
@@ -536,6 +546,18 @@ export class FakeCloud {
       if (method === "POST" && !id && query.get("deploy") === "true") {
         for (const binding of input.bindings) {
           if (
+            binding.type === "queue" &&
+            ![...this.queues.values()].some(
+              (queue) => queue.queue_name === binding.queue_name,
+            )
+          ) {
+            return cloudflareError(
+              400,
+              11000,
+              `Queue '${binding.queue_name}' not found.`,
+            );
+          }
+          if (
             binding.type === "service" &&
             !this.workers.has(binding.service)
           ) {
@@ -569,6 +591,15 @@ export class FakeCloud {
       return result({ ...settings, ...input });
     }
     if (method === "DELETE") {
+      for (const consumer of this.consumers.values()) {
+        if (consumer.script === name) {
+          return cloudflareError(
+            400,
+            10142,
+            `Cannot delete Worker '${name}' while it consumes a queue.`,
+          );
+        }
+      }
       if (incoming.length && query.get("force") !== "true") {
         return cloudflareError(
           400,
@@ -738,6 +769,17 @@ export class FakeCloud {
     ) {
       return cloudflareError(400, 11003, "Invalid consumer type or script");
     }
+    if (
+      worker &&
+      !this.externalQueueWorkers.has(input.script_name) &&
+      !this.workers.get(input.script_name)?.version
+    ) {
+      return cloudflareError(
+        404,
+        10007,
+        "This Worker does not exist on your account.",
+      );
+    }
     const consumer: Consumer = {
       queue_id: queueId,
       consumer_id: id ?? (++this.#ids).toString(16).padStart(32, "0"),
@@ -802,6 +844,16 @@ export class FakeCloud {
       if (taken) return cloudflareError(409, 11009, "Queue name is taken");
       this.queues.set(id, input);
       return result(show(id, input));
+    }
+    for (const producer of this.workers.values()) {
+      if (
+        producer.version?.bindings.some(
+          (binding) =>
+            binding.type === "queue" && binding.queue_name === found.queue_name,
+        )
+      ) {
+        return cloudflareError(400, 11005, "Queue has a Worker producer");
+      }
     }
     for (const consumer of this.consumers.values()) {
       if (consumer.dead_letter_queue === found.queue_name) {
