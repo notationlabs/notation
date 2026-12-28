@@ -8,8 +8,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 type Reply = { error?: string; records?: { id: string }[] };
 
-/** One machine's state client. Its clock is `skew` ahead of the others. */
-function connect(databasePath: string, skew = 0) {
+/** One machine's state client. All of them use the clock of the store. */
+function connect(databasePath: string, clock: () => number) {
   const runtime = new NodeDurableRuntime({
     deployment: { app: "shop", stage: "prod" },
     databasePath,
@@ -22,7 +22,7 @@ function connect(databasePath: string, skew = 0) {
       deploymentId: runtime.deploymentId,
       storeClient: runtime.storeClient,
       state: runtime.state,
-      clock: () => Date.now() + skew,
+      clock,
       checkRemoteStore: async () => {},
     } as unknown as NodeDurableRuntime,
     {
@@ -61,11 +61,11 @@ const bus = (id: string, name: string) => ({
 });
 
 describe("serveState", () => {
-  async function twoMachines(skew: number) {
+  async function twoMachines(clock = Date.now) {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-state-"));
     const database = path.join(directory, "workflows.db");
-    const first = connect(database);
-    const second = connect(database, skew);
+    const first = connect(database, clock);
+    const second = connect(database, clock);
     onTestFinished(async () => {
       await first.close();
       await second.close();
@@ -75,7 +75,7 @@ describe("serveState", () => {
   }
 
   it("refuses a second lock while the first one is held", async () => {
-    const { first, second } = await twoMachines(0);
+    const { first, second } = await twoMachines();
     expect(await first.ask({ op: "lock" })).toEqual({});
     expect(await second.ask({ op: "lock" })).toEqual({
       error: "Another deploy of shop:prod is running",
@@ -85,22 +85,19 @@ describe("serveState", () => {
 
   it("can take the lock again after an unlock", async () => {
     // The CLI does this if it has to load a provider package first.
-    const { first, second } = await twoMachines(0);
+    const { first, second } = await twoMachines();
     for (const machine of [first, first, second]) {
       expect(await machine.ask({ op: "lock" })).toEqual({});
       expect(await machine.ask({ op: "unlock" })).toEqual({});
     }
   });
 
-  // A known bug. The first machine only looks at its own clock until its lease
-  // runs out, so both machines change the deployment. See `assertHeld`.
-  it.fails("stops a deploy whose lock another machine took", async () => {
-    // The clock of the second machine is more than a lease ahead.
-    const { first, second } = await twoMachines(61_000);
+  it("stops a deploy that slept past its lease, once another one took it", async () => {
+    let slept = 0;
+    const { first, second } = await twoMachines(() => Date.now() + slept);
     expect(await first.ask({ op: "lock" })).toEqual({});
-    const taken = await second.ask({ op: "lock" });
-    // Either the second machine has to wait, or the first one has to stop.
-    if (taken.error) return;
+    slept = 61_000;
+    expect(await second.ask({ op: "lock" })).toEqual({});
     const renewed = await first.ask({ op: "renew" });
     const written = await first.ask({ op: "write", record: bus("a", "a") });
     expect({ renewed, written }).toEqual({
