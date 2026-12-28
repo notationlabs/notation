@@ -1,0 +1,153 @@
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { engines, expectSettled } from "./helpers/checks";
+import { Coordinator } from "./helpers/coordinator";
+import { Project } from "./helpers/project";
+import { args, change, LEASE, setClock, small } from "./helpers/sleep";
+import { deliver, StateProxy } from "./helpers/state-proxy";
+
+let coordinator: Coordinator;
+beforeAll(async () => {
+  coordinator = await Coordinator.start();
+});
+afterAll(() => coordinator[Symbol.asyncDispose]());
+
+/** The app has no TypeScript CLI, neither here nor in its node_modules. */
+const alone = { env: { NOTATION_TYPESCRIPT_CLI: "" } };
+
+/** Runs a command, and counts its requests to the coordinator. */
+async function requests(
+  project: Project,
+  command: "deploy" | "destroy",
+  app: string,
+): Promise<Record<string, number>> {
+  const { posts } = project.shared!.proxy;
+  posts.length = 0;
+  await project.ok(args(command, "blood"), { app, ...alone });
+  const counts: Record<string, number> = {};
+  for (const operation of posts) {
+    counts[operation] = (counts[operation] ?? 0) + 1;
+  }
+  return counts;
+}
+
+test("Blood sends few requests, and needs no TypeScript CLI", async () => {
+  await using project = await Project.create(coordinator);
+  const counts = {
+    create: await requests(project, "deploy", small),
+    unchanged: await requests(project, "deploy", small),
+    change: await requests(project, "deploy", change.app),
+    destroy: await requests(project, "destroy", change.app),
+  };
+  expect(counts).toEqual({
+    // Before each create, after it, and after the read that completes it.
+    create: { lock: 1, write: 3 * 5, unlock: 1 },
+    unchanged: { lock: 1, unlock: 1 },
+    change: { lock: 1, write: 10, remove: 1, unlock: 1 },
+    destroy: { lock: 1, remove: 5, unlock: 1 },
+  });
+});
+
+describe.each(engines)("an old coordinator, with %s", (engine) => {
+  test("is refused", async () => {
+    await using project = await Project.create(coordinator);
+    await project.deploy(small);
+    project.shared!.proxy.old = true;
+    const before = project.records();
+    project.cloud.resetRequests();
+    for (const command of ["deploy", "destroy"] as const) {
+      const { code, stderr } = await project.run(args(command, engine), {
+        app: change.app,
+      });
+      expect(code).toBe(1);
+      expect(stderr).toMatch(/The state store is too old/);
+    }
+    expect(project.cloud.writes).toEqual([]);
+    expect(project.records()).toEqual(before);
+  });
+});
+
+test("Blood stops when someone publishes an old coordinator during a deploy", async () => {
+  await using project = await Project.create(coordinator);
+  await project.deploy(small);
+  const { proxy } = project.shared!;
+  project.cloud.resetRequests();
+  proxy.route = async (write) => {
+    if (write.changesRecord) proxy.old = true;
+    await write.send();
+    write.answer();
+  };
+  const { code, stderr } = await project.run(args("deploy", "blood"), {
+    app: change.app,
+  });
+  expect(code).toBe(1);
+  expect(stderr).toMatch(/The state store is too old/);
+  expect(project.cloud.writes).toEqual([]);
+
+  proxy.old = false;
+  proxy.route = deliver;
+  await project.shared!.object.advance(LEASE);
+  await project.ok(args("deploy", "blood"), { app: change.app });
+  await expectSettled(project, change.app);
+});
+
+test("Blood checks the lock after it waited for AWS credentials", async () => {
+  await using project = await Project.create(coordinator);
+  await project.deploy(small);
+  const { object } = project.shared!;
+  const proxy = await StateProxy.start(object.url);
+  const clock = join(project.dir, "clock");
+  await setClock(clock, 0);
+  const busy = join(project.dir, "aws-busy");
+  proxy.route = async (write) => {
+    if (write.changesRecord) await writeFile(busy, "");
+    await write.send();
+    write.answer();
+  };
+  await using run = project.start(args("deploy", "blood"), {
+    app: change.app,
+    proxy,
+    clock,
+    env: {
+      AWS_PROFILE: "short",
+      AWS_EXPIRES: new Date(Date.now() + 240_000).toISOString(),
+    },
+  });
+  await expect
+    .poll(() => existsSync(join(project.dir, "aws-waits")), { timeout: 20_000 })
+    .toBe(true);
+
+  proxy.sleep();
+  await setClock(clock, LEASE);
+  await object.advance(LEASE);
+  await project.ok(args("deploy", "blood"), { app: change.app });
+  project.cloud.resetRequests();
+  await proxy.wake();
+  await rm(busy);
+
+  const { code, stderr } = await run.done;
+  await proxy.stop();
+  expect(code).toBe(1);
+  expect(stderr).toMatch(/took the lock/);
+  expect(project.cloud.writes).toEqual([]);
+  await expectSettled(project, change.app);
+});
+
+test("Blood goes on when the wall clock is set back", async () => {
+  await using project = await Project.create(coordinator);
+  const clock = join(project.dir, "clock");
+  await setClock(clock, 0);
+  let moved = false;
+  project.shared!.proxy.route = async (write) => {
+    if (write.changesRecord && !moved) {
+      moved = true;
+      await setClock(clock, 31_000, -600_000);
+    }
+    await write.send();
+    write.answer();
+  };
+  await project.ok(args("deploy", "blood"), { app: small, clock });
+  await expectSettled(project, small);
+});

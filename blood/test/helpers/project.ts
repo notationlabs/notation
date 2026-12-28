@@ -58,6 +58,8 @@ export type RunOptions = {
   cwd?: string;
   /** The way to the coordinator, if not the project's own. */
   proxy?: StateProxy;
+  /** A file with the time of the machine's clocks, which `setClock` writes. */
+  clock?: string;
 };
 
 export class Running {
@@ -181,6 +183,7 @@ export class Project {
         STATE_TOKEN: token,
         STATE_PROXY: (options.proxy ?? this.shared.proxy).url,
       }),
+      CLOCK_FILE: options.clock,
       INVENTORY: `${this.shared ? "shared " : ""}${options.app ?? ""}`,
       AWS_REGION: "eu-west-2",
       AWS_ACCESS_KEY_ID: "fake",
@@ -194,7 +197,7 @@ export class Project {
 
   start(args: string[], options: RunOptions = {}): Running {
     return new Running(
-      spawn(inject("notation"), args, {
+      spawn(inject(options.clock ? "clockCli" : "notation"), args, {
         cwd: options.cwd ?? this.dir,
         env: this.env(options) as NodeJS.ProcessEnv,
         stdio: ["ignore", "pipe", "pipe"],

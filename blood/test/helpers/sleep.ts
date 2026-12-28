@@ -1,10 +1,12 @@
+import { rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect } from "vitest";
 import { using, type Engine } from "./checks";
 import type { Project, Running } from "./project";
 import { deliver, StateProxy } from "./state-proxy";
 
 // More than the 60 seconds that a lease lasts.
-const LEASE = 61_000;
+export const LEASE = 61_000;
 
 export type Command = "deploy" | "destroy";
 
@@ -50,6 +52,16 @@ export function during<T>(run: Running, event: Promise<T>): Promise<T> {
   return Promise.race([event, ended]);
 }
 
+/** Moves the clocks of a run. The wall clock can move by another time. */
+export async function setClock(
+  file: string,
+  uptime: number,
+  wall = uptime,
+): Promise<void> {
+  await writeFile(`${file}.new`, `${uptime} ${wall}`);
+  await rename(`${file}.new`, file);
+}
+
 /** Starts a run whose machine falls asleep at `point`. */
 export async function sleepAt(
   project: Project,
@@ -78,10 +90,17 @@ export async function sleepAt(
       else if (before >= 0) write.answer();
     };
   }
-  const run = project.start(args(command, engine), { app, proxy });
+  const clock = join(project.dir, "clock");
+  await setClock(clock, 0);
+  const run = project.start(args(command, engine), {
+    app,
+    proxy,
+    clock,
+  });
   await during(run, asleep.promise);
   await Promise.all(sending);
   proxy.sleep();
+  await setClock(clock, LEASE);
   await project.shared!.object.advance(LEASE);
 
   return {

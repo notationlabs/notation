@@ -1,5 +1,12 @@
 import { once } from "node:events";
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 
 /**
@@ -40,33 +47,42 @@ type Mutation = {
 type Sockets = { cli: WebSocket; coordinator: WebSocket };
 
 /** A change to the lock, or to the record of a resource. */
-export class StateWrite {
-  /** What the coordinator answered first, such as `committed`. */
-  result: string | undefined;
+export interface StateWrite {
+  name: string;
+  changesRecord: boolean;
+  /** Also true for a renewal. */
+  takesLock: boolean;
+  /** What the coordinator answered first. */
+  result: "committed" | "refused" | undefined;
+  /** Passes the write to the coordinator and waits for its answer. */
+  send(): Promise<void>;
+  /** Passes the coordinator's answer to the CLI. */
+  answer(): void;
+}
+
+/** A write of the TypeScript engine. */
+class SocketWrite implements StateWrite {
+  result: StateWrite["result"];
+  readonly changesRecord: boolean;
+  readonly takesLock: boolean;
+  readonly name: string;
   #waiting: ((answer: string) => void)[] = [];
   #answers: string[] = [];
 
   constructor(
     readonly text: string,
-    readonly mutation: Mutation,
+    { definition, id, nextState }: Mutation,
     readonly sockets: Sockets,
-  ) {}
-
-  get changesRecord(): boolean {
-    return this.mutation.definition.name === "notation/resource-state";
+  ) {
+    this.changesRecord = definition.name === "notation/resource-state";
+    this.takesLock = Boolean(nextState?.holder);
+    this.name = this.changesRecord
+      ? `${nextState ? "write" : "remove"} ${decodeURIComponent(id)}`
+      : this.takesLock
+        ? "lock"
+        : "unlock";
   }
 
-  get takesLock(): boolean {
-    return Boolean(this.mutation.nextState?.holder);
-  }
-
-  get name(): string {
-    const { id, nextState } = this.mutation;
-    if (!this.changesRecord) return this.takesLock ? "lock" : "unlock";
-    return `${nextState ? "write" : "remove"} ${decodeURIComponent(id)}`;
-  }
-
-  /** Passes the write to the coordinator and waits for its answer. */
   async send(): Promise<void> {
     const answer = new Promise<string>((resolve) =>
       this.#waiting.push(resolve),
@@ -75,46 +91,90 @@ export class StateWrite {
     this.#answers.push(await answer);
   }
 
-  /** Passes the coordinator's answers to the CLI. */
   answer(): void {
     for (const text of this.#answers.splice(0)) this.sockets.cli.send(text);
   }
 
   /** Takes an answer from the coordinator, if `send` waits for one. */
   receive(text: string, reply: { ok: boolean; value?: string }): boolean {
-    this.result ??= reply.ok ? JSON.parse(reply.value!).status : "refused";
+    const committed =
+      reply.ok && JSON.parse(reply.value!).status === "committed";
+    this.result ??= committed ? "committed" : "refused";
     const resolve = this.#waiting.shift();
     resolve?.(text);
     return resolve !== undefined;
   }
 }
 
+type Reply = { status: number; body: string };
+
+/** A write of the Blood engine. */
+class PostWrite implements StateWrite {
+  result: StateWrite["result"];
+  readonly changesRecord: boolean;
+  readonly takesLock: boolean;
+  readonly name: string;
+  #reply: Reply | undefined;
+
+  constructor(
+    { op, id }: { op: string; id?: string },
+    private readonly post: () => Promise<Reply>,
+    private readonly respond: (reply: Reply) => void,
+  ) {
+    this.changesRecord = op === "write" || op === "remove";
+    this.takesLock = op === "lock" || op === "renew";
+    this.name = this.changesRecord ? `${op} inventory:dev:${id}` : op;
+  }
+
+  async send(): Promise<void> {
+    this.#reply = await this.post();
+    this.result ??= this.#reply.status === 200 ? "committed" : "refused";
+  }
+
+  answer(): void {
+    this.respond(this.#reply!);
+  }
+}
+
 /** Stands between the CLIs of one machine and the coordinator. */
 export class StateProxy {
   route: Route = deliver;
+  /** Answers as a coordinator that doesn't check the lock. */
+  old = false;
   /** Every write once, in the order in which the CLI first sent them. */
   readonly writes: StateWrite[] = [];
-  #server: WebSocketServer;
+  /** The operations of every request of the Blood engine. */
+  readonly posts: string[] = [];
+  #server: Server;
+  #sockets = new WebSocketServer({ noServer: true });
   #target: string;
-  #calls = new Map<string, StateWrite>();
-  #open = new Set<WebSocket>();
-  /** Opens the connections that came while the machine was asleep. */
+  #calls = new Map<string, SocketWrite>();
+  #bodies = new Set<string>();
+  #open = new Set<Duplex>();
+  /** Goes on with the requests that came while the machine was asleep. */
   #held: (() => void)[] | undefined;
 
-  private constructor(server: WebSocketServer, target: string) {
+  private constructor(server: Server, target: string) {
     this.#server = server;
     this.#target = target;
-    server.on("connection", (cli, request) => {
-      this.#track(cli);
-      const { authorization } = request.headers;
-      const connect = () => this.#connect(cli, authorization!);
-      if (this.#held) this.#held.push(connect);
-      else connect();
+    server.on("connection", (socket) => {
+      this.#open.add(socket);
+      socket.on("close", () => this.#open.delete(socket));
     });
+    server.on("upgrade", (request, socket, head) => {
+      if (this.old) return void socket.destroy();
+      this.#sockets.handleUpgrade(request, socket, head, (cli) =>
+        this.#whenAwake(() => this.#connect(cli, request)),
+      );
+    });
+    server.on("request", (request, response) =>
+      this.#whenAwake(() => void this.#request(request, response)),
+    );
   }
 
   static async start(target: string): Promise<StateProxy> {
-    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    const server = createServer();
+    server.listen(0, "127.0.0.1");
     await once(server, "listening");
     return new StateProxy(server, target);
   }
@@ -130,7 +190,7 @@ export class StateProxy {
 
   /** Cuts every connection. The CLI then connects again. */
   drop(): void {
-    for (const socket of this.#open) socket.terminate();
+    for (const socket of this.#open) socket.destroy();
   }
 
   /** Cuts every connection, and keeps the new ones waiting until `wake`. */
@@ -139,28 +199,35 @@ export class StateProxy {
     this.drop();
   }
 
-  /** Resolves when a CLI is connected again. */
+  /** Resolves when a CLI that keeps a connection open is connected again. */
   async wake(): Promise<void> {
     const held = this.#held!;
     this.#held = undefined;
-    const connected = once(this.#server, "greeted");
-    for (const connect of held) connect();
+    const connected = this.#calls.size
+      ? once(this.#server, "greeted")
+      : undefined;
+    for (const goOn of held) goOn();
     await connected;
   }
 
-  #track(socket: WebSocket): void {
-    this.#open.add(socket);
-    socket.on("close", () => this.#open.delete(socket));
-    // A socket that is cut while it opens gives an error before it closes.
-    socket.on("error", () => {});
+  #whenAwake(goOn: () => void): void {
+    if (this.#held) this.#held.push(goOn);
+    else goOn();
   }
 
-  #connect(cli: WebSocket, authorization: string): void {
+  /** The same request at the project's own object. */
+  #address(request: IncomingMessage): string {
+    return this.#target + request.url!.replace(/^\/[^/?]*/, "");
+  }
+
+  #connect(cli: WebSocket, request: IncomingMessage): void {
     if (cli.readyState !== WebSocket.OPEN) return;
-    const coordinator = new WebSocket(`${this.#target}?protocol=1`, {
+    const { authorization } = request.headers;
+    const coordinator = new WebSocket(this.#address(request), {
       headers: { authorization },
     });
-    this.#track(coordinator);
+    // A socket that is cut while it opens gives an error before it closes.
+    for (const socket of [cli, coordinator]) socket.on("error", () => {});
     cli.on("close", () => coordinator.terminate());
     coordinator.on("close", () => cli.terminate());
     cli.on("message", (data) => this.#fromCli(String(data), cli, coordinator));
@@ -179,7 +246,7 @@ export class StateProxy {
       return;
     }
     const [mutation] = JSON.parse(call.args);
-    const write = new StateWrite(text, mutation, { cli, coordinator });
+    const write = new SocketWrite(text, mutation, { cli, coordinator });
     this.#calls.set(call.id, write);
     this.writes.push(write);
     void this.route(write, this);
@@ -193,5 +260,37 @@ export class StateProxy {
     }
     cli.send(text);
     if (message.type === "hello") this.#server.emit("greeted");
+  }
+
+  async #request(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    let body = "";
+    for await (const part of request) body += part;
+    const { authorization = "" } = request.headers;
+    const forward = async (): Promise<Reply> => {
+      if (this.old) return { status: 426, body: "" };
+      const url = this.#address(request).replace("ws:", "http:");
+      const reply = await fetch(url, {
+        method: request.method,
+        headers: { authorization },
+        body: body || undefined,
+      });
+      return { status: reply.status, body: await reply.text() };
+    };
+    const respond = (reply: Reply) =>
+      response.writeHead(reply.status).end(reply.body);
+
+    const operation = body ? JSON.parse(body) : {};
+    this.posts.push(operation.op);
+    if (!operation.op || operation.op === "records" || this.#bodies.has(body)) {
+      respond(await forward());
+      return;
+    }
+    this.#bodies.add(body);
+    const write = new PostWrite(operation, forward, respond);
+    this.writes.push(write);
+    await this.route(write, this);
   }
 }

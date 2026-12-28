@@ -36,6 +36,10 @@ const fetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.protocol !== "https:") return fetch(input, init);
+  if (url.host === "state.fake") {
+    const proxy = stateProxy.replace("ws:", "http:");
+    return fetch(new URL(url.pathname, proxy), init);
+  }
   const headers = new Headers(
     init?.headers ?? (input instanceof Request ? input.headers : undefined),
   );

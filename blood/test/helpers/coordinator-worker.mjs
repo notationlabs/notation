@@ -10,6 +10,13 @@ export class State extends Deployed {
     this.host.clock = () => Date.now() + (ctx.storage.kv.get("ahead") ?? 0);
   }
 
+  // Each project has an object of its own, but all have the same deployment.
+  fetch(request) {
+    const url = new URL(request.url);
+    url.pathname = url.pathname.replace(/^\/[^/]*/, "/inventory%3Adev");
+    return super.fetch(new Request(url, request));
+  }
+
   advance(milliseconds) {
     const ahead = this.ctx.storage.kv.get("ahead") ?? 0;
     this.ctx.storage.kv.put("ahead", ahead + milliseconds);

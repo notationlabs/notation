@@ -1,11 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import {
-  expectSettled,
-  forEach,
-  testKnownFault,
-  type Engine,
-  type KnownFault,
-} from "./helpers/checks";
+import { expectSettled, forEach, type Engine } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
 import {
@@ -86,13 +80,9 @@ type Takeover = {
   expectLate?: (late: Late, project: Project) => void;
 };
 
-const expectNoWrites = ({ writes }: Late) =>
+function expectNothing({ writes, cloudCalls }: Late): void {
   expect(writes, "late writes").toEqual([]);
-const expectNoCalls = ({ cloudCalls }: Late) =>
   expect(cloudCalls, "late calls to the cloud").toEqual([]);
-function expectNothing(late: Late): void {
-  expectNoWrites(late);
-  expectNoCalls(late);
 }
 
 async function takeOver(
@@ -139,19 +129,6 @@ async function takeOverAtEach(
   );
 }
 
-const lateWrite: KnownFault = {
-  reason: "the coordinator doesn't check who has the lock",
-  error: /late writes/,
-};
-const lateCall: KnownFault = {
-  reason: "Blood doesn't check the lock between a write and a call",
-  error: /late calls to the cloud/,
-};
-const revokedToken: KnownFault = {
-  reason: "nothing checks the lock between the calls that deploy a Worker",
-  error: /^(PATCH|POST) \/workers\/workers[^]*token of/,
-};
-
 /** The intents to create, update, replace and delete. */
 const firstOfEachRecord = (points: Point[]) =>
   points.filter(
@@ -169,19 +146,16 @@ describe.each(directions)(
       const lost = (all: Point[]) => choose(lostWrites(all));
       const kept = (all: Point[]) => choose(keptWrites(all));
 
-      testKnownFault(
+      test(
         "the write arrives late",
-        lateWrite,
         run({
           scenario: change,
           points: lost,
           moment: "just locked",
-          expectLate: expectNoWrites,
         }),
       );
-      testKnownFault(
+      test(
         "the write arrives after a destroy",
-        lateWrite,
         run({ scenario: undone, points: lost, moment: "finished" }),
       );
       test(
@@ -189,18 +163,10 @@ describe.each(directions)(
         run({ scenario: change, points: lost, moment: "finished" }),
       );
 
-      const name = "the answer arrives late";
-      const answerArrivesLate = run({
-        scenario: change,
-        points: kept,
-        moment: "just locked",
-        expectLate: expectNoCalls,
-      });
-      if (direction.first === "blood") {
-        testKnownFault(name, lateCall, answerArrivesLate);
-      } else {
-        test(name, answerArrivesLate);
-      }
+      test(
+        "the answer arrives late",
+        run({ scenario: change, points: kept, moment: "just locked" }),
+      );
     }
 
     describe("during the first write of each record", () =>
@@ -217,9 +183,8 @@ describe.each(directions)(
       "during a call of a destroy",
       run({ scenario: destroy, points: cloudCalls, moment: "finished" }),
     );
-    testKnownFault(
+    test(
       "during a call of a rotation",
-      revokedToken,
       run({
         scenario: rotation,
         points: cloudCalls,
