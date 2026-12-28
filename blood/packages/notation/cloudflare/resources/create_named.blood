@@ -2,7 +2,7 @@ namespace notation.cloudflare
 
 // TypeScript: packages/cloudflare/src/resources/find-created.ts
 
-/// A queue or KV namespace gets an ID on creation. Only this call knows
+/// A queue, D1 database or KV namespace gets an ID on creation. Only this call knows
 /// the name was free before the POST. A later deploy must refuse to adopt
 /// a resource it finds by name, even after a lost reply.
 pub fn create_named(

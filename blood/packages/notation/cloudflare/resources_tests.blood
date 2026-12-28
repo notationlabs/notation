@@ -354,3 +354,11 @@ test "DNS values use the spelling returned by Cloudflare" {
     assert dns.ipv6("::ffff:192.0.2.1") == "::ffff:192.0.2.1"
     assert dns.service_params("alpn=h2 ipv6hint=2001:DB8::1") == r#"alpn="h2" ipv6hint="2001:db8::1""#
 }
+
+test "D1 names can end in punctuation but must start with a letter or digit" {
+    assert database_name("7-App_orders-")
+    assert database_name("a".repeat(255))
+    for name in ["", "_a", "-a", "a b", "a.b", "é", "a\n", "a".repeat(256)] {
+        assert !database_name(name)
+    }
+}
