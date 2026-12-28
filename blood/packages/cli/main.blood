@@ -326,8 +326,12 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_lo
     if active && !request.live {
         fail .Failed("Reading credential sources needs --live")
     }
-    provide { Credentials.Session(request.options.credentials.clone(), mixed || !Cloud.from_graph()) } {
-        execute(request, wanted, can_load)?
+    provide { Credentials.Session(request.options.credentials.clone(), mixed || !Cloud.from_graph()), Progress.Redacted } {
+        execute(request, wanted, can_load) catch {
+            CliError.Failed(message) => fail .Failed(Credentials.scrub(message)),
+            CliError.Interrupted { status, message } => fail .Interrupted { status, message: Credentials.scrub(message) },
+            _ => ?,
+        }
     }
 }
 

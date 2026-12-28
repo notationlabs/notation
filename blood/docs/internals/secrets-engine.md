@@ -95,3 +95,5 @@ A late drift read can trigger a rotation after an earlier consumer job has alrea
 | `cloudflare/r2/R2Catalog` | Injects the loaded string when `Token` is non-null and changed, otherwise drops `Token` |
 
 `scrub_fault()` sanitizes provider errors across `Refused`, `NotFound`, `Exists`, and `Unknown` faults before logging or returning them. For every secret value in the sent instance – skipping non-credential Lambda environment variables – it replaces both the raw string and its JSON-escaped form with `[redacted]`.
+
+A later provider call can repeat an earlier secret even when the new request contains no credentials. `Credentials.Session` remembers the raw, JSON-escaped and base64 forms of loaded credentials and issued tokens until the deployment ends. `Progress.Redacted` filters log lines and diagnostic messages before printing. `run_with_credentials` filters the final error before closing the session. Each watch pass starts with an empty list.

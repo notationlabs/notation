@@ -418,6 +418,49 @@ test.each(engines)(
 );
 
 test.each(engines)(
+  "a later Worker read cannot log a credential from an earlier write with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write(
+      "api.mjs",
+      'export default {fetch(){return new Response("ok")}}',
+    );
+    const PAYMENT = 'private-readback"\\\nvalue';
+    const escaped = JSON.stringify(PAYMENT).slice(1, -1);
+    let uploaded = false;
+    project.cloud.refuse = ({ name, writes }) => {
+      if (name.endsWith("/versions") && writes) {
+        uploaded = true;
+      }
+      if (uploaded && !writes) {
+        return cloudflareError(
+          400,
+          10068,
+          `read failed raw=${PAYMENT} escaped=${escaped}`,
+        );
+      }
+      return undefined;
+    };
+    const result = await project.run([...deploy, ...using(engine)], {
+      app: "bound",
+      env: {
+        PAYMENT,
+        NOTATION_TRACK_KEY: "test-key",
+        ...(engine === "blood" && native),
+      },
+    });
+    expect(result.code).not.toBe(0);
+    const hidden = engine === "blood" ? "[redacted]" : "<hidden>";
+    expect(result.stderr + result.stdout).toContain(
+      `read failed raw=${hidden} escaped=${hidden}`,
+    );
+    expect(JSON.stringify([result, project.records()])).not.toContain(
+      "private-readback",
+    );
+  },
+);
+
+test.each(engines)(
   "tracked sources survive a switch from %s",
   async (engine) => {
     await using project = await Project.create();
