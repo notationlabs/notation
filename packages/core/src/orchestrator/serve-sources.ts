@@ -19,8 +19,7 @@ import {
   type ResourceType,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
-import { loadProviderRegistry } from "../provisioner/resource-registry";
-import { serveRequests, writeNotice, type Channel } from "./line-protocol";
+import { writeNotice, type Channel } from "./line-protocol";
 
 export type SourceRequest =
   | {
@@ -29,11 +28,7 @@ export type SourceRequest =
       stage: string;
       plan: boolean;
       recordedOutputs: RecordedOutputs;
-      sources: {
-        id: string;
-        type: ResourceType;
-        params: Record<string, unknown>;
-      }[];
+      ids: string[];
     }
   | {
       op: "read";
@@ -47,32 +42,17 @@ export type SourceRequest =
     }
   | { op: "load"; marker: CredentialMarker };
 
-/** One child per plan or deploy. A read returns only the revision, computed
- * outputs and credential markers. Only a deploy can redeem its own markers. */
-export async function serveSources(channel: Channel) {
-  await serveRequests<SourceRequest>(
-    channel,
-    sourceSession(undefined, channel.write),
-  );
-}
-
 export function sourceSession(
-  resources?: BaseResource[],
+  resources: BaseResource[],
   write?: Channel["write"],
 ) {
   const executionId = randomUUID();
   const loaders = new Map<string, () => Promise<unknown>>();
-  const packaged = new Map<string, BaseResource>();
   let prefetched: PrefetchedValues = new Map();
   return async (request: SourceRequest) => {
     if (request.op === "prefetch") {
-      if (!resources) {
-        for (const { id, type, params } of request.sources) {
-          packaged.set(id, await packagedSource(type, id, params));
-        }
-      }
       prefetched = await prefetchSources({
-        resources: resources ?? [...packaged.values()],
+        resources: resources.filter(({ id }) => request.ids.includes(id)),
         recordedOutputs: request.recordedOutputs,
         point: request.plan ? "plan" : "deploy",
         executionId,
@@ -96,9 +76,9 @@ export function sourceSession(
     }
 
     const { app, stage, type, id, params, record, plan } = request;
-    const source = resources
-      ? resources.find((entry) => entry.id === id && entry.type === type)
-      : (packaged.get(id) ?? (await packagedSource(type, id, params)));
+    const source = resources.find(
+      (entry) => entry.id === id && entry.type === type,
+    );
     if (!source || source.type !== type || !isCredentialSource(source)) {
       throw new Error(`${id} is not a source`);
     }
@@ -108,9 +88,7 @@ export function sourceSession(
       stage,
       id,
       executionId,
-      ...(resources || packaged.has(id)
-        ? prefetchedFor(prefetched, source)
-        : {}),
+      ...prefetchedFor(prefetched, source),
     };
     const { result, warnings } = await readSource(
       source,
@@ -140,18 +118,4 @@ export function sourceSession(
     }
     return { ...change, warnings };
   };
-}
-
-async function packagedSource(
-  type: ResourceType,
-  id: string,
-  params: Record<string, unknown>,
-) {
-  const provider = `@notation/${type.split("/")[0]}/resources`;
-  const { registry, failures } = await loadProviderRegistry([provider]);
-  const Source = registry.get(type);
-  if (!Source) {
-    throw new Error(failures[0]?.errorMessage ?? `Unknown source ${type}`);
-  }
-  return new Source(id, { config: params });
 }

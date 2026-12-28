@@ -2,7 +2,9 @@ namespace notation.cli
 
 // TypeScript: packages/std/src/track.ts and computeSourceCredentialVersion.
 
-priv fn track_revision(track: str, key: str, salt: str, value: str) -> str fails { EngineError } {
+priv fn track_revision(source: Source, key: str, value: str) -> str fails { EngineError } {
+    let track = source.field("track")
+    let salt = source.salt
     if track == "hmac" {
         if key.is_empty() {
             fail EngineError { message: "Tracking with hmac needs NOTATION_TRACK_KEY" }

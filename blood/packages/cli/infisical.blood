@@ -170,6 +170,7 @@ priv fn read_inf(
     expanded
 }
 
+@inline
 priv fn write_inf(
     client: Infisical, source: Source, load: () -> str fails E,
 ) -> Decision needs { std.sys.Process } fails { EngineError, E } {

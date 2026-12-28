@@ -249,9 +249,15 @@ priv fn obtain_credentials(
     let versions: Map<str, std.json.Value> = Map.new()
     for ref in tokens_needed(params, previous) {
         let marker = obtain_token(ref)?
-        if Cloud.kind(kind, params) is .Some(info) && !info.provider.is_empty()
-            && Credentials.native_value(marker) is .Some(value) {
-            let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.clone() }))?
+        if Cloud.kind(kind, params) is .Some(info) && !info.provider.is_empty() {
+            let text: Option<str> = if Credentials.registered(ref.id) {
+                .Some(load_credential(marker)?)
+            } else {
+                Credentials.native_value(marker)
+            }
+            if text is .Some(value) {
+                let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.clone() }))?
+            }
         }
         versions.insert(credential_key(ref), move marker)
     }

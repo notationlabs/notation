@@ -119,7 +119,7 @@ Providers can also issue credentials directly. For example, `notation.cloudflare
 
 ## How sources execute
 
-During plan and deploy, Deploy opens a credential source session (`graph --sources` through the app's `typescript_cli`, or routed through the active provider bridge) and separates inspection from loading:
+For Blood apps the CLI reads built-in sources directly. Each plan, deploy or watch pass has a fresh session. A TypeScript provider uses its existing private pipe to get a value when it writes a changed binding.
 
 - **Prefetch** – Sends sources without dependencies in one batch so vault clients can prepare sessions.
 - **Read** – Computes each source's `revision` output during both plan and deploy without storing plaintext in state. Provider warnings emit as `reconciler.source.warning` events.

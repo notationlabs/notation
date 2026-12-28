@@ -274,6 +274,7 @@ export function providerSession(
     if (request.op === "bind") {
       const { version } = request.marker.$credential;
       if (!version) throw new Error("Expected a credential version");
+      recordSecretStrings(request.value);
       holdCredential(request.value, version);
       return {};
     }

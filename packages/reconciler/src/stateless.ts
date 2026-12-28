@@ -33,7 +33,12 @@ export async function deployStateless(
   return statelessRun(scope).deploy(resources, emit);
 }
 
-export function statelessRun(scope: NameScope) {
+type NativeSources = {
+  ids: Set<string>;
+  ask: (question: unknown) => Promise<string>;
+};
+
+export function statelessRun(scope: NameScope, native?: NativeSources) {
   const executionId = randomUUID();
   const values = new Map<string, unknown>();
   const prepared = new Set<BaseCredentialSource>();
@@ -62,12 +67,10 @@ export function statelessRun(scope: NameScope) {
 
     const params = await resource.getParams();
     await validateParams(resource, params, "deploy");
-    const { result } = await readSource(
-      resource,
-      params,
-      sourceContext(resource),
-      undefined,
-    );
+    const result = native?.ids.has(resource.id)
+      ? { revision: await native.ask({ read: resource.id }) }
+      : (await readSource(resource, params, sourceContext(resource), undefined))
+          .result;
     resource.setOutput(
       decideSource(resource, undefined, params, result).output,
     );
@@ -80,10 +83,15 @@ export function statelessRun(scope: NameScope) {
     version: string,
   ) {
     if (!values.has(version)) {
-      const value = await source.loadCredential(
-        sourceState(source, source.output),
-        sourceContext(source),
-      );
+      const value = native?.ids.has(source.id)
+        ? await native.ask({
+            load: source.id,
+            revision: sourceState(source, source.output)?.revision,
+          })
+        : await source.loadCredential(
+            sourceState(source, source.output),
+            sourceContext(source),
+          );
       recordSecretStrings(value);
       await validateValues(source, { [name]: value }, "load");
       values.set(version, value);
@@ -193,6 +201,7 @@ export function statelessRun(scope: NameScope) {
       .filter(canPrefetch)
       .filter(
         (source) =>
+          !native?.ids.has(source.id) &&
           statelessDriver(source) === "source" &&
           !writerInputs.has(source) &&
           !prepared.has(source),
@@ -308,8 +317,24 @@ export function statelessRun(scope: NameScope) {
         }
 
         try {
-          if (generate) await deploy.initialise(context, generate);
-          else
+          if (native?.ids.has(id)) {
+            let decision = await native.ask({ write: id });
+            if (decision === "input" && deploy.input) {
+              const input = await loadRef(deploy.input);
+              if (typeof input !== "string") {
+                throw new Error("Expected a string credential");
+              }
+              decision = await native.ask({ input });
+            }
+            if (decision === "create" || decision === "update") {
+              await report(decision);
+              changed = true;
+            } else if (decision !== "noop") {
+              throw new Error("Missing credential write decision");
+            }
+          } else if (generate) {
+            await deploy.initialise(context, generate);
+          } else {
             await deploy.write(context, async () => {
               if (!deploy.input) {
                 throw new Error(`Missing credential input for ${id}`);
@@ -318,6 +343,7 @@ export function statelessRun(scope: NameScope) {
               // The deployment graph has already run the input's dependencies.
               return loadRef(deploy.input);
             });
+          }
         } catch (error) {
           throw scrubError(error);
         }

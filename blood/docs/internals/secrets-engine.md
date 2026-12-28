@@ -6,17 +6,20 @@ Notation Deploy keeps plaintext secrets out of state records, plan output, and e
 sequenceDiagram
   participant Engine as Blood engine
   participant Session as Credentials.Session
-  participant Child as graph --sources
+  participant Sources as Sources.Live
   participant Cloud as Cloud provider
-  Engine->>Session: prefetch(independent sources)
-  Session->>Child: op: prefetch
-  Engine->>Session: read(source, record, plan)
-  Session->>Child: op: read
-  Child-->>Session: revision outputs + $$credential marker
-  Note over Engine: Plan and State store only the marker
-  Engine->>Cloud: for_write() loads value for changed paths
-  Session->>Child: op: load (non-plan only)
-  Child-->>Session: plaintext value
+  Engine->>Session: prefetch independent sources
+  Session->>Sources: fetch 1Password items
+  Engine->>Session: read source
+  Session->>Sources: read revision
+  Sources-->>Session: revision and warnings
+  Session-->>Engine: public params, revision and credential marker
+  Note over Engine: Only deploys load values for writes
+  Engine->>Session: load changed marker
+  Session->>Sources: verify revision and load value
+  Sources-->>Session: plaintext value
+  Session-->>Engine: plaintext value
+  Engine->>Cloud: send request copy
   Cloud-->>Engine: fault (if rejected)
   Engine->>Engine: scrub_fault() replaces value with [redacted]
 ```
@@ -25,7 +28,7 @@ sequenceDiagram
 
 A credential marker carries `resource`, `name`, and `version` inside a `$$credential` object. `check_records()` rejects malformed markers stored in state before planning or applying. `validate_secrets()` restricts credential references to accepted binding fields: `WorkerScript.Secrets`, `R2Catalog.Token`, `SecretsStoreSecret.Value`, and `LambdaFunction.Environment.Variables`.
 
-`Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. When a command reads sources and `Cloud.from_graph()` is false, `open_sources()` spawns `notation graph --sources`. When `Cloud.from_graph()` is true, `source_request()` forwards `op: "source"` messages over the existing provider bridge instead.
+For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. For built-in sources in Blood, `Sources.Live` in `sources.blood` reads the environment, dotenv files, 1Password and Infisical. TypeScript declarations and custom source classes use the provider session.
 
 | Request | Purpose |
 | :--- | :--- |
@@ -36,11 +39,11 @@ A credential marker carries `resource`, `name`, and `version` inside a `$$creden
 | `bind` | Passes a native token value to a graph provider before writing a consumer |
 | `reveal` | Reads a held graph-provider credential value when a native resource binds it |
 
-In `packages/core/src/orchestrator/serve-sources.ts`, each child session owns one `executionId`. During `read`, it registers a `load()` closure keyed by `[id, "value", version]` only when `plan` is false. Calling `load_credential()` with a missing or superseded version fails rather than returning a different version's secret. Source warnings returned by `read` emit `reconciler.source.warning`.
+The CLI creates a fresh execution ID for each session. In `source_change.blood`, a deploy registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. Plans cannot register loaders. The TypeScript provider session keeps its own loaders for source classes.
 
 `apply_source()` renews the lease before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
 
-`prefetch_sources()` skips sources with non-empty `depends_on` or unresolved params in native mode. When `Cloud.from_graph()` is true, it forwards the full `recorded_outputs` map once because the graph session already holds every declaration.
+`prefetch_sources()` skips sources with non-empty `depends_on` or unresolved params in native mode. The provider process receives the IDs of its sources and the recorded outputs for prefetch.
 
 ## Issuance, rotation, and consumer refresh
 
@@ -82,7 +85,7 @@ A late drift read can trigger a rotation after an earlier consumer job has alrea
 
 ## Provider boundary and error scrubbing
 
-`for_write()` in `tokens.blood` clones the `Instance` before calling `Cloud.create()` or `Cloud.update()`, injecting plaintext values only into the copy sent to the provider:
+`for_write()` in `credentials.blood` clones the `Instance` before calling `Cloud.create()` or `Cloud.update()`, injecting plaintext values only into the copy sent to the provider:
 
 | Resource type | Write behavior |
 | :--- | :--- |

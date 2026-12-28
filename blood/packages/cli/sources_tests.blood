@@ -32,3 +32,31 @@ test "untracked env uses one execution ID and explicit versions need no value" {
         assert (try Sources.load(source, "fixed")).is_err()
     } }
 }
+
+test "plans never register a loader and deploys accept only the current marker" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("marker")?
+        defer (move temp).close_quiet()
+        let path = "${temp.path()}/.env"
+        std.sys.write_text(path, "KEY=sample")?
+        let request = SourceRead {
+            app: "app", stage: "dev", id: "src", kind: DOTENV_SOURCE,
+            params: Map.new(), record: .None, plan: true,
+        }
+        request.params.insert("key", notation.value("KEY"))
+        request.params.insert("path", notation.value(path))
+        let loaders = new_loaders()
+        defer drop_loaders(move loaders)
+        provide { Sources.Live(std.sys.Env.snapshot()) } {
+            let marker = source_change(request, loaders)?.output.get_cloned("value") ?? .Null
+            assert (try load_marker(loaders, marker)).is_err()
+            request.plan = false
+            let _ = source_change(request, loaders)?
+            let stale = token_marker("src", "value", .Some("old"))
+            assert (try load_marker(loaders, stale)).is_err()
+            assert load_marker(loaders, marker)? == "sample"
+            std.sys.write_text(path, "KEY=changed")?
+            assert load_marker(loaders, marker)? == "sample"
+        }
+    }
+}
