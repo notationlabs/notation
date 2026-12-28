@@ -42,7 +42,10 @@ priv layer Env.Database: Env {
             assert notation.at(request, "allowReplicas") == notation.value(true)
             return r#"[{"id":42}]"#
         }
-        ""
+        if notation.at(request, "query") == notation.value("invalid") {
+            return std.json.encode("no such table: orders")
+        }
+        r#"[{"id":"abc"}]"#
     }
 }
 
@@ -55,6 +58,21 @@ test "D1 binds arguments separately and decodes rows" {
     provide { Env.Database } {
         let rows = d1_query<OrderRow>("DB", "SELECT ? AS id", [notation.value(42u64)], true)?
         assert rows.len() == 1 && rows[0].id == 42
-        assert (try d1_query<OrderRow>("DB", "invalid")) is .Err(_)
+        let message = try {
+            let _ = d1_query<OrderRow>("DB", "invalid")?
+            ""
+        } catch {
+            D1Error { name, message } => "$name: $message",
+            _ => ?,
+        }
+        assert message == "DB: no such table: orders"
+        let invalid = try {
+            let _ = d1_query<OrderRow>("DB", "wrong type")?
+            false
+        } catch {
+            BadBinding { name } => name == "DB",
+            _ => ?,
+        }
+        assert invalid
     }
 }

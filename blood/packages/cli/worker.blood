@@ -206,8 +206,8 @@ async function invoke(binding, action, payload, env) {
         const statement = db.prepare(query);
         const { results } = await (args.length ? statement.bind(...args) : statement).all();
         return JSON.stringify(results);
-      } catch {
-        return "";
+      } catch (error) {
+        return JSON.stringify(error.message);
       }
     }
     case "kv-invalid": throw new Error("Unexpected value in KV");
