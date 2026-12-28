@@ -64,8 +64,10 @@ export type WorkerDeclarationConfig<
    * The values that the Worker reads from `env`: a `$durableObject`
    * namespace, another Worker, a credential such as
    * `source.credentials.value` (a Worker secret), a `SecretsStoreSecret`, an
-   * `R2Bucket`, a `KVNamespace`, a value from `json()`, or a string. A
-   * string can be an output ref, or a derived value from `text` or `map`.
+   * `R2Bucket`, a `KVNamespace`, a `D1Database`, a `Queue`, a
+   * `VectorizeIndex`, an `ArtifactsNamespace`, a value from `json()`, or a
+   * string. A string can be an output ref, or a derived value from `text` or
+   * `map`.
    * Return an object literal with no spread or computed keys.
    */
   bindings?: () => B;
@@ -954,6 +956,43 @@ function resolveBindings(
       });
       continue;
     }
+    if (hasResourceType(value, "cloudflare/d1/D1Database")) {
+      const database = value as cloudflare.d1.D1DatabaseInstance;
+      resolved.bindings.push({
+        type: "d1",
+        name,
+        database_id: database.outputRef("DatabaseId"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/queues/Queue")) {
+      const queue = value as cloudflare.queues.QueueInstance;
+      resolved.bindings.push({
+        type: "queue",
+        name,
+        queue_name: queue.outputRef("QueueName"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/vectorize/VectorizeIndex")) {
+      const index = value as cloudflare.vectorize.VectorizeIndexInstance;
+      resolved.bindings.push({
+        type: "vectorize",
+        name,
+        index_name: index.outputRef("IndexName"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/artifacts/ArtifactsNamespace")) {
+      const namespace =
+        value as cloudflare.artifacts.ArtifactsNamespaceInstance;
+      resolved.bindings.push({
+        type: "artifacts",
+        name,
+        namespace: namespace.outputRef("Namespace"),
+      });
+      continue;
+    }
     if (hasResourceType(value, "cloudflare/secrets-store/SecretsStoreSecret")) {
       // The output refs make the Worker depend on the secret, so the secret
       // exists when the Worker is uploaded. Cloudflare fails an upload that
@@ -977,7 +1016,7 @@ function resolveBindings(
       continue;
     }
     throw new Error(
-      `${self.describe()} binds ${name} to a value that a Worker can't bind. Bind a Durable Object namespace from $durableObject, a Worker from $worker or worker(), a credential such as \`source.credentials.value\`, a SecretsStoreSecret, an R2Bucket, a KVNamespace, a value with json(), a Worker Loader with workerLoader(), or a string, which can be an output ref or a derived value.`,
+      `${self.describe()} binds ${name} to a value that a Worker can't bind. Bind a Durable Object namespace from $durableObject, a Worker from $worker or worker(), a credential such as \`source.credentials.value\`, a SecretsStoreSecret, an R2Bucket, a KVNamespace, a D1Database, a Queue, a VectorizeIndex, an ArtifactsNamespace, a value with json(), a Worker Loader with workerLoader(), or a string, which can be an output ref or a derived value.`,
     );
   }
   return resolved;

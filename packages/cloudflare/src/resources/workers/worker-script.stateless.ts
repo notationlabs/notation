@@ -249,6 +249,11 @@ function compare(live: Serving, params: Params, secrets: Secrets) {
 
     if (value.type === "durable_object_namespace") delete observed.namespace_id;
 
+    // Cloudflare returns the ID of a D1 database under both names.
+    if (value.type === "d1" && observed.id === value.database_id) {
+      delete observed.id;
+    }
+
     if (!isDeepStrictEqual(observed, value)) {
       throw new Error(`Unsupported fields on binding ${value.name}`);
     }
