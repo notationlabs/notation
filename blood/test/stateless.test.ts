@@ -4,6 +4,7 @@ import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { engines, using, type Engine } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 const app = "stateless stateless-worker";
@@ -68,7 +69,9 @@ test.each(engines)(
       env: native,
     });
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain("Unowned Worker");
+    expect(result.stderr).toContain("Worker 'orders'");
+    expect(result.stderr).toContain("notation:owner:other");
+    expect(result.stderr).toContain("choose an unused Worker name");
     expect(cloud.writes).toEqual([]);
   },
 );
@@ -145,4 +148,86 @@ test("stateless watch publishes edited files without opening state", async () =>
   watch.signal("SIGINT");
   expect((await watch.done).code).toBe(130);
   expect(existsSync(project.database)).toBe(false);
+});
+
+test.each(["create", "update", "readback"])(
+  "redact secrets from a stateless Worker %s failure",
+  async (phase) => {
+    await using project = await Project.create();
+    await project.write("api.mjs", code);
+    if (phase === "update") {
+      await run(project, "blood", "secret", "first-sample");
+    }
+    const token = 'sensitive-sample"\\\nvalue';
+    const escaped = JSON.stringify(token).slice(1, -1);
+    const encoded = Buffer.from(token).toString("base64");
+    let published = false;
+    project.cloud.refuse = ({ name, writes }) => {
+      if (writes && name.endsWith("/versions")) {
+        published = true;
+        if (phase === "readback") {
+          return undefined;
+        }
+      } else if (!published || writes) {
+        return undefined;
+      }
+      return cloudflareError(
+        400,
+        10068,
+        `rejected raw=${token} escaped=${escaped} base64=${encoded}`,
+      );
+    };
+    const result = await project.run(["deploy", "--live", "--no-compile"], {
+      app: app + " secret revision=r2",
+      env: { ...native, CANDIDATE: token },
+    });
+    expect(result.code).toBe(1);
+    const output = result.stdout + result.stderr;
+    expect(output).toContain("Worker 'orders'");
+    expect(output).toContain(
+      "rejected raw=[redacted] escaped=[redacted] base64=[redacted]",
+    );
+    expect(output).not.toContain("sensitive-sample");
+    expect(output).not.toContain(encoded);
+    expect(existsSync(project.database)).toBe(false);
+  },
+);
+
+test("identify the missing script file and the secret source before creating a Worker", async () => {
+  await using project = await Project.create();
+  const deploy = () =>
+    project.run(["deploy", "--live", "--no-compile"], {
+      app: app + " secret",
+      env: { ...native, CANDIDATE: undefined },
+    });
+  const file = await deploy();
+  expect(file.code).toBe(1);
+  expect(file.stderr).toContain("api.mjs");
+  expect(file.stderr).toContain("read permissions");
+  await project.write("api.mjs", code);
+  const source = await deploy();
+  expect(source.code).toBe(1);
+  expect(source.stderr).toContain("Worker 'orders'");
+  expect(source.stderr).toContain("Secret 'KEY'");
+  expect(source.stderr).toContain("environment variable 'CANDIDATE'");
+  expect(source.stderr).toContain("Export it");
+  expect(project.cloud.writes).toEqual([]);
+});
+
+test("identify a KV lookup error before creating a namespace", async () => {
+  await using project = await Project.create();
+  await project.write("api.mjs", code);
+  project.cloud.refuse = ({ name }) =>
+    name.endsWith("/storage/kv/namespaces")
+      ? cloudflareError(403, 10000, "permission denied")
+      : undefined;
+  const result = await project.run(["deploy", "--live", "--no-compile"], {
+    app: app + " kv",
+    env: native,
+  });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("KV namespace 'cache'");
+  expect(result.stderr).toContain("API token permissions");
+  expect(result.stderr).toContain("permission denied");
+  expect(project.cloud.writes).toEqual([]);
 });

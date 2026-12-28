@@ -19,7 +19,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
             && resource.params.get_cloned(input) is .Some(value) && value.as_str() is .Some(path) {
             if zip { resource.params.insert("filePath", notation.value("$path.zip")) }
             let bytes = std.sys.Fs.read(path) catch {
-                std.sys.IoError { .. } => fail EngineError { message: "could not read $path for ${resource.id}" },
+                std.sys.IoError { .. } => fail EngineError { message: "Resource '${resource.id}' could not read '$path'. Check the path and read permissions, then run Notation from the project root." },
             }
             resource.params.insert("sourceSha256", notation.value(std.enc.hex_str(std.crypto.sha256(bytes))))
         }
@@ -41,7 +41,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
         if is_bundle(resource.kind) {
             let answer = ask_program(program, literal(notation.value(resource)))?
             let fields = answer.get_view("params") ?? fail EngineError {
-                message: "The TypeScript packager gave no params for ${resource.id}",
+                message: "The TypeScript packager returned no parameters for '${resource.id}'. Check that the installed CLI versions match and rebuild the bundle.",
             }
             resource.build = .Some(notation.FileBuild {
                 client: wanted.typescript_cli.clone(),
@@ -64,7 +64,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
                 let handler = (resource.params.get_cloned("Handler") ?? .Null).as_str() ?? ""
                 let export = handler.replace("index.", "")
                 if stars.is_empty() && !names.is_empty() && !names.contains(notation.value(export)) {
-                    fail EngineError { message: "${resource.id} needs $export, but $dependency doesn't export it" }
+                    fail EngineError { message: "Resource '${resource.id}' needs a missing export '$export' from '$dependency'. Export that handler or change the handler name." }
                 }
             }
         }
@@ -76,12 +76,20 @@ priv fn file_request(
     params: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> fails { EngineError } {
     let key = if is_bundle(resource.kind) { "FileSha256" } else { "sourceSha256" }
-    let hash = params.get_cloned(key) ?? fail EngineError { message: "${resource.id} has no $key" }
+    let hash = params.get_cloned(key) ?? fail EngineError { message: "Resource '${resource.id}' has no $key. Run notation compile to rebuild the file before deploying." }
     let request: Map<str, std.json.Value> = Map.new()
     request.insert("id", notation.value(resource.id))
     request.insert("type", notation.value(resource.kind))
     request.insert("write", hash)
     request
+}
+
+priv fn archive_command(zip: str, program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { EngineError } {
+    command(program, args) catch {
+        EngineError { message, .. } => fail EngineError {
+            message: "Archive '$zip' could not be built with '$program'. Check that '$program' is on PATH and the output directory is writable. $message",
+        },
+    }
 }
 
 priv fn write_blood_file(
@@ -99,24 +107,24 @@ priv fn write_blood_file(
     let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
     let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
     let bytes = std.sys.Fs.read(source) catch {
-        std.sys.IoError { .. } => fail EngineError { message: "could not read $source" },
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not read archive input '$source'. Check the path and read permissions and run notation compile again." },
     }
     if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
-        fail EngineError { message: "$source changed since the plan. Start a new deploy." }
+        fail EngineError { message: "File '$source' changed since the plan. Finish the build and start a new deploy." }
     }
     let bootstrap = zip != "$source.zip" && source.starts_with("$BUILD_DIR/") && source.ends_with("/bootstrap")
         && zip.starts_with("$BUILD_DIR/") && zip.ends_with(".zip")
         && !source.split("/").contains("..") && !zip.split("/").contains("..")
     if zip != "$source.zip" && !bootstrap {
-        fail EngineError { message: "Invalid archive output for ${resource.id}" }
+        fail EngineError { message: "Archive '${resource.id}' cannot write '$zip' for source '$source'. Use the generated output path and run notation compile again." }
     }
-    let name = std.path.file_name(source) ?? fail EngineError { message: "Invalid archive input" }
+    let name = std.path.file_name(source) ?? fail EngineError { message: "Archive '${resource.id}' has no file name in '$source'. Set sourceFilePath to a single file." }
     let dir = std.path.parent(zip) ?? ""
     let parent = if dir.starts_with("/") { dir.clone() } else { "./$dir" }
-    let folder = command("mktemp", ["-d", "$parent/.notation-zip.XXXXXXXX"])?.trim()
+    let folder = archive_command(zip, "mktemp", ["-d", "$parent/.notation-zip.XXXXXXXX"])?.trim()
     defer {
         std.sys.Fs.remove_tree(folder) catch {
-            std.sys.IoError { .. } => Progress.line("Could not remove staged archive files at $folder"),
+            std.sys.IoError { .. } => Progress.line("Notation could not remove staged files for '$zip'. Check permissions and remove the temporary directory '$folder'."),
         }
     }
     // Normalise the copy so packaging never touches the user's file.
@@ -124,12 +132,12 @@ priv fn write_blood_file(
     try {
         std.sys.Fs.create_dir_mode("$folder/input", 448)?
         std.sys.Fs.write(file, bytes)?
-        let _ = command("chmod", [if bootstrap { "755" } else { "644" }, file.clone()])?
-        let _ = command("touch", ["-t", "198001010000", file.clone()])?
-        let _ = command("zip", ["-X", "-q", "-j", "$folder/out.zip", file.clone()])?
+        let _ = archive_command(zip, "chmod", [if bootstrap { "755" } else { "644" }, file.clone()])?
+        let _ = archive_command(zip, "touch", ["-t", "198001010000", file.clone()])?
+        let _ = archive_command(zip, "zip", ["-X", "-q", "-j", "$folder/out.zip", file.clone()])?
         std.sys.Fs.rename("$folder/out.zip", zip)?
     } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "Could not write $zip" },
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not write archive '$zip'. Check free space and write permissions in '$parent', then rebuild it." },
         _ => ?,
     }
 }
@@ -140,14 +148,14 @@ priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { .. } => {
             if !(std.sys.Fs.exists(path) ?? true) {
-                fail .NotFound("no file at $path")
+                fail .NotFound("File '$path' is missing. Restore it or run notation compile to rebuild it.")
             }
-            fail .Refused("could not read $path")
+            fail .Refused("Notation could not read '$path'. Check the path and read permissions before retrying.")
         },
     }
     let hash = std.crypto.sha256(bytes)
     if i.kind == "std/fs/File" && std.enc.hex_str(hash) != i.text("sourceSha256") {
-        fail .Refused("$path changed after deploy started")
+        fail .Refused("File '$path' changed during deployment. Finish writing it and start a new deploy.")
     }
     let encoded = notation.value(std.enc.base64_str(hash, .Standard))
     let out = i.params.clone()
@@ -185,6 +193,6 @@ priv fn delete_file(i: notation.Instance) needs { std.sys.Fs } fails { notation.
             std.sys.Fs.remove(path)?
         }
     } catch {
-        std.sys.IoError { .. } => fail .Refused("could not remove $path"),
+        std.sys.IoError { .. } => fail .Refused("Notation could not remove '$path'. Check write permissions on its parent directory and retry."),
     }
 }

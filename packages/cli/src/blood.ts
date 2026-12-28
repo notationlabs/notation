@@ -324,7 +324,9 @@ async function declareBloodGraph(manifest: Manifest) {
       const name = bootstraps.get(id);
       if (name !== undefined) {
         if (!/^[a-zA-Z0-9_-]+$/.test(name)) {
-          throw new Error("Invalid Lambda ID");
+          throw new Error(
+            `Archive '${id}' uses invalid Lambda ID '${name}'. Use letters, digits, underscores or hyphens.`,
+          );
         }
         return bloodZip(
           id,
@@ -333,7 +335,9 @@ async function declareBloodGraph(manifest: Manifest) {
         );
       }
       if (typeof params.sourceFilePath !== "string") {
-        throw new Error("Missing zip source");
+        throw new Error(
+          `Archive '${id}' has no input file. Set sourceFilePath to a single file.`,
+        );
       }
       return bloodZip(id, params.sourceFilePath);
     }
@@ -510,14 +514,21 @@ function bloodZip(
     filePath,
   });
   const build = async (params: fs.ZipSchema["CreateParams"]) => {
-    const bytes = await readFile(sourceFilePath);
+    const bytes = await readFile(sourceFilePath).catch((cause) => {
+      throw new Error(
+        `Archive '${filePath}' could not read '${sourceFilePath}'. Check the path and read permissions.`,
+        { cause },
+      );
+    });
     if (
       createHash("sha256").update(bytes).digest("hex") !==
         params.sourceSha256 ||
       params.filePath !== filePath ||
       params.sourceFilePath !== sourceFilePath
     ) {
-      throw new Error(`${sourceFilePath} changed since the plan.`);
+      throw new Error(
+        `The input or output of archive '${filePath}' changed since the plan. Check '${sourceFilePath}' and start a new deploy.`,
+      );
     }
     const folder = await mkdtemp(resolve(dirname(filePath), ".notation-zip."));
     try {
@@ -529,6 +540,11 @@ function bloodZip(
       const output = join(folder, "out.zip");
       await run("zip", ["-X", "-q", "-j", output, input]);
       await rename(output, filePath);
+    } catch (cause) {
+      throw new Error(
+        `Could not package '${sourceFilePath}' into '${filePath}'. Check that touch and zip are on PATH and the output directory is writable.`,
+        { cause },
+      );
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

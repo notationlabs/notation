@@ -90,11 +90,11 @@ priv fn secret_bindings(
 pub fn read_code(i: notation.Instance) -> Vec<u8> needs { std.sys.Fs } fails { notation.Fault } {
     let file = notation.cloudflare.param(i, "CodeFilePath").as_str() ?? ""
     let bytes = std.sys.Fs.read(file) catch {
-        std.sys.IoError { .. } => fail .Refused("could not read $file"),
+        std.sys.IoError { .. } => fail .Refused("Notation could not read Worker code from '$file'. Check the path and read permissions, then run notation compile."),
     }
     let hash = std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
     if notation.cloudflare.param(i, "CodeSha256").as_str() != .Some(hash) {
-        fail .Refused("$file changed after deploy started")
+        fail .Refused("Worker code in '$file' changed during deployment. Finish the build and start a new deploy.")
     }
     bytes
 }
@@ -132,7 +132,7 @@ priv fn upload_modules(i: notation.Instance, code: Vec<u8>) -> Vec<Module> fails
     let file = i.text("CodeFilePath")
     if file.ends_with(".modules.json") {
         let modules = std.json.decode_bytes<Vec<Module>>(code) catch {
-            std.json.Bad { .. } => fail .Refused("could not read Worker modules from $file"),
+            std.json.Bad { .. } => fail .Refused("The Worker module list in '$file' is malformed. Run notation compile to rebuild it."),
         }
         let names: Set<str> = Set.new()
         let entry = i.text("MainModule")
@@ -141,12 +141,12 @@ priv fn upload_modules(i: notation.Instance, code: Vec<u8>) -> Vec<Module> fails
             let js = part.content_type == "application/javascript+module"
             if !names.insert(part.name.clone()) || (!js && part.content_type != "application/wasm")
                 || (try std.enc.base64_decode_vec(part.content_base64, .Standard)).ok().is_none() {
-                fail .Refused("Invalid Worker module ${part.name} in $file")
+                fail .Refused("Module '${part.name}' in '$file' has a duplicate name, unsupported content type or invalid base64. Rebuild the Worker with notation compile.")
             }
             found = found || (js && part.name == entry)
         }
         if !found {
-            fail .Refused("Missing JavaScript entry $entry in $file")
+            fail .Refused("File '$file' has no JavaScript entry module named '$entry'. Check MainModule and rebuild the Worker.")
         }
         return modules
     }

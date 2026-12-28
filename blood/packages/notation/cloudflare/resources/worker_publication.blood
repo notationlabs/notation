@@ -29,7 +29,7 @@ priv fn confirm_settings(
         if creating { check_empty(worker, identity)? }
         if settings_match(i, worker) { return worker }
     }
-    fail .Refused("Could not confirm Worker settings")
+    fail .Refused("Cloudflare did not confirm the requested settings for Worker '${identity.name}'. Check its tags, logging and tail consumers in Cloudflare before retrying.")
 }
 
 priv fn check_expectation(
@@ -39,12 +39,12 @@ priv fn check_expectation(
     if expect is .Serving { url, version, enabled: was_enabled, verify_only } {
         if before.serving.id.is_empty() || version != before.serving.id || was_enabled != enabled(before.worker)
             || url != notation.cloudflare.worker_subdomain.origin(i)? {
-            fail .Refused("Worker deployment changed")
+            fail .Refused("The deployment of '${identity.name}' changed during the run. Check the serving version and workers.dev route, then retry after other deploys finish.")
         }
-        if verify_only && !before.serving.current { fail .Refused("Refusing to enable a different Worker version") }
+        if verify_only && !before.serving.current { fail .Refused("The published version differs from the requested code or bindings. Verify the Worker in Cloudflare and restore the matching version before enabling its route.") }
         return verify_only
     }
-    if !before.serving.id.is_empty() { fail .Refused("Worker deployment changed") }
+    if !before.serving.id.is_empty() { fail .Refused("The deployment of '${identity.name}' changed during the run. Check the serving version and workers.dev route, then retry after other deploys finish.") }
     false
 }
 
@@ -65,14 +65,13 @@ priv fn publish(
             if id.is_empty() { .Tag(tag.clone()) } else { .Id(id.clone()) }
         },
         .Err(.Unknown(_)) => .Tag(tag.clone()),
-        // A validation error can echo the submitted secret.
-        .Err(_) => fail .Refused("Cloudflare refused Worker publication for ${identity.name}"),
+        .Err(fault) => fail .Refused("Cloudflare rejected the upload for Worker '${identity.name}'. Check the module and binding names against the Cloudflare error and fix the declaration. ${fault.message()}"),
     }
     let version = observe_until(i, worker, identity, expected)?
     let after = compare(i, before.wanted, secrets, version)?
-    if !after.current { fail .Refused("Published code, bindings or secret revision do not match") }
+    if !after.current { fail .Refused("The published version '${field(version, "id")}' differs from the requested code, bindings or secret revisions. Inspect that version in Cloudflare and stop other publishers before retrying.") }
     if !before.serving.id.is_empty() && !notation.same(notation.value(before.serving.namespaces), notation.value(after.namespaces)) {
-        fail .Refused("Durable Object namespace changed")
+        fail .Refused("The Durable Object namespace IDs changed after publication. Stop deploying and verify that the Worker still points to the original namespaces before sending traffic.")
     }
     after
 }
@@ -82,7 +81,7 @@ priv fn secret(name: str, result: Result<str, notation.Fault>) -> std.json.Value
         .Ok(text) => text.clone(),
         .Err(fault) => fail fault.clone(),
     }
-    if value.trim().is_empty() { fail .Refused("Missing value for secret $name") }
+    if value.trim().is_empty() { fail .Refused("Secret '$name' is blank. Set a nonblank value in its credential source and deploy again.") }
     notation.cloudflare.object([
         ("name", notation.value(name)), ("type", notation.value("secret_text")), ("text", notation.value(value)),
     ])
@@ -93,7 +92,7 @@ pub fn verify(
 ) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
     let worker = owned(i, identity)?
     if worker.is_null() || latest(i)? != id || newest(i)? != id {
-        fail .Refused("Worker deployment changed")
+        fail .Refused("The deployment of '${identity.name}' changed during the run. Check the serving version and workers.dev route, then retry after other deploys finish.")
     }
     if id.is_empty() { check_empty(worker, identity)? }
     worker
@@ -127,19 +126,19 @@ pub fn deploy(
     }
     if edit && !creating {
         let current = verify(i, identity, live.id)?
-        if enabled(current) != enabled(before.worker) { fail .Refused("Worker route changed") }
+        if enabled(current) != enabled(before.worker) { fail .Refused("The workers.dev route changed during deployment. Verify the route in Cloudflare and wait for any other deploy to finish before retrying.") }
     }
     let worker = if edit { confirm_settings(i, identity, creating)? } else { before.worker.clone() }
     if live.current { return Published { version: live.id.clone(), changed: true } }
     if live.id.is_empty() {
-        if !observe_until(i, worker, identity, .Created)?.is_null() { fail .Refused("New Worker already has a deployment") }
+        if !observe_until(i, worker, identity, .Created)?.is_null() { fail .Refused("The newly created Worker already has a deployment. Check who published it and verify its owner before retrying.") }
         for name in deferred.items_view() {
-            if !secrets.initial.contains(name) { fail .Refused("Expected a deferred secret for $name") }
+            if !secrets.initial.contains(name) { fail .Refused("Secret '$name' lacks an initial revision. Bind it to a deferred writer using GenerateSecret.") }
             values.push(secret(name, load(name))?)
         }
     }
     let current = verify(i, identity, live.id)?
-    if enabled(current) != enabled(before.worker) { fail .Refused("Worker route changed") }
+    if enabled(current) != enabled(before.worker) { fail .Refused("The workers.dev route changed during deployment. Verify the route in Cloudflare and wait for any other deploy to finish before retrying.") }
     let after = publish(i, identity, before, worker, secrets, move values, tag)?
     Published { version: after.id.clone(), changed: true }
 }

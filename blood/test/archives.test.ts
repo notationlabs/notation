@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { engines, using, type Engine } from "./helpers/checks";
@@ -32,3 +32,18 @@ test.skipIf(!zipInstalled).each(engines)(
     expect(await deploy(first)).not.toEqual(bytes);
   },
 );
+
+test("a missing zip tool identifies the archive and how to fix PATH", async () => {
+  await using project = await Project.create();
+  await project.write("sample.py", "print(42)");
+  for (const program of ["pwd", "env", "mktemp", "chmod", "touch"]) {
+    await symlink(join("/usr/bin", program), join(project.dir, program));
+  }
+  const result = await project.run(["deploy", "--live", "--no-compile"], {
+    app: "archive",
+    env: { PATH: project.dir, NOTATION_TYPESCRIPT_CLI: "/no-node" },
+  });
+  expect(result.code).toBe(1);
+  expect(result.stdout + result.stderr).toContain("Archive 'sample.py.zip'");
+  expect(result.stdout + result.stderr).toContain("'zip' is on PATH");
+});

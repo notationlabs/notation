@@ -109,7 +109,9 @@ async function workerExports(path: string) {
     JSON.parse(source);
   const main = modules.find((part) => part.name === "index.mjs");
   if (!main) {
-    throw new Error(`No index.mjs in ${path}`);
+    throw new Error(
+      `Worker module list '${path}' has no index.mjs. Run notation compile to rebuild it.`,
+    );
   }
   return readEntryExports(
     main.name,
@@ -126,15 +128,20 @@ export async function buildFiles() {
     await serveRequests<BuildInput>(
       { input: process.stdin, write },
       async (file) => {
+        const id = file.id;
         if (file.type === "std/fs/File") {
           return { exports: await workerExports(file.params.filePath) };
         }
         if (file.type !== "build/bundle/Bundle") {
-          throw new Error("Expected a bundle");
+          throw new Error(
+            `Resource '${id}' is neither a module file nor a JavaScript bundle. Check that the TypeScript and Blood CLI versions match.`,
+          );
         }
         const source = bundle(file.params);
         if (source.id !== file.id) {
-          throw new Error(`Expected bundle ${source.id}, got ${file.id}`);
+          throw new Error(
+            `The bundle ID '${source.id}' differs from the requested ID '${file.id}'. Recompile the app and retry.`,
+          );
         }
         if (file.inspect) {
           return { exports: source.exports };

@@ -52,7 +52,7 @@ pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } 
     }
     let subdomain = notation.at(account, "subdomain").as_str() ?? ""
     if subdomain.is_empty() {
-        fail .Refused("the Cloudflare account has no workers.dev subdomain")
+        fail .Refused("Worker '$name' has no account subdomain. Register a workers.dev subdomain in Cloudflare and deploy again.")
     }
     "https://$name.$subdomain.workers.dev"
 }
@@ -61,7 +61,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
     let name = i.text("ScriptName")
     let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
     if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
-        fail .NotFound("the Worker $name isn't served on workers.dev")
+        fail .NotFound("Worker '$name' is disabled on workers.dev. Check the route settings and enable it before connecting.")
     }
     let url = origin(i)?
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
@@ -97,8 +97,8 @@ pub fn deploy(
     let changed = !enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
     if changed {
         let failure = match (try turn_on(i)) {
-            .Ok(_) => notation.Fault.Refused("Could not confirm workers.dev settings"),
-            .Err(.Unknown(_)) => notation.Fault.Unknown("No reply to the route update and could not confirm workers.dev settings"),
+            .Ok(_) => notation.Fault.Refused("Cloudflare did not confirm the workers.dev settings for '${identity.name}'. Check the route and preview URL settings in Cloudflare before retrying."),
+            .Err(.Unknown(_)) => notation.Fault.Unknown("Cloudflare did not reply to the route update for '${identity.name}'. Check whether workers.dev and preview URLs changed before retrying."),
             .Err(fault) => fail fault.clone(),
         }
         for attempt in 0..30 {

@@ -68,16 +68,16 @@ pub fn validate(form: Form, id: str, value: std.json.Value) -> str fails { notat
             }
             notation.cloudflare.sorted(value, false).encode()
         },
-        .Text => value.as_str() ?? fail .Refused("the Value of $id isn't text. Use KVJsonValue for JSON."),
+        .Text => value.as_str() ?? fail .Refused("The value of '$id' is not text. Supply a string or use KVJsonValue for JSON."),
     }
     if text.len() > MAX_BYTES {
-        fail .Refused("The Value of $id is ${text.len()} bytes, more than the limit of $MAX_BYTES")
+        fail .Refused("The value of '$id' is ${text.len()} bytes. Reduce it to at most $MAX_BYTES bytes.")
     }
     text
 }
 
 priv fn encoded(form: Form, i: notation.Instance) -> str fails { notation.Fault } {
-    let value = i.params.get_view("Value") ?? fail .Refused("${i.id} needs Value")
+    let value = i.params.get_view("Value") ?? fail .Refused("Resource '${i.id}' has no KV value. Set Value before deploying.")
     validate(form, i.id, value)?
 }
 
@@ -145,7 +145,7 @@ priv fn confirm(
         }
         notation.cloudflare.Client.wait(PAUSE)
     }
-    fail .Unknown("the KV key \"${i.text("Key")}\" doesn't return the value that was written. Something else, such as a Worker, may be writing the key.")
+    fail .Unknown("Key '${i.text("Key")}' in KV namespace '${i.text("NamespaceId")}' does not return the written value. Stop any other writer to this key and retry after the change has propagated.")
 }
 
 /// Writes a key that isn't there. Returns whether it was there.
@@ -274,5 +274,5 @@ pub fn deploy(i: notation.Instance) -> (bool, bool) needs { notation.cloudflare.
         update(.Text, i, ["Value"])?
         return (present, true)
     }
-    fail .Refused("Could not read KV key ${i.text("Key")}")
+    fail .Refused("Cloudflare did not confirm key '${i.text("Key")}' in KV namespace '${i.text("NamespaceId")}'. Verify the namespace ID and retry once the key list has updated.")
 }

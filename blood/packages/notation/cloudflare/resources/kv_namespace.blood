@@ -42,15 +42,17 @@ priv fn with_title(
         let reply = notation.cloudflare.api(notation.cloudflare.Call {
             path: "${path(i)?}?page=$page&per_page=$PAGE&order=id&direction=asc",
         })?
-        if !reply.is_array() { fail .Refused("Cloudflare did not return the KV namespace list") }
+        if !reply.is_array() { fail .Refused("Cloudflare did not return a namespace list when looking up '$title'. Check the account and Workers KV read permissions before retrying.") }
         let list = notation.items(reply)
         for item in list {
             if notation.at(item, "title").as_str() == .Some(title.clone()) {
                 if found.is_some() {
-                    fail .Refused("more than one KV namespace is titled \"$title\"")
+                    fail .Refused("More than one KV namespace is titled '$title'. Give each namespace a unique title in Cloudflare before deploying.")
                 }
                 let id = notation.at(item, "id").as_str() ?? ""
-                if id.is_empty() { fail taken(title) }
+                if id.is_empty() {
+                    fail .Refused("Cloudflare omitted the ID for KV namespace '$title'. Verify its ID in Cloudflare and retry the lookup.")
+                }
                 found = .Some(id)
             }
         }
@@ -111,20 +113,20 @@ pub fn deploy(i: notation.Instance) -> (str, bool) needs { notation.cloudflare.C
     let existing = with_title(i, title)?
     let id = match existing {
         .Some(found) => found.clone(),
-        .None => (create(i)?.get_cloned("NamespaceId") ?? .Null).as_str() ?? fail .Refused("Missing KV namespace ID"),
+        .None => (create(i)?.get_cloned("NamespaceId") ?? .Null).as_str() ?? fail .Refused("Cloudflare returned no ID for the new KV namespace '$title'. Check whether it was created in Cloudflare before retrying."),
     }
     let keyed = i.clone()
     keyed.params.insert("NamespaceId", notation.value(id))
     for attempt in 0..30 {
         if attempt > 0 { notation.cloudflare.Client.wait(1000) }
         let current = with_title(i, title)? ?? continue
-        if current != id { fail .Refused("The title $title now belongs to a different namespace") }
+        if current != id { fail .Refused("KV namespace title '$title' now belongs to '$current' instead of '$id'. Verify both IDs and restore the intended title before writing keys.") }
         let found = read(keyed) catch {
             notation.Fault.NotFound(_) => continue,
             _ => ?,
         }
-        if (found.get_cloned("Title") ?? .Null).as_str() != .Some(title.clone()) { fail .Refused("KV title changed") }
+        if (found.get_cloned("Title") ?? .Null).as_str() != .Some(title.clone()) { fail .Refused("KV namespace '$id' no longer has the title '$title'. Restore the title or update the declaration to match the intended namespace.") }
         return (id, existing.is_none())
     }
-    fail .Refused("Could not confirm KV namespace $title")
+    fail .Refused("Cloudflare did not confirm KV namespace '$title' with ID '$id'. Check the namespace list in the selected account before retrying.")
 }
