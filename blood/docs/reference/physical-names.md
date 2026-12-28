@@ -153,7 +153,7 @@ API Gateway authorizers default `Name` to the checked authorizer `id`.
 
 The planner assigns each replacement either create-first or delete-first order:
 
-- **Create-first** – Selected when `!kind.names.is_empty() || kind.create_first`. Deploy creates the replacement alongside the live resource, updates dependents, and deletes the retired instance afterward. For example, `cloudflare/kv/KVValue` and `KVJsonValue` set `create_first: true` without `NameRule` entries.
-- **Delete-first** – Selected for resources with fixed explicit names and `create_first: false`. Deploy deletes blockers and removes the old instance before creating the replacement.
+- **Create-first** – Selected when `kind.names` is not empty, or when `kind.create_first` is set and a param forces the replace. Deploy creates the replacement alongside the live resource, updates dependents, and deletes the retired instance afterward. For example, `cloudflare/kv/KVValue` and `KVJsonValue` set `create_first: true` without `NameRule` entries.
+- **Delete-first** – Selected for resources with fixed explicit names and `create_first: false`, and for `create_first` types when only `--replace` asks for the replace. Deploy deletes blockers and removes the old instance before creating the replacement.
 
 When a resource is replaced solely because an upstream dependency undergoes a delete-first replacement, the planner overrides `node.replace_order` to `.DeleteFirst` regardless of whether the dependent has a generated name.

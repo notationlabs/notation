@@ -6,6 +6,7 @@ import {
   type BaseResource,
   type NameScope,
   type PhysicalNameRule,
+  type ReplaceField,
 } from "@notation/resource";
 import type { StateNode } from "@notation/state";
 import type { ReplaceOrder } from "./events";
@@ -25,14 +26,28 @@ export function nameFields(resource: BaseResource): NameField[] {
  * A replace creates first when the resource has a `physicalName` param:
  * deploy generates a new name for the replacement, so the replacement can
  * exist beside the resource it replaces. It also creates first when the
- * class sets `replaceCreatesFirst`, because each replace changes the key.
- * Any other replacement would collide with the resource, so it deletes
- * first.
+ * class sets `replaceCreatesFirst` and a param forces the replace, because
+ * the param changes the key. Any other replacement would collide with the
+ * resource, so it deletes first.
+ *
+ * @param requestedOnly Whether only the user's `--replace` causes the
+ * replace, so that the replacement has the same params. See `isRequestedOnly`.
  */
-export function replaceOrder(resource: BaseResource): ReplaceOrder {
-  return resource.replaceCreatesFirst || nameFields(resource).length > 0
+export function replaceOrder(
+  resource: BaseResource,
+  requestedOnly: boolean,
+): ReplaceOrder {
+  return nameFields(resource).length > 0 ||
+    (resource.replaceCreatesFirst && !requestedOnly)
     ? "create-first"
     : "delete-first";
+}
+
+/** Whether the user asked for the replace and no param forces it. */
+export function isRequestedOnly(replaceFields: ReplaceField[]): boolean {
+  return (
+    replaceFields.length > 0 && replaceFields.every((field) => field.requested)
+  );
 }
 
 /**

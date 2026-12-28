@@ -67,6 +67,7 @@ import {
   assertNamesNotSupplied,
   recordedNames,
   nameFields,
+  isRequestedOnly,
   replaceOrder,
   unknownNames,
 } from "./physical-names";
@@ -74,6 +75,7 @@ import { readRecordedOutputs } from "./recorded-outputs";
 import {
   assertNoPassedCredential,
   assertOverrides,
+  requestedIds,
   instanceHash,
   findReplaceOverride,
   withStateIdentifiers,
@@ -218,6 +220,7 @@ export async function createPlan({
     records: stateNodes,
     registry: classes,
     credentials: credentialConsumers(resources),
+    requested: requestedIds(overrides),
   });
   // The resources that deploy deletes before a replaced resource, by ID, with
   // the ID of the replaced resource.
@@ -404,7 +407,9 @@ export async function createPlan({
     }
     // A resource deleted in a cascade is deleted before it is created again,
     // whatever its class.
-    const order = replacedDependency ? "delete-first" : replaceOrder(resource);
+    const order = replacedDependency
+      ? "delete-first"
+      : replaceOrder(resource, isRequestedOnly(replaceFields ?? []));
 
     // A resource with no `read` can't recover a missing output, and update
     // doesn't write one. A replace, including one that is only possible,
@@ -678,7 +683,7 @@ export async function createPlan({
     nodeById.set(id, {
       ...first,
       decision: first.decision === "drift-replace" ? first.decision : "replace",
-      replaceOrder: first.replaceOrder ?? replaceOrder(resource),
+      replaceOrder: first.replaceOrder ?? replaceOrder(resource, false),
       replaceFields: [
         ...shown,
         ...fields

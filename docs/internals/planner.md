@@ -225,7 +225,7 @@ Replacements choose an ordering strategy and, for delete-first replacements, sim
 
 ### Replacement Ordering
 
-`replaceOrder` (`packages/reconciler/src/physical-names.ts`) returns `"create-first"` when `resource.replaceCreatesFirst || nameFields(resource).length > 0`, and `"delete-first"` otherwise. Any resource deleted because of a dependency cascade (`replacedDependency`) is always forced to `"delete-first"` regardless of its class.
+`replaceOrder` (`packages/reconciler/src/physical-names.ts`) returns `"create-first"` when the resource has a `physicalName` param, or when its class sets `replaceCreatesFirst` and a param forces the replace. It returns `"delete-first"` otherwise, also for a `replaceCreatesFirst` class when only `--replace` asks for the replace, as the replacement then has the same key. Any resource deleted because of a dependency cascade (`replacedDependency`) is always forced to `"delete-first"` regardless of its class.
 
 ### Blocking Dependents
 

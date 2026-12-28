@@ -223,6 +223,13 @@ export function withStateIdentifiers(
   };
 }
 
+/** The IDs of the resources that the user asked to replace. */
+export function requestedIds(
+  overrides: Overrides | undefined,
+): ReadonlySet<string> {
+  return new Set(overrides?.replace.map(({ id }) => id));
+}
+
 /** The options for `decideAction` when the overrides name the resource. */
 export function findReplaceOverride(
   overrides: Overrides | undefined,

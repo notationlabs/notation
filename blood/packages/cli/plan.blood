@@ -373,7 +373,10 @@ pub fn compare(
     }
     if !change.replace_fields.is_empty() {
         change.decision = .Replace
-        change.order = .Some(if !kind.names.is_empty() || kind.create_first { .CreateFirst } else { .DeleteFirst })
+        // With only `--replace`, the replacement of a `create_first` type has
+        // the same key, so it can't exist beside the old one.
+        let forced = change.replace_fields.any({ field => field.requested.is_none() })
+        change.order = .Some(if !kind.names.is_empty() || (kind.create_first && forced) { .CreateFirst } else { .DeleteFirst })
     } else if !change.names.is_empty() {
         change.decision = .Update
     }
