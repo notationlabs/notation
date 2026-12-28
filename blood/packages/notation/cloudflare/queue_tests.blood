@@ -1,0 +1,31 @@
+namespace notation.cloudflare
+
+test "Worker producers bind the queue name while tags and R2 use the ID" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLOUDFLARE_ACCOUNT_ID", "a")
+        provide { Provider.Program, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let jobs = queue(id: "queue:jobs", name: "jobs")
+            jobs.tags("tags:jobs", [("team", "shop")])
+            let bucket = r2_bucket(id: "uploads", name: "uploads")
+            bucket.event_notification("notify", .Queue(jobs), [.{ actions: [.PutObject] }])
+            let _ = worker("producer", .File("worker.mjs"), .{
+                compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                bindings: [("JOBS", .Queue(jobs))], url: false,
+            })
+        }
+        let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        for id in ["tags:jobs", "notify"] {
+            let item = manifest.resources.find({ r => r.id == id }) ?? fail std.NotFound {}
+            assert item.depends_on.contains("queue:jobs")
+            assert item.params.get("QueueId")? == notation.value(notation.output("queue:jobs", "QueueId"))
+        }
+        let script = manifest.resources.find({ r => r.id == "worker:producer" }) ?? fail std.NotFound {}
+        assert script.depends_on.contains("queue:jobs")
+        let entries = notation.items(script.params.get("Bindings")?)
+        assert entries.len() == 1
+        assert notation.same(entries[0], object([
+            ("name", notation.value("JOBS")), ("type", notation.value("queue")),
+            ("queue_name", notation.value(notation.output("queue:jobs", "QueueName"))),
+        ]))
+    }
+}

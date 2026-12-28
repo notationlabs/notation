@@ -248,6 +248,12 @@ priv fn scenarios() -> Vec<Scenario> {
         there: [ok("GET $A/queues/q1", r#"{"queue_id":"q1","queue_name":"q","settings":{"delivery_delay":0,"delivery_paused":false,"message_retention_period":345600}}"#)],
     })
     out.push(Scenario {
+        name: "queue tags", kind: "queues/QueueTags",
+        params: r#"{"AccountId":"a","QueueId":"q1","Tags":{"team":"api"}}"#,
+        empty: [ok("GET $A/tags", r#"{"tags":{},"etag":"v1"}"#)],
+        there: [ok("GET $A/tags", r#"{"tags":{"team":"api"},"etag":"v2"}"#)],
+    })
+    out.push(Scenario {
         name: "access policy", kind: "access/AccessPolicy",
         params: r#"{"AccountId":"a","PolicyName":"Staff","Decision":"allow","Include":[{"email_domain":{"domain":"example.com"}}]}"#,
         ids: r#"{"PolicyId":"p1"}"#,

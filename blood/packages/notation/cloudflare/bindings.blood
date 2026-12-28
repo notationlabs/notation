@@ -18,6 +18,7 @@ pub enum Binding {
     DurableObject(DurableObject)
     Kv(Namespace)
     D1(D1Database)
+    Queue(Queue)
     Vectorize(VectorIndex)
     Artifacts(ArtifactsNamespace)
     R2(Bucket)
@@ -75,6 +76,9 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             ])),
             .D1(db) => result.bindings.push(binding("d1", name, [
                 ("database_id", notation.value(db.database_id())),
+            ])),
+            .Queue(q) => result.bindings.push(binding("queue", name, [
+                ("queue_name", notation.value(q.name())),
             ])),
             .Vectorize(index) => result.bindings.push(binding("vectorize", name, [
                 ("index_name", notation.value(index.name())),

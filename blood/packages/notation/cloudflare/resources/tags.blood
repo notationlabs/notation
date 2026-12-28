@@ -1,6 +1,6 @@
 namespace notation.cloudflare.tags
 
-// TypeScript: packages/cloudflare/src/resources/{d1/d1-database-tags,r2/r2-bucket-tags}.ts
+// TypeScript: packages/cloudflare/src/resources/{d1/d1-database-tags,queues/queue-tags,r2/r2-bucket-tags}.ts
 
 pub struct Target {
     pub key: str
@@ -15,6 +15,11 @@ pub const D1: Target = Target {
     label: "D1 database",
     advice: "Put all tags in the same resource. To change its ID, deploy without the tags, then add them back and deploy again.",
     key: "DatabaseId", resource_type: "d1_database", owner: "cloudflare/d1/D1Database",
+}
+pub const QUEUE: Target = Target {
+    label: "queue",
+    advice: "Put all tags in the same resource. To change its ID, deploy without the tags, then add them back and deploy again.",
+    key: "QueueId", resource_type: "queue", owner: "cloudflare/queues/Queue",
 }
 pub const R2: Target = Target {
     label: "bucket",
