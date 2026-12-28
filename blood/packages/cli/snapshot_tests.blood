@@ -1,0 +1,29 @@
+namespace notation.cli
+
+test "plan leaves every reader of an unfinished update uncertain while the provider is down" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("a", .Given, []), part("child", .Given, [Use { id: "a", taken: .Serial }])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.unreadable = "a"
+        Lab.put(world)
+        app[0].size = 2
+        assert run_deploy(app).contains("cannot read a")
+        assert Lab.world().records[0].needs_read
+        app.push(part("note", .Given, []))
+        let wanted = code_of(app)
+        wanted.resources[2].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
+        let plan = make_plan(State.records()?, wanted, DeployOptions {}, false)?
+        assert plan.nodes.len() == 3
+        assert plan.nodes[0].decision == .Noop
+        for node in plan.nodes {
+            if node.id == "child" || node.id == "note" {
+                assert has_unknown(notation.value(node.params))
+            }
+        }
+        arm(.None)
+        assert deploy_code(wanted).contains("cannot read a")
+        assert Lab.world().calls.is_empty()
+    }
+}

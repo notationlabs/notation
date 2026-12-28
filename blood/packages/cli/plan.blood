@@ -811,7 +811,8 @@ pub fn make_plan(
             let recovering = record.last_operation == .Creating
             let change = decide(kind, record, node.params, Comparison {
                 requested: options.replaces(node.id),
-                detect_drift: !step.full && !recovering && !applying && options.detect_drift,
+                // Only deploy can finish an outstanding read and commit its outputs.
+                detect_drift: !step.full && !recovering && !record.needs_read && !applying && options.detect_drift,
                 placeholder: is_placeholder(step), override: options.override_loss_protection.contains(node.id), may_keep: true,
             })?
             if replacing is .Some(at) { add_first_drift(mut change, nodes[at], node.params) }
