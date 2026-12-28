@@ -128,9 +128,15 @@ const r2CatalogItems = {
   //   catalog-maintenance credential call, on a new catalog and on an enabled
   //   one.
   // TODO: The first enable of a `fedramp` catalog requires `credential`.
+  // TODO: A stored token can be replaced, but no call removes it. An enable
+  //   without `credential`, or with `null`, keeps it. Deleting the catalog also
+  //   deletes the token.
   // TODO: credential.token: Cloudflare refuses in POST
   //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable with 30004
   //   invalid input: a string that isn't a valid token.
+  // TODO: credential.token: Cloudflare refuses in POST
+  //   /accounts/{account_id}/basin-catalog/{bucket_name}/enable with 40018
+  //   invalid input: `null` or an empty string.
   // TODO: credential.token: The token needs read and write permission for both
   //   R2 storage and Basin Catalog.
   // TODO: GET /accounts/{account_id}/basin-catalog/{bucket_name} doesn't return
@@ -187,7 +193,7 @@ const createRequest = (params: R2CatalogCreateParams): EnableCatalogInput => ({
   account_id: params.AccountId,
   bucket_name: params.BucketName,
   jurisdiction: params.Jurisdiction,
-  credential: params.Credential && { token: params.Credential.token },
+  credential: params.Credential,
 });
 
 const updateRequest = (
@@ -196,7 +202,7 @@ const updateRequest = (
 ): EnableCatalogInput => ({
   account_id: key.AccountId,
   bucket_name: key.BucketName,
-  credential: params.Credential && { token: params.Credential.token },
+  credential: params.Credential,
 });
 
 const keyRequest = (key: R2CatalogKey) => ({
@@ -216,7 +222,7 @@ const readParams = (output: GetCatalogOutput) => ({
 /**
  * An Apache Iceberg REST catalog on an R2 bucket.
  *
- * Follows the blueprint `cloudflare/r2/catalog` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/catalog` at version 1.1.0.
  */
 export const R2Catalog = r2Catalog
   .defineSchema(r2CatalogItems)

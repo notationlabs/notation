@@ -5,7 +5,6 @@ import {
   ResourceNotFoundError,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import { CloudflareError } from "@notation/blueprints-cloudflare";
 import {
   values,
   type QueueJurisdiction,
@@ -144,11 +143,6 @@ async function findByName(account: string, name: string) {
 const nameTakenMessage = (account: string, name: string) =>
   `The Cloudflare account ${account} already has a queue named ${name}. Give this queue another name, or delete the other queue if you no longer need it. If a previous deploy failed partway, the queue may be the one it made, so check it before you delete it.`;
 
-// The blueprint lists this error only for the POST, so `matchError` doesn't
-// know it for the PUT.
-const isNameTaken = (error: unknown) =>
-  error instanceof CloudflareError && error.code === "11009";
-
 /**
  * A Cloudflare queue. Create fails when the account has a queue with the name,
  * in any jurisdiction. Deploy doesn't take over an existing queue, because a
@@ -157,7 +151,7 @@ const isNameTaken = (error: unknown) =>
  * delete a queue that a Worker is bound to, that is the dead-letter queue of
  * another queue, or that an R2 bucket has event notification rules for.
  *
- * Follows the blueprint `cloudflare/queues/queue` at version 1.0.0.
+ * Follows the blueprint `cloudflare/queues/queue` at version 1.1.0.
  */
 export const Queue = queueSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even
@@ -177,14 +171,15 @@ export const Queue = queueSchema.defineOperations({
       });
       return { QueueId: created.queue_id };
     } catch (error) {
+      const known = matchError(error, queues.createQueue);
       // A plain error, so that deploy doesn't take the queue over. The queue
       // may belong to something that notation doesn't manage.
-      if (isNameTaken(error)) {
+      if (known?.code === "11009") {
         throw new Error(nameTakenMessage(params.AccountId, params.QueueName), {
           cause: error,
         });
       }
-      const mapped = mapToStandardCreateError(error);
+      const mapped = mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
       const created = await findCreated(() =>
         findByName(params.AccountId, params.QueueName),
@@ -229,12 +224,13 @@ export const Queue = queueSchema.defineOperations({
         ...configRequest(params),
       });
     } catch (error) {
-      if (isNameTaken(error)) {
+      const known = matchError(error, queues.replaceQueue);
+      if (known?.code === "11009") {
         throw new Error(nameTakenMessage(key.AccountId, params.QueueName), {
           cause: error,
         });
       }
-      throw mapToStandardError(error);
+      throw mapToStandardError(error, { known });
     }
   },
 
