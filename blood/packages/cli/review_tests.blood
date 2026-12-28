@@ -54,7 +54,6 @@ priv fn joins_cycle(joined: bool) -> Vec<Part> {
     [part("p", .Worker, [link("z")]), part("y", .Given, [pinned]), part("z", .Opaque, [link("y")])]
 }
 
-@skip("Deploy deletes it, and reports success with a reference to the deleted instance. Needs a custom provider")
 test "the first resource of a cycle isn't deleted for another member that has to be replaced" {
     provide { Simulation } {
         let world = World { trusting: true }
@@ -70,8 +69,32 @@ test "the first resource of a cycle isn't deleted for another member that has to
         arm(.None)
         let next = joins_cycle(true)
         let failure = deploy_code(code_with_cycle(next, "p"))
-        assert !Lab.world().calls.contains("delete p")
-        assert !failure.is_empty() || differences(Lab.world(), next).is_empty()
+        assert failure.contains("Cannot replace y, because p still uses y and blocks its deletion.")
+        assert Lab.world().calls.is_empty()
+        assert plan_code(code_with_cycle(next, "p")) is .Err(message) && message == failure
+        // What the message says to do.
+        arm(.None)
+        let apart: Vec<Part> = [part("y", .Given, []), part("z", .Opaque, []), part("p", .Worker, [link("z")])]
+        assert deploy_code(code_of(apart)) == ""
+        arm(.None)
+        assert deploy_code(code_with_cycle(next, "p")) == ""
+        assert differences(Lab.world(), next).is_empty()
+    }
+}
+
+test "another member can be replaced if the first resource of the cycle is replaced too" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Worker, [.Given])
+        Lab.put(world)
+        assert settle(joins_cycle(false)) == ""
+        arm(.None)
+        let next = joins_cycle(true)
+        next[0].path = 1
+        assert plan_code(code_with_cycle(next, "p")) is .Ok(plan) && plan.nodes.any({ n => n.id == "p" && n.decision.replaces() })
+        assert deploy_code(code_with_cycle(next, "p")) == ""
+        assert differences(Lab.world(), next).is_empty()
+        assert Lab.world().mistakes.is_empty()
     }
 }
 

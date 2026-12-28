@@ -758,6 +758,7 @@ pub fn make_plan(
     for step in steps(wanted, records)? {
         let replacing: Option<u64> = if step.full { replan_index(step, nodes) } else { .None }
         if step.full && replacing.is_none() {
+            if nodes.find({ n => n.id == step.id }) is .Some(node) { record_use(mut graph, node) }
             continue
         }
         let resource = declaration(wanted, step.id)?
@@ -864,10 +865,17 @@ pub fn make_plan(
                                 []
                             },
                         }
+                        if certain.contains(node.id) {
+                            let applied = [n.id.clone() for n in nodes if n.id != node.id]
+                            check_applied(graph, node.id, cascade, applied)?
+                        }
                         for other in cascade {
                             if other.retired_only { continue }
-                            if in_code.contains(other.id) && certain.contains(node.id) {
-                                fail PlanError { message: "Cannot replace ${node.id}. It would delete ${other.id} after applying it." }
+                            if in_code.contains(other.id) {
+                                if certain.contains(node.id) {
+                                    fail PlanError { message: "Cannot replace ${node.id}. It would delete ${other.id} after applying it." }
+                                }
+                                continue
                             }
                             if removed.get_cloned(other.id) is .Some(first)
                                 && (certain.contains(first) || !certain.contains(node.id)) {
@@ -929,7 +937,11 @@ pub fn make_plan(
                 check_cascade(record, kind, node.params, options)?
             }
         }
-        record_use(mut graph, node)
+        // Deploy keeps the old edges of a resource that it doesn't replace in the
+        // first pass, until the second one.
+        if !is_placeholder(step) || !(node.decision == .Noop || node.decision.updates()) {
+            record_use(mut graph, node)
+        }
         let _ = removed.remove(node.id)
         let renewed = node.decision == .DriftRecreate || certain.contains(node.id)
             || node.replace_fields.any({ f => f.known })
