@@ -308,15 +308,6 @@ async function* acquireDeploymentHold(
   }
 }
 
-function releaseDeploymentHold(
-  hold: WorkflowStore<DeploymentHoldState>,
-  executionId: string,
-) {
-  return hold.update("notation:hold:release", (draft) => {
-    if (isHolder(draft.holder, executionId)) draft.holder = null;
-  });
-}
-
 /**
  * Runs `body` while holding the deployment, and releases the hold when `body`
  * completes or throws. `body` gets a step that calls `lease.assertHeld()`
@@ -357,7 +348,23 @@ export async function* withDeploymentHold(
     await lease.release();
     throw error;
   }
-  yield* releaseDeploymentHold(hold, opts.executionId);
+  // Durable records the step kind as well as its key. Keep store.update
+  // so a host can replay the release of a workflow from v0.39.1.
+  try {
+    yield* hold.update("notation:hold:release", (draft) => {
+      // Returning the unchanged draft would commit a new lease for the
+      // next holder. Throwing cancels the update, also on a conflict retry.
+      if (!isHolder(draft.holder, opts.executionId)) {
+        throw new DeploymentHoldLostError(
+          opts.state.deploymentId,
+          opts.executionId,
+        );
+      }
+      draft.holder = null;
+    });
+  } catch (error) {
+    if (!DeploymentHoldLostError.is(error)) throw error;
+  }
 }
 
 async function lostHold(

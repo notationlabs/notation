@@ -54,6 +54,62 @@ describe("deployment hold", () => {
     runtime.close();
   });
 
+  it("does not commit a release when the next execution already holds the deployment", async () => {
+    const runtime = createRuntime([], "late-release");
+    const hold = runtime.storeClient.store(
+      durable.deploymentHoldStore,
+      "late-release",
+    );
+    const update = runtime.storeClient.updateStore;
+    let second: Awaited<ReturnType<typeof hold.get>> | undefined;
+    vi.spyOn(runtime.storeClient, "updateStore").mockImplementation(
+      async (params) => {
+        if (params.stepId?.stepKey === "notation:hold:release") {
+          await hold.update(() => ({
+            holder: { executionId: "second", expiresAt: Date.now() + 60_000 },
+          }));
+          second = await hold.get();
+        }
+        return update(params);
+      },
+    );
+    try {
+      expect((await runtime.run("first")).status).toBe("completed");
+      expect(await hold.get()).toEqual(second);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("keeps the released journal format and replays without releasing a successor", async () => {
+    const stepKey = "notation:hold:release";
+    const runtime = createRuntime([], "replay", { crashAfterStep: stepKey });
+    try {
+      await expect(runtime.run("first")).rejects.toThrow(
+        "simulated process crash",
+      );
+      await runtime.abandon("first");
+      const recorded = await runtime.runtime.heap.readStep({
+        executionId: "first",
+        stepKey,
+      });
+      expect(recorded?.meta.kind).toBe("store.update");
+
+      const hold = runtime.storeClient.store(
+        durable.deploymentHoldStore,
+        "replay",
+      );
+      await hold.update(() => ({
+        holder: { executionId: "second", expiresAt: Date.now() + 60_000 },
+      }));
+      const second = await hold.get();
+      expect((await runtime.run("first")).status).toBe("completed");
+      expect(await hold.get()).toEqual(second);
+    } finally {
+      runtime.close();
+    }
+  });
+
   it("releases the deployment hold when the workflow throws", async () => {
     let failCreate = true;
     const create = vi.fn(async () => {
