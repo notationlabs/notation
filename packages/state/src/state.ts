@@ -1,4 +1,8 @@
-import type { DurableObject, DurableValue } from "@notation/resource";
+import type {
+  DurableObject,
+  DurableValue,
+  ResourceGroupRef,
+} from "@notation/resource";
 
 export type StateNode = {
   /**
@@ -9,6 +13,8 @@ export type StateNode = {
   id: string;
   type: string;
   provider: string;
+  group?: ResourceGroupRef | null;
+  urls?: string[];
   /**
    * `credential-source` marks the record of a source. Deploy and destroy
    * delete such a record without its class. Absent on the record of any
@@ -116,4 +122,10 @@ function cloneAsPersistedState(
   state: Record<string, StateNode>,
 ): Record<string, StateNode> {
   return structuredClone(state);
+}
+
+export function publicUrlsById(records: StateNode[]): Record<string, string[]> {
+  return Object.fromEntries(
+    records.flatMap(({ id, urls }) => (urls?.length ? [[id, urls]] : [])),
+  );
 }

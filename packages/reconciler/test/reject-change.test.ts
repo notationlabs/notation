@@ -3,7 +3,7 @@ import {
   resource,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "./helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../src/planner";
 import { createResourceRegistry } from "../src/resource-registry";

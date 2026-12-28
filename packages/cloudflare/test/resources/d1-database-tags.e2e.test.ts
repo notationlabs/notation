@@ -105,17 +105,19 @@ describeE2e("D1DatabaseTags", () => {
     expect(await getTags("european")).toEqual(platform);
     expect(await getTags("theirs")).toEqual({});
     expect(await decisions()).toEqual({
-      "database:orders": "noop",
-      "database:theirs": "noop",
-      "database:european": "noop",
-      "tags:orders": "noop",
-      "tags:european": "noop",
+      "cloudflare:d1-database:database:orders": "noop",
+      "cloudflare:d1-database:database:theirs": "noop",
+      "cloudflare:d1-database:database:european": "noop",
+      "cloudflare:d1-database-tags:tags:orders": "noop",
+      "cloudflare:d1-database-tags:tags:european": "noop",
     });
   });
 
   it("replaces the tags in place", async () => {
     writeProject({ orders: production, european: platform });
-    expect(await decisions()).toMatchObject({ "tags:orders": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:d1-database-tags:tags:orders": "update",
+    });
     await project.notation("deploy");
 
     expect(await getTags("orders")).toEqual(production);

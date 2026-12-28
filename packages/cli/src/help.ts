@@ -15,6 +15,7 @@ const examples: Record<string, string[]> = {
   graph: ["notation graph --stage prod"],
   plan: ["notation plan --stage prod", "notation plan --json"],
   state: ["notation state deploy"],
+  status: ["notation status --stage prod", "notation status --json"],
   viz: ["notation viz"],
   watch: ["notation watch --stage dev"],
 };
@@ -48,7 +49,9 @@ export function formatHelp(command: Command, helper: Help): string {
       ]),
     );
   }
-  return `${sections.join("\n\n")}\n`;
+  // The description of the program would only repeat what the list shows.
+  const description = command.parent ? [command.description()] : [];
+  return `${[...description, ...sections].join("\n\n")}\n`;
 }
 
 function commandSections(command: Command, helper: Help, style: Style) {

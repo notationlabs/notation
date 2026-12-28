@@ -95,7 +95,10 @@ it.each(["plan", "deploy", "destroy"] as const)(
     const run = { ...options, deployment: prepared };
     if (command === "plan") {
       const plan = await planApp(run);
-      expect(plan.nodes.map((node) => node.id)).toEqual(["a", "b"]);
+      expect(plan.nodes.map((node) => node.id)).toEqual([
+        "aws:queue:a",
+        "aws:queue:b",
+      ]);
     } else if (command === "deploy") {
       await deployApp(run);
       expect(create).toHaveBeenCalledTimes(2);
@@ -125,7 +128,10 @@ it("reuses the stateless resources after checking the login", async () => {
 it("checks the store provider even when the app only declares AWS resources", async () => {
   const prepared = await prepareApp({ ...deployment, state: store }, "deploy");
   expect(prepared.accounts).toEqual([identity, cfIdentity]);
-  expect(prepared.resources.map((resource) => resource.id)).toEqual(["a", "b"]);
+  expect(prepared.resources.map((resource) => resource.id)).toEqual([
+    "aws:queue:a",
+    "aws:queue:b",
+  ]);
   expect(read).not.toHaveBeenCalled();
   expect(deployRoute).not.toHaveBeenCalled();
 });

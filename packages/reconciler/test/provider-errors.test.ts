@@ -1,4 +1,4 @@
-import { resource } from "@notation/resource";
+import { resource } from "./helpers/resources";
 import { describe, expect, it } from "vitest";
 import { markError } from "@notation/blueprints-core/internal";
 import type { ReconcilerEvent } from "../src/events";

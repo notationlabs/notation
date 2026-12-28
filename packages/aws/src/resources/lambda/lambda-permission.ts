@@ -132,7 +132,8 @@ export const LambdaPermission = lambdaPermissionSchema
   .requireDependencies<LambdaPermissionDependencies>()
   .deriveParams(({ id, deps }) => ({
     FunctionName: deps.lambda.outputRef("FunctionName"),
-    StatementId: statementId(id),
+    // Changing a statement ID would replace the permission on upgrade.
+    StatementId: statementId(id.replace(/^aws:(?:lambda-permission:)?/, "")),
   }));
 
 export type LambdaPermissionInstance = InstanceType<typeof LambdaPermission>;

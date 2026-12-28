@@ -52,6 +52,7 @@ test("the function deploys the runtime bundle of the declaration's module", asyn
     inModule($lambda({ id: "orders" }), "runtime/orders.ts");
   });
   const group = lambdaGroup(graph, "orders");
+  expect(group.fn.declaredAt).toBe("runtime/orders.ts");
 
   expect(group.fn.dependencies.zipFile.config).toMatchObject({
     sourceFilePath: "dist/runtime/orders/index.mjs",
@@ -79,7 +80,8 @@ test("runtime, timeout, memory and concurrency are applied to the function", asy
     MemorySize: 256,
   });
   expect(
-    group.resources.find((r) => r.id === "lambda:orders:concurrency")?.config,
+    group.resources.find((r) => r.id === "aws:lambda:orders:concurrency")
+      ?.config,
   ).toEqual({ ReservedConcurrentExecutions: 10 });
 });
 
@@ -89,7 +91,7 @@ test("the id keys the function in state", async () => {
   });
   const group = lambdaGroup(graph, "orders");
 
-  expect(group.fn.id).toBe("lambda:orders");
+  expect(group.fn.id).toBe("aws:lambda:orders");
 });
 
 test("env is set as the function's environment variables", async () => {

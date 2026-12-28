@@ -100,6 +100,7 @@ const outputs = (domain: string) => ({
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
+    publicUrls: ({ output }) => (output.Url ? [output.Url] : []),
     // Check first, so access turned on elsewhere isn't taken as this
     // create's. Delete would turn it off. The check's errors go to
     // `mapToStandardError`, not the create's mapper: if the check throws,

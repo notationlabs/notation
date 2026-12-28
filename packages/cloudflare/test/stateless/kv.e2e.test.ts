@@ -37,7 +37,9 @@ describeE2e("Stateless KV", () => {
       return events
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line).decision);
+        .map((line) => JSON.parse(line))
+        .filter((event) => event.event === "reconciler.deploy.decision")
+        .map((event) => event.decision);
     };
 
     expect(await deploy("dark")).toEqual(["create", "create"]);

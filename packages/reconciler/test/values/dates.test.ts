@@ -4,7 +4,7 @@
  * timestamp does, so only the instant stays the same.
  */
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";

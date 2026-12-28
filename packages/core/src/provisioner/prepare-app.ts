@@ -121,10 +121,10 @@ export async function prepareApp(
         : {},
   );
   // A pinned store only needs its state token. An unpinned store also
-  // needs the provider login to inspect or create its endpoint.
+  // needs the provider login to look for its endpoint or create it.
   const providers = new Set(resources.map((resource) => resource.provider));
   if (
-    command === "deploy" &&
+    command !== "destroy" &&
     typeof state === "object" &&
     "declare" in state &&
     !state.url

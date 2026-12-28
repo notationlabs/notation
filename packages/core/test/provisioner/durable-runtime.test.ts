@@ -216,7 +216,9 @@ describe("NodeDurableRuntime", () => {
         executionId: "resident-execution",
       });
       expect(attempts).toBe(2);
-      await expect(runtime.state.get("pending")).resolves.toMatchObject({
+      await expect(
+        runtime.state.get("test:pending:pending"),
+      ).resolves.toMatchObject({
         lastOperation: "create",
       });
     } finally {

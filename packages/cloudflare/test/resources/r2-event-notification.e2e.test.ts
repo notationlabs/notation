@@ -190,12 +190,12 @@ describeE2e("R2EventNotification", () => {
     ]);
 
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:archive": "noop",
-      "notify:uploads:jobs": "noop",
-      "notify:uploads:audit": "noop",
-      "notify:uploads:gone": "noop",
-      "notify:archive:jobs": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:archive": "noop",
+      "cloudflare:r2-event-notification:notify:uploads:jobs": "noop",
+      "cloudflare:r2-event-notification:notify:uploads:audit": "noop",
+      "cloudflare:r2-event-notification:notify:uploads:gone": "noop",
+      "cloudflare:r2-event-notification:notify:archive:jobs": "noop",
     });
   });
 
@@ -210,7 +210,7 @@ describeE2e("R2EventNotification", () => {
       { bucket: "uploads", queue: "gone", rules: simple },
     ]);
     expect(await decisions()).toMatchObject({
-      "notify:uploads:jobs": "update",
+      "cloudflare:r2-event-notification:notify:uploads:jobs": "update",
     });
     await project.notation("deploy");
 
@@ -251,7 +251,7 @@ describeE2e("R2EventNotification", () => {
       await configuration("GET", archive, "gone", { jurisdiction: "eu" }),
     ).toMatchObject({ status: 404, errors: [{ code: 11015 }] });
     expect(await decisions()).toMatchObject({
-      "notify:uploads:gone": "drift-recreate",
+      "cloudflare:r2-event-notification:notify:uploads:gone": "drift-recreate",
     });
     writeProject([{ bucket: "uploads", queue: "jobs", rules: simple }]);
 
@@ -259,9 +259,9 @@ describeE2e("R2EventNotification", () => {
 
     expect(await rulesOf(uploads, "jobs")).toMatchObject([{ prefix: "in/" }]);
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:archive": "noop",
-      "notify:uploads:jobs": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:archive": "noop",
+      "cloudflare:r2-event-notification:notify:uploads:jobs": "noop",
     });
   });
 

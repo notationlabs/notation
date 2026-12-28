@@ -105,17 +105,19 @@ describeE2e("QueueTags", () => {
     expect(await getTags("european")).toEqual(platform);
     expect(await getTags("theirs")).toEqual({});
     expect(await decisions()).toEqual({
-      "queue:jobs": "noop",
-      "queue:theirs": "noop",
-      "queue:european": "noop",
-      "tags:jobs": "noop",
-      "tags:european": "noop",
+      "cloudflare:queue:queue:jobs": "noop",
+      "cloudflare:queue:queue:theirs": "noop",
+      "cloudflare:queue:queue:european": "noop",
+      "cloudflare:queue-tags:tags:jobs": "noop",
+      "cloudflare:queue-tags:tags:european": "noop",
     });
   });
 
   it("replaces the tags in place", async () => {
     writeProject({ jobs: production, european: platform });
-    expect(await decisions()).toMatchObject({ "tags:jobs": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:queue-tags:tags:jobs": "update",
+    });
     await project.notation("deploy");
 
     expect(await getTags("jobs")).toEqual(production);

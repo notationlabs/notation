@@ -29,6 +29,8 @@ export type { DeclarationModule };
 export type CompileOptions = {
   watch?: boolean;
   logger?: Logger;
+  /** Called in watch mode with each source file that changes. */
+  onChange?: (file: string) => void;
 };
 
 /**
@@ -71,6 +73,7 @@ export async function compile(
           analyses,
           watch: true,
           onError: (error) => logger.error(error),
+          onChange: opts.onChange,
         });
         // Set only after a successful start, so that a failed start is
         // retried on the next rebuild with the same modules.
@@ -86,6 +89,7 @@ export async function compile(
     watch,
     analyses,
     onDeclarationModules: update,
+    onChange: opts.onChange,
     onBuildFailed: (error) => {
       logger.error(error);
       if (modules) return;
@@ -113,6 +117,7 @@ export type CompileInfraOptions = {
   onDeclarationModules?: (modules: DeclarationModule[]) => void;
   /** Called in watch mode for each build that fails. */
   onBuildFailed?: (error: unknown) => void;
+  onChange?: (file: string) => void;
 };
 
 /** The output name of a file under `dist`, without the extension. */
@@ -183,6 +188,7 @@ export async function compileInfra(
     // glob, which can be the project root.
     watch: { exclude: infraWatchExclude },
   });
+  watcher.on("change", (file) => opts.onChange?.(file));
   const close = () => watcher.close();
   return new Promise((resolve) => {
     watcher.on("event", async (event) => {
@@ -205,6 +211,7 @@ export type CompileRuntimeOptions = {
   watch?: boolean;
   /** Called in watch mode for each runtime build that fails. */
   onError?: (error: unknown) => void;
+  onChange?: (file: string) => void;
 };
 
 /**
@@ -264,6 +271,7 @@ export async function compileRuntimeModules(
   const watcher = rolldownWatch(
     configs.map(({ input, output }) => ({ ...input, output })),
   );
+  watcher.on("change", (file) => opts.onChange?.(file));
   await new Promise<void>((resolve) => {
     watcher.on("event", async (event) => {
       if (event.code === "BUNDLE_END") await event.result.close();

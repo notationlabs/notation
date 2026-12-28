@@ -16,7 +16,7 @@ import {
   ResourceNotFoundError,
   resource,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { clearSecretValues } from "@notation/utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
@@ -763,7 +763,7 @@ describe("a resource that deploy decides again after a rotation changed what it 
       }
       // The changes of the first decision are still in the diff.
       if (name === "update" || name === "drift-update") {
-        expect(node.diff!.updated).toHaveProperty("Value", node.params.Value);
+        expect(node.diff!.updated).toHaveProperty("Value", node.params!.Value);
       }
       expect(world.of("reader")).toHaveLength(1);
       expect(world.of("reader")[0]!.params[field]).toBe(world.fn().revision);

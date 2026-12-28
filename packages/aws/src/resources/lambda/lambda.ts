@@ -155,6 +155,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Environment: {
     propertyType: "param",
     presence: "optional",
+    sensitive: { path: ["Variables", "*"] },
     value: v.object({
       Variables: v.optional(v.record(v.string(), v.string())),
     }),

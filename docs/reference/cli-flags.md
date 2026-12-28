@@ -13,6 +13,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `nota
 | `notation deploy` | Compiles, acquires the deployment hold, and creates, updates and deletes resources |
 | `notation destroy` | Compiles and deletes persisted resources in reverse dependency order |
 | `notation plan` | Compiles and previews pending changes with drift detection |
+| `notation status` | Lists what is deployed to a stage, from the saved state |
 | `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#remote-state-managed-cloudflare-store) without deploying the app |
 | `notation viz` | Evaluates the resource graph and prints a Mermaid Live Editor URL |
 | `notation watch` | Watches project files and redeploys via child `deploy` runs |
@@ -25,14 +26,14 @@ Shared flags behave identically across every command that accepts them:
 | :--- | :--- |
 | `--config <path>` | Loads an explicit `notation.config.ts` path |
 | `--stage <name>` | Sets the target deployment stage |
-| `--json` | Forces machine-readable JSON output on `stdout` |
-| `--pretty` | Forces human-readable terminal formatting |
+| `--json` | Prints JSON on `stdout` |
+| `--pretty` | Indents the JSON events of `--json` |
 
 `--config` works on all commands. Without it, Notation searches upward from `process.cwd()` for `notation.config.ts`, stopping at the first directory containing `package.json`, and resolves `entry`, `dist/`, and the local SQLite path relative to the config directory.
 
 `--stage` works on every command except `compile`. It defaults to `defaultStage` in `notation.config.ts`, failing if neither is set, and requires `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or double `-`.
 
-`--json` and `--pretty` work on `deploy`, `state deploy`, `plan`, and `destroy` and conflict with each other. `--json` routes diagnostics to `stderr`.
+`--json` works on `plan`, `deploy`, `destroy`, `status`, and `state deploy`, and sends everything that isn't JSON to `stderr`. `--pretty` has no effect without `--json`.
 
 ## Per-command flags
 
@@ -63,10 +64,10 @@ Project `state` configuration changes command and flag availability:
 
 | Mode | Command and flag rules |
 | :--- | :--- |
-| Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `watch`, `plan`, `destroy`, and `dashboard` need the URL already pinned |
+| Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `plan` looks for the store, and plans against an empty state if the store doesn't exist. `watch`, `destroy`, `status`, and `dashboard` need the URL in the config |
 | Unmanaged remote | `{ url, token }` supports all app commands using a [state token](../core/state.md#remote-state-state-token) |
 | Local tests | `state: sqlite()` supports all app commands |
-| Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
+| Stateless | `plan`, `destroy`, `status`, and `dashboard` stop with an error; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 
 ## Target string syntax
 
@@ -108,40 +109,30 @@ Each named `<id>` must also appear in a `--replace` flag on the same invocation.
 
 Splitting at the last `=` yields `<variable>`, splitting at the last `@` after the last `.` extracts `<hash>`, and splitting at the last `.` separates `<id>` (which may contain dots) from `<credential>`. In `deploy`, `process.env[variable]` must be set and non-empty.
 
-## Output mode selection
+## Output
 
-When neither `--json` nor `--pretty` is passed, `deploy`, `state deploy`, `plan`, and `destroy` select an output mode from `process.stdout.isTTY` and `process.env.CI`:
+Output is text unless you pass `--json`:
 
-| Condition | Selected mode |
-| :--- | :--- |
-| Flag `--json` | `json` |
-| Flag `--pretty` | `pretty` |
-| TTY or active `CI` | `pretty` |
-| Non-TTY without `CI` | `json` |
+| Output | `stdout` | `stderr` |
+| :--- | :--- | :--- |
+| Text | Progress and results | Errors and warnings |
+| `--json` on `plan`, `deploy`, `destroy`, and `status` | One JSON event on each line | Everything else |
+| `--json` on `state deploy` | One `{ "url": "https://…" }` object | Everything else |
 
-`CI` is active for any value other than `""`, `"false"`, or `"0"`. When non-TTY non-CI output falls back to `json`, Notation writes `"stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.\n"` to `stderr`. In `pretty` mode, ANSI colours render via Node's `util.styleText` and disable automatically when the target stream (`stdout` for `info`, `stderr` for `warn` and `error`) is not a TTY or `NO_COLOR` is set.
+Text has colours in a terminal. Set `NO_COLOR` to turn them off. In a terminal, the rows of the resources that Notation is working on also update in place.
 
-## Stream routing
-
-Notation isolates machine-readable output from diagnostics across `stdout` and `stderr`:
-
-| Mode | Routing |
-| :--- | :--- |
-| Pretty mode | Banners, compiler logs, summaries, and `info` go to `stdout`; warnings and errors go to `stderr` |
-| JSON deploy and destroy | `"version": 1` NDJSON events go to `stdout`; all other writes redirect to `stderr` |
-| JSON plan | Single formatted `Plan` JSON goes to `stdout`; compiler logs and progress route to `stderr` |
-| JSON state deploy | One `{ "url": "https://…" }` object goes to `stdout` |
+Notation asks questions only when `stdin` and `stdout` are both terminals. It never asks in CI, or when it finds an environment variable that a coding agent sets, such as `CLAUDECODE` or `CODEX_SANDBOX`.
 
 ## Exit codes
 
-Commands exit with `0` or `1`:
-
 | Code | Meaning |
 | :--- | :--- |
-| `0` | Command completed without error |
-| `1` | Invalid flags, build or validation failure, conflict, or provider error |
+| `0` | The command worked |
+| `1` | The command failed, and may have changed something |
+| `2` | The command stopped before it changed anything, for example because of an invalid flag, an error in your code, or a failed login |
+| `3` | The command needs approval, and changed nothing |
 
-`notation plan` exits `0` even when changes are pending. Exit code `1` covers invalid flags, compilation or validation failures, `ResourceCycleError`, `UnobtainableCredentialError`, hold or admission conflicts, and provider errors. `notation watch` also exits `1` after any active deploy finishes if `notation.config.ts` changes. Missing AWS credentials (`CredentialsProviderError`) print `~/.aws/credentials` and `AWS_PROFILE` instructions to `stderr` before exiting `1`, and recorded secret values are scrubbed with `<hidden>` across error output.
+`notation plan` exits with `0` when there are changes to deploy. `notation watch` exits with `1` if `notation.config.ts` changes, after a deploy that is running has finished.
 
 ## Pretty symbols
 

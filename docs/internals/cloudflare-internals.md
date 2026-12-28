@@ -386,7 +386,7 @@ Cloudflare answers each invalid param with `workflows.api.error.body`. The schem
 
 ### Workflow declarations
 
-`$workflow` (`packages/cloudflare/src/workers/workflow.ts`) carries the same mark as `$durableObject`, `@declaration shared: id; runtime: class`. `hostOf` (`packages/cloudflare/src/workers/worker.ts`) picks the Worker that runs the workflow in the same way as the Worker that hosts a namespace. The `WorkerGroup` of that Worker adds the `Workflow` resource with the ID `workflow:<id>`. The ID doesn't include the Worker, so when another Worker exports the class, deploy updates the workflow.
+`$workflow` (`packages/cloudflare/src/workers/workflow.ts`) carries the same mark as `$durableObject`, `@declaration shared: id; runtime: class`. `hostOf` (`packages/cloudflare/src/workers/worker.ts`) picks the Worker that runs the workflow in the same way as the Worker that hosts a namespace. The `WorkerGroup` of that Worker adds the `Workflow` resource with the ID `cloudflare:workflow:<id>`. The ID doesn't include the Worker, so when another Worker exports the class, deploy updates the workflow.
 
 `Workflow` depends on its Worker, so a binding with a ref to `WorkflowName` would form a cycle. The binding therefore has the name as a plain string. `workflowName` (`packages/cloudflare/src/id.ts`) makes the name `<app>--<stage>--<id>` from the scope, without an instance suffix, so it is known before deploy. Cloudflare accepts an upload that binds a workflow that doesn't exist yet. Until the `PUT` creates the workflow, `create()` on the binding fails with `workflow.not_found`. After that, the binding works without another upload.
 

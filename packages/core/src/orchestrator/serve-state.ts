@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  deploymentHolder,
   deploymentHoldStore,
   keepDeploymentHold,
   resourceStateStore,
@@ -42,20 +43,22 @@ export async function serveState(
     });
     try {
       const snapshot = await hold.get();
-      const { holder } = snapshot.state;
+      const holder = deploymentHolder(snapshot.state);
       if (holder && typeof holder !== "string" && holder.expiresAt > clock()) {
         throw busy();
       }
-      const result = await hold.updateFrom(snapshot, (draft) => {
-        draft.holder = {
+      const result = await hold.updateFrom(snapshot, () => ({
+        version: 2,
+        lease: {
           executionId: next.executionId,
           expiresAt: clock() + next.duration,
-        };
-      });
+        },
+      }));
       if (!result.updated) {
         throw busy();
       }
       await next.assertHeld();
+      await state.upgrade(next);
       records = new Map((await state.values()).map((node) => [node.id, node]));
       lease = next;
     } finally {

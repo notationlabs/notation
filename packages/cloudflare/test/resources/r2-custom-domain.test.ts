@@ -483,7 +483,9 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
     ).rejects.toThrow(
       "remained pending after 1 attempts, so the resource may exist. The next deploy checks for it",
     );
-    expect(await runtime.state.get("cdn")).toMatchObject({
+    expect(
+      await runtime.state.get("cloudflare:r2-custom-domain:cdn"),
+    ).toMatchObject({
       lastOperation: "creating",
     });
 
@@ -498,14 +500,17 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
     );
     expect(events).toContainEqual(
       expect.objectContaining({
-        resourceId: "cdn",
+        resourceId: "cloudflare:r2-custom-domain:cdn",
         operation: "create",
         status: "success",
         reason: "taken-over",
       }),
     );
-    expect(await runtime.state.get("cdn")).toMatchObject({
+    expect(
+      await runtime.state.get("cloudflare:r2-custom-domain:cdn"),
+    ).toMatchObject({
       lastOperation: "create",
+      urls: ["https://cdn.example.com"],
       output: { Domain: "cdn.example.com", ZoneName: "example.com" },
     });
   });
@@ -519,6 +524,8 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
       "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create. after 1 attempts",
     );
     await expect(failure).rejects.not.toThrow("may exist");
-    expect(await runtime.state.get("cdn")).toBeUndefined();
+    expect(
+      await runtime.state.get("cloudflare:r2-custom-domain:cdn"),
+    ).toBeUndefined();
   });
 });

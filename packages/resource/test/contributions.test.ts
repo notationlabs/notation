@@ -166,7 +166,7 @@ describe("collected params", () => {
     const fn = new Fn("fn", { config: { FunctionName: "f", Role: "r" } });
     // @ts-expect-error Role is not collected
     expect(() => fn.contribute({ Role: "other" })).toThrow(
-      "Cannot contribute Role to fn: test/contributions/function does not collect it",
+      "Cannot contribute Role to test:function:fn: test/contributions/function does not collect it",
     );
   });
 
@@ -197,7 +197,7 @@ describe("collected params", () => {
     const error = await fn.getParams().catch((caught) => caught);
     expect(error).toBeInstanceOf(ContributionConflictError);
     expect(error.message).toMatch(
-      /^Conflicting contributions to fn: packages\/resource\/test\/contributions\.test\.ts:\d+ and packages\/resource\/test\/contributions\.test\.ts:\d+ both set Environment\.Variables\.MODE, to "a" and "b"$/,
+      /^Conflicting contributions to test:function:fn: packages\/resource\/test\/contributions\.test\.ts:\d+ and packages\/resource\/test\/contributions\.test\.ts:\d+ both set Environment\.Variables\.MODE, to "a" and "b"$/,
     );
   });
 
@@ -215,7 +215,7 @@ describe("collected params", () => {
 
     const error = await fn.getParams().catch((caught) => caught);
     const [, first, second] = error.message.match(
-      /^Conflicting contributions to fn: packages\/resource\/test\/contributions\.test\.ts:(\d+) and packages\/resource\/test\/contributions\.test\.ts:(\d+) both set/,
+      /^Conflicting contributions to test:function:fn: packages\/resource\/test\/contributions\.test\.ts:(\d+) and packages\/resource\/test\/contributions\.test\.ts:(\d+) both set/,
     );
     expect(Number(second) - Number(first)).toBe(1);
   });
@@ -269,10 +269,12 @@ describe("contribution lifetime", () => {
     });
     expect(() =>
       fn.contribute({ Environment: { Variables: { B: "b" } } }),
-    ).toThrow("Cannot contribute to fn: evaluation has ended");
+    ).toThrow("Cannot contribute to test:function:fn: evaluation has ended");
     expect(() =>
       fn.dependOn(new Queue("q", { config: { QueueName: "q" } })),
-    ).toThrow("Cannot add a dependency to fn: evaluation has ended");
+    ).toThrow(
+      "Cannot add a dependency to test:function:fn: evaluation has ended",
+    );
   });
 
   it("runs end-of-evaluation callbacks before the close", async () => {
@@ -314,7 +316,7 @@ describe("output refs", () => {
 
     expect(policy.getDependencies()).toEqual([queue]);
     await expect(policy.getParams()).rejects.toThrow(
-      "was read before orders was deployed",
+      "was read before test:queue:orders was deployed",
     );
 
     queue.setOutput({
@@ -356,7 +358,9 @@ describe("output refs", () => {
     expect(() => String(arn)).toThrow(message);
     expect(() => arn + "").toThrow(message);
     expect(() => JSON.stringify({ arn })).toThrow(message);
-    expect(() => `${arn}`).toThrow("Output orders.QueueArn: an output ref");
+    expect(() => `${arn}`).toThrow(
+      "Output test:queue:orders.QueueArn: an output ref",
+    );
   });
 
   it("throws when an output ref is a map key", () => {
@@ -547,7 +551,7 @@ describe("function contributions", () => {
     const fn = new Fn("fn", { config: { FunctionName: "f", Role: "r" } });
     fn.contribute(() => ({ Role: "other" }) as any, { deps: {} });
     await expect(fn.getParams()).rejects.toThrow(
-      "Cannot contribute Role to fn: test/contributions/function does not collect it",
+      "Cannot contribute Role to test:function:fn: test/contributions/function does not collect it",
     );
   });
 
@@ -559,7 +563,7 @@ describe("function contributions", () => {
     fn.contribute({ Environment: { Variables: { MODE: "b" } } });
     const error = await fn.getParams().catch((caught) => caught);
     expect(error.message).toMatch(
-      /^Conflicting contributions to fn: packages\/resource\/test\/contributions\.test\.ts:\d+ and packages\/resource\/test\/contributions\.test\.ts:\d+ both set/,
+      /^Conflicting contributions to test:function:fn: packages\/resource\/test\/contributions\.test\.ts:\d+ and packages\/resource\/test\/contributions\.test\.ts:\d+ both set/,
     );
     expect(() => fn.contribute(() => ({}), { deps: {} })).toThrow(
       "its params have already been read",
@@ -707,7 +711,9 @@ describe("plan params", () => {
       fn: InstanceType<typeof Fn>;
     }>().deriveParams(({ deps }) => ({ logGroupName: `logs-${deps.fn.id}` }));
     const logGroup = new Ordered("logs", { dependencies: { fn: fnWith() } });
-    expect(await logGroup.planParams()).toEqual({ logGroupName: "logs-fn" });
+    expect(await logGroup.planParams()).toEqual({
+      logGroupName: "logs-test:function:fn",
+    });
   });
 
   it("reads outputs from state in deriveParams at plan", async () => {

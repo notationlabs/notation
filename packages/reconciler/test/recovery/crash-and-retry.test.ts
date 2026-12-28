@@ -4,7 +4,7 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
@@ -17,6 +17,7 @@ import {
 
 describe("durable execution and replay", () => {
   it("waits durably for a retryable provider and persists after success", async () => {
+    const events: ReconcilerEvent[] = [];
     let attempts = 0;
     const PendingResource = resource({
       type: "test/durable/pending",
@@ -40,7 +41,12 @@ describe("durable execution and replay", () => {
     const runtime = createRuntime(
       [new PendingResource("pending")],
       "durable-wait",
-      { maxOperationAttempts: 3 },
+      {
+        maxOperationAttempts: 3,
+        emit: (event) => {
+          events.push(event);
+        },
+      },
     );
 
     await expect(runtime.run("wait-execution")).resolves.toMatchObject({
@@ -52,6 +58,16 @@ describe("durable execution and replay", () => {
     await sleep(PAST_RETRY_MS);
     await runtime.run("wait-execution");
     expect(attempts).toBe(2);
+    expect(
+      events.filter((event) => event.event === "reconciler.operation.waiting"),
+    ).toMatchObject([
+      {
+        attempt: 1,
+        resourceId: "pending",
+        operation: "create",
+        message: "provider is not ready",
+      },
+    ]);
     expect(await runtime.state.get("pending")).toMatchObject({
       id: "pending",
       lastOperation: "create",
@@ -161,6 +177,7 @@ describe("durable execution and replay", () => {
     expect(events.filter(repeated)).toEqual([
       {
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.create.repeated",
         resourceId: "no-read",
         resourceType: "test/durable/effect-no-read",

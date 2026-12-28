@@ -86,15 +86,17 @@ describeE2e("R2BucketTags", () => {
     expect(await getTags(uploads)).toEqual(unusual);
     expect(await getTags(theirs)).toEqual({});
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:theirs": "noop",
-      "tags:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:theirs": "noop",
+      "cloudflare:r2-bucket-tags:tags:uploads": "noop",
     });
   });
 
   it("replaces the tags in place", async () => {
     writeProject({ tags: { team: "platform", env: "prod" } });
-    expect(await decisions()).toMatchObject({ "tags:uploads": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:r2-bucket-tags:tags:uploads": "update",
+    });
     await project.notation("deploy");
 
     expect(await getTags(uploads)).toEqual({ team: "platform", env: "prod" });

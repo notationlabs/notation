@@ -3,7 +3,7 @@ import {
   resource,
   ResourceOperationPendingError,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import * as durable from "../../src/durable";
@@ -567,7 +567,9 @@ describe("deployment hold lease", () => {
       status: "suspended",
     });
     const expiresAt = async () => {
-      const { holder } = (await holdOf(runtime, "lease-delay").get()).state;
+      const holder = durable.deploymentHolder(
+        (await holdOf(runtime, "lease-delay").get()).state,
+      );
       return (holder as { expiresAt: number }).expiresAt;
     };
     const before = await expiresAt();

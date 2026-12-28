@@ -143,9 +143,32 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
             }),
           },
         },
-      );
+      ).catch((error) => {
+        // The CLI reports a failed deploy in its JSON stream on stdout.
+        throw new Error([error.message, error.stdout].join("\n"), {
+          cause: error,
+        });
+      });
 
-    await expect(run(["plan"])).rejects.toThrow(/notation state deploy/);
+    const preview = await run(["plan"], true);
+    const planned = preview.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(planned).toContainEqual(
+      expect.objectContaining({
+        event: "plan.resource",
+        id: "std:file:manifest",
+        decision: "create",
+      }),
+    );
+    expect(planned.at(-1)).toMatchObject({
+      event: "plan.finished",
+      missingStore: name,
+    });
+    expect(writes()).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+    calls.length = 0;
     await expect(run(["watch"])).rejects.toThrow(/notation state deploy/);
     expect(calls).toHaveLength(0);
     writeFileSync(config, pin(code));
@@ -194,7 +217,7 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
       .map((line) => JSON.parse(line));
     expect(
       events.filter(({ event }) => event === "plan.resource"),
-    ).toMatchObject([{ id: "manifest", decision: "noop" }]);
+    ).toMatchObject([{ id: "std:file:manifest", decision: "noop" }]);
     expect(calls).toHaveLength(0);
 
     rmSync(file);

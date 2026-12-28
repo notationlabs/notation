@@ -57,7 +57,10 @@ it("attributes the token write to its own resource", async () => {
     emit,
   );
   expect(emit).toHaveBeenCalledWith(
-    expect.objectContaining({ resourceId: "token", decision: "create" }),
+    expect.objectContaining({
+      resourceId: "std:dotenv:token",
+      decision: "create",
+    }),
   );
 });
 

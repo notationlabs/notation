@@ -4,7 +4,7 @@ import {
   ResourceCreationUnknownError,
   type ResourceDeletion,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createRuntime } from "../helpers/deployment-runtime";

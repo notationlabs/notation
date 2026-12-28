@@ -322,7 +322,7 @@ const workerScriptSchema = workerScript.defineSchema({
   Secrets: {
     propertyType: "param",
     presence: "optional",
-    sensitive: true,
+    sensitive: { path: ["*"] },
     value: v.record(v.string(), v.string()),
   },
   DurableObjectNamespaces: {

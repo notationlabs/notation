@@ -4,17 +4,14 @@ import {
   formatOverrides,
   parseCredentialTarget,
   parseReplaceTarget,
-  resolveDeploymentId,
   type Deployment,
   type Overrides,
 } from "@notation/core";
-import { randomUUID } from "node:crypto";
 import { CliError, withoutChanges } from "./cli-error";
-import { compile } from "./compile";
 import { defaultLogger, type Logger } from "./logger";
-import { runInterruptibly } from "./interrupt";
-import { createEventRenderer, type OutputMode } from "./output";
+import type { OutputMode } from "./output";
 import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
+import { showRun, startRun } from "./run";
 import { deployStateStore } from "./state";
 
 export type DeployCommandOptions = CommandTarget & {
@@ -25,6 +22,8 @@ export type DeployCommandOptions = CommandTarget & {
   /** How many resources deploy may change at once. */
   concurrency?: number;
   logger?: Logger;
+  /** Also prints the resources that don't change. */
+  verbose?: boolean;
   /**
    * The overrides from `--replace`, `--override-loss-protection` and
    * `--credential`.
@@ -38,7 +37,6 @@ export async function deploy(
 ) {
   const logger = opts.logger ?? defaultLogger;
   const output = opts.output ?? "text";
-  const emit = createEventRenderer(output, logger);
 
   if (
     deployment.state === false &&
@@ -52,16 +50,11 @@ export async function deploy(
   }
   await withoutChanges(() => assertHashesGiven(deployment, opts));
 
-  if (opts.compile !== false && !deployment.declare) {
-    await withoutChanges(() => compile(deployment, { logger }));
-  }
-  logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
-
-  if (deployment.state === false) {
-    return deployStatelessApp({ deployment, emit });
-  }
-  const executionId = randomUUID();
-  logger.info(`Execution ID ${executionId}`);
+  const compiled = opts.compile === false;
+  const app = await startRun(deployment, "deploy", output, {
+    logger,
+    compiled,
+  });
 
   const { state } = deployment;
   const store =
@@ -70,19 +63,31 @@ export async function deploy(
       : undefined;
 
   try {
-    await withDeployCommands(deployment, opts, () =>
-      runInterruptibly((signal) =>
-        deployApp({
-          deployment,
-          runtime: store?.runtime,
-          emit,
-          executionId,
-          signal,
-          driftDetection: opts.driftDetection,
-          concurrency: opts.concurrency,
-          overrides: opts.overrides,
+    await showRun(
+      {
+        app,
+        workflow: "deploy",
+        output,
+        again: `notation deploy ${targetFlags(deployment, opts)}`,
+        verbose: opts.verbose,
+      },
+      ({ emit, executionId, signal }) =>
+        withDeployCommands(deployment, opts, async () => {
+          if (state === false) {
+            await deployStatelessApp({ deployment: app, emit });
+            return;
+          }
+          await deployApp({
+            deployment: app,
+            runtime: store?.runtime,
+            emit,
+            executionId,
+            signal,
+            driftDetection: opts.driftDetection,
+            concurrency: opts.concurrency,
+            overrides: opts.overrides,
+          });
         }),
-      ),
     );
   } finally {
     store?.runtime.close();

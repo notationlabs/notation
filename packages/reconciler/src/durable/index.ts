@@ -9,6 +9,7 @@
  *                              packages to load
  *   notation:providers:<package>:emit   warning for a package that
  *                              fails to load
+ *   notation:resource-ids     upgrade under the deployment hold
  *   notation:validate          deploy's check of known params, before
  *                              any change
  *   notation:overrides         deploy's check of the `--replace` and
@@ -175,7 +176,8 @@
  * prefix so they cannot collide with an application's stores on a shared
  * store client. This driver owns:
  *
- *   notation/resource-state    one record per live resource
+ *   notation/resource-state    ID format and records before upgrade
+ *   notation/resource-state-v2 one record per live resource
  *   notation/deployment-hold   one hold per deployment
  */
 import "./errors";
@@ -191,7 +193,11 @@ export {
   type DeploymentHoldLease,
 } from "./deployment-hold";
 export { DurableStateBackend } from "./state-backend";
-export { deploymentHoldStore, resourceStateStore } from "./stores";
+export {
+  deploymentHolder,
+  deploymentHoldStore,
+  resourceStateStore,
+} from "./stores";
 export {
   type DurableDeployOptions,
   type DurableWorkflowOptions,

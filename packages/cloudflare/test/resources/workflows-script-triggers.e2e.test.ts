@@ -118,8 +118,10 @@ describeE2e("WorkflowsScriptTriggers", () => {
 
   async function decision(): Promise<string | undefined> {
     const { nodes } = await project.plan();
-    return nodes.find((node: { id: string }) => node.id === "triggers:api")
-      ?.decision;
+    return nodes.find(
+      (node: { id: string }) =>
+        node.id === "cloudflare:workflows-script-triggers:triggers:api",
+    )?.decision;
   }
 
   beforeAll(() => {
@@ -228,7 +230,10 @@ describeE2e("WorkflowsScriptTriggers", () => {
 
   it("declares the triggers again when their workflow is replaced", async () => {
     writeProject({ triggers: simple, jurisdiction: "us" });
-    const ids = ["workflow:build", "workflow:audit"];
+    const ids = [
+      "cloudflare:workflow:workflow:build",
+      "cloudflare:workflow:workflow:audit",
+    ];
     const override = ids.flatMap((id) => ["--override-loss-protection", id]);
     const { nodes } = await project.plan([
       ...ids.flatMap((id) => ["--replace", id]),

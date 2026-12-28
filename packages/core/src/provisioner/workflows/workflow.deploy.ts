@@ -1,5 +1,6 @@
 import {
   createLoggerReconcilerSubscriber,
+  reportRun,
   deployStateless,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
@@ -30,17 +31,20 @@ export async function deployStatelessApp({
   deployment: input,
   emit = createLoggerReconcilerSubscriber(),
 }: Pick<DeployAppOptions, "deployment" | "emit">) {
-  if (("resources" in input ? input.deployment : input).state !== false) {
-    throw new Error(
-      "Stateless deploy requires state: false in the project config.",
-    );
-  }
+  return reportRun("deploy", emit, async (reporter) => {
+    if (("resources" in input ? input.deployment : input).state !== false) {
+      throw new Error(
+        "Stateless deploy requires state: false in the project config.",
+      );
+    }
 
-  const {
-    deployment: { app, stage },
-    resources,
-  } = await prepareApp(input, "deploy");
-  await deployStateless(resources, { app, stage }, emit);
+    const {
+      deployment: { app, stage },
+      resources,
+    } = await prepareApp(input, "deploy");
+    await reporter.start(resources);
+    await deployStateless(resources, { app, stage }, reporter.emit, reporter);
+  });
 }
 
 export async function deployApp({
@@ -56,28 +60,31 @@ export async function deployApp({
   maxOperationAttempts,
   concurrency,
   overrides,
-}: DeployAppOptions): Promise<void> {
-  const { deployment, resources } = await prepareApp(input, "deploy");
-  if (deployment.state === false) {
-    throw new Error("Use deployStatelessApp when state: false.");
-  }
-  const options: DeployRunOptions = {
-    dryRun,
-    driftDetection,
-    maxOperationAttempts,
-    concurrency,
-    overrides,
-  };
-  await runHoldingDeployment({
-    deployment,
-    runtime,
-    databasePath,
-    executionId,
-    signal,
-    resources,
-    registry,
-    emit,
-    workflowId: "deploy",
-    params: resolveDeployRunOptions(options),
+}: DeployAppOptions) {
+  return reportRun("deploy", emit, async (reporter) => {
+    const { deployment, resources } = await prepareApp(input, "deploy");
+    if (deployment.state === false) {
+      throw new Error("Use deployStatelessApp when state: false.");
+    }
+    const options: DeployRunOptions = {
+      dryRun,
+      driftDetection,
+      maxOperationAttempts,
+      concurrency,
+      overrides,
+    };
+    await runHoldingDeployment({
+      deployment,
+      runtime,
+      databasePath,
+      executionId,
+      signal,
+      resources,
+      registry,
+      emit: reporter.emit,
+      reporter,
+      workflowId: "deploy",
+      params: resolveDeployRunOptions(options),
+    });
   });
 }

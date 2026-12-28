@@ -5,7 +5,7 @@ import {
   resource,
   ResourceOperationPendingError,
   type BaseResource,
-} from "@notation/resource";
+} from "./helpers/resources";
 import { clearSecretValues, recordSecretValue } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../src/credentials";
@@ -854,12 +854,14 @@ describe("prefetch", () => {
     ).toEqual([
       {
         level: "info",
+        at: expect.any(String),
         event: "reconciler.source.notice",
         resourceType: "test/prefetch/Alpha",
         message: "Waiting for the vault.",
       },
       {
         level: "info",
+        at: expect.any(String),
         event: "reconciler.source.notice",
         resourceType: "test/prefetch/Beta",
         message: "Waiting for the vault.",

@@ -11,9 +11,11 @@ function fakeSpawn(lines: string[], exitCode: number) {
     calls.push(args);
     const child = new EventEmitter() as EventEmitter & {
       stdout: PassThrough;
+      stderr: PassThrough;
       kill: ReturnType<typeof vi.fn>;
     };
     child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
     child.kill = vi.fn();
     children.push(child);
     setImmediate(() => {
@@ -34,6 +36,7 @@ describe("deployInChild", () => {
     await deployInChild({
       deployment: { app: "orders", stage: "dev", state: false },
       logger: logger(),
+      heading: "12:20:31",
       spawn,
     });
     expect(calls[0]).not.toContain("--no-drift-detection");
@@ -45,6 +48,7 @@ describe("deployInChild", () => {
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
       logger: logger(),
+      heading: "12:20:31",
       spawn,
     });
 
@@ -63,24 +67,39 @@ describe("deployInChild", () => {
     );
   });
 
-  it("relays the child's events to the logger without the wire version", async () => {
-    const log = logger();
+  it("shows the child's events under the heading", async () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     const event = {
-      level: "warn",
-      event: "reconciler.provider.load-failed",
-      provider: "@notation/aws",
-      errorMessage: "not found",
+      version: 1,
+      event: "reconciler.resource.finished",
+      resourceId: "aws:lambda:worker",
+      resourceType: "aws/lambda/LambdaFunction",
+      action: "update",
+      outcome: "updated",
+      durationMs: 400,
     };
-    const { spawn } = fakeSpawn([JSON.stringify({ version: 1, ...event })], 0);
+    const finished = {
+      version: 1,
+      event: "reconciler.run.finished",
+      status: "ok",
+      durationMs: 400,
+    };
+    const { spawn } = fakeSpawn(
+      [JSON.stringify(event), JSON.stringify(finished)],
+      0,
+    );
 
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
-      logger: log,
+      logger: logger(),
+      heading: "12:20:31  runtime/worker.ts",
       spawn,
     });
 
-    expect(log.warn).toHaveBeenCalledWith(
-      "! could not load provider @notation/aws: not found",
+    const text = write.mock.calls.map(([chunk]) => chunk).join("");
+    write.mockRestore();
+    expect(text).toContain(
+      "12:20:31  runtime/worker.ts\n~ aws:lambda:worker  0.4s\n\n✓ Deployed orders-app:prod",
     );
   });
 
@@ -91,6 +110,7 @@ describe("deployInChild", () => {
       deployInChild({
         deployment: { app: "orders-app", stage: "prod" },
         logger: logger(),
+        heading: "12:20:31",
         spawn,
       }),
     ).resolves.toBe(1);
@@ -103,6 +123,7 @@ describe("deployInChild", () => {
     const deploying = deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
       logger: logger(),
+      heading: "12:20:31",
       spawn,
       proc: proc as any,
     });
@@ -124,6 +145,7 @@ describe("deployInChild", () => {
     const deploying = deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
       logger: logger(),
+      heading: "12:20:31",
       spawn,
       proc: proc as any,
     });
@@ -152,6 +174,7 @@ describe("deployInChild", () => {
     await deployInChild({
       deployment: { app: "orders-app", stage: "prod" },
       logger: logger(),
+      heading: "12:20:31",
       spawn,
       proc: proc as any,
     });
@@ -172,8 +195,9 @@ it("gives the child no stdin", async () => {
   await deployInChild({
     deployment: { app: "orders-app", stage: "prod" },
     logger: logger(),
+    heading: "12:20:31",
     spawn: recordingSpawn,
   });
 
-  expect(options[0]).toEqual({ stdio: ["ignore", "pipe", "inherit"] });
+  expect(options[0]).toEqual({ stdio: ["ignore", "pipe", "pipe"] });
 });

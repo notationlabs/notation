@@ -196,7 +196,7 @@ async function run(
     await runHoldingDeployment({ ...options, workflowId });
     return;
   }
-  const id = "queue:jobs";
+  const id = "cloudflare:queue:queue:jobs";
   const overrides = { replace: [{ id }], overrideLossProtection: [id] };
   // Deploy needs the instance hash that a plan of the replace prints.
   const instanceHash = async () => {

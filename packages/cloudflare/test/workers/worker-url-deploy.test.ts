@@ -223,8 +223,8 @@ describe("a Worker that binds a URL", () => {
     ]);
     expect(workers.get(api)!.text).toEqual({ OWN_URL: urlOf("api") });
     expect(await decisions()).toMatchObject({
-      "worker:api": "noop",
-      "worker:api:subdomain": "noop",
+      "cloudflare:worker:api": "noop",
+      "cloudflare:worker:api:subdomain": "noop",
     });
   });
 
@@ -280,11 +280,11 @@ describe("a Worker that binds a URL", () => {
     const { resources } = await collectResourceGraph(infra, { scope });
     const hash = instanceHash(
       runtime.state.deploymentId,
-      resources.find(({ id }) => id === "worker:api")!,
-      (await runtime.state.get("worker:api"))!,
+      resources.find(({ id }) => id === "cloudflare:worker:api")!,
+      (await runtime.state.get("cloudflare:worker:api"))!,
     );
     await deploy("replace", {
-      replace: [{ id: "worker:api", instanceHash: hash }],
+      replace: [{ id: "cloudflare:worker:api", instanceHash: hash }],
     });
 
     const after = urlOf("api");

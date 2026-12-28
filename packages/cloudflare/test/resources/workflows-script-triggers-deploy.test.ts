@@ -226,7 +226,9 @@ async function plan(overrides?: Overrides) {
 }
 
 const decision = async () =>
-  (await plan()).find((node) => node.id === triggersId)?.decision;
+  (await plan()).find(
+    (node) => node.id === WorkflowsScriptTriggers.resourceId(triggersId!),
+  )?.decision;
 
 const owner = () => [...workers][0]!;
 
@@ -351,7 +353,7 @@ it("declares the triggers again when a target is replaced", async () => {
   await run("deploy");
   log = [];
   Jurisdiction = "us";
-  const ids = [build, audit].map((name) => `workflow:${name}`);
+  const ids = [build, audit].map((name) => `cloudflare:workflow:${name}`);
 
   const overrides = {
     replace: ids.map((id) => ({ id })),

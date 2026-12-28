@@ -75,6 +75,7 @@ export class ResourceOperationPendingError extends Error {
    * resource exists.
    */
   readonly throttled: boolean;
+  readonly advice?: string;
 
   constructor(
     message: string,
@@ -82,6 +83,7 @@ export class ResourceOperationPendingError extends Error {
       retryAfterMs: number;
       callbackContext?: ResourceOperationContext;
       throttled?: boolean;
+      advice?: string;
     },
   ) {
     super(message, options);
@@ -89,6 +91,7 @@ export class ResourceOperationPendingError extends Error {
     this.retryAfterMs = options.retryAfterMs;
     this.callbackContext = options.callbackContext;
     this.throttled = options.throttled ?? false;
+    this.advice = options.advice;
 
     if (!Number.isFinite(options.retryAfterMs) || options.retryAfterMs < 0) {
       throw new RangeError("retryAfterMs must be a non-negative number");

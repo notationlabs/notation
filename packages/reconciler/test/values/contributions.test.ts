@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, mergeContributions } from "@notation/resource";
+import { resource, mergeContributions } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createRuntime } from "../helpers/deployment-runtime";
 

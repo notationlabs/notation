@@ -12,6 +12,8 @@ export {
   type Logger,
   type ReportedOperation,
   type ReconcilerEvent,
+  type RunResult,
+  type ResourceResult,
   type ReconcilerEventEmitter,
   type CredentialTarget,
   type Overrides,

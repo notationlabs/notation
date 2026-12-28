@@ -18,6 +18,12 @@ const { destroyApp, confirm, isInteractive } = vi.hoisted(() => ({
 vi.mock("@notation/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@notation/core")>()),
   destroyApp,
+  prepareApp: async (deployment: Deployment) => ({
+    deployment,
+    command: "destroy",
+    resources: [],
+    accounts: [],
+  }),
 }));
 vi.mock("../src/compile", () => ({ compile: async () => undefined }));
 vi.mock("../src/confirm", () => ({ confirm }));

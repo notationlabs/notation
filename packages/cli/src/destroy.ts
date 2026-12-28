@@ -3,15 +3,13 @@ import {
   resolveDeploymentId,
   type Deployment,
 } from "@notation/core";
-import { randomUUID } from "node:crypto";
-import { CliError, ExitCode, withoutChanges } from "./cli-error";
-import { compile } from "./compile";
+import { CliError, ExitCode } from "./cli-error";
 import { confirm } from "./confirm";
 import { isInteractive } from "./environment";
 import { defaultLogger, type Logger } from "./logger";
-import { runInterruptibly } from "./interrupt";
-import { createEventRenderer, type OutputMode } from "./output";
+import type { OutputMode } from "./output";
 import { targetFlags } from "./plan";
+import { showRun, startRun } from "./run";
 
 export type DestroyCommandOptions = {
   output?: OutputMode;
@@ -27,27 +25,27 @@ export async function destroy(
   deployment: Deployment,
   opts: DestroyCommandOptions = {},
 ) {
-  const logger = opts.logger ?? defaultLogger;
   const output = opts.output ?? "text";
-  const emit = createEventRenderer(output, logger);
-
-  if (!deployment.declare) {
-    await withoutChanges(() => compile(deployment, { logger }));
-  }
-  logger.info(`Destroying ${resolveDeploymentId(deployment)}\n`);
+  const app = await startRun(deployment, "destroy", output, {
+    logger: opts.logger ?? defaultLogger,
+  });
   if (!opts.yes) await approve(deployment, opts, output);
 
-  const executionId = randomUUID();
-  logger.info(`Execution ID ${executionId}`);
-
-  await runInterruptibly((signal) =>
-    destroyApp({
-      deployment,
-      emit,
-      executionId,
-      signal,
-      concurrency: opts.concurrency,
-    }),
+  await showRun(
+    {
+      app,
+      workflow: "destroy",
+      output,
+      again: `notation destroy ${targetFlags(deployment, opts)}`,
+    },
+    ({ emit, executionId, signal }) =>
+      destroyApp({
+        deployment: app,
+        emit,
+        executionId,
+        signal,
+        concurrency: opts.concurrency,
+      }),
   );
 }
 

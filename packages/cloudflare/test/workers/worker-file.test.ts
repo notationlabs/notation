@@ -62,7 +62,7 @@ describe("worker() with a prebuilt file", () => {
       if (!isWorkerGroup(external)) throw new Error("No external Worker");
 
       expect(external.code.type).toBe("std/fs/File");
-      expect(external.code.id).toBe("worker:external:code");
+      expect(external.code.id).toBe("std:worker:external:code");
       expect(external.code.config).toEqual({ filePath: file });
       expect(external.resources).toContain(external.code);
       expect(external.script.dependencies.code).toBe(external.code);

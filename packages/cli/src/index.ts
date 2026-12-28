@@ -27,6 +27,8 @@ import { defaultLogger } from "./logger";
 import { createCommand } from "./package-manager";
 import { styler } from "./style";
 import { runWithErrorHandling } from "./run-with-error-handling";
+import { editDistance } from "./edit-distance";
+import { status } from "./status";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
 import { connectState, deployStateStore } from "./state";
@@ -93,11 +95,15 @@ program
   .helpOption("-h, --help", "Print help for the command")
   .helpCommand(false)
   .configureHelp({ formatHelp })
+  .showSuggestionAfterError(false)
   .configureOutput({
-    outputError: (text, write) =>
+    outputError: (text, write) => {
+      // `withUsageErrors` prints this one.
+      if (/unknown command/.test(text)) return;
       write(
         `${styler(process.stderr)("red", "✗")} ${text.replace(/^error: /, "")}`,
-      ),
+      );
+    },
   })
   .exitOverride();
 
@@ -148,6 +154,7 @@ program
   .description("Create or update your app")
   .option(...jsonOption)
   .addOption(prettyOption())
+  .option("--verbose", "Also print the resources that don't change")
   .option("--no-compile", "Deploy the existing build")
   .option(
     "--no-drift-detection",
@@ -162,6 +169,7 @@ program
     await deploy(deployment, {
       output: resolveOutputMode(options),
       compile: options.compile,
+      verbose: options.verbose,
       driftDetection: options.driftDetection,
       concurrency: options.concurrency,
       overrides: parseOverrides(options),
@@ -314,6 +322,21 @@ program
   });
 
 program
+  .command("status")
+  .option(...configOption)
+  .option(...stageOption)
+  .description("See what is deployed")
+  .option(...jsonOption)
+  .addOption(prettyOption())
+  .action(async (options) => {
+    const { deployment, store } = await projectStore(options);
+    await status(
+      { ...deployment, state: store },
+      { output: resolveOutputMode(options) },
+    );
+  });
+
+program
   .command("viz")
   .option(...configOption)
   .option(...stageOption)
@@ -402,6 +425,34 @@ async function withUsageErrors(
     await run();
   } catch (error) {
     if (!(error instanceof CommanderError)) throw error;
+    if (error.code === "commander.unknownCommand") {
+      const name = error.message.match(/'(.*)'/)?.[1] ?? "";
+      const closest = closestCommand(name);
+      throw new CliError(`There is no command “${name}”`, {
+        fix: closest
+          ? { text: "Did you mean:", command: `notation ${closest}` }
+          : { text: "To see the commands, run:", command: "notation --help" },
+      });
+    }
     return error.exitCode === 0 ? ExitCode.Ok : ExitCode.Unchanged;
   }
+}
+
+/** The command that `name` could be a typing mistake for. */
+function closestCommand(name: string): string | undefined {
+  const mistakes = Math.max(1, Math.floor(name.length / 3));
+  return program.commands
+    .flatMap((command) => [
+      { typed: command.name(), full: command.name() },
+      ...command.commands.map((child) => ({
+        typed: child.name(),
+        full: `${command.name()} ${child.name()}`,
+      })),
+    ])
+    .filter(
+      ({ full }) => (process.argv[2] === "state") === full.startsWith("state "),
+    )
+    .map(({ typed, full }) => ({ full, distance: editDistance(name, typed) }))
+    .filter(({ distance }) => distance <= mistakes)
+    .sort((a, b) => a.distance - b.distance)[0]?.full;
 }

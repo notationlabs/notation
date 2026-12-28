@@ -2,6 +2,7 @@ import { createWorkflowRouter, workflow } from "@notation/durable";
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
   type Overrides,
+  type RunReporter,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
@@ -33,6 +34,7 @@ export type NotationRouterOptions = {
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
+  reporter?: RunReporter;
 };
 
 /**
@@ -112,6 +114,7 @@ export function createNotationRouter({
   lease,
   registry,
   emit = () => {},
+  reporter,
 }: NotationRouterOptions) {
   const deployment = parseDeploymentId(state.deploymentId);
   if (!deployment) {
@@ -146,6 +149,7 @@ export function createNotationRouter({
         lease,
         registry: fullRegistry,
         emit,
+        reporter,
         ...options,
         app: deployment.app,
         stage: deployment.stage,
@@ -165,6 +169,7 @@ export function createNotationRouter({
         lease,
         registry: fullRegistry,
         emit,
+        reporter,
         ...options,
       });
     }),

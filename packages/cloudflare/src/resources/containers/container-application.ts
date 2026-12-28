@@ -135,6 +135,7 @@ const containerApplicationSchema = containerApplication.defineSchema({
   Configuration: {
     propertyType: "param",
     presence: "required",
+    sensitive: { path: ["environment_variables", "*", "value"] },
     value: configurationSchema,
   },
   Constraints: {

@@ -187,7 +187,7 @@ describe("validation at declaration", () => {
 
     expect(ValueValidationError.is(error)).toBe(true);
     expect(error).toMatchObject({
-      resourceId: "orders-role",
+      resourceId: "test:role:orders-role",
       resourceType: "test/validation/role",
       field: "MaxSessionDuration",
       point: "declaration",
@@ -197,7 +197,7 @@ describe("validation at declaration", () => {
       /^packages\/resource\/test\/value-validation\.test\.ts:\d+$/,
     );
     expect(error.message).toMatch(
-      /^Invalid MaxSessionDuration for orders-role \(test\/validation\/role\) when declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: Expected a number$/,
+      /^Invalid MaxSessionDuration for test:role:orders-role \(test\/validation\/role\) when declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: Expected a number$/,
     );
   });
 
@@ -226,7 +226,7 @@ describe("validation at declaration", () => {
     );
     expect(SchemaStructureError.is(error)).toBe(true);
     expect(error.message).toMatch(
-      /^orders-role \(test\/validation\/role\), declared at .*: these fields are not params in its schema: Arn$/,
+      /^test:role:orders-role \(test\/validation\/role\), declared at .*: these fields are not params in its schema: Arn$/,
     );
   });
 
@@ -519,7 +519,7 @@ describe("checks", () => {
       issues: ["features.invoices: Expected a boolean", "Invalid document"],
     });
     expect(atPlan.message).toMatch(
-      /^Invalid Value for doc \(test\/validation\/document\) at plan, declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: features\.invoices: Expected a boolean; Invalid document$/,
+      /^Invalid Value for test:document:doc \(test\/validation\/document\) at plan, declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: features\.invoices: Expected a boolean; Invalid document$/,
     );
     await expect(
       validateParams(doc, await doc.getParams(), "deploy"),
@@ -645,7 +645,7 @@ describe("validation helpers", () => {
       },
     };
     expect(() => validateValues(nested, { RoleName: {} }, "read")).toThrow(
-      "The read of role (test/validation/role) returned an invalid RoleName, declared at",
+      "The read of test:role:role (test/validation/role) returned an invalid RoleName, declared at",
     );
     expect(
       catchError(() => validateValues(nested, { RoleName: {} }, "read")).issues,

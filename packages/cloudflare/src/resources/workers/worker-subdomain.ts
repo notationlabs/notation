@@ -116,6 +116,7 @@ export async function subdomainOutput(key: WorkerSubdomainKey) {
  */
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({
+    publicUrls: ({ output }) => (output.Url ? [output.Url] : []),
     create: (params) => enableSubdomain(params, params.PreviewsEnabled ?? true),
     update: (key, _patch, params) =>
       enableSubdomain(key, params.PreviewsEnabled ?? true),

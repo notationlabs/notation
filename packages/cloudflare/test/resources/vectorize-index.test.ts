@@ -272,15 +272,18 @@ describe("a change to a VectorizeIndex", () => {
     { Config: { dimensions: 1536, metric: "cosine" } },
   ])("is refused, as it would delete the vectors: %j", async (changes) => {
     await expect(plan(changes)).rejects.toThrow(
-      "index:products: Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors",
+      "cloudflare:vectorize-index:index:products: Cloudflare can't change a Vectorize index, so a replace deletes it with its vectors",
     );
   });
 
   it("is refused with only --replace, also when no param changes", async () => {
     await expect(
-      plan({}, { replace: [{ id: "index:products" }] }),
+      plan(
+        {},
+        { replace: [{ id: "cloudflare:vectorize-index:index:products" }] },
+      ),
     ).rejects.toThrow(
-      "declare another one with a new ID and name. To replace it, pass --override-loss-protection index:products with --replace.",
+      "declare another one with a new ID and name. To replace it, pass --override-loss-protection cloudflare:vectorize-index:index:products with --replace.",
     );
   });
 
@@ -289,8 +292,8 @@ describe("a change to a VectorizeIndex", () => {
       plan(
         { Config: { dimensions: 1536, metric: "cosine" } },
         {
-          replace: [{ id: "index:products" }],
-          overrideLossProtection: ["index:products"],
+          replace: [{ id: "cloudflare:vectorize-index:index:products" }],
+          overrideLossProtection: ["cloudflare:vectorize-index:index:products"],
         },
       ),
     ).resolves.toMatchObject({
@@ -310,8 +313,8 @@ describe("a change to a VectorizeIndex", () => {
       plan(
         {},
         {
-          replace: [{ id: "index:products" }],
-          overrideLossProtection: ["index:products"],
+          replace: [{ id: "cloudflare:vectorize-index:index:products" }],
+          overrideLossProtection: ["cloudflare:vectorize-index:index:products"],
         },
       ),
     ).rejects.toThrow(
@@ -328,11 +331,11 @@ describe("a change to a VectorizeIndex", () => {
   });
 });
 
-/** Returns a state in which `index:products` has the params `recorded`. */
+/** Returns a state in which `cloudflare:vectorize-index:index:products` has the params `recorded`. */
 function stateWith(recorded: object) {
   const record = {
     version: 1,
-    id: "index:products",
+    id: "cloudflare:vectorize-index:index:products",
     type: "cloudflare/vectorize/VectorizeIndex",
     provider: "@notation/cloudflare/resources",
     config: {},

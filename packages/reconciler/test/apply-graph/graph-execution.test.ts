@@ -6,7 +6,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import * as durable from "../../src/durable";
 import { createRuntime, readHolder } from "../helpers/deployment-runtime";

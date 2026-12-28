@@ -1,4 +1,4 @@
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import {
   assertDependenciesPresent,

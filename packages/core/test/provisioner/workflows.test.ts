@@ -99,7 +99,7 @@ describe("deployApp's signal", () => {
       durable.deploymentHoldStore,
       runtime.deploymentId,
     );
-    return (await hold.get()).state.holder;
+    return durable.deploymentHolder((await hold.get()).state);
   };
 
   /**

@@ -40,7 +40,7 @@ const host = new Host("host", { config: { Name: "host" } });
 const change = {
   op: "change",
   previous: {
-    id: "host",
+    id: host.id,
     type: "test/host/Host",
     provider: "test",
     group: null,

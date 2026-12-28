@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource } from "@notation/resource";
+import { resource } from "./helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../src/events";
 import { createRuntime } from "./helpers/deployment-runtime";

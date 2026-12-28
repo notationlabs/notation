@@ -431,9 +431,9 @@ describe("OnePasswordSecret", () => {
       expect(made[1]!.started).toBeGreaterThanOrEqual(made[0]!.ended);
       expect(made.every((call) => !call.stdinIsPipe)).toBe(true);
       expect(log.sort()).toEqual([
-        "create database-url=postgres://db/orders after 2 calls",
-        "create stripe-key=sk_live_1 after 2 calls",
-        "create stripe-webhook=whsec_12345678 after 2 calls",
+        "create 1password:secret:database-url=postgres://db/orders after 2 calls",
+        "create 1password:secret:stripe-key=sk_live_1 after 2 calls",
+        "create 1password:secret:stripe-webhook=whsec_12345678 after 2 calls",
       ]);
     });
 
@@ -464,8 +464,8 @@ describe("OnePasswordSecret", () => {
 
       expect(await calls()).toHaveLength(4);
       expect(log.sort()).toEqual([
-        "update stripe-key=sk_live_2 after 4 calls",
-        "update stripe-webhook=whsec_12345678 after 4 calls",
+        "update 1password:secret:stripe-key=sk_live_2 after 4 calls",
+        "update 1password:secret:stripe-webhook=whsec_12345678 after 4 calls",
       ]);
     });
 

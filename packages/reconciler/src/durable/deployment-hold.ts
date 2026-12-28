@@ -7,7 +7,11 @@ import { hasTag } from "@notation/resource";
 import type { ReconcilerEventEmitter } from "../events";
 import type { DurableStateBackend } from "./state-backend";
 import { durableEmitter, isEmitStep, scopeStep } from "./step";
-import { deploymentHoldStore, type DeploymentHoldState } from "./stores";
+import {
+  deploymentHolder,
+  deploymentHoldStore,
+  type DeploymentHoldState,
+} from "./stores";
 import {
   InfrastructureError,
   type DurableStep,
@@ -21,7 +25,14 @@ export const DEPLOYMENT_HOLD_LEASE_DURATION = 60_000;
 /** How often the process that holds a deployment renews its lease. */
 export const DEPLOYMENT_HOLD_RENEW_INTERVAL = 15_000;
 
-type Holder = DeploymentHoldState["holder"];
+type Holder = ReturnType<typeof deploymentHolder>;
+
+function withHolder(
+  state: DeploymentHoldState,
+  lease: Exclude<Holder, string>,
+): DeploymentHoldState {
+  return "holder" in state ? { holder: lease } : { version: 2, lease };
+}
 
 /**
  * The lease of one execution on the hold of a deployment, kept by the process
@@ -132,14 +143,14 @@ export function keepDeploymentHold(params: {
     for (;;) {
       if (isLost()) return;
       const snapshot = await hold.get();
-      if (!isHolder(snapshot.state.holder, executionId)) {
+      if (!isHolder(deploymentHolder(snapshot.state), executionId)) {
         if (status === "held") status = "lost";
         return;
       }
       const next = clock() + duration;
-      const result = await hold.updateFrom(snapshot, (draft) => {
-        draft.holder = { executionId, expiresAt: next };
-      });
+      const result = await hold.updateFrom(snapshot, () =>
+        withHolder(snapshot.state, { executionId, expiresAt: next }),
+      );
       if (!result.updated) continue;
       // `release` may have run while the write was in flight.
       if (isLost()) return;
@@ -194,10 +205,10 @@ export function keepDeploymentHold(params: {
       status = "lost";
       for (;;) {
         const snapshot = await hold.get();
-        if (!isHolder(snapshot.state.holder, executionId)) return;
-        const result = await hold.updateFrom(snapshot, (draft) => {
-          draft.holder = null;
-        });
+        if (!isHolder(deploymentHolder(snapshot.state), executionId)) return;
+        const result = await hold.updateFrom(snapshot, () =>
+          withHolder(snapshot.state, null),
+        );
         if (result.updated) return;
       }
     },
@@ -206,7 +217,8 @@ export function keepDeploymentHold(params: {
 
 type DeploymentHoldOptions = {
   /** Deployment identity comes from the state backend. */
-  state: Pick<DurableStateBackend, "deploymentId">;
+  state: DurableStateBackend;
+  dryRun?: boolean;
   executionId: string;
   lease: DeploymentHoldLease;
   emit?: ReconcilerEventEmitter;
@@ -240,12 +252,12 @@ async function* acquireDeploymentHold(
       }
       return lease.clock();
     });
-    const { holder } = snapshot.state;
+    const holder = deploymentHolder(snapshot.state);
     if (holder === null || leaseEnd(holder) <= now) {
       const result = yield* hold.updateFrom(
         `notation:hold:acquire:${attempt}`,
         snapshot,
-        (draft) => {
+        () => {
           // Checked again here, as a release between the clock read and this
           // write would otherwise find nothing to clear.
           if (lease.released) {
@@ -254,7 +266,9 @@ async function* acquireDeploymentHold(
               executionId,
             );
           }
-          draft.holder = { executionId, expiresAt: now + lease.duration };
+          const next = { executionId, expiresAt: now + lease.duration };
+          if (opts.dryRun) return withHolder(snapshot.state, next);
+          return { version: 2, lease: next };
         },
       );
       if (result.updated) return hold;
@@ -283,7 +297,7 @@ async function* acquireDeploymentHold(
       : leaseEnd(holder);
     yield* hold.when(
       `notation:hold:wait:${attempt}`,
-      (state) => holderId(state.holder) !== holderExecutionId,
+      (state) => holderId(deploymentHolder(state)) !== holderExecutionId,
       { deadline },
     );
   }
@@ -294,7 +308,9 @@ function releaseDeploymentHold(
   executionId: string,
 ) {
   return hold.update("notation:hold:release", (draft) => {
-    if (isHolder(draft.holder, executionId)) draft.holder = null;
+    if (isHolder(deploymentHolder(draft), executionId)) {
+      return withHolder(draft, null);
+    }
   });
 }
 
@@ -324,7 +340,14 @@ export async function* withDeploymentHold(
   }
   const hold = yield* acquireDeploymentHold(step, opts);
   try {
-    yield* body(guardStep(step, lease));
+    const guarded = guardStep(step, lease);
+    if (!opts.dryRun) {
+      yield* guarded.run("notation:resource-ids", async () => {
+        await opts.state.upgrade(lease, opts.emit);
+        return null;
+      });
+    }
+    yield* body(guarded);
   } catch (error) {
     if (InfrastructureError.is(error)) throw error;
     // Not a step: a resumed execution can fail before it has replayed all of

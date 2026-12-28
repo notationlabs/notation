@@ -160,7 +160,11 @@ export function providerSession(
     if (!Resource) {
       throw new Error(`No provider for ${type}`);
     }
-    return declareDetached(() => new Resource(id, { config }) as BaseResource);
+    const resource = declareDetached(
+      () => new Resource(id, { config }) as BaseResource,
+    );
+    resource.id = id;
+    return resource;
   }
 
   return async (request: ProviderRequest) => {

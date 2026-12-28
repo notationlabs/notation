@@ -9,7 +9,7 @@
  * a param that forces a replace.
  */
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import { resource, ResourceNotFoundError } from "../helpers/resources";
 import { expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";
@@ -210,6 +210,20 @@ it.each([
     expect(nodes.a).toMatchObject({ decision: "update" });
     expect(nodes.b).toMatchObject({
       decision: "drift-replace",
+      changes: [
+        {
+          field: "label",
+          before: "r1",
+          after: { $unknown: "after-apply" },
+          beforeFrom: "state",
+        },
+        {
+          field: "from",
+          before: "changed",
+          after: "constant",
+          beforeFrom: "cloud",
+        },
+      ],
       replaceFields: [{ name: "from", known: false }],
       replaceOrder: "delete-first",
       diff: {

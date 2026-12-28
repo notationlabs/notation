@@ -1,3 +1,4 @@
+import { eventContext } from "../events";
 import {
   deployLookup,
   resolveOutputRefs,
@@ -77,6 +78,7 @@ export async function* reconcileSource(
   )({
     level: "info",
     event: "reconciler.deploy.decision",
+    ...eventContext(source.group),
     resourceId: source.id,
     resourceType: source.type,
     decision,

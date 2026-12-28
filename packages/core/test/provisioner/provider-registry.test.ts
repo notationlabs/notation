@@ -562,7 +562,9 @@ it("records the provider package in each state record", async () => {
   graph.resources = [new Queue("queue")];
   await deploy("deploy-1");
 
-  const record = await withState((state) => state.get("queue"));
+  const record = await withState((state) =>
+    state.get("@acme/queues:queue:queue"),
+  );
   expect(record).toMatchObject({ type: Queue.type, provider: "@acme/queues" });
 });
 
@@ -581,7 +583,7 @@ it("skips an orphan whose provider package is not installed, with a warning", as
   installPackage("@acme/queues", [Queue]);
   graph.resources = [new Queue("queue")];
   await deploy("deploy-1");
-  await setProvider("queue", "@acme/uninstalled");
+  await setProvider("@acme/queues:queue:queue", "@acme/uninstalled");
   graph.resources = [];
   await deploy("deploy-2");
 
@@ -595,7 +597,7 @@ it("skips an orphan whose provider package is not installed, with a warning", as
   expect(events).toContainEqual(
     expect.objectContaining({
       event: "reconciler.orphan-deletion.skipped",
-      resourceId: "queue",
+      resourceId: "@acme/queues:queue:queue",
     }),
   );
 });
@@ -604,7 +606,7 @@ it("loads no provider package, and warns of none, when every record's type has a
   installPackage("@acme/queues", [Queue]);
   graph.resources = [new Queue("queue")];
   await deploy("deploy-1");
-  await setProvider("queue", "@acme/uninstalled");
+  await setProvider("@acme/queues:queue:queue", "@acme/uninstalled");
   await deploy("deploy-2");
 
   expect(events.map((event) => event.event)).not.toContain(
@@ -638,8 +640,8 @@ describe("a source that has left the code, whose provider package is not install
     });
 
     expect(plan.nodes.map(({ id, decision }) => `${decision} ${id}`)).toEqual([
-      "delete-orphan key",
-      "delete-orphan queue",
+      "delete-orphan @acme/sources:source:key",
+      "delete-orphan @acme/queues:queue:queue",
     ]);
     expect(warnings()).toEqual([]);
   });

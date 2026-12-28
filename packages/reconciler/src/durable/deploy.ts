@@ -141,10 +141,10 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * node checks it again with the values that the read returns.
  */
 async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
-  const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
-  const records = new Map(
-    (await opts.state.values()).map((node) => [node.id, node]),
-  );
+  const nodes = await opts.state.values();
+  const records = new Map(nodes.map((node) => [node.id, node]));
+  const state = { get: async (id: string) => records.get(id) };
+  const recordedOutputs = await readRecordedOutputs(opts.resources, state);
   // The credentials that get a new value before deploy reaches the resources
   // that take them, by the ID of their resource.
   const renewed = new Map<string, readonly string[]>();
@@ -153,12 +153,12 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const recreated = new Set<string>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
-    const members = await loadUnit(unit, opts.state);
+    const members = await loadUnit(unit, state);
     await assertCycleDeployable(unit, recordedOutputs);
     for (const resource of members) {
       const { stateNode, params } = await planKnownParams(
         resource,
-        opts.state,
+        state,
         "deploy",
         recordedOutputs,
       );
@@ -215,7 +215,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   throwIfUnobtainable(unobtainable, opts.overrides);
   const registry = workflowRegistry(opts);
   for (const stateNode of orphansDeployDeletes(
-    await opts.state.values(),
+    nodes,
     new Set(opts.resources.map((resource) => resource.id)),
     registry,
   )) {

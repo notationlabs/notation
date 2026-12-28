@@ -739,23 +739,23 @@ describe.each([
     it.each([
       [
         "the roll of the token",
-        /^notation:deploy:deploy-token:credential:Value:rotate$/,
+        /^notation:deploy:cloudflare%3Aaccount-token%3Adeploy-token:credential:Value:rotate$/,
       ],
       [
         "the record of the new value",
-        /^state:persist:deploy-token:credential:/,
+        /^state:persist:cloudflare:account-token:deploy-token:credential:/,
       ],
       [
         "the full update of api",
-        /^notation:deploy:worker%3Aapi:full:update:remote:attempt:0$/,
+        /^notation:deploy:cloudflare%3Aworker%3Aapi:full:update:remote:attempt:0$/,
       ],
       [
         "the create of web",
-        /^notation:deploy:worker%3Aweb:placeholder:create:remote:effect:0$/,
+        /^notation:deploy:cloudflare%3Aworker%3Aweb:placeholder:create:remote:effect:0$/,
       ],
       [
         "the full update of web",
-        /^notation:deploy:worker%3Aweb:full:update:remote:attempt:0$/,
+        /^notation:deploy:cloudflare%3Aworker%3Aweb:full:update:remote:attempt:0$/,
       ],
     ])(
       "converges when a new process delivers the deploy with the new consumer again, after a crash after %s",
@@ -821,8 +821,8 @@ describe.each([
         log = [];
 
         expect(await host.decisions(true)).toMatchObject({
-          [`worker:${id}`]: "drift-update",
-          [`worker:${id === "api" ? "web" : "api"}`]: "update",
+          [`cloudflare:worker:${id}`]: "drift-update",
+          [`cloudflare:worker:${id === "api" ? "web" : "api"}`]: "update",
         });
         expect(log.filter((entry) => entry.startsWith("roll"))).toEqual([]);
         await host.nextProcess("second");
@@ -840,19 +840,19 @@ describe.each([
     it.each([
       [
         "the roll of the token",
-        /^notation:deploy:deploy-token:obtain:worker%3Aapi:full:.*:rotate$/,
+        /^notation:deploy:cloudflare%3Aaccount-token%3Adeploy-token:obtain:cloudflare%3Aworker%3Aapi:full:.*:rotate$/,
       ],
       [
         "the record of the new value",
-        /^state:persist:deploy-token:credential:.*:obtain:/,
+        /^state:persist:cloudflare:account-token:deploy-token:credential:.*:obtain:/,
       ],
       [
         "the full update of api",
-        /^notation:deploy:worker%3Aapi:full:update:remote:attempt:0$/,
+        /^notation:deploy:cloudflare%3Aworker%3Aapi:full:update:remote:attempt:0$/,
       ],
       [
         "the full update of web",
-        /^notation:deploy:worker%3Aweb:full:update:remote:attempt:0$/,
+        /^notation:deploy:cloudflare%3Aworker%3Aweb:full:update:remote:attempt:0$/,
       ],
     ])(
       "converges when a new process delivers the deploy that sends a deleted secret again, after a crash after %s",
@@ -894,31 +894,33 @@ describe.each([
 
     // `--replace`, as recovery prints it. Each runs in a new process, which
     // holds no value, so the replacement rolls the token.
-    it.each(["deploy-token", "worker:api", "worker:web"])(
-      "converges in one deploy that replaces %s",
-      async (id) => {
-        withWeb = true;
-        host = createHost();
-        await host.deploy("first");
-        const before = id === "worker:web" ? nameOf("web") : nameOf("api");
+    it.each([
+      "cloudflare:account-token:deploy-token",
+      "cloudflare:worker:api",
+      "cloudflare:worker:web",
+    ])("converges in one deploy that replaces %s", async (id) => {
+      withWeb = true;
+      host = createHost();
+      await host.deploy("first");
+      const before =
+        id === "cloudflare:worker:web" ? nameOf("web") : nameOf("api");
 
-        const { resources } = await collectResourceGraph(infra, { scope });
-        const hash = instanceHash(
-          deploymentId,
-          resources.find((resource) => resource.id === id)!,
-          (await host.state.get(id))!,
-        );
-        await host.nextProcess("second", {
-          replace: [{ id, instanceHash: hash }],
-        });
+      const { resources } = await collectResourceGraph(infra, { scope });
+      const hash = instanceHash(
+        deploymentId,
+        resources.find((resource) => resource.id === id)!,
+        (await host.state.get(id))!,
+      );
+      await host.nextProcess("second", {
+        replace: [{ id, instanceHash: hash }],
+      });
 
-        if (id === "deploy-token") {
-          expect([...tokens.keys()]).toEqual(["t2"]);
-        } else {
-          expect(workers.has(before)).toBe(false);
-        }
-        await expectConverged("third");
-      },
-    );
+      if (id === "cloudflare:account-token:deploy-token") {
+        expect([...tokens.keys()]).toEqual(["t2"]);
+      } else {
+        expect(workers.has(before)).toBe(false);
+      }
+      await expectConverged("third");
+    });
   },
 );

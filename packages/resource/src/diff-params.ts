@@ -1,4 +1,5 @@
 import { detailedDiff, diff } from "deep-object-diff";
+import { isCredentialMarker } from "./credential";
 import type { Schema, SchemaItem } from "./resource.schema";
 
 /**
@@ -8,6 +9,55 @@ import type { Schema, SchemaItem } from "./resource.schema";
 export const UNKNOWN_AFTER_APPLY = { $unknown: "after-apply" } as const;
 
 export type UnknownAfterApply = typeof UNKNOWN_AFTER_APPLY;
+
+export const HIDDEN = { $hidden: true } as const;
+
+/** Formats either side of a change, after the original values were compared. */
+export function displayValue(item: SchemaItem, value: unknown): unknown {
+  return mapSensitiveValues(item, value, () => HIDDEN);
+}
+
+/** Visits the same values in a full param and in a partial diff. */
+export function mapSensitiveValues(
+  item: SchemaItem,
+  value: unknown,
+  replace: (value: unknown) => unknown,
+): unknown {
+  if (!item.sensitive) return value;
+  const path = item.sensitive === true ? [] : item.sensitive.path;
+  function visit(entry: unknown, depth: number): unknown {
+    if (entry === undefined || entry === null) return entry;
+    if (isUnknownAfterApply(entry)) return UNKNOWN_AFTER_APPLY;
+    const field = path[depth];
+    if (field === undefined || typeof entry !== "object") return replace(entry);
+    if (Array.isArray(entry)) {
+      return entry.map((child) => visit(child, depth + 1));
+    }
+    // A diff of a list has the changed indices as object keys.
+    return Object.fromEntries(
+      Object.entries(entry).map(([key, child]) => [
+        key,
+        field === "*" || key === field ? visit(child, depth + 1) : child,
+      ]),
+    );
+  }
+  return visit(value, 0);
+}
+
+/** Omits old params whose sensitivity the current schema cannot tell us. */
+export function displayParams(
+  schema: Schema,
+  params: object,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(params).flatMap(([name, value]) => {
+      const item = schema[name];
+      return item?.propertyType === "param"
+        ? [[name, displayValue(item, value)]]
+        : [];
+    }),
+  );
+}
 
 export function isUnknownAfterApply(
   value: unknown,
@@ -158,7 +208,10 @@ export function diffParams(
     patch,
     changed,
     replaceFields,
-    diff: toDisplayDiff(detailedDiff(previousForDiff, desiredComparable)),
+    diff: toDisplayDiff(
+      schema,
+      detailedDiff(previousForDiff, desiredComparable),
+    ),
   };
 }
 
@@ -309,15 +362,20 @@ export function changedKeys(
   return Object.keys(diff(previous, after)).sort();
 }
 
-function toDisplayDiff(diffResult: {
-  added: object;
-  deleted: object;
-  updated: object;
-}): ParamsDiffDisplay {
+function toDisplayDiff(
+  schema: Schema,
+  diffResult: {
+    added: object;
+    deleted: object;
+    updated: object;
+  },
+): ParamsDiffDisplay {
+  const display = (fields: object) =>
+    toJsonSafe(displayParams(schema, fields)) as Record<string, unknown>;
   return {
-    added: toJsonSafe(diffResult.added) as Record<string, unknown>,
-    deleted: toJsonSafe(diffResult.deleted) as Record<string, unknown>,
-    updated: toJsonSafe(diffResult.updated) as Record<string, unknown>,
+    added: display(diffResult.added),
+    deleted: display(diffResult.deleted),
+    updated: display(diffResult.updated),
   };
 }
 
@@ -343,4 +401,84 @@ function toJsonSafe(value: unknown): unknown {
     return safe;
   }
   return value;
+}
+
+export type ParamChange = {
+  field: string;
+  before?: unknown;
+  after?: unknown;
+  beforeFrom: "state" | "cloud";
+};
+
+/** Compare the originals, but take both values from the redacted copies. */
+export function paramChanges(
+  schema: Schema,
+  previous: Record<string, unknown>,
+  desired: Record<string, unknown>,
+  changed: string[],
+  beforeFrom: ParamChange["beforeFrom"],
+): ParamChange[] {
+  const changes: ParamChange[] = [];
+  function visit(
+    field: string,
+    a: unknown,
+    b: unknown,
+    before: unknown,
+    after: unknown,
+  ) {
+    if (sameValue(a, b) && !containsUnknownAfterApply(b)) return;
+    const branch = (value: unknown) =>
+      isObject(value) &&
+      !isOpaque(value) &&
+      !isUnknownAfterApply(value) &&
+      !isCredentialMarker(value);
+    if (
+      before !== HIDDEN &&
+      after !== HIDDEN &&
+      (a === undefined || branch(a)) &&
+      (b === undefined || branch(b)) &&
+      (a === undefined ||
+        b === undefined ||
+        Array.isArray(a) === Array.isArray(b))
+    ) {
+      const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+      if (keys.size) {
+        for (const key of keys) {
+          const child = (value: unknown) =>
+            isObject(value) && Object.hasOwn(value, key)
+              ? (value as Record<string, unknown>)[key]
+              : undefined;
+          visit(
+            field + "." + key,
+            child(a),
+            child(b),
+            child(before),
+            child(after),
+          );
+        }
+        return;
+      }
+    }
+    changes.push({
+      field,
+      beforeFrom,
+      ...(a !== undefined
+        ? { before: isCredentialMarker(a) ? HIDDEN : toJsonSafe(before) }
+        : {}),
+      ...(b !== undefined
+        ? { after: isCredentialMarker(b) ? HIDDEN : toJsonSafe(after) }
+        : {}),
+    });
+  }
+  for (const [name, item] of Object.entries(schema)) {
+    if (!changed.includes(name)) continue;
+    visit(
+      name,
+      previous[name],
+      desired[name],
+      displayValue(item, previous[name]),
+      displayValue(item, desired[name]),
+    );
+  }
+  return changes;
 }

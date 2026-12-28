@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { instanceHash, type Overrides } from "../../src/overrides";

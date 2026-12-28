@@ -12,7 +12,7 @@ import {
   resource,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -394,10 +394,10 @@ it("plans the readers with unknown outputs, and reads nothing from the old recor
   const byId = new Map(nodes.map((node) => [node.id, node]));
 
   expect(byId.get("app")).toMatchObject({ decision: "noop" });
-  expect(byId.get("child")!.params.from).toEqual(UNKNOWN_AFTER_APPLY);
+  expect(byId.get("child")!.params!.from).toEqual(UNKNOWN_AFTER_APPLY);
   // An optional output that the record lacks is not known to be absent.
-  expect(byId.get("note")!.params.from).toEqual(UNKNOWN_AFTER_APPLY);
-  expect(byId.get("p")!.params.sources).toEqual([UNKNOWN_AFTER_APPLY]);
+  expect(byId.get("note")!.params!.from).toEqual(UNKNOWN_AFTER_APPLY);
+  expect(byId.get("p")!.params!.sources).toEqual([UNKNOWN_AFTER_APPLY]);
   expect(byId.get("other")).toMatchObject({ decision: "noop" });
   expect(world.calls).toEqual([]);
   expect(await runtime.state.get("app")).toMatchObject({ needsRead: true });

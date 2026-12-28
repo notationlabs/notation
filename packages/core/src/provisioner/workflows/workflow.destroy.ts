@@ -1,5 +1,6 @@
 import {
   createLoggerReconcilerSubscriber,
+  reportRun,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
@@ -37,22 +38,25 @@ export async function destroyApp({
   maxOperationAttempts,
   concurrency,
 }: DestroyAppOptions) {
-  const { deployment, resources } = await prepareApp(input, "destroy");
-  const options: NotationRunOptions = {
-    dryRun,
-    maxOperationAttempts,
-    concurrency,
-  };
-  await runHoldingDeployment({
-    deployment,
-    runtime,
-    databasePath,
-    executionId,
-    signal,
-    resources,
-    registry,
-    emit,
-    workflowId: "destroy",
-    params: resolveRunOptions(options),
+  return reportRun("destroy", emit, async (reporter) => {
+    const { deployment, resources } = await prepareApp(input, "destroy");
+    const options: NotationRunOptions = {
+      dryRun,
+      maxOperationAttempts,
+      concurrency,
+    };
+    await runHoldingDeployment({
+      deployment,
+      runtime,
+      databasePath,
+      executionId,
+      signal,
+      resources,
+      registry,
+      emit: reporter.emit,
+      reporter,
+      workflowId: "destroy",
+      params: resolveRunOptions(options),
+    });
   });
 }

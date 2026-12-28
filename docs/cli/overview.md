@@ -1,6 +1,6 @@
 # CLI Overview
 
-`@notation/cli` provides the `notation` binary for building, deploying, and inspecting Notation applications. Every command isolates state per stage and selects terminal or JSON output automatically.
+`@notation/cli` provides the `notation` binary for building, deploying, and inspecting Notation applications. Every command works on one stage of your app. Commands print text for people to read, and JSON events if you pass `--json`.
 
 ## Installation
 
@@ -31,10 +31,9 @@ allowBuilds:
 
 Don't use `npx notation` or `pnpm dlx notation`. The npm package called `notation` is a different project.
 
-The first `notation deploy` sets up the [state store](../core/state.md#remote-state-managed-cloudflare-store) automatically. To preview changes before deploying the app, create the store first and then run `plan`:
+The first `notation deploy` sets up the [state store](../core/state.md#remote-state-managed-cloudflare-store). You can preview the changes before that:
 
 ```sh [Terminal]
-@pm.run("notation", "state deploy")
 @pm.run("notation", "plan --stage prod")
 ```
 
@@ -49,6 +48,7 @@ The `notation` binary exposes these commands:
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and creates, updates and deletes resources to match your code |
 | [`notation state deploy`](./state-deploy.md) | Provisions or upgrades a managed state store without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying infrastructure |
+| [`notation status`](./status.md) | Lists what is deployed to a stage, from the saved state |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse dependency order |
 | [`notation watch`](./watch.md) | Watches project files and automatically rebuilds and redeploys changes |
 | [`notation compile`](./compile.md) | Bundles infrastructure and runtime modules into `dist/` without resolving a stage |
@@ -67,8 +67,7 @@ Most commands accept shared flags for project targeting and output formatting (s
 | :--- | :--- |
 | `--config <path>` | Loads a specific `notation.config.ts` and resolves paths from its directory |
 | `--stage <stage>` | Overrides `defaultStage` for any command other than `compile` |
-| `--json` | Forces JSON output on `deploy`, `state deploy`, `plan`, and `destroy` |
-| `--pretty` | Forces readable terminal lines on `deploy`, `state deploy`, `plan`, and `destroy` |
+| `--json` | Prints JSON on `plan`, `deploy`, `destroy`, `status`, and `state deploy` |
 
 ### `--config`
 
@@ -96,34 +95,44 @@ If neither `--stage` nor `defaultStage` is set, the command exits with an error.
 
 ## Output formatting
 
-`deploy`, `state deploy`, `plan`, and `destroy` format output for humans in interactive terminals and CI, and switch to JSON automatically when piped outside CI. Pass `--json` to force JSON output (`Plan` JSON for `plan`, `{ url }` for `state deploy`, NDJSON events for `deploy` and `destroy`) or `--pretty` to force readable lines when piping.
+Commands print text, in a terminal, in CI, and through a pipe. A script or a coding agent can pass `--json` to `plan`, `deploy`, `destroy` and `status` to get one JSON event on each line. `state deploy --json` prints a single `{ "url" }` object.
 
-In JSON mode, logs and diagnostics go to `stderr`, so you can pipe the output to tools like `jq`. Run the CLI directly for this, because `npm run` adds its own lines to `stdout`:
+In JSON mode, everything that isn't an event goes to `stderr`, so you can pipe the output to tools like `jq`. Run the CLI directly for this, because `npm run` adds its own lines to `stdout`:
 
 ```sh [Terminal]
-./node_modules/.bin/notation plan --json --stage prod | jq '.nodes[] | { id, decision }'
+./node_modules/.bin/notation plan --json --stage prod | jq 'select(.event == "plan.resource") | { id, decision }'
 ```
 
-During `deploy --json` or `destroy --json`, each line on `stdout` carries `"version": 1` alongside the reconciler payload:
+Each event has `"version": 1` and an `event` name:
 
 ```json [stdout (NDJSON)]
-{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue","decision":"create"}
+{"version":1,"event":"plan.resource","id":"aws:sqs-queue:orders","type":"aws/sqs/Queue","decision":"create"}
 ```
+
+To read the events yourself, add `--pretty` to indent them.
 
 ## Error handling
 
-Stack frames originating inside compiled `dist/` bundles map back to your original `.ts` files and line numbers. Before printing any thrown error to `stderr`, the CLI scrubs recorded secret values with `<hidden>` and prints setup guidance when AWS credentials are missing.
-
-When AWS credentials cannot be resolved during `deploy`, the CLI writes setup instructions to `stderr`:
+An error starts with `✗`. If the error comes from your code, the next line names the file, line and column:
 
 ```text [stderr]
-AWS credentials not found.
-
-Ensure you have a default profile set up in ~/.aws/credentials.
-
-If using another profile run AWS_PROFILE=otherProfile notation deploy.
+✗ TypeError: Cannot read properties of undefined (reading 'auditQueueName')
+  Source: infra/main.ts:17:43
 ```
+
+Set `NOTATION_DEBUG=1` to print the whole stack trace. Before Notation prints an error, it replaces the secret values that it knows with `<hidden>`.
+
+`plan`, `deploy` and `destroy` check that they can log in to every cloud provider that the app uses, before they change anything. If a login fails, the error says how to fix it.
 
 ## Exit codes
 
-Commands exit with `0` on success and `1` on runtime errors, validation failures, or invalid CLI flags. [`notation watch`](./watch.md) also exits with `1` after finishing any active deploy if `notation.config.ts` changes.
+The exit code tells a script or a coding agent whether it's safe to run the command again:
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | The command worked |
+| `1` | The command failed, and may have changed something |
+| `2` | The command stopped before it changed anything |
+| `3` | The command needs approval, and changed nothing |
+
+`notation plan` exits with `0` when there are changes to deploy.

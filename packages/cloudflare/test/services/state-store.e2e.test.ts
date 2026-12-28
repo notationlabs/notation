@@ -53,7 +53,9 @@ describeE2e("Managed Cloudflare state store", () => {
     expect(versions).toHaveLength(1);
     const namespace = await namespaceIdOf(name, "State");
     expect(namespace).toBeTruthy();
-    expect(await plan()).toMatchObject([{ id: "manifest", decision: "noop" }]);
+    expect(await plan()).toMatchObject([
+      { id: "std:file:manifest", decision: "noop" },
+    ]);
 
     configure(name);
     await project.notation("deploy", { env });
@@ -75,12 +77,14 @@ describeE2e("Managed Cloudflare state store", () => {
       )
       .toEqual([200, upgraded[0]]);
     expect(await namespaceIdOf(name, "State")).toBe(namespace);
-    expect(await plan()).toMatchObject([{ id: "manifest", decision: "noop" }]);
+    expect(await plan()).toMatchObject([
+      { id: "std:file:manifest", decision: "noop" },
+    ]);
     await project.notation(["state", "deploy"], { env });
     expect(await versionIds(name)).toEqual(upgraded);
     await project.notation("destroy", { env: client });
     expect(await plan()).toMatchObject([
-      { id: "manifest", decision: "create" },
+      { id: "std:file:manifest", decision: "create" },
     ]);
     expect((await api("GET", path)).result.subdomain.enabled).toBe(true);
   });

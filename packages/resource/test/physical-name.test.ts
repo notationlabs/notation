@@ -66,12 +66,12 @@ it("generates a name from the app, stage, resource ID and instance", () => {
   expect(
     generatedPhysicalName(
       scope,
-      "lambda:get-orders:role",
+      "aws:lambda:get-orders:role",
       "1a2b3c4d",
       { maxLength: 64 },
       {},
     ),
-  ).toBe("orders-app--prod--lambda-get-orders-role-1a2b3c4d");
+  ).toBe("orders-app--prod--get-orders-role-1a2b3c4d");
 });
 
 it("takes the base of a generated name from the rule's base", () => {
@@ -129,13 +129,13 @@ it("generates a name of lower-case letters, digits and single hyphens from any r
 it("shortens a generated name before the instance", () => {
   const result = generatedPhysicalName(
     scope,
-    `lambda:${"x".repeat(60)}:role`,
+    `aws:lambda:${"x".repeat(60)}:role`,
     "1a2b3c4d",
     { maxLength: 64 },
     {},
   );
   expect(result).toHaveLength(64);
-  expect(result).toMatch(/^orders-app--prod--lambda-x+-1a2b3c4d$/);
+  expect(result).toMatch(/^orders-app--prod--x+-1a2b3c4d$/);
 });
 
 it("does not end the shortened part of a generated name with a hyphen", () => {

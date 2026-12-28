@@ -123,7 +123,9 @@ describeE2e("Managed state with a Worker bound to KV", () => {
       project.write(infra, fixture(infra).replace('"Hello"', '"Welcome"'));
       expect(
         (await plan()).filter((node) => node.decision !== "noop"),
-      ).toMatchObject([{ id: "welcome", decision: "update" }]);
+      ).toMatchObject([
+        { id: "cloudflare:kv-value:welcome", decision: "update" },
+      ]);
       await deploy();
       await greeting("Welcome, world!");
       expect(await versionIds(app)).toEqual(appVersions);

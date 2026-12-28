@@ -7,7 +7,7 @@ import {
   ResourceOperationPendingError,
   stateless,
   type BaseResource,
-} from "@notation/resource";
+} from "./helpers/resources";
 import { deployStateless, ResourceCycleError } from "../src";
 import { createRuntime } from "./helpers/deployment-runtime";
 import { rng } from "./helpers/random-scenarios";

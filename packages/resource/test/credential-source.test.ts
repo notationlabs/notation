@@ -87,6 +87,6 @@ describe("credentialSourceResource", () => {
       collectResourceGraph(() => {
         new Env("stripe-key", { config: { key: 1 as any } });
       }),
-    ).rejects.toThrow("Invalid key for stripe-key");
+    ).rejects.toThrow("Invalid key for test:env:stripe-key");
   });
 });

@@ -53,7 +53,7 @@ describe("fs resources in the durable reconciler", () => {
       true,
     );
 
-    const created = await runtime.state.get("zip");
+    const created = await runtime.state.get("std:zip:zip");
     expect(created?.output.fileSha256).toBe(
       await sha256Base64(`${sourceFilePath}.zip`),
     );
@@ -65,7 +65,7 @@ describe("fs resources in the durable reconciler", () => {
       true,
     );
 
-    expect(await runtime.state.get("zip")).toEqual(created);
+    expect(await runtime.state.get("std:zip:zip")).toEqual(created);
   });
 
   it("records the SHA-256 of a File", async () => {
@@ -74,7 +74,7 @@ describe("fs resources in the durable reconciler", () => {
 
     await deploy([new File("file", { config: { filePath } })], "create", true);
 
-    const created = await runtime.state.get("file");
+    const created = await runtime.state.get("std:file:file");
     expect(created?.output.fileSha256).toBe(await sha256Base64(filePath));
     expect(created?.output).not.toHaveProperty("file");
 
@@ -84,6 +84,6 @@ describe("fs resources in the durable reconciler", () => {
       true,
     );
 
-    expect(await runtime.state.get("file")).toEqual(created);
+    expect(await runtime.state.get("std:file:file")).toEqual(created);
   });
 });

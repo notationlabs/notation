@@ -200,7 +200,7 @@ describe("text", () => {
       },
     });
     await expect(fn.getParams()).rejects.toThrow(
-      /^text`…` at packages\/resource\/test\/derived\.test\.ts:\d+: orders\.Port is undefined, not a string or a number$/,
+      /^text`…` at packages\/resource\/test\/derived\.test\.ts:\d+: test:queue:orders\.Port is undefined, not a string or a number$/,
     );
   });
 
@@ -401,7 +401,7 @@ describe("map", () => {
     const queue = new Queue("orders", { config: { QueueName: "orders" } });
     const mapped = queue.outputRef("QueueArn").map((arn) => arn);
     expect(() => String(mapped)).toThrow(
-      /^Derived value <map of orders\.QueueArn at packages\/resource\/test\/derived\.test\.ts:\d+>: a derived value can't be turned into a string/,
+      /^Derived value <map of test:queue:orders\.QueueArn at packages\/resource\/test\/derived\.test\.ts:\d+>: a derived value can't be turned into a string/,
     );
   });
 
@@ -416,7 +416,7 @@ describe("map", () => {
     });
     expect(fn.getDependencies()).toEqual([]);
     await expect(fn.getParams()).rejects.toThrow(
-      /reads fn\.FunctionName, the physical name of fn itself/,
+      /reads test:function:fn\.FunctionName, the physical name of test:function:fn itself/,
     );
   });
 });
@@ -446,13 +446,13 @@ describe("text, map and all", () => {
     const token = new Token("token", { config: { Name: "t" } });
     const credential = token.credentials.Value;
     expect(() => text`${credential as any}`).toThrow(
-      /^text`…` at packages\/resource\/test\/derived\.test\.ts:\d+ reads the credential token\.Value\. A credential can only be placed whole/,
+      /^text`…` at packages\/resource\/test\/derived\.test\.ts:\d+ reads the credential test:token:token\.Value\. A credential can only be placed whole/,
     );
     expect(() => all([credential as any])).toThrow(
-      /^all\(\) at packages\/resource\/test\/derived\.test\.ts:\d+ reads the credential token\.Value/,
+      /^all\(\) at packages\/resource\/test\/derived\.test\.ts:\d+ reads the credential test:token:token\.Value/,
     );
     expect(() => (credential as any).map((value: string) => value)).toThrow(
-      /^map\(\) at .+ reads the credential token\.Value/,
+      /^map\(\) at .+ reads the credential test:token:token\.Value/,
     );
   });
 
@@ -460,13 +460,13 @@ describe("text, map and all", () => {
     const queue = new Queue("orders", { config: { QueueName: "orders" } });
     const recorded = queue["~state"].outputRef("QueueName");
     expect(() => text`${recorded as any}`).toThrow(
-      "reads the ~state ref orders.QueueName. A ~state ref can only be placed whole in a contribution.",
+      "reads the ~state ref test:queue:orders.QueueName. A ~state ref can only be placed whole in a contribution.",
     );
     expect(() => all([recorded as any])).toThrow(
-      /^all\(\) at .+ reads the ~state ref orders\.QueueName/,
+      /^all\(\) at .+ reads the ~state ref test:queue:orders\.QueueName/,
     );
     expect(() => (recorded as any).map((value: string) => value)).toThrow(
-      "reads the ~state ref orders.QueueName",
+      "reads the ~state ref test:queue:orders.QueueName",
     );
   });
 
@@ -484,11 +484,11 @@ describe("text, map and all", () => {
     const joined = text`${ref}-*`;
     expect(() => `${joined}`).toThrow(OutputRefStringError);
     expect(() => `${joined}`).toThrow(
-      "Derived value <output orders.QueueArn>-*: a derived value can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().",
+      "Derived value <output test:queue:orders.QueueArn>-*: a derived value can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().",
     );
     expect(() => JSON.stringify({ joined })).toThrow(OutputRefStringError);
     expect(() => `${ref}`).toThrow(
-      "Output orders.QueueArn: an output ref can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().",
+      "Output test:queue:orders.QueueArn: an output ref can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().",
     );
   });
 });
@@ -717,7 +717,7 @@ describe("deriveParams with a marker in config", () => {
       reader.outputRef("Name"),
     ];
     const message =
-      "reader.Label.0 is the physical name of reader itself, which deploy decides after the params, so deriveParams can't read it.";
+      "test:reader:reader.Label.0 is the physical name of test:reader:reader itself, which deploy decides after the params, so deriveParams can't read it.";
     await expect(reader.getParams()).rejects.toThrow(message);
     await expect(reader.planParams()).rejects.toThrow(message);
   });
@@ -727,7 +727,7 @@ describe("deriveParams with a marker in config", () => {
       config: { Label: ["x"], Secret: deployedToken().credentials.Value },
     });
     const message =
-      "reader.Secret is the credential token.Value, which deploy puts in the params only for the call to an operation, so deriveParams can't read it.";
+      "test:reader:reader.Secret is the credential token.Value, which deploy puts in the params only for the call to an operation, so deriveParams can't read it.";
     await expect(reader.getParams()).rejects.toThrow(message);
     await expect(reader.planParams()).rejects.toThrow(message);
   });
@@ -756,7 +756,7 @@ describe("deriveParams with a marker in config", () => {
     expect(read).toBeInstanceOf(PendingOutput);
     expect((read as PendingOutput).resource).toBe(probe);
     expect((read as PendingOutput).message).toBe(
-      "probe.Secret is not known until deploy",
+      "test:passer:probe.Secret is not known until deploy",
     );
   });
 
@@ -775,7 +775,7 @@ describe("deriveParams with a marker in config", () => {
       dependencies: { source },
     });
     const message =
-      "source.Secret is the credential token.Value, which deploy puts in the params only for the call to an operation, so deriveParams can't read it.";
+      "test:passer:source.Secret is the credential token.Value, which deploy puts in the params only for the call to an operation, so deriveParams can't read it.";
     await expect(watcher.getParams()).rejects.toThrow(message);
     await expect(watcher.planParams()).rejects.toThrow(message);
   });
@@ -819,7 +819,7 @@ describe("outputRef", () => {
   it("throws for a credential, and points to credentials", () => {
     const token = new Token("token", { config: { Name: "t" } });
     expect(() => token.outputRef("Value" as any)).toThrow(
-      "Value of token is a credential. Use token.credentials.Value for a ref to it.",
+      "Value of test:token:token is a credential. Use test:token:token.credentials.Value for a ref to it.",
     );
   });
 });

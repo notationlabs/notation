@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resource } from "@notation/resource";
+import { resource } from "./helpers/resources";
 import {
   createResourceRegistry,
   createResourceRegistryFromResources,

@@ -17,6 +17,7 @@ import {
   appliedSentVersions,
   markSentVersions,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
 import { recordMutation } from "./deferred-checks";
@@ -75,6 +76,7 @@ export async function* updateResourceOperation(
       },
       params.maxOperationAttempts,
       versions.pending,
+      reportWait(params, "update"),
     );
     // On a redelivery, the replayed steps return the versions that the
     // first delivery sent, so the record holds those versions.

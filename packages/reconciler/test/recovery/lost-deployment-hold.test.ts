@@ -10,7 +10,7 @@ import {
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/in-memory-runtime";

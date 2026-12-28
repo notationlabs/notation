@@ -1,3 +1,4 @@
+import { productName, resourceIdFor } from "./resource-id";
 import type {
   ResolveSchema,
   Schema,
@@ -188,7 +189,10 @@ export type CredentialSourceClass<
   C extends Record<string, any> = ConfigParams<T>,
 > = {
   new (id: string, ...args: ResourceArgs<C, {}>): CredentialSource<T, C>;
+  readonly product: string;
+  resourceId(id: string): string;
   readonly type: ResourceType;
+  readonly schema: Schema;
   readonly provider: string;
   /** A source never blocks the delete of another resource. */
   readonly blocksDeleteOf: readonly [];
@@ -255,6 +259,11 @@ export function credentialSourceResource<
             C extends Record<string, any> = ConfigParams<T>,
           > extends CredentialSource<T, NoInfer<C>> {
             static type = meta.type;
+            static product = productName(meta);
+            static resourceId(id: string) {
+              return resourceIdFor(meta, id);
+            }
+            static schema = schema;
             static provider = meta.provider;
             static blocksDeleteOf = [] as const;
             type = meta.type;
@@ -268,7 +277,7 @@ export function credentialSourceResource<
               id: string,
               args?: { config?: NoInfer<ConfigInput<C>> },
             ) {
-              super(id, args);
+              super(new.target.resourceId(id), args);
               this.checkDeclaration();
             }
           }

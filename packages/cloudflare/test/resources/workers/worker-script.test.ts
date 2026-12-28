@@ -1625,7 +1625,7 @@ describe("rejectChange", () => {
           UnprotectedDurableObjects: ["rooms"],
         }),
       ).toThrow(
-        /^worker:api: Deploy would delete the Durable Object namespaces "rooms"/,
+        /^cloudflare:worker:api: Deploy would delete the Durable Object namespaces "rooms"/,
       );
     });
   });

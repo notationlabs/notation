@@ -201,7 +201,10 @@ describeE2e("VectorizeMetadataIndex", () => {
         },
         articlesDimensions: 64,
       });
-      const replaced = ["metadata:category", "index:articles"];
+      const replaced = [
+        "cloudflare:vectorize-metadata-index:metadata:category",
+        "cloudflare:vectorize-index:index:articles",
+      ];
       const allowed = replaced.flatMap((id) => [
         "--override-loss-protection",
         id,

@@ -109,8 +109,8 @@ describeWithZone("R2CustomDomain", () => {
       ]),
     );
     expect(decisions).toEqual({
-      "bucket:assets": "noop",
-      "bucket:assets:cdn": "noop",
+      "cloudflare:r2-bucket:bucket:assets": "noop",
+      "cloudflare:r2-custom-domain:bucket:assets:cdn": "noop",
     });
   });
 

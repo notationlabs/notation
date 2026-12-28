@@ -2,7 +2,7 @@ import {
   resource,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";

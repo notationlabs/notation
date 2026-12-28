@@ -7,7 +7,7 @@ import {
   resource,
   type BaseResource,
   type DurableObject,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { MemoryStateBackend } from "@notation/state";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
@@ -1658,6 +1658,7 @@ describe("createPlan", () => {
       });
       expect(events).toContainEqual({
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         resourceType: Fn.type,
@@ -1682,6 +1683,7 @@ describe("createPlan", () => {
       });
       expect(events).toContainEqual({
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         resourceType: Fn.type,
@@ -2231,6 +2233,7 @@ describe("createPlan with a generated physical name", () => {
         id: "old",
         type: Queue.type,
         decision: "delete-retired",
+        changes: [],
         retiredIndex: 0,
         retiredAt: old.retiredAt,
         params: old.params,
@@ -2582,6 +2585,7 @@ describe("createPlan with refs that add no dependency", () => {
           id: "host",
           type: Worker.type,
           decision: "create",
+          changes: [],
           params: {
             name: UNKNOWN_AFTER_APPLY,
             path: "/",

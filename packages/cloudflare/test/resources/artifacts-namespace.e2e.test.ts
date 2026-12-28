@@ -128,19 +128,22 @@ describeE2e("ArtifactsNamespace", () => {
 
   it("replaces only an empty namespace with --replace and --override-loss-protection", async () => {
     const replace = async () => {
-      const override = ["--override-loss-protection", "namespace:agents"];
+      const override = [
+        "--override-loss-protection",
+        "cloudflare:artifacts-namespace:namespace:agents",
+      ];
       const { nodes } = await project.plan([
         "--replace",
-        "namespace:agents",
+        "cloudflare:artifacts-namespace:namespace:agents",
         ...override,
       ]);
       const { instanceHash } = nodes.find(
-        (node) => node.id === "namespace:agents",
+        (node) => node.id === "cloudflare:artifacts-namespace:namespace:agents",
       )!;
       await project.notation([
         "deploy",
         "--replace",
-        `namespace:agents@${instanceHash}`,
+        `cloudflare:artifacts-namespace:namespace:agents@${instanceHash}`,
         ...override,
       ]);
     };

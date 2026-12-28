@@ -1,6 +1,6 @@
 import * as v from "valibot";
 import { SqliteRuntime, createSqliteDb } from "@notation/durable/sqlite/node";
-import { resource } from "@notation/resource";
+import { resource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import * as durable from "../../src/durable";
 import { createRuntime } from "../helpers/deployment-runtime";

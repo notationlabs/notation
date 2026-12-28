@@ -108,7 +108,7 @@ describeE2e("Stateless Durable coordinator", () => {
 
       try {
         const state = new DurableStateBackend(runtime.stores, deployment);
-        return await state.get("cache");
+        return await state.get("cloudflare:kv-namespace:cache");
       } finally {
         runtime.close();
       }

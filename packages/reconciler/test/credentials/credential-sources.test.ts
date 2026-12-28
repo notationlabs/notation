@@ -9,7 +9,7 @@ import {
   type BaseCredentialSource,
   type BaseResource,
   type CredentialSourceReadContext,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
@@ -421,6 +421,7 @@ describe("a source", () => {
 
     expect(runtime.events).toContainEqual({
       level: "warn",
+      at: expect.any(String),
       event: "reconciler.source.warning",
       resourceId: "stripe-key",
       resourceType: "test/sources/Stored",

@@ -3,7 +3,7 @@ import {
   resource,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/deployment-runtime";

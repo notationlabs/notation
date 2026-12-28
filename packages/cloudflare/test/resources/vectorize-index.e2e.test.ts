@@ -151,19 +151,19 @@ describeE2e("VectorizeIndex", () => {
   it("replaces the index with --replace and --override-loss-protection", async () => {
     const { nodes } = await project.plan([
       "--replace",
-      "index:products",
+      "cloudflare:vectorize-index:index:products",
       "--override-loss-protection",
-      "index:products",
+      "cloudflare:vectorize-index:index:products",
     ]);
     const { instanceHash } = nodes.find(
-      (node) => node.id === "index:products",
+      (node) => node.id === "cloudflare:vectorize-index:index:products",
     )!;
     await project.notation([
       "deploy",
       "--replace",
-      `index:products@${instanceHash}`,
+      `cloudflare:vectorize-index:index:products@${instanceHash}`,
       "--override-loss-protection",
-      "index:products",
+      "cloudflare:vectorize-index:index:products",
     ]);
 
     expect(await getIndex(products)).toMatchObject({

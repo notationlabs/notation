@@ -154,6 +154,15 @@ const stageSchema = stage.defineSchema({
  */
 export const Stage = stageSchema
   .defineOperations({
+    publicUrls: ({ params, dependencies }) => {
+      const api = (dependencies.api as ApiInstance | undefined)?.output;
+      if (!api?.ApiEndpoint || api.DisableExecuteApiEndpoint) return [];
+      return [
+        params.StageName === "$default"
+          ? api.ApiEndpoint
+          : api.ApiEndpoint + "/" + params.StageName,
+      ];
+    },
     create: async (params) => {
       try {
         await apiGatewayV2Client().createStage(params);

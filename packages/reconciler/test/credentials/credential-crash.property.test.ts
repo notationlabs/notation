@@ -23,7 +23,7 @@ import {
   ResourceNotFoundError,
   credentialSourceResource,
   resource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";

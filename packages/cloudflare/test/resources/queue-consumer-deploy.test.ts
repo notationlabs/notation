@@ -277,9 +277,9 @@ const consumerOfJobs = () => consumers.get(queueNamed(jobs))!;
 
 it("plans a consumer of a queue that doesn't exist yet, and refuses a param of the other type", async () => {
   expect(await decisions({ deadLetters: true })).toEqual({
-    "queue:jobs": "create",
-    "queue:failed": "create",
-    "consumer:jobs": "create",
+    "cloudflare:queue:queue:jobs": "create",
+    "cloudflare:queue:queue:failed": "create",
+    "cloudflare:queue-consumer:consumer:jobs": "create",
   });
   await expect(
     decisions({ config: { Type: "http_pull", MaxConcurrency: 1 } }),
@@ -356,7 +356,9 @@ it("sets back what changed outside notation, also what the config leaves out", a
     dead_letter_queue: "theirs",
     settings: { ...before.settings, max_concurrency: 7, max_wait_time_ms: 1 },
   });
-  expect(await decisions()).toMatchObject({ "consumer:jobs": "drift-update" });
+  expect(await decisions()).toMatchObject({
+    "cloudflare:queue-consumer:consumer:jobs": "drift-update",
+  });
 
   await run("deploy");
 
@@ -397,7 +399,7 @@ it("removes the dead-letter queue from the consumer before it deletes that queue
   expect(writes()).toEqual(["PUT consumer", "DELETE queue"]);
 });
 
-it.each(["queue:jobs", "queue:failed"])(
+it.each(["cloudflare:queue:queue:jobs", "cloudflare:queue:queue:failed"])(
   "deletes the consumer before it replaces %s, and creates it again",
   async (replace) => {
     await run("deploy", { deadLetters: true });

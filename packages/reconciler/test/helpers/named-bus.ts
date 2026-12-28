@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "./resources";
 import type { ReconcilerEvent } from "../../src/events";
 import type { createRuntime } from "./deployment-runtime";
 

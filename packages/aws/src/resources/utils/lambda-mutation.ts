@@ -35,8 +35,11 @@ export function iamPropagationError(
     error.code === "InvalidParameterValueException" &&
     IAM_PROPAGATION_MESSAGES.some((start) => error.message.startsWith(start));
   if (!propagating) return undefined;
-  return new ResourceOperationPendingError(
-    "Waiting for IAM role to propagate",
-    { retryAfterMs: 1_000, cause: error },
-  );
+  return new ResourceOperationPendingError("Lambda to accept the role", {
+    retryAfterMs: 1_000,
+    cause: error,
+    advice: error.message.startsWith(IAM_PROPAGATION_MESSAGES[0]!)
+      ? "Check that lambda.amazonaws.com can assume the execution role."
+      : "Check that the execution role grants the permissions in the AWS message.",
+  });
 }

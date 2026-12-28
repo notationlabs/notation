@@ -16,7 +16,7 @@ import type { PlatformName } from "../platforms";
 import { collectInputs, modifiedSince, sha256Base64 } from "./inputs";
 
 export type BundleSource = {
-  /** Names the bundle in errors, such as `bundle:router`. */
+  /** Names the bundle in errors, such as `build:bundle:router`. */
   label: string;
   platform: PlatformName;
   /** A key of `modules`, or a path relative to the project root. */

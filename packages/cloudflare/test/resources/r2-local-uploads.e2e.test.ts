@@ -61,9 +61,9 @@ describeE2e("R2LocalUploads", () => {
     expect(await isOn(uploads)).toBe(true);
     expect(await isOn(theirs)).toBe(false);
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:theirs": "noop",
-      "local:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:theirs": "noop",
+      "cloudflare:r2-local-uploads:local:uploads": "noop",
     });
   });
 

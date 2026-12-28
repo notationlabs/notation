@@ -474,7 +474,9 @@ describe("KVValue in a deploy", () => {
         ["taken", "theirs"],
       ]),
     );
-    expect((await runtime.state.get("config:routes"))?.params).toMatchObject({
+    expect(
+      (await runtime.state.get("cloudflare:kv-value:config:routes"))?.params,
+    ).toMatchObject({
       Key: "routes",
     });
   });

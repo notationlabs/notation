@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   type ResourceDeletion,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";

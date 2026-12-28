@@ -1,3 +1,4 @@
+import { eventContext } from "../events";
 import {
   isCredentialMarker,
   ResourceNotFoundError,
@@ -21,6 +22,7 @@ import {
 import {
   PendingAttemptsExhaustedError,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import { omitCredentials } from "../credentials";
 
@@ -107,6 +109,8 @@ export async function* readRemoteOperation(
         }
       },
       params.maxOperationAttempts,
+      undefined,
+      reportWait(params, "read"),
     );
     const invalidFields = remote
       ? yield* warnInvalidValues(params, remote)
@@ -158,6 +162,7 @@ async function* warnInvalidValues(
       yield* params.emit({
         level: "warn",
         event: "reconciler.read.invalid-value",
+        ...eventContext(params.resource.group),
         resourceId: params.resource.id,
         resourceType: params.resource.type,
         field,

@@ -8,7 +8,7 @@ import {
   resource,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";

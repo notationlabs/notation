@@ -104,17 +104,19 @@ describeE2e("R2CorsPolicy", () => {
 
   it("plans no change after the deploy, so the read matches the config", async () => {
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:archive": "noop",
-      "bucket:theirs": "noop",
-      "cors:uploads": "noop",
-      "cors:archive": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:archive": "noop",
+      "cloudflare:r2-bucket:bucket:theirs": "noop",
+      "cloudflare:r2-cors-policy:cors:uploads": "noop",
+      "cloudflare:r2-cors-policy:cors:archive": "noop",
     });
   });
 
   it("replaces the rules in place, and deletes a removed policy", async () => {
     writeProject({ rules: simple, withArchivePolicy: false });
-    expect(await decisions()).toMatchObject({ "cors:uploads": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:r2-cors-policy:cors:uploads": "update",
+    });
     await project.notation("deploy");
 
     expect((await cors("GET", uploads)).result.rules).toEqual([

@@ -151,7 +151,10 @@ describeWithZone("WorkersRoute", () => {
     const before = await routes();
 
     const plan = await project.plan();
-    for (const id of ["route:api", "route:quiet"]) {
+    for (const id of [
+      "cloudflare:workers-route:route:api",
+      "cloudflare:workers-route:route:quiet",
+    ]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "noop" }),
       );

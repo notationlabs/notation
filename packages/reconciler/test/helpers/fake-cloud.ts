@@ -12,7 +12,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "./resources";
 import { expect } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "./in-memory-runtime";

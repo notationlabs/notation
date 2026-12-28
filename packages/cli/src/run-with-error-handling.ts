@@ -3,12 +3,14 @@ import {
   projectRoot,
   ResourcesFailedError,
   scrubError,
+  UnobtainableCredentialError,
   type ReportedOperation,
 } from "@notation/core";
-import { CliError, ExitCode, exitCodeOf } from "./cli-error";
+import { CliError, ExitCode, exitCodeOf, wasShown } from "./cli-error";
 import { formatError, projectFrames } from "./format-error";
 import type { Logger } from "./logger";
 import { printProblem } from "./print-problem";
+import { styler } from "./style";
 
 /**
  * Runs a command and returns the exit code. The command can return a code of
@@ -28,8 +30,12 @@ export async function runWithErrorHandling(
   } catch (error: unknown) {
     printError(error, opts);
     const exitCode = exitCodeOf(error);
-    if (exitCode === ExitCode.Unchanged && !(error instanceof CliError)) {
-      opts.logger.error("Nothing was changed");
+    if (
+      exitCode === ExitCode.Unchanged &&
+      !(error instanceof CliError) &&
+      ["deploy", "destroy"].includes(opts.command)
+    ) {
+      opts.logger.error("  Nothing was changed");
     }
     return exitCode;
   }
@@ -41,6 +47,13 @@ function printError(
 ): void {
   if (error instanceof CliError && !opts.debug) {
     printProblem(error, opts.logger);
+    return;
+  }
+  if (wasShown(error) && !opts.debug) {
+    // The run doesn't show the commands that give deploy the credentials.
+    if (UnobtainableCredentialError.is(error)) {
+      opts.logger.error(`\n${(scrubError(error) as Error).message}`);
+    }
     return;
   }
   if (error instanceof Error && error.name === "CredentialsProviderError") {
@@ -67,8 +80,14 @@ function printError(
   }
   const reported = opts.debug ? undefined : findReportedError(scrubbed);
   if (!reported) {
+    if (opts.debug) {
+      opts.logger.error(scrubbed);
+      return;
+    }
+    const style = styler(process.stderr);
+    const [title, ...rest] = formatError(scrubbed, projectRoot()).split("\n");
     opts.logger.error(
-      opts.debug ? scrubbed : formatError(scrubbed, projectRoot()),
+      [`${style("red", "✗")} ${style("bold", title!)}`, ...rest].join("\n"),
     );
     return;
   }

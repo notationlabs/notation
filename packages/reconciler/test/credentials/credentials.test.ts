@@ -6,7 +6,7 @@ import {
   ResourceOperationPendingError,
   resource,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { isCreatingRecord } from "@notation/state";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";

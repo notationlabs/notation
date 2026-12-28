@@ -10,7 +10,7 @@ import {
   resource,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";

@@ -46,12 +46,12 @@ test("ids that join to the same text with a hyphen give different resource ids",
   expect(duplicateIds(graph)).toEqual([]);
   expect(graph.resources.map((resource) => resource.id)).toEqual(
     expect.arrayContaining([
-      "sqs-mapping:a:b-c",
-      "sqs-mapping:a-b:c",
-      "api-integration:a:b-c",
-      "api-integration:a-b:c",
-      "api-permission:a:b-c",
-      "api-permission:a-b:c",
+      "aws:sqs-mapping:a:b-c",
+      "aws:sqs-mapping:a-b:c",
+      "aws:api-integration:a:b-c",
+      "aws:api-integration:a-b:c",
+      "aws:api-permission:a:b-c",
+      "aws:api-permission:a-b:c",
     ]),
   );
 });

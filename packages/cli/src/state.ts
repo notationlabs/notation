@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  checkStoreCredentials,
   configPath,
   loadProject,
   NodeDurableRuntime,
@@ -14,6 +15,7 @@ import { bloodState } from "./blood-state";
 import { CliError, ExitCode } from "./cli-error";
 import { confirm } from "./confirm";
 import { isInteractive } from "./environment";
+import { rethrowCredentialProblem } from "./start";
 import { bloodStateFile, saveStateUrl } from "./state-url";
 import { redirectStdoutToStderr } from "./stdio";
 
@@ -84,6 +86,13 @@ export async function deployStateStore(
           if (file.endsWith(".blood") && error.code === "ENOENT") return "";
           throw error;
         });
+
+  // Deploy has already checked every provider that the app uses.
+  if (command === "state deploy") {
+    await checkStoreCredentials(deployment, store).catch(
+      rethrowCredentialProblem,
+    );
+  }
 
   if (interactive && !store.url) {
     const approved = await confirm(

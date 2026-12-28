@@ -54,6 +54,17 @@ export async function withoutChanges<T>(fn: () => T | Promise<T>): Promise<T> {
   }
 }
 
+const shown = new WeakSet<object>();
+
+/** Marks an error that the output of the run has already shown. */
+export function markShown(error: unknown): void {
+  if (typeof error === "object" && error !== null) shown.add(error);
+}
+
+export function wasShown(error: unknown): boolean {
+  return typeof error === "object" && error !== null && shown.has(error);
+}
+
 /** The exit code for an error that a command threw. */
 export function exitCodeOf(error: unknown): ExitCode {
   if (error instanceof CliError) return error.exitCode;

@@ -7,6 +7,7 @@ import {
   SchemaStructureError,
   assertRequiredOutputs,
   declareDetached,
+  displayParams,
   fillPhysicalNames,
   findCredentialMarkers,
   forEachOutputRef,
@@ -38,7 +39,11 @@ import {
 } from "../cycles";
 import { collectDependents } from "../dependency-graph";
 import { createBlocksDelete } from "../delete-cascade";
-import type { EmitStep, OperationLifecycleEvent } from "../events";
+import {
+  eventContext,
+  type EmitStep,
+  type OperationLifecycleEvent,
+} from "../events";
 import {
   resolveRecordClass,
   resolveResourceClass,
@@ -419,9 +424,10 @@ export async function* decideResource(
     yield* emit({
       level: "info",
       event: "reconciler.drift.detected",
+      ...eventContext(resource.group),
       resourceId: resource.id,
       resourceType: resource.type,
-      diff: action.patch,
+      diff: displayParams(resource.schema, action.patch),
     });
   }
 
@@ -758,6 +764,7 @@ async function* emitDecision(
   yield* emit({
     level: "info",
     event: "reconciler.deploy.decision",
+    ...eventContext(resource.group),
     resourceId: resource.id,
     resourceType: resource.type,
     decision: action.decision,
@@ -862,6 +869,8 @@ async function* applyAction(
         !opts.dryRun &&
         (!hasSameEdges(session.node, dependsOn) ||
           recorded.provider !== resource.provider ||
+          JSON.stringify(recorded.urls ?? []) !==
+            JSON.stringify(urlsFor(resource, recorded)) ||
           !sameGroup(recorded.group, resource.group))
       ) {
         yield* rewriteRecord(session, resource, dependsOn);
@@ -1433,9 +1442,17 @@ async function* assertCascadeAllowed(
         ) as DurableObject;
       },
     );
-    assertChangeAllowed(id, declared.rejectChange, record.params, params, {
-      replace: true,
-    });
+    assertChangeAllowed(
+      id,
+      declared.rejectChange,
+      record.params,
+      params,
+      {
+        replace: true,
+      },
+      undefined,
+      declared.schema,
+    );
   }
 }
 
@@ -1661,7 +1678,12 @@ async function* deleteRetiredInstances(
         resource: retired,
         deletion,
         dryRun: opts.dryRun,
-        emit: (event) => emit({ ...event, reason: "retired" }),
+        emit: (event) =>
+          emit(
+            event.event === "reconciler.operation.lifecycle"
+              ? { ...event, reason: "retired" }
+              : event,
+          ),
         maxOperationAttempts: opts.maxOperationAttempts,
         remove: () => {
           writing = true;
@@ -1784,6 +1806,7 @@ export async function* warnUnregistered(
   yield* emit({
     level: "warn",
     event: "reconciler.orphan-deletion.skipped",
+    ...eventContext(node.group),
     reason: "resource-type-not-registered",
     workflow,
     resourceId: node.id,
@@ -1806,6 +1829,8 @@ export function instantiateRecord(
   const resource = declareDetached(
     () => new Resource(node.id, { config: node.config }) as BaseResource,
   );
+  resource.id = node.id;
+  resource.group = node.group ?? null;
   resource.setOutput(node.output);
   return resource;
 }
@@ -1848,6 +1873,17 @@ function stateKey(
   return `state:${name}:${resource.id}${stage ? `:${stage}` : ""}${step.stateKey ? `:${step.stateKey}` : ""}`;
 }
 
+function urlsFor(
+  resource: BaseResource,
+  record: PersistedResourceState,
+): string[] {
+  if (record.lastOperation === "creating" || record.needsRead) return [];
+  return (
+    resource.publicUrls?.({ params: record.params, output: record.output }) ??
+    []
+  );
+}
+
 /**
  * State writes go through the workflow store, never through the state backend:
  * the store stamps the write with the step that made it, so the applied-step
@@ -1884,7 +1920,12 @@ function persistResourceState(
       // Does not run for a write that an earlier delivery made.
       () => {
         if (opts.lease.lost) throw holdLost(opts);
-        return withoutEmptyRetired(record);
+        const saved = withoutEmptyRetired(record);
+        if (!saved) return null;
+        const urls = urlsFor(resource, saved);
+        if (urls.length) return { ...saved, urls };
+        const { urls: _, ...rest } = saved;
+        return rest;
       },
     );
     if (!result.updated) {

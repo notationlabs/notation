@@ -16,22 +16,17 @@ const { deployApp, destroyApp } = vi.hoisted(() => ({
   destroyApp: vi.fn(async (_opts: AppOptions) => undefined),
 }));
 
-vi.mock("@notation/core", async (importOriginal) => {
-  const core = await importOriginal<typeof import("@notation/core")>();
-  return {
-    createLoggerReconcilerSubscriber: () => () => undefined,
-    createNdjsonEventEmitter: () => () => undefined,
-    deployApp,
-    destroyApp,
-    formatOverrides: core.formatOverrides,
-    parseCredentialTarget: core.parseCredentialTarget,
-    parseReplaceTarget: core.parseReplaceTarget,
-    shellQuote: core.shellQuote,
-    UnobtainableCredentialError: core.UnobtainableCredentialError,
-    ResourcesFailedError: core.ResourcesFailedError,
-    resolveDeploymentId: (d: Deployment) => `${d.app}:${d.stage}`,
-  };
-});
+vi.mock("@notation/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@notation/core")>()),
+  deployApp,
+  destroyApp,
+  prepareApp: async (deployment: Deployment, command: string) => ({
+    deployment,
+    command,
+    resources: [],
+    accounts: [],
+  }),
+}));
 vi.mock("../src/compile", () => ({ compile: vi.fn(async () => undefined) }));
 
 const { deploy, parseOverrides } = await import("../src/deploy");
@@ -50,7 +45,7 @@ describe.each([
     app.mockClear();
   });
 
-  it("starts a new execution and prints its ID before running it", async () => {
+  it("starts a new execution for each run", async () => {
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
     await run(deployment, { logger });
@@ -59,15 +54,6 @@ describe.each([
     const [first, second] = app.mock.calls.map(([opts]) => opts.executionId);
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(second).not.toBe(first);
-    expect(logger.info).toHaveBeenCalledWith(`Execution ID ${first}`);
-    // Printed before any provider work, so a crash still leaves the ID behind.
-    const printedAt =
-      logger.info.mock.invocationCallOrder[
-        logger.info.mock.calls.findIndex(
-          ([line]) => line === `Execution ID ${first}`,
-        )
-      ]!;
-    expect(printedAt).toBeLessThan(app.mock.invocationCallOrder[0]!);
   });
 
   it("passes a signal that SIGINT and SIGTERM abort", async () => {

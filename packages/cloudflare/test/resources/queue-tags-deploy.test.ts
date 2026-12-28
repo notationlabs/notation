@@ -202,7 +202,10 @@ const tagsOfQueue = () => tagsOf.get(queueId());
 it("plans the tags of a queue that doesn't exist yet, and then sets them once", async () => {
   expect(
     (await planOf()).map(({ id, decision }) => `${decision} ${id}`).sort(),
-  ).toEqual(["create queue:jobs", "create queue:jobs:tags"]);
+  ).toEqual([
+    "create cloudflare:queue-tags:queue:jobs:tags",
+    "create cloudflare:queue:queue:jobs",
+  ]);
 
   await run("deploy");
   await run("deploy");
@@ -288,7 +291,7 @@ it("deletes the tags before it replaces or destroys the queue", async () => {
   await run("deploy");
   calls.length = 0;
 
-  await run("deploy", { replace: "queue:jobs" });
+  await run("deploy", { replace: "cloudflare:queue:queue:jobs" });
   expect(writes()).toEqual([
     "DELETE tags",
     "DELETE queue",

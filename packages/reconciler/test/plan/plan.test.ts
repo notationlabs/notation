@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource } from "@notation/resource";
+import { resource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { decideAction, decideDriftAction } from "../../src/plan";
 

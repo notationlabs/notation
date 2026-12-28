@@ -99,13 +99,13 @@ Run [`notation plan`](../cli/plan.md) without `@<hash>` first to inspect the cha
 ::code-group
 
 ```sh [AWS]
-@pm.run("notation", "plan --stage prod --replace sqs-queue:orders")
-@pm.run("notation", "deploy --stage prod --replace sqs-queue:orders@3a7f9c12")
+@pm.run("notation", "plan --stage prod --replace aws:sqs-queue:orders")
+@pm.run("notation", "deploy --stage prod --replace aws:sqs-queue:orders@3a7f9c12")
 ```
 
 ```sh [Cloudflare (protected resource)]
-@pm.run("notation", "plan --stage prod --replace kv:cache")
-@pm.run("notation", "deploy --stage prod --replace kv:cache@8e4d1b20 --override-loss-protection kv:cache")
+@pm.run("notation", "plan --stage prod --replace cloudflare:kv-namespace:cache")
+@pm.run("notation", "deploy --stage prod --replace cloudflare:kv-namespace:cache@8e4d1b20 --override-loss-protection cloudflare:kv-namespace:cache")
 ```
 
 ::

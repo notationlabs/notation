@@ -56,7 +56,7 @@ import {
   type Decided,
 } from "./reconcile";
 import { obtainCredentials } from "./credentials";
-import { scopeStep, type DurableStepRunner } from "./step";
+import { scopeStep, reportOutcome, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -238,6 +238,15 @@ export async function* apply(
   // chained nodes. It is safe here because each node sets only its own
   // entry, and the map is read only after `step.dag` returns.
   const outcomes = new Map<string, ApplyOutcome>();
+  // A repair, rotation or second pass around a cycle can change the result
+  // after apply. Wait for the graph to settle for those resources.
+  const later = new Set(
+    graph.nodes
+      .filter(({ kind }) =>
+        ["full", "refresh", "repair", "obtain", "del-for"].includes(kind),
+      )
+      .map((node) => node.resourceId),
+  );
   yield* step.dag(
     "notation:apply",
     (node) => {
@@ -249,6 +258,18 @@ export async function* apply(
           node(graphNode.id, deps, async function* (results: ApplyOutcome[]) {
             const outcome = yield* run(graphNode, results);
             outcomes.set(graphNode.id, outcome);
+            const terminal =
+              graphNode.kind === "apply" && !later.has(graphNode.resourceId);
+            if (opts.reporter && (outcome.status === "failed" || terminal)) {
+              yield* reportOutcome(
+                step,
+                opts.reporter,
+                "apply",
+                graphNode.resourceId,
+                outcome,
+                graphNode.id,
+              );
+            }
             return outcome;
           }),
         );
@@ -272,8 +293,18 @@ export async function* apply(
     },
     { concurrency: opts.concurrency ?? DEFAULT_CONCURRENCY },
   );
+  const results = resourceOutcomes(graph, outcomes);
+  if (opts.reporter) {
+    for (const [id, result] of results) {
+      if (!resourceById.has(id) && result.status === "done") continue;
+      opts.reporter.record(id, result);
+      if (later.has(id) && result.status === "done") {
+        yield* reportOutcome(step, opts.reporter, "apply", id, result);
+      }
+    }
+  }
   throwIfFailed(
-    resourceOutcomes(graph, outcomes),
+    results,
     "deploy",
     "a resource that they need failed or was left as it is",
   );

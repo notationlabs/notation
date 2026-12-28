@@ -1,3 +1,4 @@
+import { resourceName } from "@notation/resource";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import * as v from "valibot";
@@ -51,7 +52,7 @@ export function trackRevision(
 ): Promise<string> {
   assertTrackKey(track);
   const key = track === "hmac" ? process.env[TRACK_KEY_VARIABLE]! : "";
-  const salt = JSON.stringify([scope.app, scope.stage, scope.id]);
+  const salt = JSON.stringify([scope.app, scope.stage, resourceName(scope.id)]);
   // The cache key holds a digest, and not the value or the track key.
   const cacheKey = crypto
     .createHash("sha256")

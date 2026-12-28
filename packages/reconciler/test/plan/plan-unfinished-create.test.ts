@@ -5,7 +5,7 @@
  * deploy then deletes the resource, so plan must show that as possible.
  */
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import { resource, ResourceNotFoundError } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";

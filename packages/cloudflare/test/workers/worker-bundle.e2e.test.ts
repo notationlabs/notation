@@ -238,7 +238,7 @@ describeE2e("worker()", () => {
     writeProject({ "/": "home", "/about": "about" });
 
     const plan = await project.plan();
-    for (const id of ["bundle:router", "worker:router"]) {
+    for (const id of ["build:bundle:router", "cloudflare:worker:router"]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "update" }),
       );

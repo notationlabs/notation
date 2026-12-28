@@ -4,7 +4,7 @@ import {
   credentialSourceResource,
   resource,
   type DurableObject,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";

@@ -61,9 +61,9 @@ describeE2e("R2Catalog", () => {
     expect(await catalogOf(lake)).toMatchObject({ status: "active" });
     expect(await catalogOf(theirs)).toBeUndefined();
     expect(await decisions()).toEqual({
-      "bucket:lake": "noop",
-      "bucket:theirs": "noop",
-      "catalog:lake": "noop",
+      "cloudflare:r2-bucket:bucket:lake": "noop",
+      "cloudflare:r2-bucket:bucket:theirs": "noop",
+      "cloudflare:r2-catalog:catalog:lake": "noop",
     });
   });
 

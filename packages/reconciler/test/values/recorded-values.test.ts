@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, ResourceOperationPendingError } from "@notation/resource";
+import { resource, ResourceOperationPendingError } from "../helpers/resources";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {

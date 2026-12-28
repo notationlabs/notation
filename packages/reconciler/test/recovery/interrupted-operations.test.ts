@@ -5,7 +5,7 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/in-memory-runtime";
 

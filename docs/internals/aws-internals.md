@@ -37,7 +37,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 The message of each error is AWS's message. The error's `metadata` holds the details of the call: `provider`, `service`, `call`, `command`, `status` and `code`, without `status` and `code` when no answer arrived. When an operation fails, the reconciler reads the details with `errorMetadata` from `@notation/blueprints-core` and prints them below the message:
 
 ```
-✗ delete lambda:orders:log-group aws/lambda/LambdaLogGroup
+✗ delete aws:lambda:orders:log-group aws/lambda/LambdaLogGroup
     AwsNetworkError: connect ETIMEDOUT
     AWS cloudwatch-logs DeleteLogGroupCommand
 ```
@@ -120,23 +120,23 @@ Each high-level construct populates deterministic child resource IDs in state (`
 
 | Child ID | Resource |
 | :--- | :--- |
-| `lambda:<id>` | `aws.lambda.LambdaFunction` |
-| `lambda:<id>:role` | `aws.lambda.LambdaIamRole` |
-| `lambda:<id>:role-policy` | `aws.lambda.LambdaRolePolicy` |
-| `lambda:<id>:log-group` | `aws.lambda.LambdaLogGroup` |
-| `lambda:<id>:zip` | `std.fs.Zip` or `std.fs.File` |
-| `lambda:<id>:concurrency` | `aws.lambda.LambdaFunctionConcurrency` |
+| `aws:lambda:<id>` | `aws.lambda.LambdaFunction` |
+| `aws:lambda:<id>:role` | `aws.lambda.LambdaIamRole` |
+| `aws:lambda:<id>:role-policy` | `aws.lambda.LambdaRolePolicy` |
+| `aws:lambda:<id>:log-group` | `aws.lambda.LambdaLogGroup` |
+| `std:lambda:<id>:zip` | `std.fs.Zip` or `std.fs.File` |
+| `aws:lambda:<id>:concurrency` | `aws.lambda.LambdaFunctionConcurrency` |
 
-`lambda:<id>:log-group` defaults to `retentionInDays: 30`. Its `logGroupName` is a `physicalName` param with the prefix `/aws/lambda/`, so deploy generates the name before the function exists, and a recorded name is kept. `lambda:<id>:role-policy` always holds a statement that grants `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`.
+`aws:lambda:<id>:log-group` defaults to `retentionInDays: 30`. Its `logGroupName` is a `physicalName` param with the prefix `/aws/lambda/`, so deploy generates the name before the function exists, and a recorded name is kept. `aws:lambda:<id>:role-policy` always holds a statement that grants `logs:CreateLogStream` and `logs:PutLogEvents` on the log group, and other code adds statements with `group.policy.contribute()`.
 
 The function depends on the log group through `LoggingConfig.LogGroup`, and on the policy through `dependOn`. Each line lists a resource and the resources it depends on:
 
 ```
-lambda:<id>:role-policy -> lambda:<id>:role, lambda:<id>:log-group
-lambda:<id>             -> lambda:<id>:role, lambda:<id>:zip, lambda:<id>:log-group, lambda:<id>:role-policy
+aws:lambda:<id>:role-policy -> aws:lambda:<id>:role, aws:lambda:<id>:log-group
+aws:lambda:<id>             -> aws:lambda:<id>:role, std:lambda:<id>:zip, aws:lambda:<id>:log-group, aws:lambda:<id>:role-policy
 ```
 
-So deploy creates the log group and the policy before the function, and destroy deletes the function first. An execution environment that starts before the function can write to its log group drops its logs for as long as it runs. The role doesn't grant `logs:CreateLogGroup`, because with it, a function's logs that are delivered after destroy can create the log group again. `lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `lambda:<id>:concurrency` is registered only when `concurrency` is set.
+So deploy creates the log group and the policy before the function, and destroy deletes the function first. An execution environment that starts before the function can write to its log group drops its logs for as long as it runs. The role doesn't grant `logs:CreateLogGroup`, because with it, a function's logs that are delivered after destroy can create the log group again. `std:lambda:<id>:zip` uses `std.fs.Zip` for `code.type === "file"`, `std.fs.File` for `code.type === "zip"`, and is omitted for `BundleLike` inputs. `aws:lambda:<id>:concurrency` is registered only when `concurrency` is set.
 
 ### API Gateway child resources
 
@@ -144,21 +144,21 @@ API Gateway constructs (`packages/aws/src/api-gateway/`) register these child re
 
 | Child ID | Resource |
 | :--- | :--- |
-| `api:<apiId>` | `aws.apiGateway.Api` |
-| `api:<apiId>:stage` | `aws.apiGateway.Stage` |
-| `api-authorizer:<apiId>:<authId>` | `aws.apiGateway.RouteAuth` |
-| `api-route:<apiId>:<METHOD> <path>` | `aws.apiGateway.Route` |
-| `api-integration:<apiId>:<lambdaId>` | `aws.apiGateway.LambdaIntegration` |
-| `api-permission:<apiId>:<lambdaId>` | `aws.lambda.LambdaPermission` |
+| `aws:api:<apiId>` | `aws.apiGateway.Api` |
+| `aws:api:<apiId>:stage` | `aws.apiGateway.Stage` |
+| `aws:api-authorizer:<apiId>:<authId>` | `aws.apiGateway.RouteAuth` |
+| `aws:api-route:<apiId>:<METHOD> <path>` | `aws.apiGateway.Route` |
+| `aws:api-integration:<apiId>:<lambdaId>` | `aws.apiGateway.LambdaIntegration` |
+| `aws:api-permission:<apiId>:<lambdaId>` | `aws.lambda.LambdaPermission` |
 
-`api:<apiId>` uses `ProtocolType: "HTTP"`, and `api:<apiId>:stage` configures `StageName: "$default"` with `AutoDeploy: true`. `api-integration:<apiId>:<lambdaId>` and `api-permission:<apiId>:<lambdaId>` are added on `lambdaGroup` via `addOnce`.
+`aws:api:<apiId>` uses `ProtocolType: "HTTP"`, and `aws:api:<apiId>:stage` configures `StageName: "$default"` with `AutoDeploy: true`. `aws:api-integration:<apiId>:<lambdaId>` and `aws:api-permission:<apiId>:<lambdaId>` are added on `lambdaGroup` via `addOnce`.
 
 ### SQS child resources
 
 `QueueGroup` (`packages/aws/src/sqs/queue.ts`) registers these child resources:
 
-- **`sqs-queue:<queueId>`** – `aws.sqs.Queue`
-- **`sqs-mapping:<queueId>:<lambdaId>`** – `aws.lambda.LambdaEventSourceMapping` (added to the `QueueGroup` by `"~subscribe"`, depending on `lambdaGroup.policy`)
+- **`aws:sqs-queue:<queueId>`** – `aws.sqs.Queue`
+- **`aws:sqs-mapping:<queueId>:<lambdaId>`** – `aws.lambda.LambdaEventSourceMapping` (added to the `QueueGroup` by `"~subscribe"`, depending on `lambdaGroup.policy`)
 
 ### EventBridge child resources
 
@@ -166,12 +166,12 @@ EventBridge constructs (`packages/aws/src/event-bridge/`) register these child r
 
 | Child ID | Resource |
 | :--- | :--- |
-| `eventbridge-bus:<busId>` | `aws.eventBridge.EventBus` |
+| `aws:eventbridge-bus:<busId>` | `aws.eventBridge.EventBus` |
 | `eventbridge-default-bus` | `aws.eventBridge.DefaultEventBus` |
-| `eventbridge-pattern-rule:<ruleId>` | `aws.eventBridge.EventBridgeRule` |
-| `eventbridge-pattern-permission:<ruleId>` | `aws.lambda.LambdaPermission` |
-| `eventbridge-rule:<scheduleId>` | `aws.eventBridge.EventBridgeRule` |
-| `eventbridge-permission:<scheduleId>` | `aws.lambda.LambdaPermission` |
+| `aws:eventbridge-pattern-rule:<ruleId>` | `aws.eventBridge.EventBridgeRule` |
+| `aws:eventbridge-pattern-permission:<ruleId>` | `aws.lambda.LambdaPermission` |
+| `aws:eventbridge-rule:<scheduleId>` | `aws.eventBridge.EventBridgeRule` |
+| `aws:eventbridge-permission:<scheduleId>` | `aws.lambda.LambdaPermission` |
 
 `eventbridge-default-bus` sets `Name: "default"` and is deduplicated per collection. Pattern rules (`rule()` and `eventBridge.bind().defineRule()`) and schedules (`schedule()` and `eventBridge.defineSchedule()`) each add their `LambdaPermission` child onto `lambdaGroup`.
 

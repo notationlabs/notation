@@ -84,9 +84,13 @@ it("deploys compiled infra from fresh processes using only the provider's data",
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      expect(events.map((e) => [e.resourceId, e.decision])).toEqual([
-        ["config", "noop"],
-        ["theme", decision],
+      expect(
+        events
+          .filter((e) => e.event === "reconciler.deploy.decision")
+          .map((e) => [e.resourceId, e.decision]),
+      ).toEqual([
+        ["cloudflare:kv-namespace:config", "noop"],
+        ["cloudflare:kv-value:theme", decision],
       ]);
       expect(existsSync(join(cwd, ".notation/workflows.db"))).toBe(false);
     }
@@ -110,7 +114,14 @@ it("deploys compiled infra from fresh processes using only the provider's data",
     writeFileSync(join(cwd, "infra/main.ts"), "export {};");
     const empty = run("deploy", "--json");
     expect(empty.status, empty.stderr).toBe(0);
-    expect(empty.stdout).toBe("");
+    const events = empty.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events).toMatchObject([
+      { event: "reconciler.run.started", total: 0 },
+      { event: "reconciler.run.finished", status: "ok", resources: [] },
+    ]);
     writeFileSync(join(cwd, "infra/main.ts"), "invalid syntax");
 
     for (const command of ["destroy", "plan", "dashboard"]) {

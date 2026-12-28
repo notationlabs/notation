@@ -7,7 +7,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type ResourceType,
-} from "@notation/resource";
+} from "./helpers/resources";
 import type { StateNode } from "@notation/state";
 import {
   createResourceOperation,

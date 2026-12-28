@@ -194,8 +194,8 @@ describeE2e("Workflow", () => {
     const before = await versionsOf(orders);
 
     expect(await decisions()).toMatchObject({
-      "worker:api": "noop",
-      "workflow:orders": "noop",
+      "cloudflare:worker:api": "noop",
+      "cloudflare:workflow:orders": "noop",
     });
     await project.notation("deploy");
 
@@ -208,12 +208,16 @@ describeE2e("Workflow", () => {
     const [script] = await project.workerNames();
     writeWorker("v2");
 
-    expect(await decisions()).toMatchObject({ "workflow:orders": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:workflow:orders": "update",
+    });
     await project.notation("deploy");
 
     expect(await versionIds(script!)).toHaveLength(2);
     expect(await versionsOf(orders)).toHaveLength(2);
-    expect(await decisions()).toMatchObject({ "workflow:orders": "noop" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:workflow:orders": "noop",
+    });
   });
 
   it("clears the settings that are removed from code", async () => {

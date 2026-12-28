@@ -292,6 +292,6 @@ export async function readHolder(
     durable.deploymentHoldStore,
     deploymentId,
   );
-  const { holder } = (await hold.get()).state;
+  const holder = durable.deploymentHolder((await hold.get()).state);
   return typeof holder === "string" ? holder : (holder?.executionId ?? null);
 }

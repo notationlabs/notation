@@ -10,7 +10,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { expect, it } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { deployScenario, type Scenario } from "../helpers/fake-cloud";

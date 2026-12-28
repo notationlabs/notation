@@ -4,7 +4,7 @@ import {
   SchemaStructureError,
   ValueValidationError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -285,6 +285,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual({
       level: "warn",
+      at: expect.any(String),
       event: "reconciler.read.invalid-value",
       resourceId: "fn",
       resourceType: Fn.type,
@@ -323,6 +324,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual(
       expect.objectContaining({
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "role",
         field: "boundary",
@@ -358,6 +360,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual(
       expect.objectContaining({
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         field: "memory",

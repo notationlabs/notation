@@ -80,29 +80,53 @@ export type ResourceRecord = v.InferOutput<typeof resourceRecordSchema>;
  * record, so a read that creates the store records nothing.
  */
 export const resourceStateStore = defineStore(
+  "notation/resource-state-v2",
+  v.nullable(resourceRecordSchema),
+  { initial: () => null },
+);
+
+export const legacyResourceStore = defineStore(
   "notation/resource-state",
   v.nullable(resourceRecordSchema),
   { initial: () => null },
 );
 
-/**
- * The execution that holds a deployment, and the time its lease ends, in
- * milliseconds since the epoch. See `keepDeploymentHold`.
- */
+// The old CLI lists this store along with the records and refuses a record
+// without a provider before it runs the plan or deploy.
+export const idFormatStore = defineStore(
+  legacyResourceStore.name,
+  v.nullable(
+    v.object({
+      id: v.literal("Notation state v2 (upgrade the CLI)"),
+      format: v.literal(2),
+      phase: v.picklist(["copying", "cleaning", "ready"]),
+    }),
+  ),
+  { initial: () => null },
+);
+
+const leaseSchema = v.object({
+  executionId: v.string(),
+  expiresAt: v.number(),
+});
+
+// An old deploy can already be waiting when we upgrade. Without a holder
+// field its lease check fails before it can acquire the deployment.
 export const deploymentHoldStore = defineStore(
   "notation/deployment-hold",
-  v.object({
-    holder: v.nullable(
-      v.union([
-        v.object({ executionId: v.string(), expiresAt: v.number() }),
-        // The format before leases: the ID of the holding execution. It is
-        // read as an expired lease.
-        v.string(),
-      ]),
-    ),
-  }),
+  v.union([
+    v.object({ version: v.literal(2), lease: v.nullable(leaseSchema) }),
+    v.object({ holder: v.nullable(v.union([leaseSchema, v.string()])) }),
+  ]),
   { initial: () => ({ holder: null }) },
 );
+
+export function deploymentHolder(state: DeploymentHoldState) {
+  if ("holder" in state) return state.holder;
+  if (state.version !== 2)
+    throw new Error("Unsupported deployment hold version");
+  return state.lease;
+}
 
 /**
  * The last execution whose apply graph finished in a deployment, and how
