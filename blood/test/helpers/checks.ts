@@ -30,6 +30,10 @@ export function recordedInventory(records: StateRecord[]): string[] {
           return `namespace ${output.NamespaceId}`;
         case "cloudflare/kv/KVValue":
           return `key ${output.NamespaceId} ${output.Key}`;
+        case "cloudflare/queues/QueueTags":
+          return `queue tags ${output.QueueId}`;
+        case "cloudflare/queues/QueueConsumer":
+          return `consumer ${output.ConsumerId}`;
         case "cloudflare/queues/Queue":
           return `queue ${output.QueueId}`;
         case "cloudflare/r2/R2Bucket":

@@ -35,6 +35,36 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("queues") {
+        let jobs = notation.cloudflare.queue(id: "queue:jobs", name: setting(edits, "name") ?? "inventory-jobs")
+        if has(edits, "tags") {
+            jobs.tags("tags:jobs", [("team", setting(edits, "team") ?? "shop")])
+        }
+        if edits.contains("duplicate") { jobs.tags("tags:other", [("team", "other")]) }
+        if has(edits, "consumer") {
+            let options = notation.cloudflare.QueueConsumerOptions { target: .HttpPull }
+            if edits.contains("pull") {
+                options.visibility_timeout_ms = .Some(number(edits, "timeout", 12000))
+            } else {
+                options.target = .Script(setting(edits, "script") ?? "inventory-worker")
+                if edits.contains("limits") {
+                    options.max_concurrency = .Some(2)
+                    options.max_wait_time_ms = .Some(0)
+                }
+            }
+            if edits.contains("limits") {
+                options.batch_size = .Some(5)
+                options.retry_delay = .Some(9)
+                options.max_retries = .Some(0)
+            }
+            if edits.contains("dead") {
+                let failed = notation.cloudflare.queue(id: "queue:failed", name: "inventory-failed")
+                options.dead_letter_queue = .Some(.Queue(failed))
+            }
+            let _ = jobs.consumer("consumer:jobs", options)
+        }
+        return
+    }
     if edits.contains("d1") {
         let db = notation.cloudflare.d1_database(
             id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",

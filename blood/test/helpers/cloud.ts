@@ -25,6 +25,14 @@ type Database = {
   read_replication: { mode: string };
 };
 type Namespace = { title: string; keys: Map<string, string> };
+type Consumer = {
+  consumer_id: string;
+  queue_id: string;
+  type: "worker" | "http_pull";
+  script?: string;
+  dead_letter_queue?: string;
+  settings: Record<string, number>;
+};
 type Queue = { queue_name: string; settings: Record<string, unknown> };
 
 const json = (value: unknown, status = 200): Reply => ({
@@ -50,6 +58,8 @@ export class FakeCloud {
   readonly databases = new Map<string, Database>();
   readonly databaseTags = new Map<string, Record<string, string>>();
   readonly namespaces = new Map<string, Namespace>();
+  readonly consumers = new Map<string, Consumer>();
+  readonly queueTags = new Map<string, Record<string, string>>();
   readonly queues = new Map<string, Queue>();
   readonly buckets = new Map<string, { storage_class: string }>();
   readonly requests: CloudRequest[] = [];
@@ -133,6 +143,8 @@ export class FakeCloud {
       databaseTags: other.databaseTags,
       namespaces: other.namespaces,
       queues: other.queues,
+      queueTags: other.queueTags,
+      consumers: other.consumers,
       buckets: other.buckets,
     });
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
@@ -140,6 +152,8 @@ export class FakeCloud {
     for (const [id, item] of from.databases) this.databases.set(id, item);
     for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
+    for (const [id, item] of from.queueTags) this.queueTags.set(id, item);
+    for (const [id, item] of from.consumers) this.consumers.set(id, item);
     for (const [id, item] of from.queues) this.queues.set(id, item);
     for (const [name, item] of from.buckets) this.buckets.set(name, item);
     this.#ids = other.#ids;
@@ -173,6 +187,8 @@ export class FakeCloud {
       ]),
       ...[...this.databases.keys()].map((id) => `database ${id}`),
       ...[...this.databaseTags.keys()].map((id) => `database tags ${id}`),
+      ...[...this.queueTags.keys()].map((id) => `queue tags ${id}`),
+      ...[...this.consumers.values()].map((c) => `consumer ${c.consumer_id}`),
       ...[...this.queues.keys()].map((id) => `queue ${id}`),
       ...[...this.buckets.keys()].map((name) => `bucket ${name}`),
     ].sort();
@@ -314,13 +330,14 @@ export class FakeCloud {
     if (path === "/tags") {
       const type = input.resource_type ?? query.get("resource_type");
       const id = input.resource_id ?? query.get("resource_id");
-      if (type !== "d1_database" || !id) return undefined;
+      if (!["d1_database", "queue"].includes(type) || !id) return undefined;
+      const tags = type === "queue" ? this.queueTags : this.databaseTags;
       if (method === "DELETE") {
-        this.databaseTags.delete(id);
+        tags.delete(id);
         return { status: 204, body: "" };
       }
       if (method === "PUT") {
-        const expected = this.databaseTags.has(id) ? undefined : "v1:empty";
+        const expected = tags.has(id) ? undefined : "v1:empty";
         if (incoming.headers["if-match"] !== expected) {
           return cloudflareError(
             412,
@@ -328,17 +345,20 @@ export class FakeCloud {
             "ETag mismatch: resource has been modified",
           );
         }
-        this.databaseTags.set(id, input.tags);
+        tags.set(id, input.tags);
       }
       return result({
         id,
         type,
         name: "",
-        tags: this.databaseTags.get(id) ?? {},
-        etag: this.databaseTags.has(id) ? "v1:tagged" : "v1:empty",
+        tags: tags.get(id) ?? {},
+        etag: tags.has(id) ? "v1:tagged" : "v1:empty",
       });
     }
     if (parts[0] === "queues") {
+      if (parts[1] && parts[2] === "consumers") {
+        return this.#consumerCall(method, parts[1], parts[3], input);
+      }
       return this.#queueCall(method, parts[1], query, input);
     }
     if (path.startsWith("/r2/buckets")) {
@@ -461,6 +481,67 @@ export class FakeCloud {
     return result({});
   }
 
+  #consumerCall(
+    method: string,
+    queueId: string,
+    id: string | undefined,
+    input: any,
+  ): Reply | undefined {
+    const queue = this.queues.get(queueId);
+    if (!queue) {
+      return cloudflareError(
+        404,
+        11000,
+        `Queue '${queueId}' not found. Please verify it exists and try again.`,
+      );
+    }
+    const found = this.consumers.get(queueId);
+    if (id && found?.consumer_id !== id) {
+      return cloudflareError(
+        404,
+        11006,
+        `Queue consumer '${id}' not found. Please make sure it exists and try again.`,
+      );
+    }
+    if (method === "GET") return result(id ? found : found ? [found] : []);
+    if (method === "DELETE" && id) {
+      this.consumers.delete(queueId);
+      return result({});
+    }
+    if (method === "POST" && found) {
+      return cloudflareError(
+        400,
+        11004,
+        `Queue '${queue.queue_name}' (UUID '${queueId}') already has a consumer.`,
+      );
+    }
+    if (method !== (id ? "PUT" : "POST")) return undefined;
+    const worker = input.type === "worker";
+    if (
+      worker !== !!input.script_name ||
+      (found && found.type !== input.type)
+    ) {
+      return cloudflareError(400, 11003, "Invalid consumer type or script");
+    }
+    const consumer: Consumer = {
+      queue_id: queueId,
+      consumer_id: id ?? (++this.#ids).toString(16).padStart(32, "0"),
+      type: input.type,
+      script: found?.script ?? input.script_name,
+      dead_letter_queue: input.dead_letter_queue,
+      settings: {
+        batch_size: 10,
+        max_retries: 3,
+        retry_delay: 0,
+        max_wait_time_ms: 5000,
+        ...(!worker && { visibility_timeout_ms: 30000 }),
+        ...input.settings,
+      },
+    };
+    this.consumers.set(queueId, consumer);
+    return result(consumer);
+  }
+
   #queueCall(
     method: string,
     id: string | undefined,
@@ -490,7 +571,7 @@ export class FakeCloud {
         );
       }
       if (taken) return cloudflareError(409, 11009, "Queue name is taken");
-      const created = `queue-${++this.#ids}`;
+      const created = (++this.#ids).toString(16).padStart(32, "0");
       this.queues.set(created, input);
       return result(show(created, input));
     }
@@ -507,6 +588,12 @@ export class FakeCloud {
       this.queues.set(id, input);
       return result(show(id, input));
     }
+    for (const consumer of this.consumers.values()) {
+      if (consumer.dead_letter_queue === found.queue_name) {
+        return cloudflareError(400, 11005, "Queue is a dead-letter queue");
+      }
+    }
+    this.consumers.delete(id);
     this.queues.delete(id);
     return result({});
   }
