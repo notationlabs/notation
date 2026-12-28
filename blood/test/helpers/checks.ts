@@ -22,6 +22,10 @@ export function recordedInventory(records: StateRecord[]): string[] {
           return `sqs ${output.QueueUrl}`;
         case "aws/eventBridge/EventBus":
           return `bus ${output.Name}`;
+        case "cloudflare/d1/D1Database":
+          return `database ${output.DatabaseId}`;
+        case "cloudflare/d1/D1DatabaseTags":
+          return `database tags ${output.DatabaseId}`;
         case "cloudflare/kv/KVNamespace":
           return `namespace ${output.NamespaceId}`;
         case "cloudflare/kv/KVValue":

@@ -35,6 +35,21 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("d1") {
+        let db = notation.cloudflare.d1_database(
+            id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",
+            jurisdiction: if edits.contains("eu") { .Some(.Eu) } else { .None },
+            primary_location_hint: if edits.contains("weur") { .Some(.Weur) } else { .None },
+            read_replication_mode: if edits.contains("replicas") { .Some(.Auto) } else { .None },
+        )
+        if has(edits, "tags") {
+            db.tags("tags:orders", [("team", setting(edits, "team") ?? "shop")])
+        }
+        if edits.contains("duplicate") {
+            db.tags("tags:other", [("team", "other")])
+        }
+        return
+    }
     if has(edits, "jobs") {
         let fifo: Option<bool> = if edits.contains("fifo") { .Some(true) } else { .None }
         let failed = notation.aws.queue<str>(id: "failed", fifo: fifo)

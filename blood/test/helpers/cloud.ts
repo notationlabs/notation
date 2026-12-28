@@ -18,6 +18,12 @@ type Interception = {
   then: () => void;
 };
 
+type Database = {
+  uuid: string;
+  name: string;
+  jurisdiction?: string;
+  read_replication: { mode: string };
+};
 type Namespace = { title: string; keys: Map<string, string> };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
 
@@ -41,6 +47,8 @@ const awsError = (type: string, message: string) =>
 export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
   readonly buses = new Set<string>();
+  readonly databases = new Map<string, Database>();
+  readonly databaseTags = new Map<string, Record<string, string>>();
   readonly namespaces = new Map<string, Namespace>();
   readonly queues = new Map<string, Queue>();
   readonly buckets = new Map<string, { storage_class: string }>();
@@ -121,12 +129,16 @@ export class FakeCloud {
     const from = structuredClone({
       sqs: other.sqs,
       buses: other.buses,
+      databases: other.databases,
+      databaseTags: other.databaseTags,
       namespaces: other.namespaces,
       queues: other.queues,
       buckets: other.buckets,
     });
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
     for (const name of from.buses) this.buses.add(name);
+    for (const [id, item] of from.databases) this.databases.set(id, item);
+    for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
     for (const [id, item] of from.queues) this.queues.set(id, item);
     for (const [name, item] of from.buckets) this.buckets.set(name, item);
@@ -159,6 +171,8 @@ export class FakeCloud {
         `namespace ${id}`,
         ...[...keys.keys()].map((key) => `key ${id} ${key}`),
       ]),
+      ...[...this.databases.keys()].map((id) => `database ${id}`),
+      ...[...this.databaseTags.keys()].map((id) => `database tags ${id}`),
       ...[...this.queues.keys()].map((id) => `queue ${id}`),
       ...[...this.buckets.keys()].map((name) => `bucket ${name}`),
     ].sort();
@@ -294,11 +308,88 @@ export class FakeCloud {
       return this.#kvCall(method, parts.slice(3), query, incoming, body);
     }
     const input = body.length ? JSON.parse(body.toString()) : {};
+    if (path.startsWith("/d1/database")) {
+      return this.#databaseCall(method, parts[2], input);
+    }
+    if (path === "/tags") {
+      const type = input.resource_type ?? query.get("resource_type");
+      const id = input.resource_id ?? query.get("resource_id");
+      if (type !== "d1_database" || !id) return undefined;
+      if (method === "DELETE") {
+        this.databaseTags.delete(id);
+        return { status: 204, body: "" };
+      }
+      if (method === "PUT") {
+        const expected = this.databaseTags.has(id) ? undefined : "v1:empty";
+        if (incoming.headers["if-match"] !== expected) {
+          return cloudflareError(
+            412,
+            1019,
+            "ETag mismatch: resource has been modified",
+          );
+        }
+        this.databaseTags.set(id, input.tags);
+      }
+      return result({
+        id,
+        type,
+        name: "",
+        tags: this.databaseTags.get(id) ?? {},
+        etag: this.databaseTags.has(id) ? "v1:tagged" : "v1:empty",
+      });
+    }
     if (parts[0] === "queues") {
       return this.#queueCall(method, parts[1], query, input);
     }
     if (path.startsWith("/r2/buckets")) {
       return this.#bucketCall(method, parts[2], incoming, input);
+    }
+    return undefined;
+  }
+
+  #databaseCall(
+    method: string,
+    id: string | undefined,
+    input: any,
+  ): Reply | undefined {
+    const named = (name: string) =>
+      [...this.databases.values()].find((db) => db.name === name);
+    if (method === "POST" && !id) {
+      if (named(input.name)) {
+        return cloudflareError(
+          409,
+          7502,
+          `Database with name: '${input.name}' already exists`,
+        );
+      }
+      const uuid = `01234567-89ab-cdef-0123-${String(++this.#ids).padStart(12, "0")}`;
+      const db = {
+        uuid,
+        name: input.name,
+        jurisdiction: input.jurisdiction,
+        read_replication: input.read_replication ?? { mode: "disabled" },
+      };
+      this.databases.set(uuid, db);
+      return result(db);
+    }
+    if (!id) return undefined;
+    const db = this.databases.get(id) ?? named(id);
+    if (!db) {
+      return cloudflareError(
+        404,
+        7404,
+        `The database ${id} could not be found`,
+      );
+    }
+    if (method === "GET") return result(db);
+    if (method === "PUT") {
+      db.read_replication = input.read_replication;
+      return result(db);
+    }
+    if (method === "DELETE") {
+      // Cloudflare retains tags even after deleting a database.
+      this.databases.delete(db.uuid);
+      return result(null);
     }
     return undefined;
   }
