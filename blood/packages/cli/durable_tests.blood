@@ -16,3 +16,36 @@ test "AWS dates stay dates and only undefined members disappear" {
     let result = from_durable(to_durable(notation.value(values)))
     assert result.encode() == r#"{"created":{"$type":"date","value":"2026-12-24T11:26:21.987Z"}}"#
 }
+
+test "record fields keep undefined values while optional metadata can be undefined" {
+    let missing = std.json.Value.parse(r#"{"$type":"undefined"}"#)?
+    let fields = one_param("missing", missing)
+    let record = test_record("queue", 1)
+    record.config = fields.clone()
+    record.params = fields.clone()
+    record.output = fields.clone()
+    let wire = notation.members(notation.value(record))
+    wire.insert("pendingUpdate", missing.clone())
+    wire.insert("needsRead", missing.clone())
+    wire.insert("driver", missing.clone())
+    let saved = read_record(notation.value(wire).encode())?
+    assert saved.pending_update.is_none()
+    assert !saved.needs_read
+    let result = to_durable(record_value(saved))
+    assert notation.at(result, "config.missing") == missing
+    assert notation.at(result, "params.missing") == missing
+    assert notation.at(result, "output.missing") == missing
+    assert notation.at(result, "driver") == missing
+}
+
+test "a driver can name fields $$type and extra on the record and on a retired instance" {
+    let record = notation.members(notation.value(test_record("queue", 1)))
+    record.insert("$$type", notation.value("date"))
+    record.insert("extra", notation.value("current"))
+    let old = std.json.Value.parse(r#"{"$type":"object","value":{"$type":"object","extra":7,"params":{},"config":{},"output":{},"dependsOn":[],"retiredAt":"then"}}"#)?
+    let retired: Vec<std.json.Value> = [old]
+    record.insert("retired", notation.value(retired))
+    let wire = literal_object(notation.value(record))
+    let saved = decode_record(wire)?
+    assert notation.same(record_value(saved), wire)
+}

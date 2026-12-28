@@ -72,9 +72,9 @@ export async function serveState(
   async function answer(request: StateRequest) {
     if (request.op === "records") {
       await lease?.assertHeld();
-      return {
-        records: records ? [...records.values()] : await state.values(),
-      };
+      const nodes = records ? [...records.values()] : await state.values();
+      // Blood writes back unknown fields. Only this client uses the store version.
+      return { records: nodes.map(({ version: _, ...record }) => record) };
     }
     if (request.op === "lock") {
       await lock();

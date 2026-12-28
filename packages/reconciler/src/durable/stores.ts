@@ -74,6 +74,29 @@ const resourceRecordSchema = v.objectWithRest(
 
 export type ResourceRecord = v.InferOutput<typeof resourceRecordSchema>;
 
+/** A completed mutation builds a fresh record without the driver's fields. */
+export function recordForWrite(
+  previous: ResourceRecord | null,
+  next: PersistedResourceState,
+): PersistedResourceState {
+  const record = { ...next };
+  // An omitted list keeps the retired instances. An empty list clears them.
+  record.retired ??= previous?.retired;
+  if (!record.retired?.length) delete record.retired;
+  if (!previous) return record;
+  for (const name of Object.keys(previous)) {
+    // The group object replaced these positional identifiers.
+    if (name === "groupId" || name === "groupType") continue;
+    if (
+      !Object.hasOwn(resourceRecordSchema.entries, name) &&
+      !Object.hasOwn(next, name)
+    ) {
+      record[name] = previous[name];
+    }
+  }
+  return record;
+}
+
 /**
  * Every store operation creates a missing store from `initial`, including a
  * read from outside a workflow. A `null` state means the resource has no

@@ -1,0 +1,84 @@
+namespace notation.cli
+
+priv fn refuse_keys(keys: Vec<str>) needs { Lab } {
+    let world = Lab.world()
+    world.refused_keys = keys.clone()
+    Lab.put(world)
+    arm(.None)
+}
+
+test "destroy promotes the oldest survivor and retries only the refused deletes" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("a", .Opaque, [])]
+        assert settle(app) == ""
+        for generation in 1..4 {
+            app[0].path = generation
+            refuse_keys(["id-1", "id-2", "id-3"])
+            assert run_deploy(app).contains("cannot delete id-1")
+            assert Lab.world().records[0].retired.len() == generation
+            assert untracked(Lab.world()).is_empty()
+        }
+        refuse_keys(["id-1", "id-3"])
+        let failure = run_destroy(app)
+        assert failure.contains("cannot delete id-1") && failure.contains("cannot delete id-3")
+        let world = Lab.world()
+        assert [thing.key.clone() for thing in world.things] == ["id-1", "id-3"]
+        assert world.records[0].output.get_cloned("Id") == .Some(notation.value("id-1"))
+        assert world.records[0].retired.len() == 1
+        assert untracked(world).is_empty()
+        refuse_keys([])
+        assert run_destroy(app) == ""
+        assert Lab.world().things.is_empty() && Lab.world().records.is_empty()
+    }
+}
+
+test "a promoted instance loses the optional link that an interrupted update added" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Opaque, [.Given])
+        Lab.put(world)
+        let app: Vec<Part> = [part("target", .Given, []), part("a", .Opaque, [])]
+        assert settle(app) == ""
+        app[1].uses = [link("target")]
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy(app).is_empty()
+        assert Lab.world().calls == ["update a"]
+        app[1].uses = []
+        app[1].path = 1
+        refuse_keys(["id-2"])
+        assert run_deploy(app).contains("cannot delete id-2")
+        assert missing_edges(Lab.world()).is_empty()
+        assert run_destroy(app).contains("cannot delete id-2")
+        assert Lab.world().things.len() == 2
+        assert missing_edges(Lab.world()).is_empty()
+        refuse_keys([])
+        let original: Vec<Part> = [part("a", .Opaque, [])]
+        assert deploy_code(code_of(original), DeployOptions { detect_drift: false, concurrency: 1 }) == ""
+        assert Lab.world().calls == ["update a", "delete target"]
+        assert Lab.world().mistakes.is_empty()
+        assert settle(original) == ""
+    }
+}
+
+test "a create can take over a retired key without deleting it in cleanup" {
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Given)
+        kind.create_first = true
+        world.kinds.insert(type_of(.Given), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        let changed = code_of(app)
+        changed.resources[0].params.insert("Name", notation.value("new"))
+        refuse_keys(["a"])
+        assert deploy_code(changed).contains("cannot delete a")
+        refuse_keys([])
+        assert run_deploy(app) == ""
+        assert Lab.world().calls == ["delete a"]
+        assert Lab.world().things[0].serial == 1
+        assert Lab.world().records[0].retired.is_empty()
+        assert settle(app) == ""
+    }
+}
