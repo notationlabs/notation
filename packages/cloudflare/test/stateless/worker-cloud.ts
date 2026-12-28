@@ -88,6 +88,8 @@ export function fakeWorkers() {
     if (cloud.throttleOnce.delete(route)) return fail(200, 971, "Rate limited");
 
     switch (route) {
+      case "GET /client/v4/user/tokens/verify":
+        return ok({ status: "active" });
       case `GET /workers/${name}`:
         if (!cloud.worker || cloud.lag.worker-- > 0) return missing();
 

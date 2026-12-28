@@ -12,3 +12,4 @@ export * as workers from "./workers";
 export * as workersRouting from "./workers-routing";
 export * as workflows from "./workflows";
 export * as kv from "./kv";
+export { checkCredentials, providerCredentials } from "./credentials";

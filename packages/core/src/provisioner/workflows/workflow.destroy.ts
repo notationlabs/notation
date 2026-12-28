@@ -4,13 +4,13 @@ import {
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
-import { getResourceGraph } from "src/orchestrator/graph";
+import { prepareApp, type PreparedApp } from "../prepare-app";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import { resolveRunOptions, type NotationRunOptions } from "../router";
 import { runHoldingDeployment } from "./hold-deployment";
 
 export type DestroyAppOptions = NotationRunOptions & {
-  deployment: Deployment;
+  deployment: Deployment | PreparedApp;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -26,7 +26,7 @@ export type DestroyAppOptions = NotationRunOptions & {
 };
 
 export async function destroyApp({
-  deployment,
+  deployment: input,
   registry,
   runtime,
   executionId,
@@ -37,16 +37,7 @@ export async function destroyApp({
   maxOperationAttempts,
   concurrency,
 }: DestroyAppOptions) {
-  if (deployment.state === false) {
-    throw new Error(
-      "Destroy requires stored resource IDs and is unavailable with state: false.",
-    );
-  }
-  const graph = await getResourceGraph(
-    deployment.declare ?? deployment.entryPoint,
-    { app: deployment.app, stage: deployment.stage },
-    { declarationChecks: false },
-  );
+  const { deployment, resources } = await prepareApp(input, "destroy");
   const options: NotationRunOptions = {
     dryRun,
     maxOperationAttempts,
@@ -58,7 +49,7 @@ export async function destroyApp({
     databasePath,
     executionId,
     signal,
-    resources: graph.resources,
+    resources,
     registry,
     emit,
     workflowId: "destroy",

@@ -188,9 +188,13 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(readFileSync(config, "utf8")).toBe(pin(code));
     calls.length = 0;
     const plan = await run(["plan"]);
-    expect(JSON.parse(plan.stdout).nodes).toMatchObject([
-      { id: "manifest", decision: "noop" },
-    ]);
+    const events = plan.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      events.filter(({ event }) => event === "plan.resource"),
+    ).toMatchObject([{ id: "manifest", decision: "noop" }]);
     expect(calls).toHaveLength(0);
 
     rmSync(file);

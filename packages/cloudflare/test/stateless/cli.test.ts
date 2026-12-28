@@ -50,6 +50,7 @@ it("deploys compiled infra from fresh processes using only the provider's data",
       globalThis.fetch = async (url, {method="GET",body}={}) => {
         const path = new URL(url).pathname;
         if (method !== "GET") appendFileSync("writes", method + " ");
+        if (path.endsWith("/user/tokens/verify")) return ok({status:"active"});
         if (path.endsWith("/namespaces")) return ok([namespace]);
         if (path.endsWith("/assigned")) return ok(namespace);
         if (path.endsWith("/assigned/keys")) return Response.json({success:true,errors:[],result:[{name:"theme"}],result_info:{cursor:"",count:1}});
@@ -114,7 +115,7 @@ it("deploys compiled infra from fresh processes using only the provider's data",
 
     for (const command of ["destroy", "plan", "dashboard"]) {
       const result = run(command);
-      expect(result.status, result.stderr).toBe(1);
+      expect(result.status, result.stderr).toBe(2);
       expect(result.stderr).toContain("state: false");
     }
 

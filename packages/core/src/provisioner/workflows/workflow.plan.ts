@@ -7,7 +7,7 @@ import {
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
-import { getResourceGraph } from "src/orchestrator/graph";
+import { prepareApp, type PreparedApp } from "../prepare-app";
 import {
   loadPlanProviderRegistry,
   mergeResourceRegistries,
@@ -17,7 +17,7 @@ import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 export type { Plan, PlanNode, PlanDecision } from "@notation/reconciler";
 
 export type PlanAppOptions = {
-  deployment: Deployment;
+  deployment: Deployment | PreparedApp;
   driftDetection?: boolean;
   maxOperationAttempts?: number;
   registry?: ResourceRegistry;
@@ -29,7 +29,7 @@ export type PlanAppOptions = {
 };
 
 export async function planApp({
-  deployment,
+  deployment: input,
   // Defaulted in one place: the reconciler's drift gate treats absent as on.
   driftDetection,
   maxOperationAttempts,
@@ -39,24 +39,17 @@ export async function planApp({
   emit = createLoggerReconcilerSubscriber(),
   overrides,
 }: PlanAppOptions): Promise<Plan> {
-  if (deployment.state === false) {
-    throw new Error("Plan is unavailable with state: false.");
-  }
-  const nameScope = { app: deployment.app, stage: deployment.stage };
-  const graph = await getResourceGraph(
-    deployment.declare ?? deployment.entryPoint,
-    nameScope,
-  );
+  const { deployment, resources } = await prepareApp(input, "plan");
   return withRuntime(
     { deployment, runtime: suppliedRuntime, databasePath },
     async (runtime) => {
       const providerRegistry = await loadPlanProviderRegistry(
         runtime.state,
-        graph.resources,
+        resources,
         emit,
       );
       return createPlan({
-        resources: graph.resources,
+        resources,
         state: runtime.state,
         driftDetection,
         emit,

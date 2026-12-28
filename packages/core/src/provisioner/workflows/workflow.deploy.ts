@@ -5,13 +5,13 @@ import {
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
-import { getResourceGraph } from "src/orchestrator/graph";
+import { prepareApp, type PreparedApp } from "../prepare-app";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import { resolveDeployRunOptions, type DeployRunOptions } from "../router";
 import { runHoldingDeployment } from "./hold-deployment";
 
 export type DeployAppOptions = DeployRunOptions & {
-  deployment: Deployment;
+  deployment: Deployment | PreparedApp;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -27,26 +27,24 @@ export type DeployAppOptions = DeployRunOptions & {
 };
 
 export async function deployStatelessApp({
-  deployment,
+  deployment: input,
   emit = createLoggerReconcilerSubscriber(),
 }: Pick<DeployAppOptions, "deployment" | "emit">) {
-  if (deployment.state !== false) {
+  if (("resources" in input ? input.deployment : input).state !== false) {
     throw new Error(
       "Stateless deploy requires state: false in the project config.",
     );
   }
 
-  const { app, stage, entryPoint } = deployment;
-  const graph = await getResourceGraph(
-    deployment.declare ?? entryPoint,
-    { app, stage },
-    { mode: "stateless" },
-  );
-  await deployStateless(graph.resources, { app, stage }, emit);
+  const {
+    deployment: { app, stage },
+    resources,
+  } = await prepareApp(input, "deploy");
+  await deployStateless(resources, { app, stage }, emit);
 }
 
 export async function deployApp({
-  deployment,
+  deployment: input,
   registry,
   runtime,
   executionId,
@@ -59,17 +57,10 @@ export async function deployApp({
   concurrency,
   overrides,
 }: DeployAppOptions): Promise<void> {
+  const { deployment, resources } = await prepareApp(input, "deploy");
   if (deployment.state === false) {
     throw new Error("Use deployStatelessApp when state: false.");
   }
-  // Code that runs while infra is evaluated, such as `workerNames` in
-  // @notation/cloudflare, reads the collection's scope, which must be the
-  // scope deploy generates names in.
-  const nameScope = { app: deployment.app, stage: deployment.stage };
-  const graph = await getResourceGraph(
-    deployment.declare ?? deployment.entryPoint,
-    nameScope,
-  );
   const options: DeployRunOptions = {
     dryRun,
     driftDetection,
@@ -83,7 +74,7 @@ export async function deployApp({
     databasePath,
     executionId,
     signal,
-    resources: graph.resources,
+    resources,
     registry,
     emit,
     workflowId: "deploy",
