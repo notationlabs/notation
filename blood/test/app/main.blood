@@ -36,6 +36,16 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("inf") {
+        let options = notation.Infisical { id: "token", project_id: "project", environment: "dev", path: "web/", key: "API" }
+        if edits.contains("stateless") {
+            let _ = notation.infisical_secret(.Random(24), options)
+        } else {
+            let _ = notation.infisical(options)
+            let _ = notation.infisical(id: "other", project_id: "project", environment: "dev", key: "OTHER")
+        }
+        return
+    }
     if edits.contains("op-read") {
         for id in ["primary", "second"] {
             let _ = notation.one_password(id: id.clone(), reference: "op://test/api/credential")

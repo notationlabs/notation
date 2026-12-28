@@ -28,6 +28,7 @@ pub struct Revision {
 }
 
 pub shareable service Sources {
+    fn infisical() -> Infisical fails { EngineError }
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
     fn load(source: Source, revision: str) -> str fails { EngineError }
 }
@@ -39,12 +40,18 @@ priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError }
     id.text()
 }
 
-pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { EngineError } {
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let execution: str = source_execution()?
     let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_users()
     defer drop_users(move hashes)
     let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = new_items()
     defer drop_items(move items)
+    let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = new_login()
+    defer drop_login(move auth)
+
+    fn infisical() -> Infisical fails { EngineError } {
+        inf_client(env, auth)?
+    }
 
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
         let key = env.get("NOTATION_TRACK_KEY") ?? ""
@@ -52,8 +59,12 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
         if track == "hmac" && key.is_empty() {
             fail EngineError { message: "Tracking with hmac needs NOTATION_TRACK_KEY" }
         }
-        if source.kind == OP_SOURCE {
-            let entry = read_op(items, source)?
+        if source.kind == OP_SOURCE || source.kind == INF_SOURCE {
+            let entry = if source.kind == OP_SOURCE {
+                read_op(items, source)?
+            } else {
+                read_inf(inf_client(env, auth)?, source, execution)?
+            }
             if track.is_empty() { return Revision { text: entry.revision.clone() } }
             return Revision { text: tracked(hashes, source, key, entry.value)? }
         }
@@ -81,6 +92,8 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
                 fail EngineError { message: "1Password item changed after deploy read it" }
             }
             entry.value.clone()
+        } else if source.kind == INF_SOURCE {
+            read_inf(inf_client(env, auth)?, source, execution, revision)?.value
         } else {
             source.local(env)? ?? fail EngineError { message: "${source.field("key")} is not set" }
         }
