@@ -29,6 +29,47 @@ test "parallel workers keep to the order of the dependencies" (seed: u64, mut t:
     }
 }
 
+test "parallel workers leave the current value of a token with every consumer" (seed: u64, mut t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = with_token(mut t, drawn_app(mut t, 5))
+        let next = change_takers(mut t, drawn_change(mut t, app))
+        let workers = 2 + t.pick(3)
+        t.show("app", drawn_text(app))
+        t.show("next", drawn_text(next))
+        let planned = run_plan(app)
+        let first = deploy_at_once(app, workers)
+        assert first == (if planned is .Err(message) { message.clone() } else { "" })
+        if !first.is_empty() { return }
+        // Plan can't see all of what needs a new value, so several workers that
+        // were deleted in the console can ask for it at the same time.
+        let world = Lab.world()
+        let deleted = [thing.owner.clone() for thing in world.things if thing.shape == .Worker && t.pick(3) > 0]
+        world.things = [thing.clone() for thing in world.things if !deleted.contains(thing.owner)]
+        Lab.put(world)
+        t.show("deleted", std.text.join(deleted, " "))
+        arm(.None)
+        planned = run_plan(next)
+        let end = deploy_at_once(next, workers)
+        assert end == (if planned is .Err(message) { message.clone() } else { "" })
+    }
+}
+
+test "workers that need a new value at the same time all get the last one" (seed: u64, mut t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = token_and(["a", "b"])
+        assert deploy_at_once(app, 2) == ""
+        let world = Lab.world()
+        world.things = [thing.clone() for thing in world.things if thing.shape == .Token]
+        Lab.put(world)
+        let end = deploy_at_once(app, 2)
+        t.show("calls", std.text.join(Lab.world().calls, ", "))
+        assert end == ""
+        assert Lab.world().calls.filter({ call => call == "rotate token" }).len() == 1
+    }
+}
+
 priv fn separate(count: u64) -> Vec<Part> {
     [Part { id: "r$i", shape: .Given, path: 0, size: 0, uses: [] } for i in 0..count]
 }

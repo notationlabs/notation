@@ -15,7 +15,8 @@ priv enum Shape {
     Named
     /// The cloud assigns the key, and can look a resource up by its tag.
     Found
-    /// The cloud assigns the key, and allows duplicates.
+    /// The cloud assigns the key, and allows duplicates. So a replacement is
+    /// created first.
     Opaque
     /// The code gives the key, and what it uses can't be deleted before it.
     Route
@@ -70,6 +71,8 @@ priv fn test_kind(shape: Shape) -> notation.Kind {
         stable: if key_field(shape) == "Name" { ["Serial"] } else { [key_field(shape), "Serial"] },
         changing: ["Revision"],
         finds: shape == .Found,
+        // As an API token, which can have the same name as another one.
+        create_first: shape == .Opaque,
     }
     kind.defaults.insert("Size", notation.value(1u64))
     if shape == .Named {
@@ -153,6 +156,15 @@ priv fn troubles() -> Vec<Trouble> { [.Refuse, .LoseReply, .LoseRequest, .GoOffl
 priv struct World {
     /// Whether a new token comes back with its ID but without its value.
     priv no_value: bool = false
+    /// Whether a create succeeds without saying which ID the resource got.
+    priv no_key: bool = false
+    /// Whether the cloud accepts a reference to something that doesn't exist.
+    priv trusting: bool = false
+    /// The types that work in another way than `test_kind` says.
+    priv kinds: Map<str, notation.Kind> = Map.new()
+    /// The resources that their provider refuses to delete for the replacement
+    /// of another one.
+    priv guarded: Vec<str> = []
     priv things: Vec<Thing> = []
     priv records: Vec<Record> = []
     priv made: u64 = 0
@@ -190,6 +202,10 @@ priv struct World {
     priv mistakes: Vec<str> = []
 }
 
+priv fn kind_in(world: World, shape: Shape) -> notation.Kind {
+    world.kinds.get_cloned(type_of(shape)) ?? test_kind(shape)
+}
+
 priv fn thing_at(world: World, shape: Shape, key: str) -> Option<u64> {
     world.things.find_index { thing => thing.shape == shape && thing.key == key }
 }
@@ -197,7 +213,7 @@ priv fn thing_at(world: World, shape: Shape, key: str) -> Option<u64> {
 priv fn refuse_missing(mut world: World, who: str, params: Map<str, std.json.Value>) fails { notation.Fault } {
     let probe = Thing { owner: who.clone(), shape: .Given, key: "", params: params.clone(), serial: 0 }
     for key in uses_of(probe) {
-        if !world.things.any({ thing => thing.key == key }) {
+        if !world.trusting && !world.things.any({ thing => thing.key == key }) {
             world.mistakes.push("$who refers to $key, which doesn't exist")
             fail .Refused("$key doesn't exist")
         }
@@ -222,14 +238,14 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
     if shape == .Token { key_only.insert("Value", notation.value(if world.no_value { "" } else { value_of(thing) })) }
     world.things.push(move thing)
     world.calls.push("create ${i.id}")
-    key_only
+    if world.no_key { Map.new() } else { key_only }
 }
 
 priv fn update_thing(mut world: World, i: notation.Instance, shape: Shape, changed: Vec<str>) fails { notation.Fault } {
     let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
     refuse_missing(mut world, i.id, i.params)?
     for field in changed {
-        if test_kind(shape).is_stable(field) {
+        if kind_in(world, shape).is_stable(field) {
             world.mistakes.push("${i.id} updates $field, which can't change")
             fail .Refused("$field can't change")
         }
@@ -256,7 +272,7 @@ priv fn delete_thing(mut world: World, i: notation.Instance, shape: Shape) fails
     let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
     let target = world.things[at].clone()
     for thing in world.things {
-        if thing.serial != target.serial && test_kind(thing.shape).blocks.contains(type_of(shape)) && uses_of(thing).contains(target.key) {
+        if thing.serial != target.serial && kind_in(world, thing.shape).blocks.contains(type_of(shape)) && uses_of(thing).contains(target.key) {
             world.mistakes.push("${i.id} is deleted while ${thing.owner} uses it")
             fail .Refused("${i.id} is in use by ${thing.owner}")
         }
@@ -348,6 +364,11 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
         // Later deploys would take it for a value from the cloud.
         for (name, value) in entries(stored.output) {
             if value.encode().contains("$$unknown") { world.mistakes.push("the state has no value for $id.$name") }
+        }
+        // Plan would announce the deletion of the live instance.
+        if shape_of(stored.kind) is .Some(shape) && key_field(shape) != "Name"
+            && stored.retired.any({ old => old.has_key(kind_in(world, shape), stored.output) }) {
+            world.mistakes.push("$id has its live instance among the old ones")
         }
         next.push(move stored)
     }
@@ -444,10 +465,18 @@ priv fn travel(starts: bool) needs { Lab, std.sys.Clock } {
 
 priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     fn kind(kind: str, _params: Map<str, std.json.Value>) -> Option<notation.Kind> {
-        if shape_of(kind) is .Some(shape) { .Some(test_kind(shape)) } else { .None }
+        if shape_of(kind) is .Some(shape) { .Some(kind_in(Lab.world(), shape)) } else { .None }
     }
 
     fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { i.params.clone() }
+
+    fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        let id = notation.at(request, "id").as_str() ?? ""
+        if Lab.world().guarded.contains(id) {
+            fail EngineError { message: "$id is guarded" }
+        }
+        .Null
+    }
 
     fn create(i: notation.Instance) -> Created fails { notation.Fault } {
         travel(true)
@@ -456,6 +485,8 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     }
 
     fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+        travel(true)
+        defer travel(false)
         let issued = Lab.change(i, .Rotate)?
         (issued.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("${i.id} has no $name")
     }
@@ -564,6 +595,17 @@ priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
     fn params(resource: notation.Resource, known: Map<str, notation.Instance>, _evaluation: Evaluation) -> Inputs fails { EngineError } {
         let params: Map<str, std.json.Value> = Map.new()
         for (name, value) in entries(resource.params) {
+            if value is .Object { .. } {
+                let members = notation.members(value)
+                for (member, inside) in entries(members) {
+                    for ref in notation.references(inside, false) {
+                        let found = known.get_cloned(ref.resource)
+                        members.insert(member.clone(), if found is .Some(i) { Cloud.output(i, ref.name) ?? unknown() } else { unknown() })
+                    }
+                }
+                params.insert(name.clone(), notation.value(members))
+                continue
+            }
             if !(value is .List { .. }) {
                 params.insert(name.clone(), value.clone())
                 continue

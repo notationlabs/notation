@@ -1,0 +1,398 @@
+namespace notation.cli
+
+// Cases that a review of the engine described and that the random tests don't
+// draw. A test with `@skip` fails, because of a bug that isn't fixed yet. Remove
+// that line to reproduce it.
+
+priv fn part(id: str, shape: Shape, uses: Vec<Use>) -> Part {
+    Part { id: id.clone(), shape, path: 0, size: 0, uses: uses.clone() }
+}
+
+priv fn link(id: str) -> Use { Use { id: id.clone(), taken: .Link } }
+
+priv fn key(id: str) -> Use { Use { id: id.clone(), taken: .Key } }
+
+/// Lets things of `shape` block the deletion of those of the other shapes.
+priv fn let_block(mut world: World, shape: Shape, others: Vec<Shape>) {
+    let kind = kind_in(world, shape)
+    kind.blocks = [type_of(other) for other in others]
+    world.kinds.insert(type_of(shape), move kind)
+}
+
+/// The code of an app in which `id` gets its links as contributions. So deploy
+/// can create it before what it links to, as the first one of a cycle.
+priv fn code_with_cycle(app: Vec<Part>, id: str) -> notation.Manifest {
+    let wanted = code_of(app)
+    for resource in mut wanted.resources {
+        if resource.id != id { continue }
+        let links = resource.params.get_cloned("Links") ?? .Null
+        resource.fixed_dependencies = .Some([])
+        resource.collected.insert("Links", notation.Collected { parts: [links] })
+    }
+    wanted
+}
+
+/// The reason that the deploy failed, or nothing.
+priv fn deploy_code(wanted: notation.Manifest, options: DeployOptions = DeployOptions { concurrency: 1 }) -> str needs { Tools } {
+    try { deploy(wanted, options)?; "" } catch {
+        EngineError { message, .. } | PlanError { message } => message,
+    }
+}
+
+priv fn plan_code(wanted: notation.Manifest) -> Result<Plan, str> needs { Tools } {
+    try { .Ok(make_plan(State.records()?, wanted, DeployOptions {}, false)?) } catch {
+        EngineError { message, .. } | PlanError { message } => .Err(message),
+    }
+}
+
+/// `p` used `y`. In the new code `y` uses `p`, through `z`, which `p` uses.
+priv fn joins_cycle(joined: bool) -> Vec<Part> {
+    if !joined {
+        return [part("y", .Given, []), part("z", .Opaque, []), part("p", .Worker, [link("y")])]
+    }
+    let pinned = Use { id: "p", taken: .Serial }
+    [part("p", .Worker, [link("z")]), part("y", .Given, [pinned]), part("z", .Opaque, [link("y")])]
+}
+
+@skip("Deploy deletes it, and reports success with a reference to the deleted instance. Needs a custom provider")
+test "the first resource of a cycle isn't deleted for another member that has to be replaced" {
+    provide { Simulation } {
+        let world = World { trusting: true }
+        let_block(mut world, .Worker, [.Given])
+        Lab.put(world)
+        assert settle(joins_cycle(false)) == ""
+        // Someone changes `y`, in a way that only a replacement can put back.
+        world = Lab.world()
+        for thing in mut world.things {
+            if thing.owner == "y" { thing.params.insert("Path", notation.value("/other")) }
+        }
+        Lab.put(world)
+        arm(.None)
+        let next = joins_cycle(true)
+        let failure = deploy_code(code_with_cycle(next, "p"))
+        assert !Lab.world().calls.contains("delete p")
+        assert !failure.is_empty() || differences(Lab.world(), next).is_empty()
+    }
+}
+
+test "a late rotation that replaces a worker keeps what depends on it" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Route, [.Worker])
+        let worker = kind_in(world, .Worker)
+        worker.fixed.push("Secrets")
+        worker.updatable = [field.clone() for field in worker.updatable if field != "Secrets"]
+        world.kinds.insert(type_of(.Worker), move worker)
+        Lab.put(world)
+        let secret = Use { id: "token", taken: .Secret }
+        let app: Vec<Part> = [
+            part("token", .Token, []), part("a", .Worker, [secret.clone()]), part("b", .Route, [link("a")]),
+            part("c", .Worker, [secret.clone()]),
+        ]
+        assert settle(app) == ""
+        // `c` is gone, so it needs a value that only a rotation gives.
+        world = Lab.world()
+        world.things = [thing.clone() for thing in world.things if thing.owner != "c"]
+        Lab.put(world)
+        arm(.None)
+        let failure = run_deploy(app)
+        assert failure == ""
+        assert differences(Lab.world(), app).is_empty()
+    }
+}
+
+@skip("The next deploy creates a second one and reports success. The TypeScript engine fails")
+test "a create that didn't return the ID isn't repeated without a word" {
+    provide { Simulation } {
+        for shape in [Shape.Opaque, .Token, .Found] {
+            Lab.put(World { no_key: true })
+            let app: Vec<Part> = [part("a", shape, [])]
+            assert !run_deploy(app).is_empty()
+            let world = Lab.world()
+            world.no_key = false
+            Lab.put(world)
+            arm(.None)
+            let second = run_deploy(app)
+            let count = Lab.world().things.filter({ thing => thing.owner == "a" }).len()
+            assert count == 1 || !second.is_empty()
+        }
+    }
+}
+
+/// Deploys `old`, then `next` with one refused deletion of `id`, and then `next`
+/// until it works, at most 3 times. Returns the last failure.
+priv fn after_refused_delete(old: Vec<Part>, next: Vec<Part>, id: str) -> str needs { Tools, Lab } {
+    let first = settle(old)
+    if !first.is_empty() { return "old: $first" }
+    let failure = ""
+    let found = false
+    for at in 1..60 {
+        let before = Lab.world()
+        arm(.Some((at, .Refuse)))
+        failure = run_deploy(next)
+        if failure.contains("the cloud refused $id") && !Lab.world().calls.contains("delete $id") {
+            found = true
+            break
+        }
+        Lab.put(before)
+    }
+    if !found { return "no refused delete" }
+    for _ in 0..3 {
+        arm(.None)
+        failure = run_deploy(next)
+        if failure.is_empty() { break }
+    }
+    if !failure.is_empty() { return failure }
+    std.text.join(differences(Lab.world(), next), ", ")
+}
+
+/// `newEdgeToStale` in packages/reconciler/test/apply-graph/apply-graph.test.ts.
+/// Its types T0, T2 and T4 are Given, Route and Opaque.
+test "a new use never closes a loop of resources that block one another's deletion" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Given, [.Found, .Route])
+        let_block(mut world, .Route, [.Given])
+        let_block(mut world, .Opaque, [.Found])
+        Lab.put(world)
+        let old: Vec<Part> = [
+            part("x0", .Given, []), part("x1", .Opaque, [link("x0")]), part("x2", .Route, [link("x0")]),
+            part("x3", .Given, [key("x2")]), part("x4", .Route, [link("x3")]),
+            part("x5", .Opaque, [link("x2"), key("x3"), key("x4")]),
+        ]
+        let next: Vec<Part> = [
+            part("x2", .Route, []), part("x3", .Given, [key("x2")]), part("x4", .Route, [link("x3")]),
+            part("x0", .Given, [link("x4")]), part("x5", .Opaque, [link("x2"), key("x3"), key("x4")]),
+            part("x1", .Opaque, [link("x4")]),
+        ]
+        next[0].path = 1
+        next[1].path = 1
+        assert after_refused_delete(old, next, "x2") == ""
+    }
+}
+
+test "two replacements that swap their dependents never delete the guarded one" {
+    provide { Simulation } {
+        for guarded in ["y1", "y2"] {
+            let world = World { guarded: [guarded.clone()] }
+            let route = kind_in(world, .Route)
+            route.checks_changes = true
+            world.kinds.insert(type_of(.Route), move route)
+            Lab.put(world)
+            let old: Vec<Part> = [
+                part("x1", .Given, []), part("x2", .Given, []), part("y1", .Route, [link("x1")]), part("y2", .Route, [link("x2")]),
+            ]
+            let next: Vec<Part> = [
+                part("x1", .Given, []), part("x2", .Given, []), part("y1", .Route, [link("x2")]), part("y2", .Route, [link("x1")]),
+            ]
+            next[0].path = 1
+            next[1].path = 1
+            assert settle(old) == ""
+            arm(.None)
+            let failure = run_deploy(next)
+            // Deploy doesn't look for an order that spares the guarded one.
+            if failure.is_empty() {
+                assert differences(Lab.world(), next).is_empty()
+            } else {
+                assert failure == "$guarded is guarded"
+                assert Lab.world().calls.is_empty()
+            }
+        }
+    }
+}
+
+priv fn cycle() -> Vec<Part> {
+    [part("p", .Worker, [link("q")]), part("q", .Given, [Use { id: "p", taken: .Serial }])]
+}
+
+@skip("Every deploy fails until the output is in the state. The TypeScript engine reads it")
+test "deploy reads an output that the state misses before the rest of the cycle needs it" {
+    provide { Simulation } {
+        Lab.put(World {})
+        assert deploy_code(code_with_cycle(cycle(), "p")) == ""
+        assert differences(Lab.world(), cycle()).is_empty()
+        // As after an upgrade of a provider whose type has a new output.
+        let world = Lab.world()
+        for record in mut world.records {
+            if record.id == "p" { let _ = record.output.remove("Serial") }
+        }
+        Lab.put(world)
+        arm(.None)
+        let next = cycle()
+        next[1].size = 2
+        let failure = deploy_code(code_with_cycle(next, "p"))
+        assert failure == ""
+        assert differences(Lab.world(), next).is_empty()
+    }
+}
+
+priv fn hosting(namespaces: Vec<str>) -> notation.Manifest {
+    let wanted = code_with_cycle(cycle(), "p")
+    // Something that deploy changes before it gets to the cycle.
+    let early = code_of([part("early", .Given, [])]).resources[0].clone()
+    if namespaces.is_empty() { early.params.insert("Size", notation.value(2u64)) }
+    let resources: Vec<notation.Resource> = [move early]
+    resources.append_cloned(wanted.resources)
+    wanted.resources = move resources
+    let hosted: Vec<std.json.Value> = []
+    for name in namespaces {
+        let entry: Map<str, str> = Map.new()
+        entry.insert("id", name.clone())
+        entry.insert("className", name.clone())
+        hosted.push(notation.value(entry))
+    }
+    for resource in mut wanted.resources {
+        if resource.id == "p" { resource.params.insert("DurableObjectNamespaces", notation.value(hosted)) }
+    }
+    wanted
+}
+
+@skip("Plan shows an update. Deploy refuses it, after it has changed other resources")
+test "plan refuses to delete the namespace of a worker that is in a cycle" {
+    provide { Simulation } {
+        let world = World {}
+        let worker = kind_in(world, .Worker)
+        worker.updatable.push("DurableObjectNamespaces")
+        world.kinds.insert(type_of(.Worker), move worker)
+        Lab.put(world)
+        assert deploy_code(hosting(["Room"])) == ""
+        arm(.None)
+        let planned = plan_code(hosting([]))
+        let failure = deploy_code(hosting([]))
+        assert failure.contains("Room")
+        assert planned is .Err(_)
+        assert Lab.world().calls.is_empty()
+    }
+}
+
+@skip("It stays deleted until the next deploy. The TypeScript engine creates it again")
+test "what was deleted for a replacement comes back if the replacement fails" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
+        assert settle(app) == ""
+        let next: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
+        next[0].path = 1
+        let found = false
+        for at in 1..12 {
+            let before = Lab.world()
+            arm(.Some((at, .Refuse)))
+            let failure = run_deploy(next)
+            let world = Lab.world()
+            if failure.contains("the cloud refused y") && world.things.any({ thing => thing.owner == "y" && thing.serial == 1 }) {
+                found = true
+                assert world.things.any({ thing => thing.owner == "d" })
+            }
+            Lab.put(before)
+        }
+        assert found
+    }
+}
+
+/// Another deploy finishes between the first look at the state and the lock, and
+/// leaves a resource whose type comes from an installed package.
+priv layer LateOrphan: State needs { State, Lab } {
+    fn records() -> Vec<Record> fails { EngineError } { State.records()? }
+    fn write(record: Record) fails { EngineError } { State.write(record)? }
+    fn remove(id: str) fails { EngineError } { State.remove(id)? }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        State.write(custom_record())?
+        State.lock()?
+    }
+    fn renew() fails { EngineError } { State.renew()? }
+    fn unlock() { State.unlock() }
+}
+
+priv fn custom_record() -> Record {
+    let record = test_record("custom", 1)
+    record.kind = "acme/Database"
+    record.provider = "@acme/provider"
+    record
+}
+
+priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
+    Tools, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs
+} {
+    let request = Request {
+        command, stage: .None, config: .None, json: true, pretty: false, options: DeployOptions { concurrency: 1 },
+        live: true, concurrent: false,
+    }
+    try { run(request, wanted)?; "" } catch {
+        EngineError { message, .. } => message,
+        CliError.Failed(message) | CliError.Usage(message) => message,
+        _ => "another failure",
+    }
+}
+
+@skip("The CLI looks for custom types before it takes the lock")
+test "deploy and destroy don't report success with a custom resource left over" {
+    provide { Simulation, Interrupts.Unwatched, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("cli.js", "")?
+        for destroying in [false, true] {
+            for late in [false, true] {
+                Lab.put(World {})
+                // A built-in type, so only the orphan needs its package.
+                let app: Vec<Part> = [part("a", .Worker, [])]
+                let wanted = code_of(app)
+                wanted.typescript_cli = "cli.js"
+                assert run_deploy(app) == ""
+                let command: Command = if destroying { .Destroy } else { .Deploy }
+                let failure = if late {
+                    provide { LateOrphan } { run_command(command, wanted) }
+                } else {
+                    State.write(custom_record())?
+                    run_command(command, wanted)
+                }
+                assert !failure.is_empty() || !Lab.world().records.any({ r => r.id == "custom" })
+            }
+        }
+    }
+}
+
+@skip("Plan leaves out the change of the links")
+test "plan shows what a replacement changes in a cycle, even if the first resource has drifted" {
+    provide { Simulation } {
+        for drifted in [false, true] {
+            Lab.put(World {})
+            let app: Vec<Part> = [part("p", .Worker, [link("q")]), part("q", .Opaque, [Use { id: "p", taken: .Serial }])]
+            assert deploy_code(code_with_cycle(app, "p")) == ""
+            if drifted {
+                let world = Lab.world()
+                for thing in mut world.things {
+                    if thing.owner == "p" { thing.params.insert("Size", notation.value(9u64)) }
+                }
+                Lab.put(world)
+            }
+            arm(.None)
+            let next = app.clone()
+            next[1].path = 1
+            let .Ok(plan) = plan_code(code_with_cycle(next, "p")) else { assert false; return }
+            let node = plan.nodes.find({ n => n.id == "p" })
+            let shown = notation.value(node.map({ move n => n.diff })).encode()
+            assert shown.contains("Links")
+            assert deploy_code(code_with_cycle(next, "p")) == ""
+            assert differences(Lab.world(), next).is_empty()
+        }
+    }
+}
+
+@skip("The unread reply stays in the pipe")
+test "a late reply isn't taken for the answer to the next question" {
+    provide { std.sys.Host, SilentProgress } {
+        // A newer CLI can send a notice that this one doesn't know.
+        let program = start_program("sh", ["-c", """
+            read question
+            echo '{"notice":{"event":"news","decision":"unheard-of"}}'
+            sleep 0.3
+            echo '{"answer":1}'
+            read question
+            echo '{"answer":2}'
+        """])?
+        defer close_program(move program)
+        let first = try ask_reporting(program, notation.value("first"))
+        assert first is .Err(_)
+        let second = try ask_reporting(program, notation.value("second"))
+        let text = match second { .Ok(answer) => answer.encode(), .Err(e) => e.message.clone() }
+        assert !text.contains("1")
+    }
+}
