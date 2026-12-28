@@ -62,6 +62,35 @@ export function assertNamespaceId(
   }
 }
 
+export function assertWorkflowId(
+  caller: string,
+  value: unknown,
+): asserts value is string {
+  if (!isNameSafe(value)) {
+    throw new Error(
+      `Invalid ${caller} id ${JSON.stringify(value)}: use ${ID_RULE}. The id is part of the workflow's name in Cloudflare, and a new id deletes the workflow with its instances, so keep it stable.`,
+    );
+  }
+}
+
+const WORKFLOW_NAME_MAX_LENGTH = 64;
+
+/**
+ * The name of the workflow with the id `id`: `<app>--<stage>--<id>`. It is
+ * known before deploy, so a Worker can bind its own workflow, which deploy
+ * creates after the Worker.
+ */
+export function workflowName(id: string): string {
+  const scope = getActiveResourceCollection()?.scope;
+  const name = scope ? `${scope.app}--${scope.stage}--${id}` : id;
+  if (name.length > WORKFLOW_NAME_MAX_LENGTH) {
+    throw new Error(
+      `$workflow({ id: "${id}" }) gets the name ${name} in Cloudflare, which has ${name.length} characters. Cloudflare allows ${WORKFLOW_NAME_MAX_LENGTH}, so give the workflow a shorter id, or deploy to a stage with a shorter name.`,
+    );
+  }
+  return name;
+}
+
 /**
  * The names that the Worker with the id `id` can have in the active
  * collection's scope, other than through its state record. `nameBody` is its

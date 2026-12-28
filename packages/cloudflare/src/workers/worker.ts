@@ -28,12 +28,14 @@ import {
   containerRepositoryName,
   workerNames,
   workerResourceId,
+  workflowName,
 } from "src/id";
 import type {
   Bindings,
   DurableObjectDeclaration,
   EntrypointType,
   Worker,
+  WorkflowDeclaration,
 } from "./declaration";
 import {
   describeNamespace,
@@ -44,6 +46,7 @@ import {
 import type { Jurisdiction } from "src/resources/r2/jurisdiction";
 import { isJsonBinding } from "./json";
 import { isWorkerLoaderBinding } from "./worker-loader";
+import { describeWorkflow, registeredWorkflow } from "./workflow";
 
 // Always set: the build imports Node's built-in modules as `node:` modules,
 // which workerd only provides under this flag.
@@ -62,10 +65,12 @@ export type WorkerDeclarationConfig<
   id: Id;
   /**
    * The values that the Worker reads from `env`: a `$durableObject`
-   * namespace, another Worker, a credential such as
+   * namespace, a `$workflow`, another Worker, a credential such as
    * `source.credentials.value` (a Worker secret), a `SecretsStoreSecret`, an
-   * `R2Bucket`, a `KVNamespace`, a value from `json()`, or a string. A
-   * string can be an output ref, or a derived value from `text` or `map`.
+   * `R2Bucket`, a `KVNamespace`, a `D1Database`, a `Queue`, a
+   * `VectorizeIndex`, an `ArtifactsNamespace`, a value from `json()`, or a
+   * string. A string can be an output ref, or a derived value from `text` or
+   * `map`.
    * Return an object literal with no spread or computed keys.
    */
   bindings?: () => B;
@@ -181,6 +186,8 @@ export type WorkerGroupConfig = WorkerGroupCode & {
   boundNamespaces: DeepInput<cloudflare.workers.BoundNamespace>[];
   /** The containers of the hosted namespaces. */
   containers?: WorkerGroupContainer[];
+  /** The workflows that the Worker runs. */
+  workflows?: WorkerGroupWorkflow[];
   url: boolean;
   observability?: cloudflare.workers.ScriptObservability;
   logpush?: boolean;
@@ -204,6 +211,13 @@ export type WorkerGroupContainer = {
   };
 };
 
+/** A workflow that a Worker runs, with the config of its resource. */
+export type WorkerGroupWorkflow = {
+  /** The id of the `$workflow` declaration. */
+  id: string;
+  config: cloudflare.workflows.WorkflowInstance["config"];
+};
+
 const workerGroupMark = Symbol.for("@notation/cloudflare/WorkerGroup");
 
 export class WorkerGroup extends ResourceGroup<WorkerGroupConfig> {
@@ -216,6 +230,7 @@ export class WorkerGroup extends ResourceGroup<WorkerGroupConfig> {
     image: cloudflare.containers.ContainerImageInstance;
     application: cloudflare.containers.ContainerApplicationInstance;
   }[] = [];
+  readonly workflows: cloudflare.workflows.WorkflowInstance[];
 
   get [workerGroupMark]() {
     return true;
@@ -292,6 +307,15 @@ export class WorkerGroup extends ResourceGroup<WorkerGroupConfig> {
         application: applicationResource,
       });
     }
+    // As for the containers, the ids don't depend on the Worker.
+    this.workflows = (config.workflows ?? []).map(({ id, config }) =>
+      this.add(
+        new cloudflare.workflows.Workflow(`workflow:${id}`, {
+          config,
+          dependencies: { script: this.script },
+        }),
+      ),
+    );
   }
 }
 
@@ -572,6 +596,7 @@ function registerWorker(
         containers: resolved.containers.length
           ? resolved.containers
           : undefined,
+        workflows: resolved.workflows.length ? resolved.workflows : undefined,
         url: config.url ?? true,
         // Set when config leaves them out too, so that a change made in the
         // dashboard shows as drift.
@@ -611,6 +636,22 @@ function registerWorker(
                 name,
                 service: bound.script.outputRef("ScriptName"),
               },
+            ],
+          }),
+        );
+      }
+      // The binding names the Worker that runs the workflow, but refers to no
+      // output of the workflow. Two Workers can bind each other while one of
+      // them runs a workflow that the other binds. If the binding depended on
+      // the workflow, the workflow would be in the cycle too. It reads the
+      // version of its Worker, which deploy changes when it completes the
+      // cycle, so deploy would refuse it. Until deploy has created the
+      // workflow, a call through the binding fails.
+      for (const { host, binding } of resolved.boundWorkflows) {
+        host.whenBuilt((bound) =>
+          script.contribute({
+            Bindings: [
+              { ...binding, script_name: bound.script.outputRef("ScriptName") },
             ],
           }),
         );
@@ -834,7 +875,16 @@ type ResolvedBindings = {
   /** The plain text bindings to an output ref or a derived value. */
   contributedText: DeepInput<cloudflare.workers.WorkerBinding>[];
   containers: WorkerGroupContainer[];
+  /** The workflows that the Worker runs. */
+  workflows: WorkerGroupWorkflow[];
+  /** The bindings to workflows that other Workers run. */
+  boundWorkflows: { host: Entry; binding: WorkflowBinding }[];
 };
+
+type WorkflowBinding = Omit<
+  Extract<cloudflare.workers.WorkerBinding, { type: "workflow" }>,
+  "script_name"
+>;
 
 /**
  * The Worker that binds a namespace and exports its class hosts it. Other
@@ -855,6 +905,8 @@ function resolveBindings(
     services: [],
     contributedText: [],
     containers: [],
+    workflows: [],
+    boundWorkflows: [],
   };
   for (const [name, value] of Object.entries(self.bindings())) {
     if (isCredentialRef(value)) {
@@ -886,7 +938,13 @@ function resolveBindings(
     const namespace = registeredNamespace(value);
     if (namespace) {
       const ns = value as DurableObjectDeclaration;
-      const host = hostOf(self, ns, namespace.className, name);
+      const host = hostOf(self, name, {
+        declaration: ns,
+        className: namespace.className,
+        describe: () => describeNamespace(ns),
+        verb: "host",
+        noun: "namespace",
+      });
       if (host === self) {
         if (addHosted(self, resolved.namespaces, ns, namespace)) {
           if (namespace.container) {
@@ -915,6 +973,40 @@ function resolveBindings(
             scriptName,
           });
         }
+      }
+      continue;
+    }
+    const workflow = registeredWorkflow(value);
+    if (workflow) {
+      const declaration = value as WorkflowDeclaration;
+      const { id } = declaration;
+      const host = hostOf(self, name, {
+        declaration,
+        className: workflow.className,
+        describe: () => describeWorkflow(declaration),
+        verb: "run",
+        noun: "workflow",
+      });
+      const binding: WorkflowBinding = {
+        type: "workflow",
+        name,
+        workflow_name: workflowName(id),
+        class_name: workflow.className,
+      };
+      if (host !== self) {
+        resolved.boundWorkflows.push({ host, binding });
+        continue;
+      }
+      resolved.bindings.push(binding);
+      if (!resolved.workflows.some((hosted) => hosted.id === id)) {
+        resolved.workflows.push({
+          id,
+          config: {
+            WorkflowName: binding.workflow_name,
+            ClassName: workflow.className,
+            ...workflow.settings,
+          },
+        });
       }
       continue;
     }
@@ -954,6 +1046,43 @@ function resolveBindings(
       });
       continue;
     }
+    if (hasResourceType(value, "cloudflare/d1/D1Database")) {
+      const database = value as cloudflare.d1.D1DatabaseInstance;
+      resolved.bindings.push({
+        type: "d1",
+        name,
+        database_id: database.outputRef("DatabaseId"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/queues/Queue")) {
+      const queue = value as cloudflare.queues.QueueInstance;
+      resolved.bindings.push({
+        type: "queue",
+        name,
+        queue_name: queue.outputRef("QueueName"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/vectorize/VectorizeIndex")) {
+      const index = value as cloudflare.vectorize.VectorizeIndexInstance;
+      resolved.bindings.push({
+        type: "vectorize",
+        name,
+        index_name: index.outputRef("IndexName"),
+      });
+      continue;
+    }
+    if (hasResourceType(value, "cloudflare/artifacts/ArtifactsNamespace")) {
+      const namespace =
+        value as cloudflare.artifacts.ArtifactsNamespaceInstance;
+      resolved.bindings.push({
+        type: "artifacts",
+        name,
+        namespace: namespace.outputRef("Namespace"),
+      });
+      continue;
+    }
     if (hasResourceType(value, "cloudflare/secrets-store/SecretsStoreSecret")) {
       // The output refs make the Worker depend on the secret, so the secret
       // exists when the Worker is uploaded. Cloudflare fails an upload that
@@ -977,7 +1106,7 @@ function resolveBindings(
       continue;
     }
     throw new Error(
-      `${self.describe()} binds ${name} to a value that a Worker can't bind. Bind a Durable Object namespace from $durableObject, a Worker from $worker or worker(), a credential such as \`source.credentials.value\`, a SecretsStoreSecret, an R2Bucket, a KVNamespace, a value with json(), a Worker Loader with workerLoader(), or a string, which can be an output ref or a derived value.`,
+      `${self.describe()} binds ${name} to a value that a Worker can't bind. Bind a Durable Object namespace from $durableObject, a workflow from $workflow, a Worker from $worker or worker(), a credential such as \`source.credentials.value\`, a SecretsStoreSecret, an R2Bucket, a KVNamespace, a D1Database, a Queue, a VectorizeIndex, an ArtifactsNamespace, a value with json(), a Worker Loader with workerLoader(), or a string, which can be an output ref or a derived value.`,
     );
   }
   return resolved;
@@ -1095,22 +1224,33 @@ function addTransferSources(
   if (binders.length > 0) sources.push({ id: namespace.id, binders });
 }
 
+/** A namespace or a workflow, whose class one Worker exports. */
+type Hosted = {
+  declaration: unknown;
+  className: string;
+  /** Names the declaration in errors. */
+  describe: () => string;
+  /** What the Worker does with it, in errors. */
+  verb: "host" | "run";
+  noun: "namespace" | "workflow";
+};
+
+/** Returns the Worker that binds the declaration and exports its class. */
 function hostOf(
   self: Entry,
-  namespace: DurableObjectDeclaration,
-  className: string,
   bindingName: string,
+  { declaration, className, describe, verb, noun }: Hosted,
 ): Entry {
   const hosts = active(declaredWorkers, "Workers").filter(
     (entry) =>
-      Object.values(entry.bindings()).includes(namespace) &&
+      Object.values<unknown>(entry.bindings()).includes(declaration) &&
       exportsOf(entry).includes(className),
   );
   if (hosts.length === 1) return hosts[0]!;
   if (hosts.length > 1) {
     const names = hosts.map((host) => `"${host.id}"`).join(" and ");
     throw new Error(
-      `The Workers ${names} each export ${className} and bind ${describeNamespace(namespace)}, so each would host the namespace. Export the class from one of them. The others then bind the namespace on that Worker.`,
+      `The Workers ${names} each export ${className} and bind ${describe()}, so each would ${verb} the ${noun}. Export the class from one of them. The others then bind the ${noun} on that Worker.`,
     );
   }
   const own = self.exports();
@@ -1123,7 +1263,7 @@ function hostOf(
       ? ""
       : ` The names that ${starList} brings in are not known when the bindings are resolved, so export ${className} by name.`;
   throw new Error(
-    `${own.source} doesn't export ${className}, the class of ${describeNamespace(namespace)}, which the Worker "${self.id}" binds as ${bindingName}. Export the class from ${own.module} under that name, as Cloudflare finds the class by its export name, or from the module of another Worker that binds the namespace.${stars}`,
+    `${own.source} doesn't export ${className}, the class of ${describe()}, which the Worker "${self.id}" binds as ${bindingName}. Export the class from ${own.module} under that name, as Cloudflare finds the class by its export name, or from the module of another Worker that binds the ${noun}.${stars}`,
   );
 }
 

@@ -48,7 +48,16 @@ import {
   type WorkerGroup,
 } from "src/workers";
 import * as runtime from "src/workers/runtime";
-import { kv, r2, secretsStore, tokens } from "src/resources";
+import {
+  artifacts,
+  d1,
+  kv,
+  queues,
+  r2,
+  secretsStore,
+  tokens,
+  vectorize,
+} from "src/resources";
 import { TestSource } from "../fixtures/test-source";
 import type * as rpc from "../fixtures/rpc-workers";
 import type Github from "../fixtures/rpc-workers";
@@ -287,6 +296,58 @@ describe("$worker", () => {
       { type: "kv_namespace", name: "CACHE", namespace_id: "ns1" },
       { type: "json", name: "CONFIG", json: { retries: 3 } },
       { type: "worker_loader", name: "LOADER" },
+    ]);
+  });
+
+  it("binds a D1 database, a queue, a Vectorize index and an Artifacts namespace, and uploads after them", async () => {
+    let orders!: InstanceType<typeof d1.D1Database>;
+    let uploads!: InstanceType<typeof queues.Queue>;
+    let products!: InstanceType<typeof vectorize.VectorizeIndex>;
+    let agents!: InstanceType<typeof artifacts.ArtifactsNamespace>;
+    const graph = await collect(() => {
+      orders = new d1.D1Database("orders", {
+        config: { DatabaseName: "orders" },
+      });
+      uploads = new queues.Queue("uploads", {
+        config: { QueueName: "uploads" },
+      });
+      products = new vectorize.VectorizeIndex("products", {
+        config: {
+          IndexName: "products",
+          Config: { dimensions: 32, metric: "cosine" },
+        },
+      });
+      agents = new artifacts.ArtifactsNamespace("agents", {
+        config: { Namespace: "agents" },
+      });
+      inWorker(
+        $worker({
+          id: "api",
+          compatibilityDate,
+          bindings: () => ({
+            DB: orders,
+            UPLOADS: uploads,
+            PRODUCTS: products,
+            AGENTS: agents,
+          }),
+        }),
+        "runtime/api.ts",
+      );
+    });
+    const api = group(graph, "api");
+
+    expect(api.script.getDependencies()).toEqual(
+      expect.arrayContaining([orders, uploads, products, agents]),
+    );
+    orders.setOutput({ DatabaseId: "db1" } as any);
+    uploads.setOutput({ QueueName: "uploads" } as any);
+    products.setOutput({ IndexName: "products" } as any);
+    agents.setOutput({ Namespace: "agents" } as any);
+    expect((await deployParams(api, [])).Bindings).toEqual([
+      { type: "d1", name: "DB", database_id: "db1" },
+      { type: "queue", name: "UPLOADS", queue_name: "uploads" },
+      { type: "vectorize", name: "PRODUCTS", index_name: "products" },
+      { type: "artifacts", name: "AGENTS", namespace: "agents" },
     ]);
   });
 
@@ -1911,6 +1972,25 @@ describe("WorkerEnv", () => {
     expectTypeOf<Env["GREETING"]>().toEqualTypeOf<string>();
     // @ts-expect-error a name that the declaration doesn't bind
     type _ = Env["MISSING"];
+  });
+
+  it("types D1, queue, Vectorize and Artifacts bindings", () => {
+    const worker = runtime.$worker({
+      id: "api",
+      compatibilityDate,
+      bindings: () => ({
+        DB: {} as InstanceType<typeof d1.D1Database>,
+        UPLOADS: {} as InstanceType<typeof queues.Queue>,
+        PRODUCTS: {} as InstanceType<typeof vectorize.VectorizeIndex>,
+        AGENTS: {} as InstanceType<typeof artifacts.ArtifactsNamespace>,
+      }),
+    });
+    type Env = WorkerEnv<typeof worker>;
+
+    expectTypeOf<Env["DB"]>().toEqualTypeOf<cf.D1Database>();
+    expectTypeOf<Env["UPLOADS"]>().toEqualTypeOf<cf.Queue>();
+    expectTypeOf<Env["PRODUCTS"]>().toEqualTypeOf<cf.Vectorize>();
+    expectTypeOf<Env["AGENTS"]>().toEqualTypeOf<cf.Artifacts>();
   });
 
   it("types R2, KV, JSON, Worker Loader, Secrets Store secret and credential bindings", () => {

@@ -123,7 +123,7 @@ Whether triggered by `--replace` or an immutable parameter change, Deploy replac
 - **Create-first** – Creates the replacement first, updates dependents, and deletes the retired instance at the end of the deploy.
 - **Delete-first** – Deletes blocking dependents and the current instance before creating the replacement.
 
-Resources with generated physical names or `create_first` replace create-first; others replace delete-first.
+Resources with generated physical names replace create-first. So do resources with `create_first`, such as a KV value, when a changed parameter forces the replacement. With only `--replace`, their key stays the same, so they replace delete-first, as do all others.
 
 ### Loss protection
 

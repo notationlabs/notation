@@ -1,0 +1,15 @@
+namespace notation.cli
+
+test "a requested replace that keeps the key deletes first, and one that changes it creates first" {
+    let kind = notation.Kind { primary: "Key", updatable: ["Value"], create_first: true }
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("Key", .Str("a"))
+    let record = Record { id: "entry", kind: "test/entry", provider: "test", group: .None, config: params.clone(), params: params.clone() }
+
+    assert compare(kind, record, params, true).order == .Some(.DeleteFirst)
+
+    let moved = params.clone()
+    moved.insert("Key", .Str("b"))
+    assert compare(kind, record, moved, false).order == .Some(.CreateFirst)
+    assert compare(kind, record, moved, true).order == .Some(.CreateFirst)
+}

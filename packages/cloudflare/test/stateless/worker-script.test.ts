@@ -86,6 +86,30 @@ describe("stateless WorkerScript", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("ignores the second ID that Cloudflare returns for a D1 binding", async () => {
+    const cloud = fakeWorkers();
+    const run = () =>
+      deployGraph(
+        () =>
+          new workers.WorkerScript("api", {
+            name,
+            owner: "shop",
+            dependencies: { code: fileSource("index.mjs") },
+            config: {
+              CompatibilityDate: "2026-10-15",
+              Bindings: [{ type: "d1", name: "DB", database_id: "db1" }],
+            },
+          }),
+      );
+    await run();
+    (cloud.versions[0].bindings[0] as any).id = "db1";
+    await run();
+    expect(cloud.versions).toHaveLength(1);
+
+    (cloud.versions[0].bindings[0] as any).id = "db2";
+    await expect(run()).rejects.toThrow("Unsupported fields on binding DB");
+  });
+
   it("ignores the default service environment but refuses to discard an entrypoint", async () => {
     const cloud = fakeWorkers();
     const service = {

@@ -25,8 +25,8 @@ export type KVKeyDependencies = {
 export const kvResourceMeta = (className: string): DefineResourceMeta => ({
   type: `cloudflare/kv/${className}`,
   provider: "@notation/cloudflare/resources",
-  // A replace changes the key, the namespace or the account, so the new key
-  // never collides with the old one.
+  // A param that forces a replace changes the key, the namespace or the
+  // account, so the new key never collides with the old one.
   replaceCreatesFirst: true,
 });
 

@@ -27,6 +27,7 @@ import {
   holdCredential,
   holdsCredential,
   keepsResource,
+  isRequestedOnly,
   revealCredentials,
   type CredentialTarget,
   createStepRunner,
@@ -41,6 +42,7 @@ import {
   readDriftOperation,
   readRemoteOperation,
   recordSecretStrings,
+  replaceOrder,
   runOperation,
   runPendingOperation,
   takeoverParams,
@@ -438,16 +440,11 @@ async function decide(
     }
   }
   const replace = "replaceFields" in action ? action.replaceFields : undefined;
-  const first =
-    resource.replaceCreatesFirst ||
-    Object.values(resource.schema).some(
-      (field) => field.propertyType === "param" && field.physicalName,
-    );
   return {
     decision: action.decision,
     names: "patch" in action ? Object.keys(action.patch) : [],
     replaceFields: replace ?? [],
-    order: replace ? (first ? "create-first" : "delete-first") : null,
+    order: replace ? replaceOrder(resource, isRequestedOnly(replace)) : null,
     diff: "diff" in action ? action.diff : {},
     ...("observed" in action && { observed: action.observed }),
   };

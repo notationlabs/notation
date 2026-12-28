@@ -38,7 +38,7 @@ Shared modules run unmodified in both the infra bundle and every runtime bundle 
 
 | Rule | Forbidden pattern |
 | :--- | :--- |
-| Declarations | Calling a `@declaration` function such as `$lambda`, `$worker`, or `$durableObject` |
+| Declarations | Calling a `@declaration` function such as `$lambda`, `$worker`, `$durableObject`, or `$workflow` |
 | Resource builders | Importing or re-exporting a `@resource` function directly, via namespace, or via `export *` |
 | Boundary imports | Value-importing any `infra` or `runtime` module directly or transitively |
 
@@ -58,7 +58,7 @@ Files in ignored directories or nested packages are excluded entirely. If a reta
 
 ## Declaration placement
 
-Static AST analysis enforces strict placement rules on `@declaration` calls (`$lambda`, `$worker`, `$durableObject`):
+Static AST analysis enforces strict placement rules on `@declaration` calls (`$lambda`, `$worker`, `$durableObject`, `$workflow`):
 
 | Rule | Requirement |
 | :--- | :--- |
@@ -100,7 +100,7 @@ Declaration options that supply runtime configuration and references to `infra` 
 Runtime builds configure module resolution per target platform:
 
 - **`node` (`$lambda`)** – Resolves package exports with `conditionNames: ["notation-runtime", "node", "import", "default"]`.
-- **`workerd` (`$worker`, `$durableObject`)** – Resolves with `conditionNames: ["notation-runtime", "workerd", "worker", "browser", "import", "default"]` and `mainFields: ["browser", "module", "main"]`, marks `cloudflare:*` imports external, normalises Node built-in imports (`fs` and `node:fs`) to external `node:<name>` modules, and replaces `process.env.NODE_ENV` (default `"production"`).
+- **`workerd` (`$worker`, `$durableObject`, `$workflow`)** – Resolves with `conditionNames: ["notation-runtime", "workerd", "worker", "browser", "import", "default"]` and `mainFields: ["browser", "module", "main"]`, marks `cloudflare:*` imports external, normalises Node built-in imports (`fs` and `node:fs`) to external `node:<name>` modules, and replaces `process.env.NODE_ENV` (default `"production"`).
 
 Helpers that only function inside a runtime bundle (such as `lambda.env()`) rely on the `"notation-runtime"` export condition. Running unit tests against runtime modules outside `notation compile` requires passing `--conditions=notation-runtime` to the test runner.
 

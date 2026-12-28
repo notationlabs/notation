@@ -6,7 +6,84 @@ Deploying a workflow or its triggers requires `CLOUDFLARE_ACCOUNT_ID` and a `CLO
 
 ## Declare a workflow
 
-First write the Worker. It exports a class that extends `WorkflowEntrypoint`:
+Write a class that extends `WorkflowEntrypoint` in a `runtime/` module, and declare the workflow next to it with `$workflow`. Then export the class from a Worker, and bind the workflow:
+
+::code-group
+
+```ts [runtime/order-report.ts]
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { $workflow } from "@notation/cloudflare/workers";
+
+type Params = { month: string };
+
+export class OrderReport extends WorkflowEntrypoint<unknown, Params> {
+  async run(event: WorkflowEvent<Params>, step: WorkflowStep) {
+    const orders = await step.do("load orders", async () => {
+      const response = await fetch(`https://api.example.com/orders?month=${event.payload.month}`);
+      return (await response.json()) as { total: number }[];
+    });
+    return step.do("add totals", async () => orders.reduce((sum, order) => sum + order.total, 0));
+  }
+}
+
+export const orderReport = $workflow({
+  id: "order-report",
+  class: OrderReport,
+});
+```
+
+```ts [runtime/api.ts]
+import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+import { orderReport } from "./order-report";
+
+export { OrderReport } from "./order-report"; // ← this Worker runs the workflow
+
+export const api = $worker({
+  id: "api",
+  compatibilityDate: "2026-10-12",
+  bindings: () => ({ REPORT: orderReport }),
+});
+
+export default {
+  async fetch(_request, env) {
+    const instance = await env.REPORT.create({ params: { month: "2026-12" } });
+    return Response.json({ id: instance.id });
+  },
+} satisfies WorkerHandler<typeof api>;
+```
+
+::
+
+`api` has a [public URL](./workers.md#multi-binding-workers-worker-urls), and Cloudflare bills for instances. Check who is making the request before you use this in production.
+
+- The Worker that binds the workflow and exports its class by name runs it. Exactly one Worker must do so. `export *` doesn't count, because Notation doesn't know which names it exports.
+- Any other Worker can bind the workflow too, to start its instances and read their status.
+- A workflow that no Worker binds isn't deployed.
+- `env.REPORT` has the type `Workflow<Params>`, so `create` checks `params`.
+- To use the Worker's bindings in the class, extend `WorkflowEntrypoint<WorkerEnv<typeof api>, Params>`.
+
+Deploy uploads the Worker first, and then creates the workflow. In the first deploy, a call through the binding fails until the workflow exists.
+
+### Schedules and settings
+
+`$workflow` also takes schedules and limits. This workflow starts an instance each Monday at 09:00 UTC:
+
+```ts [runtime/order-report.ts]
+export const orderReport = $workflow({
+  id: "order-report",
+  class: OrderReport,
+  schedules: [{ cron: "0 9 * * MON" }],
+  limits: { steps: 500 },
+  concurrency: { limit: 10 },
+  retention: { success: "12 hours", error: "2 weeks" },
+});
+```
+
+See [Limits and retention](#limits-and-retention) for what they do. When a schedule starts an instance, `event.payload` is an empty object, and `event.schedule` has the cron expression and the scheduled time. So check `event.schedule` before you read `params` from the payload.
+
+## Declare a workflow for a `WorkerScript`
+
+`$workflow` can't be used with a Worker that you declare as a `workers.WorkerScript`, and it can't be the target of an [event trigger](#start-an-instance-on-an-event). For these, declare a `workflows.Workflow`. First write the Worker, which exports the class:
 
 ```ts [worker/orders.ts]
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
@@ -58,11 +135,11 @@ export const orderReport = new workflows.Workflow("workflow:order-report", {
 
 - Put the app and stage in `WorkflowName`, because deploy fails when the account already has a workflow with the name.
 - Check the spelling of `ClassName`. Cloudflare accepts a class that the Worker doesn't export, and each instance then fails.
-- `dependencies.script` takes a `WorkerScript`. It can't take a Worker that `$worker` or `worker()` declares, and `$worker` can't bind a workflow yet.
+- `dependencies.script` takes a `WorkerScript`. It can't take a Worker that `$worker` or `worker()` declares.
 
 ## Start an instance
 
-Cloudflare starts an instance at each time that `Schedules` gives. You can also start one through [Cloudflare's REST API](https://developers.cloudflare.com/api/resources/workflows/), or with Wrangler:
+A Worker starts an instance with `create` on its binding, and Cloudflare starts one at each time that the schedules give. You can also start one through [Cloudflare's REST API](https://developers.cloudflare.com/api/resources/workflows/), or with Wrangler:
 
 ```sh [Terminal]
 npx wrangler workflows trigger shop--prod--order-report
@@ -72,7 +149,7 @@ Wait about a minute after the first deploy of the Worker. An instance that start
 
 ## Start an instance on an event
 
-A trigger names a type of event in your Cloudflare account and the workflows to start when it happens. This example adds a trigger to the project from [Declare a workflow](#declare-a-workflow). The trigger is for pushes to the `api` repository in the `shop` namespace of [Artifacts](./artifacts.md):
+A trigger names a type of event in your Cloudflare account and the workflows to start when it happens. This example adds a trigger to the project from [Declare a workflow for a `WorkerScript`](#declare-a-workflow-for-a-workerscript). The trigger is for pushes to the `api` repository in the `shop` namespace of [Artifacts](./artifacts.md):
 
 ```ts [infra/orders.ts]
 new workflows.WorkflowsScriptTriggers("triggers:orders", {
@@ -104,7 +181,7 @@ When Cloudflare refuses a trigger, deploy fails and the previous triggers stay a
 
 ## Limits and retention
 
-These parameters limit the instances of a workflow, and set how long Cloudflare keeps the ones that ended:
+These parameters limit the instances of a workflow, and set how long Cloudflare keeps the ones that ended. `$workflow` calls them `limits`, `concurrency` and `retention`:
 
 ```ts [infra/orders.ts]
 config: {
@@ -132,6 +209,8 @@ A workflow runs the version of the Worker that it was last deployed with. Whenev
 
 A change of the `WorkerScript`'s ID is different. Deploy then moves the workflow to a new Worker and deletes the old one, so don't rely on running instances to finish.
 
+When you rename the class of a `$workflow`, or export it from another Worker instead, Notation keeps the workflow and updates it. A change of the `id` of a `$workflow` deletes the workflow with its instances, even the running ones, and creates another one. The plan shows this, but deploy doesn't refuse it.
+
 Notation also updates the workflow in place when any parameter changes except `WorkflowName` and `Jurisdiction`. Cloudflare can't change those two. To apply such a change, Notation has to delete the workflow with its instances, even the running ones, and create it again. `notation plan` and `notation deploy` therefore fail. To keep the instances, change the old workflow back, and declare a second workflow with a new ID and name. Remove `Schedules` from the old workflow, so that only the new one starts instances. When the old instances have ended, remove the old workflow from your code.
 
 If you don't need the instances, replace the workflow. Plan the replace first:
@@ -147,6 +226,20 @@ This protection covers only a replace. When you remove a workflow from your code
 A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to another stage.
 
 ## Reference
+
+### `$workflow`
+
+`$workflow` from `@notation/cloudflare/workers` creates a [`Workflow`](#workflow) with the ID `workflow:<id>` for the Worker that runs it. It accepts these options:
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required, 1 to 64 letters, digits, `_` and `-`. The workflow's name in Cloudflare is `<app>--<stage>--<id>`, and the plan fails when it has more than 64 characters |
+| `class` | Required class, passed by its name |
+| `schedules` | As `Schedules` of `Workflow` |
+| `limits` | As `Limits` of `Workflow` |
+| `concurrency` | As `Concurrency` of `Workflow` |
+| `retention` | Optional `{ success, error }`, as `DefaultRetention` of `Workflow` |
+| `jurisdiction` | As `Jurisdiction` of `Workflow` |
 
 ### `Workflow`
 

@@ -6,7 +6,7 @@ Workers require `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with `Workers
 
 ## Multi-binding Workers
 
-Declare a Worker in a `runtime/` module with `$worker` and export a `default` handler typed with `WorkerHandler<typeof worker>`. Return KV namespaces, R2 buckets, credentials, Secrets Store entries, JSON objects, or plain strings from `bindings()`:
+Declare a Worker in a `runtime/` module with `$worker` and export a `default` handler typed with `WorkerHandler<typeof worker>`. Return KV namespaces, R2 buckets, [D1 databases](./d1.md), [queues](./queues.md), [Vectorize indexes](./vectorize.md), [Artifacts namespaces](./artifacts.md), credentials, Secrets Store entries, JSON objects, or plain strings from `bindings()`:
 
 ::code-group
 
@@ -634,7 +634,7 @@ Deploy doesn't manage a route's request limit failure mode, which you can set in
 | `workers.WorkerSubdomain` | Requires `dependencies: { script }` and optional `config: { PreviewsEnabled?: boolean }` |
 | `stateCoordinator` | Accepts `id` and `{ name, owner, bundle, token }` where `token` is a `CredentialRef<string>` |
 
-`name` accepts 1–63 lowercase letters, digits, or hyphens with no leading or trailing hyphen, `owner` must be non-empty, and `dependencies.code` must be a stateless `fs.File`. `WorkerScript` accepts `CompatibilityDate`, `CompatibilityFlags`, `Bindings`, `DurableObjectNamespaces`, `Secrets`, `Observability`, `Logpush`, and `TailConsumers` in `config`. `PreviewsEnabled` defaults to `true` on both stateless and stateful `WorkerSubdomain`. `Bindings` on `WorkerScript` supports `version_metadata`, `plain_text`, `durable_object_namespace`, `service`, `secrets_store_secret`, `kv_namespace`, `r2_bucket`, `json`, and `worker_loader`.
+`name` accepts 1–63 lowercase letters, digits, or hyphens with no leading or trailing hyphen, `owner` must be non-empty, and `dependencies.code` must be a stateless `fs.File`. `WorkerScript` accepts `CompatibilityDate`, `CompatibilityFlags`, `Bindings`, `DurableObjectNamespaces`, `Secrets`, `Observability`, `Logpush`, and `TailConsumers` in `config`. `PreviewsEnabled` defaults to `true` on both stateless and stateful `WorkerSubdomain`. `Bindings` on `WorkerScript` supports `version_metadata`, `plain_text`, `durable_object_namespace`, `service`, `secrets_store_secret`, `kv_namespace`, `r2_bucket`, `d1`, `queue`, `vectorize`, `artifacts`, `workflow`, `json`, and `worker_loader`.
 
 ### `WorkerEnv` binding map
 
@@ -651,7 +651,12 @@ Every value returned from `bindings()` maps to a `@cloudflare/workers-types` typ
 | `json(value)` | Inferred `T` |
 | `KVNamespace` | `KVNamespace` |
 | `R2Bucket` | `R2Bucket` |
+| `D1Database` | `D1Database` |
+| `Queue` | `Queue` |
+| `VectorizeIndex` | `Vectorize` |
+| `ArtifactsNamespace` | `Artifacts` |
 | `$durableObject(...)` | `DurableObjectNamespace<I>` |
+| `$workflow(...)` | `Workflow<Params>` |
 | `$worker(...)` or `worker(...)` | `Service<E>` or `Fetcher` |
 | `workerLoader()` | `WorkerLoader` |
 
@@ -663,6 +668,7 @@ Observe these binding rules:
 - **`StateRef` rejected** – Passing a `StateRef` to `bindings()` fails; use `outputRef()` instead.
 - **R2 jurisdictions** – `R2Bucket` forwards non-`"default"` `Jurisdiction` values (including `OutputRef` and `Derived`, shown as unknown in `plan` until resolved); `Jurisdiction` cannot be a `CredentialRef`.
 - **Durable Object hosting** – Binding a `$durableObject` and exporting its class by name (no `export *`) makes that Worker the host (see [Durable Objects](./durable-objects.md)).
+- **Workflows** – Binding a `$workflow` and exporting its class by name makes that Worker run the workflow (see [Workflows](./workflows.md)).
 - **`json(value)`** – Accepts JSON primitives, arrays, plain objects, and interfaces without functions; key order is not preserved.
 - **Secret bindings** – `CredentialRef<string>` creates a `secret_text` binding (`string` in `env`); `SecretsStoreSecret` creates a `secrets_store_secret` binding (`await env.SECRET.get()`). Updates send only changed credentials, keep the others, and remove secrets that are no longer bound (see [Secrets](./secrets.md)).
 

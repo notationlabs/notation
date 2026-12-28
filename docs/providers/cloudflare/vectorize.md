@@ -25,7 +25,30 @@ export const products = new vectorize.VectorizeIndex("index:products", {
 
 Put the app and stage in `IndexName`, because deploy fails when the account already has an index with the name.
 
-`$worker` can't bind a Vectorize index yet. Insert and query vectors through [Cloudflare's REST API](https://developers.cloudflare.com/api/resources/vectorize/).
+## Query an index from a Worker
+
+Return the index from `bindings()`. Deploy then creates the index before the Worker, and `env.PRODUCTS` has the type `Vectorize`. This Worker returns the products that are most similar to the one in the URL:
+
+```ts [runtime/search.ts]
+import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+import { products } from "../infra/search";
+
+export const search = $worker({
+  id: "search",
+  compatibilityDate: "2026-10-12",
+  bindings: () => ({ PRODUCTS: products }),
+});
+
+export default {
+  async fetch(request, env) {
+    const id = new URL(request.url).pathname.slice(1);
+    const { matches } = await env.PRODUCTS.queryById(id, { topK: 5 });
+    return Response.json(matches);
+  },
+} satisfies WorkerHandler<typeof search>;
+```
+
+Cloudflare processes inserts in the background, so a query can miss a vector that was just inserted.
 
 ## Dimensions and metric
 
