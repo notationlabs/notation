@@ -384,7 +384,13 @@ The same `PUT` creates and updates a workflow, so Cloudflare never refuses a cre
 
 Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
 
-A Worker that binds a workflow by a ref to its `WorkflowName` would form a cycle with that workflow. A binding for `$worker` has to solve this first.
+### Workflow declarations
+
+`$workflow` (`packages/cloudflare/src/workers/workflow.ts`) carries the same mark as `$durableObject`, `@declaration shared: id; runtime: class`. `hostOf` (`packages/cloudflare/src/workers/worker.ts`) picks the Worker that runs the workflow in the same way as the Worker that hosts a namespace. The `WorkerGroup` of that Worker adds the `Workflow` resource with the ID `workflow:<id>`. The ID doesn't include the Worker, so when another Worker exports the class, deploy updates the workflow.
+
+`Workflow` depends on its Worker, so a binding with a ref to `WorkflowName` would form a cycle. The binding therefore has the name as a plain string. `workflowName` (`packages/cloudflare/src/id.ts`) makes the name `<app>--<stage>--<id>` from the scope, without an instance suffix, so it is known before deploy. Cloudflare accepts an upload that binds a workflow that doesn't exist yet. Until the `PUT` creates the workflow, `create()` on the binding fails with `workflow.not_found`. After that, the binding works without another upload.
+
+A Worker that binds the workflow of another Worker depends on that Worker through `script_name`, but not on the workflow. Two Workers can bind each other while one of them runs a workflow that the other binds. With a dependency on the workflow, the workflow would be in that cycle too, and it reads `VersionId` of its Worker. If that Worker is the placeholder of the cycle, deploy changes `VersionId` when it completes the cycle, so `placeholderReads` would refuse the read.
 
 ### Script triggers
 

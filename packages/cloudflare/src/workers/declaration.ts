@@ -28,6 +28,19 @@ export interface DurableObjectDeclaration<
   readonly "~durableObject": { class: C };
 }
 
+/** A workflow class, such as `class OrderReport extends WorkflowEntrypoint`. */
+export type WorkflowClass = abstract new (...args: any[]) => unknown;
+
+/** A workflow declared with `$workflow`. */
+export interface WorkflowDeclaration<C extends WorkflowClass = WorkflowClass> {
+  readonly id: string;
+  /**
+   * Exists only in the type. It is required, so that an arbitrary object
+   * with an `id` is not accepted as a workflow.
+   */
+  readonly "~workflow": { class: C };
+}
+
 /** A JSON binding, from `json(value)`. */
 export interface JsonBinding<T = Json> {
   readonly "~json": T;
@@ -52,18 +65,20 @@ export type JsonValue<T> = T extends string | number | boolean | null
       : never;
 
 /**
- * A value that a Worker can bind: a Durable Object namespace, another Worker
- * (a service binding), a credential of a resource (a Worker secret), a
- * `SecretsStoreSecret`, an R2 bucket, a KV namespace, a D1 database, a queue
- * to send messages to, a Vectorize index, an Artifacts namespace, a value from
- * `json()`, a Worker Loader from `workerLoader()`, or a string (plain text). A
- * plain text binding can be an output ref or a derived value, such as
- * `` text`${api.url}/callback` ``, which deploy fills in.
+ * A value that a Worker can bind: a Durable Object namespace, a workflow,
+ * another Worker (a service binding), a credential of a resource (a Worker
+ * secret), a `SecretsStoreSecret`, an R2 bucket, a KV namespace, a D1
+ * database, a queue to send messages to, a Vectorize index, an Artifacts
+ * namespace, a value from `json()`, a Worker Loader from `workerLoader()`, or
+ * a string (plain text). A plain text binding can be an output ref or a
+ * derived value, such as `` text`${api.url}/callback` ``, which deploy fills
+ * in.
  */
 export type BindingValue =
   | Input<string>
   | CredentialRef<string>
   | DurableObjectDeclaration<any>
+  | WorkflowDeclaration<any>
   | SecretsStoreSecretInstance
   | R2BucketInstance
   | KVNamespaceInstance
@@ -121,30 +136,43 @@ type NamespaceOf<C> = C extends abstract new (...args: any[]) => infer I
 
 type ClassOf<V> = V extends DurableObjectDeclaration<infer C> ? C : never;
 
+// The type of the event's payload in the class's `run`, so that `create`
+// checks `params`.
+type WorkflowOf<C> = C extends abstract new (...args: any[]) => {
+  run(
+    event: Readonly<cf.CloudflareWorkersModule.WorkflowEvent<infer P>>,
+    step: any,
+  ): any;
+}
+  ? cf.Workflow<P>
+  : never;
+
 type BindingType<V> =
   V extends DurableObjectDeclaration<any>
     ? NamespaceOf<ClassOf<V>>
-    : V extends { readonly "~worker": { entrypoint: infer E } }
-      ? ServiceOf<E>
-      : V extends JsonBinding<infer T>
-        ? T
-        : V extends WorkerLoaderBinding
-          ? cf.WorkerLoader
-          : V extends R2BucketInstance
-            ? cf.R2Bucket
-            : V extends KVNamespaceInstance
-              ? cf.KVNamespace
-              : V extends D1DatabaseInstance
-                ? cf.D1Database
-                : V extends QueueInstance
-                  ? cf.Queue
-                  : V extends VectorizeIndexInstance
-                    ? cf.Vectorize
-                    : V extends ArtifactsNamespaceInstance
-                      ? cf.Artifacts
-                      : V extends SecretsStoreSecretInstance
-                        ? cf.SecretsStoreSecret
-                        : string;
+    : V extends WorkflowDeclaration<infer C>
+      ? WorkflowOf<C>
+      : V extends { readonly "~worker": { entrypoint: infer E } }
+        ? ServiceOf<E>
+        : V extends JsonBinding<infer T>
+          ? T
+          : V extends WorkerLoaderBinding
+            ? cf.WorkerLoader
+            : V extends R2BucketInstance
+              ? cf.R2Bucket
+              : V extends KVNamespaceInstance
+                ? cf.KVNamespace
+                : V extends D1DatabaseInstance
+                  ? cf.D1Database
+                  : V extends QueueInstance
+                    ? cf.Queue
+                    : V extends VectorizeIndexInstance
+                      ? cf.Vectorize
+                      : V extends ArtifactsNamespaceInstance
+                        ? cf.Artifacts
+                        : V extends SecretsStoreSecretInstance
+                          ? cf.SecretsStoreSecret
+                          : string;
 
 /**
  * The `env` type of a Worker's handlers: `WorkerEnv<typeof worker>`. A
