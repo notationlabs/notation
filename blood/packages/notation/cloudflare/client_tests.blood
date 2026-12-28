@@ -1,0 +1,87 @@
+namespace notation.cloudflare
+
+// What `ask_page` makes of the answers to a call.
+
+/// Gives each answer in turn, and then the last one.
+priv struct Answers {
+    priv list: Vec<(u64, str)>
+    priv sent: u64 = 0
+    priv waited: u64 = 0
+}
+
+priv fn Answers.next(mut a: Answers) -> Answer {
+    let n = if a.sent < a.list.len() { a.sent } else { a.list.len() - 1 }
+    a.sent += 1
+    let entry = a.list[n].clone()
+    Answer { status: entry.0, body: entry.1.clone() }
+}
+
+priv layer Client.Listed(move answers: std.sync.Shared<std.sync.Mutex<Answers>>): Client {
+    fn send(_call: Call) -> Answer fails { notation.Fault } {
+        std.sync.Shared.with_mutex(answers) { mut a => a.next() }
+    }
+
+    fn wait(milliseconds: u64) {
+        std.sync.Shared.with_mutex(answers) { mut a => a.waited += milliseconds }
+    }
+
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv struct Sent {
+    priv result: str
+    priv tries: u64
+    priv waited: u64
+}
+
+priv fn sending(call: Call, move list: Vec<(u64, str)>) -> Sent {
+    let shared = std.sync.Shared.new_mutex(Answers { list })
+    let result = ""
+    provide { Client.Listed(std.sync.Shared.share(shared)) } {
+        result = match (try api(call)) {
+            .Ok(found) => "ok ${found.encode()}",
+            .Err(.NotFound(_)) => "NotFound",
+            .Err(.Exists(_)) => "Exists",
+            .Err(.Unknown(_)) => "Unknown",
+            .Err(.Refused(_)) => "Refused",
+        }
+    }
+    let tries = std.sync.Shared.with_mutex(shared) { mut a => a.sent }
+    let waited = std.sync.Shared.with_mutex(shared) { mut a => a.waited }
+    std.sync.Shared.release_mutex(move shared)
+    Sent { result, tries, waited }
+}
+
+priv fn error(code: u64, message: str) -> str {
+    "{\"success\":false,\"errors\":[{\"code\":$code,\"message\":\"$message\"}]}"
+}
+
+priv const GOOD: str = "{\"success\":true,\"result\":1}"
+
+test "only a known code makes a 404 an absent resource" {
+    let call = Call { path: "/accounts/a/workers/scripts/w" }
+    assert sending(call, [(404, error(10007, "no such Worker"))]).result == "NotFound"
+    // Another thing is missing, such as a tail Worker, or a proxy answered.
+    assert sending(call, [(404, error(10143, "no such consumer"))]).result == "Refused"
+    assert sending(call, [(404, "<html>Not Found</html>")]).result == "Refused"
+}
+
+test "a server error leaves the outcome unknown, and a create isn't sent again" {
+    for status in [500u64, 502, 503, 524] {
+        let sent = sending(Call { method: "POST", path: "/x" }, [(status, "<html>bad gateway</html>"), (200, GOOD)])
+        assert sent.result == "Unknown" && sent.tries == 1
+    }
+    let read = sending(Call { path: "/x" }, [(503, ""), (200, GOOD)])
+    assert read.result == "ok 1" && read.tries == 2
+}
+
+test "a success status with a failure in the body isn't a success" {
+    assert sending(Call { path: "/x" }, [(200, error(1, "no"))]).result == "Refused"
+}
+
+test "a rate limit is sent again after the time that Cloudflare gives" {
+    let sent = sending(Call { method: "POST", path: "/x" }, [(429, error(971, "slow down")), (200, GOOD)])
+    assert sent.result == "ok 1" && sent.tries == 2 && sent.waited == 5000
+    let forever = sending(Call { path: "/x" }, [(200, error(10000, "You are being rate limited"))])
+    assert forever.result == "Refused" && forever.tries == TRIES
+}

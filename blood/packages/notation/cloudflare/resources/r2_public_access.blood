@@ -37,8 +37,12 @@ priv fn wait_for(
 /// Refuses access that is on already. Something else turned it on, and a delete
 /// of this resource would turn it off.
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    // Nothing is changed yet. A lost answer to the check must not make the
+    // engine take over access that someone else turned on.
     let before = wait_for(i, false) catch {
-        notation.cloudflare.Failure { fault, .. } => fail fault,
+        notation.cloudflare.Failure { fault, .. } => fail .Refused(fault.message()),
+        notation.Fault.NotFound(message) => fail .Refused(message.clone()),
+        notation.Fault.Unknown(message) => fail .Refused(message.clone()),
         _ => ?,
     }
     if notation.at(before, "enabled").as_bool() == .Some(true) {

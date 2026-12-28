@@ -33,7 +33,7 @@ priv fn object_class(wanted: notation.Manifest, handler: notation.Function) -> s
 /// Only external modules need the build tools to read their exports.
 priv fn external_exports(
     wanted: notation.Manifest, entries: Set<str>,
-) -> Map<str, Vec<std.json.Value>> needs { std.sys.Process, Progress } fails { EngineError } {
+) -> Map<str, Vec<std.json.Value>> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let exports: Map<str, Vec<std.json.Value>> = Map.new()
     if entries.is_empty() {
         return exports
@@ -52,7 +52,7 @@ priv fn external_exports(
 
 priv fn hosts(
     wanted: notation.Manifest,
-) -> Map<str, Namespace> needs { std.sys.Process, Progress } fails { EngineError } {
+) -> Map<str, Namespace> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let found: Map<str, Namespace> = Map.new()
     let entries: Set<str> = Set.new()
     let codes: Map<str, str> = Map.new()
@@ -123,7 +123,7 @@ priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.
     notation.value(part)
 }
 
-priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Process, Progress } fails { EngineError } {
+priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     if wanted.namespaces.is_empty() {
         return
     }

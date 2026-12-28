@@ -1,0 +1,59 @@
+namespace notation.sim
+
+priv fn names_of(waiting: Vec<Delivery>) -> Vec<str> {
+    let names = [call.function.clone() for call in waiting]
+    names.sort()
+    names
+}
+
+priv fn as_on_lambda(call: Delivery) -> bool {
+    let deployed = notation.aws.requests_in(call.request.event.encode())[0].clone()
+    std.json.encode(deployed) == std.json.encode(call.request)
+}
+
+test "an event reaches the functions whose rules match, as on Lambda" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let manifest = manifest_of(.{})
+        verify.property(seed: 1, trials: 100) { mut t =>
+            let weight = t.pick(20)
+            let source = ["post", "shop"][t.pick(2)].clone()
+            let waiting: Vec<Delivery> = []
+            let event = "{\"source\":\"$source\",\"detail-type\":\"Arrived\",\"detail\":{\"id\":\"1\",\"weight\":$weight}}"
+            start_event(manifest, "post", event, mut waiting) ?? return false
+            let expected: Vec<str> = if source == "shop" {
+                []
+            } else if weight > 10 {
+                ["sim-pack", "sim-weigh"]
+            } else {
+                ["sim-pack"]
+            }
+            names_of(waiting) == expected && waiting.all { call => as_on_lambda(call) }
+        }
+    }
+}
+
+test "a schedule calls its function with the whole event, as on Lambda" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let manifest = manifest_of(.{})
+        let waiting: Vec<Delivery> = []
+        tick(manifest, "sim-nightly", "2026-12-24T09:00:00Z", mut waiting)?
+        assert names_of(waiting) == ["sim-nightly"]
+        assert as_on_lambda(waiting[0])
+        assert waiting[0].request.body.contains("2026-12-24T09:00:00Z")
+        assert (try tick(manifest, "weekly", "", mut waiting)).is_err()
+        assert (try tick(manifest, "sim-nightly", "tomorrow", mut waiting)).is_err()
+    }
+}
+
+test "an event that EventBridge can't take stops the simulator" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        let manifest = manifest_of(.{})
+        let waiting: Vec<Delivery> = []
+        for event in ["", "[]", "{}", r#"{"source":"a","detail":{}}"#, r#"{"source":"a","detail-type":"b"}"#] {
+            assert (try start_event(manifest, "post", event, mut waiting)).is_err()
+        }
+        let good = r#"{"source":"post","detail-type":"Arrived","detail":{}}"#
+        assert (try start_event(manifest, "other", good, mut waiting)).is_err()
+        assert waiting.is_empty()
+    }
+}

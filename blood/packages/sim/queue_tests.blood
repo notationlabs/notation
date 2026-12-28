@@ -1,0 +1,120 @@
+namespace notation.sim
+
+// Checks each order in which two messages can fail and succeed.
+
+@derive(Copy, Eq, std.Hash)
+priv enum Place { Main, Dead }
+
+/// The messages on the queues, the next one first, and how many times each has
+/// been received.
+@derive(Eq, std.Hash)
+priv struct Queued { priv messages: Vec<(Place, u64)> }
+
+@derive(Copy, Eq, std.Hash)
+priv enum Turn { Succeed, Fail }
+
+priv struct Redrive {}
+
+impl verify.Model<Queued, Turn> for Redrive {
+    fn init(_m: Self, mut out: Vec<Queued>) {
+        out.push(Queued { messages: [(Place.Main, 1), (Place.Main, 1)] })
+    }
+
+    fn actions(_m: Self, s: Queued, mut out: Vec<Turn>) {
+        if !s.messages.is_empty() {
+            out.push(Turn.Succeed)
+            out.push(Turn.Fail)
+        }
+    }
+
+    fn step(_m: Self, s: Queued, a: Turn) -> Option<Queued> {
+        if s.messages.is_empty() {
+            return .None
+        }
+        let (place, receives) = s.messages[0]
+        let rest = s.messages.slice(1, s.messages.len())
+        if a == .Fail && place == .Main {
+            rest.push(if receives < 3 { (Place.Main, receives + 1) } else { (Place.Dead, 1) })
+        }
+        .Some(Queued { messages: rest })
+    }
+}
+
+impl verify.Named<Turn> for Redrive {
+    fn action_name(_m: Self, a: Turn) -> str {
+        match a { .Succeed => "succeed", .Fail => "fail" }
+    }
+}
+
+/// The deliveries of `sim`.
+priv struct Deliveries {
+    priv manifest: notation.Manifest
+    priv waiting: Vec<Delivery>
+    priv next: u64
+}
+
+impl verify.Sut<Queued, Turn> for Deliveries {
+    fn reset(mut sut: Self) {
+        sut.waiting = []
+        sut.next = 0
+        for _ in 0..2 {
+            let _ = try deliver(sut.manifest, "sqs-queue:parcels", "{}", 1, mut sut.waiting)
+        }
+    }
+
+    fn apply(mut sut: Self, a: Turn) fails { verify.Refused } {
+        let call = sut.waiting.get_cloned(sut.next) ?? fail verify.Refused {}
+        sut.next += 1
+        if a == .Fail {
+            let _ = return_message(sut.manifest, call, mut sut.waiting) ?? fail verify.Refused {}
+        }
+    }
+
+    fn observe(sut: Self) -> Queued {
+        let left: Vec<(Place, u64)> = []
+        for i in sut.next..sut.waiting.len() {
+            let call = sut.waiting[i].clone()
+            if call.caller is .Queue { id, receives } {
+                // What the handler sees agrees with what the simulator counts.
+                let seen = notation.at(call.request.event, "attributes.ApproximateReceiveCount").as_str() ?? ""
+                if seen == "$receives" {
+                    left.push((if id == "sqs-queue:parcels" { Place.Main } else { Place.Dead }, receives))
+                }
+            }
+        }
+        Queued { messages: left }
+    }
+}
+
+test "a message is retried, then moves to the dead letters, whatever the other one does" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let sut = Deliveries { manifest: manifest_of(.{}), waiting: [], next: 0 }
+        let spec = verify.spec<Redrive, Queued, Turn>(Redrive {})
+        let space = spec.explore(.{ name: "redrive" })
+        assert space.states_len() > 10
+        spec.conform(space, mut sut, .{ name: "redrive" })
+    }
+}
+
+test "two functions that read a queue stop the simulator" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let waiting: Vec<Delivery> = []
+        let sent = try deliver(manifest_of(.{ readers: 2 }), "sqs-queue:parcels", "{}", 1, mut waiting)
+        assert sent is .Err(.Failed(message)) && message.contains("sim-pack and sim-inspect both read")
+        assert waiting.is_empty()
+    }
+}
+
+test "a message has the same request as on Lambda" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let manifest = manifest_of(.{})
+        verify.property(seed: 1, trials: 100) { mut t =>
+            let waiting: Vec<Delivery> = []
+            deliver(manifest, "sqs-queue:parcels", t.utf8(12), 1, mut waiting) ?? return false
+            let sent = waiting[0].request.clone()
+            let records: Map<str, Vec<std.json.Value>> = Map.new()
+            records.insert("Records", [sent.event.clone()])
+            std.json.encode(notation.aws.requests_in(std.json.encode(records))[0]) == std.json.encode(sent)
+        }
+    }
+}

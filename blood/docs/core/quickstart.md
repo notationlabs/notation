@@ -54,13 +54,19 @@ todos GET /todos
   return 200 [{"id":1,"userId":1,"title":"Try the simulator","completed":true}]
 ```
 
+Run the app's tests:
+
+```sh [Terminal]
+blood test
+```
+
 Then list the resources that a deploy would create:
 
 ```sh [Terminal]
 notation plan
 ```
 
-Both commands work without a cloud account. Commands contact AWS only if you add `--live`.
+These commands work without a cloud account. Commands contact AWS only if you add `--live`.
 
 ## Project files
 
@@ -136,6 +142,38 @@ pub layer Todos.Sim: Todos {
 }
 ```
 
+```blood [todos_tests.blood]
+namespace todos
+
+test "GET /todos returns the todos" {
+    provide { Todos.Sim } {
+        assert runtime.todos.handle(notation.Request {}) is .Ok(body) && body.contains("Try the simulator")
+    }
+}
+
+layer Todos.Down: Todos {
+    fn list() -> Vec<Todo> fails { Unavailable } {
+        fail Unavailable {}
+    }
+}
+
+test "GET /todos fails if the todos can't be fetched" {
+    provide { Todos.Down } {
+        assert runtime.todos.handle(notation.Request {}) is .Failed(_)
+    }
+}
+
+test "the app has a route for the todos" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { notation.aws.Provider.Program, notation.Infra.Program(notation.App { name: "todos", default_stage: "dev" }) } {
+            infra()
+        }
+        let app = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert app.resources.any({ resource => resource.id == "api-route:todo-api:GET /todos" })
+    }
+}
+```
+
 ```blood [workspace.blood]
 Workspace { members: [".", ".notation/*"] }
 ```
@@ -148,6 +186,7 @@ Workspace { members: [".", ".notation/*"] }
 | `infra/api.blood` | Declares the API and connects the route to the function |
 | `runtime/todos.blood` | The Lambda function |
 | `shared/todos.blood` | The service `Todos`. `Todos.Live` runs on AWS and `Todos.Sim` runs in the simulator |
+| `todos_tests.blood` | Tests the function and the route |
 | `workspace.blood` | Lets Blood build the programs that `notation` writes to `.notation/` |
 
 ## Deploy to AWS

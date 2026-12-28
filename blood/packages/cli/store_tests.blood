@@ -1,0 +1,66 @@
+namespace notation.cli
+
+// The real SQLite store on a simulated disk, and the lease that keeps two
+// deploys apart.
+
+const STORE: str = "/app/.notation/workflows.db"
+
+priv fn test_record(id: str, size: u64) -> Record {
+    Record {
+        id: id.clone(), kind: "test/Given", provider: "test", group: .None,
+        config: Map.new(), params: one_param("Size", notation.value(size)),
+    }
+}
+
+priv fn one_param(name: str, value: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert(name.clone(), value.clone())
+    out
+}
+
+/// The records as text, such as `a=1 b=2`.
+priv fn stored() -> str needs { State } fails { EngineError } {
+    let records = State.records()?
+    std.text.join(["${r.id}=${notation.value(r.params.get_cloned("Size")).encode()}" for r in records], " ")
+}
+
+priv fn store_failed(e: EngineError) -> std.sys.IoError {
+    std.sys.IoError { kind: .Invalid, path: e.message.clone() }
+}
+
+/// What each step of `run` leaves. A power cut must leave one of these.
+priv fn steps_of_run() -> Vec<str> { ["a=1", "a=2", "a=2 b=1", "b=1"] }
+
+priv layer StoreTarget: std.sim.CutSweepTarget needs { State } {
+    fn setup() fails { std.sys.IoError } {
+        try {
+            let _ = State.lock()?
+            State.write(test_record("a", 1))?
+        } catch { e => fail store_failed(e) }
+    }
+
+    fn run() fails { std.sys.IoError } {
+        try {
+            State.write(test_record("a", 2))?
+            State.write(test_record("b", 1))?
+            State.remove("a")?
+        } catch { e => fail store_failed(e) }
+    }
+
+    fn verify() -> bool fails { std.sys.IoError } {
+        try { steps_of_run().contains(stored()?) } catch { e => fail store_failed(e) }
+    }
+}
+
+test "the state survives a power cut at any moment" {
+    provide {
+        std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.sys.Random.Live, SilentProgress,
+        State.Sqlite(STORE.clone(), "app:dev", "run"), StoreTarget
+    } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.baseline()
+        assert sweep.edges() > 10
+        assert sweep.first_bad() == (0, false)
+        assert sweep.passed()
+    }
+}

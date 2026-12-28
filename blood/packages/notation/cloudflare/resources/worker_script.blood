@@ -324,7 +324,9 @@ pub fn create(
     i: notation.Instance,
 ) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.sys.Fs } fails { notation.Fault } {
     let name = i.text("ScriptName")
-    let found = find_transfers(i, [])?
+    // Nothing is made yet, so the engine must not take over a Worker that has
+    // the name.
+    let found = find_transfers(i, []) catch { fault => fail .Refused(fault.message()) }
     if !found.moves.is_empty() {
         let ids = std.text.join([ns.id.clone() for ns in found.moves], ", ")
         fail .Refused("Cannot move $ids to a new Worker. Deploy $name first without the namespaces, then move them in a later deploy.")

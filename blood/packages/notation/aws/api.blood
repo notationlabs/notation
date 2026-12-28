@@ -207,12 +207,35 @@ priv struct Guard {
     priv claims: str
 }
 
+/// What API Gateway would refuse, or accept and never match.
+priv fn path_problem(path: str) -> Option<str> {
+    if !path.starts_with("/") {
+        return .Some("needs a path that starts with /, such as \"/$path\"")
+    }
+    if path.contains("?") || path.contains("#") {
+        return .Some("has a query string or a fragment. A route matches only the path")
+    }
+    let rest = path[1..path.len()].clone()
+    for part in rest.split("/") {
+        let is_param = part.starts_with("{") && part.ends_with("}") && part.len() > 2
+        let name = if is_param { part[1..part.len() - 1].clone() } else { part.clone() }
+        if name.contains("{") || name.contains("}") {
+            return .Some("has \"$part\", which is not a whole parameter such as {id}")
+        }
+    }
+    .None
+}
+
 priv fn check_route(
     key: str,
     path: str,
     function: notation.Function,
     guard: Option<Guard>,
 ) needs { Infra } {
+    if path_problem(path) is .Some(problem) {
+        notation.Infra.refuse("the route $key $problem")
+        return
+    }
     for name in path_params(path) {
         if !function.raw_request && !function.params.contains(name) {
             notation.Infra.refuse("the route $key has {$name}, but ${function.path} has no parameter called $name")

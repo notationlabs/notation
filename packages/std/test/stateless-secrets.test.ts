@@ -307,6 +307,14 @@ it.each(["unignored", "tracked", "empty", "symlink", "hardlink", "locked"])(
   },
 );
 
+it("says to run git init when the project isn't in a repository", async () => {
+  rmSync(join(root, ".git"), { recursive: true });
+  const generate = vi.fn(randomKey({ bytes: 32 }));
+  await expect(initialize(generate)).rejects.toThrow(/Run git init/);
+  expect(generate).not.toHaveBeenCalled();
+  expect(existsSync(file)).toBe(false);
+});
+
 it("rejects multiple writers to the same key before touching the file", async () => {
   const initialValue = randomKey({ bytes: 16 });
   await expect(

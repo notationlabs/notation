@@ -1,0 +1,131 @@
+import { execFile, execFileSync } from "node:child_process";
+import {
+  cp,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { changes } from "./helpers/checks";
+import type { Result } from "./helpers/project";
+
+const root = join(import.meta.dirname, "../..");
+let dir: string;
+let app: string;
+let created: Result;
+let env: NodeJS.ProcessEnv;
+
+function run(program: string, args: string[], cwd = app): Promise<Result> {
+  return new Promise((resolve) => {
+    execFile(program, args, { cwd, env }, (error, stdout, stderr) =>
+      resolve({
+        code: error ? ((error.code as unknown as number) ?? null) : 0,
+        stdout,
+        stderr,
+      }),
+    );
+  });
+}
+
+/** Commits the Blood files of this checkout, edits included, to a repository of their own. */
+async function repository(): Promise<string> {
+  const repo = join(dir, "repo");
+  for (const path of ["workspace.blood", "package.lock", "blood"]) {
+    await cp(join(root, path), join(repo, path), {
+      recursive: true,
+      filter: (file) =>
+        !["docs", "test"].includes(basename(file)) &&
+        !/^\.(blood|notation|out)$/.test(basename(file)),
+    });
+  }
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+  git("init", "--initial-branch=main");
+  git("add", ".");
+  git(
+    ...["-c", "user.name=test", "-c", "user.email=test@example.com"],
+    ...["-c", "commit.gpgsign=false", "commit", "--message", "Test"],
+  );
+  git("tag", "v0.0.1");
+  return `file://${repo}`;
+}
+
+beforeAll(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "notation-starter-")));
+  app = join(dir, "todos");
+  const home = join(dir, "home");
+  // No command here needs a credential.
+  env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !/^(AWS|CLOUDFLARE|NOTATION)_/.test(name),
+    ),
+  );
+  env.NOTATION_HOME = home;
+  env.NOTATION_REPO = await repository();
+  env.BLOOD_PKG_ALLOW_LOCAL = "1";
+  env.PATH = `${join(home, "bin")}:${process.env.PATH}`;
+  const installed = await run("sh", [join(root, "blood/install.sh")], dir);
+  expect(installed.code, installed.stderr).toBe(0);
+  created = await run("notation", ["new", "todos"], dir);
+}, 600_000);
+
+afterAll(() => rm(dir, { recursive: true, force: true }));
+
+describe("a new app", () => {
+  test("is created, and names the next commands", () => {
+    expect(created.code, created.stderr).toBe(0);
+    for (const command of ["blood test", "sim GET /todos", "notation plan"]) {
+      expect(created.stderr).toContain(command);
+    }
+  });
+
+  test("uses the release that its commands came from", async () => {
+    const manifest = await readFile(join(app, "package.blood"), "utf8");
+    expect(manifest).toContain('tag: "v0.0.1"');
+  });
+
+  test("has tests of its own, which pass", async () => {
+    const { code, stdout, stderr } = await run("blood", ["test"]);
+    expect(code, stdout + stderr).toBe(0);
+    expect(stdout + stderr).toMatch(/passed=3\b/);
+  });
+
+  test("answers a request in the simulator", async () => {
+    const { code, stdout, stderr } = await run("sim", ["GET", "/todos"]);
+    expect(code, stderr).toBe(0);
+    expect(stdout).toContain("return 200");
+    expect(stdout).toContain("Try the simulator");
+  });
+
+  test("plans, deploys and destroys without a cloud", async () => {
+    const plan = async () => {
+      const { code, stdout, stderr } = await run("notation", [
+        "plan",
+        "--json",
+      ]);
+      expect(code, stderr).toBe(0);
+      return changes(JSON.parse(stdout).nodes);
+    };
+    expect((await plan()).length).toBeGreaterThan(5);
+    const deployed = await run("notation", ["deploy"]);
+    expect(deployed.code, deployed.stderr).toBe(0);
+    expect(await plan()).toEqual([]);
+    const destroyed = await run("notation", ["destroy"]);
+    expect(destroyed.code, destroyed.stderr).toBe(0);
+    expect((await plan()).length).toBeGreaterThan(5);
+  });
+
+  test("a mistake in the code names the file and the line", async () => {
+    const file = join(app, "infra/api.blood");
+    const code = await readFile(file, "utf8");
+    await writeFile(file, code.replace('"/todos"', "42"));
+    const plan = await run("notation", ["plan"]);
+    await writeFile(file, code);
+    expect(plan.code).toBe(1);
+    expect(plan.stderr).toMatch(/infra\/api\.blood:\d+/);
+  });
+});

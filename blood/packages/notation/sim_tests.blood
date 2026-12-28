@@ -1,0 +1,95 @@
+namespace notation
+
+/// The store after `effects`, as the `sim` command works it out for the next
+/// function.
+priv fn after(effects: Vec<Effect>) -> Map<str, str> {
+    let store: Map<str, str> = Map.new()
+    for effect in effects {
+        if effect is .Write { resource, key, value } {
+            store.insert("$resource/$key", value.clone())
+        } else if effect is .Delete { resource, key } {
+            let _ = store.remove("$resource/$key")
+        }
+    }
+    store
+}
+
+test "a function reads its own writes, and the next one reads the same" {
+    provide { std.sys.Stdio.Capture } {
+        verify.property(seed: 1, trials: 60) { mut t =>
+            std.sys.Stdio.Capture.clear_stdout()
+            let held = true
+            let expected: Map<str, str> = Map.new()
+            provide { Sim.Program(Call { function: "f", request: .{}, store: Map.new() }) } {
+                for i in 0..t.pick(12) {
+                    let store = "kv:${t.pick(2)}"
+                    let key = "k${t.pick(3)}"
+                    match t.pick(3) {
+                        0 => {
+                            Sim.effect(.Write { resource: store.clone(), key: key.clone(), value: "$i" })
+                            expected.insert("$store/$key", "$i")
+                        },
+                        1 => {
+                            Sim.effect(.Delete { resource: store.clone(), key: key.clone() })
+                            let _ = expected.remove("$store/$key")
+                        },
+                        _ => held = held && Sim.stored(store, key) == expected.get_cloned("$store/$key"),
+                    }
+                }
+            }
+            let printed = std.sys.Stdio.Capture.stdout_text() ?? ""
+            let outcome = std.json.decode<Outcome>(printed) ?? return false
+            held && after(outcome.effects) == expected
+        }
+    }
+}
+
+test "nested calls to Workers return to the caller's request and bindings" {
+    provide { std.sys.Stdio.Capture } {
+        verify.property(seed: 2, trials: 60) { mut t =>
+            let call = Call { function: "w0", request: Request { body: "0" }, store: Map.new() }
+            for i in 0..3 {
+                let env: Map<str, std.json.Value> = Map.new()
+                env.insert("self", value("w$i"))
+                call.workers.insert("w$i", move env)
+            }
+            let held = true
+            provide { Sim.Program(call) } {
+                let stack: Vec<(str, str)> = [("w0", "0")]
+                for i in 1..1 + t.pick(20) {
+                    if stack.len() == 1 || (stack.len() < 8 && t.bool()) {
+                        let next = "w${t.pick(3)}"
+                        Sim.enter(next.clone(), Request { body: "$i" })
+                        stack.push((next, "$i"))
+                    } else {
+                        Sim.leave(200)
+                        let _ = try stack.pop()
+                    }
+                    let now = Sim.call()
+                    let (function, body) = stack[stack.len() - 1].clone()
+                    let own = now.env.get_cloned("self")
+                    held = held && now.function == function && now.request.body == body
+                        && (stack.len() == 1 || own == .Some(value(function)))
+                }
+            }
+            held
+        }
+    }
+}
+
+test "a Durable Object lists its keys in order, without those of another object" {
+    let call = Call { function: "object:a", request: .{}, store: Map.new() }
+    call.request.event = notation.cloudflare.object([("objectName", value("x/y"))])
+    call.store.insert("object:a:x/other", "0")
+    provide { std.sys.Stdio.Null, Sim.Program(call), notation.cloudflare.Storage.Sim } {
+        for key in ["b", "a", "c"] {
+            notation.cloudflare.storage_put(key, key)
+        }
+        assert notation.cloudflare.storage_delete("b")
+        assert !notation.cloudflare.storage_delete("b")
+        notation.cloudflare.storage_put("b", "again")
+        assert notation.cloudflare.storage_list<str>()?.keys_view() == ["a", "b", "c"]
+        assert notation.cloudflare.storage_get<str>("b")? == .Some("again")
+        assert notation.cloudflare.storage_get<str>("missing")? is .None
+    }
+}

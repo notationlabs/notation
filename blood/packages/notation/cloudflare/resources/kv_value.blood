@@ -155,7 +155,12 @@ priv fn put_new(
     keys: str,
     text: str,
 ) -> bool needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
-    if is_there(keys, i.text("Key"))? {
+    let there = is_there(keys, i.text("Key")) catch {
+        // Nothing is written yet. A lost answer to the check must not make the
+        // engine take over a key that someone else wrote.
+        notation.cloudflare.Failure { fault, code } => fail notation.cloudflare.Failure { fault: .Refused(fault.message()), code },
+    }
+    if there {
         return true
     }
     put(path, text)?

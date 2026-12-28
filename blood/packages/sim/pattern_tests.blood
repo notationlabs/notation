@@ -1,0 +1,201 @@
+namespace notation.sim
+
+test "a rule combines metadata, alternatives and nested event fields" {
+    let pattern = std.json.Value.parse("""
+    {
+        "resources": [{"wildcard": "arn:*:bucket/order-*.json"}],
+        "detail": {
+            "$$or": [{"attempt": [{"numeric": [">=", 2, "<", 5]}]}, {"manual": [true]}],
+            "cancelled": [{"exists": false}],
+            "country": [{"anything-but": {"equals-ignore-case": "GB"}}],
+            "address": [{"cidr": "192.0.2.0/25"}]
+        }
+    }
+    """)?
+    let event = """
+    {"resources":["other","arn:aws:bucket/order-5.json"],"detail":{"attempt":2,"country":"FR","address":"192.0.2.7"}}
+    """
+    assert matches_event(pattern, std.json.Value.parse(event)?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("FR", "gb"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace(":2,", ":5,"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("192.0.2.7", "192.0.2.129"))?)?
+    assert !matches_event(pattern, std.json.Value.parse(event.replace("attempt", "cancelled"))?)?
+    assert matches_event(pattern, std.json.Value.parse(event.replace("\"attempt\":2", "\"manual\":true"))?)?
+}
+
+priv fn json(text: str) -> std.json.Value {
+    std.json.Value.parse(text) ?? notation.value("not JSON")
+}
+
+priv fn matched(pattern: str, event: str) -> bool {
+    (try matches_event(json(pattern), json(event))).ok() == .Some(true)
+}
+
+test "exists only looks at values, not at the objects above them" {
+    let absent = r#"{"detail":{"count":[{"exists":false}]}}"#
+    let present = r#"{"detail":{"count":[{"exists":true}]}}"#
+    // Each event, and whether EventBridge finds a value at detail.count.
+    let cases: Vec<(str, bool)> = [
+        (r#"{"detail":{"count":1}}"#, true),
+        (r#"{"detail":{"count":null}}"#, true),
+        (r#"{"detail":{"count":[1]}}"#, true),
+        (r#"{"detail":{"count":{"c1":1}}}"#, false),
+        (r#"{"detail":{"count":[]}}"#, false),
+        (r#"{"detail":{}}"#, false),
+        (r#"{"source":"x"}"#, false),
+        (r#"{"detail":"text"}"#, false),
+    ]
+    for (event, exists) in cases {
+        assert matched(present, event) == exists
+        assert matched(absent, event) != exists
+    }
+}
+
+test "the fields that match are in the same item of a list" {
+    let event = r#"{"detail":{"tasks":[{"state":"on","id":1},{"state":"off","id":2,"error":"x"}]}}"#
+    assert matched(r#"{"detail":{"tasks":{"state":["on"],"id":[1]}}}"#, event)
+    assert !matched(r#"{"detail":{"tasks":{"state":["on"],"id":[2]}}}"#, event)
+    assert matched(r#"{"detail":{"tasks":{"state":["off"],"id":[2]}}}"#, event)
+    // No other field picks an item here, so any item with an error counts.
+    assert !matched(r#"{"detail":{"tasks":{"error":[{"exists":false}]}}}"#, event)
+}
+
+test "numbers match by value, and text never matches a number" {
+    for number in ["300", "300.0", "3.0e2"] {
+        assert matched(r#"{"x":[300]}"#, "{\"x\":$number}")
+        assert !matched(r#"{"x":[{"anything-but":300}]}"#, "{\"x\":$number}")
+    }
+    assert !matched(r#"{"x":["300"]}"#, r#"{"x":300}"#)
+    assert !matched(r#"{"x":[{"numeric":["=",300]}]}"#, r#"{"x":"300"}"#)
+}
+
+test "a pattern that EventBridge refuses stops the simulator" {
+    for pattern in [
+        r#"{"x":"a"}"#, r#"[]"#, r#"{"$or":{}}"#, r#"{"x":[{"prefix":1}]}"#, r#"{"x":[{"sounds-like":"a"}]}"#,
+        r#"{"x":[{"wildcard":"a**b"}]}"#, r#"{"x":[{"wildcard":"a\\b"}]}"#, r#"{"x":[{"wildcard":"a\\"}]}"#,
+        r#"{"y":[{"numeric":[">"]}]}"#, r#"{"y":[{"numeric":["~",1]}]}"#,
+        r#"{"x":[{"cidr":"10.0.0.0/33"}]}"#, r#"{"x":[{"cidr":"ten/8"}]}"#,
+    ] {
+        assert (try matches_event(json(pattern), json(r#"{"x":"a","y":1}"#))).is_err()
+    }
+}
+
+/// Tries every way to split `text` at each star.
+priv fn slow_wildcard(text: str, pattern: str) -> bool {
+    if pattern.is_empty() {
+        return text.is_empty()
+    }
+    let rest = pattern[1..pattern.len()].clone()
+    if pattern.byte(0) == '*' {
+        for i in 0..text.len() + 1 {
+            if slow_wildcard(text[i..text.len()].clone(), rest) {
+                return true
+            }
+        }
+        return false
+    }
+    !text.is_empty() && text.byte(0) == pattern.byte(0) && slow_wildcard(text[1..text.len()].clone(), rest)
+}
+
+test "wildcards match as a search of every split does" {
+    verify.compare<(str, str), bool>(
+        .{ seed: 1, trials: 800, name: "wildcard" },
+        { mut t: std.Tape =>
+            let text = std.text.join([["a", "b"][t.pick(2)].clone() for _ in 0..t.pick(9)], "")
+            let pattern = ""
+            for _ in 0..t.pick(7) {
+                let next = ["a", "b", "*"][t.pick(3)].clone()
+                if next != "*" || !pattern.ends_with("*") {
+                    pattern.push(next)
+                }
+            }
+            (text, pattern)
+        },
+        { pair: (str, str) => wildcard(pair.0, pair.1) ?? false },
+        { pair: (str, str) => slow_wildcard(pair.0, pair.1) },
+    )
+}
+
+test "a network contains the addresses in its range" {
+    verify.property(seed: 2, trials: 500) { mut t =>
+        let network = t.pick(4294967296)
+        let bits = t.pick(33)
+        let size = 1u64 << (32 - bits)
+        // Half of the addresses are close to the edge of the network.
+        let ip = if t.bool() { t.pick(4294967296) } else { (network / size * size + t.pick(size + 2)) % 4294967296 }
+        let found = in_subnet(dotted(ip), "${dotted(network)}/$bits") ?? return false
+        found == (ip / size == network / size)
+    }
+}
+
+priv fn dotted(ip: u64) -> str {
+    "${ip / 16777216}.${ip / 65536 % 256}.${ip / 256 % 256}.${ip % 256}"
+}
+
+/// Without lists in the event, a pattern can be matched one field at a time.
+priv fn simple_match(pattern: std.json.Value, event: std.json.Value) -> bool {
+    let fields = notation.members(pattern)
+    for name in fields.keys_view() {
+        let want = fields.get_cloned(name) ?? .Null
+        if name == "$$or" {
+            if !notation.items(want).any({ way => simple_match(way, event) }) {
+                return false
+            }
+            continue
+        }
+        let field = notation.members(event).get_cloned(name)
+        let held = if want.is_object() {
+            simple_match(want, field ?? .Null)
+        } else if field is .Some(value) && !value.is_object() {
+            notation.items(want).any({ matcher => matches_value(matcher, value) ?? false })
+        } else {
+            matches_absence(want)
+        }
+        if !held {
+            return false
+        }
+    }
+    true
+}
+
+priv fn draw_event(mut t: std.Tape, depth: u64) -> std.json.Value {
+    if depth == 0 || t.pick(3) == 0 {
+        return json(["1", "2", "\"a\"", "\"b\"", "null", "true"][t.pick(6)])
+    }
+    let fields: Map<str, std.json.Value> = Map.new()
+    for name in ["a", "b", "c"] {
+        if t.bool() {
+            fields.insert(name.clone(), draw_event(mut t, depth - 1))
+        }
+    }
+    notation.value(fields)
+}
+
+priv fn draw_pattern(mut t: std.Tape, depth: u64) -> std.json.Value {
+    let fields: Map<str, std.json.Value> = Map.new()
+    for name in ["a", "b", "c"] {
+        if t.pick(3) == 0 {
+            continue
+        }
+        fields.insert(name.clone(), if depth > 0 && t.bool() { draw_pattern(mut t, depth - 1) } else {
+            json([
+                "[1]", "[\"a\",2]", "[null]", "[{\"exists\":true}]", "[{\"exists\":false}]",
+                "[{\"anything-but\":\"a\"}]", "[{\"prefix\":\"b\"},{\"exists\":false}]", "[{\"numeric\":[\">\",1]}]",
+            ][t.pick(8)])
+        })
+    }
+    if depth > 0 && t.pick(4) == 0 {
+        let ways = [draw_pattern(mut t, depth - 1) for _ in 0..1 + t.pick(3)]
+        fields.insert("$$or", notation.value(ways))
+    }
+    notation.value(fields)
+}
+
+test "patterns match as they do one field at a time, if the event has no lists" {
+    verify.property(seed: 3, trials: 800) { mut t =>
+        let pattern = draw_pattern(mut t, 2)
+        let event = draw_event(mut t, 3)
+        let found = matches_event(pattern, event) ?? return false
+        found == simple_match(pattern, event)
+    }
+}

@@ -32,7 +32,7 @@ priv fn new_app(dir: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } f
         std.sys.Nonzero { output, .. } => fail .Failed("Created $dir, but blood pkg lock failed:\n${output.stdout}${output.stderr}".trim()),
         std.sys.IoError { .. } => fail .Failed("could not write $dir"),
     }
-    std.sys.Stdio.eprintln("Created $app. Try it without a cloud account:\n\n  cd $dir\n  sim GET /todos\n  notation plan")
+    std.sys.Stdio.eprintln("Created $app. Try it without a cloud account:\n\n  cd $dir\n  blood test\n  sim GET /todos\n  notation plan")
 }
 
 /// `install.sh` writes the revision of the tools beside their folder. An app that uses the
@@ -84,6 +84,37 @@ pub fn infra() needs { notation.aws.Infra } {
     })
     let api = notation.aws.api(id: "todo-api")
     api.get("/todos", runtime.todos.lambda_with(timeout: .Some(5)))
+}
+"""),
+        ("todos_tests.blood", """
+namespace $package
+
+test "GET /todos returns the todos" {
+    provide { Todos.Sim } {
+        assert runtime.todos.handle(notation.Request {}) is .Ok(body) && body.contains("Try the simulator")
+    }
+}
+
+layer Todos.Down: Todos {
+    fn list() -> Vec<Todo> fails { Unavailable } {
+        fail Unavailable {}
+    }
+}
+
+test "GET /todos fails if the todos can't be fetched" {
+    provide { Todos.Down } {
+        assert runtime.todos.handle(notation.Request {}) is .Failed(_)
+    }
+}
+
+test "the app has a route for the todos" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { notation.aws.Provider.Program, notation.Infra.Program(notation.App { name: "$app", default_stage: "dev" }) } {
+            infra()
+        }
+        let app = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert app.resources.any({ resource => resource.id == "api-route:todo-api:GET /todos" })
+    }
 }
 """),
         ("runtime/todos.blood", """

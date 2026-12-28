@@ -15,7 +15,7 @@ pub struct NoAccount {
 }
 
 /// Reads the account from `CLOUDFLARE_ACCOUNT_ID`.
-pub layer Provider.Program: Provider needs { std.sys.Env } fails { NoAccount } {
+pub layer Provider.Program: Provider needs { std.sys.Env, std.sys.Stdio } fails { NoAccount } {
     let account: str = read_account()?
 
     fn account_id() -> str {
@@ -23,11 +23,13 @@ pub layer Provider.Program: Provider needs { std.sys.Env } fails { NoAccount } {
     }
 }
 
-priv fn read_account() -> str needs { std.sys.Env } fails { NoAccount } {
-    match std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") {
-        .Some(id) => id,
-        .None => fail NoAccount {
-            message: "Set CLOUDFLARE_ACCOUNT_ID to the ID of the Cloudflare account to deploy to.",
-        },
+priv fn read_account() -> str needs { std.sys.Env, std.sys.Stdio } fails { NoAccount } {
+    let id = std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") ?? ""
+    if id.is_empty() {
+        let message = "Set CLOUDFLARE_ACCOUNT_ID to the ID of the Cloudflare account to deploy to."
+        // An error that main doesn't catch prints only its type.
+        std.sys.Stdio.eprintln(message)
+        fail NoAccount { message }
     }
+    id
 }

@@ -1,0 +1,62 @@
+namespace notation
+
+@derive(std.Json, Error)
+@std.Json(rename_all: "camelCase")
+@Error(status: 409)
+priv enum Refusal {
+    SoldOut { item: str }
+    @Error(status: 422)
+    Wrong(str)
+    Closed
+}
+
+@derive(std.Json, Error)
+priv struct Broken { priv detail: Map<str, str> }
+
+priv fn answer<E: Error + std.Json>(e: E) -> (u64, str) {
+    let response = failed(e).http_response()
+    (response.status, response.body)
+}
+
+test "the caller gets the fields of a public error beside its name" {
+    assert answer(Refusal.SoldOut { item: "tea" }) == (409, r#"{"error":"SoldOut","item":"tea"}"#)
+    assert answer(Refusal.Wrong("size")) == (422, r#"{"error":"Wrong","0":"size"}"#)
+    assert answer(Refusal.Closed) == (409, r#"{"error":"Closed"}"#)
+}
+
+test "a private error keeps its fields from the caller" {
+    let detail: Map<str, str> = Map.new()
+    detail.insert("password", "hunter2")
+    let reply = failed(Broken { detail })
+    assert reply.http_response().status == 500
+    assert !std.json.encode(reply.http_response()).contains("hunter2")
+    // The log of the function still has them.
+    assert reply is .Failed(failure) && at(failure.fields, "detail.password").as_str() == .Some("hunter2")
+}
+
+priv fn typed(name: str, content_type: Option<str> = .None) -> Response {
+    let headers: Map<str, str> = Map.new()
+    headers.insert(name.clone(), "text/html")
+    headers.insert("X-Page", "1")
+    Response.text("<p>", .{ headers, content_type: content_type.clone() })
+}
+
+test "a response has one content type, and the app can set it as a header" {
+    for name in ["content-type", "Content-Type"] {
+        let headers = typed(name).headers
+        assert headers.len() == 2
+        assert headers.get_cloned("content-type") == .Some("text/html")
+        assert headers.get_cloned("X-Page") == .Some("1")
+    }
+    assert typed("Content-Type", .Some("text/css")).headers.get_cloned("content-type") == .Some("text/css")
+    assert Response.json(1u64).headers.get_cloned("content-type") == .Some("application/json")
+}
+
+test "bytes in a response survive base64" {
+    verify.property(seed: 1, trials: 100) { mut t =>
+        let bytes = t.bytes(20)
+        let response = Response.binary(bytes)
+        response.is_base64_encoded
+            && (try std.enc.base64_decode_vec(response.body, .Standard)).ok() == .Some(bytes)
+    }
+}

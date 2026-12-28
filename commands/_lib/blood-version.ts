@@ -2,15 +2,15 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const MANIFEST = /^blood\/packages\/[^/]+\/package\.blood$/;
-const MANIFEST_VERSION = /^( {4}version: ")[^"]*(?=")/m;
+const MANIFEST = /^blood\/packages\/(?:[^/]+\/package|cli\/version)\.blood$/;
+const MANIFEST_VERSION = /^( {4}version: "|const VERSION: str = ")[^"]*(?=")/m;
 const RELEASE_TAG =
   /(url: "https:\/\/github\.com\/notationlabs\/notation\.git", tag: "v|sh install\.sh v)\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/g;
 
 /**
- * Sets the version of the Blood packages, and the release tag that the Blood docs and the
- * installer tell users to install. Returns the paths of the files that contain either, relative
- * to `root`.
+ * Sets the version of the Blood packages, also in the `notation` command, and the release tag
+ * that the Blood docs and the installer tell users to install. Returns the paths of the files
+ * that contain either, relative to `root`.
  */
 export function setBloodVersion(root: string, version: string): string[] {
   const tracked = execFileSync(

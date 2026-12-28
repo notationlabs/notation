@@ -60,6 +60,8 @@ Plan: 0 to create, 1 to update, 0 to replace, 1 to recreate, 0 to delete, 0 unch
 
 Deploy restores declared values and ignores provider-applied defaults on unset optional fields. If a deleted queue is recreated, its previous messages cannot be recovered.
 
+Deploy doesn't read a resource whose code has changed. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
+
 Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]
@@ -81,15 +83,17 @@ Plan: 1 to create, 0 to update, 1 to replace, 0 to recreate, 0 to delete, 1 unch
 
 Deploy chooses create-first or delete-first based on whether the replacement can coexist with the previous instance:
 
-| Symbol | Action |
-| :--- | :--- |
-| `+` | Create a new resource |
-| `~` | Update an existing resource in place |
-| `+/-` | Replace create-first under a new physical name, then delete the old instance |
-| `-/+` | Delete blocking dependents and the old resource, then create the replacement |
-| `±` | Recreate a resource that was deleted outside Deploy |
-| `-` | Delete an orphan or a retired instance |
-| `!` | Leave an orphan in place because its provider is unavailable |
+| Symbol | Action                                                                       |
+| :----- | :--------------------------------------------------------------------------- |
+| `+`    | Create a new resource                                                        |
+| `~`    | Update an existing resource in place                                         |
+| `+/-`  | Replace create-first under a new physical name, then delete the old instance |
+| `-/+`  | Delete blocking dependents and the old resource, then create the replacement |
+| `±`    | Recreate a resource that was deleted outside Deploy                          |
+| `-`    | Delete an orphan or a retired instance                                       |
+| `!`    | Leave an orphan in place because its provider is unavailable                 |
+
+If a delete-first replacement fails after Deploy deleted the dependents that blocked it, Deploy creates those dependents again in the same run, as long as every resource they use still exists. Other resources that depend on the failed replacement stay as they are until the next deploy.
 
 If resources form a dependency cycle through optional, non-replacing contributions on an updatable resource such as a Worker or Lambda, Deploy creates that resource first as a placeholder, applies its peers, and then updates the placeholder with the resolved contributions. Cycles that cannot be broken this way fail planning before any cloud call runs.
 
@@ -122,11 +126,11 @@ notation destroy --stage dev --live
 
 When `notation.App` sets `stateless: true`, Deploy skips the deployment state store and inspects each destination directly.
 
-| Stateful deploy | Stateless deploy |
-| :--- | :--- |
-| Acquires an exclusive deployment hold | Takes no lock and expects a single writer at a time |
-| Diffs against stored state and live reads | Each provider reads live destination state directly |
+| Stateful deploy                                                | Stateless deploy                                                        |
+| :------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| Acquires an exclusive deployment hold                          | Takes no lock and expects a single writer at a time                     |
+| Diffs against stored state and live reads                      | Each provider reads live destination state directly                     |
 | Supports plan, destroy, orphan cleanup, and placeholder cycles | Rejects plan, destroy, and cycles and leaves removed resources in place |
-| Runs independent resources concurrently up to `--concurrency` | Rejects `--concurrency`, `--replace`, and `--credential` |
+| Runs independent resources concurrently up to `--concurrency`  | Rejects `--concurrency`, `--replace`, and `--credential`                |
 
 Every resource in a stateless app must use a stateless declaration. Mixing stateful and stateless declarations fails validation before any cloud call runs (see [State](./state.md#stateless-deployments)).

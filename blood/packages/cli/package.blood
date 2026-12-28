@@ -8,4 +8,5 @@ Package {
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
         Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true },
     ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
 }

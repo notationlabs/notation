@@ -1,0 +1,96 @@
+namespace notation.cli
+
+/// The version of this command. `pok version` sets it (commands/_lib/blood-version.ts),
+/// together with the version of the @notation packages.
+const VERSION: str = "0.40.0"
+
+const INSTALLER: str = "https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh"
+
+/// Fails if `program` belongs to another version of @notation/cli than this
+/// command. They are released together, and the messages between them can change
+/// in each release.
+priv fn check_version(program: str) needs { std.sys.Fs } fails { EngineError } {
+    let .Some(file) = package_file(program) else { return }
+    let package = read_json(file)
+    let .Some(installed) = notation.at(package, "version").as_str() else { return }
+    if notation.at(package, "name").as_str() != .Some("@notation/cli") || installed == VERSION {
+        return
+    }
+    let (outdated, action) = if is_older(installed, VERSION) {
+        ("package", update_packages(program, installed))
+    } else {
+        ("command", "curl -fsSL $INSTALLER -o install.sh && sh install.sh v$installed")
+    }
+    fail EngineError {
+        message: "The notation command is version $VERSION, but your app has version $installed of the @notation/cli package. They have to be the same version. To update the $outdated, run:\n\n  $action\n",
+    }
+}
+
+/// The manifest of the package that `program` belongs to. npm links the program
+/// into `.bin`, and pnpm writes a script there.
+priv fn package_file(program: str) -> Option<str> {
+    if program.ends_with(".bin/notation") {
+        return .Some("${program[0..program.len() - ".bin/notation".len()]}@notation/cli/package.json")
+    }
+    let folder = std.path.parent(std.path.parent(program) ?? return .None) ?? return .None
+    .Some(std.path.join(folder, "package.json"))
+}
+
+priv fn read_json(file: str) -> std.json.Value needs { std.sys.Fs } {
+    std.json.Value.parse(std.sys.Fs.read_text(file) ?? "") ?? .Null
+}
+
+/// Updates every @notation package that the app installs at the same version.
+/// The others, such as @notation/durable, have versions of their own.
+priv fn update_packages(program: str, installed: str) -> str needs { std.sys.Fs } {
+    let app = if program.ends_with("node_modules/.bin/notation") {
+        program[0..program.len() - "node_modules/.bin/notation".len()].clone()
+    } else {
+        ""
+    }
+    let words: Vec<str> = [install_command(app)]
+    let manifest = read_json("${app}package.json")
+    for list in ["dependencies", "devDependencies"] {
+        for (name, _) in entries(notation.members(notation.at(manifest, list))) {
+            let package = read_json("${app}node_modules/$name/package.json")
+            if name.starts_with("@notation/") && notation.at(package, "version").as_str() == .Some(installed.clone()) {
+                words.push("$name@$VERSION")
+            }
+        }
+    }
+    if words.len() == 1 {
+        words.push("@notation/cli@$VERSION")
+    }
+    std.text.join(words, " ")
+}
+
+/// The lockfile can be in a folder above the app, at the root of a workspace.
+priv fn install_command(app: str) -> str needs { std.sys.Fs } {
+    let folder = app.clone()
+    for _ in 0..8 {
+        for (lockfile, command) in [
+            ("pnpm-lock.yaml", "pnpm add"), ("yarn.lock", "yarn add"), ("bun.lock", "bun add"),
+            ("bun.lockb", "bun add"), ("package-lock.json", "npm install"),
+        ] {
+            if std.sys.Fs.exists("$folder$lockfile") ?? false {
+                return command.clone()
+            }
+        }
+        folder = "${folder}../"
+    }
+    "npm install"
+}
+
+/// A prerelease, such as 0.41.0-next.1, is older than its release.
+priv fn is_older(version: str, other: str) -> bool {
+    let (left, right) = (numbers(version), numbers(other))
+    for i in 0..3 {
+        let (a, b) = (left.get_cloned(i) ?? 0, right.get_cloned(i) ?? 0)
+        if a != b { return a < b }
+    }
+    version.contains("-") && !other.contains("-")
+}
+
+priv fn numbers(version: str) -> Vec<u64> {
+    [std.num.parse_u64(part) ?? 0 for part in std.text.splitn(version, "-", 2)[0].split(".")]
+}

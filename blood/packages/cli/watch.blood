@@ -4,7 +4,7 @@ namespace notation.cli
 
 /// The TypeScript compiler watches its bundle inputs, including imports from
 /// linked packages. It runs this executable on each successful build.
-priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process } fails { EngineError } {
+priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let executable = std.sys.Process.self_path() catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not find the Blood CLI" },
     }
@@ -64,7 +64,7 @@ priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { 
 }
 
 priv fn watch_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let watcher = watch.Watch.open(watch.Config {
         ignore: [".*", "node_modules", "dist", "*.zip"],
@@ -86,6 +86,7 @@ priv fn watch_app(request: Request) needs {
             once(request, wanted)?
         } catch {
             CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
+            _ => ?,
         }
         // The watcher queues edits while deploy runs. Read a single batch
         // before starting the next deploy, so two deploys never overlap.
@@ -107,6 +108,7 @@ priv fn watch_app(request: Request) needs {
                     Progress.line(message)
                     continue
                 },
+                _ => ?,
             }
             if wanted.app != initial.app || wanted.stage != initial.stage
                 || wanted.state != initial.state || wanted.stateless != initial.stateless {

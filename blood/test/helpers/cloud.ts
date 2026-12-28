@@ -1,0 +1,475 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+export type CloudRequest = {
+  /** The call, such as `sqs CreateQueue` or `POST /queues`. */
+  name: string;
+  /** Whether it can change a resource. */
+  writes: boolean;
+};
+
+type Reply = { status: number; body: string };
+
+type Interception = {
+  /** The position of the request, from 0. */
+  at: number;
+  /** Whether the cloud makes the change before the reply is lost. */
+  effect: "lost" | "kept";
+  then: () => void;
+};
+
+type Namespace = { title: string; keys: Map<string, string> };
+type Queue = { queue_name: string; settings: Record<string, unknown> };
+
+const json = (value: unknown, status = 200): Reply => ({
+  status,
+  body: JSON.stringify(value),
+});
+const result = (value: unknown) =>
+  json({ success: true, result: value, result_info: {} });
+const cloudflareError = (status: number, code: number, message: string) =>
+  json({ success: false, errors: [{ code, message }] }, status);
+const awsError = (type: string, message: string) =>
+  json({ __type: type, message }, 400);
+
+/**
+ * The parts of AWS and Cloudflare that the inventory app uses, over HTTP. It
+ * refuses the names and IDs that the real APIs refuse, so that a create that
+ * runs twice fails here too. The TypeScript engine recognises some errors by
+ * their text, so each message here is the one that the real API sends.
+ */
+export class FakeCloud {
+  readonly sqs = new Map<string, Record<string, string>>();
+  readonly buses = new Set<string>();
+  readonly namespaces = new Map<string, Namespace>();
+  readonly queues = new Map<string, Queue>();
+  readonly buckets = new Map<string, { storage_class: string }>();
+  readonly requests: CloudRequest[] = [];
+  /** Requests that this fake has no answer for. A test must have none. */
+  readonly unknown: string[] = [];
+  /** Delays every answer, so that a deploy is still running when a test looks. */
+  delay = 0;
+  /** Set to refuse a call. */
+  refuse: ((request: CloudRequest) => Reply | undefined) | undefined;
+
+  #server: Server;
+  #ids = 0;
+  #cut: Interception | undefined;
+  #waiting: { count: number; resolve: () => void }[] = [];
+
+  constructor() {
+    this.#server = createServer(async (incoming, outgoing) => {
+      let body: Buffer;
+      try {
+        body = await read(incoming);
+      } catch {
+        return;
+      }
+      const { request, run: answer } = this.#route(incoming, body);
+      const run = () => {
+        try {
+          return answer();
+        } catch (error) {
+          // A CLI that was killed can leave a curl with a part of the body.
+          if (!(error instanceof SyntaxError)) throw error;
+          return json({ message: "The body is not JSON" }, 400);
+        }
+      };
+      const index = this.requests.push(request) - 1;
+      this.#waiting = this.#waiting.filter(({ count, resolve }) => {
+        if (this.requests.length < count) return true;
+        resolve();
+        return false;
+      });
+      if (this.#cut?.at === index) {
+        const { effect, then } = this.#cut;
+        if (effect === "kept") run();
+        then();
+        incoming.socket.destroy();
+        return;
+      }
+      const reply = this.refuse?.(request) ?? run();
+      if (this.delay) {
+        await new Promise((resolve) => setTimeout(resolve, this.delay));
+      }
+      outgoing.writeHead(reply.status, { "content-type": "application/json" });
+      outgoing.end(reply.body);
+    });
+  }
+
+  async start(): Promise<void> {
+    await new Promise<void>((resolve) =>
+      this.#server.listen(0, "127.0.0.1", resolve),
+    );
+  }
+
+  async stop(): Promise<void> {
+    this.#server.closeAllConnections();
+    await new Promise((resolve) => this.#server.close(resolve));
+  }
+
+  get url(): string {
+    return `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
+  }
+
+  get writes(): string[] {
+    return this.requests.filter((r) => r.writes).map((r) => r.name);
+  }
+
+  /** Gives this cloud the resources of another. */
+  copy(other: FakeCloud): void {
+    const from = structuredClone({
+      sqs: other.sqs,
+      buses: other.buses,
+      namespaces: other.namespaces,
+      queues: other.queues,
+      buckets: other.buckets,
+    });
+    for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
+    for (const name of from.buses) this.buses.add(name);
+    for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
+    for (const [id, item] of from.queues) this.queues.set(id, item);
+    for (const [name, item] of from.buckets) this.buckets.set(name, item);
+    this.#ids = other.#ids;
+  }
+
+  /** Forgets the requests so far, so that `intercept` counts from 0. */
+  resetRequests(): void {
+    this.requests.length = 0;
+    this.#cut = undefined;
+  }
+
+  /** Loses the reply to one request, and runs `then` at that moment. */
+  intercept(cut: Interception): void {
+    this.#cut = cut;
+  }
+
+  /** Resolves when the cloud has had this many requests. */
+  received(count: number): Promise<void> {
+    if (this.requests.length >= count) return Promise.resolve();
+    return new Promise((resolve) => this.#waiting.push({ count, resolve }));
+  }
+
+  /** Every resource in the cloud, by its kind and its key. */
+  inventory(): string[] {
+    return [
+      ...[...this.sqs.keys()].map((url) => `sqs ${url}`),
+      ...[...this.buses].map((name) => `bus ${name}`),
+      ...[...this.namespaces].flatMap(([id, { keys }]) => [
+        `namespace ${id}`,
+        ...[...keys.keys()].map((key) => `key ${id} ${key}`),
+      ]),
+      ...[...this.queues.keys()].map((id) => `queue ${id}`),
+      ...[...this.buckets.keys()].map((name) => `bucket ${name}`),
+    ].sort();
+  }
+
+  #route(
+    incoming: IncomingMessage,
+    body: Buffer,
+  ): { request: CloudRequest; run: () => Reply } {
+    const host = String(incoming.headers["x-fake-host"]);
+    const url = new URL(incoming.url!, this.url);
+    const method = incoming.method!;
+    const target = String(incoming.headers["x-amz-target"] ?? "").split(".")[1];
+    if (target) {
+      const service = host.split(".")[0]!;
+      const name = `${service} ${target}`;
+      return {
+        request: { name, writes: !/ (Get|Describe|List)/.test(name) },
+        run: () => {
+          const input = JSON.parse(body.toString());
+          return (
+            (service === "sqs"
+              ? this.#sqsCall(target, input)
+              : service === "events"
+                ? this.#eventsCall(target, input)
+                : undefined) ?? this.#missing(name)
+          );
+        },
+      };
+    }
+    const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
+    const name = `${method} ${path}`;
+    return {
+      request: { name, writes: method !== "GET" },
+      run: () =>
+        (host === "api.cloudflare.com"
+          ? this.#cloudflareCall(method, path, url.searchParams, incoming, body)
+          : undefined) ?? this.#missing(`${host} ${name}`),
+    };
+  }
+
+  #missing(name: string): Reply {
+    this.unknown.push(name);
+    return json({ message: `The fake cloud has no ${name}` }, 501);
+  }
+
+  #sqsCall(target: string, input: any): Reply | undefined {
+    const absent = () =>
+      awsError(
+        "com.amazonaws.sqs#QueueDoesNotExist",
+        "The specified queue does not exist.",
+      );
+    const address = (name: string) =>
+      `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
+    if (target === "CreateQueue") {
+      const url = address(input.QueueName);
+      if (this.sqs.has(url)) {
+        return awsError(
+          "com.amazonaws.sqs#QueueNameExists",
+          "A queue already exists with the same name and a different value.",
+        );
+      }
+      this.sqs.set(url, { ...input.Attributes });
+      return json({ QueueUrl: url });
+    }
+    if (target === "GetQueueUrl") {
+      const url = address(input.QueueName);
+      return this.sqs.has(url) ? json({ QueueUrl: url }) : absent();
+    }
+    const attributes = this.sqs.get(input.QueueUrl);
+    if (!attributes) return absent();
+    switch (target) {
+      case "GetQueueAttributes":
+        return json({
+          Attributes: {
+            VisibilityTimeout: "30",
+            MessageRetentionPeriod: "345600",
+            DelaySeconds: "0",
+            ReceiveMessageWaitTimeSeconds: "0",
+            MaximumMessageSize: "1048576",
+            ...attributes,
+            QueueArn: `arn:aws:sqs:eu-west-2:123456789012:${input.QueueUrl.split("/").at(-1)}`,
+          },
+        });
+      case "SetQueueAttributes":
+        Object.assign(attributes, input.Attributes);
+        return json({});
+      case "DeleteQueue":
+        this.sqs.delete(input.QueueUrl);
+        return json({});
+    }
+    return undefined;
+  }
+
+  #eventsCall(target: string, { Name: name }: any): Reply | undefined {
+    const known = this.buses.has(name);
+    switch (target) {
+      case "CreateEventBus":
+        if (known) {
+          return awsError(
+            "ResourceAlreadyExistsException",
+            `Event bus ${name} already exists.`,
+          );
+        }
+        this.buses.add(name);
+        return json({});
+      case "DescribeEventBus":
+        return known
+          ? json({
+              Name: name,
+              Arn: `arn:aws:events:eu-west-2:123456789012:event-bus/${name}`,
+            })
+          : awsError(
+              "ResourceNotFoundException",
+              `Event bus ${name} does not exist.`,
+            );
+      case "DeleteEventBus":
+        this.buses.delete(name);
+        return json({});
+    }
+    return undefined;
+  }
+
+  #cloudflareCall(
+    method: string,
+    path: string,
+    query: URLSearchParams,
+    incoming: IncomingMessage,
+    body: Buffer,
+  ): Reply | undefined {
+    const parts = path.split("/").slice(1).map(decodeURIComponent);
+    if (path.startsWith("/storage/kv/namespaces")) {
+      return this.#kvCall(method, parts.slice(3), query, incoming, body);
+    }
+    const input = body.length ? JSON.parse(body.toString()) : {};
+    if (parts[0] === "queues") {
+      return this.#queueCall(method, parts[1], query, input);
+    }
+    if (path.startsWith("/r2/buckets")) {
+      return this.#bucketCall(method, parts[2], incoming, input);
+    }
+    return undefined;
+  }
+
+  #kvCall(
+    method: string,
+    [id, collection, key]: string[],
+    query: URLSearchParams,
+    incoming: IncomingMessage,
+    body: Buffer,
+  ): Reply | undefined {
+    const list = () =>
+      [...this.namespaces].map(([id, { title }]) => ({ id, title }));
+    const taken = (title: string) =>
+      list().some((item) => item.title === title && item.id !== id);
+    if (!id) {
+      if (method === "GET") return result(list());
+      const { title } = JSON.parse(body.toString());
+      if (taken(title)) {
+        return cloudflareError(
+          400,
+          10014,
+          "a namespace with this account ID and title already exists",
+        );
+      }
+      const created = `ns-${++this.#ids}`;
+      this.namespaces.set(created, { title, keys: new Map() });
+      return result({ id: created, title });
+    }
+    const found = this.namespaces.get(id);
+    if (!found) return cloudflareError(404, 10013, "namespace not found");
+    if (collection === "keys") {
+      const prefix = query.get("prefix") ?? "";
+      return result(
+        [...found.keys.keys()]
+          .filter((name) => name.startsWith(prefix))
+          .map((name) => ({ name })),
+      );
+    }
+    if (collection === "values") {
+      if (method === "PUT") {
+        found.keys.set(key!, formValue(incoming, body));
+        return result({});
+      }
+      if (method === "DELETE") {
+        // Cloudflare deletes a missing key without an error.
+        found.keys.delete(key!);
+        return result({});
+      }
+      const value = found.keys.get(key!);
+      return value === undefined
+        ? cloudflareError(404, 10009, "get: 'key not found'")
+        : { status: 200, body: value };
+    }
+    if (method === "GET") return result({ id, title: found.title });
+    if (method === "PUT") {
+      const { title } = JSON.parse(body.toString());
+      if (taken(title)) {
+        return cloudflareError(
+          400,
+          10014,
+          "a namespace with this account ID and title already exists",
+        );
+      }
+      found.title = title;
+      return result({});
+    }
+    this.namespaces.delete(id);
+    return result({});
+  }
+
+  #queueCall(
+    method: string,
+    id: string | undefined,
+    query: URLSearchParams,
+    input: any,
+  ): Reply | undefined {
+    const show = (id: string, { queue_name, settings }: Queue) => ({
+      queue_id: id,
+      queue_name,
+      settings: {
+        delivery_delay: 0,
+        delivery_paused: false,
+        message_retention_period: 345600,
+        ...settings,
+      },
+    });
+    const taken = [...this.queues].some(
+      ([other, { queue_name }]) =>
+        other !== id && queue_name === input.queue_name,
+    );
+    if (!id) {
+      if (method === "GET") {
+        return result(
+          [...this.queues]
+            .filter(([, q]) => q.queue_name === query.get("name"))
+            .map(([id, q]) => show(id, q)),
+        );
+      }
+      if (taken) return cloudflareError(409, 11009, "Queue name is taken");
+      const created = `queue-${++this.#ids}`;
+      this.queues.set(created, input);
+      return result(show(created, input));
+    }
+    const found = this.queues.get(id);
+    if (!found)
+      return cloudflareError(
+        404,
+        11000,
+        `Queue '${id}' not found. Please verify it exists and try again.`,
+      );
+    if (method === "GET") return result(show(id, found));
+    if (method === "PUT") {
+      if (taken) return cloudflareError(409, 11009, "Queue name is taken");
+      this.queues.set(id, input);
+      return result(show(id, input));
+    }
+    this.queues.delete(id);
+    return result({});
+  }
+
+  #bucketCall(
+    method: string,
+    name: string | undefined,
+    incoming: IncomingMessage,
+    input: any,
+  ): Reply | undefined {
+    if (!name) {
+      if (this.buckets.has(input.name)) {
+        return cloudflareError(
+          409,
+          10004,
+          "The bucket you tried to create already exists, and you own it.",
+        );
+      }
+      const storage_class = input.storageClass ?? "Standard";
+      this.buckets.set(input.name, { storage_class });
+      return result({ name: input.name, storage_class });
+    }
+    const found = this.buckets.get(name);
+    if (!found)
+      return cloudflareError(
+        404,
+        10006,
+        "The specified bucket does not exist.",
+      );
+    if (method === "GET") return result({ name, ...found });
+    if (method === "PATCH") {
+      found.storage_class = String(incoming.headers["cf-r2-storage-class"]);
+      return result({});
+    }
+    this.buckets.delete(name);
+    return result({});
+  }
+}
+
+async function read(incoming: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of incoming) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/** The field `value` of a form, or the whole body if it isn't a form. */
+function formValue(incoming: IncomingMessage, body: Buffer): string {
+  const boundary = /boundary=(.+)$/.exec(
+    String(incoming.headers["content-type"]),
+  )?.[1];
+  if (!boundary) return body.toString();
+  const part = body
+    .toString()
+    .split(`--${boundary}`)
+    .find((part) => part.includes('name="value"'))!;
+  return part.slice(part.indexOf("\r\n\r\n") + 4, -2);
+}
