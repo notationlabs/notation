@@ -5,7 +5,7 @@ import type { RetiredInstance, StateNode, StateBackend } from "@notation/state";
 import { destruction } from "./destroy-plan";
 import type { DurableWorkflowOptions } from "./durable/types";
 import { instanceHash } from "./overrides";
-import { deletionLoss, type Plan } from "./plan";
+import { copyLoss, type Plan } from "./plan";
 import { createPlan, type CreatePlanOptions } from "./planner";
 import {
   resolveRecordClass,
@@ -242,7 +242,7 @@ export function assertApproved(
   if (opts.dryRun || opts.approval === "all") return;
   const registry = workflowRegistry(opts);
   const Resource = resolveRecordClass(registry, node);
-  const deletes = deletionLoss(Resource, (retired ?? node).params);
+  const deletes = copyLoss(Resource, node, retired);
   if (deletes === false && !(opts.approval && workflow === "destroy")) return;
   const copy = copyHash(node, Resource?.schema ?? {}, deletes, retired);
   if (opts.approvedCopies?.allows(copy, consume)) return;
@@ -267,7 +267,7 @@ export function approveRetirement(
   if (opts.dryRun || opts.approval === "all") return;
   assertApproved(opts, node, { consume: true });
   const Resource = resolveRecordClass(workflowRegistry(opts), node);
-  const deletes = deletionLoss(Resource, retired.params);
+  const deletes = copyLoss(Resource, node, retired);
   if (deletes !== false) {
     opts.approvedCopies?.add(
       copyHash(node, Resource?.schema ?? {}, deletes, retired),

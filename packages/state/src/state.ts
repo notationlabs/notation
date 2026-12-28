@@ -32,7 +32,12 @@ export type StateNode = {
   /** Previous non-sensitive values by field, with the update time in Unix milliseconds. */
   recentUpdates?: Record<string, { at: number; previous: DurableValue }>;
   /** An unacknowledged update may have changed these fields and dependencies. */
-  pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  pendingUpdate?: {
+    dependsOn: string[];
+    fields: string[];
+    /** The data that the resource has if the update arrived. */
+    deletes?: string;
+  };
   /**
    * The mutation succeeded, and its read-back failed or did not finish. Only
    * the key and sent values are known.
@@ -65,6 +70,8 @@ export type RetiredInstance = {
   dependsOn: string[];
   /** When the replace that retired the instance started. */
   retiredAt: string;
+  /** The `pendingUpdate.deletes` of the record when it was retired. */
+  mayLose?: string;
 };
 
 // The predicate names the "creating" operation, so that a false result

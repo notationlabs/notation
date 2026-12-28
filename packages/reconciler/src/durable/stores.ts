@@ -50,6 +50,7 @@ const resourceRecordSchema = v.objectWithRest(
       v.object({
         dependsOn: v.array(v.string()),
         fields: v.array(v.string()),
+        deletes: v.optional(v.string()),
       }),
     ),
     needsRead: v.optional(v.boolean()),
@@ -69,6 +70,7 @@ const resourceRecordSchema = v.objectWithRest(
             output: durableRecord,
             dependsOn: v.array(v.string()),
             retiredAt: v.string(),
+            mayLose: v.optional(v.string()),
           },
           durableValue,
         ),

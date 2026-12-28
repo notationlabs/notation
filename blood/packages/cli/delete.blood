@@ -154,7 +154,7 @@ priv fn promote(record: Record, kind: notation.Kind, remaining: Vec<Retired>) ->
     next.last_operation = .Create
     next.retired = remaining.slice(1, remaining.len())
     next.pending_update = if kind.updatable.is_empty() { .None } else {
-        .Some(PendingUpdate { depends_on: oldest.depends_on.clone(), fields: kind.updatable.clone() })
+        .Some(PendingUpdate { depends_on: oldest.depends_on.clone(), fields: kind.updatable.clone(), deletes: oldest.may_lose.clone() })
     }
     next
 }

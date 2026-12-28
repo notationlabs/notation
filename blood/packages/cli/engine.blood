@@ -342,9 +342,10 @@ priv fn replace(
             output: record.output.clone(),
             depends_on: record.current_edges(declared_edges(wanted)),
             retired_at: now(),
+            may_lose: record.may_lose(),
         })
         if !Execution.all() {
-            let loss = deletion_loss(record.kind, record.params)?
+            let loss = copy_loss(record, .None)?
             if !loss.is_empty() {
                 Execution.grant(copy_hash(record, retired.get_cloned(retired.len() - 1), notation.value(loss)))
             }
@@ -557,9 +558,16 @@ priv fn update(
     // An earlier update can have stopped halfway too, so its changes count until
     // a read shows what the cloud has.
     let pending = record.pending_update.clone() ?? PendingUpdate { depends_on: [], fields: [] }
+    let deletes = pending.deletes.clone()
+    if deletes.is_empty() {
+        deletes = deletion_loss(resource.kind, params) catch {
+            PlanError { message } => fail EngineError { message },
+        }
+    }
     before.pending_update = .Some(PendingUpdate {
         depends_on: united(pending.depends_on, resource.depends_on),
         fields: united(pending.fields, changed),
+        deletes,
     })
     let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
     let output = saved(resource.kind, fields.params)

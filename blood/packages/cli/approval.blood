@@ -99,8 +99,7 @@ priv fn approve_copy(
     record: Record, old: Option<Retired>, target: Record, consume: bool,
 ) needs { Execution, Cloud } fails { EngineError, PlanError } {
     if Execution.all() { return }
-    let params = if old is .Some(copy) { copy.params.clone() } else { record.params.clone() }
-    let loss = deletion_loss(record.kind, params)?
+    let loss = copy_loss(record, old)?
     if loss.is_empty() && !Execution.exact_destroy() { return }
     let value = if loss.is_empty() { notation.value(false) } else { notation.value(loss) }
     if Execution.allows(copy_hash(record, old, value), consume) { return }

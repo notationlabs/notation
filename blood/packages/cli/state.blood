@@ -62,6 +62,9 @@ pub struct PendingUpdate {
     pub depends_on: Vec<str>
     /// The params that change.
     pub fields: Vec<str>
+    /// The data that the resource has if the update arrived.
+    @std.Json(omit_empty)
+    pub deletes: str = ""
 }
 
 @derive(std.Json)
@@ -72,6 +75,9 @@ pub struct Retired {
     pub output: Map<str, std.json.Value>
     pub depends_on: Vec<str>
     pub retired_at: str
+    /// The `deletes` of the record's pending update when it was retired.
+    @std.Json(omit_empty)
+    pub may_lose: str = ""
 }
 
 /// A later create can take back a retired instance's key. Deleting that

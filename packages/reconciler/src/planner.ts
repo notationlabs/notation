@@ -52,6 +52,7 @@ import {
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   decideAction,
+  copyLoss,
   deletionLoss,
   decideRecovery,
   getDependencyIds,
@@ -996,15 +997,22 @@ export async function createPlan({
         replaces ||
         node.decision === "delete-retired" ||
         node.decision === "delete-orphan";
-      const deleted = replaces && record ? record.params : params;
+      // `params` are those of the new copy in a replace, and otherwise those
+      // of the copy that deploy deletes.
+      const loss = () => {
+        if (!record) return deletionLoss(Resource, params);
+        const retired =
+          node.retiredIndex === undefined
+            ? undefined
+            : record.retired?.[node.retiredIndex];
+        return copyLoss(Resource, record, retired);
+      };
       const group = live ? live.group : record?.group;
       const fields = Object.keys(schema ?? {});
       const order = (field: string) => fields.indexOf(field.split(".")[0]!);
       return {
         ...node,
-        ...(removes && node.deletes === undefined
-          ? { deletes: deletionLoss(Resource, deleted) }
-          : {}),
+        ...(removes && node.deletes === undefined ? { deletes: loss() } : {}),
         ...(group ? { group: { type: group.type, id: group.id } } : {}),
         changes: (node.changes ?? []).sort(
           (a, b) => order(a.field) - order(b.field),

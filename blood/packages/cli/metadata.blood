@@ -102,15 +102,33 @@ priv fn deletion_loss(kind: str, params: Map<str, std.json.Value>) -> str needs 
     }
 }
 
+/// What deleting a saved copy loses. An update that was interrupted can have
+/// given the copy data that its saved params don't show, such as a new Durable
+/// Object class of a Worker (TypeScript: copyLoss).
+priv fn copy_loss(record: Record, old: Option<Retired>) -> str needs { Cloud } fails { PlanError } {
+    let params = record.params.clone()
+    let may_lose = record.may_lose()
+    if old is .Some(copy) {
+        params = copy.params.clone()
+        may_lose = copy.may_lose.clone()
+    }
+    let loss = deletion_loss(record.kind, params)?
+    if loss.is_empty() { may_lose } else { loss }
+}
+
+pub fn Record.may_lose(record: Record) -> str {
+    if record.pending_update is .Some(update) { update.deletes.clone() } else { "" }
+}
+
 priv fn finish_plan(
     move nodes: Vec<PlanNode>, records: Vec<Record>, wanted: notation.Manifest, options: DeployOptions,
 ) -> Plan needs { Cloud, std.sys.Clock } fails { PlanError } {
     for node in mut nodes {
         node.group = resource_group(wanted, node.id, records)
         if node.decision.replaces() || node.decision == .DeleteOrphan || node.decision == .DeleteRetired {
-            let params = node.params.clone()
-            if node.decision.replaces() && record_of(records, node.id) is .Some(old) { params = old.params.clone() }
-            let loss = deletion_loss(node.kind, params)?
+            let loss = if record_of(records, node.id) is .Some(record) {
+                copy_loss(record, if node.retired_index is .Some(i) { record.retired.get_cloned(i) } else { .None })?
+            } else { deletion_loss(node.kind, node.params)? }
             node.deletes = .Some(if loss.is_empty() { notation.value(false) } else { notation.value(loss) })
         }
         let fields = sensitive_fields(node.kind, node.params)

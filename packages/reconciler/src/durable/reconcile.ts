@@ -72,6 +72,7 @@ import {
   assertOrphanDeleteAllowed,
   decideAction,
   decideDriftAction,
+  deletionLoss,
   getDependencyIds,
   hasSameEdges,
   keepsResource,
@@ -847,6 +848,12 @@ async function* applyAction(
       // an update can point it from one to the other.
       if (!opts.dryRun && session.node) {
         const prior = session.node;
+        const deletes =
+          prior.pendingUpdate?.deletes ??
+          deletionLoss(
+            resolveRecordClass(workflowRegistry(opts), prior),
+            shared.resourceParams,
+          );
         yield* session.persist(
           {
             ...toPersistedState(prior, prior.dependsOn ?? []),
@@ -863,6 +870,7 @@ async function* applyAction(
                   ...Object.keys(action.patch),
                 ]),
               ],
+              ...(deletes ? { deletes } : {}),
             },
           },
           "updating",
@@ -1169,6 +1177,9 @@ function retiredInstance(
     // A record written before edges were recorded takes the edges in code.
     dependsOn: node.dependsOn ? possibleEdges(node) : dependsOn,
     retiredAt,
+    ...(node.pendingUpdate?.deletes
+      ? { mayLose: node.pendingUpdate.deletes }
+      : {}),
   };
 }
 
@@ -1188,7 +1199,11 @@ function uncertainUpdate(
 ): StateNode["pendingUpdate"] {
   const fields = updatableParams(resource);
   if (fields.length === 0) return undefined;
-  return { dependsOn: instance.dependsOn, fields };
+  return {
+    dependsOn: instance.dependsOn,
+    fields,
+    ...(instance.mayLose ? { deletes: instance.mayLose } : {}),
+  };
 }
 
 /**

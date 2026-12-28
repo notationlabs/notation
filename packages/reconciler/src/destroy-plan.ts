@@ -5,7 +5,7 @@ import { createBlocksDelete } from "./delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "./orphan-sweep";
 import { buildDeleteGraph, unblockLoops } from "./delete-graph";
 import {
-  deletionLoss,
+  copyLoss,
   type Plan,
   type PlanNode,
   getDependencyIds,
@@ -125,7 +125,7 @@ export function destruction(
           ? { params: displayParams(Resource.schema, copy.params) }
           : {}),
         ...(!kept.has(id)
-          ? { deletes: deletionLoss(Resource, copy.params) }
+          ? { deletes: copyLoss(Resource, node, retired) }
           : {}),
       });
     };

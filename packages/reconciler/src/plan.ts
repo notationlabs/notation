@@ -17,7 +17,11 @@ import {
   type Schema,
   withDefaults,
 } from "@notation/resource";
-import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  isCreatingRecord,
+  type RetiredInstance,
+  type StateNode,
+} from "@notation/state";
 import { isLaggingRead } from "./read-lag";
 import { messageScrubber } from "./sensitive";
 import type { ReplaceOrder } from "./events";
@@ -71,6 +75,20 @@ export function deletionLoss(
     );
   }
   return loss;
+}
+
+/**
+ * What deleting a saved copy loses. An update that was interrupted can have
+ * given the copy data that its saved params don't show, such as a new Durable
+ * Object class of a Worker.
+ */
+export function copyLoss(
+  Resource: Parameters<typeof deletionLoss>[0],
+  node: StateNode,
+  retired?: RetiredInstance,
+): string | false {
+  const mayLose = retired ? retired.mayLose : node.pendingUpdate?.deletes;
+  return deletionLoss(Resource, (retired ?? node).params) || (mayLose ?? false);
 }
 
 export type PlanNode = {

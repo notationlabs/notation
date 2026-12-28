@@ -249,3 +249,34 @@ test "a format marker from a newer CLI is refused before reading the records" {
     }
     assert refused
 }
+
+test "data that an interrupted update may have added needs approval" {
+    provide { Simulation } {
+        provide { Cloud.Fake, CaptureNotices } {
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let worker = Record {
+                id: "cloudflare:worker:api", kind: "cloudflare/workers/WorkerScript",
+                provider: "@notation/cloudflare/resources", group: .None, params: Map.new(), config: Map.new(),
+            }
+            assert copy_loss(worker, .None)?.is_empty()
+            let safe = std.json.encode(PendingUpdate { depends_on: [], fields: [] })
+            assert !safe.contains("deletes")
+            worker.pending_update = .Some(PendingUpdate {
+                depends_on: [], fields: ["DurableObjectNamespaces"], deletes: "Durable Object data",
+            })
+            assert copy_loss(worker, .None)? == "Durable Object data"
+            let old = Retired {
+                params: Map.new(), config: Map.new(), output: Map.new(), depends_on: [], retired_at: "then",
+                may_lose: worker.may_lose(),
+            }
+            assert std.json.encode(old).contains("\"mayLose\":\"Durable Object data\"")
+            assert copy_loss(worker, .Some(old))? == "Durable Object data"
+            provide { Execution.Recording(move wanted, [worker.clone()], false, [], "") } {
+                let refused = try { approve_removal(worker, worker, false, true)?; false } catch {
+                    EngineError { .. } => true, PlanError { .. } => false,
+                }
+                assert refused
+            }
+        }
+    }
+}
