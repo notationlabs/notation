@@ -13,6 +13,7 @@ priv fn settle(app: Vec<Part>) -> str needs { Tools, Lab } {
     }
     if !failure.is_empty() { return "deploy failed: $failure" }
     let wrong = differences(world, app)
+    wrong.append_cloned(missing_edges(world))
     if !wrong.is_empty() { return std.text.join(wrong, ", ") }
     let lost = untracked(world)
     if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
@@ -45,6 +46,7 @@ priv fn damage(app: Vec<Part>, failure: str) -> str needs { Lab } {
     world.mistakes = [m.clone() for m in world.mistakes if !m.contains("is deleted while")]
     Lab.put(world)
     let lost = untracked(world)
+    lost.append_cloned(missing_edges(world))
     if !lost.is_empty() { return "untracked: ${std.text.join(lost, ", ")}" }
     if !world.mistakes.is_empty() { return std.text.join(world.mistakes, ", ") }
     let wrong = differences(world, app)
