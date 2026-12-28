@@ -80,8 +80,13 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
     }
 
     fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        provide { Sources.Live(env.clone()) } {
-            blood_stateless(wanted)?
+        let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
+        provide { Sources.Live(env.clone()), notation.cloudflare.Client.Curl(token) } {
+            if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
+                blood_stateless(wanted)?
+            } else {
+                deploy_native(wanted, stage, mode)?
+            }
         }
     }
 

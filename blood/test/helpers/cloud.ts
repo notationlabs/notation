@@ -35,7 +35,13 @@ type Version = {
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
 };
-type Worker = { name: string; logpush: boolean; version?: Version };
+type Worker = {
+  name: string;
+  logpush: boolean;
+  version?: Version;
+  tags?: string[];
+  subdomain?: { enabled: boolean; previews_enabled: boolean };
+};
 type Workflow = {
   script_name: string;
   class_name: string;
@@ -52,6 +58,17 @@ type Consumer = {
   settings: Record<string, number>;
 };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
+
+function publicVersion(version: Version) {
+  return result({
+    ...version,
+    bindings: version.bindings.map((binding) =>
+      binding.type === "secret_text"
+        ? { name: binding.name, type: binding.type }
+        : binding,
+    ),
+  });
+}
 
 const json = (value: unknown, status = 200): Reply => ({
   status,
@@ -77,6 +94,7 @@ export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
+  readonly workerSecrets = new Map<string, Map<string, string>>();
   readonly workflows = new Map<string, Workflow>();
   readonly indexes = new Map<string, { name: string }>();
   readonly artifacts = new Map<string, { namespace: string }>();
@@ -510,6 +528,9 @@ export class FakeCloud {
     query: URLSearchParams,
     input: any,
   ): Reply | undefined {
+    if (api === "subdomain" && method === "GET") {
+      return result({ subdomain: "team" });
+    }
     if (api === "tails" && name === "by-consumer" && method === "GET") {
       return result([]);
     }
@@ -521,7 +542,10 @@ export class FakeCloud {
           `A Worker with the name '${input.name}' already exists. Choose a different name.`,
         );
       }
-      this.workers.set(input.name, input);
+      this.workers.set(input.name, {
+        subdomain: { enabled: false, previews_enabled: true },
+        ...input,
+      });
       return result(input);
     }
     if (!name) return undefined;
@@ -542,7 +566,12 @@ export class FakeCloud {
       });
     }
     if (api === "workers" && part === "versions") {
-      if (method === "GET" && id && id === version?.id) return result(version);
+      if (method === "GET" && !id) {
+        return result(version ? [{ id: version.id }] : []);
+      }
+      if (method === "GET" && id && id === version?.id) {
+        return publicVersion(version);
+      }
       if (method === "POST" && !id && query.get("deploy") === "true") {
         for (const binding of input.bindings) {
           if (
@@ -568,8 +597,30 @@ export class FakeCloud {
             );
           }
         }
+        const secrets = new Map<string, string>();
+        for (const binding of input.bindings) {
+          if (
+            binding.type === "durable_object_namespace" &&
+            !binding.script_name
+          ) {
+            binding.namespace_id = `ns-${binding.class_name}`;
+          }
+          if (binding.type !== "secret_text" && binding.type !== "inherit") {
+            continue;
+          }
+          const value =
+            binding.type === "inherit"
+              ? this.workerSecrets.get(binding.version_id)?.get(binding.name)
+              : binding.text;
+          if (!value) return cloudflareError(400, 10021, "Invalid secret");
+          secrets.set(binding.name, value);
+          binding.type = "secret_text";
+          binding.text = value;
+          delete binding.version_id;
+        }
         worker.version = { ...input, id: `version-${++this.#ids}` };
-        return result(worker.version);
+        this.workerSecrets.set(worker.version!.id, secrets);
+        return publicVersion(worker.version!);
       }
     }
     const incoming = [...this.workers.values()]

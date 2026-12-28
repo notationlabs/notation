@@ -90,11 +90,11 @@ pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails {
 /// the route, provided the same version is still serving.
 pub fn deploy(
     i: notation.Instance, identity: notation.Identity, version: str,
-) -> (str, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
+) -> (str, bool, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let worker = notation.cloudflare.worker_script.verify(i, identity, version)?
     let previews = notation.cloudflare.param(i, "PreviewsEnabled").as_bool() ?? true
-    let changed = notation.at(worker, "subdomain.enabled").as_bool() != .Some(true)
-        || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
+    let enabled = notation.at(worker, "subdomain.enabled").as_bool() == .Some(true)
+    let changed = !enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
     if changed {
         turn_on(i) catch {
             notation.Fault.Unknown(_) => (),
@@ -106,10 +106,10 @@ pub fn deploy(
             if notation.at(route, "subdomain.enabled").as_bool() == .Some(true)
                 && notation.at(route, "subdomain.previews_enabled").as_bool() == .Some(previews) {
                 let _ = notation.cloudflare.worker_script.verify(i, identity, version)?
-                return (origin(i)?, true)
+                return (origin(i)?, enabled, true)
             }
         }
         fail .Refused("Could not confirm workers.dev settings")
     }
-    (origin(i)?, false)
+    (origin(i)?, enabled, false)
 }

@@ -74,7 +74,7 @@ priv fn install(available: bool) -> str needs { notation.cloudflare.Client } fai
     let published = deploy(i, identity, before, secrets, deferred, "upload") { _ =>
         if available { .Ok("candidate") } else { .Err(.Refused("missing")) }
     }?
-    let (url, _) = notation.cloudflare.worker_subdomain.deploy(i, identity, published.version)?
+    let (url, _, _) = notation.cloudflare.worker_subdomain.deploy(i, identity, published.version)?
     url
 }
 

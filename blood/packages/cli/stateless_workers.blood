@@ -1,0 +1,225 @@
+namespace notation.cli
+
+priv const SCRIPT: str = "cloudflare/workers/WorkerScript"
+priv const SUBDOMAIN: str = "cloudflare/workers/WorkerSubdomain"
+
+priv fn deferred_writer(resource: notation.Resource) -> bool {
+    resource.writer && !resource.params.contains("value") && !resource.params.contains("initialValue")
+}
+
+priv fn check_stateless(wanted: notation.Manifest) fails { EngineError } {
+    let deferred: Set<str> = Set.new()
+    let owners: Set<str> = Set.new()
+    let scripts: Set<str> = Set.new()
+    for r in wanted.resources {
+        if deferred_writer(r) { let _ = deferred.insert(r.id.clone()) }
+    }
+    for r in wanted.resources {
+        if !r.checks.is_empty() || contains_marker(notation.value(r.params), "$$state") {
+            fail EngineError { message: "Stateless resources cannot use checks or state references (${r.id})" }
+        }
+        if r.kind == SCRIPT {
+            let identity = r.identity ?? fail EngineError { message: "Give ${r.id} a Worker name and owner" }
+            if !scripts.insert(identity.name.clone()) || !notation.cloudflare.valid_dns_label(identity.name)
+                || identity.name.len() > 63 || identity.owner.trim().is_empty() {
+                fail EngineError { message: "Invalid or duplicate Worker name or missing owner for ${r.id}" }
+            }
+            for (_, value) in entries(notation.members(r.params.get_cloned("Secrets") ?? .Null)) {
+                let ref = credential_of(value.get("secret") ?? value.clone()) ?? fail EngineError { message: "Expected a Worker credential" }
+                if ref.name != "value" || !r.depends_on.contains(ref.id) {
+                    fail EngineError { message: "Missing Worker credential dependency ${ref.id}" }
+                }
+                let _ = driver_source(wanted, ref.id)?
+                if value.get_view("initialValue").is_some() {
+                    if !deferred.contains(ref.id) || !owners.insert(ref.id.clone()) {
+                        fail EngineError { message: "Expected an unclaimed deferred writer for ${ref.id}" }
+                    }
+                } else if deferred.contains(ref.id) {
+                    fail EngineError { message: "A deferred writer cannot supply ${r.id}" }
+                }
+            }
+        } else if !builtin_source(r.kind) && r.kind != SUBDOMAIN && r.kind != "std/fs/File"
+            && !is_bundle(r.kind) && r.kind != "cloudflare/kv/KVNamespace" && r.kind != "cloudflare/kv/KVValue" {
+            fail EngineError { message: "No stateless provider for ${r.id} (${r.kind})" }
+        }
+        if r.kind != SCRIPT && r.depends_on.any({ id => deferred.contains(id) }) {
+            fail EngineError { message: "A deferred writer cannot supply ${r.id}" }
+        }
+    }
+    if deferred.len() != owners.len() { fail EngineError { message: "Unclaimed deferred credential writer" } }
+}
+
+priv struct StatelessRun {
+    priv sources: Map<str, Source> = Map.new()
+    priv revisions: Map<str, str> = Map.new()
+    priv values: Map<str, str> = Map.new()
+    priv known: Map<str, notation.Instance> = Map.new()
+}
+
+priv fn load_binding(
+    wanted: notation.Manifest, mut run: StatelessRun, binding: std.json.Value,
+) -> str needs { Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { EngineError } {
+    let input = binding.get("secret") ?? binding.clone()
+    if binding.get_view("initialValue") is .Some(initial) {
+        let ref = credential_of(input) ?? fail EngineError { message: "Missing deferred secret" }
+        let resource = driver_source(wanted, ref.id)?
+        let source = source_of(wanted, resource)?
+        let action = write_secret(source, false) { generate_secret(initial)? }?
+        decision(resource, action)
+    }
+    writer_input(input, run.sources, run.revisions, mut run.values)?
+}
+
+priv fn action(exists: bool, changed: bool) -> Decision {
+    if !changed { .Noop } else if exists { .Update } else { .Create }
+}
+
+priv fn deploy_script(
+    wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+    let identity = resource.identity ?? fail .Refused("Missing Worker identity")
+    i.params.insert("ScriptName", notation.value(identity.name))
+    let versions: Map<str, str> = Map.new()
+    let deferred: Set<str> = Set.new()
+    let bindings = notation.members(i.params.get_cloned("Secrets") ?? .Null)
+    for (name, binding) in entries(bindings) {
+        if binding.get_view("initialValue").is_some() { let _ = deferred.insert(name.clone()) }
+        versions.insert(name.clone(), if binding.get_view("secret").is_some() { "initial" } else { version_of(binding) })
+    }
+    let secrets = notation.cloudflare.worker_script.revisions(versions)?
+    let code = notation.cloudflare.worker_script.read_code(i)?
+    let before = notation.cloudflare.worker_script.inspect(i, identity, code, secrets)?
+    let tag = std.Uuid.v4() catch {
+        std.os.Errno { .. } => fail .Refused("Could not generate upload ID"),
+    }
+    let result = notation.cloudflare.worker_script.deploy(i, identity, before, secrets, deferred, tag.text()) { name =>
+        let binding = bindings.get_cloned(name) ?? .Null
+        match (try load_binding(wanted, mut run, binding)) {
+            .Ok(value) => .Ok(value.clone()),
+            .Err(error) => .Err(.Refused(error.message.clone())),
+        }
+    }?
+    i.outputs.insert("VersionId", notation.value(result.version))
+    action(!before.worker.is_null(), result.changed)
+}
+
+priv fn deploy_native_resource(
+    wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+    if i.kind == SCRIPT { return deploy_script(wanted, resource, mut i, mut run)? }
+    if i.kind == SUBDOMAIN {
+        let script = wanted.resources.find({ r => r.kind == SCRIPT && resource.depends_on.contains(r.id) })
+            ?? fail .Refused("Missing Worker for ${i.id}")
+        let identity = script.identity ?? fail .Refused("Missing Worker identity")
+        let live = run.known.get_cloned(script.id) ?? fail .Refused("Worker not deployed")
+        let (url, enabled, changed) = notation.cloudflare.worker_subdomain.deploy(i, identity, live.text("VersionId"))?
+        i.outputs.insert("Url", notation.value(url))
+        return action(enabled, changed)
+    }
+    if i.kind == "cloudflare/kv/KVNamespace" {
+        let (id, created) = notation.cloudflare.kv_namespace.deploy(i)?
+        i.outputs.insert("NamespaceId", notation.value(id))
+        return action(false, created)
+    }
+    if i.kind == "cloudflare/kv/KVValue" {
+        let (present, changed) = notation.cloudflare.kv_value.deploy(i)?
+        return action(present, changed)
+    }
+    i.outputs = read_file(i)?
+    .Noop
+}
+
+priv fn prepare_stateless(
+    wanted: notation.Manifest, mut run: StatelessRun,
+) -> Vec<str> fails { EngineError } {
+    check_stateless(wanted)?
+    let destinations: Set<str> = Set.new()
+    let links: Vec<Link> = []
+    for resource in wanted.resources {
+        let deps = resource.depends_on.clone()
+        if builtin_source(resource.kind) {
+            let source = source_of(wanted, resource)?
+            if resource.writer {
+                if !destinations.insert(destination(source)?) {
+                    fail EngineError { message: "Multiple writers for the destination of ${resource.id}" }
+                }
+                let input = initial_input(wanted, resource)?
+                if credential_of(input) is .Some(ref) && !deps.contains(ref.id) { deps.push(ref.id.clone()) }
+            }
+            run.sources.insert(resource.id.clone(), source)
+        }
+        for id in deps {
+            if !wanted.resources.any({ other => other.id == id }) {
+                fail EngineError { message: "${resource.id} depends on missing $id" }
+            }
+        }
+        links.push(Link { id: resource.id.clone(), depends_on: deps })
+    }
+    in_order(links) catch { PlanError { message } => fail EngineError { message } }
+}
+
+priv fn writer_only(wanted: notation.Manifest, resource: notation.Resource) -> bool {
+    if resource.writer { return false }
+    let input = false
+    for other in wanted.resources {
+        if other.depends_on.contains(resource.id) {
+            if !other.writer { return false }
+            input = true
+        }
+    }
+    input
+}
+
+priv fn prepare_credential(
+    wanted: notation.Manifest, resource: notation.Resource, source: Source, mut run: StatelessRun,
+) needs { Sources, std.sys.Random, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    let deferred = deferred_writer(resource)
+    let change = if resource.writer && !deferred {
+        let input = initial_input(wanted, resource)?
+        write_secret(source, resource.params.contains("value")) {
+            writer_input(input, run.sources, run.revisions, mut run.values)?
+        }?
+    } else { Decision.Noop }
+    let version: Option<str> = .None
+    if !deferred && !writer_only(wanted, resource) {
+        let revision = Sources.read(source, .None)?
+        version = .Some(source_version(resource.id, source.params, revision.text))
+        run.revisions.insert(resource.id.clone(), revision.text.clone())
+    }
+    let outputs: Map<str, std.json.Value> = Map.new()
+    outputs.insert("value", token_marker(resource.id, "value", version))
+    run.known.insert(resource.id.clone(), notation.Instance {
+        id: resource.id.clone(), kind: resource.kind.clone(), params: source.params.clone(), outputs,
+    })
+    if !deferred { decision(resource, change) }
+}
+
+priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: BuildMode) needs {
+    Sources, Cloud, notation.cloudflare.Client, std.sys.Random, std.sys.Process, std.sys.Fs, Progress,
+} fails { EngineError } {
+    let run = StatelessRun {}
+    let order = prepare_stateless(wanted, mut run)?
+    for r in wanted.resources {
+        if r.kind == OP_SOURCE && !r.writer && r.depends_on.is_empty() && !writer_only(wanted, r) {
+            Sources.prefetch(source_of(wanted, r)?)?
+        }
+    }
+    for id in order {
+        let resource = wanted.resources.find({ r => r.id == id }) ?? continue
+        if run.sources.get_cloned(id) is .Some(source) {
+            prepare_credential(wanted, resource, source, mut run)?
+            continue
+        }
+        let inputs = resolve_params(resource, run.known, Evaluation { apply: true }, stage, mode)?
+        if has_unknown(notation.value(inputs.params)) {
+            fail EngineError { message: "Unresolved stateless dependency for $id" }
+        }
+        if is_bundle(resource.kind) { write_blood_file(resource, inputs.params)? }
+        let i = notation.Instance { id: id.clone(), kind: resource.kind.clone(), params: plain_fields(inputs.params), outputs: Map.new() }
+        let result = deploy_native_resource(wanted, resource, mut i, mut run) catch {
+            fault => fail EngineError { message: "$id: ${fault.message()}" },
+        }
+        decision(resource, result)
+        run.known.insert(id.clone(), i)
+    }
+}

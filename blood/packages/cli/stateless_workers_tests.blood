@@ -1,0 +1,20 @@
+namespace notation.cli
+
+test "reject a cycle or unsupported resource before a stateless write" {
+    provide { std.sys.Host } {
+        provide { Cloud.Fake, Progress.Stdio(false, false), Sources.Live(std.sys.Env.snapshot()), notation.cloudflare.Client.Curl(false) } {
+            let file = notation.Resource { id: "code", kind: "std/fs/File", params: Map.new() }
+            let app = notation.Manifest { app: "test", stage: "dev", stateless: true, resources: [file.clone()] }
+            file.depends_on = ["code"]
+            app.resources = [file.clone()]
+            let cycle = try deploy_native(app, .None, .Reuse)
+            assert cycle.is_err()
+            file.depends_on = []
+            file.kind = "cloudflare/d1/D1Database"
+            app.resources = [file.clone()]
+            assert (try deploy_native(app, .None, .Reuse)).is_err()
+            app.resources = []
+            deploy_native(app, .None, .Reuse)?
+        }
+    }
+}

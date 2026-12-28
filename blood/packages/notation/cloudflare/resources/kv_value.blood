@@ -247,3 +247,32 @@ pub fn update(
 pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: path(i)? })?
 }
+
+/// A stateless app may update an existing key. Wait for the namespace
+/// and key list to agree before deciding whether to write.
+pub fn deploy(i: notation.Instance) -> (bool, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let text = encoded(.Text, i)?
+    let keys = "${namespace_path(i)?}/keys"
+    let path = path(i)?
+    for attempt in 0..CHECKS {
+        if attempt > 0 { notation.cloudflare.Client.wait(PAUSE) }
+        let present = is_there(keys, i.text("Key")) catch {
+            notation.cloudflare.Failure { code, fault } => {
+                if code == NAMESPACE_NOT_FOUND { continue }
+                fail fault
+            },
+        }
+        if present {
+            let value = stored(path) catch {
+                notation.cloudflare.Failure { fault, .. } => {
+                    if fault is .NotFound(_) { continue }
+                    fail fault
+                },
+            }
+            if value == text { return (true, false) }
+        }
+        update(.Text, i, ["Value"])?
+        return (present, true)
+    }
+    fail .Refused("Could not read KV key ${i.text("Key")}")
+}

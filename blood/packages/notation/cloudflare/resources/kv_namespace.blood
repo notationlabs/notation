@@ -104,3 +104,27 @@ pub fn update(i: notation.Instance, changed: Vec<str>) needs { notation.cloudfla
 pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: one(i)? })?
 }
+
+/// Stateless namespaces adopt the unique title, including any existing keys.
+pub fn deploy(i: notation.Instance) -> (str, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let title = i.text("Title")
+    let existing = with_title(i, title)?
+    let id = match existing {
+        .Some(found) => found.clone(),
+        .None => (create(i)?.get_cloned("NamespaceId") ?? .Null).as_str() ?? fail .Refused("Missing KV namespace ID"),
+    }
+    let keyed = i.clone()
+    keyed.params.insert("NamespaceId", notation.value(id))
+    for attempt in 0..30 {
+        if attempt > 0 { notation.cloudflare.Client.wait(1000) }
+        let current = with_title(i, title)? ?? continue
+        if current != id { fail .Refused("The title $title now belongs to a different namespace") }
+        let found = read(keyed) catch {
+            notation.Fault.NotFound(_) => continue,
+            _ => ?,
+        }
+        if (found.get_cloned("Title") ?? .Null).as_str() != .Some(title.clone()) { fail .Refused("KV title changed") }
+        return (id, existing.is_none())
+    }
+    fail .Refused("Could not confirm KV namespace $title")
+}

@@ -111,10 +111,6 @@ priv fn stateless_exchange(
 priv fn blood_stateless(wanted: notation.Manifest) needs {
     Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress,
 } fails { EngineError } {
-    if wanted.resources.all({ r => r.provider.is_empty() && builtin_source(r.kind) }) {
-        deploy_secrets(wanted)?
-        return
-    }
     let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
     defer close_program(move program)
     run_stateless(.Some(provider_graph(wanted))) { question =>
