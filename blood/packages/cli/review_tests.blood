@@ -592,7 +592,7 @@ test "a notice that the CLI doesn't know is shown, and each question still gets 
         assert ask_reporting(program, notation.value("second"))?.encode() == "{\"answer\":2}"
         assert std.sys.Stdio.Capture.stdout_text()? == """
             ! Approve the request in your vault
-            ! @notation/cli sent a notice that this CLI can't show. Check that both have the same version.
+            ! Could not show a message from your app's @notation/cli package. Its version probably differs from your notation command. Install the same version of the package and the command.
 
             """
     } }

@@ -372,7 +372,7 @@ priv fn unknown_notice(notice: std.json.Value) -> str {
     if notation.at(notice, "message").as_str() is .Some(message) {
         return "! $message"
     }
-    "! @notation/cli sent a notice that this CLI can't show. Check that both have the same version."
+    "! Could not show a message from your app's @notation/cli package. Its version probably differs from your notation command. Install the same version of the package and the command."
 }
 
 priv fn ask_program(
