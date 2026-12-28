@@ -1,0 +1,75 @@
+namespace notation.cli
+
+priv fn instance_field(name: str, retired: bool) -> bool {
+    match name {
+        "config" | "params" | "output" | "dependsOn" => true,
+        "retiredAt" => retired,
+        "id" | "type" | "kind" | "provider" | "group" | "pendingUpdate" | "needsRead"
+            | "lastOperation" | "lastOperationAt" | "retired" => !retired,
+        _ => false,
+    }
+}
+
+// Like objectWithRest in packages/reconciler/src/durable/stores.ts, keep
+// driver fields on the instance they came from. Only optional metadata
+// treats an explicit undefined as absent. Provider data keeps every tag.
+priv fn instance_fields(value: std.json.Value, retired: bool) -> Map<str, std.json.Value> {
+    let fields = if tag_of(value) == "object" {
+        notation.members(notation.at(value, "value"))
+    } else {
+        notation.members(value)
+    }
+    let extra: Map<str, std.json.Value> = Map.new()
+    let names = [name.clone() for name in fields.keys_view()]
+    for name in names {
+        if !retired && (name == "groupId" || name == "groupType") {
+            // The group object replaced these positional identifiers.
+            let _ = fields.remove(name)
+        } else if !instance_field(name, retired) {
+            extra.insert(name.clone(), fields.remove(name) ?? .Null)
+        } else if fields.get_view(name) is .Some(item) && tag_of(item) == "undefined" {
+            let _ = fields.remove(name)
+        }
+    }
+    if !retired && fields.get_cloned("retired") is .Some(old) && old.is_array() {
+        let instances = [instance_fields(item, true) for item in notation.items(old)]
+        fields.insert("retired", notation.value(instances))
+    }
+    if !extra.is_empty() {
+        fields.insert("extra", notation.value(extra))
+    }
+    fields
+}
+
+priv fn decode_record(value: std.json.Value) -> Record fails { EngineError } {
+    let fields = instance_fields(value, false)
+    let id = (fields.get_cloned("id") ?? .Null).as_str() ?? ""
+    if fields.get_view("kind") is .Some(category) && category.as_str() != .Some("credential-source") {
+        fail EngineError { stop: true, message: "$id has an unknown record kind" }
+    }
+    std.json.decode<Record>(std.json.encode(fields)) catch {
+        std.json.Bad { .. } => fail EngineError { stop: true, message: "the state has a record of $id that notation can't read" },
+    }
+}
+
+priv fn with_driver_fields(move fields: Map<str, std.json.Value>) -> std.json.Value {
+    if fields.remove("extra") is .Some(extra) {
+        for (key, value) in entries(notation.members(extra)) {
+            fields.insert(key.clone(), value.clone())
+        }
+    }
+    literal_object(notation.value(fields))
+}
+
+priv fn record_value(record: Record) -> std.json.Value {
+    let value = notation.value(record)
+    if record.extra.is_empty() && record.retired.all({ old => old.extra.is_empty() }) {
+        return value
+    }
+    let fields = notation.members(value)
+    if fields.get_cloned("retired") is .Some(retired) {
+        let old = [with_driver_fields(notation.members(item)) for item in notation.items(retired)]
+        fields.insert("retired", notation.value(old))
+    }
+    with_driver_fields(move fields)
+}

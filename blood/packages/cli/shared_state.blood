@@ -67,7 +67,7 @@ priv struct StateRequest {
     @std.Json(omit_empty)
     priv id: Option<str> = .None
     @std.Json(omit_empty)
-    priv record: Option<Record> = .None
+    priv record: Option<std.json.Value> = .None
 }
 
 /// The TypeScript client stays connected to the coordinator until the
@@ -84,13 +84,13 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
         }
         let out: Vec<Record> = []
         for value in notation.items(records) {
-            out.push(read_record(value.encode())?)
+            out.push(decode_record(value)?)
         }
         out
     }
 
     fn write(record: Record) fails { EngineError } {
-        let request = StateRequest { op: "write", record: .Some(record.clone()) }
+        let request = StateRequest { op: "write", record: .Some(record_value(record)) }
         let _ = state_request(program, notation.value(request))?
     }
 

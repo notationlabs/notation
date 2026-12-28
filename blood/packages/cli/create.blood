@@ -208,6 +208,7 @@ priv fn create(
         last_operation: .Creating,
         last_operation_at: now(),
         retired: retired.clone(),
+        extra: match prior { .Some(old) => old.extra, .None => Map.new() },
     }
     let i = record.instance()
     operation(i, "create", "start")

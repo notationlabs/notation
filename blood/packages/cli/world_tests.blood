@@ -385,7 +385,7 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
 
 /// Records pass through the same encoding as in SQLite.
 priv fn stored_copy(record: Record) -> Record fails { EngineError } {
-    read_record(to_durable(notation.value(record)).encode())?
+    read_record(to_durable(record_value(record)).encode())?
 }
 
 priv shareable service Lab {

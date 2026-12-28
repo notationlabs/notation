@@ -547,6 +547,7 @@ priv fn update(
         last_operation_at: now(),
         needs_read: kind.reads,
         retired: record.retired.clone(),
+        extra: record.extra.clone(),
     }
     let i = record.instance()
     i.params = fields.params
