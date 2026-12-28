@@ -951,6 +951,17 @@ pub fn make_plan(
         if renewed && options.credentials.any({ t => t.id == node.id }) {
             fail PlanError { message: "Cannot supply credentials when replacing ${node.id}. A new instance issues new values." }
         }
+        // A replacement cannot keep the previous binding. Check unavailable
+        // values now, but defer rotation until earlier consumers have succeeded.
+        if renewed && !before.is_empty() {
+            for ref in tokens_needed(node.params, Map.new()) {
+                if applying && record_of(records, ref.id) is .Some(producer)
+                    && Cloud.kind(producer.kind, producer.params) is .Some(schema) && schema.rotates.contains(ref.name) {
+                    continue
+                }
+                require_value(mut rotate, ref)
+            }
+        }
         for ref in tokens_needed(node.params, before) {
             require_value(mut rotate, ref)
         }

@@ -139,3 +139,26 @@ test "a late rotation of both tokens refreshes a shared consumer and its reader"
         assert settle(app) == ""
     }
 }
+
+test "an unavailable value stops a replacement before it deletes the consumer" {
+    provide { Simulation } {
+        for cascade in [false, true] {
+            let world = World {}
+            let kind = test_kind(.Token)
+            kind.rotates = []
+            world.kinds.insert(type_of(.Token), move kind)
+            let_block(mut world, .Worker, [.Given])
+            Lab.put(world)
+            let app = token_and(["a"])
+            app.push(part("parent", .Given, []))
+            app[1].uses.push(link("parent"))
+            assert settle(app) == ""
+            if cascade { app[2].path = 1 } else { app[1].path = 1 }
+            app.push(part("independent", .Given, []))
+            let failure = run_deploy(app)
+            assert failure.contains("token.Value")
+            assert run_plan(app).err() == .Some(failure.clone())
+            assert Lab.world().effects == 0
+        }
+    }
+}
