@@ -8,17 +8,26 @@ test "Worker producers bind the queue name while tags and R2 use the ID" {
             jobs.tags("tags:jobs", [("team", "shop")])
             let bucket = r2_bucket(id: "uploads", name: "uploads")
             bucket.event_notification("notify", .Queue(jobs), [.{ actions: [.PutObject] }])
-            let _ = worker("producer", .File("worker.mjs"), .{
+            let producer = worker("producer", .File("worker.mjs"), .{
                 compatibility_date: .{ year: 2026, month: 10, day: 12 },
                 bindings: [("JOBS", .Queue(jobs))], url: false,
             })
+            let failed = queue(id: "queue:failed", name: "failed")
+            let _ = jobs.consumer("consumer:jobs", .{
+                target: .Worker(producer.script_name()), dead_letter_queue: .Some(.Queue(failed)), max_retries: .Some(0),
+            })
         }
         let manifest = std.json.decode<notation.Manifest>(std.sys.Stdio.Capture.stdout_text()?)?
-        for id in ["tags:jobs", "notify"] {
+        for id in ["tags:jobs", "notify", "consumer:jobs"] {
             let item = manifest.resources.find({ r => r.id == id }) ?? fail std.NotFound {}
             assert item.depends_on.contains("queue:jobs")
             assert item.params.get("QueueId")? == notation.value(notation.output("queue:jobs", "QueueId"))
         }
+        let consumer = manifest.resources.find({ r => r.id == "consumer:jobs" }) ?? fail std.NotFound {}
+        assert consumer.params.get("ScriptName")? == notation.value(notation.output("worker:producer", "ScriptName"))
+        assert consumer.params.get("DeadLetterQueue")? == notation.value(notation.output("queue:failed", "QueueName"))
+        assert consumer.depends_on.contains("worker:producer") && consumer.depends_on.contains("queue:failed")
+        assert consumer.params.get("MaxRetries")? == notation.value(0u64)
         let script = manifest.resources.find({ r => r.id == "worker:producer" }) ?? fail std.NotFound {}
         assert script.depends_on.contains("queue:jobs")
         let entries = notation.items(script.params.get("Bindings")?)

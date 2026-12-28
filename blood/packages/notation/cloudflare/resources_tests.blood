@@ -36,6 +36,8 @@ priv fn echo(call: Call) -> Answer {
         "/accounts/busy/queues" | "/accounts/busy/storage/kv/namespaces" => bad(502, 0, "lookup failed"),
         "/accounts/a/queues" => good(r#"[{"queue_name":"taken","queue_id":"q"}]"#),
         "/accounts/a/queues/q" => good(r#"{"queue_name":"jobs","jurisdiction":"eu","settings":{"delivery_delay":0,"message_retention_period":345600}}"#),
+        "/accounts/a/queues/q/consumers" => good("[]"),
+        "/accounts/a/queues/q/consumers/c" => good(r#"{"type":"http_pull","settings":{"visibility_timeout_ms":0,"max_wait_time_ms":9000}}"#),
         "/accounts/a/queues/missing" => bad(404, 11000, "missing queue"),
         "/accounts/a/storage/kv/namespaces" => good(r#"[{"id":"n1","title":"taken"}]"#),
         "/accounts/a/storage/kv/namespaces/n1/keys" => good(r#"[{"name":"taken key"}]"#),
@@ -235,6 +237,22 @@ test "a queue refuses an occupied name and resets settings omitted on update" {
         let missing = instance("queues/Queue", r#"{"AccountId":"a","QueueId":"missing"}"#)
         assert (try read(missing)).err() is .Some(.NotFound(_))
         assert r2_event_notification.kind().blocks.contains("cloudflare/queues/Queue")
+    }
+}
+
+test "a queue consumer sends only its own settings and resets them by omission" {
+    provide { Client.Echo, std.sys.MemFs } {
+        let worker = instance("queues/QueueConsumer", r#"{"AccountId":"a","QueueId":"q","Type":"worker","ScriptName":"w","DeadLetterQueue":"failed","MaxConcurrency":2,"MaxWaitTimeMs":0,"MaxRetries":0}"#)
+        let sent = creating(worker)
+        assert sent.contains(r#""script_name":"w""#) && sent.contains(r#""dead_letter_queue":"failed""#)
+        assert sent.contains(r#""max_concurrency":2"#) && sent.contains(r#""max_wait_time_ms":0"#)
+        assert sent.contains(r#""max_retries":0"#) && !sent.contains("visibility_timeout_ms")
+        let pull = instance("queues/QueueConsumer", r#"{"AccountId":"a","QueueId":"q","ConsumerId":"c","Type":"http_pull"}"#)
+        let fields = read(pull) ?? Map.new()
+        assert fields.get_cloned("VisibilityTimeoutMs") == .Some(notation.value(0u64))
+        assert !fields.contains("MaxWaitTimeMs") && !fields.contains("ScriptName")
+        let reset = updating(pull, ["DeadLetterQueue", "VisibilityTimeoutMs"])
+        assert reset.contains(r#""settings":{}"#) && !reset.contains("dead_letter_queue")
     }
 }
 

@@ -79,7 +79,7 @@ priv fn apply_jobs(
                 if record_of(records, id) is .Some(old) {
                     buckets.previous(mut job, i, old)
                 }
-            } else if resource.kind == "cloudflare/queues/QueueTags" {
+            } else if resource.kind == "cloudflare/queues/QueueTags" || resource.kind == "cloudflare/queues/QueueConsumer" {
                 queues.chain(mut job, i, resource.params)
                 if record_of(records, id) is .Some(old) {
                     queues.previous(mut job, i, old)
@@ -214,7 +214,7 @@ priv fn delete_jobs(
         }
         if bucket_setting(record.kind) {
             buckets.previous(mut job, i, record)
-        } else if record.kind == "cloudflare/queues/QueueTags" {
+        } else if record.kind == "cloudflare/queues/QueueTags" || record.kind == "cloudflare/queues/QueueConsumer" {
             queues.previous(mut job, i, record)
         } else if record.kind == "cloudflare/d1/D1DatabaseTags" {
             databases.previous(mut job, i, record)
