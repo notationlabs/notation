@@ -70,7 +70,11 @@ pub fn deploy(
     wanted: notation.Manifest,
     options: DeployOptions,
 ) needs { Tools } fails { EngineError, PlanError } {
-    with_lock() { deploy_locked(wanted, options)? }?
+    with_lock() {
+        provide { State.Cached } {
+            deploy_locked(wanted, options)?
+        }
+    }?
 }
 
 priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
@@ -98,7 +102,11 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
 
 /// Deletes everything in the deployment.
 pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
-    with_lock() { destroy_locked(wanted, limit)? }?
+    with_lock() {
+        provide { State.Cached } {
+            destroy_locked(wanted, limit)?
+        }
+    }?
 }
 
 priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
@@ -157,17 +165,26 @@ priv fn apply(
 ) -> bool needs { Tools } fails { EngineError, PlanError } {
     let placeholder = !evaluation.exclude.is_empty()
     let known: Map<str, notation.Instance> = Map.new()
-    let records = State.records()?
-    let previous = record_of(records, resource.id)
+    let previous = State.record(resource.id)?
     let observed: Option<Observation> = .None
-    for record in records {
-        if record.id == resource.id && record.needs_read {
+    if previous is .Some(record) {
+        if record.needs_read {
             let (read, observation) = finish_read(record, true)?
             observed = move observation
-            known.insert(record.id.clone(), read.instance())
+            known.insert(resource.id.clone(), read.instance())
             previous = .Some(move read)
         } else {
-            known.insert(record.id.clone(), record.instance())
+            known.insert(resource.id.clone(), record.instance())
+        }
+    }
+    for dep in resource.depends_on {
+        if !known.contains(dep) && State.record(dep)? is .Some(record) {
+            known.insert(dep.clone(), record.instance())
+        }
+    }
+    for ref in resource.refs(false) {
+        if !known.contains(ref.resource) && State.record(ref.resource)? is .Some(record) {
+            known.insert(ref.resource.clone(), record.instance())
         }
     }
     let inputs = FrontEnd.params(resource, known, evaluation)?

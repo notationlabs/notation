@@ -88,6 +88,10 @@ pub fn Retired.has_key(
 /// The records of a deployment.
 pub shareable service State {
     fn records() -> Vec<Record> fails { EngineError }
+    /// The record with `id`, if it exists.
+    fn record(id: str) -> Option<Record> fails { EngineError } {
+        record_of(State.records()?, id)
+    }
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
@@ -280,4 +284,80 @@ priv fn new_gate() -> std.sync.Shared<std.sync.Mutex<()>> {
 
 priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
     std.sync.Shared.release_mutex(move access)
+}
+
+priv struct RecordCache {
+    priv loaded: bool = false
+    priv by_id: Map<str, Record> = Map.new()
+}
+
+priv fn open_cache() -> std.sync.Shared<std.sync.Mutex<RecordCache>> {
+    std.sync.Shared.new_mutex(RecordCache {})
+}
+
+priv fn close_cache(move cache: std.sync.Shared<std.sync.Mutex<RecordCache>>) {
+    std.sync.Shared.release_mutex(move cache)
+}
+
+priv fn load_cache(mut state: RecordCache) needs { State } fails { EngineError } {
+    if state.loaded {
+        return
+    }
+    let loaded = State.records()?
+    while (try loaded.pop()) is .Ok(record) {
+        state.by_id.insert(record.id.clone(), move record)
+    }
+    state.loaded = true
+}
+
+/// Keeps the deployment's records in memory while the lock is held.
+/// Every write, remove and renew still goes straight to the backing store.
+pub layer State.Cached: State needs { State } {
+    let cache: std.sync.Shared<std.sync.Mutex<RecordCache>> = open_cache()
+    defer close_cache(move cache)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut state =>
+            load_cache(mut state)?
+            let out: Vec<Record> = Vec.with_capacity(state.by_id.len())
+            for id in state.by_id.keys_view() {
+                if state.by_id.get_cloned(id) is .Some(record) {
+                    out.push(move record)
+                }
+            }
+            out.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+            out
+        }
+    }
+
+    fn record(id: str) -> Option<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut state =>
+            load_cache(mut state)?
+            state.by_id.get_cloned(id)
+        }
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        State.write(record)?
+        std.sync.Shared.with_mutex(cache) { mut state =>
+            if state.loaded {
+                state.by_id.insert(record.id.clone(), record.clone())
+            }
+        }
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        State.remove(id)?
+        std.sync.Shared.with_mutex(cache) { mut state =>
+            if state.loaded {
+                let _ = state.by_id.remove(id)
+            }
+        }
+    }
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
+
+    fn renew() fails { EngineError } { State.renew()? }
+
+    fn unlock() { State.unlock() }
 }

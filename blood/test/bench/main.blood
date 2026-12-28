@@ -53,6 +53,16 @@ priv layer CountingState(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notat
         out
     }
 
+    fn record(id: str) -> Option<notation.cli.Record> fails { notation.cli.EngineError } {
+        let out = notation.cli.State.records()?
+        let n = out.len()
+        std.sync.Shared.with_mutex(shared) { mut c =>
+            c.state_records_calls += 1
+            c.records_loaded += n
+        }
+        notation.cli.record_of(out, id)
+    }
+
     fn write(record: notation.cli.Record) fails { notation.cli.EngineError } {
         notation.cli.State.write(record)?
         std.sync.Shared.with_mutex(shared) { mut c => c.state_writes += 1 }
@@ -75,6 +85,8 @@ priv layer CountingState(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notat
     fn unlock() {
         notation.cli.State.unlock()
     }
+
+    ..
 }
 
 priv layer CountingCloud(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notation.cli.Cloud needs {
