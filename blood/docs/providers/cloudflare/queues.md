@@ -1,6 +1,6 @@
 # Queues
 
-A Cloudflare queue stores messages until a consumer processes them or they expire. Producers such as an R2 bucket or a Worker send messages to the queue. Notation Deploy creates the queue and manages its settings.
+A Cloudflare queue stores messages until a consumer processes them or they expire. Producers such as an R2 bucket or a Worker send messages to the queue. Notation Deploy manages the queue, its consumer and its tags.
 
 Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Queues: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
@@ -19,9 +19,90 @@ pub fn declare_uploads() needs { notation.cloudflare.Infra } {
 }
 ```
 
-Deploy fails when the account already has a queue with the same name. `notation.cloudflare.queue` returns the `QueueId` [output](../../core/outputs-and-contributions.md).
+Deploy fails when the account already has a queue with the same name. `queue` returns a `Queue` handle. Use `upload_events.queue_id()` for the `QueueId` [output](../../core/outputs-and-contributions.md) and `upload_events.name()` for `QueueName`. Pass the handle itself to Worker bindings and R2 notifications.
 
-Deploy does not declare queue consumers or Worker queue bindings yet. Configure consumers in the Cloudflare dashboard or with Wrangler.
+## Send and receive messages in a Worker
+
+This Worker accepts a job ID from the query string, queues a JSON message, and records completion in KV. It has two entry points. Cloudflare calls `submit` for an HTTP request and `process_jobs` for a batch of messages.
+
+```blood [main.blood]
+namespace orders
+
+@derive(std.Json)
+pub struct Job {
+    pub id: str
+}
+
+@derive(notation.cloudflare.Worker)
+pub fn submit(id: str) -> str needs { notation.cloudflare.Env } fails { notation.cloudflare.QueueSendError } {
+    notation.cloudflare.queue_send("JOBS", Job { id: id.clone() })?
+    "queued"
+}
+
+@derive(notation.cloudflare.QueueHandler)
+pub fn process_jobs(batch: notation.cloudflare.QueueBatch<Job>) needs { notation.cloudflare.Env } {
+    for message in batch.messages {
+        notation.cloudflare.kv_put("STATUS", message.body.id, "processed")
+    }
+}
+
+pub fn infra() needs { notation.cloudflare.Infra } {
+    let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
+    let jobs = notation.cloudflare.queue(id: "queue:jobs", name: "$prefix--jobs")
+    let status = notation.cloudflare.kv_namespace(id: "status", title: "$prefix--status")
+    let api = submit.worker(
+        compatibility_date: .{ year: 2026, month: 10, day: 12 },
+        bindings: [("JOBS", .Queue(jobs)), ("STATUS", .Kv(status))],
+        methods: [process_jobs.queue()],
+    )
+    let _ = jobs.consumer("consumer:jobs", .{ target: .Worker(api.script_name()) })
+}
+```
+
+Call `infra()` from your app's infrastructure declarations. The `.Queue(jobs)` binding gives the Worker permission to send. The consumer connects the queue to the Worker's `queue` handler. A separate consumer Worker can use `notation.cloudflare.worker("processor", .Entrypoint, ...)` with `methods: [process_jobs.queue()]` and no fetch handler.
+
+`queue_send(name, body, delay_seconds)` accepts any JSON-encodable body. Omit the delay to use the queue's default or pass `.Some(0)` for immediate delivery. A failed send raises `QueueSendError { name, message }`.
+
+`QueueBatch<T>` contains the queue name in `queue` and a vector of `messages`. Each message has an `id`, an ISO timestamp string in `timestamp`, an attempt count in `attempts` starting at one, and a `body` decoded as `T`. A successful return acknowledges the batch. A decoding or handler failure retries the entire batch up to the consumer's retry limit. Make repeated processing safe, as the example does by writing the same status to the same key.
+
+Run `sim GET 'submit?id=42'` to follow the send through the handler to KV. [The simulator](../../cli/sim.md) delivers one message at a time. To test a larger batch, supply the batch directly to `sim queue:submit`.
+
+## Configure the consumer
+
+A queue can have one consumer. To move jobs that exhaust their retries to a dead-letter queue, replace the consumer declaration above with the following.
+
+```blood [main.blood]
+let failed = notation.cloudflare.queue(id: "queue:failed", name: "$prefix--failed")
+let _ = jobs.consumer("consumer:jobs", .{
+    target: .Worker(api.script_name()),
+    dead_letter_queue: .Some(.Queue(failed)),
+    max_retries: .Some(5),
+    retry_delay: .Some(30),
+})
+```
+
+Use the same jurisdiction for both queues. Without a dead-letter queue, Cloudflare discards the message after its final attempt. You can refer to an external queue with `.Name("existing-queue")`. Check the name first. Cloudflare creates a missing queue and Deploy has no record of it.
+
+For applications that pull messages through the HTTP API, use an HTTP pull consumer instead of a Worker.
+
+```blood [main.blood]
+let _ = jobs.consumer("consumer:jobs", .{
+    target: .HttpPull,
+    visibility_timeout_ms: .Some(60_000),
+})
+```
+
+Deploy updates settings and dead-letter routing in place. Removing a setting restores its default. Changing the consumer type or Worker replaces the consumer, leaving the queue briefly without one. Deploy refuses to take over an existing consumer. To change its resource ID, deploy once without the consumer, then deploy with the new ID.
+
+## Tag a queue
+
+```blood [main.blood]
+jobs.tags("tags:jobs", [("team", "orders"), ("stage", notation.Infra.stage())])
+```
+
+Put all tags in one declaration. Deploy refuses to overwrite tags it did not create. Once it manages the tags, Deploy restores the complete set on each change and removes any extra tags. Cloudflare keeps tags after a queue is deleted, so Deploy removes tags before deleting or replacing the queue. To change the tag resource ID, deploy without the tags first.
+
+Use 1 to 25 distinct, case-sensitive keys. Each key can have 1 to 256 letters, decimal digits, underscores, periods or hyphens. Cloudflare checks non-ASCII characters. Values can be empty and can have up to 1024 characters without a null character.
 
 ## Send R2 events to a queue
 
@@ -84,7 +165,7 @@ Cloudflare refuses to delete a queue when any of these references exist:
 
 ### Queue
 
-`notation.cloudflare.queue(options: QueueOptions) -> notation.Output` declares `cloudflare/queues/Queue`, derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and returns the `QueueId` output.
+`notation.cloudflare.queue(options: QueueOptions) -> Queue` declares `cloudflare/queues/Queue`, derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, and returns the queue handle.
 
 | Option | Description |
 | :--- | :--- |
@@ -101,8 +182,30 @@ Deploy never adopts an existing queue with the same name. If a previous deploy s
 
 `notation plan --live` detects missing queues and drift in `name`, `delivery_delay`, and `delivery_paused`. Plan checks `message_retention_period` only when your code sets it, and does not compare `jurisdiction`.
 
+### QueueConsumer
+
+`jobs.consumer(id, options)` declares `cloudflare/queues/QueueConsumer` and returns the `ConsumerId` output. For a queue managed elsewhere, use `notation.cloudflare.queue_consumer(id, queue_id, options)` with the 32 lowercase hexadecimal digits of its ID.
+
+| Option | Values and defaults |
+| :--- | :--- |
+| `target` | Required. Use `.Worker(api.script_name())`, `.Script("external-worker")`, or `.HttpPull` |
+| `dead_letter_queue` | Optional `.Some(.Queue(failed))` or `.Some(.Name("existing-queue"))` |
+| `batch_size` | 1 to 100 messages, default 10 |
+| `max_retries` | 0 to 100 retries, default 3 |
+| `retry_delay` | 0 to 86,400 seconds, default 0 |
+| `max_concurrency` | Workers only. 1 to 250 concurrent calls, automatic by default |
+| `max_wait_time_ms` | Workers only. 0 to 60,000 milliseconds to fill a batch, default 5,000 |
+| `visibility_timeout_ms` | HTTP pull only. 0 to 43,200,000 milliseconds before another client can receive a pulled message, default 30,000 |
+
+Wrap optional numbers in `.Some(...)`. Deploy removes a managed consumer before deleting its Worker or source queue. Removing a dead-letter queue from your app also requires removing its reference from the consumer.
+
+### QueueTags
+
+`jobs.tags(id, tags)` declares `cloudflare/queues/QueueTags`. For a queue managed elsewhere, use `notation.cloudflare.queue_tags(id, queue_id, tags)` with its 32-digit lowercase hexadecimal ID.
+
 ### Permissions
 
 | Resource | Permission |
 | :--- | :--- |
-| `Queue` | Queues: Edit |
+| `Queue`, `QueueConsumer` | Queues: Edit |
+| `QueueTags` | Tag: Write |

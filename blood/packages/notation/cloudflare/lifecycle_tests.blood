@@ -247,6 +247,23 @@ priv fn scenarios() -> Vec<Scenario> {
         empty: [ok("GET $A/queues", "[]"), ok("POST $A/queues", r#"{"queue_id":"q1"}"#)],
         there: [ok("GET $A/queues/q1", r#"{"queue_id":"q1","queue_name":"q","settings":{"delivery_delay":0,"delivery_paused":false,"message_retention_period":345600}}"#)],
     })
+    let consumers = "$A/queues/q1/consumers"
+    out.push(Scenario {
+        name: "queue consumer", kind: "queues/QueueConsumer",
+        params: r#"{"AccountId":"a","QueueId":"q1","Type":"worker","ScriptName":"w","BatchSize":2,"MaxRetries":0,"RetryDelay":0,"MaxConcurrency":1,"MaxWaitTimeMs":50,"DeadLetterQueue":"failed"}"#,
+        ids: r#"{"ConsumerId":"c1"}"#,
+        empty: [ok("GET $consumers", "[]"), ok("POST $consumers", r#"{"consumer_id":"c1"}"#)],
+        there: [
+            ok("GET $consumers", "[]"),
+            ok("GET $consumers/c1", r#"{"type":"worker","script":"w","dead_letter_queue":"failed","settings":{"batch_size":2,"max_retries":0,"retry_delay":0,"max_concurrency":1,"max_wait_time_ms":50}}"#),
+        ],
+    })
+    out.push(Scenario {
+        name: "queue tags", kind: "queues/QueueTags",
+        params: r#"{"AccountId":"a","QueueId":"q1","Tags":{"team":"api"}}"#,
+        empty: [ok("GET $A/tags", r#"{"tags":{},"etag":"v1"}"#)],
+        there: [ok("GET $A/tags", r#"{"tags":{"team":"api"},"etag":"v2"}"#)],
+    })
     out.push(Scenario {
         name: "access policy", kind: "access/AccessPolicy",
         params: r#"{"AccountId":"a","PolicyName":"Staff","Decision":"allow","Include":[{"email_domain":{"domain":"example.com"}}]}"#,
@@ -283,6 +300,25 @@ priv fn scenarios() -> Vec<Scenario> {
             ok("POST $A/containers/applications", r#"{"id":"c1"}"#),
         ],
         there: [ok("GET $A/containers/applications/c1", r#"{"id":"c1","name":"app","max_instances":2,"durable_objects":{"namespace_id":"n"},"constraints":{"tiers":[1,2]},"configuration":{"image":"i","instance_type":"lite"}}"#)],
+    })
+    out.push(Scenario {
+        name: "D1 database", kind: "d1/D1Database",
+        params: r#"{"AccountId":"a","DatabaseName":"orders","ReadReplicationMode":"auto"}"#,
+        ids: r#"{"DatabaseId":"db1"}"#,
+        empty: [
+            refused("GET $A/d1/database/orders", 404, 7404),
+            ok("POST $A/d1/database", r#"{"uuid":"db1"}"#),
+        ],
+        there: [
+            ok("GET $A/d1/database/db1", r#"{"uuid":"db1","name":"restored","read_replication":{"mode":"auto"}}"#),
+            refused("GET $A/d1/database/orders", 404, 7404),
+        ],
+    })
+    out.push(Scenario {
+        name: "D1 database tags", kind: "d1/D1DatabaseTags",
+        params: r#"{"AccountId":"a","DatabaseId":"01234567-89ab-cdef-0123-456789abcdef","Tags":{"team":"api"}}"#,
+        empty: [ok("GET $A/tags", r#"{"tags":{},"etag":"v1"}"#)],
+        there: [ok("GET $A/tags", r#"{"tags":{"team":"api"},"etag":"v2"}"#)],
     })
     out.push(Scenario {
         name: "KV namespace", kind: "kv/KVNamespace",
@@ -510,6 +546,49 @@ test "a read, update or delete that gets no answer says neither gone nor done" {
                     }
                 }
             }
+        }
+    }
+}
+
+test "D1 recovers only its own create and never adopts an existing name" {
+    provide { std.sys.MemFs } {
+        let db = scenario("D1 database")
+        let orders = ok("GET $A/d1/database/orders", r#"{"uuid":"db1","name":"orders"}"#)
+        db.there = [orders.clone()]
+        let recovered = run(db, .Create, 1)
+        assert recovered.result == "ok" && chosen(db, recovered.output)
+        assert recovered.calls == ["GET $A/d1/database/orders", "POST $A/d1/database", "GET $A/d1/database/orders"]
+        db.empty = [orders]
+        assert run(db, .Create).result == "Refused"
+        db.empty = [refused("GET $A/d1/database/orders", 404, 7404), refused("POST $A/d1/database", 409, 7502)]
+        assert run(db, .Create).result == "Refused"
+        db.empty = [ok("GET $A/d1/database/orders", r#"{"name":"other","uuid":"orders"}"#), ok("POST $A/d1/database", r#"{"uuid":"db1"}"#)]
+        assert run(db, .Create).result == "ok"
+        db.there = [refused("GET $A/d1/database/db1", 404, 7003)]
+        assert run(db, .Read).result == "Refused"
+        db.there = [refused("GET $A/d1/database/db1", 404, 7404), refused("DELETE $A/d1/database/db1", 404, 7404)]
+        assert run(db, .Read).result == "NotFound"
+        assert run(db, .Delete).result == "ok"
+    }
+}
+
+test "a queue consumer recovers a lost POST but refuses an occupied queue" {
+    provide { std.sys.MemFs } {
+        let s = scenario("queue consumer")
+        let path = "$A/queues/q1/consumers"
+        let existing = ok("GET $path", r#"[{"consumer_id":"c1"}]"#)
+        s.there = [existing.clone()]
+        let recovered = run(s, .Create, 1)
+        assert recovered.result == "ok" && chosen(s, recovered.output)
+        assert recovered.calls == ["GET $path", "POST $path", "GET $path"]
+        s.empty = [existing]
+        assert run(s, .Create).result == "Refused"
+        s.empty = [ok("GET $path", "[]"), refused("POST $path", 400, 11004)]
+        assert run(s, .Create).result == "Refused"
+        for code in [11000u64, 11006u64] {
+            s.there = [refused("GET $path/c1", 404, code), refused("DELETE $path/c1", 404, code)]
+            assert run(s, .Read).result == "NotFound"
+            assert run(s, .Delete).result == "ok"
         }
     }
 }

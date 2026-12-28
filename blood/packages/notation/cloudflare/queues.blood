@@ -19,10 +19,14 @@ pub struct QueueOptions {
     pub message_retention_period: Option<u64> = .None
 }
 
-/// Returns the queue ID for a producer such as an R2 bucket. Both delay
-/// and retention are in seconds. The default retention depends on the plan.
-pub fn queue(options: QueueOptions) -> notation.Output needs { Infra } {
-    let id = options.id.clone()
+@derive(Copy)
+pub struct Queue {
+    pub id: notation.Id
+}
+
+/// Both delay and retention are in seconds. The default retention depends on the plan.
+pub fn queue(options: QueueOptions) -> Queue needs { Infra } {
+    let id = notation.resource_id("cloudflare.queue", options.id)
     if options.name.len() > 63 || !valid_dns_label(options.name) {
         notation.Infra.refuse("Use 1 to 63 lowercase letters, digits and internal hyphens for the name of queue $id")
     }
@@ -46,7 +50,43 @@ pub fn queue(options: QueueOptions) -> notation.Output needs { Infra } {
         params.insert("MessageRetentionPeriod", notation.value(seconds))
     }
     notation.Infra.declare(notation.Resource {
-        id: id.clone(), kind: "cloudflare/queues/Queue", params, fixed: ["AccountId", "Jurisdiction"],
+        id: id.text(), kind: "cloudflare/queues/Queue", params, fixed: ["AccountId", "Jurisdiction"],
     })
-    notation.output(id, "QueueId")
+    Queue { id }
+}
+
+pub fn Queue.queue_id(q: Queue) -> notation.Output {
+    notation.output(q.id.text(), "QueueId")
+}
+
+pub fn Queue.name(q: Queue) -> notation.Output {
+    notation.output(q.id.text(), "QueueName")
+}
+
+priv fn external_queue_id(id: str, queue_id: str) -> std.json.Value needs { notation.Infra } {
+    let valid = queue_id.len() == 32 && std.text.lower(queue_id) == queue_id
+    for i in 0..queue_id.len() {
+        if !std.text.is_ascii_hexdigit(queue_id.byte(i)) { valid = false }
+    }
+    if !valid { notation.Infra.refuse("Give $id the 32 lowercase hexadecimal digits of a queue ID") }
+    notation.value(queue_id)
+}
+
+pub fn Queue.tags(q: Queue, id: str, tags: Vec<(str, str)>) needs { Infra } {
+    declare_queue_tags(id, notation.value(q.queue_id()), tags)
+}
+
+/// Tags a queue created outside this deployment.
+pub fn queue_tags(id: str, queue_id: str, tags: Vec<(str, str)>) needs { Infra } {
+    declare_queue_tags(id, external_queue_id(id, queue_id), tags)
+}
+
+priv fn declare_queue_tags(id: str, queue_id: std.json.Value, tags: Vec<(str, str)>) needs { Infra } {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value(Provider.account_id()))
+    params.insert("QueueId", queue_id.clone())
+    params.insert("Tags", tag_fields(id, tags))
+    notation.Infra.declare(notation.Resource {
+        id: id.clone(), kind: "cloudflare/queues/QueueTags", params, fixed: ["AccountId", "QueueId"],
+    })
 }

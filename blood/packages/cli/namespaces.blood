@@ -2,7 +2,8 @@ namespace notation.cli
 
 // TypeScript: packages/cloudflare/src/workers/worker.ts, resolveBindings
 
-priv struct Namespace {
+priv struct Hosted {
+    priv class_name: str
     priv binders: Vec<str> = []
     priv host: str = ""
 }
@@ -14,10 +15,11 @@ priv fn declared_bindings(script: notation.Resource) -> Vec<std.json.Value> {
     notation.items(script.params.get_cloned("Bindings") ?? .Null)
 }
 
-priv fn bound_namespaces(script: notation.Resource) -> Vec<str> {
+priv fn bound_classes(script: notation.Resource) -> Vec<str> {
     let ids: Vec<str> = []
     for item in declared_bindings(script) {
-        if notation.at(item, "$$namespace").as_str() is .Some(id) && !ids.contains(id) {
+        let id = notation.at(item, "$$namespace").as_str() ?? notation.at(item, "$$workflow").as_str() ?? continue
+        if !ids.contains(id) {
             ids.push(move id)
         }
     }
@@ -50,41 +52,63 @@ priv fn external_exports(
     exports
 }
 
-priv fn hosts(
+priv fn worker_exports(
     wanted: notation.Manifest,
-) -> Map<str, Namespace> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let found: Map<str, Namespace> = Map.new()
+) -> Map<str, Vec<std.json.Value>> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let entries: Set<str> = Set.new()
     let codes: Map<str, str> = Map.new()
     for script in wanted.resources {
-        if script.kind != "cloudflare/workers/WorkerScript" || bound_namespaces(script).is_empty() {
+        if script.kind != "cloudflare/workers/WorkerScript" || bound_classes(script).is_empty() {
             continue
         }
-        let refs = notation.outputs_in(script.params.get_cloned("CodeFilePath") ?? .Null)
-        let code = refs.get_cloned(0) ?? fail EngineError { message: "No code for ${script.id}" }
         if !wanted.functions.any({ f => f.kind == "Worker" && f.resource == script.id }) {
+            let refs = notation.outputs_in(script.params.get_cloned("CodeFilePath") ?? .Null)
+            let code = refs.get_cloned(0) ?? fail EngineError { message: "No code for ${script.id}" }
             let _ = entries.insert(code.clone())
+            codes.insert(script.id.clone(), move code)
         }
-        codes.insert(script.id.clone(), move code)
     }
     let exports = external_exports(wanted, entries)?
+    let by_script: Map<str, Vec<std.json.Value>> = Map.new()
+    for id in codes.keys_view() {
+        let code = codes.get_cloned(id) ?? continue
+        by_script.insert(id.clone(), exports.get_cloned(code) ?? [])
+    }
+    by_script
+}
+
+priv fn hosts(
+    wanted: notation.Manifest, exports: Map<str, Vec<std.json.Value>>,
+) -> Map<str, Hosted> fails { EngineError } {
+    let found: Map<str, Hosted> = Map.new()
     for script in wanted.resources {
-        let .Some(code) = codes.get_cloned(script.id) else { continue }
-        let names = exports.get_cloned(code) ?? []
-        if !entries.contains(code) {
+        if script.kind != "cloudflare/workers/WorkerScript" { continue }
+        let ids = bound_classes(script)
+        if ids.is_empty() { continue }
+        let names = exports.get_cloned(script.id) ?? []
+        let external = exports.contains(script.id)
+        if !external {
             for handler in wanted.functions {
                 if handler.kind == "DurableObject" && handler.resource == script.id {
                     names.push(notation.value(object_class(wanted, handler)?))
                 }
             }
         }
-        let ids = bound_namespaces(script)
         for id in ids {
-            let ns = wanted.namespaces.get_cloned(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
-            let use = found.get_cloned(id) ?? Namespace {}
-            if names.contains(notation.value(ns.class_name)) {
+            // Namespace IDs are name-safe. Workflows use their full resource ID
+            // so a namespace and a workflow can share a declaration ID.
+            let workflow = id.starts_with("workflow:")
+            let class_name = if workflow {
+                let flow = wanted.workflows.get_view(id) ?? fail EngineError { message: "No workflow $id" }
+                (flow.params.get_cloned("ClassName") ?? .Null).as_str() ?? fail EngineError { message: "No class for $id" }
+            } else {
+                let ns = wanted.namespaces.get_view(id) ?? fail EngineError { message: "No Durable Object namespace $id" }
+                ns.class_name.clone()
+            }
+            let use = found.get_cloned(id) ?? Hosted { class_name: class_name.clone() }
+            if (external || !workflow) && names.contains(notation.value(class_name)) {
                 if !use.host.is_empty() {
-                    fail EngineError { message: "Both ${use.host} and ${script.id} export ${ns.class_name} and bind $id. Export the class from one of them." }
+                    fail EngineError { message: "Both ${use.host} and ${script.id} export $class_name and bind $id. Export the class from one of them." }
                 }
                 use.host = script.id.clone()
             }
@@ -94,8 +118,7 @@ priv fn hosts(
     }
     for id in found.keys_view() {
         if found.get_view(id) is .Some(use) && use.host.is_empty() {
-            let name = (wanted.namespaces.get_cloned(id) ?? continue).class_name
-            fail EngineError { message: "No Worker that binds $id exports $name. Export the class by name from the Worker's entry module." }
+            fail EngineError { message: "No Worker that binds $id exports ${use.class_name}. Export the class by name from the Worker's entry module." }
         }
     }
     for f in wanted.functions {
@@ -123,14 +146,21 @@ priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.
     notation.value(part)
 }
 
-priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    if wanted.namespaces.is_empty() {
+priv fn resolve_worker_bindings(mut wanted: notation.Manifest) needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+    if wanted.namespaces.is_empty() && wanted.workflows.is_empty() {
         return
     }
-    let found = hosts(wanted)?
-    let containers: Vec<notation.Resource> = []
+    let exports = worker_exports(wanted)?
+    link_worker_bindings(mut wanted, exports)?
+}
+
+priv fn link_worker_bindings(
+    mut wanted: notation.Manifest, exports: Map<str, Vec<std.json.Value>>,
+) fails { EngineError } {
+    let found = hosts(wanted, exports)?
+    let resources: Vec<notation.Resource> = []
     for script in mut wanted.resources {
-        if script.kind != "cloudflare/workers/WorkerScript" || bound_namespaces(script).is_empty() {
+        if script.kind != "cloudflare/workers/WorkerScript" || bound_classes(script).is_empty() {
             continue
         }
         let bindings: Vec<std.json.Value> = []
@@ -140,7 +170,32 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
         let sources = notation.Collected {}
         let seen: Set<str> = Set.new()
         let classes: Set<str> = Set.new()
+        let contributions = script.collected.get_cloned("Bindings") ?? notation.Collected {}
         for item in declared_bindings(script) {
+            if notation.at(item, "$$workflow").as_str() is .Some(id) {
+                let flow = wanted.workflows.get_cloned(id) ?? fail EngineError { message: "No workflow $id" }
+                let use = found.get_view(id) ?? fail EngineError { message: "No Worker runs $id" }
+                let fields = notation.members(item)
+                let _ = fields.remove("$$workflow")
+                fields.insert("workflow_name", flow.params.get_cloned("WorkflowName") ?? .Null)
+                fields.insert("class_name", notation.value(use.class_name))
+                if use.host == script.id {
+                    bindings.push(notation.value(fields))
+                    if seen.insert(id.clone()) {
+                        flow.group = script.group.clone()
+                        notation.cloudflare.attach_workflow(mut flow, script.id)
+                        notation.relink(mut flow)
+                        resources.push(move flow)
+                    }
+                } else {
+                    // A pair of Workers can bind each other. Defer this binding
+                    // in a cycle and leave the workflow outside the cycle.
+                    fields.insert("script_name", notation.value(notation.output(use.host, "ScriptName")))
+                    let part: Vec<std.json.Value> = [notation.value(fields)]
+                    contributions.parts.push(notation.value(part))
+                }
+                continue
+            }
             let .Some(id) = notation.at(item, "$$namespace").as_str() else {
                 bindings.push(item.clone())
                 continue
@@ -159,7 +214,7 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
                     }
                     if ns.container is .Some(container) {
                         description = notation.merge(description, notation.cloudflare.object([("container", notation.value(true))]))
-                        add_container(mut containers, script, wanted.app, wanted.stage, ns, container)
+                        add_container(mut resources, script, wanted.app, wanted.stage, ns, container)
                     }
                     hosted.push(move description)
                     if !ns.protect {
@@ -180,9 +235,9 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
             }
             bindings.push(notation.value(fields))
         }
-        if script.collected.get_cloned("Bindings") is .Some(parts) {
-            parts.base = .Some(notation.value(bindings))
-            script.collected.insert("Bindings", move parts)
+        if !contributions.parts.is_empty() || script.collected.contains("Bindings") {
+            contributions.base = .Some(notation.value(bindings))
+            script.collected.insert("Bindings", move contributions)
         } else {
             script.params.insert("Bindings", notation.value(bindings))
         }
@@ -197,7 +252,8 @@ priv fn resolve_namespaces(mut wanted: notation.Manifest) needs { std.sys.Proces
         }
         notation.relink(mut script)
     }
-    for resource in containers {
+    wanted.workflows = Map.new()
+    for resource in resources {
         if wanted.resources.any({ r => r.id == resource.id }) {
             fail EngineError { message: "Two resources have the ID ${resource.id}" }
         }

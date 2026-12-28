@@ -25,10 +25,10 @@ priv fn enable(i: notation.Instance, send_token: bool) -> notation.cloudflare.Ca
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
-    notation.cloudflare.r2_bucket.claim(
+    notation.cloudflare.claim(
         notation.cloudflare.Call { path: path(i)? }, enable(i, true)?,
         "The bucket name ${i.text("BucketName")} already has a catalog. Cloudflare keeps catalogs after bucket deletion. Check the original deployment before changing the ID.",
-        { _ => false }, ["40401"], "40406",
+        { _ => false }, ["40401"], .Some("40406"),
     )?
 }
 

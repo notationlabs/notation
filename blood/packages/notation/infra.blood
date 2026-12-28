@@ -19,6 +19,7 @@ pub service Infra {
     fn append(id: str, param: str, value: std.json.Value, placement: Placement)
     fn add_function(move function: Function)
     fn add_namespace(move options: notation.cloudflare.DurableObjectOptions)
+    fn add_workflow(move resource: Resource)
     fn offer(move offer: Offer)
     /// The function whose main resource is `resource`.
     fn function(resource: str) -> Option<Function>
@@ -491,6 +492,16 @@ pub layer Infra.Program(move app: App): Infra needs { std.sys.Env, std.sys.Stdio
                 r.problems.push("Two Durable Object namespaces have the ID $id")
             }
             r.manifest.namespaces.insert(move id, move options)
+        }
+    }
+
+    fn add_workflow(move resource: Resource) {
+        std.sync.Shared.with_mutex(run) { mut r =>
+            let id = resource.id.clone()
+            if r.manifest.workflows.contains(id) {
+                r.problems.push("Two workflows have the ID $id")
+            }
+            r.manifest.workflows.insert(move id, move resource)
         }
     }
 

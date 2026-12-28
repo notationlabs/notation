@@ -1,0 +1,76 @@
+namespace notation.cloudflare.d1_database
+
+// TypeScript: packages/cloudflare/src/resources/d1/d1-database.ts
+
+pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("ReadReplicationMode", notation.value("disabled"))
+    notation.Kind {
+        primary: "DatabaseId", secondary: ["AccountId"], required: ["DatabaseId"], stable: ["DatabaseId"],
+        fixed: ["DatabaseName", "Jurisdiction"], hidden: ["PrimaryLocationHint"],
+        updatable: ["ReadReplicationMode"], defaults, protect: true,
+        keep: .Some("Replacing this D1 database would delete its data. Restore the original name, jurisdiction and CLOUDFLARE_ACCOUNT_ID. To start with an empty database, remove the database and deploy, then add it back and deploy again."),
+    }
+}
+
+priv fn path(i: notation.Instance) -> str fails { notation.Fault } {
+    "${notation.cloudflare.account_path(i)?}/d1/database"
+}
+
+priv fn one(i: notation.Instance) -> str fails { notation.Fault } {
+    "${path(i)?}/${notation.cloudflare.segment(i.text("DatabaseId"))?}"
+}
+
+priv fn with_name(i: notation.Instance) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let name = i.text("DatabaseName")
+    let call = notation.cloudflare.Call { path: "${path(i)?}/${notation.cloudflare.segment(name)?}" }
+    let found = notation.cloudflare.api(call) catch {
+        notation.Fault.NotFound(_) => return .None,
+        fault => fail fault,
+    }
+    // Cloudflare tries the path as an ID first. The database with that ID
+    // may have a different name.
+    let actual = notation.at(found, "name").as_str() ?? fail .Refused("Cloudflare did not return the D1 database name")
+    if actual != name { return .None }
+    let id = notation.at(found, "uuid").as_str() ?? ""
+    if id.is_empty() { fail .Refused("Cloudflare did not return the D1 database ID") }
+    .Some(id)
+}
+
+pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let mode = notation.cloudflare.param(i, "ReadReplicationMode")
+    let body = notation.cloudflare.object([
+        ("name", notation.cloudflare.param(i, "DatabaseName")),
+        ("jurisdiction", notation.cloudflare.param(i, "Jurisdiction")),
+        ("primary_location_hint", notation.cloudflare.param(i, "PrimaryLocationHint")),
+        ("read_replication", if mode.is_null() { .Null } else { notation.cloudflare.object([("mode", mode)]) }),
+    ])
+    let call = notation.cloudflare.Call { method: "POST", path: path(i)?, body: body.encode() }
+    let taken = notation.Fault.Refused("The Cloudflare account ${i.text("AccountId")} already has a D1 database named ${i.text("DatabaseName")}. Give this database another name. If a previous deploy stopped while creating it, check the database before deleting it.")
+    let id = notation.cloudflare.create_named(call, "uuid", "7502", taken) { try with_name(i) }?
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("DatabaseId", notation.value(id))
+    out
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let found = notation.cloudflare.api(notation.cloudflare.Call { path: one(i)? })?
+    // A restore can change the name without changing the ID. Comparing
+    // immutable fields here could replace the restored database.
+    let out = notation.cloudflare.key_of(i, ["AccountId", "DatabaseId"])
+    out.insert("ReadReplicationMode", notation.at(notation.at(found, "read_replication"), "mode"))
+    out
+}
+
+pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let mode = notation.cloudflare.param(i, "ReadReplicationMode").as_str() ?? "disabled"
+    let body = notation.cloudflare.object([("read_replication", notation.cloudflare.object([("mode", notation.value(mode))]))])
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "PUT", path: one(i)?, body: body.encode() })?
+}
+
+pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: one(i)? }) catch {
+        notation.Fault.NotFound(_) => return,
+        fault => fail fault,
+    }
+}

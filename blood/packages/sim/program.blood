@@ -67,7 +67,7 @@ priv fn dispatch() -> notation.Reply needs { notation.Sim } {
             run = "provide { $layers } { $run }"
         }
         out.push("\n    if call.function == \"${f.id}\" {\n")
-        if f.method is .Some(method) && method.name != "tail" {
+        if f.method is .Some(method) && method.name != "tail" && method.name != "queue" {
             out.push("""
         if notation.at(call.request.event, "args").len() != ${f.params.len()} {
             return notation.failed(notation.BadRequest.UnreadableEvent)

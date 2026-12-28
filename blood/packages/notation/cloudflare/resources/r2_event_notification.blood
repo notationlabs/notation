@@ -65,10 +65,10 @@ priv fn empty(result: std.json.Value) -> bool {
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
-    notation.cloudflare.r2_bucket.claim(
+    notation.cloudflare.claim(
         call(i, "GET")?, add(i, notation.cloudflare.param(i, "Rules"))?,
         "The bucket ${i.text("BucketName")} already has rules for the queue ${i.text("QueueId")}. Put them all in one notification.",
-        empty, ["11015", "11011"], "10085",
+        empty, ["11015", "11011"], .Some("10085"),
     )?
 }
 

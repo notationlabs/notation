@@ -16,7 +16,7 @@ priv fn setting(i: notation.Instance, enabled: bool) -> notation.cloudflare.Call
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
-    notation.cloudflare.r2_bucket.claim(
+    notation.cloudflare.claim(
         notation.cloudflare.r2_bucket.call(i, "GET", PATH, .Null)?, setting(i, true)?,
         "The bucket ${i.text("BucketName")} already has local uploads on. Remove ${i.id} to leave the setting as it is.",
         { result => notation.at(result, "enabled").as_bool() == .Some(false) },

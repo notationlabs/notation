@@ -16,16 +16,33 @@ export function changes(nodes: PlanNode[]): string[] {
 /** The names of the cloud's resources, as `FakeCloud.inventory` gives them. */
 export function recordedInventory(records: StateRecord[]): string[] {
   return records
+    .filter(({ type }) => type !== "std/fs/File")
     .map(({ type, output }) => {
       switch (type) {
         case "aws/sqs/Queue":
           return `sqs ${output.QueueUrl}`;
         case "aws/eventBridge/EventBus":
           return `bus ${output.Name}`;
+        case "cloudflare/artifacts/ArtifactsNamespace":
+          return `artifacts ${output.Namespace}`;
+        case "cloudflare/vectorize/VectorizeIndex":
+          return `index ${output.IndexName}`;
+        case "cloudflare/workers/WorkerScript":
+          return `worker ${output.ScriptName}`;
+        case "cloudflare/workflows/Workflow":
+          return `workflow ${output.WorkflowName}`;
+        case "cloudflare/d1/D1Database":
+          return `database ${output.DatabaseId}`;
+        case "cloudflare/d1/D1DatabaseTags":
+          return `database tags ${output.DatabaseId}`;
         case "cloudflare/kv/KVNamespace":
           return `namespace ${output.NamespaceId}`;
         case "cloudflare/kv/KVValue":
           return `key ${output.NamespaceId} ${output.Key}`;
+        case "cloudflare/queues/QueueTags":
+          return `queue tags ${output.QueueId}`;
+        case "cloudflare/queues/QueueConsumer":
+          return `consumer ${output.ConsumerId}`;
         case "cloudflare/queues/Queue":
           return `queue ${output.QueueId}`;
         case "cloudflare/r2/R2Bucket":
