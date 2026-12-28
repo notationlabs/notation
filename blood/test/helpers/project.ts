@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, globSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { inject } from "vitest";
 import { FakeCloud } from "./cloud";
+import { token, type Coordinator, type StateObject } from "./coordinator";
+import { StateProxy } from "./state-proxy";
 
 const bin = join(import.meta.dirname, "bin");
 const packages = join(import.meta.dirname, "../../../packages");
@@ -54,6 +56,8 @@ export type RunOptions = {
   app?: string;
   env?: Record<string, string | undefined>;
   cwd?: string;
+  /** The way to the coordinator, if not the project's own. */
+  proxy?: StateProxy;
 };
 
 export class Running {
@@ -90,14 +94,37 @@ export class Running {
   }
 }
 
-/** The inventory app in a directory of its own, with a cloud of its own. */
+/** The state of a project whose app has shared state. */
+type SharedState = {
+  coordinator: Coordinator;
+  object: StateObject;
+  proxy: StateProxy;
+};
+
+/**
+ * The inventory app in a directory of its own, with a cloud of its own. Its
+ * state is a local file, or an object of its own in a coordinator.
+ */
 export class Project {
   readonly cloud = new FakeCloud();
 
-  private constructor(readonly dir: string) {}
+  private constructor(
+    readonly dir: string,
+    readonly shared: SharedState | undefined,
+  ) {}
 
-  static async create(): Promise<Project> {
-    const project = new Project(await mkdtemp(join(tmpdir(), "notation-")));
+  static async create(coordinator?: Coordinator): Promise<Project> {
+    const dir = await mkdtemp(join(tmpdir(), "notation-"));
+    const object = await coordinator?.createObject();
+    const project = new Project(
+      dir,
+      coordinator &&
+        object && {
+          coordinator,
+          object,
+          proxy: await StateProxy.start(object.url),
+        },
+    );
     await project.cloud.start();
     const build = join(project.dir, ".notation/build");
     await mkdir(build, { recursive: true });
@@ -115,11 +142,19 @@ export class Project {
     return project;
   }
 
-  /** A project with the same state, and a cloud with the same resources. */
+  /** A project with the same modules and state, and the same resources. */
   async clone(): Promise<Project> {
-    const project = await Project.create();
+    const project = await Project.create(this.shared?.coordinator);
     project.cloud.copy(this.cloud);
-    if (existsSync(this.database)) {
+    for (const file of globSync("*.mjs", { cwd: this.dir })) {
+      await copyFile(join(this.dir, file), join(project.dir, file));
+    }
+    if (project.shared) {
+      using db = new DatabaseSync(this.database, { readOnly: true });
+      const rows = db.prepare("SELECT * FROM stores").all();
+      // Miniflare can't send rows as they are, because they have no prototype.
+      await project.shared.object.seed(rows.map((row) => ({ ...row })));
+    } else if (existsSync(this.database)) {
       await copyFile(this.database, project.database);
     }
     return project;
@@ -127,6 +162,7 @@ export class Project {
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.cloud.stop();
+    await this.shared?.proxy.stop();
     await rm(this.dir, { recursive: true, force: true });
   }
 
@@ -141,7 +177,11 @@ export class Project {
       FIXTURE_PROGRAM: inject("fixture"),
       NODE_OPTIONS: `--import=${join(import.meta.dirname, "loopback.mjs")}`,
       NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
-      INVENTORY: options.app ?? "",
+      ...(this.shared && {
+        STATE_TOKEN: token,
+        STATE_PROXY: (options.proxy ?? this.shared.proxy).url,
+      }),
+      INVENTORY: `${this.shared ? "shared " : ""}${options.app ?? ""}`,
       AWS_REGION: "eu-west-2",
       AWS_ACCESS_KEY_ID: "fake",
       AWS_SECRET_ACCESS_KEY: "fake",
@@ -194,7 +234,9 @@ export class Project {
   }
 
   get database(): string {
-    return join(this.dir, ".notation/workflows.db");
+    return (
+      this.shared?.object.database ?? join(this.dir, ".notation/workflows.db")
+    );
   }
 
   /** What the state says about each resource. */
