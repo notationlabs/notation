@@ -1,0 +1,72 @@
+namespace notation.cli
+
+test "a changed type stops deploy before writes and destroy uses the recorded type" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Route, [link("parent")])]
+        assert settle(app) == ""
+        app[0].size = 3
+        app[1].shape = .Given
+        assert run_deploy(app).contains("deployed as test/Route")
+        assert Lab.world().effects == 0
+        assert run_destroy(app) == ""
+        assert Lab.world().calls == ["delete child", "delete parent"]
+        assert Lab.world().things.is_empty()
+    }
+}
+
+test "a failed or unknown orphan keeps its dependencies and lets independent deletes finish" {
+    provide { Simulation } {
+        for destroying in [true, false] {
+            for missing in [true, false] {
+                Lab.put(World {})
+                let app: Vec<Part> = [
+                    part("root", .Given, []), part("middle", .Given, [link("root")]),
+                    part("child", .Given, [link("middle")]), part("other", .Given, []),
+                ]
+                assert settle(app) == ""
+                let world = Lab.world()
+                if missing {
+                    for record in mut world.records {
+                        if record.id == "child" { record.kind = "test/Unavailable" }
+                    }
+                } else {
+                    world.refused_keys = ["child"]
+                }
+                Lab.put(world)
+                let failure = if destroying { run_destroy(app) } else { run_deploy([]) }
+                assert failure.is_empty() == missing
+                assert Lab.world().calls == ["delete other"]
+                assert Lab.world().records.len() == 3
+                assert Lab.world().things.len() == 3
+            }
+        }
+    }
+}
+
+test "a pending move protects both targets until deploy sends the final link" {
+    provide { Simulation } {
+        for trouble in [Trouble.StopBefore, .StopAfter] {
+            for revert in [true, false] {
+                Lab.put(World {})
+                let app: Vec<Part> = [part("a", .Given, []), part("b", .Given, []), part("user", .Given, [link("a")])]
+                assert settle(app) == ""
+                app[2].uses = [link("b")]
+                arm(.Some((2, trouble)))
+                assert !run_deploy(app).is_empty()
+                let pending = Lab.world().records[2]
+                assert pending.depends_on == .Some(["a"])
+                assert pending.pending_update is .Some(update) && update.depends_on == ["b"]
+                refuse_keys(["user"])
+                assert !run_destroy([]).is_empty()
+                assert Lab.world().calls.is_empty()
+                let target = if revert { "a" } else { "b" }
+                let next: Vec<Part> = [part(target, .Given, []), part("user", .Given, [link(target)])]
+                refuse_keys([])
+                assert deploy_code(code_of(next), DeployOptions { detect_drift: false, concurrency: 1 }) == ""
+                assert Lab.world().calls == ["update user", if revert { "delete b" } else { "delete a" }]
+                assert settle(next) == ""
+            }
+        }
+    }
+}
