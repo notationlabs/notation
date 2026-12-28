@@ -14,6 +14,7 @@ import { parseEnv } from "node:util";
 import { join } from "node:path";
 import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 const deploy = ["deploy", "--live", "--no-compile"];
@@ -236,6 +237,54 @@ test.each(engines)(
       });
       expect(JSON.stringify([plan, result, project.records()])).not.toContain(
         PAYMENT,
+      );
+    }
+  },
+);
+
+test.each(engines)(
+  "a Worker rejection hides raw and escaped credentials with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write(
+      "api.mjs",
+      'export default {fetch(){return new Response("ok")}}',
+    );
+    const PAYMENT = 'private-sample"\\\nvalue';
+    const escaped = JSON.stringify(PAYMENT).slice(1, -1);
+    const options = {
+      app: "bound",
+      env: {
+        PAYMENT,
+        NOTATION_TRACK_KEY: "test-key",
+        ...(engine === "blood" && native),
+      },
+    };
+    const args = [...deploy, ...using(engine)];
+    for (const phase of ["create", "update"]) {
+      if (phase === "update") {
+        project.cloud.refuse = undefined;
+        await project.ok(args, {
+          ...options,
+          env: { ...options.env, PAYMENT: "initial-secret" },
+        });
+      }
+      project.cloud.refuse = ({ name }) =>
+        name.endsWith("/versions")
+          ? cloudflareError(
+              400,
+              10068,
+              `rejected raw=${PAYMENT} escaped=${escaped}`,
+            )
+          : undefined;
+      const result = await project.run(args, options);
+      expect(result.code).not.toBe(0);
+      const hidden = engine === "blood" ? "[redacted]" : "<hidden>";
+      expect(result.stderr + result.stdout).toContain(
+        `rejected raw=${hidden} escaped=${hidden}`,
+      );
+      expect(JSON.stringify([result, project.records()])).not.toContain(
+        "private-sample",
       );
     }
   },
