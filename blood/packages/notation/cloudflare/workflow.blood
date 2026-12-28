@@ -27,6 +27,48 @@ pub struct WorkflowOptions {
     pub error_retention: Option<Retention> = .None
 }
 
+pub struct WorkflowDeclarationOptions {
+    pub id: str
+    pub class_name: str
+    pub jurisdiction: Option<WorkflowJurisdiction> = .None
+    pub schedules: Vec<str> = []
+    pub steps: Option<u64> = .None
+    pub concurrency: Option<u64> = .None
+    pub success_retention: Option<Retention> = .None
+    pub error_retention: Option<Retention> = .None
+}
+
+@derive(Copy)
+pub struct Workflow {
+    pub id: notation.Id
+}
+
+/// The Worker that binds the workflow and exports its class runs it.
+pub fn workflow(options: WorkflowDeclarationOptions) -> Workflow needs { Infra } {
+    let id = notation.checked_id("cloudflare.workflow", options.id)
+    notation.Infra.add_workflow(workflow_resource(.{
+        id: "workflow:$id", name: workflow_name(id),
+        class_name: options.class_name.clone(),
+        jurisdiction: options.jurisdiction,
+        schedules: options.schedules.clone(),
+        steps: options.steps,
+        concurrency: options.concurrency,
+        success_retention: options.success_retention.clone(),
+        error_retention: options.error_retention.clone(),
+    }))
+    Workflow { id }
+}
+
+priv fn workflow_name(id: notation.Id) -> str needs { notation.Infra } {
+    "${notation.Infra.app()}--${notation.Infra.stage()}--$id"
+}
+
+priv fn workflow_binding(name: str, flow: Workflow) -> std.json.Value needs { notation.Infra } {
+    let id = "workflow:${flow.id}"
+    check_workflow_name(id, workflow_name(flow.id))
+    binding("workflow", name, [("$$workflow", notation.value(id))])
+}
+
 priv fn valid_duration(text: str) -> bool {
     let words = text.split(" ")
     if words.len() != 2 || words[0].is_empty() || words[0].starts_with(".") || words[0].ends_with(".") {
@@ -76,18 +118,33 @@ pub fn Endpoint.version_id<E>(worker: Endpoint<E>) -> notation.Output {
 /// Registers a WorkflowEntrypoint exported by the Worker's module.
 pub fn Endpoint.workflow<E>(worker: Endpoint<E>, options: WorkflowOptions) -> notation.Output needs { Infra } {
     let id = notation.resource_id("cloudflare.workflow", options.id)
-    if !valid_workflow(options.name) {
-        notation.Infra.refuse("Name workflow $id with 1 to 64 letters, digits, underscores or hyphens, without a leading hyphen")
+    check_workflow_name(id.text(), options.name)
+    let resource = workflow_resource(options)
+    attach_workflow(mut resource, "worker:${worker.id}")
+    notation.Infra.declare(move resource)
+    notation.output(id.text(), "WorkflowName")
+}
+
+pub fn attach_workflow(mut resource: notation.Resource, script: str) {
+    resource.params.insert("ScriptName", notation.value(notation.output(script, "ScriptName")))
+    resource.params.insert("ScriptVersionId", notation.value(notation.optional_output(script, "VersionId")))
+}
+
+priv fn check_workflow_name(id: str, name: str) needs { notation.Infra } {
+    if !valid_workflow(name) {
+        notation.Infra.refuse("Invalid workflow name $name for $id. Use 1 to 64 letters, digits, underscores or hyphens, without a leading hyphen")
     }
-    if options.class_name.is_empty() || options.class_name.len() > 255 {
+}
+
+priv fn workflow_resource(options: WorkflowOptions) -> notation.Resource needs { Infra } {
+    let id = options.id
+    if options.class_name.trim().is_empty() || std.utf16.utf8_to_utf16(options.class_name).len() > 255 {
         notation.Infra.refuse("Give $id a workflow class name of 1 to 255 characters")
     }
     let params: Map<str, std.json.Value> = Map.new()
     params.insert("AccountId", notation.value(Provider.account_id()))
     params.insert("WorkflowName", notation.value(options.name))
     params.insert("ClassName", notation.value(options.class_name))
-    params.insert("ScriptName", notation.value(worker.script_name()))
-    params.insert("ScriptVersionId", notation.value(worker.version_id()))
     if options.jurisdiction is .Some(area) {
         params.insert("Jurisdiction", notation.value(area))
     }
@@ -117,9 +174,8 @@ pub fn Endpoint.workflow<E>(worker: Endpoint<E>, options: WorkflowOptions) -> no
             ("error_retention", retention(options.error_retention)),
         ]))
     }
-    notation.Infra.declare(notation.Resource {
-        id: id.text(), kind: "cloudflare/workflows/Workflow", params,
+    notation.Resource {
+        id: id.clone(), kind: "cloudflare/workflows/Workflow", params,
         fixed: ["AccountId", "WorkflowName", "Jurisdiction"],
-    })
-    notation.output(id.text(), "WorkflowName")
+    }
 }

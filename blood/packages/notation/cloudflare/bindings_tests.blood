@@ -33,3 +33,24 @@ test "Worker bindings read the Vectorize and Artifacts names from their resource
         assert api.depends_on.contains("namespace:agents")
     }
 }
+
+test "workflow declarations reject duplicate and invalid IDs, missing classes and long scoped names" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        provide { TestAccount, notation.Infra.Program(notation.App { name: "shop", default_stage: "dev" }) } {
+            let _ = workflow(id: "report", class_name: "Report")
+            let _ = workflow(id: "report", class_name: "Other")
+            let _ = workflow(id: "bad id", class_name: "Report")
+            let _ = workflow(id: "unnamed", class_name: "")
+            let long = workflow(id: "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzab", class_name: "Report")
+            let _ = worker("api", .File("api.mjs"), .{
+                compatibility_date: .{ year: 2026, month: 10, day: 12 },
+                bindings: [("REPORT", .Workflow(long))],
+            })
+        }
+        let problems = std.sys.Stdio.Capture.stderr_text()?
+        assert problems.contains("Two workflows have the ID workflow:report")
+        assert problems.contains("bad id")
+        assert problems.contains("workflow:unnamed")
+        assert problems.contains("Invalid workflow name shop--dev--abc")
+    }
+}

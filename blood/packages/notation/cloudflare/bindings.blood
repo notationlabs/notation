@@ -14,6 +14,7 @@ pub enum Binding {
     /// The Worker initializes a deferred writer during installation.
     GenerateSecret { destination: notation.Credential, bytes: u64 }
     Service(str)
+    Workflow(Workflow)
     DurableObject(DurableObject)
     Kv(Namespace)
     Vectorize(VectorIndex)
@@ -64,6 +65,7 @@ priv fn resolved_bindings(items: Vec<(str, Binding)>) -> Resolved needs { notati
             .Service(id) => result.services.push(binding("service", name, [
                 ("service", notation.value(notation.output("worker:$id", "ScriptName"))),
             ])),
+            .Workflow(flow) => result.bindings.push(workflow_binding(name, flow)),
             .DurableObject(ns) => result.bindings.push(binding("durable_object_namespace", name, [
                 ("$$namespace", notation.value(ns.id.text())),
             ])),
