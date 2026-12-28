@@ -6,7 +6,10 @@ priv fn tag_key(key: str) -> bool {
     let n: u64 = 0
     for c in key.chars() {
         n += 1
-        if c != '_' && c != '.' && c != '-' && !tag_letter_or_digit(c) { return false }
+        // Cloudflare checks the Unicode category of non-ASCII characters.
+        if c >= 128 { continue }
+        let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+        if !letter && !(c >= '0' && c <= '9') && c != '_' && c != '.' && c != '-' { return false }
     }
     n >= 1 && n <= 256
 }

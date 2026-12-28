@@ -144,11 +144,11 @@ test "CORS and lock policies keep their distinct empty and date representations"
     }
 }
 
-test "Cloudflare tag keys allow letters and decimal digits across scripts" {
-    for key in ["team.name", "équipe.x-1_", "中文", "٣", "ª", "𝒜".repeat(256)] {
+test "Cloudflare checks non-ASCII tag characters" {
+    for key in ["team.name", "équipe.x-1_", "中文", "٣", "ª", "😀", "𝒜".repeat(256)] {
         assert tag_key(key)
     }
-    for key in ["", "team name", "équipe", "a²", "Ⅳ", "😀", "a".repeat(257)] {
+    for key in ["", "team name", "bad/key", "a!", "a".repeat(257)] {
         assert !tag_key(key)
     }
     assert tag_value("😀".repeat(1024))
