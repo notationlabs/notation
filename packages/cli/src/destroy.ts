@@ -2,10 +2,10 @@ import { destroyApp, type Deployment } from "@notation/core";
 import { getApproval, withApprovalProblems } from "./approval";
 import { defaultLogger, type Logger } from "./logger";
 import type { OutputMode } from "./output";
-import { targetFlags } from "./plan";
+import { targetFlags, type CommandTarget } from "./plan";
 import { showRun, startRun } from "./run";
 
-export type DestroyCommandOptions = {
+export type DestroyCommandOptions = CommandTarget & {
   output?: OutputMode;
   /** How many resources destroy may delete at once. */
   concurrency?: number;
@@ -14,7 +14,6 @@ export type DestroyCommandOptions = {
   yes?: boolean;
   /** Approves the list that an earlier destroy printed with this code. */
   approve?: string;
-  config?: string;
 };
 
 export async function destroy(

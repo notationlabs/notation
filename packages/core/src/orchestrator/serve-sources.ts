@@ -10,6 +10,7 @@ import {
 } from "@notation/reconciler";
 import {
   isCredentialMarker,
+  resourceName,
   isCredentialSource,
   validateParams,
   validateValues,
@@ -153,5 +154,5 @@ async function packagedSource(
   if (!Source) {
     throw new Error(failures[0]?.errorMessage ?? `Unknown source ${type}`);
   }
-  return new Source(id, { config: params });
+  return new Source(resourceName(id), { config: params });
 }

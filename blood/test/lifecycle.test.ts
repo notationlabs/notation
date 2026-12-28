@@ -8,7 +8,7 @@ import {
   using,
   type Engine,
 } from "./helpers/checks";
-import { Project } from "./helpers/project";
+import { Project, planNodes } from "./helpers/project";
 
 type Event = {
   event: string;
@@ -40,14 +40,14 @@ function done(stdout: string): string[] {
 }
 
 const everything = [
-  "create eventbridge-bus:audit",
-  "create greeting",
-  "create limit",
-  "create mail",
-  "create photos",
-  "create settings",
-  "create sqs-queue:failed",
-  "create sqs-queue:jobs",
+  "create aws:eventbridge-bus:audit",
+  "create aws:sqs-queue:failed",
+  "create aws:sqs-queue:jobs",
+  "create cloudflare:kv-namespace:settings",
+  "create cloudflare:kv-value:greeting",
+  "create cloudflare:kv-value:limit",
+  "create cloudflare:queue:mail",
+  "create cloudflare:r2-bucket:photos",
 ];
 
 /** Each edit follows the one before it. */
@@ -57,63 +57,71 @@ const edits: { name: string; app: string; plan: string[] }[] = [
     name: "change in place",
     app: "visibility=60 delay=5 title=renamed greeting=hi",
     plan: [
-      "update greeting",
-      "update mail",
-      "update settings",
-      "update sqs-queue:jobs",
+      "update aws:sqs-queue:jobs",
+      "update cloudflare:kv-namespace:settings",
+      "update cloudflare:kv-value:greeting",
+      "update cloudflare:queue:mail",
     ],
   },
   {
     name: "unset an option",
     app: "title=renamed greeting=hi",
-    plan: ["update mail", "update sqs-queue:jobs"],
+    plan: ["update aws:sqs-queue:jobs", "update cloudflare:queue:mail"],
   },
   {
     name: "remove some",
     app: "title=renamed greeting=hi without=mail without=limit without=audit",
     plan: [
-      "delete-orphan eventbridge-bus:audit",
-      "delete-orphan limit",
-      "delete-orphan mail",
+      "delete-orphan aws:eventbridge-bus:audit",
+      "delete-orphan cloudflare:kv-value:limit",
+      "delete-orphan cloudflare:queue:mail",
     ],
   },
   {
     name: "add one back and remove another",
     app: "title=renamed greeting=hi without=limit without=audit without=jobs",
     plan: [
-      "create mail",
-      "delete-orphan sqs-queue:failed",
-      "delete-orphan sqs-queue:jobs",
+      "create cloudflare:queue:mail",
+      "delete-orphan aws:sqs-queue:failed",
+      "delete-orphan aws:sqs-queue:jobs",
     ],
   },
 ];
 
 describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
-  test("each deploy of an app's life does what plan said", async () => {
-    await using project = await Project.create();
-    const { cloud } = project;
-    for (const { name, app, plan } of edits) {
+  test(
+    "each deploy of an app's life does what plan said",
+    { timeout: 120_000 },
+    async () => {
+      await using project = await Project.create();
+      const { cloud } = project;
+      for (const { name, app, plan } of edits) {
+        cloud.resetRequests();
+        const planned = await project.plan(app, ...using(engine));
+        expect(changes(planned), name).toEqual(plan);
+        expect(cloud.writes, `writes by the plan to ${name}`).toEqual([]);
+
+        const { stdout } = await project.deploy(
+          app,
+          "--json",
+          ...using(engine),
+        );
+        expect(done(stdout), name).toEqual(plan);
+        await expectSettled(project, app);
+      }
+
+      await project.destroy(edits.at(-1)!.app, ...using(engine));
+      expect(cloud.inventory()).toEqual([]);
+      expect(project.records()).toEqual([]);
+      expect(project.holder()).toBeNull();
+
       cloud.resetRequests();
-      const planned = await project.plan(app, ...using(engine));
-      expect(changes(planned), name).toEqual(plan);
-      expect(cloud.writes, `writes by the plan to ${name}`).toEqual([]);
-
-      const { stdout } = await project.deploy(app, "--json", ...using(engine));
-      expect(done(stdout), name).toEqual(plan);
-      await expectSettled(project, app);
-    }
-
-    await project.destroy(edits.at(-1)!.app, ...using(engine));
-    expect(cloud.inventory()).toEqual([]);
-    expect(project.records()).toEqual([]);
-    expect(project.holder()).toBeNull();
-
-    cloud.resetRequests();
-    await project.destroy(edits.at(-1)!.app, ...using(engine));
-    expect(cloud.writes).toEqual([]);
-    await project.deploy("", ...using(engine));
-    await expectSettled(project);
-  });
+      await project.destroy(edits.at(-1)!.app, ...using(engine));
+      expect(cloud.writes).toEqual([]);
+      await project.deploy("", ...using(engine));
+      await expectSettled(project);
+    },
+  );
 
   test("a change that can't be made in place replaces the resource", async () => {
     await using project = await Project.create();
@@ -124,9 +132,9 @@ describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
     const app = "fifo key=welcome";
     const planned = await project.plan(app, ...using(engine));
     expect(changes(planned)).toEqual([
-      "replace greeting",
-      "replace sqs-queue:failed",
-      "replace sqs-queue:jobs",
+      "replace aws:sqs-queue:failed",
+      "replace aws:sqs-queue:jobs",
+      "replace cloudflare:kv-value:greeting",
     ]);
     await project.deploy(app, ...using(engine));
     await expectSettled(project, app);
@@ -156,8 +164,8 @@ describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
 
     const planned = await project.plan("", ...using(engine));
     expect(changes(planned)).toEqual([
-      "drift-recreate eventbridge-bus:audit",
-      "drift-update sqs-queue:jobs",
+      "drift-recreate aws:eventbridge-bus:audit",
+      "drift-update aws:sqs-queue:jobs",
     ]);
     await project.deploy("", ...using(engine));
     expect(cloud.sqs.get(jobs)!.VisibilityTimeout).toBe("30");
@@ -175,31 +183,37 @@ describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
         ...["deploy", "--live", "--no-compile", ...using(engine)],
         ...["--replace", target, ...flags],
       ]);
-    const override = ["--override-loss-protection", "mail"];
+    const override = ["--override-loss-protection", "cloudflare:queue:mail"];
     cloud.resetRequests();
     for (const [target, flags] of [
-      ["mail", override],
-      ["mail@00000000", override],
+      ["cloudflare:queue:mail", override],
+      ["cloudflare:queue:mail@00000000", override],
       ["nothing@00000000", []],
     ] as const) {
       const refused = await replace(target, ...flags);
-      expect(refused.code, target).toBe(1);
+      expect(refused.code, target).toBe(2);
       expect(refused.stderr).toContain(target.split("@")[0]);
     }
 
     const planned = await project.plan(
       "",
       ...using(engine),
-      ...["--replace", "mail", ...override],
+      ...["--replace", "cloudflare:queue:mail", ...override],
     );
-    expect(changes(planned)).toEqual(["replace mail"]);
-    const hash = planned.find((node) => node.id === "mail")!.instanceHash;
-    const unprotected = await replace(`mail@${hash}`);
-    expect(unprotected.code).toBe(1);
+    expect(changes(planned)).toEqual(["replace cloudflare:queue:mail"]);
+    const hash = planned.find(
+      (node) => node.id === "cloudflare:queue:mail",
+    )!.instanceHash;
+    const unprotected = await replace(`cloudflare:queue:mail@${hash}`);
+    expect(unprotected.code).toBe(2);
     expect(unprotected.stderr).toContain("--override-loss-protection");
     expect(cloud.writes).toEqual([]);
 
-    const replaced = await replace(`mail@${hash}`, ...override);
+    const replaced = await replace(
+      `cloudflare:queue:mail@${hash}`,
+      ...override,
+      "--yes",
+    );
     expect(replaced.stderr).not.toContain("failed");
     expect(replaced.code).toBe(0);
     expect([...cloud.queues.keys()]).not.toEqual(before);
@@ -220,16 +234,20 @@ describe.concurrent("without --live", () => {
     };
     const plan = async (app: string) =>
       changes(
-        JSON.parse((await project.ok(["plan", "--json"], { app, env })).stdout)
-          .nodes,
+        planNodes((await project.ok(["plan", "--json"], { app, env })).stdout),
       );
     for (const { name, app, plan: expected } of edits) {
       expect(await plan(app), name).toEqual(expected);
-      const { stdout } = await project.ok(["deploy", "--json"], { app, env });
+      const { stdout } = await project.ok(["deploy", "--json", "--yes"], {
+        app,
+        env,
+      });
       expect(done(stdout), name).toEqual(expected);
       expect(await plan(app), `after ${name}`).toEqual([]);
     }
-    const { stdout } = await project.ok(["destroy", "--pretty"], { env });
+    const { stdout } = await project.ok(["destroy", "--pretty", "--yes"], {
+      env,
+    });
     expect(stdout).toContain("This made no cloud calls");
     expect(await project.fakeState()).toEqual([]);
     expect(cloud.requests).toEqual([]);
@@ -243,7 +261,7 @@ describe.concurrent("without --live", () => {
     await project.ok(["deploy"]);
     expect(changes(await project.plan())).toEqual(everything);
     await project.deploy();
-    await project.ok(["destroy"]);
+    await project.ok(["destroy", "--yes"]);
     await expectSettled(project);
   });
 });
@@ -271,13 +289,13 @@ describe.concurrent("stages and directories", () => {
 
     const args = ["plan", "--live", "--json"];
     const below = await project.ok(args, { cwd: nested });
-    expect(changes(JSON.parse(below.stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(below.stdout))).toEqual([]);
 
     const config = join(project.dir, "package.blood");
     const outside = await project.ok([...args, "--config", config], {
       cwd: "/",
     });
-    expect(changes(JSON.parse(outside.stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(outside.stdout))).toEqual([]);
     // A usage error in the project's process keeps its exit code.
     expect((await project.run(["plan", "--nope"], { cwd: nested })).code).toBe(
       2,

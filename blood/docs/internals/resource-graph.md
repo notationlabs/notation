@@ -76,7 +76,7 @@ Run `notation graph` in an app directory with the target toolchains installed to
 
 ```sh [Terminal]
 notation graph </dev/null > graph.json
-node -e 'const g=require("./graph.json"); console.log(g.resources.find(r=>r.id==="lambda:checkout"))'
+node -e 'const g=require("./graph.json"); console.log(g.resources.find(r=>r.id==="aws:lambda:checkout"))'
 ```
 
 The first line omits parameter values. Send a JSON request on `stdin` as documented in [notation graph](../cli/graph.md) to evaluate concrete parameters for a resource.

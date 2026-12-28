@@ -107,7 +107,7 @@ priv fn apply_jobs(
 priv fn apply_unit(
     unit: Unit, wanted: notation.Manifest, options: DeployOptions, evaluation: Evaluation, rotate: Map<str, Vec<str>>,
     mut started: u64,
-) needs { Tools } fails { EngineError, PlanError } {
+) needs { Tools, Execution } fails { EngineError, PlanError } {
     let created: Set<str> = Set.new()
     let first = evaluation.clone()
     first.placeholders = unit.placeholders.clone()
@@ -127,10 +127,19 @@ priv fn apply_unit(
                 let _ = obtain_token(Credential { id: id.clone(), name: name.clone() })?
             }
         }
+        if !placeholder { applied(id)? }
     }
     first.exclude = []
     for id in unit.placeholders {
+        started = (unit.members.find_index({ name => name == id }) ?? 0) + 1
         let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
+        applied(id)?
+    }
+}
+
+priv fn applied(id: str) needs { State, Execution } fails { EngineError } {
+    if record_of(State.records()?, id) is .Some(record) && record.retired.is_empty() {
+        Execution.done(id, "", "", [])
     }
 }
 
@@ -150,7 +159,7 @@ priv fn is_usable(record: Record) -> bool needs { Cloud, Progress } {
 /// IDs. What depends on them stays blocked, because a change to it could make a
 /// loop of resources that block one another's deletion. The first `started`
 /// members of the unit already had their turn.
-priv fn restore_deleted(work: Work, i: u64, started: u64) -> Vec<str> needs { Tools } fails { EngineError, PlanError } {
+priv fn restore_deleted(work: Work, i: u64, started: u64) -> Vec<str> needs { Tools, Execution } fails { EngineError, PlanError } {
     let restored: Vec<str> = []
     let .Apply { units, wanted, options, evaluation, recorded, .. } = work else { return restored }
     let current = evaluation.clone()
@@ -229,7 +238,7 @@ priv enum Work {
     Delete { order: Vec<Record>, in_code: Map<str, Vec<str>>, destroying: bool }
 }
 
-priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
+priv fn perform(work: Work, i: u64) -> Outcome needs { Tools, Execution } {
     let started: u64 = 0
     let outcome = try {
         match work {
@@ -245,12 +254,20 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
                     .Orphan
                 }
                 delete_record(record, in_code, reason)?
+                Execution.done(record.id, if reason is .Retired { "" } else { "deleted" }, "", [])
             },
         }
         Outcome.Done
     } catch {
         EngineError { message, stop } => if stop { .Stopped(message) } else { .Failed(message) },
         PlanError { message } => .Failed(message),
+    }
+    if outcome is .Failed(message) | .Stopped(message) {
+        let id = match work {
+            .Apply { units, .. } => units[i].members[if started == 0 { 0 } else { started - 1 }].clone(),
+            .Delete { order, .. } => order[i].id.clone(),
+        }
+        Execution.done(id, "failed", message, [])
     }
     let .Failed(reason) = outcome else { return outcome }
     let restored = restore_deleted(work, i, started) catch {
@@ -264,7 +281,7 @@ priv fn perform(work: Work, i: u64) -> Outcome needs { Tools } {
 const RESTORED: str = "was deleted for a replacement and created again"
 
 /// The outcome of a job that can't run because of `reason`.
-priv fn blocked_outcome(work: Work, i: u64, reason: str) -> Outcome needs { Tools } {
+priv fn blocked_outcome(work: Work, i: u64, reason: str) -> Outcome needs { Tools, Execution } {
     let restored = restore_deleted(work, i, 0) catch {
         EngineError { message, stop } => return if stop { .Stopped(message) } else { .Failed(message) },
         PlanError { message } => return .Failed(message),
@@ -274,7 +291,7 @@ priv fn blocked_outcome(work: Work, i: u64, reason: str) -> Outcome needs { Tool
 
 priv fn cleanup(
     records: Vec<Record>, wanted: notation.Manifest, destroying: bool, limit: u64,
-) needs { Tools } fails { EngineError, PlanError } {
+) needs { Tools, Execution } fails { EngineError, PlanError } {
     let in_code: Set<str> = Set.new()
     if !destroying {
         for resource in wanted.resources {
@@ -284,6 +301,7 @@ priv fn cleanup(
     let pending = sweep(records, in_code, destroying, wanted)?
     let order: Vec<Record> = []
     for record in pending.order {
+        if pending.kept.contains(record.id) { Execution.done(record.id, "kept", "", []) }
         if pending.missing.get_cloned(record.id) is .Some(kept) {
             Progress.event(Event {
                 level: "warn", event: "reconciler.orphan-deletion.skipped",

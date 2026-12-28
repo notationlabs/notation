@@ -71,7 +71,7 @@ export async function checkStateAccounts(
 }
 
 /** Checks each provider in turn, in the order of their names. */
-async function checkProviders(names: Set<string>) {
+export async function checkProviders(names: Set<string>) {
   const accounts: ProviderAccount[] = [];
   for (const name of [...names].sort()) {
     // The app declares its resources without this package, so a package that

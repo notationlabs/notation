@@ -4,9 +4,9 @@ Notation Deploy uses newline-delimited JSON protocols across every machine-reada
 
 ## Output modes and stream separation
 
-`choose_output()` in `main.blood` picks human-readable or JSON output for `plan`, `deploy`, `destroy`, and `state deploy`. `--json` and `--pretty` are mutually exclusive. When neither flag is supplied, a TTY `stdout` or a truthy `CI` variable (non-empty and neither `"false"` nor `"0"`) selects pretty output; otherwise the CLI selects JSON and prints a notice on `stderr`.
+Text is the default even when stdout goes to a log. `--json` selects newline-delimited JSON. `--json --pretty` indents each event. `Progress.Stdio` serializes writes so concurrent tasks cannot interleave partial lines and sends diagnostic text to stderr in JSON mode.
 
-`Progress.Stdio(stream, reporting)` in `progress.blood` serializes all writes behind a mutex so concurrent tasks never interleave partial lines. When `stream` is `true`, `Event` records write to `stdout` via `write_out_or_broken_pipe()`, while `line()` and `building()` diagnostics route to `stderr`. Unlike streaming commands, `notation plan --json` prints a single [plan object](../reference/plan-schema.md) on `stdout`.
+A [plan](../reference/plan-schema.md) sends `plan.resource` events followed by `plan.finished`. A status query sends `status.resource` events followed by `status.finished`. If approval is missing, `deploy` and `destroy` send `approval.required` with the code, command and affected resources and exit with code `3` before the run starts.
 
 ## Deployment event envelope
 
@@ -14,6 +14,11 @@ Notation Deploy uses newline-delimited JSON protocols across every machine-reada
 
 | Event | Key fields |
 | :--- | :--- |
+| `reconciler.run.started` | `workflow`, `total` |
+| `reconciler.operation.waiting` | `resourceId`, `attempt`, `message`, `cause`, `advice` |
+| `reconciler.resource.finished` | `resourceId`, `outcome`, `action`, `durationMs`, `error` |
+| `reconciler.run.finished` | `workflow`, `status`, counts, `resources`, `urls` |
+| `reconciler.state.renaming` | `count` |
 | `reconciler.operation.lifecycle` | `resourceId`, `resourceType`, `operation`, `status`, `reason`, `replacedDependency`, `errorMessage`, `credential` |
 | `reconciler.deploy.decision` | `resourceId`, `resourceType`, `decision`, `placeholder`, `replaceFields`, `replaceOrder` |
 | `reconciler.drift.detected` | `resourceId`, `resourceType`, `diff` |
@@ -26,7 +31,7 @@ Notation Deploy uses newline-delimited JSON protocols across every machine-reada
 
 `operation()` and `decision()` emit lifecycle and decision events, while `engine.blood`, `jobs.blood`, `create.blood`, and `credentials.blood` emit drift, skipped orphan, repeated create, and source warning events. `Progress.Stdio` also renders `reconciler.read.invalid-value`, `reconciler.provider.load-failed`, and `reconciler.source.notice` when forwarded from a TypeScript provider subprocess.
 
-In pretty mode, `pretty_event()` suppresses `decision: "noop"` and `status: "error"` lifecycle lines. A decision precedes the result of its write, so consumers should correlate concurrent events by `resourceId` and `operation` and treat any stream ending without exit code `0` as incomplete.
+The text view prints one row per changed resource. Use [the result events](../reference/cli-flags.md#results) to tell which operations finished. A decision alone says only what the engine intends to do.
 
 ## Graph server protocol
 

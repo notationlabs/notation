@@ -200,6 +200,7 @@ stateCommand
   .option("--store <name>")
   .option("--blood-state <descriptor>")
   .option("--deploy")
+  .option("--find")
   .action(connectState);
 
 stateCommand
@@ -245,6 +246,7 @@ program
   )
   .option("--yes", "Destroy without asking, for scripts that run unattended")
   .addOption(new Option("--blood-manifest").hideHelp())
+  .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
   .option(...stageOption)
   .summary("Delete your app")
@@ -263,6 +265,7 @@ program
       yes: options.yes,
       approve: options.approve,
       config: options.config,
+      viaBlood: options.viaBlood,
     });
   });
 
@@ -270,6 +273,7 @@ program
   .command("graph", { hidden: true })
   .addOption(new Option("--files").hideHelp())
   .addOption(new Option("--sources").hideHelp())
+  .addOption(new Option("--blood-accounts <providers>").hideHelp())
   .addOption(
     new Option("--providers <mode>").choices(["plan", "apply"]).hideHelp(),
   )
@@ -283,6 +287,11 @@ program
     "Print the resource graph as JSON, then read questions about params",
   )
   .action(async (options) => {
+    if (options.bloodAccounts) {
+      const { bloodAccounts } = await import("./blood-accounts");
+      await bloodAccounts(JSON.parse(options.bloodAccounts));
+      return;
+    }
     if (options.sources) {
       await sources();
       return;

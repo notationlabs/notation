@@ -45,20 +45,8 @@ When a generated name exceeds a cloud service's maximum length, Deploy shortens 
 
 During [`notation plan`](../cli/plan.md), uncreated physical names and pending replacements appear as `{"$unknown": "after-apply"}` because Deploy generates random suffixes only when applying changes:
 
-```json [notation plan --live --json]
-{
-  "nodes": [
-    {
-      "id": "lambda:checkout",
-      "type": "aws/lambda/LambdaFunction",
-      "decision": "create",
-      "params": {
-        "FunctionName": { "$unknown": "after-apply" }
-      },
-      "dependsOn": ["lambda:checkout:code", "lambda:checkout:role"]
-    }
-  ]
-}
+```json [One event from notation plan --live --json]
+{"version":1,"event":"plan.resource","id":"aws:lambda:checkout","type":"aws/lambda/LambdaFunction","decision":"create","params":{"FunctionName":{"$unknown":"after-apply"}},"dependsOn":["std:lambda:checkout:zip","aws:lambda:checkout:role"]}
 ```
 
 Once a resource exists, updates reuse its persisted physical name. When an immutable property changes – or when you pass `--replace` – Deploy records a fresh physical name, creates the replacement while the previous instance stays live, updates downstream dependents to point at the new instance, and deletes the retired instance at the end of the run.

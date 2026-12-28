@@ -48,7 +48,7 @@ priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -
             let fields: Map<str, std.json.Value> = Map.new()
             if mode == .Sort {
                 let names: Vec<str> = [keys[i].clone() for i in 0..keys.len()]
-                names.sort()
+                names.sort_by_key { name => notation.utf16_order(name) }
                 for name in names {
                     fields.insert(name.clone(), convert(value.get(name) ?? .Null, .Sort))
                 }
@@ -64,6 +64,7 @@ priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -
             let out = notation.value(fields)
             if mode == .Literal { literal_object(move out) } else { out }
         },
+        .Number { .. } => if mode == .Sort { notation.canonical_number(value) } else { value.clone() },
         _ => value.clone(),
     }
 }

@@ -1,0 +1,274 @@
+namespace notation.cli
+
+priv struct Running {
+    priv action: str
+    priv start: u64
+    priv wait: Option<Event> = .None
+    priv explained: bool = false
+}
+
+priv struct RunView {
+    priv id: str = ""
+    priv again: str = ""
+    priv workflow: str = ""
+    priv screen: Screen = Screen {}
+    priv verbose: bool = false
+    priv active: bool = false
+    priv finished: bool = false
+    priv acted: bool = false
+    priv holding: bool = false
+    priv began: u64 = 0
+    priv last: u64 = 0
+    priv height: u64 = 0
+    priv total: Option<u64> = .None
+    priv looked: Set<str> = Set.new()
+    priv warned: Set<str> = Set.new()
+    priv decisions: Map<str, Decision> = Map.new()
+    priv running: Map<str, Running> = Map.new()
+    priv results: Vec<Event> = []
+    priv changed: u64 = 0
+    priv failed: u64 = 0
+}
+
+priv fn acted(event: Event) -> bool {
+    event.event == "reconciler.resource.finished" && event.outcome != "unchanged"
+        && event.outcome != "kept" && event.outcome != "not-run"
+}
+
+priv fn tick_until_done() needs { std.tasks.Tasks, Progress } {
+    while (try std.tasks.sleep(std.time.millis(125))).is_ok() { Progress.tick() }
+}
+
+priv fn seconds(ms: u64) -> str {
+    let tenths = (ms + 50) / 100
+    "${tenths / 10}.${tenths % 10}"
+}
+
+priv fn clear_view(mut view: RunView) needs { std.sys.Stdio } {
+    if view.height == 0 { return }
+    let _ = std.sys.Stdio.write_out_or_broken_pipe("\r\x1b[${view.height}A\x1b[J") ?? false
+    view.height = 0
+}
+
+priv fn detail_lines(s: Screen, lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines {
+        for part in wrapped(line, std.num.max(s.columns, 3) - 2) { out.push("  $part") }
+    }
+    out
+}
+
+priv fn check_advice(advice: str) -> str {
+    let start: u64 = if advice.starts_with("Check that ") { 11 } else if advice.starts_with("Check ") { 6 } else { 0 }
+    let end = if advice.ends_with(".") { advice.len() - 1 } else { advice.len() }
+    "Check: ${advice[start..end]}"
+}
+
+priv fn wait_lines(s: Screen, wait: Event) -> Vec<str> {
+    let message = if wait.message.starts_with("Waiting for ") {
+        "Waiting for: ${wait.message[12..wait.message.len()]}"
+    } else { wait.message.clone() }
+    let lines: Vec<str> = [message]
+    if !wait.cause.is_empty() { lines.push("${provider_label(wait.resource_id)}: ${wait.cause}") }
+    if !wait.advice.is_empty() { lines.push(check_advice(wait.advice)) }
+    detail_lines(s, lines)
+}
+
+priv fn status_text(view: RunView) -> str {
+    if view.holding { return "Waiting for another run to finish" }
+    let of = if view.total is .Some(n) { " of $n" } else { "" }
+    let destroy = view.workflow == "destroy"
+    let out = if destroy { "${view.changed}$of deleted" } else { "${view.looked.len()}$of checked" }
+    if !destroy && view.changed > 0 { out.push(", ${view.changed} changed") }
+    if view.failed > 0 { out.push(", ${view.failed} failed") }
+    out
+}
+
+priv fn tick_view(mut view: RunView, ms: u64) needs { std.sys.Stdio } {
+    if !view.active || view.finished { return }
+    let s = view.screen
+    let rows: Vec<str> = []
+    let ids: Vec<str> = []
+    for id in view.running.keys_view() { ids.push(id.clone()) }
+    for id in ids {
+        let entry = view.running.get(id) ?? continue
+        let age = ms - entry.start
+        let explain = age >= 15000
+        if age < 300 || (!s.interactive && (!explain || entry.explained)) { continue }
+        let state = if explain && entry.wait.is_some() { "waiting" } else { "running" }
+        let title = s.row(entry.action, id, state, "${age / 1000}")
+        if !explain && entry.wait is .Some(wait) {
+            title.push(", waiting")
+            if wait.message.starts_with("Waiting ") { title.push(" ${wait.message[8..wait.message.len()]}") }
+        }
+        rows.push(move title)
+        if explain {
+            if entry.wait is .Some(wait) { rows.append_move(wait_lines(s, wait)) }
+            entry.explained = true
+            view.running.insert(id.clone(), move entry)
+        }
+    }
+    let elapsed = (ms - view.began) / 1000
+    if s.interactive {
+        let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+        let spinner = s.paint("36", frames[(ms / 125) % 10])
+        rows.push("$spinner ${status_text(view)}  ${s.dim("${elapsed}s")}")
+        clear_view(mut view)
+        let limit = if s.rows > 1 { s.rows - 1 } else { 1u64 }
+        let start = std.num.max(rows.len(), limit) - limit
+        for i in start..rows.len() { print_line(cut(rows[i], s.columns)) }
+        view.height = rows.len() - start
+    } else {
+        if rows.is_empty() && ms - view.last >= 20000 {
+            rows.push(if ids.is_empty() { status_text(view) } else { "Still waiting for ${std.text.join(ids, ", ")}, ${elapsed}s" })
+        }
+        if !rows.is_empty() { print_line(std.text.join(rows, "\n")); view.last = ms }
+    }
+}
+
+priv fn notice(s: Screen, e: Event) -> Vec<str> {
+    let id = e.resource_id.clone()
+    let text = match e.event {
+        "reconciler.create.repeated" => "An earlier create didn't finish, so there may be another copy that Notation doesn't know about. Look for it at the provider, and delete it.",
+        "reconciler.read.invalid-value" => "${e.field} has a value that Notation doesn't accept: ${std.text.join(e.issues, ", ")}",
+        "reconciler.orphan-deletion.skipped" => {
+            let kept = std.text.join(e.kept_dependencies.clone() ?? [], ", ")
+            let suffix = if kept.is_empty() { "" } else { ". This also keeps $kept" }
+            "Left in place, because Notation can't load the class ${e.resource_type}$suffix"
+        },
+        "reconciler.provider.load-failed" => {
+            id = e.provider.clone()
+            "Can't be loaded: ${e.error_message}"
+        },
+        "reconciler.state.renaming" => {
+            let n = e.count ?? 0
+            return ["Renaming the IDs of $n ${plural(n)} in the state"]
+        },
+        "reconciler.source.notice" => return wrapped(e.message, s.columns),
+        _ => if e.level == "warn" { e.message.clone() } else { return [] },
+    }
+    let lines: Vec<str> = ["${s.mark("kept")} ${s.bold(id)}"]
+    lines.append_move(detail_lines(s, [text]))
+    lines
+}
+
+priv fn plural(n: u64) -> str { if n == 1 { "resource" } else { "resources" } }
+
+priv fn failure_lines(s: Screen, e: Event) -> Vec<str> {
+    let details: Vec<str> = []
+    if e.error is .Some(error) {
+        let source = ""
+        let request: Vec<str> = []
+        if error.call is .Some(call) {
+            let provider = notation.at(call, "provider").as_str() ?? provider_label(e.resource_id)
+            source = "${provider}: "
+            if notation.at(call, "method").as_str() is .Some(method) {
+                request.push("$method ${notation.at(call, "path").as_str() ?? ""}")
+            } else if notation.at(call, "command").as_str() is .Some(command) { request.push(command.clone()) }
+            if notation.members(call).contains("status") { request.push("status ${notation.at(call, "status").encode()}") }
+            if notation.members(call).contains("code") {
+                let code = notation.at(call, "code")
+                request.push(code.as_str() ?? code.encode())
+            }
+        }
+        if !error.cause.is_empty() && !error.message.contains(error.cause) {
+            details.push(error.message.clone())
+            details.push("$source${error.cause}")
+        } else { details.push("$source${error.message}") }
+        if !request.is_empty() { details.push("Request: ${std.text.join(request, ", ")}") }
+        if !error.advice.is_empty() { details.push(check_advice(error.advice)) }
+    }
+    if !e.declared_at.is_empty() { details.push("Source: ${e.declared_at}") }
+    if e.old_copy == "kept" { details.push("Old ${noun(e.resource_type)}: still in place") }
+    if e.old_copy == "deleted" { details.push("Old ${noun(e.resource_type)}: deleted") }
+    if e.exists == .Some(true) && e.action == "create" {
+        details.push("The resource was created, and the next deploy continues with it")
+    }
+    detail_lines(s, details)
+}
+
+priv fn result_rows(view: RunView, e: Event) -> Vec<str> {
+    let s = view.screen
+    let id = e.resource_id.clone()
+    let action = if e.action.is_empty() { "update" } else { e.action.clone() }
+    let time = seconds(e.duration_ms ?? 0)
+    if e.outcome == "failed" {
+        let rows: Vec<str> = [s.row(action, id, "failed", time)]
+        rows.append_move(failure_lines(s, e))
+        return rows
+    }
+    if e.outcome == "kept" && !view.warned.contains(id) { return ["${s.mark("kept")} ${s.bold(id)}  left in place"] }
+    if e.outcome == "unchanged" && view.verbose { return ["${s.dim("·")} ${s.bold(id)}  ${s.dim("unchanged")}"] }
+    if !acted(e) || e.outcome == "needs-approval" { return [] }
+    let title = s.row(action, id, "", if time == "0.0" { "" } else { time.clone() })
+    if view.decisions.lookup(id) is .Some(.DriftUpdate) | .Some(.DriftReplace) {
+        title.push("  Drift: ${s.paint("33", "changed outside Notation")}")
+    }
+    [title]
+}
+
+priv fn render_event(mut view: RunView, change: Event, reporting: bool, ms: u64) needs { std.sys.Stdio } {
+    let id = change.resource_id.clone()
+    let lines = notice(view.screen, change)
+    if !lines.is_empty() { let _ = view.warned.insert(id.clone()) }
+    if reporting {
+        match change.event {
+            "reconciler.run.started" => { view.total = change.total; view.active = true },
+            "reconciler.hold.waiting" => {
+                view.holding = true
+                if !view.screen.interactive { lines.push("Waiting for another run to finish") }
+            },
+            "reconciler.deploy.decision" => {
+                let _ = view.looked.insert(id.clone())
+                if change.decision is .Some(d) { view.decisions.insert(id.clone(), d) }
+            },
+            "reconciler.operation.lifecycle" => {
+                view.holding = false
+                let _ = view.looked.insert(id.clone())
+                let op = change.operation.clone()
+                if change.status == "start" && !view.running.contains(id)
+                    && (op == "create" || op == "delete" || op == "update" || op == "rotate") {
+                    let action = if view.decisions.lookup(id) is .Some(d) && d.replaces() { "replace" }
+                        else if op == "rotate" { "update" } else { op.clone() }
+                    view.running.insert(id.clone(), Running { action, start: ms })
+                }
+            },
+            "reconciler.operation.waiting" => {
+                if view.running.get_cloned(id) is .Some(entry) {
+                    entry.wait = .Some(change.clone())
+                    view.running.insert(id.clone(), move entry)
+                }
+            },
+            "reconciler.resource.finished" => {
+                let _ = view.looked.insert(id.clone())
+                let entry = view.running.remove(id)
+                view.results.push(change.clone())
+                if acted(change) { view.acted = true }
+                if change.outcome == "failed" { view.failed += 1 }
+                else if acted(change) && change.outcome != "needs-approval" { view.changed += 1 }
+                lines.append_move(result_rows(view, change))
+                if view.screen.interactive && entry is .Some(r) && r.explained && r.wait is .Some(wait) && change.outcome != "failed" {
+                    lines.append_move(wait_lines(view.screen, wait))
+                }
+            },
+            "reconciler.run.finished" => {
+                view.finished = true
+                lines.append_move(summary_lines(view, change))
+            },
+            _ => {},
+        }
+    }
+    if !lines.is_empty() {
+        clear_view(mut view)
+        print_line(std.text.join(lines, "\n"))
+        view.last = ms
+    }
+}
+
+priv fn new_view() -> std.sync.Shared<std.sync.Mutex<RunView>> {
+    std.sync.Shared.new_mutex(RunView {})
+}
+
+priv fn release_view(move view: std.sync.Shared<std.sync.Mutex<RunView>>) {
+    std.sync.Shared.release_mutex(move view)
+}

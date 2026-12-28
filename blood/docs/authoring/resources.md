@@ -17,6 +17,7 @@ import { defineResource, mergeContributions, ResourceNotFoundError } from "@nota
 export const WebhookEndpoint = defineResource({
   type: "acme/webhooks/WebhookEndpoint",
   provider: "@acme/webhooks/resources",
+  deletes: "delivery history",
 })
   .defineSchema({
     accountId: { propertyType: "param", presence: "required", immutable: true, secondaryKey: true, value: v.string() },
@@ -51,6 +52,7 @@ pub fn orders_webhook(url: str) -> notation.ResourceRef needs { notation.Infra }
     }
     let endpoints = notation.ResourceType {
         provider: "@acme/webhooks/resources",
+  deletes: "delivery history",
         kind: "acme/webhooks/WebhookEndpoint",
     }
     endpoints.declare("orders-webhook", WebhookConfig {
@@ -62,7 +64,7 @@ pub fn orders_webhook(url: str) -> notation.ResourceRef needs { notation.Infra }
 
 ::
 
-Keep four rules in mind when declaring an external resource:
+Set `deletes` on the TypeScript class to the name of the data that a delete loses. Use `false` if the next deploy can restore everything from code. Here, the next deploy can recreate the webhook but cannot recover its delivery history.
 
 - **Use an importable `provider` specifier** – Deploy imports the provider class during orphan cleanup after the declaration leaves your Blood code, so never use a relative path.
 - **Encode config as a JSON object** – Pass a struct deriving `std.Json` or a map. Use `@std.Json(rename: "...")` or `@std.Json(rename_all: "camelCase")` when the TypeScript schema expects different key casing.
@@ -158,7 +160,7 @@ Run a [live plan](../cli/plan.md) in a development stage whenever you add or cha
 notation plan --live
 ```
 
-An offline plan does not invoke external provider classes. Confirm in the plan output that `orders-webhook` precedes `lambda:dispatch` and that the Lambda function lists `orders-webhook` as a dependency. See the [Resource SDK](../reference/resource-sdk.md) for `notation.Infra` helper operations including `declared`, `app`, `stage`, and `offer`.
+External classes require `--live`. In the `plan.resource` events, check that `aws:lambda:dispatch` lists `@acme/webhooks:webhook-endpoint:orders-webhook` in `dependsOn`. See the [Resource SDK](../reference/resource-sdk.md) for `notation.Infra` helper operations including `declared`, `app`, `stage`, and `offer`.
 
 ## Use a stateless driver
 

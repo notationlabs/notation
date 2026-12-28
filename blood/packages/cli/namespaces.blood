@@ -117,7 +117,7 @@ priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.
         ("namespaceId", notation.value(id)),
         ("workerId", notation.value(binder.replace("worker:", ""))),
         ("scriptName", notation.value(notation.state_output(binder, "ScriptName"))),
-        ("nameBody", notation.value(notation.name_body(rule, app, stage, binder))),
+        ("nameBody", notation.value(notation.name_body(rule, app, stage, "cloudflare:$binder"))),
     ])
     let part: Vec<std.json.Value> = [move source]
     notation.value(part)

@@ -6,7 +6,7 @@ import {
   recordedInventory,
   using,
 } from "./helpers/checks";
-import { Project } from "./helpers/project";
+import { Project, planNodes } from "./helpers/project";
 
 const deploy = ["deploy", "--live", "--no-compile"];
 const running = /[Aa]nother deploy|is running|holds/;
@@ -17,20 +17,20 @@ describe.concurrent("two runs at once", () => {
     async (command) => {
       await using project = await Project.create();
       const { cloud } = project;
-      cloud.delay = 300;
+      const resume = cloud.pauseNextReply();
       const first = project.start(deploy);
       await cloud.received(1);
 
-      const args = command === "deploy" ? deploy : ["destroy", "--live"];
-      const second = await project.run(args);
+      const args =
+        command === "deploy" ? deploy : ["destroy", "--live", "--yes"];
+      const second = await project.run(args).finally(resume);
       expect(second.code).toBe(1);
       expect(second.stderr).toContain(
         "Another deploy of inventory:dev is running",
       );
-      expect(second.stdout).toBe("");
+      expect(second.stdout).toContain("inventory:dev");
 
       expect((await first.done).code).toBe(0);
-      cloud.delay = 0;
       await expectSettled(project);
     },
   );
@@ -61,14 +61,13 @@ describe.concurrent("two runs at once", () => {
 
   test("the native engine is refused while the TypeScript engine deploys", async () => {
     await using project = await Project.create();
-    project.cloud.delay = 300;
+    const resume = project.cloud.pauseNextReply();
     const first = project.start([...deploy, ...using("typescript")]);
     await project.cloud.received(1);
-    const second = await project.run(deploy);
+    const second = await project.run(deploy).finally(resume);
     expect(second.code).toBe(1);
     expect(second.stderr).toMatch(running);
     expect((await first.done).code).toBe(0);
-    project.cloud.delay = 0;
     await expectSettled(project);
   });
 
@@ -111,7 +110,7 @@ describe.concurrent("two runs at once", () => {
     }
     expect(results.map(({ code }) => code)).toContain(0);
     const { stdout } = await project.ok(["plan", "--json"]);
-    expect(changes(JSON.parse(stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(stdout))).toEqual([]);
   });
 });
 
@@ -148,12 +147,13 @@ describe.concurrent("the lease of a killed deploy", () => {
     await cloud.received(2);
     // As if the laptop slept for a minute, and another machine deployed.
     project.setState("notation/deployment-hold", "inventory:dev", {
-      holder: { executionId: "another", expiresAt: Date.now() + 60_000 },
+      version: 2,
+      lease: { executionId: "another", expiresAt: Date.now() + 60_000 },
     });
     const writes = cloud.writes.length;
     const stopped = await first.done;
     expect(stopped.code).toBe(1);
-    expect(stopped.stderr).toMatch(running);
+    expect(stopped.stdout + stopped.stderr).toMatch(running);
     // One call can already be on its way.
     expect(cloud.writes.length - writes).toBeLessThanOrEqual(1);
     expect(project.holder()!.executionId).toBe("another");
@@ -173,9 +173,9 @@ describe.concurrent("Ctrl-C", () => {
       const first = project.start(deploy);
       await vi.waitUntil(() => cloud.writes.length >= 2, { timeout: 20_000 });
       first.signal(signal);
-      const { code, stderr } = await first.done;
+      const { code, stderr, stdout } = await first.done;
       expect(code, stderr).toBe(status);
-      expect(stderr).toContain("Stopping when the running cloud calls finish");
+      expect(stdout).toContain("Stopping when the running cloud calls finish");
       expect(project.holder()).toBeNull();
 
       const { length } = cloud.requests;
@@ -196,7 +196,13 @@ describe.concurrent("Ctrl-C", () => {
     await project.deploy();
     cloud.resetRequests();
     cloud.delay = 500;
-    const first = project.start(["destroy", "--live", "--concurrency", "2"]);
+    const first = project.start([
+      "destroy",
+      "--live",
+      "--yes",
+      "--concurrency",
+      "2",
+    ]);
     await cloud.received(1);
     first.signal("SIGINT");
     expect((await first.done).code).toBe(130);

@@ -53,6 +53,21 @@ it("passes the approval on, and keeps the user's flags in the command", async ()
   );
 });
 
+it("keeps the TypeScript engine and config when Blood forwards destroy", async () => {
+  getApproval.mockResolvedValue("all");
+  await destroy(deployment, {
+    logger,
+    viaBlood: true,
+    config: "/project/infra/config.ts",
+  });
+  expect(getApproval).toHaveBeenCalledWith(
+    expect.objectContaining({
+      command:
+        "notation destroy --live --engine typescript --config /project/infra/config.ts --stage dev",
+    }),
+  );
+});
+
 it("deletes nothing without the approval", async () => {
   getApproval.mockRejectedValue(new Error("This destroy needs approval"));
   await expect(destroy(deployment, { logger })).rejects.toThrow(

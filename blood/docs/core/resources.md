@@ -42,13 +42,13 @@ pub fn infra() needs { notation.cloudflare.Infra } {
 
 Service IDs allow 1 to 64 letters, digits, hyphens, or underscores. Low-level resource IDs accept up to 64 bytes so prefixes like `bucket:receipts` stay intact. A Lambda or Worker derives its default ID from the function name; passing `id: .Some("checkout")` keeps the deployed identity stable even if you rename the handler.
 
-**Removing a resource from code deletes it.** The next `deploy`, or the next save in `watch`, deletes the removed resource and its data without asking. Changing a resource ID deletes the old resource and creates a new empty one. Durable Objects enable [deletion protection](../providers/cloudflare/durable-objects.md) by default, and Cloudflare refuses to delete nonempty [R2 buckets or catalogs](../providers/cloudflare/r2.md). Run [plan](../cli/plan.md) first and inspect lines starting with `-`, `-/+`, or `+/-`.
+**Removing a declaration schedules a deletion.** Changing a resource ID also removes the old resource. Run [`notation plan --live`](../cli/plan.md) to check the effect. If the deletion would lose data that the code cannot restore, `deploy` asks for approval and `watch` skips the deploy.
 
 Declaring the same ID twice or reusing an ID for a different resource type fails validation before deployment.
 
 ## Resource groups
 
-High-level helpers bundle multiple cloud resources under one group while tracking every member separately in state. For example, a Lambda declaration creates the function, its executable archive, its IAM role, its inline policy, and its log group under `lambda:checkout`.
+High-level helpers bundle multiple cloud resources under one group while tracking every member separately in state. For example, a Lambda declaration creates the function, its executable archive, its IAM role, its inline policy, and its log group under the same group as `aws:lambda:checkout`.
 
 Access the returned handle to contribute extra configuration or permissions while [`notation viz`](../cli/viz.md) renders the group as a nested subgraph.
 

@@ -168,7 +168,7 @@ pub fn config() -> Option<shop.OrdersConfig>
 
 ::
 
-`document` declares a `cloudflare/kv/KVJsonValue` resource with ID `kv-json:<id>`, matching the resource identity used in TypeScript projects. [Contributions](../../core/outputs-and-contributions.md) merge nested object fields while keeping scalars and arrays whole. Two contributions assigning different values to the same scalar or array path cause a conflict error.
+`document` declares a `cloudflare/kv/KVJsonValue` resource with ID `cloudflare:kv-json:<id>`, matching the resource identity used in TypeScript projects. [Contributions](../../core/outputs-and-contributions.md) merge nested object fields while keeping scalars and arrays whole. Two contributions assigning different values to the same scalar or array path cause a conflict error.
 
 Deploy validates the complete document against `T` during plan when all outputs are known, and during deploy once dynamic outputs resolve. Non-finite numbers, `__proto__` keys, and encoded payloads larger than 25 MiB are rejected.
 
@@ -244,7 +244,7 @@ The service `id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores.
 | :--- | :--- |
 | `ns.value(id, key, text)` | Declares `cloudflare/kv/KVValue` with raw UTF-8 text |
 | `ns.json_value<T>(id, key, value)` | Declares `cloudflare/kv/KVJsonValue` with sorted-key JSON |
-| `ns.document<T>(options)` | Declares `kv-json:<id>` and validates the assembled `T` |
+| `ns.document<T>(options)` | Declares `cloudflare:kv-json:<id>` and validates the assembled `T` |
 | `doc.contribute<T>(fields)` | Merges partial object fields into the document's `Value` |
 
 `ns.document` accepts `KvJsonOptions`:

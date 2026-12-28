@@ -5,6 +5,64 @@ namespace notation.cli
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Event {
+    @std.Json(omit_empty)
+    pub at: str = ""
+    @std.Json(omit_empty)
+    pub cause: str = ""
+    @std.Json(omit_empty)
+    pub advice: str = ""
+    @std.Json(omit_empty)
+    pub count: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub attempt: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub total: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub duration_ms: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub resources: Option<Vec<ResourceResult>> = .None
+    @std.Json(omit_empty)
+    pub group: Option<notation.GroupId> = .None
+    @std.Json(omit_empty)
+    pub outcome: str = ""
+    @std.Json(omit_empty)
+    pub action: str = ""
+    @std.Json(omit_empty)
+    pub declared_at: str = ""
+    @std.Json(omit_empty)
+    pub old_copy: str = ""
+    @std.Json(omit_empty)
+    pub replace: str = ""
+    @std.Json(omit_empty)
+    pub deletes: str = ""
+    @std.Json(omit_empty)
+    pub needs: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub exists: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub ignored_drift: Vec<str> = []
+    @std.Json(omit_empty)
+    pub error: Option<RunError> = .None
+    @std.Json(omit_empty)
+    pub created: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub updated: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub replaced: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub deleted: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub unchanged: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub kept: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub failed: Option<u64> = .None
+    @std.Json(omit_empty, rename: "needs-approval")
+    pub needs_approval: Option<u64> = .None
+    @std.Json(omit_empty, rename: "not-run")
+    pub not_run: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub urls: Option<Map<str, Vec<str>>> = .None
     pub version: u64 = 1
     pub level: str = "info"
     pub event: str
@@ -52,10 +110,55 @@ pub struct Event {
     pub diff: Option<Diff> = .None
 }
 
+@derive(std.Json)
+pub struct RunError {
+    pub message: str
+    @std.Json(omit_empty)
+    pub cause: str = ""
+    @std.Json(omit_empty)
+    pub advice: str = ""
+    @std.Json(omit_empty)
+    pub call: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct ResourceResult {
+    pub id: str
+    pub resource_type: str
+    pub duration_ms: u64 = 0
+    @std.Json(omit_empty)
+    pub group: Option<notation.GroupId> = .None
+    @std.Json(omit_empty)
+    pub outcome: str = ""
+    @std.Json(omit_empty)
+    pub action: str = ""
+    @std.Json(omit_empty)
+    pub declared_at: str = ""
+    @std.Json(omit_empty)
+    pub old_copy: str = ""
+    @std.Json(omit_empty)
+    pub replace: str = ""
+    @std.Json(omit_empty)
+    pub deletes: str = ""
+    @std.Json(omit_empty)
+    pub needs: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub exists: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub ignored_drift: Vec<str> = []
+    @std.Json(omit_empty)
+    pub error: Option<RunError> = .None
+}
+
 pub shareable service Progress {
     fn line(text: str)
     fn building(id: str)
     fn event(change: Event)
+    fn begin(_id: str, _workflow: str, _again: str) {}
+    fn tick() {}
+    fn shown() -> bool { false }
+    fn close_view() {}
 }
 
 priv fn print_line(text: str) needs { std.sys.Stdio } {
@@ -67,77 +170,64 @@ priv fn print_line(text: str) needs { std.sys.Stdio } {
     }
 }
 
-pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sys.Stdio } {
-    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
-    defer close_gate(move access)
+pub layer Progress.Stdio(stream: bool, reporting: bool, display: Screen, pretty: bool, verbose: bool): Progress needs { std.sys.Stdio, std.sys.Clock } {
+    let access: std.sync.Shared<std.sync.Mutex<RunView>> = new_view()
+    defer release_view(move access)
+
+    fn begin(id: str, workflow: str, again: str) {
+        std.sync.Shared.with_mutex(access) { mut view =>
+            let ms = std.sys.Clock.now() / 1000000
+            view = RunView {
+                id: id.clone(), workflow: workflow.clone(), again: again.clone(),
+                screen: display, verbose, began: ms, last: ms,
+            }
+        }
+    }
+
+    fn tick() {
+        if !stream && reporting {
+            std.sync.Shared.with_mutex(access) { mut view =>
+                tick_view(mut view, std.sys.Clock.now() / 1000000)
+            }
+        }
+    }
+
+    fn shown() -> bool {
+        std.sync.Shared.with_mutex(access) { mut view => view.finished && view.acted }
+    }
+
+    fn close_view() {
+        std.sync.Shared.with_mutex(access) { mut view =>
+            clear_view(mut view)
+            view.active = false
+        }
+    }
 
     fn building(id: str) {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            std.sys.Stdio.eprintln("Building $id")
+        std.sync.Shared.with_mutex(access) { mut _view =>
+            if verbose { std.sys.Stdio.eprintln("Building $id") }
         }
     }
 
     fn line(text: str) {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            if stream {
-                std.sys.Stdio.eprintln(text)
-            } else {
-                print_line(text)
-            }
+        std.sync.Shared.with_mutex(access) { mut view =>
+            clear_view(mut view)
+            if stream { std.sys.Stdio.eprintln(text) } else { print_line(text) }
         }
     }
 
     fn event(change: Event) {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
+        std.sync.Shared.with_mutex(access) { mut view =>
             if stream {
-                print_line(std.json.encode(change))
-            } else if change.event == "reconciler.provider.load-failed" {
-                std.sys.Stdio.eprintln("! Could not load provider ${change.provider}: ${change.error_message}")
-            } else if change.event == "reconciler.create.repeated" {
-                std.sys.Stdio.eprintln("! The earlier create of ${change.resource_id} may have succeeded. Check for an untracked resource.")
-            } else if change.kept_dependencies is .Some(kept) {
-                let suffix = if kept.is_empty() { "" } else { ". Kept ${std.text.join(kept, ", ")}" }
-                std.sys.Stdio.eprintln("! No provider to delete ${change.resource_id} (${change.resource_type})$suffix")
-            } else if change.event == "reconciler.read.invalid-value" {
-                std.sys.Stdio.eprintln("! Read of ${change.resource_id} returned an invalid ${change.field} (${std.text.join(change.issues, ", ")})")
-            } else if change.level == "warn" {
-                std.sys.Stdio.eprintln("! ${change.resource_id}: ${change.message}")
-            } else if change.event == "reconciler.source.notice" {
-                std.sys.Stdio.eprintln(change.message)
-            } else if reporting && pretty_event(change) is .Some(text) {
-                print_line(text)
+                if change.event == "reconciler.run.finished" { view.finished = true }
+                if acted(change) { view.acted = true }
+                print_json(notation.value(change), pretty)
+            } else {
+                view.screen = display
+                render_event(mut view, change, reporting, std.sys.Clock.now() / 1000000)
             }
         }
     }
-}
-
-priv fn pretty_event(event: Event) -> Option<str> {
-    let target = "${event.resource_id} ${event.resource_type}"
-    if event.decision is .Some(decision) {
-        if decision == .Noop {
-            return .None
-        }
-        let line = "→ ${decision_name(decision)} $target"
-        if event.replace_order is .Some(order) {
-            let fields = std.text.join([
-                if f.requested.is_some() { "replaced by --replace" } else { f.name.clone() }
-                for f in event.replace_fields
-            ], ", ")
-            line.push(" ($fields; ${order_name(order)})")
-        }
-        return .Some(line)
-    }
-    if event.operation.is_empty() || event.status == "error" {
-        return .None
-    }
-    let mark = if event.status == "start" { "…" } else { "✓" }
-    let suffix = match event.reason {
-        "retired" => " (the instance that a replace retired)",
-        "dependency-replaced" => " (dependency ${event.replaced_dependency} replaced)",
-        "taken-over" => " (taken over)",
-        _ => "",
-    }
-    .Some("$mark ${event.operation} $target$suffix")
 }
 
 priv struct OperationDetail {
@@ -173,12 +263,13 @@ priv fn decision(
     fields: Vec<ReplaceField> = [],
     order: Option<ReplaceOrder> = .None,
     placeholder: bool = false,
+    ignored: Vec<str> = [],
 ) needs { Progress } {
     Progress.event(Event {
         event: "reconciler.deploy.decision",
         resource_id: resource.id.clone(),
         resource_type: resource.kind.clone(),
-        decision: .Some(action),
+        decision: .Some(action), ignored_drift: ignored.clone(),
         placeholder: if placeholder { .Some(true) } else { .None },
         replace_fields: fields.clone(),
         replace_order: order,

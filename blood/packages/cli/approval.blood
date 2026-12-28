@@ -1,0 +1,125 @@
+namespace notation.cli
+
+// packages/reconciler/src/approval.ts
+
+pub struct Review {
+    pub plan: Plan
+    pub code: str
+    pub approval: str
+    priv losses: bool = false
+    priv copies: Vec<str> = []
+}
+
+priv fn absent_value() -> std.json.Value {
+    std.json.Value.parse(r#"{"$type":"undefined"}"#) ?? .Null
+}
+
+priv fn digest(values: Vec<std.json.Value>) -> str {
+    let canonical = to_durable(notation.value(values)).encode()
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(canonical)))
+}
+
+priv fn copy_hash(record: Record, old: Option<Retired>, loss: std.json.Value) -> str needs { Cloud } {
+    let params = record.params.clone()
+    let output = record.output.clone()
+    let operation: Vec<std.json.Value> = [notation.value(record.last_operation), notation.value(record.last_operation_at)]
+    if old is .Some(copy) {
+        params = copy.params.clone()
+        output = copy.output.clone()
+        operation = [notation.value("retired"), notation.value(copy.retired_at)]
+    }
+    let key = output.clone()
+    if Cloud.kind(record.kind, params) is .Some(kind) && !kind.primary.is_empty() && record.category != "credential-source" {
+        key = Map.new()
+        for name in primary_fields(kind) {
+            key.insert(name.clone(), output.get_cloned(name) ?? absent_value())
+        }
+    }
+    digest([
+        notation.value(record.id), notation.value(record.kind), notation.value(record.provider),
+        notation.value(key), notation.value(params), loss.clone(), notation.value(operation),
+    ])
+}
+
+priv fn reviewed(
+    wanted: notation.Manifest, options: DeployOptions, destroying: bool, records: Vec<Record>, move plan: Plan,
+) -> Review needs { Cloud } {
+    let list: Vec<str> = []
+    let copies: Vec<str> = []
+    let losses = false
+    for node in plan.nodes {
+        let .Some(loss) = node.deletes else { continue }
+        if loss.as_str().is_some() { losses = true } else if !destroying { continue }
+        let .Some(record) = record_of(records, node.id) else {
+            list.push(digest([notation.value("new"), notation.value(node.id), notation.value(node.kind), loss.clone()]))
+            continue
+        }
+        let retired: Option<Retired> = if node.retired_index is .Some(i) { record.retired.get_cloned(i) } else { .None }
+        let copy = copy_hash(record, retired, loss)
+        let instance = if record.instance_id.is_empty() { absent_value() } else { notation.value(record.instance_id) }
+        let version = if retired.is_none() && record.version.is_some() { notation.value(record.version) } else { absent_value() }
+        let output = if retired is .Some(old) { notation.value(old.output) } else { notation.value(record.output) }
+        list.push(digest([notation.value(copy), instance, version, output]))
+        copies.push(move copy)
+    }
+    let accounts: Vec<str> = []
+    for account in options.accounts {
+        let area = if account.r#region.is_empty() { absent_value() } else { notation.value(account.r#region) }
+        accounts.push(digest([notation.value(account.name), notation.value(account.account), area]))
+    }
+    accounts.sort()
+    list.sort()
+    let workflow = if destroying { "destroy" } else { "deploy" }
+    let hash = digest([
+        notation.value(workflow), notation.value("${wanted.app}:${wanted.stage}"), notation.value(accounts), notation.value(list),
+    ])
+    Review { plan: move plan, code: hash[0..8].clone(), approval: move hash, losses, copies: move copies }
+}
+
+pub fn review(wanted: notation.Manifest, options: DeployOptions, destroying: bool) -> Review needs { Tools } fails { EngineError, PlanError } {
+    let records = State.records()?
+    let preview = options.clone()
+    preview.detect_drift = false
+    let plan = if destroying { destruction(wanted, records, preview)? } else { make_plan(records, wanted, preview, false)? }
+    reviewed(wanted, options, destroying, records, move plan)
+}
+
+priv fn check_approval(reviewed_plan: Review, options: DeployOptions) fails { EngineError } {
+    if options.approval == "all" { return }
+    if options.approval.is_empty() {
+        if reviewed_plan.losses {
+            fail EngineError { approval: true, message: "This run would delete data. Review and approve the losses first." }
+        }
+    } else if options.approval != reviewed_plan.approval {
+        fail EngineError { approval: true, message: "The approved list of deletes has changed. Review it again." }
+    }
+}
+
+priv fn approve_copy(
+    record: Record, old: Option<Retired>, target: Record, consume: bool,
+) needs { Execution, Cloud } fails { EngineError, PlanError } {
+    if Execution.all() { return }
+    let params = if old is .Some(copy) { copy.params.clone() } else { record.params.clone() }
+    let loss = deletion_loss(record.kind, params)?
+    if loss.is_empty() && !Execution.exact_destroy() { return }
+    let value = if loss.is_empty() { notation.value(false) } else { notation.value(loss) }
+    if Execution.allows(copy_hash(record, old, value), consume) { return }
+    if loss.is_empty() { fail EngineError { message: "Delete of ${record.id} was not approved." } }
+    let kind = kind_for(target.id, target.kind, target.params)?
+    let flag = "${target.id}@${instance_hash(Execution.deployment(), kind, target)}"
+    Execution.declined(target.id, loss, flag)
+    fail EngineError { message: "Deleting ${record.id} would lose $loss. Review --replace $flag to approve it." }
+}
+
+priv fn approve_removal(record: Record, target: Record, retired_only: bool, consume: bool) needs {
+    Execution, Cloud
+} fails { EngineError, PlanError } {
+    if Execution.all() || record.category == "credential-source" { return }
+    let kind = kind_for(record.id, record.kind, record.params)?
+    if !retired_only { approve_copy(record, .None, target, consume)? }
+    for old in record.retired {
+        if !old.has_key(kind, record.output) && !old.has_key(kind, record.params) {
+            approve_copy(record, .Some(old.clone()), target, consume)?
+        }
+    }
+}

@@ -4,21 +4,9 @@ namespace notation.cli
 
 /// The state client reads requests on stdin. Ask on the caller's terminal
 /// before handing it that pipe, as deployStateStore does for a direct deploy.
-priv fn confirm_store(name: str) needs { std.sys.Env, std.sys.Stdio } fails { CliError } {
-    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) || !(std.sys.Env.var("CI") ?? "").is_empty() {
-        return
-    }
-    let prompt = "Connect to state store $name or create it if missing? [y/N] "
-    let reply = std.bytes.Bytes.new()
-    try {
-        std.sys.Stdio.write_err_bytes(prompt)?
-        let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
-    } catch {
-        std.sys.IoError { .. } => fail .Failed("Could not confirm the state store"),
-    }
-    let answer = std.text.lower((reply.to_str() ?? "").trim())
-    if answer != "yes" && answer != "y" {
-        fail .Failed("Deployment cancelled")
+priv fn confirm_store(s: Screen, name: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Tty } fails { CliError } {
+    if s.interactive && !confirm(s, "Connect to the state store $name, or create it if it's missing?") {
+        fail .Interrupted { status: 3, message: "✗ Stopped\n  Nothing was changed" }
     }
 }
 
@@ -44,6 +32,8 @@ priv fn state_args(wanted: notation.Manifest, state: notation.SharedState, reque
     }
     if request.command is .Deploy && state.url.is_empty() {
         args.push("--deploy")
+    } else if request.command is .Plan && state.url.is_empty() {
+        args.push("--find")
     }
     args
 }
@@ -73,10 +63,26 @@ priv struct StateRequest {
 /// The TypeScript client stays connected to the coordinator until the
 /// command ends. It renews the lease while this process calls the cloud.
 pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment)?
+    let missing: std.sync.Shared<std.sync.Mutex<str>> = empty_store_name()
+    defer release_store_name(move missing)
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment, missing)?
     defer close_program(move program)
 
+    fn upgrade() fails { EngineError } {
+        let response = state_request(program, notation.value(StateRequest { op: "upgrade" }))?
+        let count = std.num.parse_u64(notation.at(response, "count").encode()) ?? 0
+        if count > 0 {
+            Progress.event(Event { event: "reconciler.state.renaming", count: .Some(count) })
+        }
+    }
+
+    fn missing_store() -> str {
+        std.sync.Shared.with_mutex(missing) { mut name => name.clone() }
+    }
+
     fn records() -> Vec<Record> fails { EngineError } {
+        let absent = std.sync.Shared.with_mutex(missing) { mut name => !name.is_empty() }
+        if absent { return [] }
         let answer = state_request(program, notation.value(StateRequest { op: "records" }))?
         let records = notation.at(answer, "records")
         if !(records is .List { .. }) {
@@ -90,7 +96,7 @@ pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: s
     }
 
     fn write(record: Record) fails { EngineError } {
-        let request = StateRequest { op: "write", record: .Some(record.clone()) }
+        let request = StateRequest { op: "write", record: .Some(persisted(record)) }
         let _ = state_request(program, notation.value(request))?
     }
 
@@ -125,10 +131,19 @@ priv fn state_request(
     }
 }
 
+priv fn empty_store_name() -> std.sync.Shared<std.sync.Mutex<str>> {
+    std.sync.Shared.new_mutex("")
+}
+
+priv fn release_store_name(move name: std.sync.Shared<std.sync.Mutex<str>>) {
+    std.sync.Shared.release_mutex(move name)
+}
+
 priv fn open_state(
     client: str,
     move args: Vec<str>,
     deployment: str,
+    missing: std.sync.Shared<std.sync.Mutex<str>>,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let program = start_program(client, move args)?
     let line = try {
@@ -143,6 +158,9 @@ priv fn open_state(
     if notation.at(reply, "deploymentId").as_str() != .Some(deployment.clone()) {
         close_program(move program)
         fail EngineError { stop: true, message: "The state client didn't open $deployment" }
+    }
+    if notation.at(reply, "missingStore").as_str() is .Some(store) {
+        std.sync.Shared.with_mutex(missing) { mut name => name = store.clone() }
     }
     move program
 }

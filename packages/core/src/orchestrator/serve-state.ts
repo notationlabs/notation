@@ -12,7 +12,7 @@ import type { NodeDurableRuntime } from "../provisioner/durable-runtime";
 import { serveRequests, type Channel } from "./line-protocol";
 
 type StateRequest =
-  | { op: "records" | "lock" | "renew" | "unlock" }
+  | { op: "records" | "upgrade" | "lock" | "renew" | "unlock" }
   | { op: "write"; record: unknown }
   | { op: "remove"; id: string };
 
@@ -58,8 +58,7 @@ export async function serveState(
         throw busy();
       }
       await next.assertHeld();
-      await state.upgrade(next);
-      records = new Map((await state.values()).map((node) => [node.id, node]));
+      records = undefined;
       lease = next;
     } finally {
       if (!lease) {
@@ -75,15 +74,20 @@ export async function serveState(
   async function answer(request: StateRequest) {
     if (request.op === "records") {
       await lease?.assertHeld();
+      if (records) return { records: [...records.values()] };
+      const snapshot = await state.reviewSnapshot();
       return {
-        records: records ? [...records.values()] : await state.values(),
+        records: snapshot.records.map((record) => ({
+          ...record,
+          instanceId: snapshot.instances.get(record.id),
+        })),
       };
     }
     if (request.op === "lock") {
       await lock();
       return {};
     }
-    if (!lease || !records) {
+    if (!lease) {
       throw new Error(`No lock on ${deploymentId}`);
     }
     if (request.op === "unlock") {
@@ -96,6 +100,16 @@ export async function serveState(
     if (request.op === "renew") {
       return {};
     }
+    if (request.op === "upgrade") {
+      let count = 0;
+      await state.upgrade(lease, (event) => {
+        if (event.event === "reconciler.state.renaming") count = event.count;
+      });
+      records = new Map((await state.values()).map((node) => [node.id, node]));
+      return { count };
+    }
+    if (!records)
+      throw new Error("Check the resource ID format before writing");
     if (request.op !== "write" && request.op !== "remove") {
       throw new Error("Unknown state operation");
     }

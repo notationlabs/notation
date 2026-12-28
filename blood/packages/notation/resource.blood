@@ -13,9 +13,13 @@ pub const MAX_OPERATION_ATTEMPTS: u64 = 30
 pub struct Kind {
     /// TypeScript providers describe their classes when the CLI opens the graph.
     pub provider: str = ""
+    pub has_public_urls: bool = false
     pub source: bool = false
+    pub sensitive: Map<str, Vec<str>> = Map.new()
+    pub schema_fields: Vec<str> = []
     pub reads: bool = true
     pub read_lags_create: bool = false
+    pub read_lag_ms: Map<str, i64> = Map.new()
     /// Computed fields that only replacement can change.
     pub stable: Vec<str> = []
     pub required: Vec<str> = []
@@ -78,9 +82,6 @@ pub struct NameRule {
     pub max: u64
     /// The end of the name, such as `.fifo`.
     pub ending: str = ""
-    /// Whether the type at the start of the ID stays in the name. TypeScript
-    /// keeps it for the resources whose rule has no `base`.
-    pub whole_id: bool = false
 }
 
 pub fn name_part(base: str) -> str {
@@ -103,7 +104,7 @@ pub fn name_part(base: str) -> str {
 /// record, a matching name can warn us that it still hosts objects.
 pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
     let parts = id.split(":")
-    let base = if parts.len() > 1 && !rule.whole_id { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }
+    let base = if parts.len() > 2 { std.text.join(parts.slice(2, parts.len()), "-") } else { id.clone() }
     let body = "${rule.prefix}$app--$stage--${name_part(base)}"
     let room = rule.max - 9 - rule.ending.len()
     if body.len() > room {

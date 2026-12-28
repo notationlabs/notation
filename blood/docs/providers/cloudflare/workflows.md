@@ -111,7 +111,7 @@ Changing `name` or `jurisdiction` cannot happen in place. Deploy must delete the
 When you intentionally want to replace a workflow and discard its instances, preview the replacement first:
 
 ```sh [Terminal]
-notation plan --live --replace workflow:order-report --override-loss-protection workflow:order-report
+notation plan --live --replace cloudflare:workflow:order-report --override-loss-protection cloudflare:workflow:order-report
 ```
 
 Replacing a target workflow deletes its triggers temporarily until Deploy re-registers them afterward; events arriving during that gap do not start instances. If a target workflow was deleted outside Deploy, recreate it and replace the triggers resource with `--replace reports:triggers` to attach them again.

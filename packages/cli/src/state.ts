@@ -25,6 +25,7 @@ type Connection = DeploymentIdentity & {
   config?: string;
   bloodState?: string;
   deploy?: boolean;
+  find?: boolean;
 };
 
 /** Recheck the destination against the graph before sending any credentials. */
@@ -51,6 +52,24 @@ export async function connectState(options: Connection) {
     const state = options.bloodState
       ? await bloodState(JSON.parse(options.bloodState))
       : await projectState(options);
+    if (options.find && !state.url && "declare" in state) {
+      const runtime = await NodeDurableRuntime.findStore({ app, stage }, state);
+      if (!runtime) {
+        write(
+          JSON.stringify({
+            deploymentId: `${app}:${stage}`,
+            missingStore: state.name,
+          }) + "\n",
+        );
+        return;
+      }
+      try {
+        await serveState(runtime, { input: process.stdin, write });
+      } finally {
+        runtime.close();
+      }
+      return;
+    }
     const runtime =
       options.deploy && !state.url && "declare" in state
         ? (await deployStateStore({ app, stage }, state, "deploy", false))

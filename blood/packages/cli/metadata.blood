@@ -1,0 +1,145 @@
+namespace notation.cli
+
+// packages/reconciler/src/{plan,destroy-plan}.ts
+
+priv fn group_id(group: Option<notation.Group>) -> Option<notation.GroupId> {
+    let .Some(g) = group else { return .None }
+    .Some(notation.GroupId { kind: g.kind.clone(), id: g.id.clone() })
+}
+
+priv fn resource_group(wanted: notation.Manifest, id: str, records: Vec<Record>) -> Option<notation.GroupId> {
+    if wanted.resources.find({ r => r.id == id }) is .Some(r) && r.group.is_some() {
+        return group_id(r.group)
+    }
+    if record_of(records, id) is .Some(record) { return group_id(record.group) }
+    .None
+}
+
+@derive(std.Json)
+priv struct UrlRequest {
+    priv op: str = "urls"
+    priv id: str
+    priv params: Map<str, std.json.Value>
+    priv output: Map<str, std.json.Value>
+}
+
+priv fn public_urls(record: Record) -> Vec<str> needs { State, Cloud } fails { EngineError } {
+    if Cloud.kind(record.kind, record.params) is .Some(info) && info.has_public_urls {
+        let answer = Cloud.provider(notation.value(UrlRequest {
+            id: record.id.clone(), params: record.params.clone(), output: record.output.clone(),
+        }))?
+        return std.json.decode<Vec<str>>(notation.at(answer, "urls").encode()) ?? fail EngineError {
+            message: "Invalid URLs for ${record.id} from ${record.provider}",
+        }
+    }
+    let value = notation.value(record.params)
+    match record.kind {
+        "aws/apiGateway/Stage" => {
+            for api in State.records()? {
+                if api.kind != "aws/apiGateway/Api" || api.output.get_cloned("ApiId") != record.params.get_cloned("ApiId") {
+                    continue
+                }
+                if api.output.get_cloned("DisableExecuteApiEndpoint") == .Some(notation.value(true)) { return [] }
+                let endpoint = (api.output.get_cloned("ApiEndpoint") ?? .Null).as_str() ?? return []
+                let stage = notation.at(value, "StageName").as_str() ?? return []
+                if endpoint.is_empty() { return [] }
+                return [if stage == "$$default" { endpoint } else { "$endpoint/$stage" }]
+            }
+        },
+        "cloudflare/workers/WorkerSubdomain" | "cloudflare/r2/R2PublicAccess" => {
+            if (record.output.get_cloned("Url") ?? .Null).as_str() is .Some(url) && !url.is_empty() {
+                return [url.clone()]
+            }
+        },
+        "cloudflare/r2/R2CustomDomain" => {
+            if notation.at(value, "Enabled") == notation.value(true) && notation.at(value, "Domain").as_str() is .Some(domain) {
+                return ["https://$domain"]
+            }
+        },
+        _ => (),
+    }
+    []
+}
+
+priv fn saved_urls(records: Vec<Record>) -> Map<str, Vec<str>> {
+    let urls: Map<str, Vec<str>> = Map.new()
+    for r in records {
+        if !r.urls.is_empty() { urls.insert(r.id.clone(), r.urls.clone()) }
+    }
+    urls
+}
+
+@derive(std.Json)
+priv struct LossRequest {
+    priv op: str = "loss"
+    @std.Json(rename: "type")
+    priv kind: str
+    priv params: Map<str, std.json.Value>
+}
+
+priv fn deletion_loss(kind: str, params: Map<str, std.json.Value>) -> str needs { Cloud } fails { PlanError } {
+    if is_source(kind) { return "" }
+    let .Some(info) = Cloud.kind(kind, params) else { return "data (if any)" }
+    if !info.provider.is_empty() {
+        let answer = provider_check(LossRequest { kind: kind.clone(), params: params.clone() })?
+        let loss = notation.at(answer, "deletes")
+        if loss == notation.value(false) { return "" }
+        return loss.as_str() ?? fail PlanError { message: "Invalid deletes for $kind" }
+    }
+    match kind {
+        "aws/sqs/Queue" | "cloudflare/queues/Queue" => "messages",
+        "aws/apiGateway/Api" => "URL",
+        "aws/lambda/LambdaLogGroup" => "logs",
+        "cloudflare/kv/KVNamespace" => "keys and values",
+        "cloudflare/artifacts/ArtifactsRepository" => "commits and branches",
+        "cloudflare/d1/D1Database" => "tables and data",
+        "cloudflare/secrets-store/SecretsStoreSecret" => "secret value",
+        "cloudflare/workflows/Workflow" => "workflow instances",
+        "cloudflare/vectorize/VectorizeIndex" => "vectors and metadata",
+        "cloudflare/vectorize/VectorizeMetadataIndex" => "index of existing vectors",
+        "cloudflare/workers/WorkerScript" => if notation.items(params.get_cloned("DurableObjectNamespaces") ?? .Null).is_empty() { "" } else { "Durable Object data" },
+        _ => "",
+    }
+}
+
+priv fn finish_plan(
+    move nodes: Vec<PlanNode>, records: Vec<Record>, wanted: notation.Manifest, options: DeployOptions,
+) -> Plan needs { Cloud, std.sys.Clock } fails { PlanError } {
+    for node in mut nodes {
+        node.group = resource_group(wanted, node.id, records)
+        if node.decision.replaces() || node.decision == .DeleteOrphan || node.decision == .DeleteRetired {
+            let params = node.params.clone()
+            if node.decision.replaces() && record_of(records, node.id) is .Some(old) { params = old.params.clone() }
+            let loss = deletion_loss(node.kind, params)?
+            node.deletes = .Some(if loss.is_empty() { notation.value(false) } else { notation.value(loss) })
+        }
+        let fields = sensitive_fields(node.kind, node.params)
+        if wanted.resources.find({ r => r.id == node.id }) is .Some(resource) {
+            protect_refs(mut fields, resource, wanted)
+        }
+        if node.diff is .Some(diff) { node.diff = .Some(display_diff(diff, fields)) }
+        node.params = if Cloud.kind(node.kind, node.params).is_none() && !is_source(node.kind) {
+            Map.new()
+        } else { display_fields(node.params, fields) }
+    }
+    Plan { created_at: now(), nodes: move nodes, urls: saved_urls(records), missing_store: options.missing_store.clone() }
+}
+
+priv fn destruction(wanted: notation.Manifest, records: Vec<Record>, options: DeployOptions) -> Plan needs {
+    Cloud, std.sys.Clock
+} fails { PlanError, EngineError } {
+    Cloud.prepare(records)?
+    check_records(records)?
+    let pending = sweep(records, Set.new(), true, wanted)?
+    let nodes: Vec<PlanNode> = []
+    for record in pending.order {
+        let keep = pending.kept.contains(record.id)
+        if !keep { plan_retired(record, mut nodes)? }
+        nodes.push(PlanNode {
+            id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone(),
+            depends_on: record.depends_on.clone() ?? [], replace_fields: [], replace_order: .None, diff: .None,
+            decision: if keep { .KeepOrphan } else { .DeleteOrphan },
+        })
+    }
+    finish_plan(move nodes, records, wanted, options)?
+}
