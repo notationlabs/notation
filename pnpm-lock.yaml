@@ -409,8 +409,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.16.0
-        version: 0.16.0
+        specifier: ^0.17.0
+        version: 0.17.0
       '@notation/blueprints-core':
         specifier: ^0.2.2
         version: 0.2.2
@@ -1901,8 +1901,8 @@ packages:
   '@notation/blueprints-aws-sqs@0.3.0':
     resolution: {integrity: sha512-TWUVtJ9n8iOt2JBdojhlCtNGV+HGyPnW9JoUdDdGz/fTPUoTeJoRjYsRxBhMoomSmitJyZC85wjJ9BWBezHjXw==}
 
-  '@notation/blueprints-cloudflare@0.16.0':
-    resolution: {integrity: sha512-bYmjUf4Wrh7ed8hlWUj21lCU7acg4QHj3xm5JHu/vZ0gyvFp3PXrESo6hNYbFPyZ8+6asUXBQyiRKqnyGdxRXA==}
+  '@notation/blueprints-cloudflare@0.17.0':
+    resolution: {integrity: sha512-7AdJPvzVDgxeuOlqHWW9y9dtZrZSDofaco+ifqzTZJ6i8JD2UUPWjWQpGJzCei7WhYFXVrndJPV5uRjxqV8g1Q==}
 
   '@notation/blueprints-core@0.2.2':
     resolution: {integrity: sha512-sRPnqMeti0tEIwCknbjpbdmZAkG6X6smic254snGiqdRAAZsBk7yeJSusrkHJyECW0WgdyN4Uq4v3msQ3NjMMw==}
@@ -6605,7 +6605,7 @@ snapshots:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-cloudflare@0.16.0':
+  '@notation/blueprints-cloudflare@0.17.0':
     dependencies:
       '@notation/blueprints-core': 0.2.2
 
