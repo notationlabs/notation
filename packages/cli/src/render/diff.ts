@@ -6,9 +6,13 @@ export type DetailLine =
   | { kind: "removed" | "added"; text: string }
   | { kind: "notice"; text: string };
 
-// These suit a terminal with a dark background. `styleText` has no format for
-// a 24-bit background.
-const backgrounds = { removed: "48;2;66;42;38", added: "48;2;38;59;42" };
+// A dark background with light text, so that it can be read whatever the
+// colours of the terminal are. `styleText` has no format for 24-bit colours.
+const lightText = "38;2;225;225;225";
+const backgrounds = {
+  removed: `${lightText};48;2;66;42;38`,
+  added: `${lightText};48;2;38;59;42`,
+};
 const signs = { removed: ["red", "-"], added: ["green", "+"] } as const;
 
 /**
@@ -61,6 +65,10 @@ function changedLine(
   const mark = style(colour, sign);
   // Without colour there's no background, so there's nothing to pad.
   if (mark === sign) return `${sign}${text.trimEnd()}`;
+  // An older terminal would read a 24-bit colour as other formats.
+  if ((process.stdout.getColorDepth?.() ?? 24) < 24) {
+    return style(colour, `${sign}${text.trimEnd()}`);
+  }
   const background = `\x1b[${backgrounds[kind]}m`;
   return `${background}${mark}${background}${padded}\x1b[0m`;
 }
