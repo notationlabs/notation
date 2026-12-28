@@ -34,6 +34,7 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../cycles";
+import { requestedIds } from "../overrides";
 import { keepsResource, recordedEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
 import {
@@ -133,6 +134,7 @@ export async function* apply(
     records,
     registry,
     credentials: credentialConsumers(opts.resources),
+    requested: requestedIds(opts.overrides),
   });
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const resourceById = new Map(opts.resources.map((r) => [r.id, r]));

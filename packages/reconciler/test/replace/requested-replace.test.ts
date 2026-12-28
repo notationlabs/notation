@@ -3,6 +3,7 @@ import { resource, type BaseResource } from "@notation/resource";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { instanceHash, type Overrides } from "../../src/overrides";
+import { createPlan } from "../../src/planner";
 import { createRuntime } from "../helpers/deployment-runtime";
 
 describe("requested replace", () => {
@@ -395,4 +396,135 @@ describe("requested replace", () => {
     ]);
     runtime.close();
   });
+
+  /**
+   * An entry whose key comes from code, whose class sets
+   * `replaceCreatesFirst` and refuses a key that exists, as a KV value does,
+   * and a reader whose records block the entry's delete.
+   */
+  function defineEntries() {
+    const calls: string[] = [];
+    const live = new Set<string>();
+    const Entry = resource({
+      type: "test/durable/requested-entry",
+      provider: "test",
+      replaceCreatesFirst: true,
+    })
+      // Cast: as in `defineQueues`.
+      .defineSchema({
+        key: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          immutable: true,
+          value: v.string(),
+        },
+      } as any)
+      .defineOperations({
+        create: async (params: any) => {
+          if (live.has(params.key)) {
+            throw new Error(`${params.key} already exists`);
+          }
+          live.add(params.key);
+          calls.push(`create ${params.key}`);
+        },
+        update: async () => undefined,
+        delete: async (key: any) => {
+          live.delete(key.key);
+          calls.push(`delete ${key.key}`);
+        },
+      });
+    const Reader = resource({
+      type: "test/durable/requested-reader",
+      provider: "test",
+      blocksDeleteOf: [Entry.type],
+    })
+      // Cast: as in `defineQueues`.
+      .defineSchema({
+        name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          value: v.string(),
+        },
+        entry: {
+          presence: "required",
+          propertyType: "param",
+          value: v.string(),
+        },
+      } as any)
+      .defineOperations({
+        create: async (params: any) => {
+          calls.push(`create reader of ${params.entry}`);
+        },
+        update: async (_key: any, patch: any) => {
+          calls.push(`update reader to ${patch.entry}`);
+        },
+        delete: async () => {
+          calls.push("delete reader");
+        },
+      });
+    const declare = (key: string) => {
+      const entry = new Entry("entry", { config: { key } as any });
+      const reader = new Reader("reader", {
+        config: { name: "r", entry: entry.outputRef("key") } as any,
+      });
+      return [entry, reader];
+    };
+    return { calls, live, declare };
+  }
+
+  // Issue #184.
+  it.each([
+    {
+      name: "delete-first when the key stays the same",
+      key: "a",
+      order: "delete-first",
+      expected: ["delete reader", "delete a", "create a", "create reader of a"],
+    },
+    {
+      name: "create-first when the key also changes",
+      key: "b",
+      order: "create-first",
+      expected: ["create b", "update reader to b", "delete a"],
+    },
+  ])(
+    "replaces a replaceCreatesFirst resource $name, as the plan shows",
+    async ({ key, order, expected }) => {
+      const { calls, live, declare } = defineEntries();
+      const deploymentId = `requested-entry-${key}`;
+      const resources = declare("a");
+      const options: { overrides?: Overrides } = {};
+      const runtime = createRuntime(resources, deploymentId, options);
+      await runtime.run(`${deploymentId}-1`);
+      calls.length = 0;
+      const [entry] = resources;
+      options.overrides = {
+        replace: await targets(runtime, deploymentId, [entry!]),
+      };
+      resources.splice(0, 2, ...declare(key));
+
+      const { nodes } = await createPlan({
+        resources,
+        state: runtime.state,
+        app: "shop",
+        stage: "prod",
+        deploymentId,
+        overrides: options.overrides,
+      });
+      await runtime.run(`${deploymentId}-2`);
+
+      expect(nodes.find(({ id }) => id === "entry")).toMatchObject({
+        decision: "replace",
+        replaceOrder: order,
+      });
+      expect(nodes.find(({ id }) => id === "reader")!.decision).toBe(
+        order === "delete-first" ? "replace" : "update",
+      );
+      expect(calls).toEqual(expected);
+      expect([...live]).toEqual([key]);
+      expect((await runtime.state.get("entry"))!.retired).toBeUndefined();
+      runtime.close();
+    },
+  );
 });

@@ -1067,11 +1067,13 @@ export type DefineResourceMeta = {
    */
   deleteTakesDependents?: boolean;
   /**
-   * Set when every replace gives the replacement a key that differs from the
-   * replaced resource's key, so the two can exist side by side. Deploy then
-   * replaces a resource of this type create-first, as it does a type with a
-   * `physicalName` param. A create that fails then leaves the replaced
-   * resource as it was.
+   * Set when every param that forces a replace is part of the key, so the
+   * replacement can exist beside the replaced resource. Deploy then replaces
+   * a resource of this type create-first when such a param changes, as it
+   * does a type with a `physicalName` param. A create that fails then leaves
+   * the replaced resource as it was. A replace that the user asks for with
+   * `--replace`, while no such param changes, keeps the key, so it deletes
+   * first.
    */
   replaceCreatesFirst?: boolean;
   /**

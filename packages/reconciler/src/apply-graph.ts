@@ -779,6 +779,8 @@ type ApplyGraphOptions = {
   registry: ResourceRegistry;
   /** The consumers of the credentials of each producer in code. */
   credentials?: CredentialConsumers[];
+  /** The IDs of the resources that the user asked to replace. */
+  requested?: ReadonlySet<string>;
   /** Overrides `FALLBACK_SEARCH_LIMIT`, for tests. */
   fallbackSearchLimit?: number;
   /**
@@ -978,7 +980,11 @@ export function constructApplyGraph(
     // A create-first replace deletes no record before it. The cleanup deletes
     // the replaced instance after every resource is applied. A cascade here
     // would only make other resources wait, and could close a loop.
-    if (replaceOrder(replaced) === "create-first") continue;
+    // The graph is built before the decisions, so a requested replace gets a
+    // cascade even if a changed param then makes it create first. Its nodes
+    // then do nothing.
+    const requested = opts.requested?.has(replaced.id) ?? false;
+    if (replaceOrder(replaced, requested) === "create-first") continue;
     const earlier = reached(
       applyNodeId("decide", replaced.id),
       earlierOf(nodes),

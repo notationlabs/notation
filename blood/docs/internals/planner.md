@@ -100,7 +100,7 @@ On non-readable resources, updates retain desired params because no follow-up re
 
 ## Cascades, overrides, and orphan sweep
 
-Replacement ordering sets `CreateFirst` when `kind.names` is non-empty or `kind.create_first` is true, and `DeleteFirst` otherwise. `blockers()` in `blood/packages/cli/replacements.blood` traverses `UseGraph` across both live and retired edges using `kind.blocks`. It sorts blocking dependents in deletion order via `in_order()`, fails before any delete if the blocking order forms a cycle, and marks entries reachable only through retired instances with `retired_only: true`.
+Replacement ordering sets `CreateFirst` when `kind.names` is non-empty, or when `kind.create_first` is true and a param forces the replace. It sets `DeleteFirst` otherwise, also for a `create_first` type when only `--replace` asks for the replace, as the replacement then has the same key. `blockers()` in `blood/packages/cli/replacements.blood` traverses `UseGraph` across both live and retired edges using `kind.blocks`. It sorts blocking dependents in deletion order via `in_order()`, fails before any delete if the blocking order forms a cycle, and marks entries reachable only through retired instances with `retired_only: true`.
 
 When a `DeleteFirst` replacement has a known `replace_fields` entry, `make_plan()` marks it `certain` and records non-retired blocking dependents in `removed`, refusing the plan if a dependent in code was already applied earlier. Possible replacements with only unknown `replace_fields` propagate cautiously without failing the plan until apply resolves real values. Any dependent pulled into a cascade is forced to `DeleteFirst`.
 

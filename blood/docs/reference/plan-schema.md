@@ -143,7 +143,7 @@ Field rules and defaults:
 
 - **Shared retired IDs** – `delete-retired` nodes carry the owning resource's `id` and persisted `params`.
 - **Replace fields** – Parameter-triggered entries carry `{ "name": "<field>", "known": true \| false }`; `--replace` entries carry `{ "requested": true, "known": true }`. Cascade-only replacements omit `replaceFields`.
-- **Replace order** – Defaults to `create-first` when the resource type defines a generated name rule or sets `create_first`, and `delete-first` otherwise or when forced by `replacedDependency`.
+- **Replace order** – Defaults to `create-first` when the resource type defines a generated name rule, or sets `create_first` and a param forces the replace, and `delete-first` otherwise or when forced by `replacedDependency`.
 - **Instance hashes** – Omitted on `creating` records, orphans, and retired instances.
 - **Credential references** – Credential values are never placed in a plan. Plain sensitive inputs can still appear in `params`, so review JSON plans before sharing them.
 

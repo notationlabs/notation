@@ -223,7 +223,7 @@ Some provider APIs apply changes asynchronously before their read endpoint refle
 
 ## Replacement Strategies
 
-`packages/reconciler/src/durable/reconcile.ts` executes either `replaceCreateFirst` or a delete-first replacement based on `replaceOrder(resource)`.
+`packages/reconciler/src/durable/reconcile.ts` executes either `replaceCreateFirst` or a delete-first replacement based on `replaceOrder(resource, requestedOnly)`.
 
 ### Create-First Replacement
 

@@ -11,6 +11,7 @@ export * from "./protocol";
 export * from "./resource-type";
 export { ResourceCycleError, placeholderParamsBlocker } from "./cycles";
 export * from "./overrides";
+export { isRequestedOnly, replaceOrder } from "./physical-names";
 export * from "./unobtainable-credential";
 export {
   SourcePrefetchError,

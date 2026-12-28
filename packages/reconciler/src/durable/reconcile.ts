@@ -82,6 +82,7 @@ import {
   generateNames,
   recordedNames,
   nameFields,
+  isRequestedOnly,
   replaceOrder,
   unknownNames,
 } from "../physical-names";
@@ -211,6 +212,14 @@ export type Decided =
       received: CredentialMarker[];
     };
 
+/** The order of the replace that `action` decides. */
+function actionOrder(resource: BaseResource, action: ResourceAction) {
+  return replaceOrder(
+    resource,
+    "replaceFields" in action && isRequestedOnly(action.replaceFields),
+  );
+}
+
 /**
  * Whether the decision replaces the resource by deleting it first. Only then
  * do the resource's replace-delete node, and the nodes that delete the
@@ -222,7 +231,7 @@ export function deletesFirst(decided: Decided | undefined): boolean {
     Boolean(decided.session.node) &&
     (decided.action.decision === "replace" ||
       decided.action.decision === "drift-replace") &&
-    replaceOrder(decided.resource) === "delete-first"
+    actionOrder(decided.resource, decided.action) === "delete-first"
   );
 }
 
@@ -728,7 +737,7 @@ function assertLateReplaceAllowed(
     };
   } else if (
     resource.deleteTakesDependents &&
-    replaceOrder(resource) === "delete-first" &&
+    actionOrder(resource, action) === "delete-first" &&
     dependents.length > 0
   ) {
     reason = {
@@ -755,7 +764,7 @@ async function* emitDecision(
     ...("replaceFields" in action
       ? {
           replaceFields: action.replaceFields,
-          replaceOrder: replaceOrder(resource),
+          replaceOrder: actionOrder(resource, action),
         }
       : {}),
     ...(placeholder ? { placeholder: true as const } : {}),
@@ -832,7 +841,7 @@ async function* applyAction(
           `Cannot replace ${resource.id}: it has no state record`,
         );
       }
-      if (replaceOrder(resource) === "create-first") {
+      if (actionOrder(resource, action) === "create-first") {
         yield* replaceCreateFirst(step, opts, session, shared);
         return;
       }
