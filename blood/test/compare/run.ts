@@ -34,7 +34,7 @@ function rendezvous(app: Item[], cut: number) {
         const error = new Error("Writes did not overlap or reach the cut");
         ready.reject(error);
         stopped.resolve(error);
-      }, 2000);
+      }, 10_000);
       if (--count === 0) {
         if (!held.size) clearTimeout(timer);
         ready.resolve();

@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { setTimeout as delay } from "node:timers/promises";
 import { ResourceCreationUnknownError } from "../../../packages/resource/src/resource-operation";
 import type { ReconcilerEvent } from "../../../packages/reconciler/src/events";
 import type { PlanNode } from "../../../packages/reconciler/src/plan";
@@ -155,7 +154,7 @@ export class Blood {
         const task = pending.get(message.id);
         if (!task) throw new Error("Unexpected resume " + message.id);
         const ticket = { confirm: message.id };
-        const reply = await Promise.race([task, delay(1, ticket)]);
+        const reply = await Promise.race([task, ticket]);
         if (!this.session) throw new Error("simulated process crash");
         if (reply !== ticket) pending.delete(message.id);
         send(reply);

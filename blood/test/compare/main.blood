@@ -36,8 +36,13 @@ priv layer Connection: Wire needs { std.sys.Stdio } {
     }
 }
 
-priv layer Provider: notation.cli.Provider needs { Wire } {
+priv layer Provider: notation.cli.Provider needs { Wire, std.sys.Clock } {
     fn exchange(request: std.json.Value) -> std.json.Value fails { notation.cli.EngineError } {
+        // Wait outside the connection lock so a polling caller cannot
+        // keep its peers from reaching the provider.
+        if notation.at(request, "op").as_str() == .Some("resume") {
+            std.time.sleep(std.time.millis(1))
+        }
         std.json.Value.parse(Wire.ask(request.encode())?) ?? fail notation.cli.EngineError { message: "invalid provider reply" }
     }
 }
