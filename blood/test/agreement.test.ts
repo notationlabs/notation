@@ -129,3 +129,21 @@ describe.concurrent("both engines", () => {
     }
   });
 });
+
+test.each(engines)(
+  "%s looks up the queue before recording an attempted create",
+  async (engine) => {
+    await using project = await Project.create();
+    const lookup = project.cloud.stall(0);
+    const app = "without=audit without=settings without=mail without=photos";
+    const deploy = project.deploy(app, ...using(engine));
+    try {
+      await Promise.race([lookup.reached, deploy]);
+      expect(project.cloud.requests[0]?.name).toBe("sqs GetQueueUrl");
+      expect(project.records()).toEqual([]);
+    } finally {
+      lookup.resume();
+      await deploy;
+    }
+  },
+);
