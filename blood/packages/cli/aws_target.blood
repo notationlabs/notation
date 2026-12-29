@@ -251,6 +251,7 @@ priv fn instance_place(
 }
 
 priv fn own_place(record: Record, known: AwsType, output: Map<str, std.json.Value>) -> Option<Place> fails { TargetError } {
+    if known.arn.is_empty() { return .None }
     let arn = (output.get_cloned(known.arn) ?? .Null).as_str() ?? ""
     let at = arn_place(arn, known)
     if record.kind != "aws/sqs/Queue" { return at }
@@ -282,9 +283,8 @@ priv fn queue_url_place(url: str) -> Option<Place> {
     if parts.len() != 5 || parts[0] != "https:" || !parts[1].is_empty() || !is_account_id(parts[3])
         || parts[4].is_empty() || parts[4].contains("?") || parts[4].contains("#") { return .None }
     let host = parts[2].split(".")
-    let known = parts[2].ends_with(".amazonaws.com") || parts[2].ends_with(".amazonaws.com.cn")
-    if !known || host[0] != "sqs" || (host.len() != 4 && host.len() != 5) || host[2] != "amazonaws" { return .None }
-    if host[1].is_empty() { return .None }
+    if host.len() != 4 && !(host.len() == 5 && host[4] == "cn") { return .None }
+    if host[0] != "sqs" || host[1].is_empty() || host[2] != "amazonaws" || host[3] != "com" { return .None }
     for c in host[1].chars() {
         if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' { return .None }
     }

@@ -290,9 +290,11 @@ function instancePlace(
 ): Place | undefined {
   const own = ownPlace(node, output);
   if (own || !saved) return own;
-  return isGlobal(node.type)
-    ? { accountId: saved.accountId, partition: awsPartition(saved.region) }
-    : saved;
+  return {
+    accountId: saved.accountId,
+    partition: awsPartition(saved.region),
+    region: isGlobal(node.type) ? undefined : saved.region,
+  };
 }
 
 function ownPlace(
