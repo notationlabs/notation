@@ -10,10 +10,13 @@ export class State extends Deployed {
     this.host.clock = () => Date.now() + (ctx.storage.kv.get("ahead") ?? 0);
   }
 
-  // Each project has an object of its own, but all have the same deployment.
+  // The proxy routes by object name. The stores use the app and stage.
   fetch(request) {
     const url = new URL(request.url);
-    url.pathname = url.pathname.replace(/^\/[^/]*/, "/inventory%3Adev");
+    url.pathname = url.pathname.replace(
+      /^\/[^/]*/,
+      `/${encodeURIComponent(this.ctx.storage.kv.get("deployment"))}`,
+    );
     return super.fetch(new Request(url, request));
   }
 
@@ -23,7 +26,8 @@ export class State extends Deployed {
   }
 
   /** Adds rows from the `stores` table of another object. */
-  seed(rows) {
+  seed(rows, deployment) {
+    if (deployment) this.ctx.storage.kv.put("deployment", deployment);
     for (const row of rows) {
       this.ctx.storage.sql.exec(
         "INSERT INTO stores (instance_id, store_name, store_id, version, state) VALUES (?, ?, ?, ?, ?)",

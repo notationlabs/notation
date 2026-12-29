@@ -18,7 +18,7 @@ while [ "$n" -gt 0 ]; do
       rest=${arg#https://}
       host=${rest%%/*}
       case "$host" in
-        state.fake|inventory-state.team.workers.dev) arg="http://${STATE_PROXY#ws://}/${rest#*/}" ;;
+        state.fake|inventory-state.team.workers.dev|"$STATE_HOST") arg="http://${STATE_PROXY#ws://}/${rest#*/}" ;;
         *) arg="$FAKE_CLOUD/${rest#*/}" ;;
       esac
       ;;

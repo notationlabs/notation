@@ -128,19 +128,7 @@ export class Project {
         },
     );
     await project.cloud.start();
-    const build = join(project.dir, ".notation/build");
-    await mkdir(build, { recursive: true });
-    await writeFile(
-      join(project.dir, "package.blood"),
-      'Package { name: "inventory" }\n',
-    );
-    await copyFile(join(bin, "inventory"), join(build, "infra.bin"));
-    // The TypeScript engine loads the provider packages from the app.
-    const modules = join(project.dir, "node_modules/@notation");
-    await mkdir(modules, { recursive: true });
-    for (const name of ["aws", "cloudflare", "std", "1password", "infisical"]) {
-      await symlink(join(packages, name), join(modules, name));
-    }
+    await prepareInventory(dir);
     return project;
   }
 
@@ -295,5 +283,21 @@ export class Project {
   async fakeState(): Promise<StateRecord[]> {
     const file = join(this.dir, ".notation/fake/inventory--dev.json");
     return JSON.parse(await readFile(file, "utf8")).resources;
+  }
+}
+
+export async function prepareInventory(dir: string) {
+  const build = join(dir, ".notation/build");
+  await mkdir(build, { recursive: true });
+  await writeFile(
+    join(dir, "package.blood"),
+    'Package { name: "inventory" }\n',
+  );
+  await copyFile(join(bin, "inventory"), join(build, "infra.bin"));
+  // The TypeScript engine loads the provider packages from the app.
+  const modules = join(dir, "node_modules/@notation");
+  await mkdir(modules, { recursive: true });
+  for (const name of ["aws", "cloudflare", "std", "1password", "infisical"]) {
+    await symlink(join(packages, name), join(modules, name));
   }
 }

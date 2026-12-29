@@ -17,7 +17,7 @@ priv fn stateless_worker(edits: Vec<str>) needs { notation.cloudflare.Infra } {
     }
     let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
         compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
-        identity: .Some(notation.Identity { name: "orders", owner: setting(edits, "owner") ?? "shop" }),
+        identity: .Some(notation.Identity { name: setting(edits, "script") ?? "orders", owner: setting(edits, "owner") ?? "shop" }),
         logpush: edits.contains("logs"),
         previews_enabled: .Some(edits.contains("previews")),
         bindings: move bindings,
