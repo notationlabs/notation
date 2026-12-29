@@ -40,6 +40,7 @@ priv enum Break {
 }
 
 priv struct Fake {
+    priv script: Vec<Route>
     priv before: Vec<Route>
     priv after: Vec<Route>
     /// The number of the call that breaks, from 0.
@@ -74,6 +75,11 @@ priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault
     let routes = if fake.writes.contains(true) { fake.after.clone() } else { fake.before.clone() }
     fake.calls.push(route.clone())
     fake.writes.push(write)
+    if !fake.script.is_empty() {
+        let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
+        if reply.status == 0 { return .Err(.Unknown("lost reply")) }
+        return .Ok(Answer { status: reply.status, error: "", body: reply.body.clone() })
+    }
     if n == fake.at {
         return match fake.how {
             .NoAnswer => .Err(.Unknown("no answer")),
@@ -164,13 +170,13 @@ priv fn perform(
 
 const ZIP: str = "not really a zip"
 
-priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer) -> Run needs { std.sys.Fs } {
+priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, script: Vec<Route> = []) -> Run needs { std.sys.Fs } {
     std.sys.write_text("code.zip", ZIP) catch {
         std.sys.IoError { .. } => assert false,
     }
     // A create starts from an empty account, and a write shows what is there.
     let before = if op == .Create { s.empty.clone() } else { s.there.clone() }
-    let shared = std.sync.Shared.new_mutex(Fake { before, after: s.there.clone(), at, how })
+    let shared = std.sync.Shared.new_mutex(Fake { script: script.clone(), before, after: s.there.clone(), at, how })
     let ran = Run { result: "ok", calls: [], writes: [], unknown: [] }
     provide { Client.Scripted(std.sync.Shared.share(shared)) } {
         match (perform(op, resource(s, op != .Create))) {
@@ -276,7 +282,7 @@ priv fn scenarios() -> Vec<Scenario> {
         params: "{\"QueueName\":\"q\",\"VisibilityTimeout\":60,\"RedrivePolicy\":$redrive}",
         ids: "{\"QueueUrl\":\"$url\"}",
         empty: [
-            missing("GetQueueUrl", "com.amazonaws.sqs#QueueDoesNotExist"),
+            absent_queue("GetQueueUrl"),
             ok("CreateQueue", "{\"QueueUrl\":\"$url\"}"),
         ],
         there: [
@@ -438,4 +444,46 @@ test "a read, update or delete that gets no answer says neither gone nor done" {
     if !wrong.is_empty() {
         std.test.fail_msg(std.text.join(wrong, "\n"))
     }
+}
+
+priv struct Case {
+    priv op: Op
+    priv replies: Vec<Route>
+    priv result: str
+}
+
+priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
+    let .Some(s) = scenarios().find({ item => item.name == name }) else {
+        std.test.fail_msg("No scenario for $name")
+        return
+    }
+    provide { std.sys.MemFs } {
+        for c in cases {
+            let ran = run(s, c.op, std.u64.MAX, .NoAnswer, c.replies)
+            let expected = std.text.join([r.route.clone() for r in c.replies], ", ")
+            let label = "$name $expected (${c.result})"
+            std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
+            std.test.assert_eq("$label ${ran.message}", ran.result, c.result)
+            if c.op == .Create && c.result == "ok" { assert chosen(s, ran.output) }
+        }
+    }
+}
+
+priv fn absent_queue(route: str) -> Route {
+    Route { route: route.clone(), status: 400, body: error("com.amazonaws.sqs#QueueDoesNotExist", "The specified queue does not exist.") }
+}
+
+test "SQS queue answers" {
+    let denied = error("com.amazonaws.sqs#QueueDoesNotExist", "The specified queue does not exist or you do not have access to it.")
+    let url = r#"{"QueueUrl":"https://sqs.eu-west-1.amazonaws.com/1/q"}"#
+    let absent = absent_queue("GetQueueUrl")
+    check_cases("queue", [
+        Case { op: .Create, replies: [Route { route: "GetQueueUrl", status: 400, body: denied.clone() }], result: "Refused" },
+        Case { op: .Read, replies: [Route { route: "GetQueueAttributes", status: 400, body: denied.clone() }], result: "Refused" },
+        Case { op: .Delete, replies: [Route { route: "DeleteQueue", status: 400, body: denied }], result: "Refused" },
+        Case { op: .Read, replies: [absent_queue("GetQueueAttributes")], result: "NotFound" },
+        Case { op: .Create, replies: [ok("GetQueueUrl", url)], result: "Exists" },
+        Case { op: .Create, replies: [absent.clone(), missing("CreateQueue", "QueueNameExists")], result: "Exists" },
+        Case { op: .Create, replies: [absent, missing("CreateQueue", "QueueDeletedRecently"), ok("CreateQueue", url)], result: "ok" },
+    ])
 }

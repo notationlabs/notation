@@ -121,10 +121,13 @@ priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notatio
 }
 
 /// The error names that mean the resource isn't there.
-priv fn is_not_found(name: str) -> bool {
+priv fn is_not_found(call: Call, status: u64, name: str, text: str) -> bool {
+    // SQS uses the same code when the caller may lack access.
+    if name == "QueueDoesNotExist" || name == "AWS.SimpleQueueService.NonExistentQueue" {
+        return call.service == "sqs" && status == 400 && text == "The specified queue does not exist."
+    }
     let names: Vec<str> = [
         "ResourceNotFoundException", "NoSuchEntity", "NoSuchEntityException", "NotFoundException",
-        "QueueDoesNotExist", "AWS.SimpleQueueService.NonExistentQueue",
     ]
     names.contains(name)
 }
@@ -191,7 +194,7 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         }
         let (name, text) = error_of(answer)
         let message = "$name: $text"
-        if is_not_found(name) {
+        if is_not_found(call, answer.status, name, text) {
             fail .NotFound(message)
         }
         if is_there_already(call, name, text) {
