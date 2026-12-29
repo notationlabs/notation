@@ -93,13 +93,13 @@ const alreadyTagged = (key: D1DatabaseTagsKey) =>
  * Create fails when the database already has tags, so tags that were set
  * elsewhere aren't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/d1/database-tags` at version 1.0.0.
+ * Follows the blueprint `cloudflare/d1/database-tags` at version 1.1.0.
  */
 export const D1DatabaseTags = d1DatabaseTagsSchema.defineOperations({
   // Check first, as the PUT replaces tags that exist. With the ETag of the
   // check, Cloudflare refuses the PUT when the tags changed in between. It can
-  // still accept two PUTs that arrive at the same moment, so the change queue
-  // keeps apart two D1DatabaseTags for the database.
+  // still accept two PUTs with the same ETag that arrive at the same moment, so
+  // the change queue keeps apart two D1DatabaseTags for the database.
   create: async (params) => {
     const id = JSON.stringify([
       "d1-database-tags",
