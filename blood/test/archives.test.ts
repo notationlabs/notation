@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -82,23 +82,29 @@ test.each(engines)(
   },
 );
 
-test("package an empty file with a UTF-8 name without archive tools", async () => {
-  await using project = await Project.create();
-  await project.write("nested/é.txt", "");
-  for (const program of ["pwd", "env"]) {
-    await symlink(join("/usr/bin", program), join(project.dir, program));
-  }
-  await project.ok(["deploy", "--live", "--no-compile"], {
-    app: "archive source=nested/é.txt",
-    env: { PATH: project.dir, NOTATION_TYPESCRIPT_CLI: "/no-node" },
-  });
-  checkZip(
-    await readFile(join(project.dir, "nested/é.txt.zip")),
-    "é.txt",
-    Buffer.alloc(0),
-    0o644,
-  );
-});
+test.each(engines)(
+  "package an empty UTF-8 file without archive tools with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    await project.write("nested/é.txt", "");
+    if (engine === "typescript") {
+      await symlink(process.execPath, join(project.dir, "node"));
+    }
+    await project.ok(["deploy", "--live", "--no-compile", ...using(engine)], {
+      app: "archive source=nested/é.txt",
+      env: {
+        PATH: project.dir,
+        ...(engine === "blood" && { NOTATION_TYPESCRIPT_CLI: "/no-node" }),
+      },
+    });
+    checkZip(
+      await readFile(join(project.dir, "nested/é.txt.zip")),
+      "é.txt",
+      Buffer.alloc(0),
+      0o644,
+    );
+  },
+);
 
 test.each(engines)("package a bootstrap with %s", async (engine) => {
   await using project = await Project.create();
@@ -155,11 +161,18 @@ test("upload the executable bootstrap only when the ZIP hash changes", async () 
   checkZip(project.cloud.lambdaUploads[2]!, "bootstrap", changed, 0o755);
   expect(project.cloud.unknown).toEqual([]);
 
-  await truncate(path, 250 * 1024 * 1024);
-  const result = await project.run(["deploy", "--live", "--no-compile"], {
-    app: "bootstrap",
-  });
-  expect(result.code).toBe(1);
-  expect(result.stderr + result.stdout).toContain("250 MiB");
-  expect(await readFile(archive)).toEqual(project.cloud.lambdaUploads[2]);
+  for (const limit of [50, 250]) {
+    if (limit === 50) {
+      await writeFile(path, randomBytes(51 * 1024 * 1024));
+    } else {
+      await truncate(path, 250 * 1024 * 1024);
+    }
+    const result = await project.run(["deploy", "--live", "--no-compile"], {
+      app: "bootstrap",
+    });
+    expect(result.code).toBe(1);
+    expect(result.stderr + result.stdout).toContain(`${limit} MiB`);
+    expect(await readFile(archive)).toEqual(project.cloud.lambdaUploads[2]);
+    expect(project.cloud.lambdaUploads).toHaveLength(3);
+  }
 });
