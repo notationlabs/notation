@@ -68,7 +68,9 @@ it("agrees with Blood on tracked revisions and marker versions", async () => {
     source.useId(vectors.id);
     const previous = decideSource(source, undefined, params, { revision });
     expect(previous.output).toMatchObject({
-      value: { $credential: { resource: vectors.id, version: previousVersion } },
+      value: {
+        $credential: { resource: vectors.id, version: previousVersion },
+      },
     });
   }
 });
