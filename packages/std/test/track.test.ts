@@ -53,7 +53,7 @@ describe("trackRevision", () => {
 
 it("agrees with Blood on tracked revisions and marker versions", async () => {
   vi.stubEnv("NOTATION_TRACK_KEY", vectors.key);
-  for (const { params, revision, version } of vectors.cases) {
+  for (const { params, revision, previousVersion, version } of vectors.cases) {
     const track = params.track as "hmac" | "scrypt";
     const { resources } = await collectResourceGraph(() => {
       new sources.Env(vectors.id, { config: { ...params, track } });
@@ -63,7 +63,12 @@ it("agrees with Blood on tracked revisions and marker versions", async () => {
     const source = resources[0] as InstanceType<typeof sources.Env>;
     const change = decideSource(source, undefined, params, { revision });
     expect(change.output).toMatchObject({
-      value: { $credential: { version } },
+      value: { $credential: { resource: vectors.qualifiedId, version } },
+    });
+    source.useId(vectors.id);
+    const previous = decideSource(source, undefined, params, { revision });
+    expect(previous.output).toMatchObject({
+      value: { $credential: { resource: vectors.id, version: previousVersion } },
     });
   }
 });

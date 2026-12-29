@@ -4,6 +4,8 @@ namespace notation.cli
 priv struct TrackVector {
     priv params: Map<str, std.json.Value>
     priv revision: str
+    @std.Json(rename: "previousVersion")
+    priv previous_version: str
     priv version: str
 }
 
@@ -12,6 +14,8 @@ priv struct TrackCases {
     priv app: str
     priv stage: str
     priv id: str
+    @std.Json(rename: "qualifiedId")
+    priv qualified_id: str
     priv value: str
     priv key: str
     priv cases: Vec<TrackVector>
@@ -23,12 +27,16 @@ test "tracked revisions and marker versions agree with TypeScript" {
         for up in ["", "../", "../../", "../../../"] {
             if !std.sys.Fs.exists("$up$file")? { continue }
             let data = std.json.decode<TrackCases>(std.sys.Fs.read_text("$up$file")?)?
+            let id = qualified_id("@notation/std/resources", SourceKind.Env.type_name(), data.id)
+            assert id == data.qualified_id
             let salt = track_salt(data.app, data.stage, data.id)
             for item in data.cases {
                 let source = Source { id: data.id.clone(), kind: .Env, params: item.params.clone(), salt: salt.clone() }
                 let revision = track_revision(source, notation.Secret.new(data.key), notation.Secret.new(data.value))?
                 assert revision == item.revision
-                assert source_version(data.id, item.params, revision) == item.version
+                let previous = source_version(data.id, item.params, revision)
+                assert previous == item.previous_version
+                assert qualified_version(id, previous) == item.version
             }
             return
         }
