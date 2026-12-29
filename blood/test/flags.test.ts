@@ -129,6 +129,16 @@ describe.concurrent("an app that can't be deployed", () => {
     expect(plan.stderr).toContain("AWS_REGION is eu-west-2 for inventory:dev.");
   });
 
+  test("an unknown replacement names the ID and stage", async () => {
+    await using project = await Project.create();
+    const result = await project.run(["plan", "--replace", "queue:jbos"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      "inventory:dev has no resource 'queue:jbos'. Check the stage",
+    );
+    expect(project.cloud.requests).toEqual([]);
+  });
+
   test("no Cloudflare account", async () => {
     await using project = await Project.create();
     for (const id of [undefined, ""]) {
