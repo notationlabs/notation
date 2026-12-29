@@ -13,7 +13,7 @@ notation deploy --stage prod --live
 
 Without `--live`, Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
 
-On a first live deploy with a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
+On a first live deploy with a [managed shared state store](../core/state.md#managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
 
 ```text [stderr]
 Connect to state store orders-state or create it if missing? [y/N]

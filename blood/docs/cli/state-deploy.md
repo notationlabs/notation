@@ -1,6 +1,6 @@
 # notation state deploy
 
-Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#remote-state-managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
+Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
 
 ## Before you start
 
@@ -22,7 +22,7 @@ let store = notation.SharedState {
 }
 ```
 
-Pass `state: .Some(store)` in `notation.App`. Ensure `.env` is ignored by Git before running the command so the CLI can write the generated token safely.
+Pass `state: .Some(store)` in `notation.App`. Before provisioning, [check that Git ignores `.env`](../core/state.md#managed-cloudflare-store) so the CLI can write the generated token safely.
 
 ## Create the store
 

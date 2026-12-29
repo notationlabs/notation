@@ -12,27 +12,32 @@ Use a managed Cloudflare store so teammates and CI can update the same deploymen
 
 ## Remote state
 
+### Before sharing a stage
+
+Choose the store before the first live deploy. A new coordinator starts empty. It cannot import the records in `.notation/workflows.db`. If the stage already has live resources, keep using the original database to manage them. To try shared state safely, use a separate stage and distinct cloud names. Keep the original configuration available for the local stage.
+
 ### Managed Cloudflare store
 
 Declare a `notation.SharedState` separately from your infrastructure graph so Deploy can reach or provision the store before acquiring a deployment lock. Choose a Worker name with 1 to 63 lowercase letters, digits, or hyphens, and no leading or trailing hyphen.
 
-To let Deploy generate the token on first setup, add `.env` to `.gitignore`, leave it untracked, and pass `.Generate(.Dotenv { ... })`:
+To generate the token in `.env`, first check that Git ignores the file. `notation new` writes `.gitignore`. If you created the project outside a Git repository, run `git init` in the project first. Then run `git check-ignore .env`. It should print `.env`. If it prints nothing, add `.env` to `.gitignore` and make sure the file is untracked before continuing.
+
+In the [Cloudflare quickstart](../providers/cloudflare/overview.md#quickstart) app, add `store` and `state: .Some(store)` to `main.blood` as shown below. Keep your existing app name, stage, providers and calls such as `jobs_infra()`.
 
 ```blood [main.blood]
 namespace orders
 
-pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.NoAccount } {
     let store = notation.SharedState {
         name: "orders-state",
         token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
     }
     let app = notation.App {
-        name: "orders-app",
+        name: "orders",
         default_stage: "dev",
         state: .Some(store),
     }
     provide {
-        notation.aws.Provider.Program,
         notation.cloudflare.Provider.Program,
         notation.Infra.Program(app),
     } {
@@ -49,6 +54,12 @@ The Blood CLI includes the Worker bundle and loads the token from its declared s
 
 Run only one store deployment at a time because store provisioning takes no lock. The store Worker is shared across stages; `destroy --live` deletes tracked app resources, never the store itself.
 
+### A colleague's first plan
+
+Commit the source, package lock and pinned URL. Keep `.notation/` and `.env` out of Git. Give your colleague the original state token through a secret manager. In this example they put it in `NOTATION_STATE_TOKEN` in their own `.env`. They also need cloud credentials for the same account, the app's secret sources and the same `NOTATION_TRACK_KEY` if you use HMAC tracking.
+
+From a fresh checkout, run `notation plan --live --stage dev`. An unchanged app with stable inputs should show the same resources. If it proposes recreating the entire stage, stop and check the app name, stage and pinned URL with the original deployer. Only one person needs to run `state deploy`.
+
 ### Connecting to an existing store
 
 To connect to a store managed outside this app, set `url` to its HTTPS origin and configure the token source. The origin cannot include a path, credentials, query, or fragment.
@@ -59,8 +70,6 @@ let store = notation.SharedState {
     token: .Env("ORDERS_STATE_TOKEN"),
 }
 ```
-
-Changing `state` does not migrate history. Switching from SQLite to a new remote store treats existing cloud resources as new unless you transfer state separately.
 
 ### State token
 

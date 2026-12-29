@@ -19,7 +19,7 @@ notation new orders
 cd orders
 ```
 
-If your app has a [shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
+If your app has a [shared state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
 
 ## Commands
 
