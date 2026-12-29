@@ -327,7 +327,8 @@ priv fn run_phase(
             } else if phase == "deploy1" || phase == "noop" {
                 notation.cli.deploy(wanted, options)?
             } else if phase == "destroy" {
-                notation.cli.destroy(wanted, concurrency)?
+                options.approval = "all"
+                notation.cli.destroy(wanted, concurrency, options)?
             } else {
                 fail notation.cli.EngineError { message: "unknown phase: $phase" }
             }
