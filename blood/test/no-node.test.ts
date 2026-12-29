@@ -312,3 +312,28 @@ test("the CLI explains which features need Node.js", async () => {
   await needsNode(project, options, ["compile"], "notation.config.ts");
   expect(project.cloud.requests).toEqual([]);
 }, 120_000);
+
+test("a stateless Blood Worker builds and deploys without Node.js", async () => {
+  await using project = await Project.empty();
+  const options = await setup(project, "wasm-ld");
+  await writeApp(
+    project,
+    `let _ = hello.worker(
+            compatibility_date: .{ year: 2026, month: 10, day: 12 },
+            identity: .Some(notation.Identity { name: "hello", owner: "inventory" }),
+        )`,
+    "stateless: true",
+    `
+@derive(notation.cloudflare.Worker)
+pub fn hello() -> str {
+    "hello"
+}`,
+  );
+  await project.ok(["deploy", "--live"], options);
+  const version = project.cloud.workers.get("hello")?.version;
+  expect(version?.modules.map((mod) => mod.name)).toContain("handler.wasm");
+  project.cloud.resetRequests();
+  await project.ok(["deploy", "--live", "--no-compile"], options);
+  expect(project.cloud.writes).toEqual([]);
+  expect(existsSync(project.database)).toBe(false);
+}, 120_000);
