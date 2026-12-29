@@ -20,8 +20,10 @@ beforeAll(async () => {
 });
 afterAll(() => coordinator[Symbol.asyncDispose]());
 
-// These mostly wait for timers of the CLIs.
-describe.concurrent("shared state, with one run at a time", () => {
+// These mostly wait for timers of the CLIs. Together they start so many
+// processes that a busy machine needs more than a minute.
+const options = { timeout: 120_000 };
+describe.concurrent("shared state, with one run at a time", options, () => {
   describe.each(engines)("%s on a connection", (engine) => {
     test.each(Object.entries(faults))("that %s", async (_name, fault) => {
       await using project = await Project.create(coordinator);
