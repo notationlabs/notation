@@ -233,7 +233,7 @@ priv fn stateless_failure(i: notation.Instance, fault: notation.Fault) -> Engine
     EngineError { message: "Notation could not deploy $target for resource '${i.id}'. $detail" }
 }
 
-priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: BuildMode) needs {
+priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: BuildMode) needs { std.sys.Clock,
     Sources, Cloud, notation.cloudflare.Client, std.sys.Random, std.sys.Process, std.sys.Fs, Progress,
 } fails { EngineError } {
     let run = StatelessRun {}

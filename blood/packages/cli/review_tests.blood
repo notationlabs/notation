@@ -508,13 +508,16 @@ priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
 /// Knows the type `acme/Database`, and writes down what it deletes.
 const PACKAGE: str = """
     #!/bin/sh
+    call=0
     while read -r line; do
+        call=$$((call + 1))
         case "$$line" in
-            *'"op":"register"'*) echo '{"kinds":{"acme/Database":{"primary":"Id","provider":"@acme/provider","primaryKeys":["Id"]}}}' ;;
-            *'"op":"delete"'*) echo "$$line" >> "$$0.deleted"; echo '{"output":{}}' ;;
-            *'"op":'*) echo '{}' ;;
-            *) echo '{"app":"shop","stage":"dev","resources":[]}' ;;
+            *'"op":"register"'*) answer='{"kinds":{"acme/Database":{"primary":"Id","provider":"@acme/provider","primaryKeys":["Id"]}}}' ;;
+            *'"op":"delete"'*) echo "$$line" >> "$$0.deleted"; answer='{"output":{}}' ;;
+            *'"op":'*) answer='{}' ;;
+            *) answer='{"app":"shop","stage":"dev","resources":[]}' ;;
         esac
+        echo '{"call":'"$$call"',"answer":'"$$answer"'}'
     done
     """
 
@@ -607,13 +610,13 @@ test "a notice that the CLI doesn't know is shown, and each question still gets 
             echo '{"notice":{"event":"news","decision":"unheard-of","message":"Approve the request in your vault"}}'
             echo '{"notice":{"event":"news","decision":"unheard-of"}}'
             sleep 0.3
-            echo '{"answer":1}'
+            echo '{"call":1,"answer":1}'
             read question
-            echo '{"answer":2}'
+            echo '{"call":2,"answer":2}'
         """])?
         defer close_program(move program)
-        assert ask_reporting(program, notation.value("first"))?.encode() == "{\"answer\":1}"
-        assert ask_reporting(program, notation.value("second"))?.encode() == "{\"answer\":2}"
+        assert ask_program(program, notation.value("first"))?.encode() == "1"
+        assert ask_program(program, notation.value("second"))?.encode() == "2"
         assert std.sys.Stdio.Capture.stdout_text()? == """
             ! Approve the request in your vault
             ! Notation sent a progress update that it can't show. This is a bug in Notation, and the command carries on. Please report it at https://github.com/notationlabs/notation/issues
@@ -622,8 +625,31 @@ test "a notice that the CLI doesn't know is shown, and each question still gets 
     } }
 }
 
+test "tasks that ask at the same time each get their own reply" {
+    provide { std.sys.Host, SilentProgress, std.tasks.PoolTasks } {
+        // Replies in the opposite order, and splits a reply over two writes.
+        let program = start_program("node", ["-e", """
+            const calls = [];
+            require("node:readline").createInterface({ input: process.stdin }).on("line", async (line) => {
+              if (calls.push(JSON.parse(line)) < 4) return;
+              for (const { call, request } of calls.reverse()) {
+                const reply = JSON.stringify({ call, answer: request * 10 }) + "\\n";
+                process.stdout.write(reply.slice(0, 9));
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                process.stdout.write(reply.slice(9));
+              }
+            });
+        """])?
+        defer close_program(move program)
+        let answers = std.tasks.for_n_bounded(4, 4) { i =>
+            (try ask_program(program, notation.value(i))).ok().map({ move v => v.encode() }) ?? "failed"
+        }
+        assert answers == ["0", "10", "20", "30"]
+    }
+}
+
 test "after a line that isn't a reply, no question gets the reply to another" {
-    for reporting in [false, true] {
+    for in_turn in [false, true] {
         provide { std.sys.Host, SilentProgress } {
             let program = start_program("sh", ["-c", """
                 read question
@@ -635,7 +661,7 @@ test "after a line that isn't a reply, no question gets the reply to another" {
             defer close_program(move program)
             for question in ["first", "second", "third"] {
                 let asked = notation.value(question)
-                let answer = if reporting { try ask_reporting(program, asked) } else { try ask_program(program, asked) }
+                let answer = if in_turn { try ask_in_turn(program, asked) } else { try ask_program(program, asked) }
                 assert answer is .Err(_)
             }
         }

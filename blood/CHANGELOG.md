@@ -38,6 +38,16 @@ Use `jobs.name()` for the queue name output. Pass `.Queue(jobs)` directly to a W
 - Workers can bind [D1](docs/providers/cloudflare/d1.md), [Workflows](docs/providers/cloudflare/workflows.md), Vectorize and Artifacts. You can manage D1 database tags and host a workflow on one Worker while calling it from another.
 - `--config ./package.blood` selects the Blood project. The installer reports build progress. The CLI explains failed builds, configuration errors and refused cloud requests. After a successful stateful live deploy, the Blood engine shows public Worker URLs in pretty mode. [Watch](docs/cli/watch.md) batches edits for 50 ms and explains how to retry. The simulator reports why it stopped.
 
+### Deploying TypeScript apps
+
+- The CLI stops if a class in your app changes a built-in type, such as a `rejectChange` on a subclass of `queues.Queue`. The Blood engine doesn't run that class. The message names the class and what it changes. See [classes that change a built-in type](docs/core/moving-from-typescript.md#classes-that-change-a-built-in-type).
+- The CLI finds `@notation/cli` in the root `node_modules` of a workspace. You no longer need a copy in the app's folder.
+- An app can use any AWS credentials that the AWS SDK finds, such as the role of a container. The AWS CLI isn't needed.
+- Operations of your own resource classes run at the same time, as in the TypeScript engine.
+- `plan` reads independent resources at the same time, as for Blood apps.
+- An error in your declarations is the last thing that the command prints.
+- After a deploy by the TypeScript engine, the Blood engine no longer plans an update for params that the app leaves undefined, such as the `Secrets` of a Worker without secrets.
+
 ### Calling the provider APIs directly
 
 The AWS and Cloudflare `Client.Curl` layers now require `notation.Lock`. Use `notation.Lock.Unused` only outside a locked deployment. Cloudflare `read`, including `worker_script.read` and `worker_subdomain.read`, needs `std.tasks.Tasks`. `notation.cloudflare.account_token.roll` returns a `notation.Secret`. Keep it wrapped until the operation that sends it.

@@ -35,7 +35,7 @@ priv fn object_class(wanted: notation.Manifest, handler: notation.Function) -> s
 /// Only external modules need the build tools to read their exports.
 priv fn external_exports(
     wanted: notation.Manifest, entries: Set<str>,
-) -> Map<str, Vec<std.json.Value>> needs { std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+) -> Map<str, Vec<std.json.Value>> needs { std.sys.Clock, std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let exports: Map<str, Vec<std.json.Value>> = Map.new()
     if entries.is_empty() {
         return exports
@@ -55,7 +55,7 @@ priv fn external_exports(
 
 priv fn worker_exports(
     wanted: notation.Manifest,
-) -> Map<str, Vec<std.json.Value>> needs { std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+) -> Map<str, Vec<std.json.Value>> needs { std.sys.Clock, std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     let entries: Set<str> = Set.new()
     let codes: Map<str, str> = Map.new()
     for script in wanted.resources {
@@ -147,7 +147,7 @@ priv fn transfer_source(id: str, binder: str, app: str, stage: str) -> std.json.
     notation.value(part)
 }
 
-priv fn resolve_worker_bindings(mut wanted: notation.Manifest) needs { std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+priv fn resolve_worker_bindings(mut wanted: notation.Manifest) needs { std.sys.Clock, std.sys.Env, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
     if wanted.namespaces.is_empty() && wanted.workflows.is_empty() {
         return
     }

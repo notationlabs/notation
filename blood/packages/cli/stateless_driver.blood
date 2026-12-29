@@ -67,19 +67,19 @@ priv fn initial_input(wanted: notation.Manifest, resource: notation.Resource) ->
 // A writer can ask for its input only after confirming that it needs it.
 // The driver may have to read and load another source before replying.
 priv fn read_stateless(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
     wanted: notation.Manifest, request: std.json.Value,
-) -> std.json.Value needs { Sources, std.sys.Process, Progress } fails { EngineError } {
-    let response = ask_reporting(program, request)?
+) -> std.json.Value needs { std.sys.Clock, Sources, std.sys.Process, Progress } fails { EngineError } {
+    let response = ask_in_turn(program, request)?
     loop {
         if notation.at(response, "read").as_str() is .Some(id) {
             let source = source_of(wanted, driver_source(wanted, id)?)?
             let revision = Sources.read(source, .None)?
-            response = ask_reporting(program, notation.value(revision.text))?
+            response = ask_in_turn(program, notation.value(revision.text))?
         } else if notation.at(response, "load").as_str() is .Some(id) {
             let source = source_of(wanted, driver_source(wanted, id)?)?
             let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "The driver supplied no revision for resource '$id' using ${source.address()}. Check that the TypeScript CLI and Blood CLI versions match." }
-            response = ask_reporting(program, notation.value(Sources.load(source, revision)?.expose()))?
+            response = ask_in_turn(program, notation.value(Sources.load(source, revision)?.expose()))?
         } else {
             return response
         }
@@ -87,9 +87,9 @@ priv fn read_stateless(
 }
 
 priv fn written_value(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
     wanted: notation.Manifest, id: str, input: std.json.Value,
-) -> notation.Secret needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+) -> notation.Secret needs { std.sys.Clock, Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
     if credential_of(input).is_none() { return generate_secret(input)? }
     let reply = read_stateless(program, wanted, notation.value("input"))?
     let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
@@ -97,9 +97,9 @@ priv fn written_value(
 }
 
 priv fn stateless_exchange(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
     wanted: notation.Manifest, request: std.json.Value,
-) -> std.json.Value needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+) -> std.json.Value needs { std.sys.Clock, Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
     let response = read_stateless(program, wanted, request)?
     loop {
         if notation.at(response, "write").as_str() is .Some(id) {
@@ -117,7 +117,7 @@ priv fn stateless_exchange(
     }
 }
 
-priv fn blood_stateless(wanted: notation.Manifest) needs {
+priv fn blood_stateless(wanted: notation.Manifest) needs { std.sys.Clock,
     Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress,
 } fails { EngineError } {
     let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?

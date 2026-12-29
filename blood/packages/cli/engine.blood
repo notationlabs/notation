@@ -113,6 +113,7 @@ priv fn destroy_locked(wanted: notation.Manifest, limit: u64) needs { Tools } fa
     let records = State.records()?
     Cloud.prepare(records)?
     check_records(records)?
+    check_record_classes(records, wanted)?
     cleanup(records, wanted, true, limit)?
 }
 
@@ -389,7 +390,7 @@ priv fn provider_of(kind: str) -> str needs { Cloud } {
     if Cloud.kind(kind, Map.new()) is .Some(info) && !info.provider.is_empty() {
         return info.provider.clone()
     }
-    "@notation/${kind.split("/")[0]}/resources"
+    builtin_package(kind)
 }
 
 /// The params that a record keeps.

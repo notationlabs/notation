@@ -26,8 +26,10 @@ priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.
             stderr: .Inherit,
             timeout_ns: 0,
         })?
-        if !(result is .Code(0)) {
-            fail EngineError { message: "${args[0]} stopped" }
+        match result {
+            .Code(0) => (),
+            .Code(_) => fail EngineError { message: "" },
+            _ => fail EngineError { message: "${args[0]} stopped" },
         }
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not run $program from @notation/cli" },

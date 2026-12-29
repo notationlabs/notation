@@ -30,7 +30,8 @@ pub fn compare(
         replace_fields: [],
         order: .None,
     }
-    let before = record.params
+    // TypeScript records a param that the app sets to undefined.
+    let before = notation.members(from_durable(notation.value(record.params)))
     let pending = match record.pending_update {
         .Some(update) => update.fields.clone(),
         .None => [],

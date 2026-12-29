@@ -59,7 +59,13 @@ priv struct GraphRequest {
 
 ## Subprocess bridges
 
-`front_end.blood` and `providers.blood` spawn `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately. `ask_reporting()` loops over `read_line()` and forwards any `{ "notice": <Event> }` lines to `Progress.event()` before returning the final response, handling multiple notices delivered in one pipe read. A provider operation can also answer `{ "confirm": <id> }` before a request that changes the provider. `run_operation()` then confirms the lock and sends `{ "op": "resume", "id": <id> }`, with `lost` if another run has the lock.
+`start_program()` in `node_program.blood` spawns `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately.
+
+The tasks of a deploy share the process and ask at the same time. `ask_program()` sends `{ "call": 7, "request": <request> }`. `serveRequests()` in TypeScript runs all calls at once and replies with `{ "call": 7, "answer": <answer> }` or `{ "call": 7, "error": <message> }`. A task that waits reads the pipe for a millisecond at a time, keeps replies to other tasks for them and forwards `{ "notice": <Event> }` lines to `Progress.event()`. Each call has its own outputs of the resources (`packages/core/src/orchestrator/request-outputs.ts`), because params functions and provider classes read them from shared objects.
+
+A request without a number gets its reply before the next request is read, as in [notation graph](../cli/graph.md). `ask_in_turn()` uses this for stateless drivers, which ask questions of their own.
+
+A provider operation can also answer `{ "confirm": <id> }` before a request that changes the provider. `run_operation()` then confirms the lock and sends `{ "op": "resume", "id": <id> }`, with `lost` if another run has the lock.
 
 | Subprocess command | Purpose |
 | :--- | :--- |
@@ -68,8 +74,11 @@ priv struct GraphRequest {
 | `graph --blood-stateless` | Steps through installed stateless drivers. Blood answers requests to read, load or write built-in credentials |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
+| `aws-credentials` | Sends the credentials that the AWS SDK finds for a TypeScript app through a pipe. Refuses terminal output |
 | `state access` | Sends a TypeScript project’s address and token through a pipe. Refuses terminal output |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
+
+With `--providers`, a resource in the graph has a `customClass` if its type is built in and its class changes a member that an engine uses. `customClasses()` in `packages/core/src/orchestrator/custom-classes.ts` finds them, and `check_classes()` in `custom_classes.blood` refuses the app.
 
 When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`. For a deploy that includes a ZIP it also passes `--blood-cli` so the TypeScript engine can invoke the [Blood packager](./bundle-cache.md#deterministic-archives-and-file-resources).
 

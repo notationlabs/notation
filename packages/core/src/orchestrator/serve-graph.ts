@@ -14,8 +14,10 @@ import {
 } from "@notation/reconciler";
 import type { StateNode } from "@notation/state";
 import type { Deployment } from "src/config/deployment";
+import { customClasses, type CustomClass } from "./custom-classes";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
+import { outputsPerRequest } from "./request-outputs";
 import { providerSession, type ProviderRequest } from "./serve-providers";
 import { serveStateless } from "./serve-stateless";
 
@@ -35,6 +37,8 @@ export type GraphManifest = {
     dependsOn: string[];
     fixedDependencies: string[];
     stateTarget: boolean;
+    /** Only in a session with providers. See `customClasses`. */
+    customClass?: CustomClass;
   }[];
 };
 
@@ -51,6 +55,12 @@ export type ParamsRequest = {
     apply: boolean;
     exclude?: string[];
     placeholders?: string[];
+    /**
+     * Resources that the engine plans at the same time, and that come first.
+     * The request fails if the params read the output of one of these, so
+     * that the engine asks again when it has that output.
+     */
+    unfinished?: string[];
   };
 };
 
@@ -102,6 +112,8 @@ export async function graphSession(
   const { resources } = await getResourceGraph(declare ?? entryPoint, scope, {
     mode: state === false ? "stateless" : "stateful",
   });
+  const custom =
+    providers && state !== false ? await customClasses(resources) : undefined;
   const manifest: GraphManifest = {
     app,
     stage,
@@ -126,11 +138,13 @@ export async function graphSession(
         .getDependencies()
         .map(({ id }) => id)
         .sort(),
+      ...(custom?.has(resource) && { customClass: custom.get(resource) }),
     })),
   };
   const provider =
     providers && providerSession(resources, scope, providers, write);
-  const answer = async (request: GraphQuery) => {
+  const outputs = outputsPerRequest(resources);
+  const respond = async (request: GraphQuery) => {
     if ("provider" in request) {
       if (!provider) {
         throw new Error("Provider operations need a deployment session");
@@ -161,8 +175,14 @@ export async function graphSession(
         resource.create(params, {} as never),
       );
     }
-    return resolveParams(resources, request);
+    const params = await resolveParams(resources, request);
+    const early = request.evaluation?.unfinished?.find(outputs.hasRead);
+    if (early) {
+      throw new Error(`${request.id} reads ${early}, which isn't planned yet`);
+    }
+    return params;
   };
+  const answer = (request: GraphQuery) => outputs.run(() => respond(request));
   return { manifest, scope, resources, answer };
 }
 
