@@ -478,7 +478,12 @@ export async function createPlan({
       resource.setOutput(null as any);
       // Deploy generates a new name for the resource that it creates again.
       params = fillPhysicalNames(known.unnamed, unknownNames(resource));
-    } else if (action.decision === "drift-recreate") {
+    } else if (
+      action.decision === "drift-recreate" ||
+      stateNode?.pendingDelete
+    ) {
+      // Deploy may have to recreate an instance even when plan skips drift
+      // detection. Its old provider ID and computed outputs can change.
       resource.setOutput(outputsAfterRecreate(resource, params));
     } else if (
       action.decision === "update" ||

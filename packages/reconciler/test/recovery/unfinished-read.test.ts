@@ -605,6 +605,9 @@ it("checks an interrupted delete before reading a state reference", async () => 
     expect(nodes.find(({ id }) => id === "p")!.params.sources).toEqual([
       UNKNOWN_AFTER_APPLY,
     ]);
+    expect(nodes.find(({ id }) => id === "child")!.params.from).toEqual(
+      UNKNOWN_AFTER_APPLY,
+    );
     await runtime.nextProcess("again", world.declare("1"));
     expect(world.live.get("p")!.sources).toEqual([]);
     expect(world.live.get("app")!.arn).toBe("arn:app:2");
