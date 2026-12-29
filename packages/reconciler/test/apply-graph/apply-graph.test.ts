@@ -25,6 +25,7 @@ import {
   type Scenario,
   type TypeInfo,
 } from "../helpers/fake-cloud";
+import { resourceStateStore } from "../../src/durable/stores";
 import { createRuntime } from "../helpers/in-memory-runtime";
 
 // The types that ship today, with the types whose delete each one blocks,
@@ -938,6 +939,44 @@ describe("credentials of producers that share a consumer", () => {
         }
       },
     );
+
+    it("sends every key again when an earlier update has no recorded outcome", async () => {
+      const world = defineWorld({
+        ...types,
+        S: { blocks: [], producer: true, source: true },
+      });
+      const runtime = createRuntime({ registry: world.registry });
+      const { state } = runtime;
+      const code: CodeResource[] = [
+        { id: "s", type: "S", deps: [] },
+        { id: "p", type: "P", deps: [] },
+        { id: "b", type: "T", deps: [takes("p")] },
+        { id: "c", type: "T", deps: [takes("s"), takes("p"), n("b")] },
+      ];
+      try {
+        await runtime.deploy("old", world.declare(code, {}));
+        world.live.get("c")!.secrets = world.live
+          .get("c")!
+          .secrets.map((key) => key.replace("s#source", "s#earlier"));
+        expect(world.revokedHeld(code, new Set())).toEqual([
+          "c holds s#earlier",
+        ]);
+        await runtime.stores
+          .store(resourceStateStore, state.storeId("c"))
+          .update((record) => ({
+            ...record!,
+            pendingUpdate: { dependsOn: [], fields: ["secrets"] },
+          }));
+
+        world.failing.add("delete b");
+        await expect(
+          runtime.nextProcess("next", world.declare(code, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(world.revokedHeld(code, new Set())).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
 
     it("warns when the consumer cannot take the new key", async () => {
       const world = defineWorld(types);

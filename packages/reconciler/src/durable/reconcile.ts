@@ -334,14 +334,7 @@ export async function* decideResource(
   // The params that an update compares credentials with: it receives the
   // value of each credential whose version they do not hold. Read before
   // `mintNeededCredentials`, which records the versions that it makes.
-  // An unrecorded update may have sent any version of the credentials in its
-  // fields, so the update that follows it receives their values again.
-  const unsure = new Set(session.node?.pendingUpdate?.fields);
-  const recordedParams =
-    session.node &&
-    Object.fromEntries(
-      Object.entries(session.node.params).filter(([name]) => !unsure.has(name)),
-    );
+  const recordedParams = session.node && settledParams(session.node);
   let action = decideAction({
     resource,
     stateNode: session.node,
@@ -737,25 +730,31 @@ export async function* renewCredentials(
   const patch = withRotatedFields({}, params, node.params, resource);
   const fields = Object.keys(patch);
   if (fields.length === 0) return;
+  const { pendingUpdate } = node;
+  const recordedParams = settledParams(node);
+  const received = getChangedCredentials(params, recordedParams);
+  if (yield* obtainCredentials(step, opts, resource, received, false)) {
+    throw new Error(
+      `Updating ${resource.id} needs a credential value that this deploy does not have. A rotation now would revoke the value that other resources use.`,
+    );
+  }
   setRecordedOutput(resource, node.output);
   const dependsOn = node.dependsOn ?? getDependencyIds(resource);
   const hidden = yield* step.run("hidden-params", () =>
     getHiddenParams(resource, opts),
   );
   yield* markUpdating(session as RecordedSession, dependsOn, fields);
-  const { pendingUpdate } = node;
   yield* updateResourceOperation(step, {
     resource,
     resourceParams: { ...params, ...hidden },
     patch,
-    recordedParams: node.params,
+    recordedParams,
     persistedOutput: node.output,
     config: withCredentialVersions(node.config, versions),
     dependsOn,
     emit: durableEmitter(step, opts.emit),
     maxOperationAttempts: opts.maxOperationAttempts,
-    // An earlier update can have stopped halfway. This one settles only the
-    // fields that it sends.
+    // This update settles only the fields that it sends.
     persist: (next, stage) =>
       persist(
         next && {
@@ -947,6 +946,18 @@ async function* applyAction(
       }
       return;
   }
+}
+
+/**
+ * The recorded params without the fields of an update that has no recorded
+ * outcome. That update may have sent any version of the credentials in its
+ * fields, so the update that follows it receives their values again.
+ */
+function settledParams(node: StateNode): Record<string, unknown> {
+  const unsure = new Set(node.pendingUpdate?.fields);
+  return Object.fromEntries(
+    Object.entries(node.params).filter(([name]) => !unsure.has(name)),
+  );
 }
 
 /** Records what an update may change, together with earlier such updates. */
