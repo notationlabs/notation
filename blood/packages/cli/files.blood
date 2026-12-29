@@ -2,6 +2,9 @@ namespace notation.cli
 
 // TypeScript: packages/std/src/resources/fs and packages/build/src/resources/bundle.ts
 
+/// Mode 0700. Blood has no octal literals.
+priv const PRIVATE_DIR: u32 = 448
+
 priv fn is_bundle(kind: str) -> bool {
     kind == "build/bundle/Bundle"
 }
@@ -84,14 +87,6 @@ priv fn file_request(
     request
 }
 
-priv fn archive_command(zip: str, program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { EngineError } {
-    command(program, args) catch {
-        EngineError { message, .. } => fail EngineError {
-            message: "Archive '$zip' could not be built with '$program'. Check that '$program' is on PATH and the output directory is writable. $message",
-        },
-    }
-}
-
 priv fn write_blood_file(
     resource: notation.Resource,
     params: Map<str, std.json.Value>,
@@ -104,42 +99,7 @@ priv fn write_blood_file(
         let _ = ask_program(program, literal(notation.value(request)))?
         return
     }
-    let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
-    let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
-    let bytes = std.sys.Fs.read(source) catch {
-        std.sys.IoError { .. } => fail EngineError { message: "Notation could not read archive input '$source'. Check the path and read permissions and run notation compile again." },
-    }
-    if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
-        fail EngineError { message: "File '$source' changed since the plan. Finish the build and start a new deploy." }
-    }
-    let bootstrap = zip != "$source.zip" && source.starts_with("$BUILD_DIR/") && source.ends_with("/bootstrap")
-        && zip.starts_with("$BUILD_DIR/") && zip.ends_with(".zip")
-        && !source.split("/").contains("..") && !zip.split("/").contains("..")
-    if zip != "$source.zip" && !bootstrap {
-        fail EngineError { message: "Archive '${resource.id}' cannot write '$zip' for source '$source'. Use the generated output path and run notation compile again." }
-    }
-    let name = std.path.file_name(source) ?? fail EngineError { message: "Archive '${resource.id}' has no file name in '$source'. Set sourceFilePath to a single file." }
-    let dir = std.path.parent(zip) ?? ""
-    let parent = if dir.starts_with("/") { dir.clone() } else { "./$dir" }
-    let folder = archive_command(zip, "mktemp", ["-d", "$parent/.notation-zip.XXXXXXXX"])?.trim()
-    defer {
-        std.sys.Fs.remove_tree(folder) catch {
-            std.sys.IoError { .. } => Progress.line("Notation could not remove staged files for '$zip'. Check permissions and remove the temporary directory '$folder'."),
-        }
-    }
-    // Normalise the copy so packaging never touches the user's file.
-    let file = "$folder/input/$name"
-    try {
-        std.sys.Fs.create_dir_mode("$folder/input", 448)?
-        std.sys.Fs.write(file, bytes)?
-        let _ = archive_command(zip, "chmod", [if bootstrap { "755" } else { "644" }, file.clone()])?
-        let _ = archive_command(zip, "touch", ["-t", "198001010000", file.clone()])?
-        let _ = archive_command(zip, "zip", ["-X", "-q", "-j", "$folder/out.zip", file.clone()])?
-        std.sys.Fs.rename("$folder/out.zip", zip)?
-    } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "Notation could not write archive '$zip'. Check free space and write permissions in '$parent', then rebuild it." },
-        _ => ?,
-    }
+    write_archive(resource.id, params)?
 }
 
 priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
