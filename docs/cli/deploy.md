@@ -12,7 +12,7 @@ Run `notation deploy` in your project root to deploy `defaultStage`, or pass `--
 
 On the first deploy, Notation looks up the [state store](../core/state.md#remote-state-managed-cloudflare-store) by name and creates it if missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts` so later deploys connect directly.
 
-Deploying the app never upgrades the store. Starting with Notation 0.38.0, `deploy` and `destroy` need to read workflow history. If you last deployed the managed store with an earlier version, run `notation state deploy` first. You can still run `notation plan` against the older store.
+Deploying the app never upgrades the store. If the coordinator still runs v0.40.0 or earlier, even `notation plan` stops. Let deploys in all stages finish, update the Notation packages together and [upgrade the managed store](./state-deploy.md#upgrade-the-runtime) with `notation state deploy`. For an unmanaged store, ask the operator to upgrade the coordinator.
 
 For the app deployment, `deploy` resolves `<app>:<stage>`, builds into `dist/`, and prints the execution ID before changing app resources:
 
