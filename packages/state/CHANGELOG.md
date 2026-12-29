@@ -1,5 +1,36 @@
 # @notation/state
 
+## 0.41.0
+
+### Minor Changes
+
+- a4fa6f9: For a short time after an update, `plan` and `deploy` ignore a field that the provider still returns with its old value. They used to report it as drift. SQS, for example, can return the old value for up to a minute.
+- a4fa6f9: `plan`, `deploy`, `destroy` and `watch` have new output. A plan shows each changed field with its old and new value, says what happens to the old copy of a replaced resource, and lists changes that lose data last. A deploy shows one row for each change, says what it waits for, and ends with the result and the public URLs. An error appears once, with the call that failed and the place in your code.
+
+  `notation status` lists what is deployed, from the saved state.
+
+  `notation plan` works before the state store exists.
+
+  `deployApp` and `destroyApp` return the result of the run. The JSON events have a time, and `reconciler.resource.finished` and `reconciler.run.finished` say what happened to each resource and to the whole run. Plan nodes have `changes` and `group`, and a resource class can set `publicUrls`.
+
+### Patch Changes
+
+- 72038fd: A failed delete keeps the resource in state. TypeScript providers can throw `ResourceDeletionRefusedError` when the provider definitely rejected a delete. If a read confirms the instance is still there, Notation clears the mark for that attempt.
+
+  After an interrupted delete, plan treats provider-assigned IDs and computed outputs as uncertain. Deploy checks readable resources marked `pendingDelete` before reusing outputs, including through `~state`, even with drift detection off.
+
+  If a replacement loses its reply and lookup returns the original key, Notation keeps both sets of dependencies so destroy can still remove resources in order. Switching engines preserves extra fields on resource records.
+
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [805b6ea]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+  - @notation/resource@0.41.0
+
 ## 0.40.0
 
 ### Patch Changes

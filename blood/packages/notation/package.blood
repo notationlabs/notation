@@ -1,5 +1,5 @@
 Package {
     name: "notation"
-    version: "0.40.0"
+    version: "0.41.0"
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

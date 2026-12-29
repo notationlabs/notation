@@ -1,5 +1,14 @@
 # @notation/dashboard
 
+## 0.41.0
+
+### Patch Changes
+
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+  - @notation/state@0.41.0
+
 ## 0.40.0
 
 ### Patch Changes
