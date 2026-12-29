@@ -204,15 +204,23 @@ priv fn referenced(resource: notation.Resource) -> Vec<Record> needs { FrontEnd,
     out
 }
 
+priv enum ApplyPass {
+    First
+    Full(bool)
+    Repair
+}
+
 /// Returns true if the step made a new instance.
 priv fn apply(
     resource: notation.Resource,
     wanted: notation.Manifest,
     options: DeployOptions,
     evaluation: Evaluation,
-    full: bool,
-    just_created: bool,
+    pass: ApplyPass = .First,
 ) -> bool needs { Tools } fails { EngineError, PlanError } {
+    let full = pass is .Full(_)
+    let just_created = pass is .Full(true)
+    let repair = pass is .Repair
     let placeholder = !evaluation.exclude.is_empty()
     let before = read_before(resource)?
     let previous = before.record
@@ -311,6 +319,9 @@ priv fn apply(
             return took_over
         }
         if change.decision.updates() {
+            if repair {
+                check_repair_values(resource.id, params, before_write(record, change))?
+            }
             if update(resource, record, config, params, change)? {
                 return took_over
             }
@@ -323,6 +334,9 @@ priv fn apply(
             change.decision = .DriftRecreate
             decision(resource, .DriftRecreate, [], .None, placeholder)
         }
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
+        }
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
         } else {
@@ -330,7 +344,7 @@ priv fn apply(
                 assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
                 FrontEnd.check(resource, params, placeholder)?
             }
-            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over, options, evaluation)?
+            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over || repair, options, evaluation)?
         }
         took_over = true
     }
