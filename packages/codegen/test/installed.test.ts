@@ -80,15 +80,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/hyperdrive/config": [
     "TS2307 Cannot find module 'src/api/hyperdrive'",
   ],
-  "cloudflare/pipelines/pipeline": [
-    "TS2307 Cannot find module 'src/api/pipelines'",
-  ],
-  "cloudflare/pipelines/sink": [
-    "TS2307 Cannot find module 'src/api/pipelines'",
-  ],
-  "cloudflare/pipelines/stream": [
-    "TS2307 Cannot find module 'src/api/pipelines'",
-  ],
   "cloudflare/r2/event-notification": [
     "TS2339 Property 'ruleId' does not exist",
   ],

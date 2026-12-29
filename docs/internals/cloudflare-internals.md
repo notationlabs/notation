@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,flagship,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,flagship,pipelines,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `Workflow`, and `AccessPolicy` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
 ## Workers
 
@@ -344,6 +344,25 @@ A repository blocks the delete of its namespace (`blocksDeleteOf`), so a replace
 `read` leaves out `updated_at` and `updated_by`. Writes to the app's flags also change `updated_at`.
 
 Cloudflare answers a delete with `409` while the latest uploaded version of a Worker binds the app. `delete` throws a `ResourceDeletionRefusedError` with Cloudflare's message, which names the Worker.
+
+## Pipelines
+
+`PipelinesStream` (`packages/cloudflare/src/resources/pipelines/pipelines-stream.ts`) can be updated, but not its name, jurisdiction or schema. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses each replace that `--override-loss-protection` doesn't allow, and `read` leaves out the three params.
+
+`create` lists the streams with the name first, and fails when one exists. Cloudflare's filter matches part of a name, and names are unique ignoring case, so `create` compares the whole name in lower case. It has no `find`. After a create with an unknown outcome, it looks for the name again, and records the stream that it finds.
+
+Cloudflare answers `500` to a create whose name a sink has, and makes no stream. It gives no reason, so `create` adds this possible cause to the message.
+
+`HttpEnabled`, `HttpAuthentication`, `CorsOrigins` and `WorkerBindingEnabled` are separate params, so that each has its own default. `update` sends all of them in a single `PATCH`, for two reasons:
+
+- Cloudflare replaces the whole `http` object, and refuses one without `enabled` or `authentication`. An object without `cors` removes the origins.
+- When two `PATCH` calls of a stream overlap, one can fail with `500`, or the change of the first can be lost.
+
+While HTTP is disabled, Cloudflare returns `false` for the authentication and no CORS origins, whatever it was sent. `deriveParams` refuses that config, because each deploy would find a difference and send an update.
+
+`Schema` is a union by `type`, in `stream-schema.ts`. Its objects are strict, because Cloudflare accepts a property that it doesn't know, such as a misspelled `required`. The schema leaves out `metadata_key` and `inferred`, whose effect isn't known, and `sql_name`, which Cloudflare doesn't use to read events or to name columns. The resource has no param for the stream's `format`, because its only type is `json`, and the effect of its other properties on delivery isn't known.
+
+`delete` turns the `1010` error of a stream that a pipeline uses into a `ResourceDeletionRefusedError`.
 
 ## Workers routes
 

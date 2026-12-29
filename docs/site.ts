@@ -323,6 +323,7 @@ export const deploy = {
             { label: "Artifacts", slug: "providers/cloudflare/artifacts" },
             { label: "D1", slug: "providers/cloudflare/d1" },
             { label: "KV", slug: "providers/cloudflare/kv" },
+            { label: "Pipelines", slug: "providers/cloudflare/pipelines" },
             { label: "Queues", slug: "providers/cloudflare/queues" },
             { label: "R2", slug: "providers/cloudflare/r2" },
             { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
