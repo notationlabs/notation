@@ -480,7 +480,7 @@ async function unfinishedStepReason(
   } catch {
     return undefined;
   }
-  return rollout.steps.find((step) => step.status !== "completed")?.reason;
+  return rollout.steps?.find((step) => step.status !== "completed")?.reason;
 }
 
 /**
