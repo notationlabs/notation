@@ -1773,14 +1773,16 @@ export async function* deleteRetiredOf(
 ): AsyncGenerator<any, void, any> {
   const session = yield* openStateSession(step, opts, resource);
   if (!session.node) return;
-  yield* deleteRetiredInstances(
+  const refused = yield* deleteRetiredInstances(
     step,
     opts,
     session,
     Resource,
-    "deploy",
+    indexes ? "destroy" : "deploy",
     indexes,
   );
+  // A partial destroy stops here. The current instance is in another region.
+  if (refused) throw refused.error;
 }
 
 export async function* warnUnregistered(

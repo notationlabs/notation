@@ -326,6 +326,25 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         expect(project.records()).toEqual(before);
         expect(refused.stderr).toContain(`--confirm-target ${west}`);
       }
+      if (state === "read") {
+        const before = project.records();
+        project.cloud.refuse = ({ name }) =>
+          name === "events DeleteEventBus"
+            ? {
+                status: 403,
+                body: JSON.stringify({
+                  __type: "AccessDeniedException",
+                  message: "delete refused",
+                }),
+              }
+            : undefined;
+        const refused = await run(project, "destroy", flags, { env: inEast });
+        expect(refused.code).toBe(1);
+        expect(project.records()).toEqual(before);
+        expect(clouds.east.inventory()).toEqual(["bus old"]);
+        expect(refused.stderr + refused.stdout).not.toContain("next deploy");
+        project.cloud.refuse = undefined;
+      }
       const target = missingOld ? ["--confirm-target", east] : [];
       const first = await run(project, "destroy", [...flags, ...target], {
         env: inEast,
