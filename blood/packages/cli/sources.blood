@@ -71,10 +71,15 @@ pub struct Revision {
 }
 
 pub shareable service Sources {
-    fn infisical() -> Infisical fails { EngineError }
     fn prefetch(source: Source) fails { EngineError }
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
     fn load(source: Source, revision: str) -> notation.Secret fails { EngineError }
+    /// Writes the value from `load` to the place that the source names. An
+    /// existing value stays, unless `overwrite` is true. `load` runs only if
+    /// its value is needed.
+    fn write(
+        source: Source, overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError }
 }
 
 /// A variable with a secret in it. It is empty if the variable isn't set.
@@ -89,7 +94,9 @@ priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError }
     id.text()
 }
 
-pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock } fails { EngineError } {
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs {
+    Progress, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock,
+} fails { EngineError } {
     let execution: str = source_execution()?
     let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex(Map.new<str, str>())
     defer drop_strings(move hashes)
@@ -100,10 +107,6 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
 
     fn prefetch(source: Source) fails { EngineError } {
         let _ = read_op(items, source, true) catch { problem => fail source.failure(problem) }
-    }
-
-    fn infisical() -> Infisical fails { EngineError } {
-        inf_client(env, auth)?
     }
 
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
@@ -160,6 +163,23 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
                 fail EngineError { message: "The value changed during deployment. Check who is updating it and run deploy again." }
             }
             value
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+    fn write(
+        source: Source, overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError } {
+        try {
+            if overwrite && source.kind != .Dotenv {
+                fail EngineError { message: "Only dotenv can overwrite an existing credential. Use an initial value for this destination." }
+            }
+            match source.kind {
+                .Dotenv => write_dotenv(source.field("path"), source.field("key"), overwrite) { load() }?,
+                .OnePassword => write_op(op_reference(source.field("reference"))?) { load() }?,
+                .Infisical => write_inf(inf_client(env, auth)?, source) { load() }?,
+                .Env => fail read_only(source),
+            }
         } catch {
             problem => fail source.failure(problem),
         }

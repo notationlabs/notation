@@ -81,15 +81,13 @@ priv struct StatelessRun {
 
 priv fn load_binding(
     wanted: notation.Manifest, mut run: StatelessRun, binding: std.json.Value,
-) -> notation.Secret needs { Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { EngineError } {
+) -> notation.Secret needs { Sources, Progress, std.sys.Random } fails { EngineError } {
     let input = binding.get("secret") ?? binding.clone()
     if binding.get_view("initialValue") is .Some(initial) {
         let ref = credential_of(input) ?? fail EngineError { message: "The deferred binding has no credential reference. Supply a deferred writer with GenerateSecret." }
         let resource = driver_source(wanted, ref.id)?
         let source = source_of(wanted, resource)?
-        let action = write_secret(source, false) { generate_secret(initial)? } catch {
-            problem => fail source.failure(problem),
-        }
+        let action = Sources.write(source, false) { try generate_secret(initial) }?
         decision(resource, action)
     }
     writer_input(input, run.sources, run.revisions, mut run.values)?
@@ -199,13 +197,13 @@ priv fn writer_only(wanted: notation.Manifest, resource: notation.Resource) -> b
 
 priv fn prepare_credential(
     wanted: notation.Manifest, resource: notation.Resource, source: Source, mut run: StatelessRun,
-) needs { Sources, std.sys.Random, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+) needs { Sources, std.sys.Random, Progress } fails { EngineError } {
     let deferred = deferred_writer(resource)
     let change = if resource.writer && !deferred {
         let input = initial_input(wanted, resource)?
-        write_secret(source, resource.params.contains("value")) {
-            writer_input(input, run.sources, run.revisions, mut run.values)?
-        } catch { problem => fail source.failure(problem) }
+        Sources.write(source, resource.params.contains("value")) {
+            try writer_input(input, run.sources, run.revisions, mut run.values)
+        }?
     } else { Decision.Noop }
     let version: Option<str> = .None
     if !deferred && !writer_only(wanted, resource) {

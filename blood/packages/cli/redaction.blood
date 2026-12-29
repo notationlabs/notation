@@ -29,7 +29,6 @@ pub layer Progress.Redacted: Progress needs { Progress, Credentials } {
 // Stateless drivers load values directly from Sources, bypassing the stateful
 // loader. Remember them before a driver can return them in a later error.
 pub layer Sources.Remembered: Sources needs { Sources, Credentials } {
-    fn infisical() -> Infisical fails { EngineError } { Sources.infisical()? }
     fn prefetch(source: Source) fails { EngineError } { Sources.prefetch(source)? }
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
         Sources.read(source, previous)?
@@ -38,5 +37,14 @@ pub layer Sources.Remembered: Sources needs { Sources, Credentials } {
         let value = Sources.load(source, revision)?
         Credentials.remember(value)
         value
+    }
+    fn write(
+        source: Source, overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError } {
+        Sources.write(source, overwrite) {
+            let value = load()
+            if value is .Ok(secret) { Credentials.remember(secret) }
+            value
+        }?
     }
 }

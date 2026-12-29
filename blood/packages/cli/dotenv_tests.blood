@@ -22,9 +22,9 @@ test "dotenv refuses an unignored destination without loading its input" {
         let temp = std.r#test.TempDir.with_prefix("env")?
         defer (move temp).close_quiet()
         let path = "${temp.path()}/.env"
-        let result = try write_dotenv(path, "KEY", false) { =>
+        let result = try write_dotenv(path, "KEY", false) {
             assert false
-            notation.Secret.new("unreachable")
+            .Ok(notation.Secret.new("unreachable"))
         }
         assert result.is_err()
         assert !std.sys.Fs.exists(path)?

@@ -86,10 +86,20 @@ priv fn read_stateless(
     }
 }
 
+priv fn written_value(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    wanted: notation.Manifest, id: str, input: std.json.Value,
+) -> notation.Secret needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+    if credential_of(input).is_none() { return generate_secret(input)? }
+    let reply = read_stateless(program, wanted, notation.value("input"))?
+    let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
+    notation.Secret.new(text)
+}
+
 priv fn stateless_exchange(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     wanted: notation.Manifest, request: std.json.Value,
-) -> std.json.Value needs { Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress } fails { EngineError } {
+) -> std.json.Value needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
     let response = read_stateless(program, wanted, request)?
     loop {
         if notation.at(response, "write").as_str() is .Some(id) {
@@ -97,15 +107,9 @@ priv fn stateless_exchange(
             if !writer.writer { fail EngineError { message: "Resource '$id' is read-only. Declare a credential writer for this destination." } }
             let input = initial_input(wanted, writer)?
             let source = source_of(wanted, writer)?
-            let action = write_secret(source, writer.params.contains("value")) {
-                if credential_of(input).is_some() {
-                    let reply = read_stateless(program, wanted, notation.value("input"))?
-                    let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
-                    notation.Secret.new(text)
-                } else {
-                    generate_secret(input)?
-                }
-            } catch { problem => fail source.failure(problem) }
+            let action = Sources.write(source, writer.params.contains("value")) {
+                try written_value(program, wanted, id, input)
+            }?
             response = read_stateless(program, wanted, notation.value(action))?
         } else {
             return response

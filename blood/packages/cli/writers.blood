@@ -54,20 +54,6 @@ priv fn generate_secret(input: std.json.Value) -> notation.Secret needs { std.sy
     notation.Secret.new(std.enc.base64_str(bytes, .UrlNoPad))
 }
 
-priv fn write_secret(
-    source: Source, overwrite: bool, load: () -> notation.Secret fails E,
-) -> Decision needs { Sources, std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
-    if source.kind == .Dotenv {
-        return write_dotenv(source.field("path"), source.field("key"), overwrite) { load()? }?
-    }
-    if overwrite { fail EngineError { message: "Only dotenv can overwrite an existing credential. Use an initial value for this destination." } }
-    match source.kind {
-        .OnePassword => write_op(op_reference(source.field("reference"))?) { load()? }?,
-        .Infisical => write_inf(Sources.infisical()?, source) { load()? }?,
-        .Env | .Dotenv => fail read_only(source),
-    }
-}
-
 priv fn writer_input(
     input: std.json.Value, sources: Map<str, Source>, revisions: Map<str, str>, mut values: Map<str, notation.Secret>,
 ) -> notation.Secret needs { Sources, std.sys.Random } fails { EngineError } {

@@ -1,6 +1,6 @@
 namespace notation.cli
 
-pub struct Infisical {
+priv struct Infisical {
     priv site: str
     priv token: notation.Secret
     priv expires: u64
@@ -172,10 +172,9 @@ priv fn read_inf(
     expanded
 }
 
-@inline
 priv fn write_inf(
-    client: Infisical, source: Source, load: () -> notation.Secret fails E,
-) -> Decision needs { std.sys.Process } fails { EngineError, E } {
+    client: Infisical, source: Source, load: () -> Result<notation.Secret, EngineError>,
+) -> Decision needs { std.sys.Process } fails { EngineError } {
     if find_inf(client, source, false)?.is_some() { return .Noop }
     let value = load()?
     if value.is_blank() { fail EngineError { message: "The initial value is blank. Supply a nonblank credential or generate random bytes." } }

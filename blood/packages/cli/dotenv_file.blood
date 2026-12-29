@@ -58,9 +58,8 @@ priv fn require_ignored(path: str) needs { std.sys.Process } fails { EngineError
 
 /// Sets `key` to the value from `load`, which runs only if the file needs it.
 /// The new text is staged in a private directory, which is also the lock.
-@inline
-priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> notation.Secret fails E) -> Decision
-    needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
+priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> Result<notation.Secret, EngineError>) -> Decision
+    needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError } {
     check_dotenv_key(key)?
     let before = dotenv_file(path)?
     let text = dotenv_text(path)?

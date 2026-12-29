@@ -9,7 +9,7 @@ test "a tracked local read reuses a missing revision but never loads a changed v
         source.params.insert("key", notation.value("KEY"))
         source.params.insert("path", notation.value(path))
         source.params.insert("track", notation.value("scrypt"))
-        provide { Sources.Live(std.sys.Env.snapshot()) } {
+        provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
             assert (try Sources.read(source, .None)).is_err()
             let old = Sources.read(source, .Some("last"))?
             assert old.text == "last" && old.warnings.len() == 1
@@ -23,7 +23,7 @@ test "a tracked local read reuses a missing revision but never loads a changed v
 }
 
 test "untracked env uses one execution ID and explicit versions need no value" {
-    provide { std.sys.Host } { provide { Sources.Live(std.sys.Env.snapshot()) } {
+    provide { std.sys.Host } { provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
         let source = Source { id: "test", kind: .Env, params: Map.new(), salt: "scope" }
         source.params.insert("key", notation.value("TEST_UNSET"))
         assert Sources.read(source, .None)?.text == Sources.read(source, .None)?.text
@@ -47,7 +47,7 @@ test "plans never register a loader and deploys accept only the current marker" 
         request.params.insert("path", notation.value(path))
         let loaders = std.sync.Shared.new_mutex(Map.new<str, Loader>())
         defer drop_loaders(move loaders)
-        provide { Sources.Live(std.sys.Env.snapshot()) } {
+        provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
             let marker = source_change(request, .Dotenv, loaders)?.output.get_cloned("value") ?? .Null
             assert (try load_marker(loaders, marker)).is_err()
             request.plan = false
@@ -59,4 +59,59 @@ test "plans never register a loader and deploys accept only the current marker" 
             assert load_marker(loaders, marker)?.expose() == "sample"
         }
     }
+}
+
+test "an environment variable and an existing remote credential can't be overwritten" {
+    provide { std.sys.Host } { provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
+        let source = Source { id: "test", kind: .Env, params: Map.new(), salt: "" }
+        for overwrite in [false, true] {
+            let result = try Sources.write(source, overwrite) {
+                assert false
+                .Ok(notation.Secret.new("unreachable"))
+            }
+            assert result.is_err()
+        }
+        source.kind = .Infisical
+        assert (try Sources.write(source, true) { .Ok(notation.Secret.new("unreachable")) }).err() is .Some(problem)
+            && problem.message.contains("Only dotenv can overwrite")
+    } }
+}
+
+/// The source `slow` ends its load only after `fast` has ended its own.
+priv layer Sources.Paired: Sources needs { std.sys.Clock } {
+    let loaded: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex(Vec.new<str>())
+    defer drop_names(move loaded)
+
+    fn prefetch(_source: Source) fails { EngineError } {}
+    fn read(_source: Source, _previous: Option<str>) -> Revision fails { EngineError } { Revision { text: "1" } }
+    fn load(source: Source, _revision: str) -> notation.Secret fails { EngineError } {
+        let waited: u64 = 0
+        while source.id == "slow" && !(std.sync.Shared.with_mutex(loaded) { mut ids => ids.contains("fast") }) {
+            if waited == 5000 { fail EngineError { message: "fast had to wait for slow" } }
+            waited += 1
+            std.time.sleep(std.time.millis(1))
+        }
+        std.sync.Shared.with_mutex(loaded) { mut ids => ids.push(source.id.clone()) }
+        notation.Secret.new("${source.id} ${std.sync.Shared.with_mutex(loaded) { mut ids => ids.len() }}")
+    }
+    fn write(
+        _source: Source, _overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError } {
+        let _ = load()?
+        .Create
+    }
+}
+
+priv fn drop_names(move names: std.sync.Shared<std.sync.Mutex<Vec<str>>>) {
+    std.sync.Shared.release_mutex(move names)
+}
+
+test "a value that a stateless app writes is hidden in later messages" {
+    provide { std.sys.Host } { provide { Sources.Paired, Cloud.Fake } {
+        provide { Credentials.Session([], true) } { provide { Sources.Remembered } {
+            let source = Source { id: "test", kind: .Dotenv, params: Map.new(), salt: "" }
+            let _ = Sources.write(source, false) { .Ok(notation.Secret.new("sample")) }?
+            assert Credentials.scrub("refused sample") == "refused [redacted]"
+        } }
+    } }
 }
