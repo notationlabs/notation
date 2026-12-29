@@ -60,41 +60,49 @@ priv fn rules(i: notation.Instance) -> Vec<std.json.Value> needs { notation.clou
     notation.items(list)
 }
 
-priv fn write(
-    i: notation.Instance,
-    rules: Vec<std.json.Value>,
-) needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let body = notation.cloudflare.object([("rules", notation.value(rules))])
-    let request = notation.cloudflare.r2_bucket.call(i, "PUT", PATH, body)?
-    let _ = notation.cloudflare.api(request)?
+@derive(Copy, Eq)
+priv enum Change {
+    Create
+    Update
+    Delete
 }
 
-priv fn save(i: notation.Instance, creating: bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let rule = to_rule(i)?
+priv fn save(i: notation.Instance, change: Change) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let rule = if change == .Delete { std.json.Value.Null } else { to_rule(i)? }
     let id = i.text("RuleId")
-    // PUT replaces every rule. After a missing bucket, start again with the current list.
+    // PUT replaces every rule. After a rejection, start again with the current list.
     for attempt in 0..notation.MAX_OPERATION_ATTEMPTS {
-        if attempt > 0 { notation.cloudflare.Client.wait(2000) }
+        let retry = attempt + 1 < notation.MAX_OPERATION_ATTEMPTS
+        let lag = change != .Delete && retry
         let list = rules(i) catch {
-            notation.Fault.NotFound(_) => continue,
-            fault => fail .Refused(fault.message()),
+            notation.Fault.NotFound(_) if lag => {
+                notation.cloudflare.Client.wait(2000)
+                continue
+            },
+            fault => fail if change == .Create { notation.Fault.Refused(fault.message()) } else { fault },
         }
         let others = [item.clone() for item in list if !is_rule(item, id)]
-        if creating && others.len() != list.len() {
+        let exists = others.len() != list.len()
+        if change == .Create && exists {
             fail .Refused("The bucket ${i.text("BucketName")} already has a lifecycle rule with the ID \"$id\". Give the rule another ID, or delete the existing rule and deploy again.")
         }
-        others.push(rule.clone())
-        write(i, others) catch {
-            notation.Fault.NotFound(_) => continue,
-            _ => ?,
+        if change == .Delete && !exists { return }
+        if change != .Delete { others.push(rule.clone()) }
+        let body = notation.cloudflare.object([("rules", notation.value(others))])
+        let request = notation.cloudflare.r2_bucket.call(i, "PUT", PATH, body)?
+        let written = notation.cloudflare.once(request, retry) catch {
+            notation.cloudflare.Failure { fault: .NotFound(_), .. } if lag => {
+                notation.cloudflare.Client.wait(2000)
+                continue
+            },
+            notation.cloudflare.Failure { fault, .. } => fail fault,
         }
-        return
+        if written.is_some() { return }
     }
-    fail .Refused("Cloudflare still cannot find bucket ${i.text("BucketName")} for lifecycle rule $id")
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
-    save(i, true)?
+    save(i, .Create)?
     Map.new()
 }
 
@@ -122,14 +130,9 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
 }
 
 pub fn update(i: notation.Instance, _changed: Vec<str>) needs { notation.cloudflare.Client } fails { notation.Fault } {
-    save(i, false)?
+    save(i, .Update)?
 }
 
 pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let id = i.text("RuleId")
-    let list = rules(i)?
-    let others = [item.clone() for item in list if !is_rule(item, id)]
-    if others.len() < list.len() {
-        write(i, others)?
-    }
+    save(i, .Delete)?
 }

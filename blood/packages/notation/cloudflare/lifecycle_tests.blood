@@ -673,6 +673,7 @@ test "KV key answers" {
         check_cases(name, [
             Case { op: .Create, replies: [ok(keys, "null")], result: "Refused" },
             Case { op: .Create, replies: [ok(keys, "[]")], result: "Refused" },
+            Case { op: .Create, replies: [free.clone(), refused("PUT $value", 429, 971), ok(keys, r#"[{"name":"k"}]"#)], result: "Refused" },
             Case { op: .Create, replies: [first.clone(), taken.clone()], result: "Refused" },
             Case { op: .Create, replies: [free.clone(), ok("PUT $value", "{}"), refused("GET $value", 404, 10009),
                 raw("GET $value", "old"), scenario(name).there[0].clone()], result: "ok" },
@@ -696,6 +697,7 @@ test "R2 lifecycle rule answers" {
         Case { op: .Update, replies: [ok(get, r#"{"rules":null}"#)], result: "Refused" },
         Case { op: .Create, replies: [empty.clone(), lag.clone(), mine.clone()], result: "Refused" },
         Case { op: .Update, replies: [empty, lag.clone(), changed, save], result: "ok" },
+        Case { op: .Delete, replies: [mine.clone(), refused(put, 429, 971), ok(get, r#"{"rules":[]}"#)], result: "ok" },
         Case { op: .Delete, replies: [mine, lag], result: "NotFound" },
     ])
 }
@@ -787,5 +789,18 @@ test "Container application answers" {
         Case { op: .Create, replies: [first.clone(), refused(post, 400, 1606), ok(post, app)], result: "ok" },
         Case { op: .Create, replies: [first, refused(post, 500, 1000)], result: "Unknown" },
         Case { op: .Delete, replies: [refused("DELETE $path/c1", 404, 1609)], result: "ok" },
+    ])
+}
+
+test "R2 bucket lock answers" {
+    let get = "GET $B/lock"
+    let put = "PUT $B/lock"
+    let free = ok(get, r#"{"rules":[]}"#)
+    let locked = scenario("R2 bucket lock").there[0].clone()
+    check_cases("R2 bucket lock", [
+        Case { op: .Create, replies: [free.clone(), refused(put, 429, 971), locked.clone()], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 404, 10006), locked], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 500, 10001)], result: "Unknown" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 200, 971), free, ok(put, "{}")], result: "ok" },
     ])
 }
