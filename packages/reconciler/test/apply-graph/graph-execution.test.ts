@@ -3,6 +3,7 @@ import { REDELIVERY_DELAY_BASE } from "@notation/durable/runtime";
 import {
   resource,
   ResourceAlreadyExistsError,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
@@ -228,7 +229,7 @@ describe("apply graph", () => {
   });
 
   it.each([false, true])(
-    "after a delete error, replaces the bus if it is gone, and keeps it if not (gone: %s)",
+    "restores the rule only after a confirmed refusal (lost reply: %s)",
     async (gone) => {
       const live = new Map<string, any>();
       const calls: string[] = [];
@@ -265,8 +266,11 @@ describe("apply graph", () => {
         },
         delete: async (key: any) => {
           if (failDelete && key.name === "bus") {
-            if (gone) live.delete(key.name);
-            throw new Error("delete bus failed");
+            if (gone) {
+              live.delete(key.name);
+              throw new Error("delete bus failed");
+            }
+            throw new ResourceDeletionRefusedError("delete bus failed");
           }
           live.delete(key.name);
           calls.push(`delete ${key.name}`);
@@ -304,15 +308,14 @@ describe("apply graph", () => {
       resources.splice(0, 2, ...declare("/new/"));
       failDelete = true;
       const second = runtime.run("deploy-2");
-      if (gone) await second;
-      else await expect(second).rejects.toThrow("delete bus failed");
+      await expect(second).rejects.toThrow("delete bus failed");
       expect(calls).toEqual(
-        gone
-          ? ["delete rule", "create bus", "create rule"]
-          : ["delete rule", "create rule"],
+        gone ? ["delete rule"] : ["delete rule", "create rule"],
       );
-      expect(live.get("bus").path).toBe(gone ? "/new/" : "/");
-      expect((await runtime.state.get("bus"))?.pendingDelete).toBeUndefined();
+      expect(live.get("bus")?.path).toBe(gone ? undefined : "/");
+      expect(Boolean((await runtime.state.get("bus"))?.pendingDelete)).toBe(
+        gone,
+      );
       runtime.close();
     },
   );

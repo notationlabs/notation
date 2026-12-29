@@ -9,6 +9,7 @@ import {
   onlyReplaceChanges,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   validateValues,
   type BaseResource,
@@ -38,7 +39,7 @@ import {
   guardChanges,
   omitCredentials,
   paramsWithoutChange,
-  isOutcomeUnknown,
+  PendingAttemptsExhaustedError,
   placeholderParamsBlocker,
   readDriftOperation,
   readRemoteOperation,
@@ -693,11 +694,16 @@ async function operation(
     );
     return { output: output ?? {}, ...(problem && { problem }) };
   } catch (error) {
+    const uncertain =
+      (request.op === "delete" && !ResourceDeletionRefusedError.is(error)) ||
+      ResourceCreationUnknownError.is(error) ||
+      (error instanceof PendingAttemptsExhaustedError &&
+        error.pending.callbackContext !== undefined);
     const fault = ResourceNotFoundError.is(error)
       ? "not-found"
       : ResourceAlreadyExistsError.is(error)
         ? "exists"
-        : isOutcomeUnknown(error)
+        : uncertain
           ? "unknown"
           : "refused";
     return {

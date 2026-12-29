@@ -1,5 +1,21 @@
 namespace notation.cli
 
+test "a stale missing read after a refused delete cannot orphan a child" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [link("parent")])]
+        assert settle(app) == ""
+        refuse_keys(["child"])
+        let world = Lab.world()
+        world.lag = 1
+        Lab.put(world)
+        let failure = run_destroy(app)
+        assert Lab.world().records.len() == 2
+        assert Lab.world().things.len() == 2
+        assert failure.contains("cannot delete child")
+    }
+}
+
 test "a changed type stops deploy before writes and destroy uses the recorded type" {
     provide { Simulation } {
         Lab.put(World {})

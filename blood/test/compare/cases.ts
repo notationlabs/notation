@@ -210,7 +210,7 @@ export function generate(seed: number): Step[] {
   return steps;
 }
 
-// A read shows that the instance is gone, so the deploy has to finish.
+// The other engine must recover even when the reply never arrived.
 function lostDeletes({ int, name, edge }: Choices): Step[] {
   const root: Item = {
     id: name(),
@@ -226,9 +226,15 @@ function lostDeletes({ int, name, edge }: Choices): Step[] {
     {
       app: int(2) ? [{ ...root, path: "/new" }, reader] : [root],
       fault: "lost delete",
+      retryWithOther: true,
       switch: Boolean(int(2)),
     },
-    { app: [], fault: "lost delete", switch: Boolean(int(2)) },
+    {
+      app: [],
+      fault: "lost delete",
+      retryWithOther: true,
+      switch: Boolean(int(2)),
+    },
   ];
 }
 

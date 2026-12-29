@@ -249,8 +249,7 @@ export async function run(
       gate = rendezvous(app, fault === "kill" ? at : app.length);
     }
     // The deploy finds out what happened, and finishes.
-    const recovers =
-      fault === "lost delete" || (fault === "lost" && app[0]?.type === "found");
+    const recovers = fault === "lost" && app[0]?.type === "found";
     let stop: Interruption | undefined;
     const start = runtime.events.length;
     try {
@@ -270,7 +269,9 @@ export async function run(
             ? "simulated process crash"
             : fault === "lost"
               ? "lost create reply"
-              : "injected refusal",
+              : fault === "lost delete"
+                ? "lost delete reply"
+                : "injected refusal",
         )
       ) {
         throw error;

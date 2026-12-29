@@ -4,6 +4,10 @@
  * ship today, and generic shapes that no shipped type forms yet. Each runs
  * through a durable deploy against the cloud of `fake-cloud.ts`.
  */
+import {
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -2941,6 +2945,54 @@ it.each(["remove", "replace"])(
       expect((await runtime.state.get("a"))?.pendingDelete).toBe(true);
       await runtime.nextProcess("edit", table("2"));
       expect(world.live.get("a")?.value).toBe("2");
+    } finally {
+      runtime.close();
+    }
+  },
+);
+
+it.each(["missing", "present"])(
+  "keeps a failed delete when the next read is stale (%s)",
+  async (stale) => {
+    let deleting = false;
+    const world = defineWorld(real, {
+      before(op, id) {
+        if (id !== "child") return;
+        if (op === "delete") {
+          deleting = true;
+          if (stale === "missing") {
+            throw new ResourceDeletionRefusedError("delete failed");
+          }
+          throw new Error("delete failed");
+        }
+        if (deleting && op === "read" && stale === "missing") {
+          throw new ResourceNotFoundError(id);
+        }
+      },
+      after() {},
+    });
+    const runtime = createRuntime({ registry: world.registry });
+    const app = () =>
+      world.declare(
+        [
+          { id: "parent", type: "Bucket", deps: [] },
+          { id: "child", type: "Bucket", deps: [n("parent")] },
+        ],
+        {},
+      );
+    try {
+      await runtime.deploy("old", app());
+      await expect(runtime.destroy("remove", app())).rejects.toThrow(
+        "delete failed",
+      );
+      expect(world.live.has("parent")).toBe(true);
+      expect((await runtime.state.get("child"))?.pendingDelete).toBe(true);
+      if (stale === "present") {
+        // The provider finishes the timed-out delete after destroy returns.
+        expect(world.live.delete("child")).toBe(true);
+        await runtime.nextProcess("restore", app());
+        expect(world.live.has("child")).toBe(true);
+      }
     } finally {
       runtime.close();
     }

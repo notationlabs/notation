@@ -69,8 +69,7 @@ priv struct ProviderReply {
 priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider, State } fails { notation.Fault } {
     let answer = run_operation(notation.value(request)) catch {
         EngineError { message, .. } => {
-            // Losing the process after a create leaves its outcome uncertain.
-            if request.op == "create" {
+            if request.op == "create" || request.op == "delete" {
                 fail .Unknown(message)
             }
             fail .Refused(message)

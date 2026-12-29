@@ -212,8 +212,8 @@ export type UpdateResourceParams = ResolvedResourceParams & {
 export type DeleteResourceParams = ResourceOperationBaseParams & {
   remove: RemoveState;
   /**
-   * Runs when the delete failed and the resource is still there, before the
-   * operation throws the error of the delete.
+   * Runs after an explicit refusal and a read that found the instance,
+   * before the operation rethrows the refusal.
    */
   keep?: () => AsyncGenerator<unknown, void, unknown>;
   /** The params in the record, which the read after a failed delete gets. */

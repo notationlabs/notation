@@ -137,6 +137,7 @@ test(
               lookups++;
             } else if (step.fault === "lost delete") {
               lostDeletes++;
+              retries++;
             } else if (step.fault) {
               retries++;
             }

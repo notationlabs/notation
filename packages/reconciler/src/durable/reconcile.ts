@@ -1266,38 +1266,22 @@ function uncertainUpdate(
  * the record. An edit would normally update without reading. Make it check
  * whether the instance exists, even with drift detection off.
  */
-async function* markDeleting(session: RecordedSession, resource: BaseResource) {
+async function* markDeleting(
+  session: RecordedSession,
+  resource: BaseResource,
+  deleting = true,
+) {
   const { node } = session;
+  // A refusal of this attempt cannot settle an earlier delete.
   if (!resource.read || node.pendingDelete || isCreatingRecord(node)) return;
   yield* session.persist(
     {
       ...toPersistedState(node, node.dependsOn ?? []),
       // Keep the list left by deleteRetiredInstances.
       retired: undefined,
-      pendingDelete: true,
+      pendingDelete: deleting || undefined,
     },
-    "deleting",
-  );
-}
-
-/**
- * Clears the mark of `markDeleting`, or one that an earlier process left,
- * after a delete that failed and left the resource as it was.
- */
-async function* clearDeleting(
-  session: RecordedSession,
-  resource: BaseResource,
-) {
-  const { node } = session;
-  if (!resource.read || isCreatingRecord(node)) return;
-  yield* session.persist(
-    {
-      ...toPersistedState(node, node.dependsOn ?? []),
-      // As in `markDeleting`.
-      retired: undefined,
-      pendingDelete: undefined,
-    },
-    "not-deleted",
+    deleting ? "deleting" : "not-deleted",
   );
 }
 
@@ -1330,7 +1314,7 @@ async function* deleteForReplace(
     emit: durableEmitter(deleteStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
     remove: session.remove,
-    keep: () => clearDeleting(session, shared.resource),
+    keep: () => markDeleting(session, shared.resource, false),
     recordedParams: session.node.params,
   });
 }
@@ -1681,7 +1665,7 @@ export async function* deleteResource(
         : session.remove,
       keep: async function* () {
         writing = true;
-        yield* clearDeleting(session, resource);
+        yield* markDeleting(session, resource, false);
         writing = false;
       },
       recordedParams: node.params,
