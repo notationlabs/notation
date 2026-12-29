@@ -134,3 +134,39 @@ describe("a new app", () => {
     expect(plan.stderr).toMatch(/infra\/api\.blood:\d+/);
   });
 });
+
+test("the Cloudflare quickstart replaces the starter and plans without Node", async () => {
+  const orders = join(dir, "orders");
+  const created = await run("notation", ["new", "orders"], dir);
+  expect(created.code, created.stderr).toBe(0);
+  const guide = await readFile(
+    join(root, "blood/docs/providers/cloudflare/overview.md"),
+    "utf8",
+  );
+  const quickstart = guide.split("## Quickstart")[1]!.split("### Call")[0]!;
+  const files = [
+    "infra/api.blood",
+    "runtime/todos.blood",
+    "shared/todos.blood",
+    "todos_tests.blood",
+  ];
+  expect(quickstart).toContain(`rm ${files.join(" ")}`);
+  for (const file of files) {
+    await rm(join(orders, file));
+  }
+  for (const [, file, code] of quickstart.matchAll(
+    /^```blood \[(.+?)\]\n([\s\S]+?)^```/gm,
+  )) {
+    await writeFile(join(orders, file!), code!);
+  }
+  env.CLOUDFLARE_ACCOUNT_ID = "test";
+  const plan = await run("notation", ["plan", "--json"], orders);
+  expect(plan.code, plan.stderr).toBe(0);
+  expect(changes(JSON.parse(plan.stdout).nodes)).toEqual([
+    "create orders-cache",
+    "create orders-receipts",
+    "create worker:status",
+    "create worker:status:code",
+    "create worker:status:subdomain",
+  ]);
+});

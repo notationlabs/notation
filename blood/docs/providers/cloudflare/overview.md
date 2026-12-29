@@ -9,7 +9,8 @@ The quickstart below deploys a Worker, a KV namespace, and an R2 bucket from a n
 | Prerequisite | Requirement |
 | :--- | :--- |
 | Blood | Version 0.0.23 with a C compiler on your `PATH` |
-| Node.js | Version 22.13 or newer for [TypeScript features](../../cli/overview.md#nodejs-companion-features) |
+| WebAssembly linker | Install LLVM's `wasm-ld` and put it on your `PATH` |
+| curl | Version 8.3 or newer for live calls |
 | Git | Used during state setup to confirm `.env` is ignored |
 | Subdomain | A `workers.dev` subdomain under **Workers & Pages** in the Cloudflare dashboard |
 | R2 subscription | Enabled under **Storage & databases > R2 > Overview** when deploying R2 buckets |
@@ -57,7 +58,13 @@ notation new orders
 cd orders
 ```
 
-Replace the generated source files with an R2 bucket, a KV namespace, and a Worker that reads both from `notation.cloudflare.Env`:
+The new folder contains an AWS example. In this fresh project, remove its four example files. Leaving `infra/api.blood` in place defines `orders.infra` twice.
+
+```sh [Terminal]
+rm infra/api.blood runtime/todos.blood shared/todos.blood todos_tests.blood
+```
+
+Keep the package and workspace files. Replace `main.blood` and add the other three files below.
 
 ::code-group
 
@@ -89,7 +96,7 @@ pub fn status(id: str) -> orders.OrderStatus
     let receipt = notation.cloudflare.r2_get("RECEIPTS", "$id.json")?
     let limits = notation.cloudflare.json<orders.Limits>("CONFIG")?
     orders.OrderStatus {
-        order_id: id,
+        order_id: id.clone(),
         cached,
         has_receipt: receipt.is_some(),
         max_items: limits.max_items,
@@ -142,15 +149,17 @@ Include `notation.Infra.app()` and `notation.Infra.stage()` in explicit KV title
 
 ### Preview and deploy
 
-Compile locally, preview the changes, and deploy the `dev` stage:
+Preview the five resources locally with `notation plan`. The [simulator](../../cli/sim.md#simulator-boundaries) cannot run this handler's R2 read.
+
+Choose [shared state](../../core/state.md) **before the first live deploy** if a colleague will deploy this stage. Otherwise keep the local database in `.notation/workflows.db`. Changing the store later does not transfer the records.
+
+Build the Worker, check the live plan and deploy the `dev` stage. The live commands also build the Worker, so you can skip the separate compile once you have checked your toolchain.
 
 ```sh [Terminal]
 notation compile
 notation plan --live
 notation deploy --live
 ```
-
-Deploy records the resources in `.notation/workflows.db`. Keep this file, or use a [shared store](../../core/state.md) to deploy from several machines.
 
 ### Call the Worker
 

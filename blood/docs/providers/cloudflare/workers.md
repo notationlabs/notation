@@ -41,7 +41,7 @@ pub fn orders(id: str) -> orders.OrderSummary
     let limits = notation.cloudflare.json<orders.Limits>("LIMITS")?
     let signing_key = notation.cloudflare.store_secret("WEBHOOK_SECRET")
     orders.OrderSummary {
-        order_id: id,
+        order_id: id.clone(),
         cached,
         has_receipt: receipt.is_some(),
         max_items: limits.max_items,
