@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 
 export type CloudRequest = {
   /** The call, such as `sqs CreateQueue` or `POST /queues`. */
@@ -327,7 +328,13 @@ export class FakeCloud {
       `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
     if (target === "CreateQueue") {
       const url = address(input.QueueName);
-      if (this.sqs.has(url)) {
+      const existing = this.sqs.get(url);
+      if (existing) {
+        // SQS returns the existing URL on an identical create. Both engines
+        // must check GetQueueUrl before claiming it.
+        if (isDeepStrictEqual(existing, input.Attributes ?? {})) {
+          return json({ QueueUrl: url });
+        }
         return awsError(
           "com.amazonaws.sqs#QueueNameExists",
           "A queue already exists with the same name and a different value.",
