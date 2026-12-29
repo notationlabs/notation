@@ -72,7 +72,7 @@ Pass `--no-drift-detection` to skip live `read` checks for resources whose desir
 notation deploy --stage prod --live --no-drift-detection
 ```
 
-Deploy still creates missing resources, applies parameter updates, reads newly created resources to confirm required outputs, and refreshes credential sources.
+Deploy still applies parameter changes, reads new resources to confirm required outputs and refreshes credential sources. It also finishes pending reads and checks [interrupted deletes](../core/recovery.md#interrupted-deletes). It can miss an out-of-band deletion until you enable drift detection again.
 
 ## Interrupted deploys
 
@@ -109,7 +109,9 @@ Whether triggered by `--replace` or an immutable parameter change, Deploy replac
 - **Create-first** – Creates the replacement first, updates dependents, and deletes the retired instance at the end of the deploy.
 - **Delete-first** – Deletes blocking dependents and the current instance before creating the replacement.
 
-Resources with generated physical names replace create-first. So do resources with `create_first`, such as a KV value, when a changed parameter forces the replacement. With only `--replace`, their key stays the same, so they replace delete-first, as do all others.
+A generated physical name lets Notation create the replacement first, even with `--replace`. For a type without a generated name, `create_first` allows creation first only when a parameter forces the replacement. For example, changing a KV key creates the new key first. Forcing replacement at the same key deletes the old value first, even if you also edit the value.
+
+**Check access to credentials before replacing a resource.** An update can reuse an unchanged binding. A new instance needs its value again. The same applies to each dependent that Notation must delete and recreate. See [Credentials for replacements](../core/secrets.md#credentials-for-replacements).
 
 ### Loss protection
 

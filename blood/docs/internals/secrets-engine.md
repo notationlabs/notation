@@ -2,27 +2,9 @@
 
 Notation Deploy keeps plaintext secrets out of state records, plan output, and error messages by exchanging versioned `$$credential` markers between the planner, source sessions, and provider calls. Reusable credential sources and one-time issued tokens share the same marker format implemented in `blood/packages/cli/tokens.blood` and `blood/packages/cli/credentials.blood`.
 
-```mermaid [credential lifecycle]
-sequenceDiagram
-  participant Engine as Blood engine
-  participant Session as Credentials.Session
-  participant Sources as Sources.Live
-  participant Cloud as Cloud provider
-  Engine->>Session: prefetch independent sources
-  Session->>Sources: fetch 1Password items
-  Engine->>Session: read source
-  Session->>Sources: read revision
-  Sources-->>Session: revision and warnings
-  Session-->>Engine: public params, revision and credential marker
-  Note over Engine: Only deploys load values for writes
-  Engine->>Session: load changed marker
-  Session->>Sources: verify revision and load value
-  Sources-->>Session: plaintext value
-  Session-->>Engine: plaintext value
-  Engine->>Cloud: send request copy
-  Cloud-->>Engine: fault (if rejected)
-  Engine->>Session: scrub the message
-```
+A source read gives the engine a revision and a marker. An update can inherit an unchanged binding. A replacement needs the secret itself, so the planner can ask for the value even if the revision matches state.
+
+For a definite replacement, `make_plan()` checks the bindings of the replacement and its dependents that must be recreated. Under the deployment lock, `deploy_locked()` checks those sources before starting jobs. If a source needs an output from a new or replaced instance, the engine defers the load until the output is available. For a replacement discovered during apply, `delete_blockers()` checks the affected dependents before deleting them.
 
 ## Credential markers and source session
 
@@ -34,12 +16,12 @@ For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an 
 | :--- | :--- |
 | `prefetch` | Batches independent sources before planning or applying |
 | `read` | Validates source params, reads revision metadata, and returns markers and warnings |
-| `load` | Redeems a versioned marker for its plaintext value during a deploy write |
+| `load` | Loads a value for a replacement check or a provider write |
 | `pass` | Sends an explicit `--credential` target to a graph provider and returns its marker |
 | `bind` | Passes a native token value to a graph provider before writing a consumer |
 | `reveal` | Reads a held graph-provider credential value when a native resource binds it |
 
-The CLI creates a fresh execution ID for each session. In `source_change.blood`, a deploy registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. If several resources need the same source at the same time, one load runs and all of them get its result. Loads of different sources run at the same time. Plans cannot register loaders. The TypeScript provider session keeps its own loaders for source classes.
+The CLI creates a fresh execution ID for each session. In `source_change.blood`, the engine registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. If several resources need the same source at the same time, one load runs and all of them get its result. Loads of different sources run at the same time. The TypeScript provider session keeps its own loaders for source classes.
 
 `apply_source()` checks the lock before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
 
@@ -81,7 +63,7 @@ priv fn changed_tokens(value: std.json.Value, old: std.json.Value, mut out: Vec<
 
 During apply, `obtain_token()` returns the existing marker when `Credentials.held()` is true or the producer is a credential source. Otherwise it calls `State.confirm()`, invokes `issue()`, immediately writes the updated marker to state, and emits rotate lifecycle events. `obtain_credentials()` binds native token values into graph providers via `op: "bind"` when a graph resource consumes a native token.
 
-A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, finds completed units whose `record.params` differ after `set_versions()`, and re-applies those units with `detect_drift: false` – even when the job that triggered the rotation failed.
+A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, refreshes consumers with older versions and follows their readers in dependency order. This runs even when the job that triggered the rotation failed. A failed repair blocks dependent readers. Independent repairs continue. A repair can restore a deleted dependent using a held value, but cannot rotate another token.
 
 ## The type of a credential value
 

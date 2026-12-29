@@ -132,6 +132,7 @@ export type UnknownAfterApply = typeof UNKNOWN_AFTER_APPLY;
 
 These sources produce `{ "$unknown": "after-apply" }` during planning:
 
+- **Interrupted deletes** – Provider-assigned keys and computed outputs can change if deploy recreates the instance.
 - **Updated dependencies** – Outputs that an update can change. This includes parameters that the dependency's `read` returns, as the provider can return another value than the one sent. Outputs that only a replacement changes stay known.
 - **Uncreated or replaced dependencies** – `OutputRef` and `Derived` values pointing to a dependency being created, replaced, or lacking a required output in state.
 - **Generated physical names** – Every `physicalName` parameter on a resource being created or replaced.

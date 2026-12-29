@@ -166,7 +166,7 @@ function pick(
 
 Intersecting with `pick` prevents false drift when `read` omits a param or returns provider defaults for unset fields.
 
-**A resource that is gone gets new outputs.** Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
+**A resource that is gone gets new outputs.** The planner also uses `outputsAfterRecreate` for a record with `pendingDelete` because even its provider-assigned key may change. Deploy creates it again with its recorded names, after a `drift-recreate`. `outputsAfterRecreate` keeps only the params that a replace alone changes, and every param of a type with no `read`. Each other output, and the version of each credential, is unknown. The resource is also in `renewed`, so plan treats a replace of a dependent that takes such an output as certain.
 
 **A cycle's placeholder is read before an update too.** Deploy's first node reads a placeholder for drift whatever it decides, as the other members refer to it. If the read finds the placeholder gone, or with drift that only a replace can repair, deploy creates it again before any update. So plan reads a placeholder that it would update, and shows that `drift-recreate` or `drift-replace`, with the differences of both. Other drift of a placeholder with a known update does not show, as deploy repairs it in a later deploy.
 
@@ -184,6 +184,8 @@ Such a `drift-replace` is only possible, so plan handles it like any other possi
 A param that is unknown only in part counts as unknown. So plan can show a replace that another change in the same param rules out.
 
 ### Credential Planning
+
+For a definite replacement, `createPlan` checks source values for the replacement and the dependents that must be recreated. It skips a source if it depends on a resource that deploy will create or replace. A possible replacement alone does not require a load.
 
 For each kept resource (`noop`, `update`, or `drift-update` per `keepsResource`) with a non-`"creating"` record, `createPlan` calls `mintedCredentials` (`packages/reconciler/src/unobtainable-credential.ts`) to compute `rotates`:
 
@@ -217,7 +219,7 @@ At the end of all units, `throwIfUnobtainable(unobtainable, identified)` throws 
 For a cycle in which another member is not a `noop`, `createPlan` plans the placeholder again at its `full-decide` node, before the resources outside the cycle that need it:
 
 - **Replaced output invalidation** – When `planResource` plans a replaced resource, it resets `resource.setOutput(null as any)`. It also replaces `physicalName` params with `unknownNames(resource)`.
-- **Placeholder re-evaluation** – A placeholder that decided `noop` or `update` re-runs `planResource(placeholder, cycle, false)`, so its `PlanNode` sees the new outputs of the members instead of stale state.
+- **Placeholder re-evaluation** – For a placeholder with `noop`, `update` or `drift-update`, the planner evaluates the new outputs without repeating the drift read. It keeps the earlier drift if the update might disappear and combines the planned rotations from both passes.
 
 ## Delete Cascades
 

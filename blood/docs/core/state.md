@@ -22,7 +22,9 @@ Choose the store before the first live deploy. A new coordinator starts empty. I
 - **Start again in the shared store** – Remove the shared store from the config, run `notation destroy --live --stage <stage>` for the affected stage, add the store again and deploy. This deletes the resources and their data.
 - **Ignore an old database** – Move `.notation/workflows.db` aside only if none of its stages still manage live resources.
 
-If both have records of the stage, the command prints a warning and uses the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
+Plan checks when it reads the stage. Deploy and destroy check under the stage lock, so they see records left by the previous holder. Watch checks on each stateful deploy.
+
+If both stores have records for the stage, the command warns and uses only the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
 
 ### Managed Cloudflare store
 

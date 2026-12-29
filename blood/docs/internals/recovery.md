@@ -74,6 +74,8 @@ Before deleting a current instance that the provider can read, the engine saves 
 
 If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
 
+Direct references use the current instance. When `pendingDelete` is set, plan treats the outputs as if deploy might recreate the resource. A saved provider ID or computed output can change even when the resource's own parameters are unchanged.
+
 ## Pending updates and unfinished reads
 
 Before calling `Cloud.update()`, `update()` persists `pending_update` containing both the new `depends_on` list and the changed `fields`. Because the cloud may still be running either the old or new configuration after an interrupted update, `Record.current_edges()` returns the union of `depends_on` and `pending_update.depends_on`.

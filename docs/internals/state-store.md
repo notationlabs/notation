@@ -51,7 +51,7 @@ For either remote mode, `NodeDurableRuntime.open(opts, signal)` connects as foll
 
 `NodeDurableRuntime` stores either the SQLite handle or the `RemoteStoreRuntime` in `#connection`, exposes `this.clock = this.#runtime.clock` (so hold leases read store time rather than assuming the host clock matches a remote server), and closes `#connection` on `close()`.
 
-`withRuntime()` calls `NodeDurableRuntime.checkLocalCopy()` before it uses a remote store. It compares the records of the deployment in the local database, if the file exists, with those in the remote store (`packages/core/src/provisioner/local-copy.ts`).
+For shared state, `planApp()` calls `NodeDurableRuntime.checkLocalCopy()` before planning. For deploy and destroy, `withDeploymentHold()` runs the check after acquiring the lock, so a waiting command sees the previous holder’s writes. It compares the records of the deployment in the local database, if the file exists, with those in the remote store (`packages/core/src/provisioner/local-copy.ts`).
 
 Only a coordinator that checks the lock of a deployment has the path that ends in `/locked`. An older one refuses it, and the CLI asks the user to upgrade the store. A client that connects again during a deploy uses the same path, so it can't send its waiting writes to an older Worker.
 

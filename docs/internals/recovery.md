@@ -110,6 +110,8 @@ Before deleting a current instance that the provider can read, the engine saves 
 
 If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
 
+Direct references use the current instance. When `pendingDelete` is set, plan treats the outputs as if deploy might recreate the resource. A saved provider ID or computed output can change even when the resource's own parameters are unchanged.
+
 ## Unknown Update Outcomes
 
 An update can change the resource without its outcome being recorded, for example when the reply is lost or the process stops. So before each update, `applyAction` writes `pendingUpdate` to the record under `state:persist:<id>:updating`. It has the dependencies in the code of that update, and the names of the fields that the update sends. The record's `params` and `dependsOn` stay as they were. The write that records a successful update removes `pendingUpdate`.

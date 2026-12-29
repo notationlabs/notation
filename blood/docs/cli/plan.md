@@ -109,6 +109,8 @@ When an unchanged resource will mint or receive credentials, `plan` prints `~ ro
 
 ## Unknown post-apply values
 
+After an [interrupted delete](../core/recovery.md#interrupted-deletes), a resource can still have a record even though the provider deleted it. Plan treats its provider-assigned ID and computed outputs as unknown for direct readers. A dependent replacement can therefore be conditional. References to the previous state also stay unknown until deploy checks the resource.
+
 Values determined only during `notation deploy` – such as generated physical names, outputs of uncreated or replaced dependencies, and rotated credentials – appear as `{ "$unknown": "after-apply" }` in JSON output.
 
 When a replacement-forcing field is unknown before apply, pretty output notes that replacement is conditional:
@@ -121,6 +123,8 @@ When a replacement-forcing field is unknown before apply, pretty output notes th
 When drift touches a replacement-forcing field while other inputs are still unknown, `plan` prints `changed outside Notation, may force replacement`. Deploy then replaces the resource only if the resolved values match what was previously deployed.
 
 ## Replacement previews
+
+For a definite replacement, plan can load [credential values](../core/secrets.md#credentials-for-replacements) even if the revision has not changed. This includes credentials for dependents that must be recreated. A possible replacement alone does not trigger that check.
 
 `plan` labels each replacement as `create, then delete` (`+/-`) or `delete, then create` (`-/+`). It also lists retired instances from earlier replacements (`delete-retired`), cascaded dependent replacements, and broken dependent warnings:
 

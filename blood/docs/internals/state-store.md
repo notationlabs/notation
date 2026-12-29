@@ -81,7 +81,7 @@ In the same immediate transaction, `commit()` checks the execution ID, renews th
 
 ## Local records behind a shared store
 
-`main.blood` calls `check_local_copy()` (`local_copy.blood`) before a live command uses `State.Shared`. It reads the local database first, and asks the coordinator for its records only if the local database has some of the same deployment. `packages/core/src/provisioner/local-copy.ts` is its twin in TypeScript, which `withRuntime()` calls.
+For a shared store, `main.blood` calls `check_local_copy()` during plan. For deploy, watch and destroy, `run_locked()` in `interrupt.blood` checks under the lock using the current records. If only the local database has records for this app and stage, the command stops. If both have records, it warns and uses only the coordinator.
 
 ## Shared state and fake file store
 
