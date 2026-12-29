@@ -334,9 +334,9 @@ const silentLogger: ConstructorParameters<typeof WorkflowRunner>[1]["logger"] =
  * again with the same execution ID, after `abandon`.
  */
 function createHost() {
-  const database = createSqliteDb({
-    path: path.join(directory, "workflows.db"),
-  });
+  // A simulated crash clears credentials and stops delivery. Redelivery
+  // uses the same connection, so it needn't wait for a disk sync per step.
+  const database = createSqliteDb({ path: ":memory:" });
   let skew = 0;
   const sqlite = new SqliteRuntime(database, {
     clock: () => Date.now() + skew,
