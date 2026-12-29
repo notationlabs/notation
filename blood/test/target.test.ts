@@ -377,44 +377,47 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.holder()).toBeNull();
   });
 
-  test("accepts temporary credentials and preserves state on a refused delete", async () => {
-    await using project = await Project.create();
-    const token = "temporary-session-token";
-    const env = { AWS_SESSION_TOKEN: token, CI: "true" };
-    const tokens: unknown[] = [];
-    project.cloud.routeTo = (_, request) => {
-      tokens.push(request.headers["x-amz-security-token"]);
-      return undefined;
-    };
-    await project.ok(["deploy", "--live", "--no-compile", ...flags], {
-      app: bus,
-      env,
-    });
-    const before = project.records();
-    project.cloud.resetRequests();
-    const result = await run(project, "plan", [...flags, "--json"], { env });
-    expect(changes(JSON.parse(result.stdout).nodes)).toEqual([]);
-    expect(
-      requests(project).filter((name) => name.startsWith("sts ")),
-    ).toHaveLength(1);
-    project.cloud.refuse = ({ name }) =>
-      name === "events DeleteEventBus"
-        ? {
-            status: 403,
-            body: JSON.stringify({
-              __type: "AccessDeniedException",
-              message: "not authorized",
-            }),
-          }
-        : undefined;
-    const refused = await run(project, "destroy", flags, { env });
-    expect(refused.code).toBe(1);
-    expect(project.records()).toEqual(before);
-    expect(tokens.every((value) => value === token)).toBe(true);
-    expect(
-      JSON.stringify([refused, result, before, savedTarget(project)]),
-    ).not.toContain(token);
-  });
+  test.each(["AccessDeniedException", "ExpiredTokenException"])(
+    "accepts temporary credentials and preserves state on %s after STS",
+    async (reason) => {
+      await using project = await Project.create();
+      const token = "temporary-session-token";
+      const env = { AWS_SESSION_TOKEN: token, CI: "true" };
+      const tokens: unknown[] = [];
+      project.cloud.routeTo = (_, request) => {
+        tokens.push(request.headers["x-amz-security-token"]);
+        return undefined;
+      };
+      await project.ok(["deploy", "--live", "--no-compile", ...flags], {
+        app: bus,
+        env,
+      });
+      const before = project.records();
+      project.cloud.resetRequests();
+      const result = await run(project, "plan", [...flags, "--json"], { env });
+      expect(changes(JSON.parse(result.stdout).nodes)).toEqual([]);
+      expect(
+        requests(project).filter((name) => name.startsWith("sts ")),
+      ).toHaveLength(1);
+      project.cloud.refuse = ({ name }) =>
+        name === "events DeleteEventBus"
+          ? {
+              status: 403,
+              body: JSON.stringify({
+                __type: reason,
+                message: "the session cannot delete",
+              }),
+            }
+          : undefined;
+      const refused = await run(project, "destroy", flags, { env });
+      expect(refused.code).toBe(1);
+      expect(project.records()).toEqual(before);
+      expect(tokens.every((value) => value === token)).toBe(true);
+      expect(
+        JSON.stringify([refused, result, before, savedTarget(project)]),
+      ).not.toContain(token);
+    },
+  );
 
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();

@@ -353,7 +353,15 @@ describe("upgrading every built-in AWS type", () => {
       { lastOperation: "creating" },
       { needsRead: true },
       { lastOperation: "create" },
-    ] as const) {
+      { lastOperation: "update" },
+      { lastOperation: "update", needsRead: true },
+      { pendingUpdate: { fields: ["Description"], dependsOn: [] } },
+      {
+        retired: [
+          { config: {}, params: {}, output, dependsOn: [], retiredAt: "" },
+        ],
+      },
+    ] satisfies Partial<StateNode>[]) {
       const records = [record("id", type, output, state)];
       for (const operation of ["plan", "deploy", "destroy"] as const) {
         expect(refusal(operation, { records }).confirm).toBe(

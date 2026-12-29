@@ -133,12 +133,25 @@ test "the check knows the same AWS types as the provider" {
         let record = aws_record("id", "aws/$kind", "SourceArn", "arn:aws:events:us-east-1:222222222222:event-bus/other")
         for state in [Operation.Creating, .Create, .Update] {
             record.last_operation = state
-            record.needs_read = state == .Create
-            for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
-                assert outcome(check_of(operation, [record.clone()], WEST)).contains("--confirm-target $WEST")
-                assert outcome(check_of(operation, [record.clone()], OTHER, WEST)).contains("account 111111111111")
+            check_unlocated(record)
+            if state != .Creating {
+                record.needs_read = true
+                check_unlocated(record)
+                record.needs_read = false
             }
         }
+        record.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["Description"] })
+        check_unlocated(record)
+        record.pending_update = .None
+        record.retired = [Retired { config: Map.new(), params: Map.new(), output: record.output.clone(), depends_on: [], retired_at: "" }]
+        check_unlocated(record)
+    }
+}
+
+priv fn check_unlocated(record: Record) {
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        assert outcome(check_of(operation, [record.clone()], WEST)).contains("--confirm-target $WEST")
+        assert outcome(check_of(operation, [record.clone()], OTHER, WEST)).contains("account 111111111111")
     }
 }
 
