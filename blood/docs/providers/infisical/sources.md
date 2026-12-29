@@ -4,13 +4,7 @@ Read shared secrets from Infisical into Blood infrastructure during `--live` pla
 
 ## Install the client
 
-Install `@notation/infisical` alongside `@notation/cli` in your project's Node workspace:
-
-```sh [Terminal]
-@pm.add("@notation/infisical")
-```
-
-Notation Deploy loads `@notation/infisical` through the workspace client when running `--live` commands.
+Blood uses `curl` to reach Infisical. Install `@notation/infisical` alongside `@notation/cli` when a TypeScript graph or the shared state client uses this provider.
 
 ## Bind a shared secret
 
@@ -69,7 +63,7 @@ api.add_bindings([("WEBHOOK_SECRET", .StoreSecret(shared_key))])
 
 ## Authenticate
 
-`@notation/infisical` checks credentials in this fixed order during `plan` and `deploy`:
+The CLI checks credentials in this fixed order during `plan` and `deploy`:
 
 | Method | Environment variables |
 | :--- | :--- |

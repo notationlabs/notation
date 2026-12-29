@@ -321,4 +321,4 @@ Each Blood deploy identifies itself with `blood:<uuidv7>` in the hold row's `hol
 
 ### Shared state and stateless drivers
 
-When `notation.App.state` is set, `State.Shared` sends `records`, `lock`, `write`, `remove`, `renew`, and `unlock` requests to the coordinator with `curl`. An app with a pinned `url` and a token in an environment variable doesn't need `@notation/cli` for this. For any other token source, and to create a managed store, the CLI runs `@notation/cli state access` once and reads the address and the token from its output.
+When `notation.App.state` is set, `State.Shared` sends `records`, `lock`, `write`, `remove`, `renew`, and `unlock` requests to the coordinator with `curl`. A Blood app with a pinned `url` doesn't need `@notation/cli` for this. For the token of a TypeScript project, and to create a managed store, the CLI runs `@notation/cli state access` once and reads the address and the token from its output.

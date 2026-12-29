@@ -92,7 +92,7 @@ If `kept` is false, `commit()` raises `EngineError { stop: true }` so the engine
 
 ## Shared state and fake file store
 
-When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. It reads a token in an environment variable itself. For any other source, and to create a managed store during `deploy`, it runs the TypeScript CLI with `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker separately via `provision()`.
+When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. With a pinned `url` it loads the token with the `Sources` service. For a TypeScript project, and to create a managed store during `deploy`, it runs the TypeScript CLI with `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker separately via `provision()`.
 
 Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The token is in the environment of `curl` and the body in its input, so neither is in the list of processes.
 

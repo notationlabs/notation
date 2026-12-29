@@ -38,8 +38,8 @@ pub enum BuildMode {
 }
 
 /// An app in Blood. Its manifest has the params, with references to outputs.
-pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd, Provider needs {
-    Cloud, Progress, std.sys.Process, std.sys.Fs
+pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std.sys.EnvMap): FrontEnd, Provider needs {
+    Cloud, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {
         try {
@@ -80,9 +80,9 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd, Pr
     }
 
     fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
-        defer close_program(move program)
-        run_stateless(program, .Some(provider_graph(wanted)))?
+        provide { Sources.Live(env.clone()) } {
+            blood_stateless(wanted)?
+        }
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
@@ -138,7 +138,7 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
     }
 
     fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {
-        run_stateless(program, .None)?
+        run_stateless(.None) { question => ask_reporting(program, question)? }?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {

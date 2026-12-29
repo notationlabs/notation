@@ -3,7 +3,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { engines, expectSettled } from "./helpers/checks";
-import { Coordinator } from "./helpers/coordinator";
+import { Coordinator, token } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
 import { args, change, LEASE, setClock, small } from "./helpers/sleep";
 import { deliver, StateProxy } from "./helpers/state-proxy";
@@ -49,6 +49,24 @@ test("Blood sends few requests, and needs no TypeScript CLI", async () => {
     destroy: { lock: 1, remove: 5, unlock: 1 },
   });
 });
+
+test.each(["dotenv", "op"])(
+  "Blood reads the state token from %s",
+  async (source) => {
+    await using project = await Project.create(coordinator);
+    await project.write(".env", `TOKEN=${token}\n`);
+    const field = { id: "credential", value: token };
+    await project.write(
+      "item",
+      JSON.stringify({ id: "abc", version: 1, fields: [field] }),
+    );
+    await project.ok(args("deploy", "blood"), {
+      app: `${small} state-token=${source}`,
+      env: { ...alone.env, STATE_TOKEN: undefined, OP_SAMPLE: token },
+    });
+    await expectSettled(project, small);
+  },
+);
 
 describe.each(engines)("an old coordinator, with %s", (engine) => {
   test("is refused", async () => {

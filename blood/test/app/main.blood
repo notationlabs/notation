@@ -6,16 +6,25 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.N
     let edits = (std.sys.Env.var("INVENTORY") ?? "").split(" ")
     let app = notation.App {
         name: setting(edits, "app") ?? "inventory",
+        stateless: edits.contains("stateless"),
         default_stage: setting(edits, "default-stage") ?? "dev",
         typescript_cli: std.sys.Env.var("NOTATION_TYPESCRIPT_CLI") ?? "",
         state: if edits.contains("shared") {
-            .Some(notation.SharedState { url: "https://state.fake", token: .Env("STATE_TOKEN") })
+            .Some(notation.SharedState { url: "https://state.fake", token: state_token(edits) })
         } else {
             .None
         },
     }
     provide { notation.aws.Provider.Program, notation.cloudflare.Provider.Program, notation.Infra.Program(app) } {
         infra(edits)
+    }
+}
+
+priv fn state_token(edits: Vec<str>) -> notation.StateToken {
+    match setting(edits, "state-token") ?? "" {
+        "dotenv" => .Dotenv { path: ".env", key: "TOKEN" },
+        "op" => .OnePassword("op://test/api/credential"),
+        _ => .Env("STATE_TOKEN"),
     }
 }
 
@@ -40,6 +49,52 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("bound") {
+        let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
+            compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+            url: false, bindings: [("PAYMENT", .Secret(key))],
+        })
+        return
+    }
+    if edits.contains("tracked") {
+        let _ = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.dotenv(id: "file", key: "TOKEN", path: ".env", track: .Some(.Scrypt))
+        let _ = notation.env(id: "lazy", key: "MISSING", version: .Some("v1"))
+        return
+    }
+    if edits.contains("writers") {
+        if edits.contains("mixed") { notation.file("example", "package.blood") }
+        let input = notation.env(id: "input", key: "PAYMENT")
+        let token = notation.dotenv_secret(.Random(32), id: "generated", path: ".env", key: "RANDOM")
+        let _ = notation.dotenv_secret(.Initial(token), id: "copy", path: ".env", key: "COPY")
+        let _ = notation.dotenv_secret(.Value(input), id: "sync", path: ".env", key: "SYNC")
+        return
+    }
+    if edits.contains("inf") {
+        let options = notation.Infisical { id: "token", project_id: "project", environment: "dev", path: "web/", key: "API" }
+        if edits.contains("copy") {
+            let token = notation.infisical(options)
+            let _ = notation.dotenv_secret(.Value(token), id: "copy", path: ".env", key: "COPY")
+        } else if edits.contains("stateless") {
+            let _ = notation.infisical_secret(.Random(24), options)
+        } else {
+            let _ = notation.infisical(options)
+            let _ = notation.infisical(id: "other", project_id: "project", environment: "dev", key: "OTHER")
+        }
+        return
+    }
+    if edits.contains("op-read") {
+        for id in ["primary", "second"] {
+            let _ = notation.one_password(id: id.clone(), reference: "op://test/api/credential")
+        }
+        return
+    }
+    if edits.contains("op-write") {
+        let input = notation.env(id: "input", key: "OP_SAMPLE")
+        let _ = notation.api_credential(.Initial(input), id: "api", vault: "test", title: "api")
+        return
+    }
     if edits.contains("queues") {
         let jobs = notation.cloudflare.queue(id: "queue:jobs", name: setting(edits, "name") ?? "inventory-jobs")
         let date = std.time.Date { year: 2026, month: 10, day: 12 }

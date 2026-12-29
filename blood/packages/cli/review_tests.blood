@@ -492,7 +492,7 @@ priv fn custom_record() -> Record {
 }
 
 priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
-    Tools, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs
+    Tools, Sources, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs
 } {
     let request = Request {
         command, stage: .None, config: .None, json: true, pretty: false, options: DeployOptions { concurrency: 1 },
@@ -521,7 +521,7 @@ const PACKAGE: str = """
 test "deploy and destroy delete a custom resource that another deploy adds just before the lock" {
     // The simulation runs no programs, so the real process service goes on top.
     provide { std.sys.Host } { provide { Simulation, Interrupts.Unwatched, std.sys.Stdio.Capture } {
-    provide { std.sys.SystemProcess } {
+    provide { std.sys.SystemProcess, Sources.Live(std.sys.Env.snapshot()) } {
         let folder = std.r#test.TempDir.with_prefix("notation")?
         defer (move folder).close_quiet()
         let tool = std.path.join(folder.path(), "notation")
