@@ -129,29 +129,33 @@ pub struct Failure {
     pub code: str
 }
 
-/// The codes, with the status 404, that mean the resource isn't there. Other
-/// codes with this status mean that something else is missing, such as a tail
-/// Worker.
-priv fn is_missing(code: str) -> bool {
-    let codes: Vec<str> = [
-        // A KV key and a KV namespace.
-        "10009", "10013",
-        // A queue, a consumer or a D1 database.
-        "11000", "11006", "7404",
-        // A DNS record, an Artifacts namespace or repository, and a Vectorize index.
-        "81044", "10200", "3000",
-        // An R2 bucket and a custom domain.
-        "10006", "10053",
-        // A Worker and a version.
-        "10007", "10071",
-        // A Secrets Store, or a secret in it.
-        "1001",
-        // An API token.
-        "1003",
-        // A container application or private registry.
-        "1609", "1701",
-    ]
-    codes.contains(code)
+/// Cloudflare reuses error codes. A missing child (a KV key, for example)
+/// says nothing about whether its parent still exists.
+priv fn is_missing(path: str, code: str) -> bool {
+    let parts = path.split("/")
+    // /accounts/{id}/... or /zones/{id}/...
+    if parts.len() < 5 { return false }
+    let api = parts[3]
+    let resource = parts[4]
+    match code {
+        "10009" => api == "storage" && resource == "kv" && parts.len() == 9 && parts[7] == "values",
+        "10013" => api == "storage" && resource == "kv" && parts.len() >= 7 && parts[5] == "namespaces",
+        "11000" => api == "queues",
+        "11006" => api == "queues" && parts.len() == 7 && parts[5] == "consumers",
+        "7404" => api == "d1" && resource == "database" && parts.len() == 6,
+        "81044" => api == "dns_records",
+        "10200" => api == "workflows" || (api == "artifacts" && resource == "namespaces"),
+        "3000" => api == "vectorize" && resource == "v2" && parts.len() >= 7 && parts[5] == "indexes",
+        "10006" => api == "r2" && resource == "buckets" && parts.len() >= 6,
+        "10053" => api == "r2" && resource == "buckets" && parts.len() == 9 && parts[7] == "custom",
+        "10007" => api == "workers" && (resource == "workers" || resource == "scripts"),
+        "10071" => api == "workers" && parts.len() == 8 && parts[6] == "versions",
+        "1001" => api == "secrets_store" && resource == "stores",
+        "1003" => api == "tokens",
+        "1609" => api == "containers" && resource == "applications",
+        "1701" => api == "containers" && resource == "registries",
+        _ => false,
+    }
 }
 
 /// Whether the same call can succeed later. Cloudflare can report a rate limit
@@ -211,7 +215,7 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
         }
         let message = "${call.method} $place: $reason$end"
         let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
-        let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(code)) {
+        let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(place, code)) {
             .NotFound(message)
         } else if answer.status >= 500 {
             .Unknown(message)

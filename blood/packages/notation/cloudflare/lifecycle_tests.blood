@@ -581,26 +581,22 @@ test "an update or delete that gets no answer says neither gone nor done" {
     }
 }
 
-test "D1 recovers only its own create and never adopts an existing name" {
-    provide { std.sys.MemFs } {
-        let db = scenario("D1 database")
-        let orders = ok("GET $A/d1/database/orders", r#"{"uuid":"db1","name":"orders"}"#)
-        db.there = [orders.clone()]
-        let recovered = run(db, .Create, 1)
-        assert recovered.result == "ok" && chosen(db, recovered.output)
-        assert recovered.calls == ["GET $A/d1/database/orders", "POST $A/d1/database", "GET $A/d1/database/orders"]
-        db.empty = [orders]
-        assert run(db, .Create).result == "Refused"
-        db.empty = [refused("GET $A/d1/database/orders", 404, 7404), refused("POST $A/d1/database", 409, 7502)]
-        assert run(db, .Create).result == "Refused"
-        db.empty = [ok("GET $A/d1/database/orders", r#"{"name":"other","uuid":"orders"}"#), ok("POST $A/d1/database", r#"{"uuid":"db1"}"#)]
-        assert run(db, .Create).result == "ok"
-        db.there = [refused("GET $A/d1/database/db1", 404, 7003)]
-        assert run(db, .Read).result == "Refused"
-        db.there = [refused("GET $A/d1/database/db1", 404, 7404), refused("DELETE $A/d1/database/db1", 404, 7404)]
-        assert run(db, .Read).result == "NotFound"
-        assert run(db, .Delete).result == "ok"
-    }
+test "D1 database answers" {
+    let get = "GET $A/d1/database/orders"
+    let post = "POST $A/d1/database"
+    let absent = refused(get, 404, 7404)
+    let orders = ok(get, r#"{"uuid":"db1","name":"orders"}"#)
+    let other = ok(get, r#"{"name":"other","uuid":"orders"}"#)
+    check_cases("D1 database", [
+        Case { op: .Create, replies: [orders.clone()], result: "Refused" },
+        Case { op: .Create, replies: [absent.clone(), refused(post, 409, 7502)], result: "Refused" },
+        Case { op: .Create, replies: [other, ok(post, r#"{"uuid":"db1"}"#)], result: "ok" },
+        Case { op: .Create, replies: [absent.clone(), lost(post), absent, refused(get, 502, 0), orders], result: "ok" },
+        Case { op: .Create, replies: [refused(get, 404, 10013)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/d1/database/db1", 404, 7003)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/d1/database/db1", 404, 7404)], result: "NotFound" },
+        Case { op: .Delete, replies: [refused("DELETE $A/d1/database/db1", 404, 7404)], result: "ok" },
+    ])
 }
 
 test "a queue consumer recovers a lost POST but refuses an occupied queue" {
@@ -694,5 +690,58 @@ test "R2 lifecycle rule answers" {
         Case { op: .Create, replies: [empty.clone(), lag.clone(), mine.clone()], result: "Refused" },
         Case { op: .Update, replies: [empty, lag.clone(), changed, save], result: "ok" },
         Case { op: .Delete, replies: [mine, lag], result: "NotFound" },
+    ])
+}
+
+priv fn lost(route: str) -> Route {
+    Route { route: route.clone(), status: 0, body: "" }
+}
+
+test "R2 bucket answers" {
+    let post = "POST $A/r2/buckets"
+    let absent = refused("GET $B", 404, 10006)
+    check_cases("R2 bucket", [
+        Case { op: .Create, replies: [ok("GET $B", r#"{"name":"b"}"#)], result: "Refused" },
+        Case { op: .Create, replies: [refused("GET $B", 404, 10053)], result: "Refused" },
+        Case { op: .Create, replies: [absent.clone(), refused(post, 409, 10004)], result: "Refused" },
+        Case { op: .Create, replies: [absent, lost(post)], result: "Unknown" },
+        Case { op: .Delete, replies: [refused("DELETE $B", 409, 10008)], result: "Refused" },
+    ])
+}
+
+test "Vectorize index answers" {
+    let path = "$A/vectorize/v2/indexes"
+    let get = "GET $path/v"
+    check_cases("vectorize index", [
+        Case { op: .Read, replies: [refused(get, 410, 3005)], result: "NotFound" },
+        Case { op: .Read, replies: [refused(get, 404, 7404)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 404, 3000), refused("POST $path", 409, 3002)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 502, 10001)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 410, 3005), refused("POST $path", 500, 10001)], result: "Unknown" },
+    ])
+}
+
+test "Cloudflare queue answers" {
+    let list = "GET $A/queues?name=q"
+    let post = "POST $A/queues"
+    let found = ok(list, r#"[{"queue_name":"q","queue_id":"q1"}]"#)
+    check_cases("queue", [
+        Case { op: .Create, replies: [found.clone()], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), refused(post, 409, 11009)], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), lost(post), ok(list, "[]"), found], result: "ok" },
+        Case { op: .Delete, replies: [refused("DELETE $A/queues/q1", 400, 11005)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/queues/q1", 404, 11006)], result: "Refused" },
+    ])
+}
+
+test "KV namespace answers" {
+    let path = "$A/storage/kv/namespaces"
+    let list = "GET $path?page=1&per_page=1000&order=id&direction=asc"
+    let found = ok(list, r#"[{"title":"t","id":"n1"}]"#)
+    check_cases("KV namespace", [
+        Case { op: .Create, replies: [found.clone()], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), refused("POST $path", 400, 10014)], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), lost("POST $path"), lost(list), ok(list, "[]"), found], result: "ok" },
+        Case { op: .Delete, replies: [refused("DELETE $path/n1", 404, 10009)], result: "Refused" },
     ])
 }
