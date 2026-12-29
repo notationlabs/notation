@@ -256,6 +256,103 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.records()).toEqual([]);
   });
 
+  test("the other engine cannot recover an interrupted create in another region", async () => {
+    await using project = await Project.create();
+    addClouds(project);
+    const stall = project.cloud.stall(1);
+    await using first = project.start(
+      ["deploy", "--live", "--no-compile", ...flags],
+      { app: bus },
+    );
+    await stall.reached;
+    first.signal("SIGKILL");
+    stall.resume();
+    await first.done;
+    project.expireLease();
+    const before = project.records();
+    expect(before[0]?.lastOperation).toBe("creating");
+    expect(project.cloud.inventory()).toEqual(aBus);
+    for (const command of ["deploy", "destroy"]) {
+      const result = await run(project, command, other, { env: inEast });
+      expect(result.stderr).toContain("but AWS_REGION is us-east-1");
+      expect(project.records()).toEqual(before);
+    }
+    await project.destroy(bus, ...other);
+    expect(project.cloud.inventory()).toEqual([]);
+  });
+
+  test("rechecks a competing first deploy when STS is slow", async () => {
+    await using project = await Project.create();
+    const clouds = addClouds(project);
+    const stall = project.cloud.stall(0);
+    const args = ["deploy", "--live", "--no-compile"];
+    await using first = project.start([...args, ...flags], { app: bus });
+    await stall.reached;
+    await using second = project.start([...args, ...other], {
+      app: bus,
+      env: inEast,
+    });
+    try {
+      // TypeScript checks STS before taking the lease. Blood already has it.
+      if (engine === "typescript") {
+        expect((await second.done).code).toBe(0);
+      } else {
+        await project.cloud.received(2);
+      }
+    } finally {
+      stall.resume();
+    }
+    const results = await Promise.all([first.done, second.done]);
+    expect(results.map(({ code }) => code).sort()).toEqual([0, 1]);
+    expect([...project.cloud.inventory(), ...clouds.east.inventory()]).toEqual(
+      aBus,
+    );
+    expect(project.records()).toHaveLength(1);
+    expect(savedTarget(project)).toMatchObject({
+      region: engine === "typescript" ? "us-east-1" : "eu-west-2",
+    });
+    expect(project.holder()).toBeNull();
+  });
+
+  test("accepts temporary credentials and preserves state on a refused delete", async () => {
+    await using project = await Project.create();
+    const token = "temporary-session-token";
+    const env = { AWS_SESSION_TOKEN: token, CI: "true" };
+    const tokens: unknown[] = [];
+    project.cloud.routeTo = (_, request) => {
+      tokens.push(request.headers["x-amz-security-token"]);
+      return undefined;
+    };
+    await project.ok(["deploy", "--live", "--no-compile", ...flags], {
+      app: bus,
+      env,
+    });
+    const before = project.records();
+    project.cloud.resetRequests();
+    const result = await run(project, "plan", [...flags, "--json"], { env });
+    expect(changes(JSON.parse(result.stdout).nodes)).toEqual([]);
+    expect(
+      requests(project).filter((name) => name.startsWith("sts ")),
+    ).toHaveLength(1);
+    project.cloud.refuse = ({ name }) =>
+      name === "events DeleteEventBus"
+        ? {
+            status: 403,
+            body: JSON.stringify({
+              __type: "AccessDeniedException",
+              message: "not authorized",
+            }),
+          }
+        : undefined;
+    const refused = await run(project, "destroy", flags, { env });
+    expect(refused.code).toBe(1);
+    expect(project.records()).toEqual(before);
+    expect(tokens.every((value) => value === token)).toBe(true);
+    expect(
+      JSON.stringify([refused, result, before, savedTarget(project)]),
+    ).not.toContain(token);
+  });
+
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);

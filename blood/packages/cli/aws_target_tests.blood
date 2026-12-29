@@ -130,6 +130,15 @@ test "the check knows the same AWS types as the provider" {
         "lambda/LambdaPermission", "lambda/LambdaRolePolicy", "lambda/LambdaRolePolicyAttachment", "sqs/Queue",
     ] {
         assert is_aws("aws/$kind") && kind_of("aws/$kind", Map.new()).is_some()
+        let record = aws_record("id", "aws/$kind", "SourceArn", "arn:aws:events:us-east-1:222222222222:event-bus/other")
+        for state in [Operation.Creating, .Create, .Update] {
+            record.last_operation = state
+            record.needs_read = state == .Create
+            for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+                assert outcome(check_of(operation, [record.clone()], WEST)).contains("--confirm-target $WEST")
+                assert outcome(check_of(operation, [record.clone()], OTHER, WEST)).contains("account 111111111111")
+            }
+        }
     }
 }
 
@@ -172,4 +181,29 @@ test "destroy can finish roles left in two accounts" {
     assert outcome(check_of(.Destroy, records, OTHER)) == "role"
     records.push(policy())
     assert outcome(check_of(.Destroy, records, WEST)).contains("are in: policy.")
+}
+
+test "each AWS type with an ARN identifies the destination after a read" {
+    for (kind, field, arn) in [
+        ("apiGateway/Api", "ExecuteApiSourceArn", "arn:aws:execute-api:eu-west-2:111111111111:id/*/*"),
+        ("eventBridge/DefaultEventBus", "Arn", "arn:aws:events:eu-west-2:111111111111:event-bus/default"),
+        ("eventBridge/EventBus", "Arn", "arn:aws:events:eu-west-2:111111111111:event-bus/test"),
+        ("eventBridge/rule", "Arn", "arn:aws:events:eu-west-2:111111111111:rule/test"),
+        ("lambda/LambdaEventSourceMapping", "EventSourceMappingArn", "arn:aws:lambda:eu-west-2:111111111111:event-source-mapping:abc"),
+        ("lambda/LambdaFunction", "FunctionArn", "arn:aws:lambda:eu-west-2:111111111111:function:test"),
+        ("lambda/LambdaIamRole", "Arn", "arn:aws:iam::111111111111:role/test"),
+        ("sqs/Queue", "QueueArn", "arn:aws:sqs:eu-west-2:111111111111:jobs"),
+    ] {
+        let record = aws_record("id", "aws/$kind", field, arn)
+        for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+            assert outcome(check_of(operation, [record.clone()], OTHER)).contains("account 111111111111")
+            if kind != "lambda/LambdaIamRole" {
+                assert outcome(check_of(operation, [record.clone()], EAST)).contains("Set AWS_REGION to eu-west-2")
+            }
+        }
+        record.retired = [Retired { config: Map.new(), params: Map.new(), output: record.output.clone(), depends_on: [], retired_at: "" }]
+        record.last_operation = .Update
+        record.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["Description"] })
+        assert outcome(check_of(.Deploy, [record.clone()], OTHER)).contains("account 111111111111")
+    }
 }
