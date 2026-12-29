@@ -74,9 +74,9 @@ describe.each(engines)("%s", (engine) => {
     await using project = await Project.create();
     const { other } = addClouds(project);
     await project.deploy(bus, ...flags);
-    const name = String(project.records()[0]!.output.Name);
+    const [before] = project.records();
+    const name = String(before!.output.Name);
     other.buses.add(name);
-    const before = project.records();
     const script = join(project.dir, "aws");
     await writeFile(
       script,
@@ -113,7 +113,9 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       return;
     }
     expect(project.cloud.inventory()).toEqual(aBus);
-    expect(project.records(), result.stderr).toEqual(before);
+    expect(project.records(), result.stderr).toEqual([
+      { ...before, pendingDelete: true },
+    ]);
     expect(result.code).toBe(1);
     expect(result.stderr + result.stdout).toContain("999999999999");
     expect(project.cloud.writes).toEqual([]);
@@ -433,7 +435,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         app: bus,
         env,
       });
-      const before = project.records();
+      const [before] = project.records();
       project.cloud.resetRequests();
       const result = await run(project, "plan", [...flags, "--json"], { env });
       expect(changes(JSON.parse(result.stdout).nodes)).toEqual([]);
@@ -452,7 +454,8 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
           : undefined;
       const refused = await run(project, "destroy", flags, { env });
       expect(refused.code).toBe(1);
-      expect(project.records()).toEqual(before);
+      expect(project.records()).toEqual([{ ...before, pendingDelete: true }]);
+      expect(project.cloud.inventory()).toEqual(aBus);
       expect(tokens.every((value) => value === token)).toBe(true);
       expect(
         JSON.stringify([refused, result, before, savedTarget(project)]),
