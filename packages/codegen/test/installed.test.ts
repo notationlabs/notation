@@ -77,8 +77,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
   ],
-  "cloudflare/flagship/app": ["TS2307 Cannot find module 'src/api/flagship'"],
-  "cloudflare/flagship/flag": ["TS2307 Cannot find module 'src/api/flagship'"],
   "cloudflare/hyperdrive/config": [
     "TS2307 Cannot find module 'src/api/hyperdrive'",
   ],
