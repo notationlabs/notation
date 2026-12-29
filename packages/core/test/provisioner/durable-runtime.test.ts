@@ -138,7 +138,7 @@ describe("NodeDurableRuntime", () => {
       try {
         await expect(
           NodeDurableRuntime.open({ deployment: remoteDeployment }),
-        ).rejects.toThrow(/state store is too old.*notation state deploy/);
+        ).rejects.toThrow(/state store is too old.*store operator/);
         expect(connect).toHaveBeenCalledOnce();
       } finally {
         fetch.mockRestore();

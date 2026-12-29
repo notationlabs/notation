@@ -80,7 +80,7 @@ describe.each(engines)("an old coordinator, with %s", (engine) => {
         app: change.app,
       });
       expect(code).toBe(1);
-      expect(stderr).toMatch(/The state store is too old/);
+      expect(stderr).toMatch(/The state store is too old.*store operator/);
     }
     expect(project.cloud.writes).toEqual([]);
     expect(project.records()).toEqual(before);
@@ -101,7 +101,7 @@ test("Blood stops when someone publishes an old coordinator during a deploy", as
     app: change.app,
   });
   expect(code).toBe(1);
-  expect(stderr).toMatch(/The state store is too old/);
+  expect(stderr).toMatch(/The state store is too old.*store operator/);
   expect(project.cloud.writes).toEqual([]);
 
   proxy.old = false;

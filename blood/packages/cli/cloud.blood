@@ -104,7 +104,7 @@ priv fn environment_of(i: notation.Instance) -> Map<str, std.json.Value> {
 
 /// The real cloud.
 pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths): Cloud needs {
-    notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process
+    notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks
 } {
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
         kind_of(kind, params)

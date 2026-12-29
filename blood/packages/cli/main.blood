@@ -455,7 +455,8 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         if shared.url.is_empty() && !(request.command is .Deploy) {
             fail .Failed("State Worker '${shared.name}' has no URL. Run notation state deploy --live and add the printed URL to SharedState.")
         }
-        let store = open_store(access_state(wanted, shared, request)?, "${wanted.app}:${wanted.stage}")
+        let access = access_state(wanted, shared, request)?
+        let store = open_store(access, "${wanted.app}:${wanted.stage}", !shared.name.is_empty())
         provide { State.Shared(move store) } {
             run_live(request, wanted, typescript)?
         }
@@ -513,6 +514,10 @@ priv fn Request.build_mode(request: Request) -> BuildMode {
 priv fn blood_declarations(request: Request) -> notation.Manifest needs {
     FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
 } fails { EngineError, CliError } {
+    let report = request.command is .Watch || (request.pretty && request.command is .Plan | .Deploy)
+    if report && !request.reuse && notation.host.package_name() is .Some(package) {
+        Progress.building("infrastructure for $package")
+    }
     let wanted = declared()?
     resolve_worker_bindings(mut wanted)?
     let cli = wanted.typescript_cli

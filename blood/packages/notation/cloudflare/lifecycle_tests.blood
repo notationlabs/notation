@@ -139,7 +139,7 @@ priv fn perform(
     try {
         match op {
             .Create => create(i)?,
-            .Read => read(i)?,
+            .Read => provide { std.tasks.Tasks.Deterministic } { read(i)? },
             .Update => {
                 let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
                 update(i, kind.updatable)?
@@ -484,6 +484,17 @@ test "a create returns the ID that Cloudflare chose" {
     }
 }
 
+test "a disabled Worker route is missing even if the account subdomain read fails" {
+    provide { std.sys.MemFs } {
+        let route = scenario("Worker subdomain")
+        route.there = [
+            ok("GET $A/workers/workers/w", r#"{"subdomain":{"enabled":false}}"#),
+            refused("GET $A/workers/subdomain", 403, 10000),
+        ]
+        assert run(route, .Read).result == "NotFound"
+    }
+}
+
 test "a read of an unchanged resource reports what the code declares" {
     provide { std.sys.MemFs } {
         for s in scenarios() {
@@ -528,25 +539,34 @@ test "a create whose checks fail refuses, and one whose write is lost doesn't" {
     }
 }
 
-test "a read, update or delete that gets no answer says neither gone nor done" {
-    provide { std.sys.MemFs } {
-        for s in scenarios() {
-            for op in [Op.Read, Op.Update, Op.Delete] {
-                let count = run(s, op).calls.len()
-                for how in [Break.NoAnswer, Break.ServerError] {
-                    for at in 0..count {
-                        let ran = run(s, op, at, how)
-                        let verb = match op { .Read => "read", .Update => "update", _ => "delete" }
-                        let label = "${s.name} $verb, ${ran.calls[at]} broke: ${ran.result}"
-                        // An update that has written can wait for the change to
-                        // show, and a slow wait doesn't fail it.
-                        let waiting = op == .Update && ran.calls[at].starts_with("GET ")
-                            && ran.calls.slice(0, at).any({ call => !call.starts_with("GET ") })
-                        std.test.assert_eq(label, "${ran.result == "ok" && !waiting || ran.result == "NotFound"}", "false")
-                    }
-                }
+priv fn check_lost_replies(op: Op) needs { std.sys.Fs, std.test.Asserts } {
+    for s in scenarios() {
+        let count = run(s, op).calls.len()
+        for how in [Break.NoAnswer, Break.ServerError] {
+            for at in 0..count {
+                let ran = run(s, op, at, how)
+                let verb = match op { .Read => "read", .Update => "update", _ => "delete" }
+                let label = "${s.name} $verb, ${ran.calls[at]} broke: ${ran.result}"
+                // An update that has written can wait for the change to
+                // show, and a slow wait doesn't fail it.
+                let waiting = op == .Update && ran.calls[at].starts_with("GET ")
+                    && ran.calls.slice(0, at).any({ call => !call.starts_with("GET ") })
+                std.test.assert_eq(label, "${ran.result == "ok" && !waiting || ran.result == "NotFound"}", "false")
             }
         }
+    }
+}
+
+test "a read that gets no answer says neither gone nor done" {
+    provide { std.sys.MemFs } {
+        check_lost_replies(.Read)
+    }
+}
+
+test "an update or delete that gets no answer says neither gone nor done" {
+    provide { std.sys.MemFs } {
+        check_lost_replies(.Update)
+        check_lost_replies(.Delete)
     }
 }
 

@@ -13,3 +13,17 @@ test "the name of a package is found however package.blood is laid out" {
     assert name_in("Package { deps: [Dep { name: \"notation\" }] }") == .None
     assert name_in("") == .None
 }
+
+test "function_check_symbols deduplicates and optionally omits compiled handlers" {
+    let manifest = notation.Manifest {
+        app: "orders",
+        stage: "dev",
+        resources: [],
+        functions: [
+            notation.Function { id: "a", path: "orders.a", needs: ["orders.Events"], kind: "Lambda", resource: "lambda:a" },
+            notation.Function { id: "b", path: "orders.b", needs: ["orders.Events"], kind: "Lambda", resource: "lambda:b" },
+        ],
+    }
+    assert function_check_symbols(manifest, true) == ["orders.a.handle", "orders.Events.Sim", "orders.b.handle"]
+    assert function_check_symbols(manifest, false) == ["orders.Events.Sim"]
+}

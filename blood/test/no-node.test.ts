@@ -371,11 +371,39 @@ pub fn hello() -> str {
     "hello"
 }`,
   );
-  await project.ok(["deploy", "--live"], options);
+  const deployed = await project.ok(["deploy", "--live", "--pretty"], options);
+  expect(deployed.stderr).toMatch(
+    /^Building infrastructure for inventory\nBuilding hello/,
+  );
+  expect(globSync(".notation/*/package.blood", { cwd: project.dir })).toEqual(
+    [],
+  );
   const version = project.cloud.workers.get("hello")?.version;
   expect(version?.modules.map((mod) => mod.name)).toContain("handler.wasm");
   project.cloud.resetRequests();
-  await project.ok(["deploy", "--live", "--no-compile"], options);
+  const reused = await project.ok(
+    ["deploy", "--live", "--no-compile", "--pretty"],
+    options,
+  );
+  expect(reused.stderr).not.toContain("Building");
   expect(project.cloud.writes).toEqual([]);
+  const source = await readFile(join(project.dir, "src/main.blood"), "utf8");
+  await project.write(
+    "src/main.blood",
+    source.replace('    "hello"', "    42"),
+  );
+  const failed = await project.run(["deploy", "--live"], options);
+  expect(failed.code).toBe(1);
+  expect(failed.stderr).toContain("main.blood");
+  expect(project.cloud.writes).toEqual([]);
+
+  await project.write(
+    "src/main.blood",
+    source.replace('    "hello"', '    "hi"'),
+  );
+  await project.ok(["deploy", "--live"], options);
+  const updated = project.cloud.workers.get("hello")?.version;
+  expect(updated?.modules).toBeDefined();
+  expect(updated?.modules).not.toEqual(version?.modules);
   expect(existsSync(project.database)).toBe(false);
 }, 120_000);

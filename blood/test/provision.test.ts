@@ -93,7 +93,7 @@ test("upgrade a store that refuses deploy without losing records or the token", 
     env,
   });
   expect(blocked.code).toBe(1);
-  expect(blocked.stderr).toContain("too old");
+  expect(blocked.stderr).toMatch(/too old.*notation state deploy --live/);
   expect(cloud.writes).toEqual([]);
   const pinned = app + " url=" + url;
   const wrong = await project.run(state, {
