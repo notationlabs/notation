@@ -236,7 +236,7 @@ beforeEach(async () => {
   await writeFile(path.join(directory, "worker.mjs"), "export default {};");
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   workers = new Set();
   workflows = new Map();

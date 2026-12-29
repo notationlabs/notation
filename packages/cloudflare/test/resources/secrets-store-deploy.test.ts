@@ -249,7 +249,7 @@ beforeEach(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "notation-cf-secrets-"));
   runtime = new NodeDurableRuntime({
     deployment: { app: "shop", stage: "dev" },
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   events = [];
   secrets = new Map();
