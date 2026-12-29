@@ -192,7 +192,7 @@ describeWithZone("DNSRecord", () => {
   it("changes nothing on the next deploy", async () => {
     const before = await recordsOfRun();
 
-    const plan = JSON.parse(await project.notation(["plan"]));
+    const plan = await project.plan();
     await project.notation("deploy");
 
     expect(

@@ -9,7 +9,7 @@ pub fn kind() -> notation.Kind {
     notation.Kind {
         primary: "QueueId", secondary: ["AccountId"], required: ["QueueId"], stable: ["QueueId"],
         updatable: ["QueueName", "DeliveryDelay", "DeliveryPaused", "MessageRetentionPeriod"], defaults,
-        fixed: ["Jurisdiction"], protect: true,
+        fixed: ["Jurisdiction"], read_lags_create: true, protect: true,
         keep: .Some("Replacing this queue would delete its messages. A queue can't move to another account or jurisdiction. Restore CLOUDFLARE_ACCOUNT_ID and the original jurisdiction, or deploy to a different stage."),
     }
 }

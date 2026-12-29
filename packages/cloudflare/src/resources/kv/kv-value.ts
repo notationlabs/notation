@@ -39,9 +39,8 @@ const kvValueSchema = resource<KVValueSchema>(
  * The value of a key in a Workers KV namespace. Create fails when the key
  * already exists, rather than overwrite it. Delete deletes the key.
  *
- * Read gets the value from Cloudflare. A read within about 60 seconds of a
- * write made elsewhere can return the older value. Deploy then plans an
- * update, which writes the value in code again.
+ * For 60 seconds after an update, plan and deploy ignore a read that still
+ * returns the previous value.
  *
  * Follows the blueprint `cloudflare/kv/value` at version 1.2.0.
  */

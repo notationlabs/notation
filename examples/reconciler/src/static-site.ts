@@ -14,6 +14,7 @@ type StaticSiteApi = {
 const staticSite = resource<StaticSiteApi>({
   type: "local/site/static",
   provider: "reconciler-example",
+  deletes: "site files",
 });
 
 export const StaticSite = staticSite

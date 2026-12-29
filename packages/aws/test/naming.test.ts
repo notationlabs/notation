@@ -183,16 +183,16 @@ test("a generated AWS name leaves out the type prefix of the resource id", async
   }
 
   expect(names).toEqual({
-    "lambda:orders": "shop--prod--orders-1a2b3c4d",
-    "lambda:orders:role": "shop--prod--orders-role-1a2b3c4d",
-    "lambda:orders:log-group":
+    "aws:lambda:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:lambda:orders:role": "shop--prod--orders-role-1a2b3c4d",
+    "aws:lambda:orders:log-group":
       "/aws/lambda/shop--prod--orders-log-group-1a2b3c4d",
-    "sqs-queue:orders": "shop--prod--orders-1a2b3c4d",
-    "sqs-queue:ledger": "shop--prod--ledger-1a2b3c4d.fifo",
-    "api:orders": "shop--prod--orders-1a2b3c4d",
-    "eventbridge-bus:orders": "shop--prod--orders-1a2b3c4d",
-    "eventbridge-pattern-rule:orders": "shop--prod--orders-1a2b3c4d",
-    "eventbridge-rule:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:sqs-queue:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:sqs-queue:ledger": "shop--prod--ledger-1a2b3c4d.fifo",
+    "aws:api:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:eventbridge-bus:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:eventbridge-pattern-rule:orders": "shop--prod--orders-1a2b3c4d",
+    "aws:eventbridge-rule:orders": "shop--prod--orders-1a2b3c4d",
   });
 });
 
@@ -225,13 +225,13 @@ test("the id keys each resource in state", async () => {
   )!;
 
   expect(fn.id).toBe("get-orders");
-  expect(fn.fn.id).toBe("lambda:get-orders");
+  expect(fn.fn.id).toBe("aws:lambda:get-orders");
   expect(ordersApi.id).toBe("orders-api");
-  expect(ordersApi.api.id).toBe("api:orders-api");
+  expect(ordersApi.api.id).toBe("aws:api:orders-api");
   expect(ordersQueue.id).toBe("orders");
-  expect(ordersQueue.queue.id).toBe("sqs-queue:orders");
+  expect(ordersQueue.queue.id).toBe("aws:sqs-queue:orders");
   expect(nightly.id).toBe("nightly");
-  expect(nightly.rule.id).toBe("eventbridge-rule:nightly");
+  expect(nightly.rule.id).toBe("aws:eventbridge-rule:nightly");
 });
 
 test("an id that is not name-safe throws", () => {

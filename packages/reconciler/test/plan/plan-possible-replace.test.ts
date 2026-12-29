@@ -7,7 +7,7 @@
  * from `base1` to `base2`. `c` takes an output of `a`, and `g` one of `c`.
  */
 import * as v from "valibot";
-import { resource } from "@notation/resource";
+import { resource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../../src/plan";
 import { resourceStateStore } from "../../src/durable/stores";
@@ -246,7 +246,11 @@ describe("a resource that takes a param of a resource that gets an update", () =
   function declareWorld(readable: boolean) {
     const live = new Map<string, Record<string, string>>();
     const calls: string[] = [];
-    const Item = resource({ type: "test/normalized/item", provider: "test" })
+    const Item = resource({
+      type: "test/normalized/item",
+      deletes: false,
+      provider: "test",
+    })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {
@@ -387,6 +391,7 @@ describe("a protected resource that takes an output of a resource that gets an u
     const calls: string[] = [];
     const Item = resource({
       type: "test/possible/item",
+      deletes: false,
       provider: "test",
     })
       // Cast, as a resource without API types accepts no named key.
@@ -478,7 +483,7 @@ describe("a protected resource that takes an output of a resource that gets an u
       });
       // The provider can return another label than the one that deploy sends.
       expect(
-        plan.nodes.find(({ id }) => id === "reader")!.params.label,
+        plan.nodes.find(({ id }) => id === "reader")!.params!.label,
       ).toEqual({ $unknown: "after-apply" });
       const deploy = runtime.deploy("second", declare("2"));
       if (moves) await expect(deploy).rejects.toThrow("it holds data");

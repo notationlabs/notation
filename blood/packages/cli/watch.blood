@@ -4,7 +4,7 @@ namespace notation.cli
 
 /// The TypeScript compiler watches its bundle inputs, including imports from
 /// linked packages. It runs this executable on each successful build.
-priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError, CliError } {
     let executable = std.sys.Process.self_path() catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not find the Blood CLI" },
     }
@@ -63,8 +63,27 @@ priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { 
     paths
 }
 
+priv fn watch_refusal(request: Request, stage: str, losses: Vec<(str, str)>) needs { std.sys.Stdio } {
+    let s = request.screen
+    print_line("${s.mark("failed")} ${s.bold("Not deployed, because it would delete data")}")
+    for (id, data) in losses {
+        print_line("  ${s.mark("delete")} ${s.paint("31", id)}  ${s.paint("31;1", "and its $data")}")
+    }
+    print_line("\nTo review and approve it, run this in another terminal:\n  ${s.paint("36", retry_command(request, stage))}")
+}
+
+priv fn watch_heading(s: Screen, files: Vec<str>) needs { Progress, std.sys.Process } fails { EngineError } {
+    let time = command("date", ["+%H:%M:%S"])?.trim()
+    let text = s.bold(time)
+    if !files.is_empty() {
+        text.push("  ${std.text.join(files.slice(0, std.num.min(files.len(), 3)), ", ")}")
+        if files.len() > 3 { text.push(" and ${files.len() - 3} more") }
+    }
+    Progress.line(text)
+}
+
 priv fn watch_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let watcher = watch.Watch.open(watch.Config {
         ignore: [".*", "node_modules", "dist", "*.zip"],
@@ -77,20 +96,52 @@ priv fn watch_app(request: Request) needs {
             fail .Failed("Could not watch $path")
         }
     }
-    let initial = declared()?
-    let scope = "${initial.app}:${initial.stage}"
-    Progress.line("Watching $scope")
-    let wanted = initial.clone()
+    let initial: Option<notation.Manifest> = .None
+    let root = "${command("pwd", [])?.trim()}/"
+    let idle = "Watching for changes, Ctrl-C to stop"
+    let logged = false
+    let files: Vec<str> = []
     while true {
-        try {
-            once(request, wanted)?
+        watch_heading(request.screen, files)?
+        files = []
+        let app: Option<notation.Manifest> = try {
+            .Some(declared()?)
         } catch {
-            CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
+            CliError.Failed(message) | CliError.Usage(message) => { print_problem(message); .None },
+            EngineError { message, fix, command, .. } => { print_problem(problem(message, fix, command)); .None },
             _ => ?,
+        }
+        if app is .Some(wanted) {
+            if initial is .Some(first) {
+                if wanted.app != first.app || wanted.stage != first.stage
+                    || wanted.state != first.state || wanted.stateless != first.stateless {
+                    fail .Interrupted { status: 1, message: "✗ The app, stage or state store changed. Restart watch to deploy the new config." }
+                }
+            } else {
+                initial = .Some(wanted.clone())
+                idle = "Watching ${wanted.app}:${wanted.stage}, Ctrl-C to stop"
+                logged = false
+            }
+            try {
+                once(request, wanted)?
+            } catch {
+                CliError.Failed(message) | CliError.Usage(message) => print_problem(message),
+                EngineError { message, fix, command, .. } => print_problem(problem(message, fix, command)),
+                CliError.Interrupted { status, message } => {
+                    if status > 3 { fail .Interrupted { status, message } }
+                    if !message.is_empty() { std.sys.Stdio.eprintln(message) }
+                },
+            }
         }
         // The watcher queues edits while deploy runs. Read a single batch
         // before starting the next deploy, so two deploys never overlap.
         while true {
+            if !logged {
+                if request.screen.interactive {
+                    let _ = std.sys.Stdio.write_out_or_broken_pipe(cut(idle, request.screen.columns)) ?? false
+                } else { Progress.line(idle) }
+                logged = true
+            }
             let events: Vec<watch.Event> = []
             let missed: Vec<watch.Overflow> = []
             let _ = watcher.next_batch(mut events, 1000) catch {
@@ -100,19 +151,18 @@ priv fn watch_app(request: Request) needs {
             if overflow == 0 && events.is_empty() {
                 continue
             }
-            if events.any({ e => e.path.ends_with("/package.blood") }) {
-                fail .Failed("package.blood changed. Restart watch to use the new package.")
+            if request.screen.interactive {
+                let _ = std.sys.Stdio.write_out_or_broken_pipe("\r\x1b[2K") ?? false
+                logged = false
             }
-            wanted = declared() catch {
-                CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => {
-                    Progress.line(message)
-                    continue
-                },
-                _ => ?,
+            for event in events {
+                let file = event.path.replace(root, "")
+                // Linux reports a path in the watched folder "." with "./".
+                if file.starts_with("./") { file = file[2..file.len()].clone() }
+                if !files.contains(file) { files.push(move file) }
             }
-            if wanted.app != initial.app || wanted.stage != initial.stage
-                || wanted.state != initial.state || wanted.stateless != initial.stateless {
-                fail .Failed("The app, stage or state store changed. Restart watch to deploy the new config.")
+            if files.any({ file => file == "package.blood" || file.ends_with("/package.blood") }) {
+                fail .Interrupted { status: 1, message: "✗ package.blood changed. Restart watch to use the new package." }
             }
             break
         }

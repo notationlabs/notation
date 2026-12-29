@@ -8,7 +8,7 @@ import {
   resource,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { expect, it } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/in-memory-runtime";
@@ -26,6 +26,7 @@ function defineWorld() {
   const define = (name: string, blocksDeleteOf: string[] = []) =>
     resource({
       type: `test/record-edges/${name}`,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: blocksDeleteOf.map((type) => `test/record-edges/${type}`),
     } as any)

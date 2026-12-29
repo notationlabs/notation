@@ -1,0 +1,127 @@
+namespace notation.cli
+
+// packages/resource/src/diff-params.ts
+
+priv fn sensitive_fields(kind: str, params: Map<str, std.json.Value>) -> Map<str, Vec<str>> needs { Cloud } {
+    let fields: Map<str, Vec<str>> = Map.new()
+    if Cloud.kind(kind, params) is .Some(info) {
+        fields = info.sensitive.clone()
+    }
+    match kind {
+        "aws/lambda/LambdaFunction" => fields.insert("Environment", ["Variables", "*"]),
+        "cloudflare/workers/WorkerScript" => fields.insert("Secrets", ["*"]),
+        "cloudflare/containers/ContainerApplication" => fields.insert("Configuration", ["environment_variables", "*", "value"]),
+        "cloudflare/r2/R2Catalog" => fields.insert("Token", []),
+        "cloudflare/secrets-store/SecretsStoreSecret" => fields.insert("Value", []),
+        _ => (),
+    }
+    fields
+}
+
+priv fn protect_refs(mut fields: Map<str, Vec<str>>, resource: notation.Resource, wanted: notation.Manifest) needs { Cloud } {
+    for name in resource.params.keys_view() {
+        for input in resource.inputs(name) {
+            for ref in notation.references(input, false) {
+                if wanted.resources.find({ r => r.id == ref.resource }) is .Some(producer)
+                    && sensitive_fields(producer.kind, producer.params).contains(ref.name) {
+                    fields.insert(name.clone(), [])
+                }
+            }
+        }
+    }
+}
+
+priv fn masked(value: std.json.Value, path: Option<Vec<str>>) -> std.json.Value {
+    if value.is_null() || value.get_view("$$unknown").is_some() { return value.clone() }
+    if (path is .Some(keys) && keys.is_empty()) || value.get_view("$$credential").is_some() {
+        return std.json.Value.parse(r#"{"$hidden":true}"#) ?? .Null
+    }
+    if value is .List { items } {
+        let out: Vec<std.json.Value> = [masked(items[i], child_path(path, "$i")) for i in 0..items.len()]
+        return .List { items: out.items }
+    }
+    if value is .Object { .. } {
+        let result: Map<str, std.json.Value> = Map.new()
+        for (name, item) in entries(notation.members(value)) {
+            result.insert(name.clone(), masked(item, child_path(path, name)))
+        }
+        return notation.value(result)
+    }
+    value.clone()
+}
+
+priv fn child_path(path: Option<Vec<str>>, key: str) -> Option<Vec<str>> {
+    if path is .Some(keys) && !keys.is_empty() && (keys[0] == "*" || keys[0] == key) {
+        return .Some(keys.slice(1, keys.len()))
+    }
+    .None
+}
+
+priv fn display_fields(params: Map<str, std.json.Value>, fields: Map<str, Vec<str>>) -> Map<str, std.json.Value> {
+    let result: Map<str, std.json.Value> = Map.new()
+    for (name, item) in entries(params) {
+        result.insert(name.clone(), masked(item, fields.get_cloned(name)))
+    }
+    result
+}
+
+priv fn display_diff(diff: Diff, fields: Map<str, Vec<str>>) -> Diff {
+    Diff {
+        added: display_fields(diff.added, fields),
+        deleted: display_fields(diff.deleted, fields),
+        updated: display_fields(diff.updated, fields),
+    }
+}
+
+priv fn branch(v: Option<std.json.Value>) -> bool {
+    let .Some(value) = v else { return true }
+    (value is .Object { .. } || value is .List { .. }) && value.get_view("$$unknown").is_none()
+        && value.get_view("$$credential").is_none() && tag_of(value).is_empty()
+}
+
+priv fn change_at(
+    mut out: Vec<ParamChange>, field: str, origin: str, before: Option<std.json.Value>, after: Option<std.json.Value>,
+    path: Option<Vec<str>>,
+) {
+    if before is .Some(a) && after is .Some(b) && notation.same(a, b) && !has_unknown(b) { return }
+    let hidden = path is .Some(keys) && keys.is_empty()
+    if !hidden && branch(before) && branch(after) && (before.is_none() || after.is_none()
+        || (before is .Some(.List { .. })) == (after is .Some(.List { .. }))) {
+        let a = indexed(before.clone() ?? .Null)
+        let b = indexed(after.clone() ?? .Null)
+        let names = united([key.clone() for key in a.keys_view()], [key.clone() for key in b.keys_view()])
+        if !names.is_empty() {
+            for key in names {
+                change_at(mut out, "$field.$key", origin, a.get_cloned(key), b.get_cloned(key), child_path(path, key))
+            }
+            return
+        }
+    }
+    out.push(ParamChange {
+        field: field.clone(), before_from: origin.clone(),
+        before: before.clone().map({ move v => masked(plain(v), path) }),
+        after: after.clone().map({ move v => masked(plain(v), path) }),
+    })
+}
+
+priv fn changes_of(resource: notation.Resource, wanted: notation.Manifest, record: Record, change: Change,
+    params: Map<str, std.json.Value>) -> Vec<ParamChange> needs { Cloud } {
+    let out: Vec<ParamChange> = []
+    let fields = sensitive_fields(resource.kind, params)
+    protect_refs(mut fields, resource, wanted)
+    let schema = Cloud.kind(resource.kind, params)
+    let names = change.names.clone()
+    if schema is .Some(info) && !info.schema_fields.is_empty() {
+        names = [key.clone() for key in info.schema_fields if change.names.contains(key)
+            || change.diff.added.contains(key) || change.diff.updated.contains(key) || change.diff.deleted.contains(key)]
+    }
+    for name in names {
+        let actual = change.observed.get_cloned(name)
+        let old = record.params.get_cloned(name)
+        let new = params.get_cloned(name)
+        let drift = (change.decision == .DriftUpdate || change.decision == .DriftReplace)
+            && actual.is_some() && (old == new || !has_unknown(new.clone() ?? .Null))
+        change_at(mut out, name, if drift { "cloud" } else { "state" }, if drift { actual } else { old }, new, fields.get_cloned(name))
+    }
+    out
+}

@@ -15,49 +15,91 @@ Without `--live`, Blood apps run a local dry preview against `.notation/fake/<ap
 
 On a first live deploy with a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
 
-```text [stderr]
-Connect to state store orders-state or create it if missing? [y/N]
+```text [Terminal]
+? Connect to the state store orders-state, or create it if it's missing?
+  ○ Yes / ● No
 ```
 
 Commit the URL written to `main.blood` so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
 
-Deploy builds function artifacts, acquires an exclusive hold on `<app>:<stage>`, and prints progress lines for each resource:
-
 ```text [Terminal]
-Deploying orders-app:prod
-→ create sqs-queue:orders aws/sqs/Queue
-… create sqs-queue:orders aws/sqs/Queue
-✓ create sqs-queue:orders aws/sqs/Queue
-→ create lambda:create-order aws/lambda/LambdaFunction
-… create lambda:create-order aws/lambda/LambdaFunction
-✓ create lambda:create-order aws/lambda/LambdaFunction
+Deploying orders:prod
+AWS 123456789012, eu-west-1
+
+~ aws:sqs-queue:orders  0.3s
++ aws:sqs-queue:invoices  1.2s
+
+✓ Deployed orders:prod in 1.6s
+  + 1 resource created
+  ~ 1 resource updated
+  · 6 resources unchanged
+
+aws:api:orders:stage: https://a1b2c3.execute-api.eu-west-1.amazonaws.com
 ```
 
-For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds while cloud calls run. For shared state, the companion `@notation/cli` client maintains the lease over WebSocket.
+A row appears for each resource that changes, with the time that the change took. The symbols are the same as in [`notation plan`](./plan.md#usage). The output ends with the result and the public URLs of your app. Add `--verbose` to also print the resources that don't change.
 
-**Deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
+## Approving data loss
+
+`deploy` starts straight away, unless it would delete data. A queue that you remove from your code still has messages, for example. `deploy` then lists the changes and asks:
+
+```text [Terminal]
+Deploying orders:prod
+AWS 123456789012, eu-west-1
+
+~ aws:sqs-queue:orders
+  ························
+  - VisibilityTimeout: 30
+  + VisibilityTimeout: 60
+  ························
+
+With data loss:
+
+- aws:sqs-queue:refunds  and its messages
+
+? Deploy orders:prod and delete the messages in aws:sqs-queue:refunds?
+  ○ Yes / ● No
+```
+
+Switch between Yes and No with the arrow keys, Tab, `y` or `n`, and press Enter.
+
+In CI, or when a coding agent runs it, `deploy` can't ask. It stops with the exit code `3`, changes nothing, and prints a command that approves exactly this list:
+
+```text [stderr]
+✗ This deploy needs approval
+  Nothing was changed
+
+To approve the data loss, run:
+  notation deploy --stage prod --live --approve 3f9a1c07
+```
+
+The code stops working if the list of deletes changes, for example because someone else deploys. `deploy` also makes the list again after it has the lock, and stops before the first change if the list is different from the one that was approved.
+
+`--yes` approves any data loss without showing it to you first. Use it only in scripts that may delete data. It doesn't allow a change that the class of a resource refuses (see [Loss protection](#loss-protection)).
+
+Some replaces only turn out to be necessary during the deploy, for example when someone changed a resource outside Notation. If such a replace would lose data, `deploy` leaves the resource as it is, finishes the other changes, and exits with `1`. It prints the command that approves the replace.
 
 ## Options
 
-`notation deploy` accepts project, engine, output, and override flags. See [CLI flags](../reference/cli-flags.md) for validation rules.
-
 | Flag | Purpose |
 | :--- | :--- |
-| `--config <path>` | Selects `package.blood` or a TypeScript config file |
-| `--stage <stage>` | Targets a specific stage instead of `default_stage` |
-| `--live` | Targets real cloud providers and configured live state |
-| `--engine blood` | Uses the native Blood reconciler |
-| `--engine typescript` | Delegates the live deploy to `@notation/cli` |
-| `--json` | Emits versioned NDJSON events on `stdout` |
-| `--pretty` | Forces readable terminal lines |
-| `--no-compile` | Deploys the previous build without recompiling |
-| `--no-drift-detection` | Skips live `read` calls for unchanged resources |
-| `--replace <id>@<hash>` | Forces replacement of a recorded resource instance |
-| `--override-loss-protection <id>` | Allows data loss for an explicitly requested replacement |
-| `--credential <id>.<name>@<hash>=<var>` | Supplies a non-rotatable credential from an environment variable |
-| `--concurrency <count>` | Sets the maximum number of concurrent resource changes |
+| `--stage <stage>` | Uses a specific stage instead of `default_stage` |
+| `--config <path>` | Selects `package.blood` or a TypeScript config |
+| `--approve <code>` | Approves the data loss that an earlier deploy listed |
+| `--yes` | Approves any data loss, for scripts that run unattended |
+| `--verbose` | Also prints the resources that don't change |
+| `--engine <name>` | Runs the `blood` engine by default. Use `typescript` with `--live` to delegate to `@notation/cli` |
+| `--live` | Uses the configured state store instead of the local preview |
+| `--json` | Prints one JSON event on each line |
+| `--pretty` | Indents each event with `--json`. On its own, leaves text output unchanged |
+| `--no-compile` | Uses the existing build under `.notation/build` with `--live` |
+| `--no-drift-detection` | Doesn't look for changes made outside Notation |
+| `--replace <id>@<hash>` | Replaces a resource whose code hasn't changed |
+| `--override-loss-protection <id>` | Allows a replace that the resource's class refuses |
+| `--credential <id>.<credential>@<hash>=<var>` | Takes a credential from the environment variable `<var>` |
+| `--concurrency <count>` | Sets how many resources deploy changes at once (default `10`) |
 
-`--concurrency` defaults to `10` and must be a whole number of at least `1`. `--engine` defaults to `blood`. Value flags accept either a space or `=` separator.
+[CLI Flags](../reference/cli-flags.md) has the exact syntax.
 
 ## Skipping compilation
 
@@ -105,13 +147,13 @@ Use `--replace <id>@<hash>` to recreate a recorded resource even when its parame
 Run `plan --live --replace <id>` first using the full resource ID shown in `plan` or the [dashboard](./dashboard.md):
 
 ```sh [Terminal]
-notation plan --stage prod --live --replace sqs-queue:orders
+notation plan --stage prod --live --replace aws:sqs-queue:orders
 ```
 
 Copy the `notation deploy` command printed at the bottom of the plan, which includes the resolved `@<hash>`:
 
 ```sh [Terminal]
-notation deploy --stage prod --live --replace sqs-queue:orders@3c1f9a02
+notation deploy --stage prod --live --replace aws:sqs-queue:orders@3c1f9a02
 ```
 
 Deploy rejects `--replace` when the resource is missing from state, has been removed from code, is a credential source, has an unfinished create from an earlier crash, or lacks the 8-character `@<hash>`. For an unfinished create, run `deploy --live` without `--replace` first to finish recovery.
@@ -129,10 +171,10 @@ Resources with generated physical names replace create-first. So do resources wi
 
 Protected resources block replacements that would destroy stored data, including `VectorizeIndex`, `VectorizeMetadataIndex`, `Workflow`, `ArtifactsRepository`, and `ArtifactsNamespace`.
 
-Pass `--override-loss-protection <id>` together with `--replace <id>@<hash>` to authorize the data loss:
+Pass `--override-loss-protection <id>` together with `--replace <id>@<hash>` to allow the replacement. You still need to approve the data loss:
 
 ```sh [Terminal]
-notation deploy --stage prod --live --replace uploads@7b1e52c0 --override-loss-protection uploads
+notation deploy --stage prod --live --replace cloudflare:r2-bucket:uploads@7b1e52c0 --override-loss-protection cloudflare:r2-bucket:uploads
 ```
 
 `--override-loss-protection` requires `--replace` for the same `<id>`. It does not bypass unrelated fixed-parameter errors, account changes on protected resources, removing a `Token` from `R2Catalog`, or changing network mode on `ContainerApplication`.
@@ -158,29 +200,41 @@ notation deploy --stage prod --live --credential webhook-app.signingSecret@5d2e8
 
 Passing a variable name keeps the secret out of shell history and process arguments. `--credential` requires `--live`, the 8-character `@<hash>`, a non-empty environment variable, and an installed provider that accepts manual credentials. It cannot target the same resource ID as `--replace` in the same deploy.
 
-## Output formats
+## When something goes wrong
 
-Deploy prints human-readable lines in interactive terminals and CI, and switches to `"version": 1` NDJSON events on `stdout` when piped outside CI or when `--json` is passed.
+A resource that takes more than 15 seconds says what it waits for:
 
-Compare the same resource creation in `pretty` and `json` modes:
-
-::code-group
-
-```text [pretty]
-→ create sqs-queue:orders aws/sqs/Queue
-… create sqs-queue:orders aws/sqs/Queue
-✓ create sqs-queue:orders aws/sqs/Queue
+```text [Terminal]
+! aws:lambda:worker  creating, 21s
+  Waiting for: Lambda to accept the role
+  AWS: The role defined for the function cannot be assumed by Lambda.
+  Check: lambda.amazonaws.com can assume the role
 ```
 
-```json [json]
-{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue","decision":"create"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"start","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"create","status":"success","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue"}
+If a change fails, its row has the answer of the provider, the call that failed, and the source location when available. Resources that don't need the failed one still get deployed:
+
+```text [Terminal]
+✗ aws:sqs-queue:invoices  create failed, 0.4s
+  AWS: User: arn:aws:iam::123456789012:user/dev is not authorized to perform: sqs:CreateQueue
+  Request: CreateQueueCommand, status 403, AccessDeniedException
+
+✗ Failed to deploy orders:prod after 1.1s
+  ✗ 1 resource failed
+  · 7 resources unchanged
+
+Fix the error, then run:
+  notation deploy --stage prod --live
 ```
 
-::
+## JSON output
 
-Warnings such as failed provider loads, repeated creates, invalid read values, or missing orphan providers are written to `stderr` prefixed with `! `. In `--json` mode, banners also go to `stderr`.
+With `--json`, `deploy` prints one event on each line. `reconciler.resource.finished` says what happened to a resource, and `reconciler.run.finished` is always the last event of a run:
+
+```json [stdout (NDJSON)]
+{"version":1,"at":"2026-12-01T12:00:01.200Z","level":"info","event":"reconciler.resource.finished","resourceId":"aws:sqs-queue:invoices","resourceType":"aws/sqs/Queue","durationMs":1200,"action":"create","outcome":"created"}
+```
+
+If the deploy needs approval, it doesn't start a run. The only event is then `approval.required`, with the resources that would lose data and the command that approves it. [CLI Flags](../reference/cli-flags.md#ndjson-event-types) lists all of the events.
 
 ## Stateless deploys
 
@@ -198,10 +252,9 @@ Stateless deploys differ from stateful deploys:
 
 ## Exit codes
 
-`notation deploy` exits with one of three status codes:
-
 | Code | Meaning |
 | :--- | :--- |
-| `0` | All planned changes applied cleanly |
-| `1` | Compilation, validation, credential, lock, missing `@<hash>`, or provider failure |
-| `2` | Usage error such as unknown command, invalid flag syntax, or incompatible flags |
+| `0` | Everything is deployed |
+| `1` | The deploy failed, and may have changed something |
+| `2` | The deploy stopped before it changed anything |
+| `3` | The deploy needs approval, and changed nothing |

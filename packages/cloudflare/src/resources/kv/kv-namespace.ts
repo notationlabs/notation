@@ -30,6 +30,7 @@ export type KVNamespaceSchema = {
 const kvNamespace = resource<KVNamespaceSchema>({
   type: "cloudflare/kv/KVNamespace",
   provider: "@notation/cloudflare/resources",
+  deletes: "keys and values",
 });
 
 const recreateSteps =

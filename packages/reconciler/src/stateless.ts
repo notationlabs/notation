@@ -1,3 +1,4 @@
+import type { RunReporter } from "./run";
 import { randomUUID } from "node:crypto";
 import {
   isCredentialSource,
@@ -20,8 +21,12 @@ import {
 import { decideSource, readSource, sourceState } from "./sources";
 import { ResourceCycleError } from "./cycles";
 import { buildDepthLevels } from "./dependency-graph";
-import type { ReconcilerEventEmitter } from "./events";
-import { retryPending, runPendingOperation } from "./operations";
+import {
+  eventContext,
+  toEmitStep,
+  type ReconcilerEventEmitter,
+} from "./events";
+import { retryPending, runPendingOperation, reportWait } from "./operations";
 import { canPrefetch, prefetchedFor, prefetchSources } from "./prefetch";
 import { createStepRunner, runOperation } from "./step-runner";
 
@@ -29,8 +34,9 @@ export async function deployStateless(
   resources: BaseResource[],
   scope: NameScope,
   emit?: ReconcilerEventEmitter,
+  reporter?: RunReporter,
 ) {
-  return statelessRun(scope).deploy(resources, emit);
+  return statelessRun(scope).deploy(resources, emit, reporter);
 }
 
 export function statelessRun(scope: NameScope) {
@@ -49,11 +55,22 @@ export function statelessRun(scope: NameScope) {
     };
   }
 
-  function read<T>(id: string, operation: () => Promise<T>) {
+  function read<T>(
+    id: string,
+    operation: () => Promise<T>,
+    wait?: ReturnType<typeof reportWait>,
+  ) {
     return runOperation(
-      retryPending(step, id, async function* () {
-        return await operation();
-      }),
+      retryPending(
+        step,
+        id,
+        async function* () {
+          return await operation();
+        },
+        undefined,
+        undefined,
+        wait,
+      ),
     );
   }
 
@@ -126,8 +143,9 @@ export function statelessRun(scope: NameScope) {
   async function deploy(
     resources: BaseResource[],
     emit?: ReconcilerEventEmitter,
+    reporter?: RunReporter,
   ) {
-    for (const step of await steps(resources, emit)) {
+    for (const step of await steps(resources, emit, reporter)) {
       await step.apply();
     }
   }
@@ -137,6 +155,7 @@ export function statelessRun(scope: NameScope) {
   async function steps(
     resources: BaseResource[],
     emit?: ReconcilerEventEmitter,
+    reporter?: RunReporter,
   ) {
     const writerInputs = new Set<BaseResource>();
     const nodes = resources.map((resource) => {
@@ -220,12 +239,32 @@ export function statelessRun(scope: NameScope) {
       deploy: (typeof nodes)[number]["deploy"],
       generate?: () => string,
     ) {
+      try {
+        await apply(resource, deploy, generate);
+        await reporter?.done(resource.id);
+      } catch (error) {
+        await reporter?.fail(resource.id, error);
+        throw error;
+      }
+    }
+
+    async function apply(
+      resource: BaseResource,
+      deploy: (typeof nodes)[number]["deploy"],
+      generate?: () => string,
+    ) {
       const { id, type } = resource;
       let changed = false;
+      const events = {
+        resource,
+        emit: toEmitStep(emit),
+        resourceParams: resource.config,
+      };
       const report = (decision: "create" | "update" | "noop") =>
         emit?.({
           level: "info",
           event: "reconciler.deploy.decision",
+          ...eventContext(resource.group),
           resourceId: id,
           resourceType: type,
           decision,
@@ -273,28 +312,42 @@ export function statelessRun(scope: NameScope) {
 
           return load(source, name, version);
         },
-        until(observe, confirmed, retryAfterMs = 1000) {
-          return read(id, async () => {
-            const result = await observe();
+        async until(observe, confirmed, retryAfterMs = 1000) {
+          const value = await read(
+            id,
+            async () => {
+              const result = await observe();
 
-            if (confirmed && !confirmed(result)) {
-              throw new ResourceOperationPendingError(
-                `Unconfirmed: ${id}. The provider did not confirm the change.`,
-                { retryAfterMs },
-              );
-            }
+              if (confirmed && !confirmed(result)) {
+                throw new ResourceOperationPendingError(
+                  `Unconfirmed: ${id}. The provider did not confirm the change.`,
+                  { retryAfterMs },
+                );
+              }
 
-            return result;
-          });
+              return result;
+            },
+            reportWait(events, "read"),
+          );
+          reporter?.statelessSuccess(id, "read");
+          return value;
         },
         async change(kind, write) {
           await report(kind);
           let result: Awaited<ReturnType<typeof write>>;
           await runOperation(
-            runPendingOperation(step, id, async (context) => {
-              result = await write(context);
-            }),
+            runPendingOperation(
+              step,
+              id,
+              async (context) => {
+                result = await write(context);
+              },
+              undefined,
+              undefined,
+              reportWait(events, kind),
+            ),
           );
+          reporter?.statelessSuccess(id, kind);
           changed = true;
           return result!;
         },
@@ -308,8 +361,9 @@ export function statelessRun(scope: NameScope) {
         }
 
         try {
-          if (generate) await deploy.initialise(context, generate);
-          else
+          if (generate) {
+            await deploy.initialise(context, generate);
+          } else {
             await deploy.write(context, async () => {
               if (!deploy.input) {
                 throw new Error(`Missing credential input for ${id}`);
@@ -318,6 +372,7 @@ export function statelessRun(scope: NameScope) {
               // The deployment graph has already run the input's dependencies.
               return loadRef(deploy.input);
             });
+          }
         } catch (error) {
           throw scrubError(error);
         }

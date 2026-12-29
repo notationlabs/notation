@@ -5,7 +5,7 @@ namespace notation.cloudflare.account_token
 pub fn kind() -> notation.Kind {
     notation.Kind {
         updatable: ["Name", "Policies", "Condition", "ExpiresOn", "NotBefore"],
-        names: [notation.NameRule { param: "Name", max: 120, whole_id: true }],
+        names: [notation.NameRule { param: "Name", max: 120 }],
         primary: "TokenId",
         required: ["TokenId"],
         stable: ["TokenId"],

@@ -2,10 +2,18 @@ import chokidar from "chokidar";
 import { once } from "node:events";
 import path from "node:path";
 import { bundleInputFiles } from "@notation/build";
-import { configPath, filePaths, type Deployment } from "@notation/core";
+import {
+  configPath,
+  filePaths,
+  resolveDeploymentId,
+  toProjectRoot,
+  type Deployment,
+} from "@notation/core";
 import { compile } from "./compile";
 import { deployInChild } from "./deploy-child";
 import { defaultLogger, type Logger } from "./logger";
+import { openScreen, type Screen } from "./render/screen";
+import { styler } from "./style";
 
 const dotFilesRe = /(^|[\/\\])\../;
 const nodeModulesRe = /[\/\\]node_modules[\/\\]/;
@@ -28,7 +36,15 @@ export async function watch(
   deployment: Deployment,
   { logger = defaultLogger, exit = process.exit, bloodCli }: WatchOptions = {},
 ) {
-  const closeCompile = await compile(deployment, { watch: true, logger });
+  const deploymentId = resolveDeploymentId(deployment);
+  // The files that were saved since the last deploy started.
+  let changed = new Set<string>();
+  const onChange = (file: string) => changed.add(toProjectRoot(file));
+  const closeCompile = await compile(deployment, {
+    watch: true,
+    logger: { ...logger, info: () => {} },
+    onChange,
+  });
 
   const watcher = chokidar.watch(filePaths.dist.dir(), {
     ignored: dotFilesRe,
@@ -44,7 +60,10 @@ export async function watch(
 
   watcher.on("all", debounceDeploy);
   configWatcher.on("all", stop);
-  bundleWatcher.on("all", debounceDeploy);
+  bundleWatcher.on("all", (_event, file) => {
+    onChange(file);
+    debounceDeploy();
+  });
   watchBundleInputs();
 
   // A file in node_modules is not watched. A linked workspace package
@@ -60,6 +79,7 @@ export async function watch(
     bundleInputs = files;
   }
 
+  const idle = idleLine(`Watching ${deploymentId}, Ctrl-C to stop`);
   let isDeploying = false;
   let deployQueued = false;
   let stopping = false;
@@ -83,12 +103,15 @@ export async function watch(
     }
 
     isDeploying = true;
+    idle.close();
+    const heading = headingFor([...changed]);
+    changed = new Set();
 
     async function run() {
       try {
         // A fresh process per deploy: importing the rebuilt infra in this
         // long-lived process would leak a copy of the bundle every time.
-        await deployInChild({ deployment, logger, bloodCli });
+        await deployInChild({ deployment, logger, bloodCli, heading });
       } catch (err) {
         logger.error(err);
       }
@@ -100,6 +123,8 @@ export async function watch(
       } else if (deployQueued) {
         deployQueued = false;
         triggerDeploy();
+      } else {
+        idle.open();
       }
     }
 
@@ -109,6 +134,7 @@ export async function watch(
   function stop() {
     if (stopping) return;
     stopping = true;
+    idle.close();
     clearTimeout(timeoutId);
     logger.error(
       `${path.basename(configPath())} changed. Restart watch to use the new config.`,
@@ -127,4 +153,38 @@ export async function watch(
   }
 
   await Promise.all([once(watcher, "ready"), once(configWatcher, "ready")]);
+}
+
+/** The time and the files that changed, such as `12:20:31  infra/main.ts`. */
+function headingFor(files: string[]): string {
+  const style = styler();
+  const time = new Date().toTimeString().slice(0, 8);
+  const more = files.length > 3 ? ` and ${files.length - 3} more` : "";
+  return [
+    style("bold", time),
+    ...(files.length > 0 ? [`${files.slice(0, 3).join(", ")}${more}`] : []),
+  ].join("  ");
+}
+
+/** The last line between deploys. A log gets it only once. */
+function idleLine(text: string) {
+  let screen: Screen | undefined;
+  let logged = false;
+  return {
+    open() {
+      if (screen) return;
+      const next = openScreen();
+      if (next.live) {
+        screen = next;
+        screen.draw([], text);
+      } else if (!logged) {
+        logged = true;
+        next.print(text);
+      }
+    },
+    close() {
+      screen?.finish([]);
+      screen = undefined;
+    },
+  };
 }

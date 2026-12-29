@@ -1,12 +1,16 @@
 import * as v from "valibot";
-import { resource, mergeContributions } from "@notation/resource";
+import { resource, mergeContributions } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createRuntime } from "../helpers/deployment-runtime";
 
 describe("contributions and output refs", () => {
   it("deploys a contributor first and fills in its output refs", async () => {
     const created: Record<string, unknown>[] = [];
-    const Queue = resource({ type: "test/durable/queue", provider: "test" })
+    const Queue = resource({
+      type: "test/durable/queue",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -27,7 +31,11 @@ describe("contributions and output refs", () => {
         },
         delete: async () => undefined,
       });
-    const Fn = resource({ type: "test/durable/function", provider: "test" })
+    const Fn = resource({
+      type: "test/durable/function",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -68,7 +76,11 @@ describe("contributions and output refs", () => {
 
   it("deploys the deps of a function contribution first and runs it with their outputs", async () => {
     const created: Record<string, unknown>[] = [];
-    const Queue = resource({ type: "test/durable/queue", provider: "test" })
+    const Queue = resource({
+      type: "test/durable/queue",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -89,7 +101,11 @@ describe("contributions and output refs", () => {
         },
         delete: async () => undefined,
       });
-    const Fn = resource({ type: "test/durable/function", provider: "test" })
+    const Fn = resource({
+      type: "test/durable/function",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",

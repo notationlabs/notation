@@ -198,7 +198,7 @@ Notation adds a random ending to the Worker's name, so look the name up in the d
 @pm.run("notation", "dashboard")
 ```
 
-Open `http://localhost:6682`, select `worker:orders`, and copy the **Script name**. Press `Ctrl+C` when finished. Then call the Worker with that name and your account's `workers.dev` subdomain:
+Open `http://localhost:6682`, select `cloudflare:worker:orders`, and copy the **Script name**. Press `Ctrl+C` when finished. Then call the Worker with that name and your account's `workers.dev` subdomain:
 
 ```sh [Terminal]
 curl "https://<script-name>.<your-subdomain>.workers.dev/?id=1"

@@ -53,7 +53,7 @@ For stateless apps, `notation graph` prints this first line and exits immediatel
 For a stateful app, keep standard input open and send one JSON request per line. After compiling once, reuse the build and query a queue resource:
 
 ```sh [Terminal]
-echo '{"id":"sqs-queue:orders","outputs":{}}' | notation graph --no-compile
+echo '{"id":"aws:sqs-queue:orders","outputs":{}}' | notation graph --no-compile
 ```
 
 Each request and reply occupies a single line, bounded to 128 MiB per input line:

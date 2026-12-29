@@ -13,6 +13,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `nota
 | `notation deploy` | Compiles, acquires the deployment hold, and creates, updates and deletes resources |
 | `notation destroy` | Compiles and deletes persisted resources in reverse dependency order |
 | `notation plan` | Compiles and previews pending changes with drift detection |
+| `notation status` | Lists what is deployed to a stage, from the saved state |
 | `notation state deploy` | Provisions or upgrades the [managed store](../core/state.md#remote-state-managed-cloudflare-store) without deploying the app |
 | `notation viz` | Evaluates the resource graph and prints a Mermaid Live Editor URL |
 | `notation watch` | Watches project files and redeploys via child `deploy` runs |
@@ -25,14 +26,14 @@ Shared flags behave identically across every command that accepts them:
 | :--- | :--- |
 | `--config <path>` | Loads an explicit `notation.config.ts` path |
 | `--stage <name>` | Sets the target deployment stage |
-| `--json` | Forces machine-readable JSON output on `stdout` |
-| `--pretty` | Forces human-readable terminal formatting |
+| `--json` | Prints JSON on `stdout` |
+| `--pretty` | Indents the JSON events of `--json` |
 
 `--config` works on all commands. Without it, Notation searches upward from `process.cwd()` for `notation.config.ts`, stopping at the first directory containing `package.json`, and resolves `entry`, `dist/`, and the local SQLite path relative to the config directory.
 
 `--stage` works on every command except `compile`. It defaults to `defaultStage` in `notation.config.ts`, failing if neither is set, and requires `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or double `-`.
 
-`--json` and `--pretty` work on `deploy`, `state deploy`, `plan`, and `destroy` and conflict with each other. `--json` routes diagnostics to `stderr`.
+`--json` works on `plan`, `deploy`, `destroy`, `status`, and `state deploy`, and sends everything that isn't JSON to `stderr`. `--pretty` has no effect without `--json`.
 
 ## Per-command flags
 
@@ -40,6 +41,9 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 
 | Flag | Description |
 | :--- | :--- |
+| `--approve <code>` | Approves the list of deletes that an earlier `deploy` or `destroy` printed with this code |
+| `--yes` | Approves any delete on `deploy` and `destroy`, without a question |
+| `--verbose` | Also prints the resources that don't change, on `deploy` |
 | `--no-compile` | Skips compilation and deploys existing `dist/` output |
 | `--no-drift-detection` | Skips live `read` drift checks on unchanged resources |
 | `--replace <target>` | Forces replacement of a recorded resource matching state |
@@ -63,10 +67,10 @@ Project `state` configuration changes command and flag availability:
 
 | Mode | Command and flag rules |
 | :--- | :--- |
-| Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `watch`, `plan`, `destroy`, and `dashboard` need the URL already pinned |
+| Managed remote | Only `state deploy` can upgrade the store. Without a URL, `deploy` finds or creates the store. `plan` looks for the store, and plans against an empty state if the store doesn't exist. `watch`, `destroy`, `status`, and `dashboard` need the URL in the config |
 | Unmanaged remote | `{ url, token }` supports all app commands using a [state token](../core/state.md#remote-state-state-token) |
 | Local tests | `state: sqlite()` supports all app commands |
-| Stateless | `plan`, `destroy`, and `dashboard` exit `1`; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
+| Stateless | `plan`, `destroy`, `status`, and `dashboard` stop with an error; `deploy` rejects `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, and `--concurrency`; `viz` uses `"stateless"` mode; `watch` omits `--no-drift-detection` in child `deploy` runs |
 
 ## Target string syntax
 
@@ -108,81 +112,49 @@ Each named `<id>` must also appear in a `--replace` flag on the same invocation.
 
 Splitting at the last `=` yields `<variable>`, splitting at the last `@` after the last `.` extracts `<hash>`, and splitting at the last `.` separates `<id>` (which may contain dots) from `<credential>`. In `deploy`, `process.env[variable]` must be set and non-empty.
 
-## Output mode selection
+## Output
 
-When neither `--json` nor `--pretty` is passed, `deploy`, `state deploy`, `plan`, and `destroy` select an output mode from `process.stdout.isTTY` and `process.env.CI`:
+Output is text unless you pass `--json`:
 
-| Condition | Selected mode |
-| :--- | :--- |
-| Flag `--json` | `json` |
-| Flag `--pretty` | `pretty` |
-| TTY or active `CI` | `pretty` |
-| Non-TTY without `CI` | `json` |
+| Output | `stdout` | `stderr` |
+| :--- | :--- | :--- |
+| Text | Progress and results | Errors and warnings |
+| `--json` on `plan`, `deploy`, `destroy`, and `status` | One JSON event on each line | Everything else |
+| `--json` on `state deploy` | One `{ "url": "https://…" }` object | Everything else |
 
-`CI` is active for any value other than `""`, `"false"`, or `"0"`. When non-TTY non-CI output falls back to `json`, Notation writes `"stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.\n"` to `stderr`. In `pretty` mode, ANSI colours render via Node's `util.styleText` and disable automatically when the target stream (`stdout` for `info`, `stderr` for `warn` and `error`) is not a TTY or `NO_COLOR` is set.
+Text has colours in a terminal. Set `NO_COLOR` to turn them off. In a terminal, the rows of the resources that Notation is working on also update in place.
 
-## Stream routing
-
-Notation isolates machine-readable output from diagnostics across `stdout` and `stderr`:
-
-| Mode | Routing |
-| :--- | :--- |
-| Pretty mode | Banners, compiler logs, summaries, and `info` go to `stdout`; warnings and errors go to `stderr` |
-| JSON deploy and destroy | `"version": 1` NDJSON events go to `stdout`; all other writes redirect to `stderr` |
-| JSON plan | Single formatted `Plan` JSON goes to `stdout`; compiler logs and progress route to `stderr` |
-| JSON state deploy | One `{ "url": "https://…" }` object goes to `stdout` |
+Notation asks questions only when `stdin` and `stdout` are both terminals. It never asks in CI, or when it finds an environment variable that a coding agent sets, such as `CLAUDECODE` or `CODEX_SANDBOX`.
 
 ## Exit codes
 
-Commands exit with `0` or `1`:
-
 | Code | Meaning |
 | :--- | :--- |
-| `0` | Command completed without error |
-| `1` | Invalid flags, build or validation failure, conflict, or provider error |
+| `0` | The command worked |
+| `1` | The command failed, and may have changed something |
+| `2` | The command stopped before it changed anything, for example because of an invalid flag, an error in your code, or a failed login |
+| `3` | The command needs approval, and changed nothing |
 
-`notation plan` exits `0` even when changes are pending. Exit code `1` covers invalid flags, compilation or validation failures, `ResourceCycleError`, `UnobtainableCredentialError`, hold or admission conflicts, and provider errors. `notation watch` also exits `1` after any active deploy finishes if `notation.config.ts` changes. Missing AWS credentials (`CredentialsProviderError`) print `~/.aws/credentials` and `AWS_PROFILE` instructions to `stderr` before exiting `1`, and recorded secret values are scrubbed with `<hidden>` across error output.
+`notation plan` exits with `0` when there are changes to deploy. `notation watch` exits with `1` if `notation.config.ts` changes, after a deploy that is running has finished.
 
-## Pretty symbols
-
-Pretty output formats plan summary lines and live reconciler events with distinct single-character prefixes.
-
-### Plan summary symbols
-
-`notation plan` prints each changed node using these prefixes:
+## Symbols
 
 | Symbol | Meaning |
 | :--- | :--- |
-| `+` | `create` |
-| `~` | `update`, `drift-update`, `rotate`, or `pass` |
-| `+/-` | `replace` or `drift-replace` with `replaceOrder: "create-first"` |
-| `-/+` | `replace` or `drift-replace` with `replaceOrder: "delete-first"` |
-| `±` | `drift-recreate` |
-| `-` | `delete-orphan` or `delete-retired` |
-| `!` | `keep-orphan` |
-
-`noop` nodes that rotate or pass credentials use `~`; unchanged `noop` nodes without `rotates` are omitted from the item list and counted as `unchanged` in the final summary line.
-
-### Event stream symbols
-
-Live reconciler subscribers format each `ReconcilerEvent` line by event type and status:
-
-| Symbol | Event |
-| :--- | :--- |
-| `→` | `reconciler.deploy.decision` on `stdout` |
-| `~` | `reconciler.drift.detected` with indented JSON diff on `stdout` |
-| `…` | `reconciler.operation.lifecycle` start on `stdout` |
-| `✓` | `reconciler.operation.lifecycle` success on `stdout` |
-| `-` | `reconciler.operation.lifecycle` skip on `stdout` |
-| `○` | `reconciler.operation.lifecycle` dry-run on `stdout` |
-| `✗` | `reconciler.operation.lifecycle` error on `stderr` |
-| `!` | Warning event on `stderr` |
-
-`noop` decisions are omitted from `reconciler.deploy.decision`. Error lines (`✗`) are followed by error details on `stderr`. Warning events (`!`) cover `hold.waiting`, `orphan-deletion.skipped`, `provider.load-failed`, and `source.warning`.
+| `+` | Create |
+| `~` | Update, or a new value of a credential |
+| `±` | Replace |
+| `-` | Delete |
+| `·` | Unchanged |
+| `○` | In progress |
+| `!` | A warning, a resource that is left in place, or one that has been waiting for more than 15 seconds |
+| `✗` | Failed |
+| `–` | Not run, because a resource that it needs failed |
+| `✓` | The command worked |
 
 ## NDJSON event types
 
-In JSON mode, `deploy` and `destroy` emit newline-delimited `WireReconcilerEvent` JSON objects (`EVENT_STREAM_VERSION = 1`) on `stdout`:
+With `--json`, `plan`, `deploy`, `destroy` and `status` print one event on each line. The events whose name starts with `reconciler.` have these types:
 
 ```ts [Protocol types]
 export const EVENT_STREAM_VERSION = 1 as const;
@@ -192,10 +164,20 @@ export type WireReconcilerEvent = ReconcilerEvent & {
 };
 ```
 
-Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one of these `event` discriminators:
+Each event has `version: 1` and an `event` name. The `reconciler.` events also have a `level` (`"info" | "warn" | "error"`), the time in `at`, and the `group` of the resource, if it has one.
 
 | Event | Description |
 | :--- | :--- |
+| `plan.resource` | One resource of a plan (see [Plan Schema](./plan-schema.md)) |
+| `plan.finished` | The result of `plan`, always its last event |
+| `status.resource` | One resource that is deployed |
+| `status.finished` | The result of `status`, always its last event |
+| `approval.required` | What a `deploy` or `destroy` would delete, with the `code` and the `command` that approve it. The run doesn't start |
+| `reconciler.run.started` | A deploy or destroy starts, with the `total` number of resources |
+| `reconciler.operation.waiting` | Notation waits and tries again. `message` says what it waits for, `cause` is the provider's answer, and `advice` is what you can check |
+| `reconciler.resource.finished` | What happened to a resource |
+| `reconciler.run.finished` | The result of a deploy or destroy, with the counts, the `urls` and every resource. Always the last event of a run |
+| `reconciler.state.renaming` | The first deploy or destroy after an upgrade gives the resources in state their new IDs |
 | `reconciler.operation.lifecycle` | Tracks `create`, `read`, `update`, `delete`, `rotate`, and `load` steps |
 | `reconciler.deploy.decision` | Reports the planned decision and replace order for a resource |
 | `reconciler.drift.detected` | Emits the live `diff` record for a drifted resource |
@@ -206,3 +188,22 @@ Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one o
 | `reconciler.create.repeated` | Warns that deploy creates a resource again over an unfinished create that it can't look up, which may have left a resource with no record |
 
 Lifecycle events include `operation`, `status` (`"start" | "success" | "error" | "skip" | "dry-run"`), `resourceId`, `resourceType`, and optional `reason` (`"taken-over" | "dependency-replaced" | "retired" | "read-not-implemented" | "not-created" | "key-unknown" | "passed"`), `replacedDependency`, `credential`, `errorName`, and `errorMessage`. Decision events include `resourceId`, `resourceType`, `decision` (`"create" | "update" | "replace" | "drift-update" | "drift-replace" | "drift-recreate" | "noop"`), optional `replaceFields`, `replaceOrder` (`"create-first" | "delete-first"`), and `placeholder: true`.
+
+### Results
+
+`reconciler.resource.finished` has these fields:
+
+| Field | Description |
+| :--- | :--- |
+| `resourceId`, `resourceType`, `group` | The resource |
+| `outcome` | `created`, `updated`, `replaced`, `deleted`, `unchanged`, `kept`, `failed`, `not-run`, or `needs-approval` |
+| `action` | `create`, `update`, `replace` or `delete`, if there was something to do |
+| `durationMs` | How long it took |
+| `error` | For `failed`: the `message`, the `call` to the provider, and the `cause` and `advice` of the last wait |
+| `declaredAt` | For `failed`: where your code declares the resource |
+| `exists` | For `failed`: whether the resource exists |
+| `oldCopy` | For a failed replace: whether the old copy is `kept` or `deleted` |
+| `needs` | For `not-run`: the IDs of the resources that it needs |
+| `deletes`, `replace` | For `needs-approval`: the data that a replace would delete, and the value to pass to `--replace` |
+
+`reconciler.run.finished` has `workflow`, `status` (`"ok" | "failed"`), `durationMs`, a count for each outcome, `urls` by resource ID, and the results above in `resources`. If the run failed before it reached a resource, `error.message` says why.

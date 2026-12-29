@@ -1,0 +1,148 @@
+namespace notation.cli
+
+priv fn descriptions() -> Vec<(str, str)> {
+    [
+        ("plan", "See what a deploy would change"),
+        ("deploy", "Create or update your app"),
+        ("watch", "Deploy each time you save"),
+        ("status", "See what is deployed"),
+        ("destroy", "Delete your app"),
+        ("compile", "Build without deploying"),
+        ("dashboard", "Browse the state in a browser"),
+        ("state", "Manage the state store"),
+        ("viz", "Print a link to a diagram"),
+        ("new", "Create an app with an API and a Lambda function"),
+        ("graph", "Print the resource graph as JSON, then read questions about params"),
+        ("state deploy", "Create or upgrade the state store"),
+    ]
+}
+
+priv fn distance(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0..=b.len() { row.push(j) }
+    for i in 0..a.len() {
+        let next: Vec<u64> = [i + 1]
+        for j in 0..b.len() {
+            let replace = row[j] + (if a.byte(i) == b.byte(j) { 0 } else { 1 })
+            next.push(std.num.min(replace, std.num.min(row[j + 1], next[j]) + 1))
+        }
+        row = move next
+    }
+    row[b.len()]
+}
+
+priv fn unknown_command(name: str) -> str {
+    let state = name.starts_with("state ")
+    let word = if state { name[6..name.len()].clone() } else { name.clone() }
+    let closest = ""
+    let limit = std.num.max(1, word.len() / 3) + 1
+    for (key, _) in descriptions() {
+        if state != key.starts_with("state ") { continue }
+        let score = distance(word, if state { "deploy" } else { key.clone() })
+        if score < limit {
+            limit = score
+            closest = key.clone()
+        }
+    }
+    let fix = if closest.is_empty() { "To see the commands, run:\n  notation --help" }
+        else { "Did you mean:\n  notation $closest" }
+    "There is no command “$word”\n\n$fix"
+}
+
+priv fn help_table(s: Screen, title: str, rows: Vec<(str, str)>, size: u64) -> str {
+    let lines: Vec<str> = [s.bold(title)]
+    for (name, text) in rows {
+        let sep = if name.len() > size { "\n${std.text.repeat(" ", size + 4)}" }
+            else { std.text.repeat(" ", size - name.len() + 2) }
+        lines.push("  ${s.paint("36;1", name)}$sep$text")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn help_text(name: str, s: Screen) -> str fails { CliError } {
+    let commands = descriptions()
+    let sections: Vec<str> = []
+    if name.is_empty() {
+        sections.push("${s.bold("Usage:")}\n  notation [command]")
+        sections.push(help_table(s, "Commands:", commands.slice(0, 5), 9))
+        sections.push(help_table(s, "Other commands:", commands.slice(5, 10), 9))
+    } else {
+        let title = ""
+        for (key, desc) in commands {
+            if key == name { title = desc.clone() }
+        }
+        if title.is_empty() { fail .Usage(unknown_command(name)) }
+        if name == "deploy" { title.push(". Asks first if data would be lost.") }
+        if name == "destroy" { title.push(". Lists everything and asks first.") }
+        sections.push(move title)
+        let usage = if name == "state" { "[options] [command]" }
+            else if name == "new" { "<dir>" } else { "[options]" }
+        sections.push("${s.bold("Usage:")}\n  notation $name $usage")
+        if name == "state" {
+            sections.push(help_table(s, "Commands:", [("deploy", "Create or upgrade the state store")], 6))
+        }
+    }
+    let own: Vec<(str, str)> = []
+    let recovery: Vec<(str, str)> = []
+    let common: Vec<(str, str)> = []
+    if name.is_empty() { own.push(("-v, --version", "Print the version")) }
+    if name == "plan" || name == "deploy" || name == "destroy" || name == "status" || name == "watch" || name == "dashboard" || name == "state deploy" {
+        own.push(("--live", "Use the real cloud and state store"))
+    }
+    if name == "plan" || name == "deploy" || name == "destroy" || name == "watch" {
+        own.push(("--engine <engine>", "Use blood or typescript with --live"))
+    }
+    if name == "deploy" || name == "destroy" {
+        own.push(("--approve <code>", if name == "deploy" { "Approve the data loss that an earlier deploy listed" } else { "Approve the list that an earlier destroy printed" }))
+        own.push(("--yes", if name == "deploy" { "Approve any data loss, for scripts that run unattended" } else { "Destroy without asking, for scripts that run unattended" }))
+    }
+    if name == "plan" || name == "deploy" || name == "destroy" || name == "status" || name == "state deploy" {
+        own.push(("--json", "Print an event as JSON on each line"))
+        own.push(("--pretty", "Indent the JSON"))
+    }
+    if name == "deploy" {
+        own.push(("--verbose", "Also print the resources that don't change"))
+        own.push(("--no-compile", "Deploy the existing build"))
+        own.push(("--no-drift-detection", "Don't check for changes made outside Notation"))
+    }
+    if name == "graph" { own.push(("--no-compile", "Read the existing build")) }
+    if name == "deploy" || name == "destroy" {
+        own.push(("--concurrency <count>", "How many resources to change at once (default 10)"))
+    }
+    if name == "deploy" || name == "plan" {
+        let hash = if name == "plan" { "[@hash]" } else { "@hash" }
+        recovery.push(("--replace <id$hash>", "Replace this resource, even if its params haven't changed (repeatable)"))
+        recovery.push(("--override-loss-protection <id>", "Replace a resource in --replace, even if its class refuses (repeatable)"))
+        recovery.push(("--credential <id.credential$hash=variable>", "Take the value of a credential from an environment variable (repeatable)"))
+    }
+    if name != "new" && name != "state" {
+        common.push(("--stage <stage>", "Stage to use"))
+        common.push(("--config <path>", "Config file to use"))
+    }
+    common.push(("-h, --help", "Print help for the command"))
+    let size: u64 = 0
+    for rows in [own.clone(), recovery.clone(), common.clone()] {
+        for (key, _) in rows {
+            if key.len() <= 24 { size = std.num.max(size, key.len()) }
+        }
+    }
+    if !own.is_empty() { sections.push(help_table(s, "Options:", own, size)) }
+    if !recovery.is_empty() { sections.push(help_table(s, "Recovery options:", recovery, size)) }
+    sections.push(help_table(s, "Command-level options:", common, size))
+    let examples: Vec<str> = match name {
+        "" => ["plan --stage prod", "deploy --stage prod --live"],
+        "state" | "state deploy" => ["state deploy --live"],
+        "new" => ["new my-app"],
+        "watch" | "destroy" => ["$name --stage dev --live"],
+        "plan" | "status" => ["$name --stage prod --live", "$name --json"],
+        "compile" | "viz" => [name.clone()],
+        _ => ["$name --stage prod --live"],
+    }
+    let lines = ["  ${s.paint("36", "notation $example")}" for example in examples]
+    sections.push("${s.bold("Examples:")}\n${std.text.join(lines, "\n")}")
+    if name.is_empty() {
+        sections.push("${s.bold("New project:")}\n  ${s.paint("36", "notation new my-app")}")
+        sections.push("${s.bold("Docs:")}\n  Humans: ${s.paint("36", "https://notation.dev")}\n  Agents: ${s.paint("36", "https://notation.dev/llms.txt")}")
+    }
+    std.text.join(sections, "\n\n")
+}

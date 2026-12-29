@@ -23,6 +23,7 @@ describeE2e("ArtifactsRepository", () => {
   const namespacePath = `/artifacts/namespaces/${namespace}`;
 
   const memoryId = "repository:memory";
+  const memoryResourceId = "cloudflare:artifacts-repository:repository:memory";
   // The upper case and the dot at the end show that Cloudflare stores a name
   // as it is sent.
   const memory = `${runPrefix}-Memory.v1.`;
@@ -87,13 +88,10 @@ describeE2e("ArtifactsRepository", () => {
   /** Replaces the resources `ids`, as a user would: with a plan, then a deploy. */
   async function replace(ids: string[]) {
     const override = ids.flatMap((id) => ["--override-loss-protection", id]);
-    const plan = await project.notation([
-      "plan",
+    const { nodes } = await project.plan([
       ...ids.flatMap((id) => ["--replace", id]),
       ...override,
     ]);
-    const nodes: { id: string; instanceHash: string }[] =
-      JSON.parse(plan).nodes;
     await project.notation([
       "deploy",
       ...ids.flatMap((id) => {
@@ -141,7 +139,7 @@ describeE2e("ArtifactsRepository", () => {
   it("plans and changes nothing on the next deploy", async () => {
     const before = [await getRepository(memory), await getRepository(drafts)];
 
-    const plan = JSON.parse(await project.notation(["plan"]));
+    const plan = await project.plan();
     expect(
       plan.nodes.map((node: { decision: string }) => node.decision),
     ).toEqual(["noop", "noop", "noop"]);
@@ -165,7 +163,7 @@ describeE2e("ArtifactsRepository", () => {
   it("replaces the repository under the same name with --replace and --override-loss-protection", async () => {
     const before = await getRepository(memory);
 
-    await replace([memoryId]);
+    await replace([memoryResourceId]);
 
     const after = await getRepository(memory);
     expect(after).toMatchObject({ name: memory, read_only: false });
@@ -183,12 +181,17 @@ describeE2e("ArtifactsRepository", () => {
     expect(await getRepository(drafts)).toBeUndefined();
 
     writeProject(repositories, "eu");
-    await expect(replace(["namespace:agents"])).rejects.toThrow(
-      `${memoryId}: Cloudflare can't change an Artifacts repository`,
+    await expect(
+      replace(["cloudflare:artifacts-namespace:namespace:agents"]),
+    ).rejects.toThrow(
+      `${memoryResourceId}: Cloudflare can't change an Artifacts repository`,
     );
     expect(await getRepository(memory)).toEqual(before);
 
-    await replace(["namespace:agents", memoryId]);
+    await replace([
+      "cloudflare:artifacts-namespace:namespace:agents",
+      memoryResourceId,
+    ]);
     expect(await getNamespace()).toMatchObject({ jurisdiction: "eu" });
     const after = await getRepository(memory);
     expect(after!.id).not.toBe(before!.id);

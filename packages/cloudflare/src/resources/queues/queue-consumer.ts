@@ -51,6 +51,7 @@ export type QueueConsumerSchema = {
 const queueConsumer = resource<QueueConsumerSchema>({
   type: "cloudflare/queues/QueueConsumer",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare deletes a queue's consumer with the queue. It refuses to delete
   // the dead-letter queue of a consumer, and a Worker that has a consumer.
   blocksDeleteOf: [Queue.type, WorkerScript.type],

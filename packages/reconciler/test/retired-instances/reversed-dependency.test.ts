@@ -4,7 +4,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createRuntime } from "../helpers/deployment-runtime";
 
@@ -69,11 +69,12 @@ describe("investigation: cascade through a retired instance whose edge code reve
     const yType = "test/investigate/y" as ResourceType;
     const dType = "test/investigate/d" as ResourceType;
     // Y is replaced delete-first; D create-first, and D blocks Y's delete.
-    const Y = resource({ type: yType, provider: "test" })
+    const Y = resource({ type: yType, deletes: false, provider: "test" })
       .defineSchema(schema(false))
       .defineOperations(ops(false) as any);
     const D = resource({
       type: dType,
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [yType],
     })
@@ -84,12 +85,17 @@ describe("investigation: cascade through a retired instance whose edge code reve
         parent: deps.parent.output.name,
       }));
     const YOnD = withParent(
-      resource({ type: yType, provider: "test" })
+      resource({ type: yType, deletes: false, provider: "test" })
         .defineSchema(schema(false))
         .defineOperations(ops(false) as any),
     );
     const DOnY = withParent(
-      resource({ type: dType, provider: "test", blocksDeleteOf: [yType] })
+      resource({
+        type: dType,
+        deletes: false,
+        provider: "test",
+        blocksDeleteOf: [yType],
+      })
         .defineSchema(schema(true))
         .defineOperations(ops(true) as any),
     );

@@ -4,6 +4,7 @@ import { filePaths, fromProjectRoot, toProjectRoot } from "@notation/core";
 import {
   all,
   captureCallSiteLazily,
+  deferredDeclaration,
   deferredOutputRef,
   evaluationEnded,
   getDeclaredIn,
@@ -246,7 +247,7 @@ export class WorkerGroup extends ResourceGroup<WorkerGroupConfig> {
         }),
       );
     this.script = this.add(
-      new cloudflare.workers.WorkerScript(workerResourceId(config.id), {
+      new cloudflare.workers.WorkerScript(`worker:${config.id}`, {
         config: {
           CompatibilityDate: config.compatibilityDate,
           CompatibilityFlags: config.compatibilityFlags,
@@ -535,6 +536,7 @@ function registerWorker(
   source: WorkerSource,
 ) {
   let bindings: Bindings | undefined;
+  const atDeclaration = deferredDeclaration(registerWorker, source.declaration);
   let group: WorkerGroup | undefined;
   const waiting: ((group: WorkerGroup) => void)[] = [];
 
@@ -574,40 +576,46 @@ function registerWorker(
         (host) => host.build([...chain, entry]).script,
       );
       assertHeadSamplingRate(entry, config);
-      group = new WorkerGroup({
-        ...entry.code(),
-        id: config.id,
-        compatibilityDate: config.compatibilityDate,
-        compatibilityFlags: cloudflare.workers.sortedFlags([
-          NODEJS_COMPAT,
-          ...(config.compatibilityFlags ?? []),
-        ]),
-        bindings: resolved.bindings,
-        secrets: resolved.secrets,
-        namespaces: resolved.namespaces,
-        // Undefined when empty, so that the params of a Worker deployed
-        // before this option existed don't change.
-        unprotectedNamespaces: resolved.unprotected.size
-          ? [...resolved.unprotected].sort()
-          : undefined,
-        boundNamespaces: resolved.bound,
-        // Undefined when empty, so that the config of a Worker without
-        // containers stays the same.
-        containers: resolved.containers.length
-          ? resolved.containers
-          : undefined,
-        workflows: resolved.workflows.length ? resolved.workflows : undefined,
-        url: config.url ?? true,
-        // Set when config leaves them out too, so that a change made in the
-        // dashboard shows as drift.
-        observability: config.observability?.enabled
-          ? {
-              enabled: true,
-              head_sampling_rate: config.observability.headSamplingRate ?? 1,
-            }
-          : { enabled: false },
-        logpush: config.logpush ?? false,
-      });
+      group = atDeclaration(
+        () =>
+          new WorkerGroup({
+            ...entry.code(),
+            id: config.id,
+            compatibilityDate: config.compatibilityDate,
+            compatibilityFlags: cloudflare.workers.sortedFlags([
+              NODEJS_COMPAT,
+              ...(config.compatibilityFlags ?? []),
+            ]),
+            bindings: resolved.bindings,
+            secrets: resolved.secrets,
+            namespaces: resolved.namespaces,
+            // Undefined when empty, so that the params of a Worker deployed
+            // before this option existed don't change.
+            unprotectedNamespaces: resolved.unprotected.size
+              ? [...resolved.unprotected].sort()
+              : undefined,
+            boundNamespaces: resolved.bound,
+            // Undefined when empty, so that the config of a Worker without
+            // containers stays the same.
+            containers: resolved.containers.length
+              ? resolved.containers
+              : undefined,
+            workflows: resolved.workflows.length
+              ? resolved.workflows
+              : undefined,
+            url: config.url ?? true,
+            // Set when config leaves them out too, so that a change made in the
+            // dashboard shows as drift.
+            observability: config.observability?.enabled
+              ? {
+                  enabled: true,
+                  head_sampling_rate:
+                    config.observability.headSamplingRate ?? 1,
+                }
+              : { enabled: false },
+            logpush: config.logpush ?? false,
+          }),
+      );
       // Each service binding is a contribution, so that deploy can create
       // one of two Workers that bind each other first, without its binding.
       // A binding of the Worker to itself refers to its own name, which is
@@ -695,7 +703,9 @@ function registerWorker(
       );
     }
     return deferredOutputRef({
-      resourceId: subdomainResourceId(config.id),
+      resourceId: cloudflare.workers.WorkerSubdomain.resourceId(
+        subdomainResourceId(config.id),
+      ),
       key: "Url",
       // Not called during the Worker's own build: `group` isn't set until
       // the build returns, so the group would be built twice.

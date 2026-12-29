@@ -213,7 +213,7 @@ describe("the config of an ArtifactsNamespace", () => {
 });
 
 describe("a change to an ArtifactsNamespace", () => {
-  const id = "namespace:agents";
+  const id = "cloudflare:artifacts-namespace:namespace:agents";
   const allowed: Overrides = {
     replace: [{ id }],
     overrideLossProtection: [id],
@@ -228,7 +228,9 @@ describe("a change to an ArtifactsNamespace", () => {
       app: "app",
       stage: "test",
       resources: [
-        new ArtifactsNamespace(id, { config: { ...config, ...changes } }),
+        new ArtifactsNamespace("namespace:agents", {
+          config: { ...config, ...changes },
+        }),
       ],
       state: stateWith(recorded),
       driftDetection: false,
@@ -242,14 +244,14 @@ describe("a change to an ArtifactsNamespace", () => {
     "is refused without the override: %j",
     async (changes) => {
       await expect(plan(changes)).rejects.toThrow(
-        "namespace:agents: Cloudflare can't change an Artifacts namespace, so a replace deletes it",
+        "cloudflare:artifacts-namespace:namespace:agents: Cloudflare can't change an Artifacts namespace, so a replace deletes it",
       );
     },
   );
 
   it("is refused with only --replace, also when no param changes", async () => {
     await expect(plan({}, { replace: [{ id }] })).rejects.toThrow(
-      "To replace it, pass --override-loss-protection namespace:agents with --replace.",
+      "To replace it, pass --override-loss-protection cloudflare:artifacts-namespace:namespace:agents with --replace.",
     );
   });
 

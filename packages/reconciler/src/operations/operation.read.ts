@@ -1,3 +1,5 @@
+import type { StateNode } from "@notation/state";
+import { eventContext } from "../events";
 import {
   isCredentialMarker,
   ResourceNotFoundError,
@@ -21,6 +23,7 @@ import {
 import {
   PendingAttemptsExhaustedError,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import { omitCredentials } from "../credentials";
 
@@ -107,6 +110,8 @@ export async function* readRemoteOperation(
         }
       },
       params.maxOperationAttempts,
+      undefined,
+      reportWait(params, "read"),
     );
     const invalidFields = remote
       ? yield* warnInvalidValues(params, remote)
@@ -158,6 +163,7 @@ async function* warnInvalidValues(
       yield* params.emit({
         level: "warn",
         event: "reconciler.read.invalid-value",
+        ...eventContext(params.resource.group),
         resourceId: params.resource.id,
         resourceType: params.resource.type,
         field,
@@ -200,7 +206,11 @@ export async function* readDriftOperation(
       params,
       options,
     );
-    return { kind: "present", output, invalidFields };
+    // Reuse the time of this read even if deploy resumes after the lag expires.
+    const readAt = params.resource.readLag
+      ? yield* step.run("read:time", () => Date.now())
+      : undefined;
+    return { kind: "present", output, invalidFields, readAt };
   } catch (error) {
     // With `retryNotFoundMs`, `readRemoteOperation` turns each
     // `ResourceNotFoundError` into a pending error, also after the last read.
@@ -226,9 +236,10 @@ export async function* applyDriftDetection(
   params: ResolvedResourceParams & {
     action: ResourceAction;
     driftDetection?: boolean;
+    recentUpdates?: StateNode["recentUpdates"];
   },
 ): AsyncGenerator<unknown, ResourceAction, unknown> {
-  const { action, driftDetection, ...readParams } = params;
+  const { action, driftDetection, recentUpdates, ...readParams } = params;
   if (
     action.decision !== "noop" ||
     !(driftDetection ?? true) ||
@@ -241,6 +252,7 @@ export async function* applyDriftDetection(
   return decideDriftAction({
     resource: readParams.resource,
     params: readParams.resourceParams,
+    recentUpdates,
     driftRead,
   });
 }

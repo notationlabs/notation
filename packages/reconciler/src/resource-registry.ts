@@ -90,6 +90,7 @@ function recordedSourceClass(
     );
   };
   class RecordedSource extends CredentialSource {
+    static deletes = false as const;
     static type = type;
     static provider = provider;
     static blocksDeleteOf = [] as const;

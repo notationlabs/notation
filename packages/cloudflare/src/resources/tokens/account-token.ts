@@ -104,6 +104,7 @@ export type AccountTokenSchema = {
 const accountToken = resource<AccountTokenSchema>({
   type: "cloudflare/tokens/AccountToken",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const accountTokenSchema = accountToken.defineSchema({

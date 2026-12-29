@@ -30,7 +30,7 @@ const Plain = resource<{
   CreateParams: { name: string };
   UpdateParams: {};
   ReadResult: {};
-}>({ type: "test/sources/Plain", provider: "test" })
+}>({ type: "test/sources/Plain", deletes: false, provider: "test" })
   .defineSchema({
     name: {
       propertyType: "param",
@@ -87,6 +87,6 @@ describe("credentialSourceResource", () => {
       collectResourceGraph(() => {
         new Env("stripe-key", { config: { key: 1 as any } });
       }),
-    ).rejects.toThrow("Invalid key for stripe-key");
+    ).rejects.toThrow("Invalid key for test:env:stripe-key");
   });
 });

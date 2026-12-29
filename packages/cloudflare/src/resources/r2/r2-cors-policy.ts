@@ -135,6 +135,7 @@ export type R2CorsPolicyDependencies = {
 const r2CorsPolicy = resource<R2CorsPolicySchema>({
   type: "cloudflare/r2/R2CorsPolicy",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has no CORS policy.
   blocksDeleteOf: [R2Bucket.type],
 });

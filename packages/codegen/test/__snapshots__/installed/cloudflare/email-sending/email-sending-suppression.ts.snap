@@ -48,6 +48,8 @@ export type EmailSendingSuppressionSchema = {
 const emailSendingSuppression = resource<EmailSendingSuppressionSchema>({
   type: "cloudflare/email-sending/EmailSendingSuppression",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const emailSendingSuppressionItems = {

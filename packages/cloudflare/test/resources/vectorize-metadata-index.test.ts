@@ -406,31 +406,51 @@ describe("a change to a VectorizeMetadataIndex", () => {
       stage: "test",
       resources: [index, metadataIndex],
       state: stateWith([
-        record("index:products", "VectorizeIndex", indexParams, []),
-        record("metadata:category", "VectorizeMetadataIndex", params, [
-          "index:products",
-        ]),
+        record(
+          "cloudflare:vectorize-index:index:products",
+          "VectorizeIndex",
+          indexParams,
+          [],
+        ),
+        record(
+          "cloudflare:vectorize-metadata-index:metadata:category",
+          "VectorizeMetadataIndex",
+          params,
+          ["cloudflare:vectorize-index:index:products"],
+        ),
       ]),
       driftDetection: false,
       deploymentId: "app:test",
       overrides,
     });
-    return nodes.find((node) => node.id === "metadata:category");
+    return nodes.find(
+      (node) =>
+        node.id === "cloudflare:vectorize-metadata-index:metadata:category",
+    );
   };
 
   it.each([{ IndexType: "number" }, { PropertyName: "brand" }])(
     "is refused, as it would drop the indexed values: %j",
     async (changes) => {
       await expect(plan(changes)).rejects.toThrow(
-        "metadata:category: Cloudflare can't change a metadata index",
+        "cloudflare:vectorize-metadata-index:metadata:category: Cloudflare can't change a metadata index",
       );
     },
   );
 
   it("is refused with only --replace, also when no param changes", async () => {
     await expect(
-      plan({}, { replace: [{ id: "metadata:category" }] }),
-    ).rejects.toThrow("pass --override-loss-protection metadata:category");
+      plan(
+        {},
+        {
+          replace: [
+            { id: "cloudflare:vectorize-metadata-index:metadata:category" },
+          ],
+        },
+      ),
+    ).rejects.toThrow(
+      "pass --override-loss-protection cloudflare:vectorize-metadata-index:metadata:category",
+    );
   });
 
   it("replaces it with --override-loss-protection, and deletes the old one first", async () => {
@@ -438,8 +458,12 @@ describe("a change to a VectorizeMetadataIndex", () => {
       plan(
         { IndexType: "number" },
         {
-          replace: [{ id: "metadata:category" }],
-          overrideLossProtection: ["metadata:category"],
+          replace: [
+            { id: "cloudflare:vectorize-metadata-index:metadata:category" },
+          ],
+          overrideLossProtection: [
+            "cloudflare:vectorize-metadata-index:metadata:category",
+          ],
         },
       ),
     ).resolves.toMatchObject({
@@ -458,14 +482,16 @@ describe("a change to a VectorizeMetadataIndex", () => {
         plan(
           {},
           {
-            replace: [{ id: "index:products" }],
-            overrideLossProtection: ["index:products"],
+            replace: [{ id: "cloudflare:vectorize-index:index:products" }],
+            overrideLossProtection: [
+              "cloudflare:vectorize-index:index:products",
+            ],
           },
           indexChanges,
         ),
       ).resolves.toMatchObject({
         decision: "replace",
-        replacedDependency: "index:products",
+        replacedDependency: "cloudflare:vectorize-index:index:products",
       });
     },
   );

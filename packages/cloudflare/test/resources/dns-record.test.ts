@@ -516,11 +516,11 @@ describe("a plan for a DNSRecord", () => {
   });
 });
 
-/** Returns a state in which `record:www` has the params `recorded`. */
+/** Returns a state in which `cloudflare:dns-record:record:www` has the params `recorded`. */
 function stateWith(recorded: object) {
   const entry = {
     version: 1,
-    id: "record:www",
+    id: "cloudflare:dns-record:record:www",
     type: "cloudflare/dns/DNSRecord",
     provider: "@notation/cloudflare/resources",
     config: {},

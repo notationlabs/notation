@@ -258,7 +258,8 @@ export async function loadPlanProviderRegistry(
   const { registry, failures } = await loadProviderRegistry(
     stateProviderPackages(await state.values(), resources),
   );
-  for (const failure of failures) await emit(failure);
+  for (const failure of failures)
+    await emit({ ...failure, at: new Date().toISOString() });
   return registry;
 }
 
@@ -279,7 +280,7 @@ export async function* loadStateProviderRegistry(
   for (const failure of failures) {
     yield* step.run(
       `notation:providers:${encodeURIComponent(failure.provider)}:emit`,
-      () => emit(failure),
+      () => emit({ ...failure, at: new Date().toISOString() }),
     );
   }
   return registry;

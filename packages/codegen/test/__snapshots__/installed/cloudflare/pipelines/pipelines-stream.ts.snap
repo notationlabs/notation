@@ -62,6 +62,8 @@ export type PipelinesStreamSchema = {
 const pipelinesStream = resource<PipelinesStreamSchema>({
   type: "cloudflare/pipelines/PipelinesStream",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const pipelinesStreamItems = {

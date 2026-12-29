@@ -43,7 +43,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 
 Install `@notation/cli` and `@notation/cloudflare` alongside your app so the CLI can provision and connect to the store:
 
-1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
+1. **First deploy** – `notation plan --live` looks up the store by name and can preview a new deployment before the store exists. Run [`notation state deploy --live`](../cli/state-deploy.md) to provision the store separately, or run `notation deploy --live` and confirm the prompt.
 2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.
 3. **Upgrade** – Only `state deploy --live` upgrades the store Worker code. Subsequent app deploys connect directly to the pinned URL.
 

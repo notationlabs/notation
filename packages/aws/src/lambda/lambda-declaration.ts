@@ -1,6 +1,7 @@
 import * as aws from "src/resources";
 import { filePaths, fromProjectRoot, toProjectRoot } from "@notation/core";
 import {
+  deferredDeclaration,
   getActiveResourceCollection,
   getDeclaredIn,
   onEvaluationEnd,
@@ -107,13 +108,14 @@ export function $lambda<
     },
     decode: createDecode({ event: getEvent }),
   } as unknown as Lambda<E, ResolvedValues<Env>>;
+  const atDeclaration = deferredDeclaration($lambda, declaration);
   let built: { group: LambdaGroup } | { error: unknown } | undefined;
   // A build that throws throws the same error on each later call, so the
   // group isn't made twice, or returned without its event's resources.
   const build = () => {
     if (!built) {
       try {
-        const group = buildGroup(declaration, config);
+        const group = atDeclaration(() => buildGroup(declaration, config));
         wireEvent(group, getEvent());
         built = { group };
       } catch (error) {

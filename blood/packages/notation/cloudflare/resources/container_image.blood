@@ -6,7 +6,10 @@ namespace notation.cloudflare.container_image
 const REGISTRY: str = "registry.cloudflare.com"
 
 pub fn kind() -> notation.Kind {
+    let sensitive: Map<str, Vec<str>> = Map.new()
+    sensitive.insert("BuildArgs", ["*"])
     notation.Kind {
+        sensitive,
         primary: "Tag", secondary: ["AccountId", "Repository"],
         required: ["Image"],
         changing: ["Image"],

@@ -64,6 +64,9 @@ export type R2CustomDomainDependencies = {
 const r2CustomDomain = resource<R2CustomDomainSchema>({
   type: "cloudflare/r2/R2CustomDomain",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  readLag: 5.75,
   // Deleting the bucket removes its custom domains' DNS records. The domain
   // calls then fail with 10006.
   blocksDeleteOf: [R2Bucket.type],
@@ -329,7 +332,6 @@ export const R2CustomDomain = r2CustomDomain
       return { ...key, ...readParams(output) };
     },
 
-    // TODO: the read can show the old state for 5.75 seconds after the update.
     // TODO: After a PUT that changes `enabled`, reads can return the previous
     //   value for seconds, also after a read that returned the new one. `minTLS`
     //   did not go back.

@@ -1,0 +1,18 @@
+namespace notation.cli
+
+test "a plan lists build argument names but neither plans nor errors show their values" {
+    provide { Cloud.Fake } {
+        let kind = "cloudflare/containers/ContainerImage"
+        let args = std.json.Value.parse(r#"{"TOKEN":"secret-token","BASE":"secret-url"}"#)?
+        let params = one_param("BuildArgs", args)
+        params.insert("Context", .Str("./app"))
+        let shown = display_fields(params, sensitive_fields(kind, params))
+        assert shown.get_cloned("Context") == .Some(.Str("./app"))
+        let arguments = shown.get_cloned("BuildArgs") ?? .Null
+        assert notation.at(arguments, "TOKEN.$$hidden").as_bool() == .Some(true)
+        assert notation.at(arguments, "BASE.$$hidden").as_bool() == .Some(true)
+        let sent = notation.Instance { id: "cloudflare:container-image:api", kind, params, outputs: Map.new() }
+        let error = scrub_fault(.Refused("docker build failed: secret-token and secret-url"), sent)
+        assert error.message() == "docker build failed: [redacted] and [redacted]"
+    }
+}

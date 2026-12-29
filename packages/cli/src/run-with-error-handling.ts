@@ -3,61 +3,100 @@ import {
   projectRoot,
   ResourcesFailedError,
   scrubError,
+  UnobtainableCredentialError,
   type ReportedOperation,
 } from "@notation/core";
+import { CliError, ExitCode, exitCodeOf, wasShown } from "./cli-error";
 import { formatError, projectFrames } from "./format-error";
 import type { Logger } from "./logger";
+import { printProblem } from "./print-problem";
+import { styler } from "./style";
 
+/**
+ * Runs a command and returns the exit code. The command can return a code of
+ * its own.
+ */
 export async function runWithErrorHandling(
-  fn: () => Promise<unknown>,
+  fn: () => Promise<ExitCode | void>,
   opts: {
     logger: Logger;
     command: string;
     // Prints every error in full, with its stack.
     debug?: boolean;
   },
-): Promise<0 | 1> {
+): Promise<ExitCode> {
   try {
-    await fn();
-    return 0;
+    return (await fn()) ?? ExitCode.Ok;
   } catch (error: unknown) {
-    if (error instanceof Error && error.name === "CredentialsProviderError") {
-      logCredentialsHint(opts);
-      return 1;
+    printError(error, opts);
+    const exitCode = exitCodeOf(error);
+    if (
+      exitCode === ExitCode.Unchanged &&
+      !(error instanceof CliError) &&
+      ["deploy", "destroy"].includes(opts.command)
+    ) {
+      opts.logger.error("  Nothing was changed");
     }
-    const scrubbed = scrubError(error);
-    // `withDeployCommands` wraps a ResourcesFailedError in an error that adds
-    // the commands to run, so the ResourcesFailedError can be the cause.
-    const failures = [scrubbed, (scrubbed as Error | undefined)?.cause].find(
-      ResourcesFailedError.is,
-    );
-    if (failures) {
-      opts.logger.error(formatFailures(failures, opts));
-      if (failures !== scrubbed) opts.logger.error((scrubbed as Error).message);
-      if (
-        failures.failed.some(
-          (failure) => failure.name === "CredentialsProviderError",
-        )
-      ) {
-        logCredentialsHint(opts);
-      }
-      return 1;
-    }
-    const reported = opts.debug ? undefined : findReportedError(scrubbed);
-    if (!reported) {
-      opts.logger.error(
-        opts.debug ? scrubbed : formatError(scrubbed, projectRoot()),
-      );
-      return 1;
-    }
-    // The error event has printed the error. An error that wraps it adds
-    // its own message, such as the commands to run.
-    opts.logger.error(
-      `\nnotation ${opts.command} stopped because ${describe(reported.reportedOperation)} failed.`,
-    );
-    if (reported !== scrubbed) opts.logger.error((scrubbed as Error).message);
-    return 1;
+    return exitCode;
   }
+}
+
+function printError(
+  error: unknown,
+  opts: { logger: Logger; command: string; debug?: boolean },
+): void {
+  if (error instanceof CliError && !opts.debug) {
+    printProblem(error, opts.logger);
+    return;
+  }
+  if (wasShown(error) && !opts.debug) {
+    // The run doesn't show the commands that give deploy the credentials.
+    if (UnobtainableCredentialError.is(error)) {
+      opts.logger.error(`\n${(scrubError(error) as Error).message}`);
+    }
+    return;
+  }
+  if (error instanceof Error && error.name === "CredentialsProviderError") {
+    logCredentialsHint(opts);
+    return;
+  }
+  const scrubbed = scrubError(error);
+  // `withDeployCommands` wraps a ResourcesFailedError in an error that adds
+  // the commands to run, so the ResourcesFailedError can be the cause.
+  const failures = [scrubbed, (scrubbed as Error | undefined)?.cause].find(
+    ResourcesFailedError.is,
+  );
+  if (failures) {
+    opts.logger.error(formatFailures(failures, opts));
+    if (failures !== scrubbed) opts.logger.error((scrubbed as Error).message);
+    if (
+      failures.failed.some(
+        (failure) => failure.name === "CredentialsProviderError",
+      )
+    ) {
+      logCredentialsHint(opts);
+    }
+    return;
+  }
+  const reported = opts.debug ? undefined : findReportedError(scrubbed);
+  if (!reported) {
+    if (opts.debug) {
+      opts.logger.error(scrubbed);
+      return;
+    }
+    const style = styler(process.stderr);
+    const [title, ...rest] = formatError(scrubbed, projectRoot()).split("\n");
+    opts.logger.error(
+      [`${style("red", "✗")} ${style("bold", title!)}`, ...rest].join("\n"),
+    );
+    return;
+  }
+  // The error event has printed the error. An error that wraps it adds
+  // its own message, such as the commands to run.
+  opts.logger.error(
+    `\nnotation ${opts.command} stopped because ${describe(reported.reportedOperation)} failed.`,
+  );
+  if (reported !== scrubbed) opts.logger.error((scrubbed as Error).message);
 }
 
 function logCredentialsHint(opts: { logger: Logger; command: string }) {

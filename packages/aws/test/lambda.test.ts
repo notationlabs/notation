@@ -10,11 +10,11 @@ test("resource ids embed the id", () => {
   const group = lambda({ id: "get-todos", code });
   expect(group.resources.map((r) => r.id).sort()).toEqual(
     [
-      "lambda:get-todos",
-      "lambda:get-todos:log-group",
-      "lambda:get-todos:role-policy",
-      "lambda:get-todos:role",
-      "lambda:get-todos:zip",
+      "aws:lambda:get-todos",
+      "aws:lambda:get-todos:log-group",
+      "aws:lambda:get-todos:role-policy",
+      "aws:lambda:get-todos:role",
+      "std:lambda:get-todos:zip",
     ].sort(),
   );
 });
@@ -58,7 +58,7 @@ test("timeout and memory are applied to the function", () => {
 test("concurrency adds a reserved concurrency that depends on the function", () => {
   const group = lambda({ id: "todos", code, concurrency: 0 });
   const concurrency = group.resources.find(
-    (r) => r.id === "lambda:todos:concurrency",
+    (r) => r.id === "aws:lambda:todos:concurrency",
   );
   expect(concurrency?.config).toEqual({ ReservedConcurrentExecutions: 0 });
   expect(concurrency?.dependencies).toEqual({ lambda: group.fn });
@@ -67,7 +67,7 @@ test("concurrency adds a reserved concurrency that depends on the function", () 
 test("a function without concurrency has no reserved concurrency", () => {
   const group = lambda({ id: "todos", code });
   expect(
-    group.resources.find((r) => r.id === "lambda:todos:concurrency"),
+    group.resources.find((r) => r.id === "aws:lambda:todos:concurrency"),
   ).toBeUndefined();
 });
 
@@ -106,7 +106,7 @@ test("the id does not depend on the code path", () => {
 
 test("mixed-case ids are accepted", () => {
   const group = lambda({ id: "todos-getTodos", code });
-  expect(group.fn.id).toBe("lambda:todos-getTodos");
+  expect(group.fn.id).toBe("aws:lambda:todos-getTodos");
 });
 
 test("a missing id throws", () => {
@@ -226,7 +226,9 @@ describe("a bundle as the code", () => {
     expect(group.fn.config.Handler).toBe("index.route");
     expect(group.fn.dependencies.zipFile).toBe(code);
     expect(code.group).toBeNull();
-    expect(group.resources.map((r) => r.id)).not.toContain("lambda:router:zip");
+    expect(group.resources.map((r) => r.id)).not.toContain(
+      "std:lambda:router:zip",
+    );
     expect(graph.resources).toContain(code);
 
     code.setOutput({
@@ -247,14 +249,14 @@ describe("a bundle as the code", () => {
   test("a bundle for workerd fails", () => {
     const code = handlerBundle(`export default {};`, "workerd");
     expect(() => lambda({ id: "router", code })).toThrow(
-      'lambda({ id: "router" }) takes bundle:router as its code, which is built for workerd. Build the bundle with platform: "node".',
+      'lambda({ id: "router" }) takes build:bundle:router as its code, which is built for workerd. Build the bundle with platform: "node".',
     );
   });
 
   test("a bundle whose entry doesn't export the handler fails", () => {
     const code = handlerBundle(`export const route = async () => "ok";`);
     expect(() => lambda({ id: "router", code })).toThrow(
-      'lambda({ id: "router" }) calls the export handler of bundle:router, but its entry virtual:main doesn\'t export handler.',
+      'lambda({ id: "router" }) calls the export handler of build:bundle:router, but its entry virtual:main doesn\'t export handler.',
     );
   });
 

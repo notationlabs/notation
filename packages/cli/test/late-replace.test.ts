@@ -19,6 +19,17 @@ const { deployApp } = vi.hoisted(() => ({ deployApp: vi.fn() }));
 vi.mock("@notation/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@notation/core")>()),
   deployApp,
+  reviewApp: async () => ({
+    createdAt: "",
+    nodes: [],
+    approval: { code: "", digest: "" },
+  }),
+  prepareApp: async (deployment: Deployment) => ({
+    deployment,
+    command: "deploy",
+    resources: [],
+    accounts: [],
+  }),
 }));
 vi.mock("../src/compile", () => ({ compile: vi.fn(async () => undefined) }));
 
@@ -60,7 +71,7 @@ describe("notation deploy after a late replace that it can't make", () => {
     const { exitCode, printed } = await deployFailing(error);
 
     expect(exitCode).toBe(1);
-    expect(printed).toEqual([[`Error: ${afterOther}`]]);
+    expect(printed).toEqual([[`✗ Error: ${afterOther}`]]);
   });
 
   it("prints the advice to change the code under w, and lists what waits for w, when the rotation was for w's own change", async () => {

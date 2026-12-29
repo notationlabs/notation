@@ -265,7 +265,7 @@ describe("the config of an ArtifactsRepository", () => {
 });
 
 describe("a change to an ArtifactsRepository", () => {
-  const id = "repository:memory";
+  const id = "cloudflare:artifacts-repository:repository:memory";
   const allowed: Overrides = {
     replace: [{ id }],
     overrideLossProtection: [id],
@@ -286,12 +286,14 @@ describe("a change to an ArtifactsRepository", () => {
       resources: [namespace, repository],
       state: stateWith([
         record(
-          "namespace:agents",
+          "cloudflare:artifacts-namespace:namespace:agents",
           "ArtifactsNamespace",
           { AccountId: "acc", Namespace: "agents" },
           [],
         ),
-        record(id, "ArtifactsRepository", recorded, ["namespace:agents"]),
+        record(id, "ArtifactsRepository", recorded, [
+          "cloudflare:artifacts-namespace:namespace:agents",
+        ]),
       ]),
       driftDetection: false,
       deploymentId: "app:test",
@@ -331,7 +333,7 @@ describe("a change to an ArtifactsRepository", () => {
   it.each([{ Jurisdiction: "eu" }, { Namespace: "agents-2" }])(
     "needs its own override when the namespace is replaced: %j",
     async (namespaceChanges) => {
-      const namespaceId = "namespace:agents";
+      const namespaceId = "cloudflare:artifacts-namespace:namespace:agents";
       await expect(
         plan(
           {},

@@ -12,7 +12,7 @@ Declare a namespace with `notation.cloudflare.artifacts_namespace` inside an inf
 pub fn declare_repositories() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let agents = notation.cloudflare.artifacts_namespace(
-        id: "namespace:agents",
+        id: "agents",
         name: "$prefix--agents",
         jurisdiction: .Eu,
     )
@@ -49,12 +49,12 @@ Call `repository` on the namespace handle to declare an empty repository and cap
 pub fn declare_repositories() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let agents = notation.cloudflare.artifacts_namespace(
-        id: "namespace:agents",
+        id: "agents",
         name: "$prefix--agents",
         jurisdiction: .Eu,
     )
     let prompts_remote = agents.repository(
-        id: "repository:prompts",
+        id: "prompts",
         name: "prompts",
         description: .Some("Prompts that every agent starts from"),
         default_branch: .Some("main"),
@@ -87,7 +87,7 @@ Cloudflare cannot change a namespace after creation. Changing `name` or `jurisdi
 To keep existing repositories, leave the namespace in place and declare a second one with a new `id` and `name`. If you do not need the repositories, delete any unmanaged repositories in Cloudflare first, then plan the replacement:
 
 ```sh [Terminal]
-notation plan --live --replace namespace:agents --override-loss-protection namespace:agents
+notation plan --live --replace cloudflare:artifacts-namespace:agents --override-loss-protection cloudflare:artifacts-namespace:agents
 ```
 
 When your code also declares repositories in the namespace, pass `--replace` and `--override-loss-protection` for each repository too. The [plan](../../cli/plan.md) output prints the [`notation deploy`](../../cli/deploy.md) command for the recorded instance. Deploy deletes the repositories and their content, then recreates them empty.
@@ -101,14 +101,14 @@ Cloudflare cannot update a repository in place, not even its description. Changi
 To keep existing commits, declare another repository with a new `id` and `name` and push the commits to it. If you do not need the history, replace the repository in place:
 
 ```sh [Terminal]
-notation plan --live --replace repository:prompts --override-loss-protection repository:prompts
+notation plan --live --replace cloudflare:artifacts-repository:prompts --override-loss-protection cloudflare:artifacts-repository:prompts
 ```
 
 Cloudflare holds a deleted repository's name briefly before releasing it. Deploy waits and retries before creating the replacement repository.
 
 ## Delete a namespace or repository
 
-Removing a declaration and deploying, or running `notation destroy --live`, deletes the resource directly. Replacement protection does not apply to deletions, so inspect the plan before removing a declaration.
+Deploy and destroy ask for approval before deleting repositories and their commits and branches. Review the list before approving.
 
 - **Repository** – Deleting a repository removes all of its commits, branches, and tags.
 - **Namespace** – Cloudflare deletes only an empty namespace. Deploy and destroy delete managed repositories first, but fail if unmanaged repositories remain in the namespace.

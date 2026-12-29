@@ -10,7 +10,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { expect, it } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { deployScenario, type Scenario } from "../helpers/fake-cloud";
@@ -31,7 +31,7 @@ function defineWorld() {
     ...item.links,
   ];
   const define = (type: ResourceType, blocksDeleteOf: ResourceType[]) =>
-    resource({ type, provider: "test", blocksDeleteOf })
+    resource({ type, deletes: false, provider: "test", blocksDeleteOf })
       .defineSchema({
         name: {
           presence: "required",

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   DurableStateBackend,
+  deploymentHolder,
   deploymentHoldStore,
   keepDeploymentHold,
   type DeploymentHoldLease,
@@ -13,7 +14,11 @@ import { NodeDurableRuntime } from "src/provisioner/durable-runtime";
 import { createNotationRouter } from "src/provisioner/router";
 import { runHoldingDeployment } from "src/provisioner/workflows/hold-deployment";
 
-const Thing = resource({ type: "test/router/thing", provider: "test" })
+const Thing = resource({
+  deletes: false,
+  type: "test/router/thing",
+  provider: "test",
+})
   .defineSchema({})
   .defineOperations({
     create: async () => undefined,
@@ -50,13 +55,15 @@ describe("createNotationRouter", () => {
       runtime.deploymentId,
     );
     let active = false;
-    const Check = resource({ type: "test/router/check", provider: "test" })
+    const Check = resource({
+      deletes: false,
+      type: "test/router/check",
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => {
-          const {
-            state: { holder },
-          } = await hold.get();
+          const holder = deploymentHolder((await hold.get()).state);
           active =
             !!holder &&
             typeof holder !== "string" &&
@@ -87,7 +94,7 @@ describe("createNotationRouter", () => {
       // An option that is set to undefined is not saved.
       params: { driftDetection: false, dryRun: undefined },
     });
-    await expect(runtime.state.get("thing")).resolves.toMatchObject({
+    await expect(runtime.state.get("test:thing:thing")).resolves.toMatchObject({
       lastOperation: "create",
     });
     const record = await runtime.execution("deploy-1");
@@ -102,7 +109,9 @@ describe("createNotationRouter", () => {
       workflowId: "destroy",
       executionId: "destroy-1",
     });
-    await expect(runtime.state.get("thing")).resolves.toBeUndefined();
+    await expect(
+      runtime.state.get("test:thing:thing"),
+    ).resolves.toBeUndefined();
   });
 
   it("refuses an execution of another deployment than its state", async () => {
@@ -150,7 +159,9 @@ describe("createNotationRouter", () => {
       ).rejects.toThrow(
         "The lease belongs to execution deploy-1 of shop:prod, not execution deploy-1 of shop:dev",
       );
-      await expect(runtime.state.get("thing")).resolves.toBeUndefined();
+      await expect(
+        runtime.state.get("test:thing:thing"),
+      ).resolves.toBeUndefined();
     } finally {
       await lease.stop();
     }

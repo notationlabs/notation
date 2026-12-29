@@ -23,7 +23,7 @@ Compare resource IDs, types, dependencies and decisions. A value known only afte
 
 ## Move a declaration
 
-The shop calls its queue `orders`. It has the resource ID `sqs-queue:orders` in either language.
+The shop calls its queue `orders`. It has the resource ID `aws:sqs-queue:orders` in either language.
 
 ::code-group
 

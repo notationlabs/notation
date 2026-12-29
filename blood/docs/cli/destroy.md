@@ -1,83 +1,96 @@
 # notation destroy
 
-Notation Deploy provides `notation destroy` to remove all tracked resources in a stage in reverse deployment order and delete their state records. If a destroy stops partway through, running it again deletes the remaining resources.
-
-**`notation destroy --live` deletes the stage without asking.** It removes every tracked resource and its stored data, including protected resources. Replacement loss protection applies only to `deploy`, not `destroy`. Without `--stage`, it targets `default_stage`.
+`notation destroy` deletes every resource that Notation created in a stage, and the data in them. If a destroy stops partway, run it again to delete the rest.
 
 ## Usage
 
-Name the stage explicitly when tearing down real infrastructure:
+Without `--live`, `destroy` clears the local preview. To target cloud resources, name the stage and include `--live`.
 
 ```sh [Terminal]
 notation destroy --stage dev --live
 ```
 
-Pass `--config` to target a project in another directory:
-
-```sh [Terminal]
-notation destroy --config apps/orders/package.blood --stage staging --live
-```
-
-Unlike TypeScript, the Blood CLI runs `destroy` in inspect mode without packaging handlers for Lambda or Workers first. It still compiles the app to find its resources, so fix any compile error before you destroy. It acquires an exclusive hold on `<app>:<stage>` and prints deletion progress:
+`destroy` lists what it deletes, with the resources that lose data last, and then asks:
 
 ```text [Terminal]
 Destroying orders:dev
+AWS 123456789012, eu-west-1
 
-… delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
-✓ delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
-… delete lambda:create-order aws/lambda/LambdaFunction
-✓ delete lambda:create-order aws/lambda/LambdaFunction
-… delete sqs-queue:orders aws/sqs/Queue
-✓ delete sqs-queue:orders aws/sqs/Queue
+- aws:sqs-mapping:orders:worker
+- aws:lambda:worker
+- aws:lambda:worker:role
+
+With data loss:
+
+- aws:lambda:worker:log-group  and its logs
+- aws:sqs-queue:orders  and its messages
+
+? Destroy orders:dev and delete the data in 2 resources?
+  ○ Yes / ● No
 ```
 
-Without `--live`, Blood apps only clear local preview records in `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
+> [!CAUTION]
+> **Check the stage and the account before you say yes**
+>
+> Without `--stage`, `destroy` deletes `default_stage`. The loss protection that classes have against a replace doesn't stop a destroy, so it also deletes protected resources such as Durable Objects.
 
-**Destroying an app never deletes its state store.** There is no `notation state destroy` command. Apps with `stateless: true` reject `destroy` because they do not record resource IDs.
+`destroy` never deletes your state store, and there is no command that does. `destroy` doesn't work with `stateless: true`, because those deployments don't save what they create.
+
+## Approving a destroy without a terminal
+
+In CI, or when a coding agent runs it, `destroy` can't ask. It stops with the exit code `3`, changes nothing, and prints a command that approves exactly this list:
+
+```text [stderr]
+✗ This destroy needs approval
+  Nothing was changed
+
+To approve the data loss, run:
+  notation destroy --stage dev --live --approve 91b04e2d
+```
+
+The code stops working if the list changes. Scripts that may delete everything, such as one that removes the stage of a closed pull request, can pass `--yes` instead:
+
+```sh [Terminal]
+notation destroy --stage pr-12 --live --yes
+```
 
 ## Options
 
-`notation destroy` accepts project, engine, output, and concurrency flags. See [CLI flags](../reference/cli-flags.md) for validation rules.
-
 | Flag | Purpose |
 | :--- | :--- |
-| `--config <path>` | Selects `package.blood` or a TypeScript config file |
-| `--stage <stage>` | Targets a specific stage instead of `default_stage` |
-| `--live` | Deletes real cloud resources and updates live state |
-| `--engine blood` | Uses the native Blood reconciler |
-| `--engine typescript` | Delegates the live destroy to `@notation/cli` |
-| `--json` | Emits versioned NDJSON events on `stdout` |
-| `--pretty` | Forces readable terminal lines |
-| `--concurrency <count>` | Sets the maximum number of concurrent deletions |
-
-`--concurrency` defaults to `10` and must be a whole number of at least `1`. `--engine` defaults to `blood`. If neither `--stage` nor `default_stage` is set, `destroy` exits with code `1`.
+| `--stage <stage>` | Uses a specific stage instead of `default_stage` |
+| `--config <path>` | Selects `package.blood` or a TypeScript config |
+| `--approve <code>` | Approves the list that an earlier destroy printed |
+| `--yes` | Destroys without asking, for scripts that run unattended |
+| `--engine <name>` | Runs the `blood` engine by default. Use `typescript` with `--live` to delegate to `@notation/cli` |
+| `--live` | Uses the configured state store instead of the local preview |
+| `--json` | Prints one JSON event on each line |
+| `--pretty` | Indents each event with `--json`. On its own, leaves text output unchanged |
+| `--concurrency <count>` | Sets how many resources destroy deletes at once (default `10`) |
 
 ## JSON output
 
-In `--json` mode, `destroy` writes `"version": 1` NDJSON events to `stdout` and banners to `stderr`. Invoke the native binary directly from `app/` to pipe events cleanly:
-
-```sh [Terminal]
-notation destroy --stage dev --live --json
-```
-
-Each line on `stdout` represents one reconciler event:
+With `--json`, `destroy` prints the same events as [`notation deploy`](./deploy.md#json-output). `reconciler.run.finished` is the last event of a run. If the destroy needs approval, the only event is `approval.required`:
 
 ```json [stdout (NDJSON)]
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"delete","status":"start","resourceId":"lambda:create-order","resourceType":"aws/lambda/LambdaFunction"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"delete","status":"success","resourceId":"lambda:create-order","resourceType":"aws/lambda/LambdaFunction"}
+{"version":1,"event":"approval.required","workflow":"destroy","deploymentId":"orders:dev","code":"91b04e2d","command":"notation destroy --stage dev --live --approve 91b04e2d","deletes":[{"id":"aws:sqs-queue:orders","type":"aws/sqs/Queue","decision":"delete-orphan","data":"messages"}]}
 ```
 
 ## Deletion order
 
-`destroy` acquires an exclusive hold on `<app>:<stage>` and deletes orphans first, then declared resources in reverse deployment order. Any retired instances left by earlier create-first replacements are deleted before the current instance of the same resource.
+`destroy` acquires an exclusive hold on `<app>:<stage>` and deletes orphans first, then declared resources in reverse dependency order. `destroy` also deletes any retired instances from earlier replacements before deleting the active resource.
 
 ## Interrupted creates
 
-If an earlier deploy stopped mid-create, `destroy` checks whether the remote resource exists when the provider supports lookup. If the provider confirms the resource is absent or the key is unknown, `destroy` removes the state record without failing.
+If an earlier deploy crashed mid-create, `destroy` checks whether the remote resource exists before cleaning up state. Missing remote resources or unknown keys clean up state without failing.
+
+## Dependency cycles
+
+Resources inside a dependency cycle tear down in reverse deploy order so cross-references detach cleanly during teardown.
 
 ## Unregistered resource types
 
-If an orphaned resource belongs to a provider class that cannot be loaded, `destroy` prints a warning starting with `! No provider to delete` and preserves both that record and its transitive dependencies in state. Credential source records are removed directly from state without calling a provider.
+If an orphaned resource's provider package or type cannot be loaded, `destroy` logs a warning and preserves that record and its dependencies. Credential source records are removed without warnings.
 
 ## Provider delete behavior
 
@@ -108,10 +121,9 @@ If a retired instance refuses deletion during `destroy`, Deploy still deletes th
 
 ## Exit codes
 
-`notation destroy` exits with one of three status codes:
-
 | Code | Meaning |
 | :--- | :--- |
-| `0` | All tracked resources and state records removed |
-| `1` | Lock, credential, missing store URL, or provider failure |
-| `2` | Usage error such as invalid flag syntax or unsupported flag |
+| `0` | The stage is empty |
+| `1` | The destroy failed, and may have deleted something |
+| `2` | The destroy stopped before it deleted anything |
+| `3` | The destroy needs approval, and deleted nothing |

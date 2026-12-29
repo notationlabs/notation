@@ -72,6 +72,7 @@ export type WorkflowsScriptTriggersDependencies = {
 const workflowsScriptTriggers = resource<WorkflowsScriptTriggersSchema>({
   type: "cloudflare/workflows/WorkflowsScriptTriggers",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare keeps the triggers of a deleted workflow. It isn't known
   // whether they also start a workflow that is created again with the name, so
   // a replace of the workflow declares them again.

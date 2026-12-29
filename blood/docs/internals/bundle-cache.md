@@ -26,7 +26,7 @@ For deferred validation, `check_inputs()` in `check.blood` re-executes the same 
 
 - **Durable Objects** – Skipped because their code lives inside the host Worker's `.modules.json` file.
 - **Workers** – Computes the hex SHA-256 of `.notation/build/<owner>.modules.json` and writes `FileParams` (`filePath`, `sourceSha256`) onto `worker:<id>:code`.
-- **Lambdas** – Computes the hex SHA-256 of `.notation/build/<id>/bootstrap` and writes `ZipParams` (`sourceFilePath`, `sourceSha256`, `filePath`) onto `lambda:<id>:zip`.
+- **Lambdas** – Computes the hex SHA-256 of `.notation/build/<id>/bootstrap` and writes `ZipParams` (`sourceFilePath`, `sourceSha256`, `filePath`) onto `std:lambda:<id>:zip`.
 
 A missing required artifact fails the command immediately rather than falling back to stale state.
 

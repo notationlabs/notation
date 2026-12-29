@@ -29,7 +29,7 @@ pub struct Bundle {
 }
 ```
 
-`notation.bundle` validates `id` with `notation.checked_id` (`1` to `64` ASCII letters, digits, hyphens, or underscores), declares a `build/bundle/Bundle` resource with ID `bundle:<id>`, and returns a `Copy` `notation.Bundle` handle. Calling `bundle.resource()` returns `"bundle:<id>"`.
+`notation.bundle` validates `id` with `notation.checked_id` (`1` to `64` ASCII letters, digits, hyphens, or underscores), declares a `build/bundle/Bundle` resource with ID `build:bundle:<id>`, and returns a `Copy` `notation.Bundle` handle. Calling `bundle.resource()` returns `"bundle:<id>"`.
 
 | Field | Description |
 | :--- | :--- |

@@ -13,6 +13,7 @@ export type FileSchema = {
 const fileResource = resource<FileSchema>({
   type: "std/fs/File",
   provider: "@notation/std/resources",
+  deletes: false,
 });
 
 export const fileSchema = fileResource.defineSchema({

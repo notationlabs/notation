@@ -1,3 +1,4 @@
+import { resourceName } from "@notation/resource";
 import { ID_RULE, isNameSafe } from "@notation/utils";
 
 export {
@@ -32,9 +33,9 @@ export function resourceId(type: string, ...ids: string[]): string {
 }
 
 /**
- * The base of a resource's generated AWS name: the resource id without the
- * type prefix that `resourceId` adds, such as `orders:role`.
+ * The base of a generated AWS name omits the provider and product.
+ * For example, `aws:lambda:orders:role` gives `orders:role`.
  */
 export function nameBase(resourceId: string): string {
-  return resourceId.slice(resourceId.indexOf(":") + 1);
+  return resourceName(resourceId);
 }

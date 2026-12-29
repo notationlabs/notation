@@ -118,7 +118,7 @@ it("waits for a build that succeeds, and says so", async () => {
 
   await waitFor(() =>
     expect(info).toHaveBeenCalledWith(
-      expect.stringContaining("The infrastructure build failed"),
+      expect.stringContaining("Watch deploys as soon as the build works"),
     ),
   );
   expect(resolved).toBe(false);

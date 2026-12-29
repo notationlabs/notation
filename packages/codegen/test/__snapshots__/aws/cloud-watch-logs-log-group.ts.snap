@@ -74,6 +74,8 @@ export type CloudWatchLogsLogGroupSchema = {
 const cloudWatchLogsLogGroup = resource<CloudWatchLogsLogGroupSchema>({
   type: "aws/cloudwatch-logs/CloudWatchLogsLogGroup",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const cloudWatchLogsLogGroupItems = {

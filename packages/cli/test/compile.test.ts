@@ -747,7 +747,7 @@ describe("runtime modules that infra doesn't import", () => {
     writeProject();
     write("runtime/broken.ts", `export const broken = ;`);
     await expect(compileInfra(entryPoint())).rejects.toThrow(
-      `runtime/broken.ts matches files.runtime, but it can't be analysed: ${path.join(root, "runtime/broken.ts")}: Unexpected token`,
+      `runtime/broken.ts matches files.runtime, but it can't be analysed: ${path.join(root, "runtime/broken.ts")}:1:23: Unexpected token`,
     );
   });
 });

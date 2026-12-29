@@ -33,7 +33,9 @@ export function parseModule(file: string, source: string): ParsedModule {
   const result = parseSync(file, source, { lang, sourceType: "module" });
   if (result.errors.length > 0) {
     const [error] = result.errors;
-    throw new Error(`${file}: ${error!.message}`);
+    const start = error!.labels[0]?.start;
+    const place = start === undefined ? "" : `:${location(source, start)}`;
+    throw new Error(`${file}${place}: ${error!.message}`);
   }
   return {
     file,

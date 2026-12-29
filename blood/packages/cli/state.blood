@@ -14,6 +14,12 @@ pub struct Record {
     pub category: str = ""
     /// The package that has the type.
     pub provider: str
+    @std.Json(omit_empty)
+    pub urls: Vec<str> = []
+    @std.Json(omit_empty)
+    pub version: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub instance_id: str = ""
     pub group: Option<notation.Group>
     /// The params that the code gives, without a generated name. TypeScript
     /// makes the resource from this when the code no longer has it.
@@ -29,6 +35,8 @@ pub struct Record {
     /// An update that started. The cloud may have the old or the new values.
     @std.Json(omit_empty)
     pub pending_update: Option<PendingUpdate> = .None
+    @std.Json(omit_empty)
+    pub recent_updates: Map<str, RecentUpdate> = Map.new()
     /// The resource was made or changed, but not read after that.
     pub needs_read: bool = false
     pub last_operation: Operation = .Create
@@ -54,6 +62,9 @@ pub struct PendingUpdate {
     pub depends_on: Vec<str>
     /// The params that change.
     pub fields: Vec<str>
+    /// The data that the resource has if the update arrived.
+    @std.Json(omit_empty)
+    pub deletes: str = ""
 }
 
 @derive(std.Json)
@@ -64,6 +75,9 @@ pub struct Retired {
     pub output: Map<str, std.json.Value>
     pub depends_on: Vec<str>
     pub retired_at: str
+    /// The `deletes` of the record's pending update when it was retired.
+    @std.Json(omit_empty)
+    pub may_lose: str = ""
 }
 
 /// A later create can take back a retired instance's key. Deleting that
@@ -87,6 +101,8 @@ pub fn Retired.has_key(
 
 /// The records of a deployment.
 pub shareable service State {
+    fn upgrade() fails { EngineError }
+    fn missing_store() -> str
     fn records() -> Vec<Record> fails { EngineError }
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
@@ -100,6 +116,9 @@ pub shareable service State {
 }
 
 pub struct EngineError {
+    pub approval: bool = false
+    pub fix: str = ""
+    pub command: str = ""
     pub message: str
     /// Losing the state store stops every branch of a deployment.
     pub stop: bool = false
@@ -107,6 +126,7 @@ pub struct EngineError {
 
 @derive(std.Json)
 priv struct StateFile {
+    priv format: u64 = 1
     priv resources: Vec<Record>
 }
 
@@ -120,6 +140,15 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     // that was stopped doesn't block the next one.
     let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = no_locks()
     defer release_locks(move held)
+
+    fn upgrade() fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            let state = preview_state(file)?
+            if state.format == 1 { save(file, move state.resources)? }
+        }
+    }
+
+    fn missing_store() -> str { "" }
 
     fn records() -> Vec<Record> fails { EngineError } {
         std.sync.Shared.with_mutex(access) { mut _guard =>
@@ -187,8 +216,13 @@ priv fn same_text(text: str) -> str {
 }
 
 priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError } {
+    let state = preview_state(path)?
+    state.resources
+}
+
+priv fn preview_state(path: str) -> StateFile needs { std.sys.Fs } fails { EngineError } {
     if !(std.sys.Fs.exists(path) ?? true) {
-        return []
+        return StateFile { format: 2, resources: [] }
     }
     // A file that can't be read must not look like an empty one, because deploy
     // would then make every resource again.
@@ -199,14 +233,27 @@ priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError 
             stop: true, message: "could not read the state in $path",
         },
     }
-    state.resources
+    if state.format == 2 { return state }
+    if state.format != 1 {
+        fail EngineError { stop: true, message: "Unsupported resource ID format. Upgrade the CLI before continuing." }
+    }
+    let rows: Vec<Row> = []
+    for record in state.resources {
+        rows.push(Row {
+            store: LEGACY, key: store_id(path, record.id), state: std.json.encode(record), version: 0, instance_id: "",
+        })
+    }
+    let projected = project(rows, path)?
+    let records: Vec<Record> = []
+    for row in projected.records { records.push(read_record(row.state)?) }
+    StateFile { format: 1, resources: move records }
 }
 
 /// Replaces the file in one step, so that it is never half written.
 priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { EngineError } {
     try {
         std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
-        std.sys.write_text("$path.new", std.json.encode(StateFile { resources: move records }))?
+        std.sys.write_text("$path.new", std.json.encode(StateFile { format: 2, resources: move records }))?
         std.sys.Fs.rename("$path.new", path)?
     } catch {
         std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not write the state to $path" },
@@ -280,4 +327,11 @@ priv fn new_gate() -> std.sync.Shared<std.sync.Mutex<()>> {
 
 priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
     std.sync.Shared.release_mutex(move access)
+}
+
+priv fn persisted(record: Record) -> Record {
+    let copy = record.clone()
+    copy.version = .None
+    copy.instance_id = ""
+    copy
 }

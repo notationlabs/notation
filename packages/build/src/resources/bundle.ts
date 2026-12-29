@@ -89,6 +89,7 @@ export const isBundle = (value: unknown): value is BundleLike =>
 const bundleResource = resource<BundleSchema>({
   type: bundleType,
   provider: "@notation/build/resources",
+  deletes: false,
 });
 
 const bundleSchema = bundleResource.defineSchema({
@@ -280,7 +281,7 @@ export class Bundle extends BundleBase {
 
 export type BundleOptions = {
   /**
-   * Keys the bundle in state, as `bundle:<id>`. The output is written to
+   * Keys the bundle in state, as `build:bundle:<id>`. The output is written to
    * `dist/.bundles/<id>/`. 1 to 64 letters, digits, hyphens or underscores.
    */
   id: string;

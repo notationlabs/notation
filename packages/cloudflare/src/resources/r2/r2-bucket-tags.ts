@@ -30,6 +30,7 @@ export type R2BucketTagsDependencies = {
 const r2BucketTags = resource<R2BucketTagsSchema>({
   type: "cloudflare/r2/R2BucketTags",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare keeps the tags of a deleted bucket, and a new bucket with the
   // name gets them.
   blocksDeleteOf: [R2Bucket.type],

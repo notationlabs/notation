@@ -1,0 +1,30 @@
+[
+  {
+    "instance_id": "01a2be55-295e-75fd-ba51-4d8cbc98156e",
+    "store_name": "notation/resource-state",
+    "store_id": "shop%3Aprod:sqs-queue:orders",
+    "version": 3,
+    "state": "{\"config\":{\"VisibilityTimeout\":45},\"dependsOn\":[],\"group\":null,\"id\":\"sqs-queue:orders\",\"lastOperation\":\"create\",\"lastOperationAt\":\"2026-12-28T20:26:21.994Z\",\"output\":{\"QueueArn\":\"arn:aws:sqs:us-west-2:123456789012:orders\",\"QueueName\":\"shop--prod--orders-ee3ee970\",\"QueueUrl\":\"https://example.test/orders\",\"VisibilityTimeout\":45},\"params\":{\"QueueName\":\"shop--prod--orders-ee3ee970\",\"VisibilityTimeout\":45},\"provider\":\"@notation/aws/resources\",\"type\":\"aws/sqs/Queue\"}"
+  },
+  {
+    "instance_id": "01a2be55-295f-7780-be07-7b1ccc153011",
+    "store_name": "notation/resource-state",
+    "store_id": "shop%3Aprod:orders",
+    "version": 2,
+    "state": "{\"config\":{\"Title\":\"shop--prod--orders-ee3ee970\"},\"dependsOn\":[\"sqs-queue:orders\"],\"group\":null,\"id\":\"orders\",\"lastOperation\":\"create\",\"lastOperationAt\":\"2026-12-28T20:26:21.997Z\",\"output\":{\"AccountId\":\"abc\",\"NamespaceId\":\"123\",\"Title\":\"shop--prod--orders-ee3ee970\"},\"params\":{\"AccountId\":\"abc\",\"Title\":\"shop--prod--orders-ee3ee970\"},\"provider\":\"@notation/cloudflare/resources\",\"type\":\"cloudflare/kv/KVNamespace\"}"
+  },
+  {
+    "instance_id": "01a2be55-2961-7019-a275-794980ae6389",
+    "store_name": "notation/deployment-hold",
+    "store_id": "shop:prod",
+    "version": 3,
+    "state": "{\"holder\":null}"
+  },
+  {
+    "instance_id": "01a2be55-2964-72dc-aac1-ffb36a984c8d",
+    "store_name": "notation/deployment-applied",
+    "store_id": "shop:prod",
+    "version": 1,
+    "state": "{\"executionId\":\"before\",\"rotations\":{}}"
+  }
+]

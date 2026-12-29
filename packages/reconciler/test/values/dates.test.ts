@@ -4,7 +4,7 @@
  * timestamp does, so only the instant stays the same.
  */
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -17,7 +17,11 @@ function createWorld() {
   const calls: string[] = [];
   const unreadable = new Set<string>();
   let clock = 1_000;
-  const Stamped = resource({ type: "test/dates/stamped", provider: "test" })
+  const Stamped = resource({
+    type: "test/dates/stamped",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {

@@ -12,7 +12,7 @@ Call `notation.cloudflare.vectorize_index` inside an infrastructure function tha
 pub fn declare_search() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let products = notation.cloudflare.vectorize_index(
-        id: "index:products",
+        id: "products",
         name: "$prefix--products",
         description: .Some("Embeddings of product descriptions"),
         config: .Dimensions { dimensions: 768, metric: .Cosine },
@@ -74,7 +74,7 @@ Declare a metadata index for each metadata property you filter on in queries:
 
 ```blood [infra/search.blood]
 products.metadata(
-    id: "metadata:category",
+    id: "category",
     property: "category",
     index_type: .String,
 )
@@ -96,7 +96,7 @@ Each Vectorize index supports up to 10 metadata indexes. To swap one at the limi
 Cloudflare cannot update a metadata index in place. Changing `property` or `index_type` fails during plan and deploy. To change a property's type, replace the metadata index and then upsert your vectors again:
 
 ```sh [Terminal]
-notation plan --live --replace metadata:category --override-loss-protection metadata:category
+notation plan --live --replace cloudflare:vectorize-metadata-index:category --override-loss-protection cloudflare:vectorize-metadata-index:category
 ```
 
 ## Change or delete an index
@@ -106,12 +106,12 @@ Cloudflare cannot modify a Vectorize index after creation, not even its descript
 To switch embedding models without downtime, declare a second index with a new `id` and `name`, backfill vectors into it, switch readers, and then remove the old index. If you do not need existing vectors, replace the index in place:
 
 ```sh [Terminal]
-notation plan --live --replace index:products --override-loss-protection index:products
+notation plan --live --replace cloudflare:vectorize-index:products --override-loss-protection cloudflare:vectorize-index:products
 ```
 
 The [plan](../../cli/plan.md) output prints the [`notation deploy`](../../cli/deploy.md) command for the recorded instance. Deploy deletes the old index first and recreates its metadata indexes afterward. If Cloudflare rejects the new config, the index remains missing until a valid config is deployed.
 
-Removing an index declaration or running `notation destroy --live` deletes the index and all stored vectors directly; loss protection applies only to replacements. Changing `CLOUDFLARE_ACCOUNT_ID` always fails.
+Deploy and destroy ask for approval before deleting vectors and metadata. Deleting just a metadata index loses the index of existing vectors. After recreating it, upsert those vectors again. Changing `CLOUDFLARE_ACCOUNT_ID` always fails.
 
 ## Reference
 

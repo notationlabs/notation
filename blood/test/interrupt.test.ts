@@ -69,7 +69,7 @@ async function killAndRunAgain(
 ): Promise<void> {
   await using project = await before.clone();
   const { cloud } = project;
-  const args = [command, "--live"];
+  const args = [command, "--live", "--yes"];
   if (command === "deploy") args.push("--no-compile");
 
   cloud.intercept({ ...cut, then: () => running.signal("SIGKILL") });

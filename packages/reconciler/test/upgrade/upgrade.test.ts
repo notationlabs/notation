@@ -203,18 +203,13 @@ const EXPECTED: Record<
 > = Object.fromEntries(
   cases.map(({ name }) => {
     const point = name.split("/")[1]!;
-    const oldResumeFails =
-      ["final-record", "before-result"].includes(point) ||
-      (name.startsWith("replace/") && point.startsWith("retired-delete")) ||
-      name === "rotate/new-consumer-created";
-    const chainResumeFails = name === "batch/consumer-created";
     const newStaleCompletes =
       point === "before-result" && !name.startsWith("rotate/");
     return [
       name,
       {
-        "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
-        "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "old->new": "resume=failed fresh=completed stale=failed",
+        "chain->new": "resume=failed fresh=completed stale=failed",
         "new->new": `resume=completed fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
       },
     ];
@@ -230,60 +225,53 @@ const EXPECTED: Record<
  *   the create and before its result was recorded. No build can know the
  *   key. Both resume and fresh create again.
  * - `effect-recorded`: the key is in the result of the old execution's
- *   effect, which only that execution reads. Resume recovers it; a fresh
- *   execution creates again.
+ *   effect, which only that execution reads. Resume by the same build
+ *   recovers it; a fresh execution creates again.
  * - `during-read`, `old->new` only: the old build recorded the key only after
  *   the read, so the record of a fresh execution has none. The new build
  *   records the key before the read.
  */
+const unowned = (type: string) => [
+  `LOST id-1 (test/upgrade/${type}) is live, no record owns it`,
+];
 const lost = [
   "LOST id-1 (test/upgrade/blind) is live, no record owns it",
   "DUPLICATE ba live twice",
 ];
 const final = [...lost, "live count 2 != 1"];
-const KNOWN: Record<string, string[]> = Object.fromEntries(
-  (["old->new", "new->new"] as Pair[]).flatMap((pair) => [
-    [`assigned-nofind/accepted-unrecorded ${pair} resume`, final],
-    [`assigned-nofind/accepted-unrecorded ${pair} resume repeat`, final],
-    [`assigned-nofind/accepted-unrecorded ${pair} fresh`, final],
-    [`assigned-nofind/accepted-unrecorded ${pair} fresh stale`, lost],
-    [`assigned-nofind/accepted-unrecorded ${pair} fresh repeat`, final],
-    [`assigned-nofind/effect-recorded ${pair} fresh`, final],
-    [`assigned-nofind/effect-recorded ${pair} fresh stale`, lost],
-    [`assigned-nofind/effect-recorded ${pair} fresh repeat`, final],
-    ...(pair === "old->new"
-      ? [
-          [`assigned-nofind/during-read ${pair} fresh`, final],
-          [`assigned-nofind/during-read ${pair} fresh stale`, lost],
-          [`assigned-nofind/during-read ${pair} fresh repeat`, final],
-        ]
-      : []),
-  ]),
-);
-
-/**
- * The changes that a process makes to the cloud before it fails explicitly,
- * by case, pair and phase. Any other is a finding. The old build recorded
- * its rotation of `p` under a step key that this build doesn't replay, so
- * this build rotates `p` again. Its update of `c` then meets the record that
- * the old execution advanced, and fails, which leaves `c` on the revoked
- * value until the next deploy updates it.
- */
-const CHANGES_BEFORE_FAILURE: Record<string, string[]> = {
-  "rotate/new-consumer-created old->new resume": ["rotate p"],
-  // Durable stops this one at its end, after it has done all of its work, as
-  // it did not repeat the steps of the turns of v0.34.0.
-  "batch/consumer-created chain->new resume": [
-    "rotate p",
-    "create e",
-    "update d",
-    "update c",
-  ],
+const KNOWN: Record<string, string[]> = {
+  ...Object.fromEntries(
+    (["old->new", "new->new"] as Pair[]).flatMap((pair) => [
+      [`assigned-nofind/accepted-unrecorded ${pair} resume`, final],
+      [`assigned-nofind/accepted-unrecorded ${pair} resume repeat`, final],
+      [`assigned-nofind/accepted-unrecorded ${pair} fresh`, final],
+      [`assigned-nofind/accepted-unrecorded ${pair} fresh stale`, lost],
+      [`assigned-nofind/accepted-unrecorded ${pair} fresh repeat`, final],
+      [`assigned-nofind/effect-recorded ${pair} fresh`, final],
+      [`assigned-nofind/effect-recorded ${pair} fresh stale`, lost],
+      [`assigned-nofind/effect-recorded ${pair} fresh repeat`, final],
+    ]),
+  ),
+  "assigned-nofind/during-read old->new fresh": final,
+  "assigned-nofind/during-read old->new fresh stale": lost,
+  "assigned-nofind/during-read old->new fresh repeat": final,
+  // The step keys of the old build have IDs without the provider and type, so
+  // this build stops at the resume. The next deploy finds the resource by its
+  // name, or without a `find` creates it again.
+  ...Object.fromEntries(
+    ["accepted-unrecorded", "effect-recorded", "during-read"].flatMap(
+      (point) => [
+        [`assigned-find/${point} old->new resume`, unowned("found")],
+        [`assigned-nofind/${point} old->new resume`, unowned("blind")],
+        [`assigned-nofind/${point} old->new resume repeat`, final],
+      ],
+    ),
+  ),
 };
 
 /** The errors with which a process may fail. Any other is a finding. */
 const EXPLICIT =
-  /^(VersionConflict: State version conflict for \w+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: )/;
+  /^(VersionConflict: State version conflict for [\w:-]+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: )/;
 
 type Result = {
   outcome: string;
@@ -615,9 +603,7 @@ describe(`a deploy continued by another build, from ${OLD_REV} and ${CHAIN_REV}`
           // its recorded outcome, must not have changed the cloud.
           if (phase.outcome === "failed") {
             expect(phase.error, name).toMatch(EXPLICIT);
-            expect(phase.changes, name).toEqual(
-              CHANGES_BEFORE_FAILURE[`${c.name} ${pair} ${name}`] ?? [],
-            );
+            expect(phase.changes ?? [], name).toEqual([]);
           }
         }
         expect(phases["resume repeat"]!.outcome).toBe("completed");

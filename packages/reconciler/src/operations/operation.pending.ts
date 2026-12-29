@@ -1,10 +1,46 @@
 import {
   ResourceOperationPendingError,
+  ResourceNotFoundError,
   type DurableObject,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { scrubError } from "@notation/utils";
-import type { StepRunner } from "./operation.types";
+import {
+  operationScrubber,
+  type OperationEventParams,
+  type StepRunner,
+} from "./operation.types";
+import { eventContext, type OperationName } from "../events";
+
+export function reportWait(
+  params: OperationEventParams,
+  operation: OperationName,
+) {
+  return (error: ResourceOperationPendingError, attempt: number) => {
+    const scrub = operationScrubber(params);
+    const cause =
+      error.cause instanceof Error
+        ? error.cause.message
+        : typeof error.cause === "string"
+          ? error.cause
+          : undefined;
+    return params.emit({
+      ...eventContext(params.resource.group),
+      level: "info",
+      event: "reconciler.operation.waiting",
+      resourceId: params.resource.id,
+      resourceType: params.resource.type,
+      operation,
+      attempt,
+      message:
+        operation === "read" && ResourceNotFoundError.is(error.cause)
+          ? "Waiting for the provider to find the new resource"
+          : scrub(error.message),
+      ...(cause ? { cause: scrub(cause) } : {}),
+      ...(error.advice ? { advice: scrub(error.advice) } : {}),
+    });
+  };
+}
 
 export const DEFAULT_MAX_OPERATION_ATTEMPTS = 30;
 
@@ -17,9 +53,19 @@ export class PendingAttemptsExhaustedError extends Error {
     readonly pending: ResourceOperationPendingError,
     readonly attempts: number,
   ) {
-    super(`${pending.message} after ${attempts} attempts`, { cause: pending });
+    super(gaveUp(pending.message, attempts), { cause: pending });
     this.name = "PendingAttemptsExhaustedError";
   }
+}
+
+function gaveUp(message: string, attempts: number): string {
+  const after = `after ${attempts} attempt${attempts === 1 ? "" : "s"}`;
+  if (/^Waiting /.test(message)) {
+    return `Gave up w${message.slice(1)} ${after}`;
+  }
+  return message.endsWith(".")
+    ? `${message} Gave up ${after}.`
+    : `${message} ${after}`;
 }
 
 /**
@@ -86,6 +132,7 @@ export async function* retryPending<T>(
   ) => AsyncGenerator<unknown, T, unknown>,
   maxAttempts = DEFAULT_MAX_OPERATION_ATTEMPTS,
   onPending?: (error: ResourceOperationPendingError) => void,
+  wait?: ReturnType<typeof reportWait>,
 ): AsyncGenerator<unknown, T, unknown> {
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new RangeError("maxOperationAttempts must be a positive integer");
@@ -102,6 +149,7 @@ export async function* retryPending<T>(
       if (n + 1 >= maxAttempts) {
         throw new PendingAttemptsExhaustedError(error, maxAttempts);
       }
+      if (wait) yield* wait(error, n + 1);
       context = error.callbackContext;
       yield* step.delay(`${key}:retry-delay:${n}`, error.retryAfterMs);
     }
@@ -121,6 +169,7 @@ export function runPendingOperation(
   ) => Promise<DurableObject | void>,
   maxAttempts = DEFAULT_MAX_OPERATION_ATTEMPTS,
   onPending?: (error: ResourceOperationPendingError) => void,
+  wait?: ReturnType<typeof reportWait>,
 ): AsyncGenerator<unknown, DurableObject | void, unknown> {
   return retryPending(
     step,
@@ -133,5 +182,6 @@ export function runPendingOperation(
       ),
     maxAttempts,
     onPending,
+    wait,
   );
 }

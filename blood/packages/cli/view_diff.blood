@@ -1,0 +1,136 @@
+namespace notation.cli
+
+priv struct Detail {
+    priv sign: str = ""
+    priv text: str
+}
+
+priv fn field_value(value: std.json.Value) -> str {
+    if notation.members(value).contains("$$unknown") { "(known after deploy)" }
+    else { std.json.encode(value) }
+}
+
+priv fn value_lines(value: std.json.Value) -> Vec<str> {
+    let text = field_value(value)
+    if value.as_str() is .Some(raw) {
+        if raw.len() > 60 && (raw.trim().starts_with("{") || raw.trim().starts_with("[")) {
+            if (try std.json.format_pretty(raw)) is .Ok(doc) { return doc.split("\n") }
+        }
+        if raw.contains("\n") { return raw.split("\n") }
+    } else if text.len() > 60 {
+        return (std.json.format_pretty(text) ?? text.clone()).split("\n")
+    }
+    [text]
+}
+
+/// The longest common subsequence leaves just the lines to add or remove.
+/// Bound the table before allocating it for generated files and large policies.
+priv fn line_diff(field: str, a: Vec<str>, b: Vec<str>, note: str) -> Vec<Detail> {
+    if a.len() * b.len() > 4000000 {
+        return [Detail { text: "${field}: changed, from ${a.len()} to ${b.len()} lines$note" }]
+    }
+    let stride = b.len() + 1
+    let table: Vec<u64> = [0u64 for _ in 0..(a.len() + 1) * stride]
+    let i = a.len()
+    while i > 0 {
+        i -= 1
+        let j = b.len()
+        while j > 0 {
+            j -= 1
+            let k = i * stride + j
+            table[k] = if a[i] == b[j] { table[k + stride + 1] + 1 }
+                else { std.num.max(table[k + 1], table[k + stride]) }
+        }
+    }
+    let out: Vec<Detail> = []
+    let j: u64 = 0
+    while i < a.len() || j < b.len() {
+        let k = i * stride + j
+        if i < a.len() && j < b.len() && a[i] == b[j] { i += 1; j += 1 }
+        else if i < a.len() && (j == b.len() || table[k + stride] >= table[k + 1]) {
+            out.push(Detail { sign: "-", text: "${field}: ${a[i].trim()}" })
+            i += 1
+        } else {
+            out.push(Detail { sign: "+", text: "${field}: ${b[j].trim()}" })
+            j += 1
+        }
+    }
+    if !out.is_empty() {
+        let last = out.len() - 1
+        out[last].text.push(note)
+    }
+    out
+}
+
+priv fn hidden_field(value: Option<std.json.Value>) -> bool {
+    value is .Some(item) && notation.members(item).contains("$$hidden")
+}
+
+priv fn field_lines(change: ParamChange, node: PlanNode) -> Vec<Detail> {
+    let field = change.field.clone()
+    let comments: Vec<str> = []
+    let before = ""
+    if change.before_from == "cloud" {
+        before = "  # in ${provider_label(node.id).replace("The ", "the ")}"
+        comments.push("in your code")
+    }
+    for f in node.replace_fields {
+        if !f.name.is_empty() && (field == f.name || field.starts_with("${f.name}.") || field.starts_with("${f.name}[")) {
+            comments.push(if f.known { "forces replacement" } else { "may force replacement" })
+            break
+        }
+    }
+    let after = if comments.is_empty() { "" } else { "  # ${std.text.join(comments, ", ")}" }
+    if hidden_field(change.before) || hidden_field(change.after) {
+        let what = if change.before.is_none() { "added" } else if change.after.is_none() { "removed" } else { "changed" }
+        return [Detail { text: "${field}: secret $what$after" }]
+    }
+    if change.before is .Some(old) && change.after is .Some(next)
+        && !notation.members(old).contains("$$unknown") && !notation.members(next).contains("$$unknown") {
+        let a = value_lines(old)
+        let b = value_lines(next)
+        if a.len() > 1 || b.len() > 1 { return line_diff(field, a, b, after) }
+    }
+    let out: Vec<Detail> = []
+    if change.before is .Some(old) {
+        let note = if before.is_empty() && change.after.is_none() { after.clone() } else { before.clone() }
+        out.push(Detail { sign: "-", text: "${field}: ${field_value(old)}$note" })
+    }
+    if change.after is .Some(next) {
+        out.push(Detail { sign: "+", text: "${field}: ${field_value(next)}$after" })
+    }
+    out
+}
+
+priv fn detail_block(s: Screen, lines: Vec<Detail>) -> Vec<str> {
+    let limit = std.num.max(s.columns, 4) - 3
+    let widest: u64 = 0
+    for line in lines {
+        let extra: u64 = if line.sign.is_empty() { 0 } else { 3 }
+        widest = std.num.max(widest, width(line.text) + extra)
+    }
+    widest = std.num.min(widest, limit + 1)
+    let rule = "  ${s.dim(std.text.repeat("·", widest))}"
+    let out: Vec<str> = []
+    let in_diff: Option<bool> = .None
+    for line in lines {
+        let diff = !line.sign.is_empty()
+        if in_diff != .Some(diff) {
+            out.push(rule.clone())
+            in_diff = .Some(diff)
+        }
+        if !diff { out.push("  ${line.text}"); continue }
+        let value = cut(" ${line.text} ", limit)
+        if !s.true_colour || !s.colour {
+            out.push("  ${s.paint(if line.sign == "+" { "32" } else { "31" }, "${line.sign} ${value.trim()}")}")
+        } else {
+            let added = line.sign == "+"
+            let bg = if added { "\x1b[38;2;225;225;225;48;2;38;59;42m" } else { "\x1b[38;2;225;225;225;48;2;66;42;38m" }
+            let mark = s.paint(if added { "32" } else { "31" }, line.sign)
+            let pad = std.text.repeat(" ", widest - 1 - width(value))
+            out.push("  $bg$mark$bg$value$pad\x1b[0m")
+        }
+    }
+    out.push(rule)
+    out
+}

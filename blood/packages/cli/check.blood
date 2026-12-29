@@ -10,7 +10,7 @@ priv fn check_inputs(
         if has_unknown(value) || contains_marker(value, "~physicalName") {
             continue
         }
-        let input = notation.CheckInput { id: resource.id.clone(), param: name.clone(), value: plain(value) }
+        let input = notation.CheckInput { id: resource.declaration_id.clone(), param: name.clone(), value: plain(value) }
         let result = ask_check(input, stage, mode)?
         if !result.problem.is_empty() {
             fail EngineError { message: "Invalid $name for ${resource.id}. ${result.problem}" }

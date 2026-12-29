@@ -52,6 +52,9 @@ export type KVValueDependencies = {
 const kvValue = resource<KVValueSchema>({
   type: "cloudflare/kv/KVValue",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+  readLag: 60,
   // The namespace's keys go with it: the value calls then answer 404, code
   // 10013.
   blocksDeleteOf: [KVNamespace.type],
@@ -340,7 +343,6 @@ export const KVValue = kvValue
     //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk can make
     //   the step instead of PUT
     //   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/values/{key_name}.
-    // TODO: the read can show the old state for 60 seconds after the update.
     // TODO: A change of the value, the metadata or the expiry sends the others
     //   again, as a write replaces the whole key.
     update: async (key, _patch, params) => {

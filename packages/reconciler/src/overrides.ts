@@ -255,6 +255,7 @@ export function assertOverrides(
     records: StateNode[];
     deploymentId: string;
     point: "plan" | "deploy";
+    staleReplacement?: Error;
   },
 ): void {
   if (!overrides) return;
@@ -272,6 +273,7 @@ export function assertOverrides(
     const resource = resourceById.get(id);
     const record = recordById.get(id);
     if (!record) {
+      if (given && opts.staleReplacement) throw opts.staleReplacement;
       if (!resource) {
         assertHashWellFormed(
           id,
@@ -288,6 +290,7 @@ export function assertOverrides(
       throw new Error(`${id} is no longer in code. Deploy will delete it.`);
     }
     if (isCreatingRecord(record)) {
+      if (given && opts.staleReplacement) throw opts.staleReplacement;
       throw new Error(
         `${id} has a create that an earlier deploy did not finish. Run deploy without --replace to recover it first.`,
       );
@@ -304,6 +307,7 @@ export function assertOverrides(
     }
     const actual = instanceHash(opts.deploymentId, resource, record);
     if (actual !== given) {
+      if (opts.staleReplacement) throw opts.staleReplacement;
       throw new Error(
         `${id} has the instance hash ${actual} in this stage, not ${given}.`,
       );

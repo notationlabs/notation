@@ -44,7 +44,13 @@ describe("LambdaEventSourceMapping", () => {
 
     await expect(
       createMapping().create({ EventSourceArn: queueArn, FunctionName: "app" }),
-    ).rejects.toBeInstanceOf(ResourceOperationPendingError);
+    ).rejects.toMatchObject({
+      message: "Waiting for Lambda to accept the role",
+      advice: expect.stringContaining("permissions"),
+      cause: expect.objectContaining({
+        message: expect.stringContaining("ReceiveMessage"),
+      }),
+    });
   });
 
   it("reports a second mapping of a queue to the function as already existing", async () => {

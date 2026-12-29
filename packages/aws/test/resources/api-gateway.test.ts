@@ -416,9 +416,9 @@ describe("API Gateway API drift", () => {
       stage: "test",
       resources: [api],
       state: new MemoryStateBackend({
-        api: {
+        "aws:api:api": {
           version: 1,
-          id: "api",
+          id: "aws:api:api",
           type: Api.type,
           provider: "test",
           config,
@@ -494,15 +494,22 @@ describe("API Gateway stage drift", () => {
         stage: "test",
         resources: [api, stage],
         state: new MemoryStateBackend({
-          api: record("api", Api.type, apiParams, {
+          "aws:api:api": record("aws:api:api", Api.type, apiParams, {
             ...apiParams,
             ApiId: "api-1",
           }),
-          stage: record("stage", Stage.type, stageParams, stageParams),
+          "aws:api-stage:stage": record(
+            "aws:api-stage:stage",
+            Stage.type,
+            stageParams,
+            stageParams,
+          ),
         } as any),
       });
 
-      expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+      expect(
+        plan.nodes.find((node) => node.id === "aws:api-stage:stage"),
+      ).toMatchObject({
         decision: "noop",
       });
     },
@@ -628,15 +635,22 @@ describe("API Gateway stage drift", () => {
       stage: "test",
       resources: [api, stage],
       state: new MemoryStateBackend({
-        api: record("api", Api.type, apiParams, {
+        "aws:api:api": record("aws:api:api", Api.type, apiParams, {
           ...apiParams,
           ApiId: "api-1",
         }),
-        stage: record("stage", Stage.type, stageParams, stageParams),
+        "aws:api-stage:stage": record(
+          "aws:api-stage:stage",
+          Stage.type,
+          stageParams,
+          stageParams,
+        ),
       } as any),
     });
 
-    expect(plan.nodes.find((node) => node.id === "stage")).toMatchObject({
+    expect(
+      plan.nodes.find((node) => node.id === "aws:api-stage:stage"),
+    ).toMatchObject({
       decision: "noop",
     });
   });
@@ -834,6 +848,27 @@ describe("API Gateway route", () => {
 });
 
 describe("API Gateway stage", () => {
+  it.each([
+    ["$default", false, ["https://example.org"]],
+    ["dev", false, ["https://example.org/dev"]],
+    ["dev", true, []],
+  ] as const)(
+    "saves the address for %s with DisableExecuteApiEndpoint=%s",
+    (StageName, DisableExecuteApiEndpoint, expected) => {
+      const api = new Api("api", { config: { ProtocolType: "HTTP" } });
+      api.setOutput({
+        ApiEndpoint: "https://example.org",
+        DisableExecuteApiEndpoint,
+      } as typeof api.output);
+      const stage = new Stage("stage", {
+        config: { StageName },
+        dependencies: { api },
+      });
+      const params = { StageName, ApiId: "api-1" };
+      expect(stage.publicUrls!({ params, output: params })).toEqual(expected);
+    },
+  );
+
   const stage = new Stage("stage", {
     config: { StageName: "$default" } as any,
     dependencies: {} as any,

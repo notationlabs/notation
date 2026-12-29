@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
 import { changes, engines, expectSettled, using } from "./helpers/checks";
-import { Project } from "./helpers/project";
+import { Project, planNodes } from "./helpers/project";
 
 const database = ".notation/workflows.db";
 const commands = [
   ["plan", "--live"],
   ["deploy", "--live", "--no-compile"],
-  ["destroy", "--live"],
+  ["destroy", "--live", "--yes"],
 ];
 
 /** Every command stops with a message, and changes neither cloud nor state. */
@@ -17,13 +17,14 @@ async function expectRefused(
   project: Project,
   message: RegExp,
   runs = commands,
+  exitCode = 2,
 ): Promise<void> {
   const file = join(project.dir, database);
   const before = await readFile(file).catch(() => undefined);
   project.cloud.resetRequests();
   for (const args of runs) {
     const { code, stderr } = await project.run(args);
-    expect(code, args[0]).toBe(1);
+    expect(code, args[0]).toBe(exitCode);
     expect(stderr, args[0]).toMatch(message);
   }
   expect(project.cloud.writes).toEqual([]);
@@ -37,7 +38,7 @@ function editRecord(
 ): void {
   const record = project.records().find((record) => record.id === id)!;
   project.setState(
-    "notation/resource-state",
+    "notation/resource-state-v2",
     `inventory%3Adev:${id}`,
     edit(record),
   );
@@ -62,7 +63,11 @@ describe.concurrent("a damaged store", () => {
 
   test.each([
     ["is not JSON", () => "{", /not JSON/],
-    ["has no params", ({ params: _, ...rest }: any) => rest, /record of mail/],
+    [
+      "has no params",
+      ({ params: _, ...rest }: any) => rest,
+      /record of cloudflare:queue:mail/,
+    ],
     [
       "has a kind from a later version",
       (record: any) => ({ ...record, kind: "future" }),
@@ -71,14 +76,14 @@ describe.concurrent("a damaged store", () => {
   ])("a record that %s", async (_, edit, message) => {
     await using project = await Project.create();
     await project.deploy();
-    editRecord(project, "mail", edit);
+    editRecord(project, "cloudflare:queue:mail", edit);
     await expectRefused(project, message);
   });
 
   test("a destroy keeps a resource whose type it doesn't know", async () => {
     await using project = await Project.create();
     await project.deploy();
-    editRecord(project, "mail", (record) => ({
+    editRecord(project, "cloudflare:queue:mail", (record) => ({
       ...record,
       type: "cloudflare/future/Thing",
     }));
@@ -86,14 +91,16 @@ describe.concurrent("a damaged store", () => {
     project.cloud.resetRequests();
     for (const args of commands.slice(0, 2)) {
       const { code, stderr } = await project.run(args);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toContain("mail is deployed as cloudflare/future/Thing");
     }
     expect(project.cloud.writes).toEqual([]);
     expect(project.records()).toEqual(before);
-    const { stdout } = await project.ok(["destroy", "--live"]);
-    expect(stdout).toContain("resource-type-not-registered");
-    expect(project.records().map(({ id }) => id)).toEqual(["mail"]);
+    const { stdout } = await project.ok(["destroy", "--live", "--yes"]);
+    expect(stdout).toContain("Left in place");
+    expect(project.records().map(({ id }) => id)).toEqual([
+      "cloudflare:queue:mail",
+    ]);
     expect(project.cloud.queues.size).toBe(1);
   });
 
@@ -101,7 +108,7 @@ describe.concurrent("a damaged store", () => {
     await using project = await Project.create();
     await project.deploy();
     project.setState("notation/deployment-hold", "inventory:dev", "{");
-    await expectRefused(project, /workflows\.db/, commands.slice(1));
+    await expectRefused(project, /workflows\.db/, commands.slice(1), 1);
   });
 
   test("a directory in the place of the database", async () => {
@@ -141,8 +148,8 @@ describe.concurrent("a damaged store", () => {
     const app = "delay=5 visibility=60";
     const failed = await project.run(commands[1]!, { app });
     expect(failed.code).toBe(1);
-    expect(failed.stderr).toContain("mail failed");
-    expect(failed.stderr).toContain("Not allowed");
+    expect(failed.stdout).toContain("mail  update failed");
+    expect(failed.stdout).toContain("Not allowed");
     expect(project.holder()).toBeNull();
     cloud.refuse = undefined;
     await project.deploy(app);
@@ -220,7 +227,7 @@ describe.concurrent("a store that others use", () => {
     const { stdout } = await project.ok(["plan", "--live", "--json"], {
       env: { NOTATION_DATABASE_PATH: "nested/own.db" },
     });
-    expect(changes(JSON.parse(stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(stdout))).toEqual([]);
   });
 });
 
@@ -229,14 +236,14 @@ describe.concurrent("the state of the local preview", () => {
 
   test.each([
     ["is empty", ""],
-    ["was cut short", '{"resources":[{"id":"mail"'],
+    ["was cut short", '{"resources":[{"id":"cloudflare:queue:mail"'],
     ["is other JSON", "[]"],
   ])("a file that %s", async (_, text) => {
     await using project = await Project.create();
     await project.write(file, text);
     for (const command of ["plan", "deploy", "destroy"]) {
       const { code, stderr } = await project.run([command]);
-      expect(code, command).toBe(1);
+      expect(code, command).toBe(2);
       expect(stderr, command).toContain(`could not read the state in ${file}`);
     }
     expect(await readFile(join(project.dir, file), "utf8")).toBe(text);
@@ -251,7 +258,7 @@ describe.concurrent("the state of the local preview", () => {
     const before = await project.fakeState();
     await project.write(`${file}.new`, '{"resources":[');
     const { stdout } = await project.ok(["plan", "--json"]);
-    expect(changes(JSON.parse(stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(stdout))).toEqual([]);
     await project.ok(["deploy"]);
     expect(await project.fakeState()).toEqual(before);
   });

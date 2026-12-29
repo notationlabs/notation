@@ -19,7 +19,7 @@ const Queue = resource<{
   CreateParams: { QueueName: string };
   UpdateParams: {};
   ReadResult: { QueueUrl: string };
-}>({ type: "test/deferred/queue", provider: "test" })
+}>({ type: "test/deferred/queue", deletes: false, provider: "test" })
   .defineSchema({
     QueueUrl: {
       propertyType: "computed",
@@ -48,7 +48,7 @@ const Fn = resource<{
   };
   UpdateParams: { Url: string; Environment?: Environment };
   ReadResult: {};
-}>({ type: "test/deferred/function", provider: "test" })
+}>({ type: "test/deferred/function", deletes: false, provider: "test" })
   .defineSchema({
     FunctionName: {
       propertyType: "param",
@@ -77,7 +77,7 @@ function lateQueue() {
   let queue: InstanceType<typeof Queue> | undefined;
   const resolve = vi.fn(() => queue!);
   const url = deferredOutputRef({
-    resourceId: "orders",
+    resourceId: "test:queue:orders",
     key: "QueueUrl",
     resolve,
   });
@@ -130,7 +130,7 @@ describe("deferredOutputRef", () => {
     await collectResourceGraph(() => {
       const { url, resolve } = lateQueue();
       expect(() => url.resource).toThrow(
-        /Output orders\.QueueUrl was read while the infra modules load/,
+        /Output test:queue:orders\.QueueUrl was read while the infra modules load/,
       );
       expect(resolve).not.toHaveBeenCalled();
     });
@@ -140,7 +140,7 @@ describe("deferredOutputRef", () => {
     await collectResourceGraph(() => {
       const { url, resolve } = lateQueue();
       expect(() => `${url}`).toThrow(OutputRefStringError);
-      expect(() => `${url}`).toThrow(/^Output orders\.QueueUrl:/);
+      expect(() => `${url}`).toThrow(/^Output test:queue:orders\.QueueUrl:/);
       expect(resolve).not.toHaveBeenCalled();
     });
   });
@@ -155,7 +155,9 @@ describe("deferredOutputRef", () => {
       fn.contribute({ Environment: { Variables: { A: late.url } } });
       fn.contribute({ Environment: { Variables: { B: "b" } } });
       const joined = text`${late.url}/x`;
-      expect(joined["~describe"]()).toBe("<output orders.QueueUrl>/x");
+      expect(joined["~describe"]()).toBe(
+        "<output test:queue:orders.QueueUrl>/x",
+      );
     });
     expect(late.resolve).not.toHaveBeenCalled();
   });
@@ -163,13 +165,13 @@ describe("deferredOutputRef", () => {
   it("takes its key and type from the resource that resolve returns", () => {
     const queue = new Queue("orders", { config: { QueueName: "orders" } });
     const url = deferredOutputRef({
-      resourceId: "orders",
+      resourceId: "test:queue:orders",
       key: "QueueUrl",
       resolve: () => queue as typeof queue | undefined,
     });
     expectTypeOf(url).toEqualTypeOf<OutputRef<string>>();
     deferredOutputRef({
-      resourceId: "orders",
+      resourceId: "test:queue:orders",
       // @ts-expect-error not a key of the queue
       key: "QueueArn",
       resolve: () => queue,
@@ -179,7 +181,7 @@ describe("deferredOutputRef", () => {
   it("finds its resource when it is made outside a resource graph", () => {
     const queue = new Queue("orders", { config: { QueueName: "orders" } });
     const url = deferredOutputRef({
-      resourceId: "orders",
+      resourceId: "test:queue:orders",
       key: "QueueUrl",
       resolve: () => queue,
     });
@@ -189,19 +191,19 @@ describe("deferredOutputRef", () => {
   it.each([
     ["no resource", () => undefined],
     [
-      "resource other",
+      "resource test:queue:other",
       () => new Queue("other", { config: { QueueName: "other" } }),
     ],
   ])(
     "throws, naming both, when resolve returns %s instead of the resource with its id",
     (found, make) => {
       const url = deferredOutputRef({
-        resourceId: "orders",
+        resourceId: "test:queue:orders",
         key: "QueueUrl",
         resolve: make as () => InstanceType<typeof Queue> | undefined,
       });
       expect(() => url.resource).toThrow(
-        `Output orders.QueueUrl resolved to ${found}, not to resource orders.`,
+        `Output test:queue:orders.QueueUrl resolved to ${found}, not to resource test:queue:orders.`,
       );
     },
   );

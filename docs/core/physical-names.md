@@ -69,14 +69,14 @@ During [`notation plan`](../cli/plan.md), uncreated physical names and pending r
 {
   "nodes": [
     {
-      "id": "lambda:create-order",
+      "id": "aws:lambda:create-order",
       "type": "aws/lambda/LambdaFunction",
       "decision": "create",
       "params": {
         "FunctionName": { "$unknown": "after-apply" },
         "Handler": "index.handler"
       },
-      "dependsOn": ["lambda:create-order:role", "lambda:create-order:zip"]
+      "dependsOn": ["aws:lambda:create-order:role", "std:lambda:create-order:zip"]
     }
   ]
 }

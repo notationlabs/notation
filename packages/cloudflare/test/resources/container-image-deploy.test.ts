@@ -225,14 +225,14 @@ describe("ContainerImage in a deploy", () => {
       `registry.cloudflare.com/ext1/sandbox@${pushed.get(firstTag!)}`,
     );
     expect(await plan()).toMatchObject({
-      "sandbox:image": "noop",
-      sandbox: "noop",
+      "cloudflare:container-image:sandbox:image": "noop",
+      "cloudflare:container:sandbox": "noop",
     });
 
     writeFileSync(path.join(root, "sandbox/server.js"), "console.log(2)\n");
     expect(await plan()).toMatchObject({
-      "sandbox:image": "replace",
-      sandbox: "update",
+      "cloudflare:container-image:sandbox:image": "replace",
+      "cloudflare:container:sandbox": "update",
     });
     // The update waits for the rollout with a durable wait of 25 seconds, so
     // the clock runs fast until the deploy ends.
@@ -254,8 +254,8 @@ describe("ContainerImage in a deploy", () => {
       },
     ]);
     expect(await plan()).toMatchObject({
-      "sandbox:image": "noop",
-      sandbox: "noop",
+      "cloudflare:container-image:sandbox:image": "noop",
+      "cloudflare:container:sandbox": "noop",
     });
   });
 

@@ -8,7 +8,7 @@ import {
   resource,
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -23,6 +23,7 @@ function createWorld(existing: OnExisting, { reads = true } = {}) {
   const failing = new Set<string>();
   const Entry = resource<any>({
     type: "test/retired-key/entry",
+    deletes: false,
     provider: "test",
     replaceCreatesFirst: true,
   })

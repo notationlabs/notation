@@ -124,7 +124,7 @@ describe("a Worker that binds a workflow", () => {
     ]);
     expect(api!.workflows).toHaveLength(1);
     const [workflow] = api!.workflows;
-    expect(workflow!.id).toBe("workflow:order-report");
+    expect(workflow!.id).toBe("cloudflare:workflow:order-report");
     expect(workflow!.config).toEqual({
       WorkflowName: "shop--dev--order-report",
       ClassName: "OrderReport",
@@ -206,7 +206,7 @@ describe("a Worker that binds a workflow", () => {
       declareWorker("api", {}, ["OrderReport"]);
     });
     expect(graph.resources.map(({ id }) => id)).not.toContain(
-      "workflow:order-report",
+      "cloudflare:workflow:order-report",
     );
   });
 });

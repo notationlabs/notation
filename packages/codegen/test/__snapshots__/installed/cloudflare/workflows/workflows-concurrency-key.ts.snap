@@ -48,6 +48,8 @@ export type WorkflowsConcurrencyKeySchema = {
 const workflowsConcurrencyKey = resource<WorkflowsConcurrencyKeySchema>({
   type: "cloudflare/workflows/WorkflowsConcurrencyKey",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const workflowsConcurrencyKeyItems = {

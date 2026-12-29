@@ -60,6 +60,8 @@ export type QueuesEventSubscriptionSchema = {
 const queuesEventSubscription = resource<QueuesEventSubscriptionSchema>({
   type: "cloudflare/queues/QueuesEventSubscription",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const queuesEventSubscriptionItems = {

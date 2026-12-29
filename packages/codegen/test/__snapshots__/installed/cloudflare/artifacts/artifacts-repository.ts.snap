@@ -55,6 +55,8 @@ export type ArtifactsRepositoryDependencies = {
 const artifactsRepository = resource<ArtifactsRepositorySchema>({
   type: "cloudflare/artifacts/ArtifactsRepository",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const artifactsRepositoryItems = {

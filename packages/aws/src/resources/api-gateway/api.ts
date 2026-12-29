@@ -37,6 +37,7 @@ type ApiSdkSchema = AwsSchema<{
 const api = resource<ApiSdkSchema>({
   type: "aws/apiGateway/Api",
   provider: "@notation/aws/resources",
+  deletes: "URL",
 });
 
 const cors = v.object({

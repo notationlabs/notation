@@ -89,6 +89,7 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
     Tools, Interrupts
 } fails { CliError } {
     let failure = ""
+    let refused = false
     let unloaded = false
     Interrupts.hold()
     defer Interrupts.release()
@@ -100,21 +101,28 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
                     return
                 }
                 if request.command is .Destroy {
-                    destroy_locked(wanted, request.options.concurrency)?
+                    destroy_locked(wanted, request.options.concurrency, request.options)?
                 } else {
                     deploy_locked(wanted, request.options)?
                 }
             }
         }?
     } catch {
-        PlanError { message } | EngineError { message, .. } => { failure = message.clone() },
+        PlanError { message } => { failure = message.clone() },
+        EngineError { message, approval, .. } => {
+            failure = message.clone()
+            refused = approval
+        },
     }
     let status = Interrupts.status()
     if status != 0 {
         fail .Interrupted { status, message: failure }
     }
     if !failure.is_empty() {
-        fail .Failed(failure)
+        if refused {
+            fail .Interrupted { status: 3, message: "✗ The list of deletes changed after it was approved\n  Nothing was changed\n\nTo review the new list, run:\n  ${retry_command(request, wanted.stage)}" }
+        }
+        fail .Interrupted { status: 1, message: if Progress.shown() { "" } else { "✗ $failure" } }
     }
     unloaded
 }
@@ -122,6 +130,10 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
 /// Refuses each step that comes before a new cloud call once a signal has
 /// arrived, but still records the results of the calls that are running.
 priv layer State.UntilSignal: State needs { State, Interrupts } {
+    fn upgrade() fails { EngineError } { State.upgrade()? }
+
+    fn missing_store() -> str { State.missing_store() }
+
     fn records() -> Vec<Record> fails { EngineError } {
         go_on()?
         State.records()?

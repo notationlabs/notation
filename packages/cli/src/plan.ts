@@ -2,20 +2,32 @@ import path from "node:path";
 import {
   formatOverrides,
   planApp,
-  findCredentialOverride,
   resolveDeploymentId,
   ResourcesFailedError,
   shellQuote,
+  scrubError,
   UnobtainableCredentialError,
   type Deployment,
+  type AppPlan,
   type Plan,
   type PlanNode,
+  type PreparedApp,
+  type ReconcilerEventEmitter,
   type Overrides,
 } from "@notation/core";
-import { compile } from "./compile";
+import { withoutChanges } from "./cli-error";
 import { defaultLogger, type Logger } from "./logger";
-import { createPrettyRenderer, type OutputMode } from "./output";
-import { redirectStdoutToStderr } from "./stdio";
+import { createJsonOutput, type OutputMode } from "./output";
+import {
+  planCounts,
+  planRows,
+  recordNode,
+  type PlanViewOptions,
+} from "./render/plan-view";
+import { lagLines } from "./render/lag";
+import { noticeLines } from "./render/notice";
+import { headerLines, loadApp, withSteps } from "./start";
+import { styler } from "./style";
 
 export type CommandTarget = {
   config?: string;
@@ -29,66 +41,142 @@ export type PlanCommandOptions = CommandTarget & {
   overrides?: Overrides;
 };
 
-const decisionSymbols: Record<PlanNode["decision"], string> = {
-  create: "+",
-  update: "~",
-  replace: "-/+",
-  "drift-update": "~",
-  "drift-replace": "-/+",
-  "drift-recreate": "±",
-  "delete-orphan": "-",
-  "keep-orphan": "!",
-  "delete-retired": "-",
-  noop: " ",
-};
-
-const replaceOrders: Record<
-  NonNullable<PlanNode["replaceOrder"]>,
-  { symbol: string; label: string }
-> = {
-  "create-first": { symbol: "+/-", label: " (create, then delete)" },
-  "delete-first": { symbol: "-/+", label: " (delete, then create)" },
-};
-
 export async function plan(
   deployment: Deployment,
   opts: PlanCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  // The events are progress, so they stay pretty. In JSON output they go to
-  // stderr, and stdout carries only the plan.
-  if (opts.output === "json") {
-    const emit = createPrettyRenderer(logger, process.stderr);
-    let result: Plan;
-    const { restore } = redirectStdoutToStderr();
-    try {
-      if (!deployment.declare) {
-        await compile(deployment, { logger });
-      }
-      result = await withDeployCommands(deployment, opts, () =>
-        planApp({ deployment, emit, overrides: opts.overrides }),
-      );
-    } finally {
-      restore();
-    }
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  if (opts.output && opts.output !== "text") {
+    await planAsJson(deployment, opts, opts.output, logger);
     return;
   }
 
-  const emit = createPrettyRenderer(logger);
-  if (!deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
-  const result = await withDeployCommands(deployment, opts, () =>
-    planApp({ deployment, emit, overrides: opts.overrides }),
+  const style = styler();
+  const lines = await withSteps(async (screen, onStep) => {
+    const app = await loadApp(deployment, "plan", { logger, onStep });
+    onStep(`Comparing your code with ${providerList(app)}`);
+    const notices: string[] = [];
+    const result = await createPlan(app, opts, (event) => {
+      notices.push(...noticeLines(style, event, screen.columns));
+    });
+    return [
+      ...headerLines(style, "plan", app),
+      ...(result.missingStore
+        ? [
+            `The state store ${result.missingStore} doesn't exist yet.`,
+            "Deploy will create it.",
+            "",
+          ]
+        : []),
+      ...(notices.length > 0 ? [...notices, ""] : []),
+      ...planLines(result, resolveDeploymentId(deployment), {
+        style,
+        columns: screen.columns,
+        overrides: opts.overrides,
+      }),
+      ...(opts.overrides
+        ? [
+            "",
+            "To deploy this plan, run:",
+            `  ${style("cyan", `notation deploy ${targetFlags(deployment, opts)} ${overrideFlags(result, opts.overrides)}`)}`,
+          ]
+        : []),
+    ];
+  });
+  for (const line of lines) logger.info(line);
+}
+
+function planLines(
+  result: Plan,
+  deploymentId: string,
+  opts: PlanViewOptions,
+): string[] {
+  const counts = planCounts(result, opts.style);
+  const rows = planRows(result, opts);
+  const lag = lagLines(opts.style, result.nodes);
+  const last = lag.length > 0 ? ["", ...lag] : [];
+  return rows.length === 0
+    ? [
+        `${opts.style("green", "✓")} ${opts.style("bold", `No changes to ${deploymentId}`)}`,
+        ...counts,
+        ...last,
+      ]
+    : [
+        ...rows,
+        "",
+        opts.style("bold", `Plan for ${deploymentId}`),
+        ...counts,
+        ...last,
+      ];
+}
+
+/** The providers' names, for the text of the step that reads from them. */
+function providerList({ accounts }: PreparedApp): string {
+  return accounts.map(({ name }) => name).join(" and ") || "the saved state";
+}
+
+/** Plan changes nothing, so every error from it says so. */
+function createPlan(
+  app: PreparedApp,
+  opts: PlanCommandOptions,
+  emit: ReconcilerEventEmitter,
+): Promise<AppPlan> {
+  return withoutChanges(() =>
+    withDeployCommands(app.deployment, opts, () =>
+      planApp({ deployment: app, emit, overrides: opts.overrides }),
+    ),
   );
-  printPlanSummary(result, logger, opts.overrides);
-  if (opts.overrides) {
-    logger.info(
-      `\nTo deploy this plan:\n  notation deploy ${targetFlags(deployment, opts)} ${overrideFlags(result, opts.overrides)}`,
+}
+
+/**
+ * Prints the reconciler's events, a `plan.resource` for each resource, and a
+ * `plan.finished` with the result, also when the plan fails.
+ */
+async function planAsJson(
+  deployment: Deployment,
+  opts: PlanCommandOptions,
+  mode: Exclude<OutputMode, "text">,
+  logger: Logger,
+): Promise<void> {
+  const { emit, print, restore } = createJsonOutput(mode);
+  try {
+    const app = await loadApp(deployment, "plan", { logger });
+    const { nodes, createdAt, missingStore } = await createPlan(
+      app,
+      opts,
+      emit,
     );
+    for (const node of nodes) print({ event: "plan.resource", ...node });
+    print({
+      event: "plan.finished",
+      status: "ok",
+      createdAt,
+      ...(missingStore ? { missingStore } : {}),
+      counts: countDecisions(nodes),
+    });
+  } catch (error) {
+    const scrubbed = scrubError(error);
+    print({
+      event: "plan.finished",
+      status: "failed",
+      error:
+        scrubbed instanceof Error
+          ? { name: scrubbed.name, message: scrubbed.message }
+          : { message: String(scrubbed) },
+    });
+    throw error;
+  } finally {
+    restore();
   }
+}
+
+/** Counts the resources by decision, without the decisions that none has. */
+function countDecisions(nodes: PlanNode[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const { decision } of nodes) {
+    counts[decision] = (counts[decision] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /**
@@ -140,7 +228,7 @@ export function targetFlags(
 function overrideFlags(result: Plan, overrides: Overrides): string {
   const withHash = <T extends { id: string }>(target: T) => ({
     ...target,
-    instanceHash: findRecordNode(result, target.id)?.instanceHash,
+    instanceHash: recordNode(result, target.id)?.instanceHash,
   });
   return formatOverrides({
     ...overrides,
@@ -149,141 +237,4 @@ function overrideFlags(result: Plan, overrides: Overrides): string {
       ? { credential: overrides.credential.map(withHash) }
       : {}),
   });
-}
-
-// A delete-first replace plans the record's retired instances before it, with
-// the same ID, so a lookup by ID skips them.
-function findRecordNode(result: Plan, id: string): PlanNode | undefined {
-  return result.nodes.find(
-    (node) => node.id === id && node.decision !== "delete-retired",
-  );
-}
-
-// A delete-first replace of the record deletes its retired instances with
-// the resource. When the replace is only possible, the sweep deletes them if
-// deploy does not replace the resource.
-function retiredDeleteTime(result: Plan, id: string): string {
-  const replace = result.nodes.find(
-    (node) => node.id === id && node.replaceOrder === "delete-first",
-  );
-  if (!replace) return "deleted at the end of the deploy";
-  const forcing = replace.replacedDependency
-    ? findRecordNode(result, replace.replacedDependency)
-    : replace;
-  return forcing?.replaceFields?.some((field) => field.known)
-    ? "deleted before the resource is replaced"
-    : "deleted before the resource is replaced, or at the end of the deploy if it is not replaced";
-}
-
-/** Says how a changed field leads to the replace that the node shows. */
-function replaceReason(node: PlanNode, known: boolean): string {
-  if (known) return "forces replacement";
-  if (node.decision === "drift-replace") {
-    return "changed outside notation, may force replacement";
-  }
-  if (node.mayTakeOver) return "may force replacement";
-  return "unknown, may force replacement";
-}
-
-function printPlanSummary(
-  result: Plan,
-  logger: Logger,
-  overrides: Overrides | undefined,
-) {
-  // A resource that only gets a new value of a credential is planned as a noop.
-  const changedNodes = result.nodes.filter(
-    (node) => node.decision !== "noop" || node.rotates,
-  );
-
-  for (const node of changedNodes) {
-    const order = node.replaceOrder && replaceOrders[node.replaceOrder];
-    const credentialOnly = node.decision === "noop";
-    const passed = (node.rotates ?? []).filter((name) =>
-      findCredentialOverride(overrides, node.id, name),
-    );
-    const rotated = (node.rotates ?? []).filter(
-      (name) => !passed.includes(name),
-    );
-    const symbol = credentialOnly
-      ? "~"
-      : (order?.symbol ?? decisionSymbols[node.decision]);
-    const label = !credentialOnly
-      ? node.decision
-      : rotated.length > 0
-        ? "rotate"
-        : "pass";
-    logger.info(
-      `${symbol} ${label} ${node.type} ${node.id}${order?.label ?? ""}`,
-    );
-    if (rotated.length > 0) {
-      logger.info(
-        `    ${rotated.join(", ")} gets a new value, as a resource that takes it needs one`,
-      );
-    }
-    if (passed.length > 0) {
-      logger.info(
-        `    ${passed.join(", ")} gets the value that --credential passes`,
-      );
-    }
-    if (node.decision === "keep-orphan") {
-      logger.info(
-        "    not in the code, but left in place: deploy cannot find its class, or that of an orphan that depends on it",
-      );
-    }
-    if (node.retiredAt) {
-      logger.info(
-        `    the instance that a replace retired at ${node.retiredAt}, ${retiredDeleteTime(result, node.id)}`,
-      );
-    }
-    for (const field of node.replaceFields ?? []) {
-      if (field.requested) {
-        logger.info("    replaced by --replace");
-        continue;
-      }
-      logger.info(`    ${field.name} ${replaceReason(node, field.known)}`);
-    }
-    if (node.brokenDependents) {
-      const certain = node.replaceFields?.some((field) => field.known);
-      logger.info(
-        `    the references from ${node.brokenDependents.join(", ")} are broken until deploy updates them${certain ? "" : ", if it is replaced"}`,
-      );
-    }
-    if (node.mayTakeOver) {
-      logger.info(
-        `    recovers a create that an earlier deploy did not finish${node.decision === "replace" ? ". If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds" : ""}`,
-      );
-    }
-    if (node.replacedDependency) {
-      const replaced = findRecordNode(result, node.replacedDependency);
-      // Deploy deletes the dependent only if it replaces the dependency.
-      const certain = replaced?.replaceFields?.some((field) => field.known);
-      logger.info(
-        certain
-          ? `    deleted before ${node.replacedDependency} is replaced`
-          : `    deleted if ${node.replacedDependency} is replaced`,
-      );
-    }
-    if (node.placeholder) {
-      logger.info(
-        `    created first without the contributions that refer to ${(node.cycle ?? []).join(", ")}, the other members of its cycle`,
-      );
-    }
-  }
-
-  const count = (decision: PlanNode["decision"]) =>
-    result.nodes.filter((node) => node.decision === decision).length;
-
-  const summary = [
-    `${count("create")} to create`,
-    `${count("update") + count("drift-update")} to update`,
-    `${count("replace") + count("drift-replace")} to replace`,
-    `${count("drift-recreate")} to recreate`,
-    `${count("delete-orphan") + count("delete-retired")} to delete`,
-    ...(count("keep-orphan") > 0
-      ? [`${count("keep-orphan")} to leave in place`]
-      : []),
-    `${count("noop")} unchanged`,
-  ].join(", ");
-
-  logger.info(`${changedNodes.length > 0 ? "\n" : ""}Plan: ${summary}.`);
 }

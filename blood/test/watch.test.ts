@@ -2,11 +2,17 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { describe, expect, inject, test, vi } from "vitest";
-import { expectSettled, recordedInventory } from "./helpers/checks";
+import {
+  engines,
+  expectSettled,
+  recordedInventory,
+  using,
+  type Engine,
+} from "./helpers/checks";
 import { Project } from "./helpers/project";
 
 /** Starts watch on an app whose code is the file `app.txt`. */
-async function watching(project: Project) {
+async function watching(project: Project, engine: Engine = "blood") {
   const program = join(project.dir, ".notation/app");
   await project.write("app.txt", "visibility=30");
   await project.write(
@@ -14,7 +20,7 @@ async function watching(project: Project) {
     `#!/bin/sh\nINVENTORY="$(cat '${project.dir}/app.txt')" exec '${inject("fixture")}'\n`,
   );
   await chmod(program, 0o755);
-  return project.start(["watch", "--live"], {
+  return project.start(["watch", "--live", ...using(engine)], {
     env: { FIXTURE_PROGRAM: program },
   });
 }
@@ -54,10 +60,38 @@ describe.concurrent("watch", () => {
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
-    expect((await watch.done).stdout).toContain(
+    expect((await watch.done).stderr).toContain(
       "declares eventbridge-bus:audit more than once",
     );
   });
+
+  test.each(engines)(
+    "shows a destructive edit and waits for a new save with %s",
+    async (engine) => {
+      await using project = await Project.create();
+      await using watch = await watching(project, engine);
+      await deployed(project, 30);
+      project.cloud.resetRequests();
+      await project.write("app.txt", "without=mail visibility=60");
+      await vi.waitUntil(() => watch.stdout.includes("another terminal"), {
+        timeout: 20_000,
+      });
+      expect(watch.stdout).toMatch(/\d\d:\d\d:\d\d  app.txt/);
+      expect(watch.stdout).toContain(
+        "Not deployed, because it would delete data",
+      );
+      expect(watch.stdout).toContain("cloudflare:queue:mail  and its messages");
+      expect(watch.stdout).toContain("notation deploy --stage dev --live");
+      expect(project.cloud.writes).toEqual([]);
+      await project.write("app.txt", "visibility=60");
+      await deployed(project, 60);
+      watch.signal("SIGINT");
+      expect((await watch.done).code).toBe(130);
+      expect(
+        watch.stdout.match(/Watching inventory:dev, Ctrl-C to stop/g),
+      ).toHaveLength(1);
+    },
+  );
 
   test("Ctrl-C in a deploy records the running calls and ends the watch", async () => {
     await using project = await Project.create();

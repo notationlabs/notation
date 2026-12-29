@@ -168,7 +168,7 @@ describeE2e("AccessPolicy", () => {
   it("changes nothing on the next deploy", async () => {
     const before = await policiesOfRun();
 
-    const plan = JSON.parse(await project.notation(["plan"]));
+    const plan = await project.plan();
     await project.notation("deploy");
 
     expect(

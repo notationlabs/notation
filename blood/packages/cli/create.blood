@@ -160,6 +160,7 @@ priv fn take_over(
     let next = observed.clone()
     next.last_operation = .Create
     next.last_operation_at = now()
+    next.urls = public_urls(next)?
     next.retired = [old.clone() for old in observed.retired if !old.has_key(kind, observed.output)]
     State.write(next)?
     operation(i, "create", "success", reason: "taken-over")
@@ -271,13 +272,14 @@ priv fn create(
                     }
                 }
                 if attempts == 1 { restore(i.id, restore_to)? }
-                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent, i))
+                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent))
             },
             notation.Fault.Unknown(text) => {
                 let possible = can_recover(kind, record)
                 if !possible || attempts >= CREATE_ATTEMPTS {
-                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent, i))
+                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent))
                 }
+                waiting(i.id, i.kind, "create", attempts, "the provider to confirm the create")
                 std.time.sleep(std.time.millis(1000))
                 let existing = lookup(kind, record, true) catch { fault => fail failed(i, "create", fault) }
                 if existing is .Some(found) {
@@ -288,7 +290,7 @@ priv fn create(
             },
             fault => {
                 if attempts == 1 { restore(i.id, prior)? }
-                fail failed(i, "create", scrub_fault(fault, sent, i))
+                fail failed(i, "create", scrub_fault(fault, sent))
             },
         }
         let key = recorded_key(kind, result.output)
@@ -300,7 +302,7 @@ priv fn create(
                 if lost { made.last_operation = .Create }
                 State.write(made)?
                 if lost { fault = .Refused(key_unknown(record)) }
-                fail failed(i, "create", scrub_fault(fault, sent, i))
+                fail failed(i, "create", scrub_fault(fault, sent))
             },
         }
         for (name, value) in entries(record.params) {

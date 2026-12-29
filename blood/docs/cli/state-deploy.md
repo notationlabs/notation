@@ -26,7 +26,7 @@ Pass `state: .Some(store)` in `notation.App`. Ensure `.env` is ignored by Git be
 
 ## Create the store
 
-Run the command once before your first `plan --live`:
+Run this command to provision the store separately. A live plan can look up the store by name before you create it.
 
 ```sh [Terminal]
 notation state deploy --live --stage dev
@@ -58,7 +58,7 @@ Regular app deploys connect directly to the pinned URL and never upgrade the sto
 | `--stage <stage>` | Selects the project stage settings |
 | `--live` | Provisions or upgrades the real Cloudflare Worker |
 | `--json` | Emits a JSON object containing the verified `url` |
-| `--pretty` | Forces readable terminal lines |
+| `--pretty` | Leaves the default text output unchanged |
 
 For automation, run the native binary directly from `app/` with `--json` to capture the verified `{ "url": "..." }` object cleanly.
 
@@ -73,5 +73,5 @@ A configured `url` identifies an existing store. Verify the Cloudflare account, 
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Store provisioned or upgraded and endpoint verified |
-| `1` | Missing `SharedState`, credential error, or provisioning failure |
-| `2` | Usage error such as missing `--live` or unsupported flag |
+| `1` | Provisioning failed and may have changed the store |
+| `2` | Missing `--live`, missing `SharedState`, invalid options or failed login |

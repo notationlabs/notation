@@ -124,6 +124,32 @@ export class NodeDurableRuntime {
     return this.connect(opts, state.url, token, { signal });
   }
 
+  /**
+   * Opens a runtime on a managed store whose URL isn't in the config yet, or
+   * returns undefined if the store doesn't exist. Creates nothing. Throws if
+   * the lookup fails, because the store could still exist.
+   */
+  static async findStore(
+    { app, stage }: DeploymentIdentity,
+    store: ManagedStateStore,
+  ): Promise<NodeDurableRuntime | undefined> {
+    const run = statelessRun({ app, stage });
+    const target = declareDetached(() => store.declare({ app }));
+    const found = await run.read(store.name, () => target.read());
+    if (!found) return undefined;
+    if (!found.enabled) {
+      throw new Error(
+        "The state store endpoint is disabled. Run notation state deploy to enable it.",
+      );
+    }
+    const token = stateToken(await run.credential(stateTokenRef(store)));
+    return this.connect(
+      { deployment: { app, stage, state: store } },
+      stateOrigin(found.url),
+      token,
+    );
+  }
+
   static async deployStore(
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,

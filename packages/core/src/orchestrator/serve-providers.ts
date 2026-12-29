@@ -7,6 +7,7 @@ import {
   generatedPhysicalName,
   isCredentialSource,
   onlyReplaceChanges,
+  resourceName,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -32,6 +33,7 @@ import {
   type CredentialTarget,
   createStepRunner,
   decideAction,
+  deletionLoss,
   decideDriftAction,
   decideRecovery,
   getOperationState,
@@ -43,6 +45,7 @@ import {
   readRemoteOperation,
   recordSecretStrings,
   replaceOrder,
+  reportWait,
   runOperation,
   runPendingOperation,
   takeoverParams,
@@ -99,6 +102,8 @@ type Operation = { instance: Instance } & (
 
 export type ProviderRequest =
   | { op: "register"; records: StateNode[] }
+  | { op: "loss"; type: ResourceType; params: DurableObject }
+  | { op: "urls"; id: string; params: DurableObject; output: DurableObject }
   | { op: "source"; request: SourceRequest }
   | { op: "validate"; records: StateNode[]; targets: CredentialTarget[] }
   | { op: "pass"; target: CredentialTarget }
@@ -137,9 +142,14 @@ export function providerSession(
   const driftEvents = toEmitStep<OperationEvent>((event) =>
     writeNotice(write, event),
   );
-  const warnings = toEmitStep<OperationEvent>((event) => {
+  const notices = toEmitStep<OperationEvent>((event) => {
     // The caller reports the lifecycle of explicit operations.
-    if (event.level === "warn") writeNotice(write, event);
+    if (
+      event.level === "warn" ||
+      event.event === "reconciler.operation.waiting"
+    ) {
+      writeNotice(write, event);
+    }
   });
   let registry = workflowRegistry({ resources });
 
@@ -160,7 +170,11 @@ export function providerSession(
     if (!Resource) {
       throw new Error(`No provider for ${type}`);
     }
-    return declareDetached(() => new Resource(id, { config }) as BaseResource);
+    const resource = declareDetached(
+      () => new Resource(resourceName(id), { config }) as BaseResource,
+    );
+    resource.id = id;
+    return resource;
   }
 
   return async (request: ProviderRequest) => {
@@ -199,6 +213,15 @@ export function providerSession(
           errorMessage: scrubSecretValues(failure.errorMessage),
         })),
       };
+    }
+    if (request.op === "loss") {
+      return {
+        deletes: deletionLoss(registry.get(request.type), request.params),
+      };
+    }
+    if (request.op === "urls") {
+      const { id, params, output } = request;
+      return { urls: inCode(id).publicUrls?.({ params, output }) ?? [] };
     }
     if (request.op === "source") {
       const read = request.request;
@@ -308,7 +331,7 @@ export function providerSession(
         }
       }
     }
-    return operation(resource, request, warnings);
+    return operation(resource, request, notices);
   };
 }
 
@@ -331,6 +354,15 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
   );
   return {
     provider: resource.provider,
+    hasPublicUrls: !!resource.publicUrls,
+    sensitive: Object.fromEntries(
+      entries.flatMap(([field, item]) =>
+        "sensitive" in item && item.sensitive
+          ? [[field, item.sensitive === true ? [] : item.sensitive.path]]
+          : [],
+      ),
+    ),
+    schemaFields: entries.map(([name]) => name),
     source: isCredentialSource(resource),
     primary: keys[0] ?? "",
     primaryKeys: keys,
@@ -375,6 +407,21 @@ function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
     createFirst: Boolean(resource.replaceCreatesFirst || physical.length),
     deleteTakesDependents: Boolean(resource.deleteTakesDependents),
     readLagsCreate: Boolean(resource.readLagsCreate),
+    readLagMs: Object.fromEntries(
+      entries.flatMap(([field, item]) => {
+        if (
+          item.propertyType !== "param" ||
+          item.volatile ||
+          item.hidden ||
+          item.sensitive
+        ) {
+          return [];
+        }
+        const lag = resource.readLag;
+        const seconds = typeof lag === "function" ? lag(field) : lag;
+        return seconds ? [[field, Math.round(seconds * 1000)]] : [];
+      }),
+    ),
     credentials: credentialNames(resource.schema),
     rotates: Object.keys(resource.rotate ?? {}),
     manual: resource.rotateManually ?? {},
@@ -414,7 +461,7 @@ async function decide(
     const settled = unchanged ?? (partial ? params : undefined);
     if (settled) {
       const driftRead = request.observed
-        ? { kind: "present" as const, ...request.observed }
+        ? { kind: "present" as const, readAt: Date.now(), ...request.observed }
         : await runOperation(
             readDriftOperation(createStepRunner(), {
               resource,
@@ -423,7 +470,12 @@ async function decide(
               emit: events,
             }),
           );
-      const drift = decideDriftAction({ resource, params: settled, driftRead });
+      const drift = decideDriftAction({
+        resource,
+        params: settled,
+        driftRead,
+        recentUpdates: previous.recentUpdates,
+      });
       if (action.decision === "update") {
         // As in the planner of the TypeScript engine. An update that is sure
         // to happen leaves the drift to the next deploy.
@@ -442,6 +494,7 @@ async function decide(
   const replace = "replaceFields" in action ? action.replaceFields : undefined;
   return {
     decision: action.decision,
+    ignoredDrift: action.ignoredDrift ?? [],
     names: "patch" in action ? Object.keys(action.patch) : [],
     replaceFields: replace ?? [],
     order: replace ? replaceOrder(resource, isRequestedOnly(replace)) : null,
@@ -505,8 +558,10 @@ async function operation(
       };
     }
     let problem: string | undefined;
-    const output = await runOperation(
-      runPendingOperation(step, request.op, async (context) => {
+    const attempts = runPendingOperation(
+      step,
+      request.op,
+      async (context) => {
         switch (request.op) {
           case "find": {
             if (!resource.find) {
@@ -597,8 +652,21 @@ async function operation(
                 : undefined,
             );
         }
-      }),
+      },
+      undefined,
+      undefined,
+      reportWait(
+        {
+          resource,
+          emit: events,
+          resourceParams: params,
+          persistedOutput: outputs,
+          ...(request.op === "update" && { recordedParams: request.previous }),
+        },
+        request.op === "find" ? "read" : request.op,
+      ),
     );
+    const output = await runOperation(attempts);
     return { output: output ?? {}, ...(problem && { problem }) };
   } catch (error) {
     const uncertain =

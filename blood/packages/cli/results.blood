@@ -1,0 +1,245 @@
+namespace notation.cli
+
+// packages/reconciler/src/run.ts
+
+pub shareable service Execution {
+    fn all() -> bool
+    fn deployment() -> str
+    fn exact_destroy() -> bool
+    fn allows(copy: str, consume: bool) -> bool
+    fn grant(copy: str)
+    fn declined(id: str, deletes: str, replace: str)
+    fn start()
+    fn done(id: str, outcome: str, failure: str, blocked: Vec<str>)
+    fn finish(failure: str, records: Vec<Record>)
+}
+
+priv struct Entry {
+    priv row: ResourceResult
+    priv declared_at: str = ""
+    priv start: Option<u64> = .None
+    priv deleted: bool = false
+    priv created: bool = false
+    priv cause: str = ""
+    priv advice: str = ""
+    priv dependencies: Vec<str> = []
+}
+
+priv struct Results {
+    priv started: u64
+    priv entries: Map<str, Entry> = Map.new()
+    priv copies: Map<str, u64> = Map.new()
+}
+
+priv fn grant_copy(mut results: Results, copy: str) {
+    let count = results.copies.get_cloned(copy) ?? 0
+    results.copies.insert(copy.clone(), count + 1)
+}
+
+priv fn new_results(
+    wanted: notation.Manifest, records: Vec<Record>, destroying: bool, copies: Vec<str>,
+) -> std.sync.Shared<std.sync.Mutex<Results>> needs { std.sys.Clock } {
+    let results = Results { started: std.sys.Clock.now() }
+    if !destroying {
+        for r in wanted.resources {
+            results.entries.insert(r.id.clone(), Entry {
+                row: ResourceResult { id: r.id.clone(), resource_type: r.kind.clone(), group: group_id(r.group) },
+                declared_at: r.declared_at.clone(), dependencies: r.depends_on.clone(),
+            })
+        }
+    }
+    for r in records {
+        if !results.entries.contains(r.id) {
+            results.entries.insert(r.id.clone(), Entry {
+                row: ResourceResult { id: r.id.clone(), resource_type: r.kind.clone(), group: resource_group(wanted, r.id, records) },
+                dependencies: r.depends_on.clone() ?? [],
+            })
+        }
+    }
+    for copy in copies { grant_copy(mut results, copy) }
+    std.sync.Shared.new_mutex(move results)
+}
+
+priv fn release_results(move results: std.sync.Shared<std.sync.Mutex<Results>>) {
+    std.sync.Shared.release_mutex(move results)
+}
+
+priv fn track(mut entry: Entry, event: Event) needs { std.sys.Clock } {
+    if entry.start.is_none() { entry.start = .Some(std.sys.Clock.now()) }
+    if event.decision is .Some(action) {
+        entry.row.ignored_drift = united(entry.row.ignored_drift, event.ignored_drift)
+        if action.replaces() {
+            entry.row.action = "replace"
+        } else if action == .Create || action == .DriftRecreate {
+            entry.row.action = if entry.deleted || entry.row.action == "replace" { "replace" } else { "create" }
+        } else if action != .Noop && entry.row.action.is_empty() {
+            entry.row.action = "update"
+        }
+    } else if event.event == "reconciler.operation.waiting" {
+        entry.cause = event.cause.clone()
+        entry.advice = event.advice.clone()
+    } else if event.event == "reconciler.operation.lifecycle" {
+        if event.status != "error" {
+            entry.cause = ""
+            entry.advice = ""
+            entry.row.error = .None
+        } else {
+            if event.error_message.contains("InvalidParameterValueException") && event.error_message.contains("role") {
+                entry.advice = role_advice(event.error_message)
+            }
+            entry.row.error = .Some(RunError { message: event.error_message.clone(), call: event.error_call.clone() })
+        }
+        if event.reason == "retired" { return }
+        if event.operation == "delete" {
+            if entry.row.action.is_empty() { entry.row.action = "delete" }
+            if event.status == "success" { entry.deleted = true }
+        }
+        if event.operation == "rotate" && entry.row.action.is_empty() { entry.row.action = "update" }
+        if event.status == "success" && event.operation == "create" { entry.created = true }
+    }
+}
+
+priv fn duration(start: u64) -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() - start) / 1000000
+}
+
+priv fn publish(mut results: Results, id: str, outcome: str, failure: str, needs: Vec<str>, current: Option<Record>) needs {
+    Progress, std.sys.Clock
+} {
+    let .Some(entry) = results.entries.get_cloned(id) else { return }
+    if !entry.row.outcome.is_empty() { return }
+    let row = entry.row.clone()
+    row.outcome = outcome.clone()
+    if entry.start is .Some(start) { row.duration_ms = duration(start) }
+    if !row.deletes.is_empty() {
+        row.outcome = "needs-approval"
+        row.error = .None
+        if row.action == "replace" { row.old_copy = "kept" }
+    } else if !failure.is_empty() {
+        row.outcome = "failed"
+        row.declared_at = entry.declared_at.clone()
+        let error = row.error.clone() ?? RunError { message: failure.clone() }
+        error.cause = entry.cause.clone()
+        error.advice = entry.advice.clone()
+        row.error = .Some(move error)
+        row.exists = .Some(current is .Some(record) && record.last_operation != .Creating)
+        if row.action == "replace" {
+            let kept = !entry.deleted && current is .Some(r) && (!r.retired.is_empty() || (!entry.created && !r.needs_read))
+            row.old_copy = if kept { "kept" } else { "deleted" }
+        }
+    } else if outcome == "not-run" {
+        if !needs.is_empty() { row.needs = .Some(needs.clone()) }
+    } else if outcome.is_empty() {
+        row.outcome = match row.action {
+            "create" => "created", "update" => "updated", "replace" => "replaced", "delete" => "deleted", _ => "unchanged",
+        }
+    }
+    if row.outcome == "deleted" { row.action = "delete" }
+    entry.row = row.clone()
+    results.entries.insert(id.clone(), move entry)
+    Progress.event(Event {
+        event: "reconciler.resource.finished", at: now(),
+        level: if row.outcome == "failed" || row.outcome == "needs-approval" { "error" } else { "info" },
+        resource_id: row.id, resource_type: row.resource_type, group: row.group, outcome: row.outcome,
+        action: row.action, duration_ms: .Some(row.duration_ms), error: row.error, needs: row.needs,
+        old_copy: row.old_copy, exists: row.exists, deletes: row.deletes, replace: row.replace,
+        ignored_drift: row.ignored_drift, declared_at: row.declared_at,
+    })
+}
+
+priv fn tallied(rows: Vec<ResourceResult>, outcome: str) -> Option<u64> {
+    let count: u64 = 0
+    for row in rows { if row.outcome == outcome { count += 1 } }
+    .Some(count)
+}
+
+priv fn summarize(mut results: Results, workflow: str, failure: str, records: Vec<Record>) needs { Progress, std.sys.Clock } {
+    let ids = [key.clone() for key in results.entries.keys_view()]
+    for id in ids {
+        let .Some(entry) = results.entries.get_cloned(id) else { continue }
+        if !entry.row.outcome.is_empty() { continue }
+        let needs = [dep.clone() for dep in entry.dependencies if results.entries.get_view(dep) is .Some(e) && (e.row.outcome == "failed" || e.row.outcome == "needs-approval" || e.row.outcome == "not-run")]
+        let outcome = if failure.is_empty() || entry.created { "" } else { "not-run" }
+        if entry.row.error.is_some() {
+            publish(mut results, id, outcome, failure, needs, record_of(records, id))
+        } else {
+            publish(mut results, id, outcome, "", needs, record_of(records, id))
+        }
+    }
+    let rows: Vec<ResourceResult> = []
+    for id in ids {
+        if results.entries.get_view(id) is .Some(entry) { rows.push(entry.row.clone()) }
+    }
+    let failed = !failure.is_empty() || rows.any({ r => r.outcome == "failed" || r.outcome == "needs-approval" })
+    let outside = failed && !rows.any({ r => r.outcome == "failed" || r.outcome == "needs-approval" })
+    Progress.event(Event {
+        event: "reconciler.run.finished", workflow: workflow.clone(), at: now(), duration_ms: .Some(duration(results.started)),
+        status: if failed { "failed" } else { "ok" }, level: if failed { "error" } else { "info" },
+        error: if outside { .Some(RunError { message: failure.clone() }) } else { .None },
+        created: tallied(rows, "created"), updated: tallied(rows, "updated"), replaced: tallied(rows, "replaced"),
+        deleted: tallied(rows, "deleted"), kept: tallied(rows, "kept"), unchanged: tallied(rows, "unchanged"),
+        failed: tallied(rows, "failed"), needs_approval: tallied(rows, "needs-approval"), not_run: tallied(rows, "not-run"),
+        resources: .Some(move rows), urls: .Some(saved_urls(records)),
+    })
+}
+
+pub layer Execution.Recording(
+    move wanted: notation.Manifest, move records: Vec<Record>, destroying: bool, move copies: Vec<str>, move approval: str,
+): Execution, Progress needs { Progress, std.sys.Clock, State } {
+    let state: std.sync.Shared<std.sync.Mutex<Results>> = new_results(wanted, records, destroying, copies)
+    defer release_results(move state)
+
+    fn all() -> bool { approval == "all" }
+    fn exact_destroy() -> bool { destroying && !approval.is_empty() }
+    fn deployment() -> str { "${wanted.app}:${wanted.stage}" }
+    fn allows(copy: str, consume: bool) -> bool {
+        std.sync.Shared.with_mutex(state) { mut results =>
+            let .Some(count) = results.copies.get_cloned(copy) else { return false }
+            if !consume { return true }
+            if count == 0 { return false }
+            results.copies.insert(copy.clone(), count - 1)
+            true
+        }
+    }
+    fn grant(copy: str) {
+        std.sync.Shared.with_mutex(state) { mut results => grant_copy(mut results, copy) }
+    }
+    fn declined(id: str, deletes: str, replace: str) {
+        std.sync.Shared.with_mutex(state) { mut results =>
+            if results.entries.get_cloned(id) is .Some(entry) {
+                entry.row.deletes = deletes.clone()
+                entry.row.replace = replace.clone()
+                results.entries.insert(id.clone(), move entry)
+            }
+        }
+    }
+    fn start() {
+        let total = std.sync.Shared.with_mutex(state) { mut results => results.entries.len() }
+        Progress.event(Event {
+            event: "reconciler.run.started", at: now(), total: .Some(total), workflow: if destroying { "destroy" } else { "deploy" },
+        })
+    }
+    fn done(id: str, outcome: str, failure: str, blocked: Vec<str>) {
+        let current: Option<Record> = if failure.is_empty() { .None } else { record_of(State.records() ?? [], id) }
+        std.sync.Shared.with_mutex(state) { mut results => publish(mut results, id, outcome, failure, blocked, current) }
+    }
+    fn finish(failure: str, records: Vec<Record>) {
+        std.sync.Shared.with_mutex(state) { mut results =>
+            summarize(mut results, if destroying { "destroy" } else { "deploy" }, failure, records)
+        }
+    }
+    fn line(text: str) { Progress.line(text) }
+    fn building(id: str) { Progress.building(id) }
+    fn event(change: Event) {
+        let event = change.clone()
+        event.at = now()
+        std.sync.Shared.with_mutex(state) { mut results =>
+            if results.entries.get_cloned(event.resource_id) is .Some(entry) {
+                event.group = entry.row.group.clone()
+                track(mut entry, event)
+                results.entries.insert(event.resource_id.clone(), move entry)
+            }
+        }
+        Progress.event(event)
+    }
+}

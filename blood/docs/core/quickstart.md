@@ -207,10 +207,10 @@ notation deploy --live
 
 Deploy records what it created in `.notation/workflows.db`. **Keep this file**, because Deploy needs it to update or delete the resources. To deploy the same app from several machines, use a [shared store](./state.md).
 
-Look up the address of the API with the AWS CLI, and call it:
+The deploy prints the API address. To see it again, read the saved state with [`notation status`](../cli/status.md). Then send a request.
 
 ```sh [Terminal]
-aws apigatewayv2 get-apis --query 'Items[].[Name,ApiEndpoint]' --output table
+notation status --live
 curl https://<api-id>.execute-api.<region>.amazonaws.com/todos
 ```
 
@@ -236,7 +236,7 @@ Save the file, wait for the deploy to finish, and call the API again. Press `Ctr
 
 ## Tear down
 
-Delete the resources of the stage `dev`:
+Review the account and resources for `dev`. Confirm the deletion when prompted.
 
 ```sh [Terminal]
 notation destroy --live

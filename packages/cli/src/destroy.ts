@@ -1,42 +1,61 @@
-import {
-  destroyApp,
-  resolveDeploymentId,
-  type Deployment,
-} from "@notation/core";
-import { randomUUID } from "node:crypto";
-import { compile } from "./compile";
+import { destroyApp, type Deployment } from "@notation/core";
+import { getApproval, withApprovalProblems } from "./approval";
 import { defaultLogger, type Logger } from "./logger";
-import { runInterruptibly } from "./interrupt";
-import { createEventRenderer, type OutputMode } from "./output";
+import type { OutputMode } from "./output";
+import { targetFlags, type CommandTarget } from "./plan";
+import { showRun, startRun } from "./run";
 
-export type DestroyCommandOptions = {
+export type DestroyCommandOptions = CommandTarget & {
   output?: OutputMode;
   /** How many resources destroy may delete at once. */
   concurrency?: number;
   logger?: Logger;
+  /** Destroys without asking. */
+  yes?: boolean;
+  /** Approves the list that an earlier destroy printed with this code. */
+  approve?: string;
 };
 
 export async function destroy(
   deployment: Deployment,
   opts: DestroyCommandOptions = {},
 ) {
-  const logger = opts.logger ?? defaultLogger;
-  const emit = createEventRenderer(opts.output ?? "pretty", logger);
+  const output = opts.output ?? "text";
+  const app = await startRun(deployment, "destroy", output, {
+    logger: opts.logger ?? defaultLogger,
+  });
+  const again = `notation destroy ${targetFlags(deployment, opts)}`;
+  const approval = await getApproval({
+    app,
+    workflow: "destroy",
+    output,
+    yes: opts.yes,
+    approve: opts.approve,
+    command: [
+      again,
+      ...(opts.concurrency === undefined
+        ? []
+        : [`--concurrency ${opts.concurrency}`]),
+    ].join(" "),
+  });
 
-  if (!deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Destroying ${resolveDeploymentId(deployment)}\n`);
-  const executionId = randomUUID();
-  logger.info(`Execution ID ${executionId}`);
-
-  await runInterruptibly((signal) =>
-    destroyApp({
-      deployment,
-      emit,
-      executionId,
-      signal,
-      concurrency: opts.concurrency,
-    }),
+  await showRun(
+    {
+      app,
+      workflow: "destroy",
+      output,
+      again,
+    },
+    ({ emit, executionId, signal }) =>
+      withApprovalProblems(again, () =>
+        destroyApp({
+          deployment: app,
+          emit,
+          executionId,
+          signal,
+          concurrency: opts.concurrency,
+          approval,
+        }),
+      ),
   );
 }

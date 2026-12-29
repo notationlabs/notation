@@ -115,6 +115,10 @@ pub fn Function.owner(f: Function) -> str {
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Resource {
+    @std.Json(omit_empty)
+    pub declaration_id: str = ""
+    @std.Json(omit_empty)
+    pub declared_at: str = ""
     pub id: str
     @std.Json(rename: "type")
     pub kind: str

@@ -45,6 +45,7 @@ export type SecretsStoreSecretDependencies = {
 const secretsStoreSecret = resource<SecretsStoreSecretSchema>({
   type: "cloudflare/secrets-store/SecretsStoreSecret",
   provider: "@notation/cloudflare/resources",
+  deletes: "secret value",
 });
 
 const secretsStoreSecretSchema = secretsStoreSecret.defineSchema({

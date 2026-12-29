@@ -532,6 +532,10 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
 }
 
 priv layer SimulatedState: State needs { Lab } {
+    fn upgrade() fails { EngineError } {  }
+
+    fn missing_store() -> str { "" }
+
     fn records() -> Vec<Record> fails { EngineError } {
         let world = Lab.world()
         if world.stopped { fail stopped_error() }
