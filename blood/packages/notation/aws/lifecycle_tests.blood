@@ -484,6 +484,8 @@ test "SQS queue answers" {
     let url = r#"{"QueueUrl":"https://sqs.eu-west-1.amazonaws.com/1/q"}"#
     let absent = absent_queue("GetQueueUrl")
     check_cases("queue", [
+        Case { op: .Create, replies: [ok("GetQueueUrl", "{}")], result: "Refused" },
+        Case { op: .Find, replies: [ok("GetQueueUrl", r#"{"QueueUrl":""}"#)], result: "Refused" },
         Case { op: .Create, replies: [Route { route: "GetQueueUrl", status: 400, body: denied.clone() }], result: "Refused" },
         Case { op: .Read, replies: [Route { route: "GetQueueAttributes", status: 400, body: denied.clone() }], result: "Refused" },
         Case { op: .Delete, replies: [Route { route: "DeleteQueue", status: 400, body: denied }], result: "Refused" },
