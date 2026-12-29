@@ -102,6 +102,40 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
       expect(billing.peak).toBeGreaterThan(3);
       expect(billing.items.size).toBe(0);
     });
+
+    test("see the planned output of a resource that they don't declare", async () => {
+      await using orders = await Orders.create();
+      const { billing } = orders;
+      // Neither plan declares the other, so an engine can read them together.
+      await orders.edit(
+        "apps/orders/infra/billing.ts",
+        "settings.dependOn(account);",
+        `settings.dependOn(account);
+const basic = new Plan("plan:basic", { config: { name: "basic", price: 1 } });
+const Trial = Plan.requireDependencies().deriveParams(() => ({
+  price: basic.output ? 0 : 1,
+}));
+new Trial("plan:trial", { config: { name: "trial" }, dependencies: {} });`,
+      );
+      await orders.ok(engine, "deploy");
+      // The first deploy made both at once, so the output wasn't there yet.
+      await orders.ok(engine, "deploy");
+      expect(decisions(await orders.plan(engine))).toEqual({});
+
+      await orders.edit(
+        "apps/orders/infra/billing.ts",
+        'name: "basic"',
+        'name: "simple"',
+      );
+      billing.reset();
+      billing.delay = 100;
+      // The plan has no output for a resource that deploy will replace.
+      expect(decisions(await orders.plan(engine))).toEqual({
+        "plan:basic": "replace",
+        "plan:trial": "update",
+      });
+      if (engine === "blood") expect(billing.peak).toBeGreaterThan(3);
+    });
   },
 );
 

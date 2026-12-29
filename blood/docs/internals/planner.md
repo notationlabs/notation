@@ -46,6 +46,8 @@ priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> need
 
 ## Parameter resolution and comparison
 
+A preview reads up to `--concurrency` consecutive steps at the same time. `batch_end()` ends a batch before a step that depends on another step in it, and `finish_step()` runs in the order of the steps. In a TypeScript app, a params function can also read an output that the resource doesn't declare. The engine sends the earlier steps of the batch as `evaluation.unfinished`, and the request fails if the params read one of them. `make_plan()` then reads that step again after the steps before it, so the plan is the same as without batches.
+
 Before stepping through units, `make_plan()` populates `known` with `planning_instance()` for every record whose `last_operation` is not `Creating`. When `needs_read` is true, `planning_instance()` sets non-key stable outputs, changing outputs, and absent updatable or fixed params to `{"$$unknown": "after-apply"}`.
 
 For each step, `resolve_params()` substitutes `$$state` references from the pre-deploy `Evaluation` snapshot, `$$output` and `$$credential` references from `known`, and evaluates `$$derived` and `$$text` expressions. Unresolved references produce the unknown marker. When `apply` is false, an unknown `CodeFilePath` on a `WorkerScript` marks `MainModule` unknown, and an unknown `QueueId` on an `R2EventNotification` marks `AccountId`, `BucketName`, and `Jurisdiction` unknown.

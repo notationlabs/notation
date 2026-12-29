@@ -44,6 +44,7 @@ Use `jobs.name()` for the queue name output. Pass `.Queue(jobs)` directly to a W
 - The CLI finds `@notation/cli` in the root `node_modules` of a workspace. You no longer need a copy in the app's folder.
 - An app can use any AWS credentials that the AWS SDK finds, such as the role of a container. The AWS CLI isn't needed.
 - Operations of your own resource classes run at the same time, as in the TypeScript engine.
+- `plan` reads independent resources at the same time, as for Blood apps.
 - An error in your declarations is the last thing that the command prints.
 - After a deploy by the TypeScript engine, the Blood engine no longer plans an update for params that the app leaves undefined, such as the `Secrets` of a Worker without secrets.
 

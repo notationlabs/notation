@@ -12,6 +12,10 @@ pub struct Evaluation {
     pub exclude: Vec<str> = []
     @std.Json(omit_empty)
     pub placeholders: Vec<str> = []
+    /// Resources that come first and are planned at the same time. Params that
+    /// read the output of one of them fail, and the plan asks for them again.
+    @std.Json(omit_empty)
+    pub unfinished: Vec<str> = []
 }
 
 priv fn stable_output(kind: str, field: str) -> bool needs { Cloud } {
