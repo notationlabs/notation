@@ -984,6 +984,52 @@ describe("credentials of producers that share a consumer", () => {
       }
     });
 
+    it.each(["guarded", "uncertain"])(
+      "warns instead of writing through a %s delete",
+      async (reason) => {
+        const world = defineWorld(types, {
+          before(op) {
+            if (op === "delete" && reason === "uncertain") {
+              throw new Error("delete timed out");
+            }
+          },
+          after() {},
+        });
+        const runtime = createRuntime({ registry: world.registry });
+        const code = [
+          { id: "p", type: "P", deps: [] },
+          { id: "b", type: "T", deps: [takes("p")] },
+        ];
+        try {
+          await runtime.deploy("old", world.declare(code, {}));
+          const next = world.declare(code, { b: "/new/" });
+          if (reason === "guarded") {
+            Object.defineProperty(next[1], "rejectChange", {
+              value: (
+                _before: unknown,
+                _after: unknown,
+                { replace }: { replace: boolean },
+              ) => (replace ? undefined : "update forbidden"),
+            });
+            world.failing.add("delete b");
+          }
+          await expect(runtime.nextProcess("next", next)).rejects.toThrow(
+            /delete/,
+          );
+          expect(world.calls).toContain("rotate p");
+          expect(world.calls).not.toContain("update b");
+          expect(runtime.events).toContainEqual(
+            expect.objectContaining({
+              event: "reconciler.credential.not-renewed",
+              resourceId: "b",
+            }),
+          );
+        } finally {
+          runtime.close();
+        }
+      },
+    );
+
     it("warns when the consumer cannot take the new key", async () => {
       const world = defineWorld(types);
       const runtime = createRuntime({ registry: world.registry });

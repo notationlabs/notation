@@ -357,36 +357,50 @@ priv fn check_repair_values(
 /// didn't get as far as the new code.
 priv fn renew_values(
     declared: notation.Resource, evaluation: Evaluation, versions: Map<str, std.json.Value>,
-) needs { Tools } fails { EngineError } {
+) needs { Tools } fails { EngineError, PlanError } {
     let .Some(record) = State.record(declared.id)? else { return }
-    if record.last_operation == .Creating || record.awaiting_read() { return }
+    if record.last_operation == .Creating { return }
     let .Some(kind) = Cloud.kind(record.kind, record.params) else { return }
     let params = record.params.clone()
     let config = record.config.clone()
     if !set_versions(mut params, versions) { return }
-    let _ = set_versions(mut config, versions)
-    let change = Change {
-        decision: .Update, diff: Diff {}, replace_fields: [], order: .None,
-        names: [name.clone() for (name, value) in entries(params) if !notation.same(value, record.params.get_cloned(name) ?? .Null)],
+    if record.awaiting_read() {
+        fail EngineError { message: "The last read or delete has no confirmed outcome." }
     }
-    // A rotation here would revoke the value of another consumer.
-    check_repair_values(record.id, params, before_write(record, change))?
+    let _ = set_versions(mut config, versions)
     if !kind.hidden.is_empty() {
         // The record leaves these out. The path to a Worker's code is one.
         let known: Map<str, notation.Instance> = Map.new()
         for other in referenced(declared)? { known.insert(other.id.clone(), other.instance()) }
-        match (try FrontEnd.params(declared, known, evaluation)) {
-            .Ok(inputs) => for name in kind.hidden {
-                if inputs.params.get_cloned(name) is .Some(value) && !has_unknown(value) { params.insert(name.clone(), move value) }
-            },
-            .Err(error) => if error.stop { fail error },
+        let inputs = FrontEnd.params(declared, known, evaluation)?
+        for name in kind.hidden {
+            if inputs.params.get_cloned(name) is .Some(value) {
+                if has_unknown(value) { fail EngineError { message: "Cannot resolve $name." } }
+                params.insert(name.clone(), move value)
+            }
         }
     }
-    let unsettled = record.pending_update.clone().map({ move pending => PendingUpdate {
-        depends_on: pending.depends_on, fields: [name.clone() for name in pending.fields if !change.names.contains(name)],
-    } })
+    FrontEnd.check(declared, params, false)?
+    // Check the renewal alone. Other unfinished fields still need a retry.
+    let prior = record.clone()
+    prior.pending_update = .None
+    let change = decide(kind, prior, params, Comparison {
+        requested: false, detect_drift: false, placeholder: false, override: false,
+    })?
+    if change.decision != .Update {
+        fail EngineError { message: "The credential cannot be changed in place." }
+    }
+    check_change(declared, kind, change, prior, params, DeployOptions {}, false)?
+    check_repair_values(record.id, params, before_write(record, change))?
+    let unsettled: Option<PendingUpdate> = .None
+    if record.pending_update is .Some(pending) {
+        let fields = [name.clone() for name in pending.fields if !change.names.contains(name)]
+        if !fields.is_empty() {
+            unsettled = .Some(PendingUpdate { depends_on: pending.depends_on.clone(), fields })
+        }
+    }
     let resource = declared.clone()
-    resource.depends_on = record.depends_on.clone() ?? []
+    resource.depends_on = record.depends_on.clone() ?? declared.depends_on.clone()
     resource.group = record.group.clone()
     let _ = update(resource, record, config, params, change, unsettled)?
 }

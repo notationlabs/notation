@@ -157,6 +157,33 @@ test "resuming the read after renewal keeps an earlier unfinished move" {
     }
 }
 
+test "a refused replacement cannot update a fixed credential or a worker whose delete is uncertain" {
+    provide { Simulation } {
+        for fixed in [true, false] {
+            Lab.put(World {})
+            let app = token_and(["worker"])
+            assert settle(app) == ""
+            let world = Lab.world()
+            if fixed {
+                let worker = test_kind(.Worker)
+                worker.fixed.push("Secrets")
+                worker.updatable = ["Size", "Links", "Seen"]
+                world.kinds.insert(type_of(.Worker), move worker)
+            } else {
+                world.unreadable = "worker"
+            }
+            Lab.put(world)
+            app[1].path = 1
+            refuse_keys(["worker"])
+            assert run_deploy(app).contains("cannot delete worker")
+            assert Lab.world().calls.contains("rotate token")
+            assert !Lab.world().calls.contains("update worker")
+            assert Lab.world().mistakes.is_empty()
+            assert Lab.world().warned.contains("worker")
+        }
+    }
+}
+
 test "a worker whose replacement never started gets the new value" {
     provide { Simulation } {
         let world = World {}
