@@ -52,7 +52,7 @@ priv fn not_here(i: notation.Instance) -> notation.Fault {
 /// its one-time Value. The engine separates them before writing state.
 pub fn create(
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { Client, std.sys.Fs } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { Client, std.sys.Fs, std.tasks.Tasks } fails { notation.Fault } {
     match i.kind {
         "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.create(i)?,
         "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.create(i)?,
@@ -145,7 +145,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client, st
 pub fn update(
     i: notation.Instance,
     changed: Vec<str>,
-) needs { Client, std.sys.Fs } fails { notation.Fault } {
+) needs { Client, std.sys.Fs, std.tasks.Tasks } fails { notation.Fault } {
     match i.kind {
         "cloudflare/containers/ContainerApplication" => container_application.update(i, changed)?,
         "cloudflare/workers-routing/WorkersRoute" => workers_route.update(i, changed)?,
