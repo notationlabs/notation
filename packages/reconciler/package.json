@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/reconciler",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@notation/blueprints-core": "^0.2.2",
-    "@notation/durable": "0.13.0",
+    "@notation/durable": "0.14.0",
     "@notation/resource": "workspace:*",
     "@notation/state": "workspace:*",
     "@notation/utils": "workspace:*",

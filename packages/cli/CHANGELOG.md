@@ -1,5 +1,16 @@
 # @notation/cli
 
+## 0.42.0
+
+### Patch Changes
+
+- Updated dependencies [ce7c99e]
+  - @notation/core@0.42.0
+  - @notation/build@0.42.0
+  - @notation/dashboard@0.42.0
+  - @notation/std@0.42.0
+  - @notation/resource@0.42.0
+
 ## 0.41.0
 
 ### Minor Changes

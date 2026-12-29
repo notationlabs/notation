@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@notation/cloudflare",
-  "version": "0.41.0",
+  "version": "0.42.0",
   "sideEffects": false,
   "exports": {
     "./workers": {
@@ -55,7 +55,7 @@
   "devDependencies": {
     "@aws-sdk/client-ecr": "^3.1168.0",
     "@notation/cli": "workspace:*",
-    "@notation/durable": "0.13.0",
+    "@notation/durable": "0.14.0",
     "@notation/reconciler": "workspace:*",
     "@notation/test-utils": "workspace:*",
     "esbuild": "0.25.12",
