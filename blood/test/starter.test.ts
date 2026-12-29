@@ -71,6 +71,9 @@ beforeAll(async () => {
   env.PATH = `${join(home, "bin")}:${process.env.PATH}`;
   const installed = await run("sh", [join(root, "blood/install.sh")], dir);
   expect(installed.code, installed.stderr).toBe(0);
+  expect(installed.stdout).toMatch(
+    /Building notation from v0.0.1[\s\S]*Building sim from v0.0.1/,
+  );
   env.PATH = `${join(home, "bin")}:${await nativePath(dir)}`;
   expect(await readFile(join(home, "bin/notation-coordinator.mjs"))).toEqual(
     await readFile(join(root, "blood/notation-coordinator.mjs")),
