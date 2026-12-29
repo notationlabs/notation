@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, inject, test } from "vitest";
@@ -21,12 +21,17 @@ async function live(scenario: Scenario) {
   const dir = await mkdtemp(join(root, prefix + "-"));
   console.log(`${scenario} ${prefix} in ${dir}`);
   await prepareInventory(dir);
-  // Blood keeps its cache in HOME and refuses a cache inside the project.
   const home = await mkdtemp(join(tmpdir(), prefix + "-"));
+  // The setup has already compiled the app. This "compiler" hands it over.
+  for (const name of ["blood", "inventory"]) {
+    await symlink(
+      join(import.meta.dirname, "../test/helpers/bin", name),
+      join(home, name),
+    );
+  }
   const env: NodeJS.ProcessEnv = {
     HOME: home,
-    PATH: process.env.PATH,
-    BLOOD_JOBS: process.env.BLOOD_JOBS,
+    PATH: home + ":" + process.env.PATH,
     FIXTURE_PROGRAM: inject("fixture"),
     CURL_BIN: inject("curl"),
     NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
