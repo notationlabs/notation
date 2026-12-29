@@ -259,6 +259,7 @@ Empty strings, empty lists, and `.None` fields are omitted from JSON output. The
 | `reconciler.drift.detected` | Emits the `diff` object for a drifted resource |
 | `reconciler.orphan-deletion.skipped` | Warns that an orphan and any `keptDependencies` have no registered provider |
 | `reconciler.create.repeated` | Warns that create retries over an unfinished create that cannot be looked up |
+| `reconciler.credential.not-renewed` | Warns that a resource which the deploy didn't finish still has a credential that the deploy replaced |
 | `reconciler.source.warning` | Forwards a warning `message` from a credential source read |
 | `reconciler.provider.load-failed` | Warns when loading an external provider package fails |
 | `reconciler.read.invalid-value` | Warns when a provider read returns an invalid field value |

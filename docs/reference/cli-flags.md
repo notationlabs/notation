@@ -202,6 +202,7 @@ Each line carries `version: 1`, `level` (`"info" | "warn" | "error"`), and one o
 | `reconciler.hold.waiting` | Warns that `executionId` is waiting on `holderExecutionId` |
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when loading a `provider` package fails |
+| `reconciler.credential.not-renewed` | Warns that a resource which the deploy didn't finish still has a credential that the deploy replaced |
 | `reconciler.source.warning` | Forwards a warning `message` from a credential source |
 | `reconciler.create.repeated` | Warns that deploy creates a resource again over an unfinished create that it can't look up, which may have left a resource with no record |
 

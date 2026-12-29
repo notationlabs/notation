@@ -13,6 +13,8 @@ notation plan --stage prod --live
 
 A live plan compiles the artifacts, evaluates the graph and checks credential revisions. It checks unchanged resources for drift when the provider supports reads. If a previous deploy stopped before it could read back a change, outputs that depend on that read remain unknown until [deploy](./deploy.md) completes it.
 
+The Blood engine reads up to ten independent steps at a time for both Blood and TypeScript apps. Results appear in dependency order. The deploy concurrency flag does not apply to plan.
+
 When using a [managed shared state store](../core/state.md#managed-cloudflare-store), `plan --live` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) before planning a new app. `plan` rejects `stateless: true`.
 
 Without `--live`, Blood apps preview against local records in `.notation/fake/<app>--<stage>.json` with no cloud calls. Plans that include credential sources or installed provider classes require `--live`.
@@ -91,6 +93,8 @@ notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
 
 See [Plan schema](../reference/plan-schema.md) for every field in the JSON output.
 
+In TypeScript apps, the provider can distinguish an explicit `undefined` property from an absent property. JSON omits both. Undefined array entries appear as `null`, and literal objects keep their `$type` fields.
+
 ## Reading plan output
 
 Pretty output prefixes each changed resource with a symbol and omits unchanged `noop` nodes without pending credential rotations:
@@ -109,6 +113,8 @@ When an unchanged resource will mint or receive credentials, `plan` prints `~ ro
 
 ## Unknown post-apply values
 
+After an [interrupted delete](../core/recovery.md#interrupted-deletes), a resource can still have a record even though the provider deleted it. Plan treats its provider-assigned ID and computed outputs as unknown for direct readers. A dependent replacement can therefore be conditional. References to the previous state also stay unknown until deploy checks the resource.
+
 Values determined only during `notation deploy` – such as generated physical names, outputs of uncreated or replaced dependencies, and rotated credentials – appear as `{ "$unknown": "after-apply" }` in JSON output.
 
 When a replacement-forcing field is unknown before apply, pretty output notes that replacement is conditional:
@@ -121,6 +127,8 @@ When a replacement-forcing field is unknown before apply, pretty output notes th
 When drift touches a replacement-forcing field while other inputs are still unknown, `plan` prints `changed outside Notation, may force replacement`. Deploy then replaces the resource only if the resolved values match what was previously deployed.
 
 ## Replacement previews
+
+For a definite replacement, plan can load [credential values](../core/secrets.md#credentials-for-replacements) even if the revision has not changed. This includes credentials for dependents that must be recreated. A possible replacement alone does not trigger that check.
 
 `plan` labels each replacement as `create, then delete` (`+/-`) or `delete, then create` (`-/+`). It also lists retired instances from earlier replacements (`delete-retired`), cascaded dependent replacements, and broken dependent warnings:
 

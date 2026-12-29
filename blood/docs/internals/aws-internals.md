@@ -1,6 +1,6 @@
 # AWS provider
 
-Notation Deploy isolates AWS declaration code from execution so planning never requires cloud credentials. Declaration functions under `blood/packages/notation/aws/` produce resource IDs and parameter maps, while `blood/packages/notation/aws/resources/` turns resolved `notation.Instance` values into signed HTTP calls through `curl`.
+Offline previews do not need AWS credentials. Live plans need credentials when they read AWS resources. Declaration functions under `blood/packages/notation/aws/` produce resource IDs and parameter maps, while `blood/packages/notation/aws/resources/` turns resolved `notation.Instance` values into signed HTTP calls through `curl`.
 
 ## Dispatch and transport
 
@@ -35,14 +35,16 @@ flowchart TD
 
 `notation.aws.settings()` in `blood/packages/notation/aws/credentials.blood` selects credentials lazily on the first signed call, so a plan that makes no AWS requests never opens a profile.
 
-| Environment state | Identity source |
+| Environment state | Identity source for a Blood app |
 | :--- | :--- |
 | Explicit profile set | Runs AWS CLI `configure export-credentials` |
 | Access key and secret set | Uses exported environment variables |
 | Only one key variable set | Fails with `.Refused` naming the missing variable |
 | No profile or key variables | Falls back to the default AWS CLI profile |
 
-When using a profile, `from_profile()` clears any ambient `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from the cached child environment before injecting the exported version-1 JSON credentials. A shared mutex caches the session across concurrent calls and refreshes it when expiration is within 300 seconds. Expired responses fail immediately instead of sending doomed requests.
+For TypeScript apps, `app_settings()` uses a complete exported key pair directly unless a profile is set. In all other cases, the app’s TypeScript CLI asks the AWS SDK for credentials. No AWS CLI is required.
+
+For Blood apps using a profile, `from_profile()` clears any ambient `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` from the cached child environment before injecting the exported version-1 JSON credentials. A shared mutex caches the session across concurrent calls and refreshes it when expiration is within 300 seconds. Expired responses fail immediately instead of sending doomed requests.
 
 ## Wire formats and error mapping
 
@@ -68,7 +70,7 @@ Three helpers in `blood/packages/notation/aws/client.blood` construct `Call` val
 | Throttling, conflict, or query service error | Retries after 10 seconds |
 | Non-query server error | Returns `.Unknown` |
 
-The client maps `ResourceNotFoundException`, `NoSuchEntity`, `NoSuchEntityException`, and `NotFoundException` to `.NotFound`. For SQS, `QueueDoesNotExist` and `AWS.SimpleQueueService.NonExistentQueue` mean missing only with HTTP 400 and the message “The specified queue does not exist.” The longer message can indicate a permission problem. Existing-resource detection covers `ResourceAlreadyExistsException`, `EntityAlreadyExists`, `EntityAlreadyExistsException`, `QueueNameExists`, `AWS.SimpleQueueService.QueueNameExists`, and Lambda `ResourceConflictException` on `POST` when the message contains `already exist`. `QueueDeletedRecently` waits 5 seconds, IAM role propagation waits 1 second, and throttling or query-only transient errors wait 10 seconds. Retries stop after `MAX_OPERATION_ATTEMPTS` (30 attempts in `blood/packages/notation/resource.blood`) and fail as `.Refused`.
+The client maps `ResourceNotFoundException`, `NoSuchEntity`, `NoSuchEntityException`, and `NotFoundException` to `.NotFound`. For SQS, `QueueDoesNotExist` and `AWS.SimpleQueueService.NonExistentQueue` mean missing only with HTTP 400 and the message “The specified queue does not exist.” The longer message can indicate a permission problem. For API Gateway, Blood attempts takeover after a create conflict only when the provider reports a duplicate route key or stage name. The specific 409 conflict for a concurrent modification is retryable. Other existing-resource detection covers `ResourceAlreadyExistsException`, `EntityAlreadyExists`, `EntityAlreadyExistsException`, `QueueNameExists`, `AWS.SimpleQueueService.QueueNameExists`, and Lambda `ResourceConflictException` on `POST` when the message contains `already exist`. `QueueDeletedRecently` waits 5 seconds, IAM role propagation waits 1 second, and throttling or query-only transient errors wait 10 seconds. Retries stop after `MAX_OPERATION_ATTEMPTS` (30 attempts in `blood/packages/notation/resource.blood`) and fail as `.Refused`.
 
 ## Resource normalization and adoption
 

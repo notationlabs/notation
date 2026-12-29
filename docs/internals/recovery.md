@@ -121,6 +121,8 @@ Before deleting a current instance that the provider can read, the engine saves 
 
 If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
 
+Direct references use the current instance. When `pendingDelete` is set, plan treats the outputs as if deploy might recreate the resource. A saved provider ID or computed output can change even when the resource's own parameters are unchanged.
+
 ## Unknown Update Outcomes
 
 An update can change the resource without its outcome being recorded, for example when the reply is lost or the process stops. So before each update, `applyAction` writes `pendingUpdate` to the record under `state:persist:<id>:updating`. It has the dependencies in the code of that update, and the names of the fields that the update sends. The record's `params` and `dependsOn` stay as they were. The write that records a successful update removes `pendingUpdate`.
@@ -226,7 +228,7 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 | Failed read after the create | Writes the `"create"` record with `needsRead` (see [Unfinished Reads](#unfinished-reads)) |
 | Pending after the last attempt, which carried a `callbackContext` | Unknown outcome: keeps the `"creating"` record |
 | Pending after the last attempt, which carried no `callbackContext` | Restores `params.prior` or clears the `"creating"` record to `null` |
-| Replacement takeover guard failure | Restores `params.replaces ?? params.prior` so the next deploy replaces |
+| Replacement takeover guard failure | Restores the original record. If a lost reply leaves both instances possible at that key, `pendingUpdate` keeps the changed fields and the new dependencies alongside the old ones |
 | Other create failure | Restores `params.prior` or clears the `"creating"` record to `null` |
 
 `restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`). A provider sets `callbackContext` on a create's pending error only once its call has applied, as `R2CustomDomain` does after the attach and `WorkerScript` after the deploy, so `appliedPendingError` turns the `PendingAttemptsExhaustedError` of such a create into `ResourceCreationUnknownError`. Its message says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy then reads the key (`create:creating-read`) or runs `find`, and takes the resource over.

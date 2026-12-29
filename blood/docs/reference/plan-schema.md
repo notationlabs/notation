@@ -164,6 +164,8 @@ Nested objects compare by key, lists compare by stringified zero-based index, an
 
 When comparing drift reads against desired parameters, Deploy strips `null` object members recursively before running `compare()` so unset remote fields match omitted optional parameters.
 
+For TypeScript apps, JSON omits properties set to `undefined` and uses `null` for undefined array entries. A literal object with a `$type` property keeps its original shape. The provider still receives explicit `undefined` values.
+
 ## Post-apply unknowns
 
 Values known only after upstream operations finish appear at their exact path as the marker object `{ "$unknown": "after-apply" }`:
@@ -171,12 +173,13 @@ Values known only after upstream operations finish appear at their exact path as
 | Source | Behavior |
 | :--- | :--- |
 | Uncreated or replaced dependency | Outputs and credentials of dependencies without stable recorded values resolve to unknown |
+| Interrupted delete | The provider-assigned key and computed outputs can change if deploy recreates the instance |
 | Updated dependency | Fields in `changing`, `updatable`, and non-key `stable` outputs pending read-back become unknown |
 | Generated physical names | Every generated name parameter on a `create` or `replace` node becomes unknown |
 | Pending Worker entrypoint | `MainModule` on a `WorkerScript` becomes unknown when `CodeFilePath` is unknown |
 | Pending R2 notification queue | `AccountId`, `BucketName`, and `Jurisdiction` become unknown while `QueueId` is unknown |
 
-When an unknown value lands in a replacement-forcing parameter, `replaceFields` sets `known: false`. On a `drift-replace` node, `known: false` means Deploy replaces the resource only if the resolved values differ from state; otherwise it updates the resource in place.
+When an unknown value lands in a replacement-forcing parameter, `replaceFields` sets `known: false`. On a `drift-replace` node, `known: false` means Deploy replaces the resource only if the unknown parameters resolve to their recorded values. Otherwise it applies the parameter update.
 
 When a credential source's parameters contain `{ "$unknown": "after-apply" }` (or during apply planning), the planner skips reading the source and emits `create` for a new record or `update` for an existing record.
 

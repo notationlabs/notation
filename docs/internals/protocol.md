@@ -14,6 +14,7 @@ The reconciler emits a discriminated union `ReconcilerEvent` (`packages/reconcil
 | `reconciler.hold.waiting` | Warns when an execution blocks behind `holderExecutionId` on `deploymentId` |
 | `reconciler.orphan-deletion.skipped` | Warns when an unregistered orphan and its `keptDependencies` are skipped |
 | `reconciler.provider.load-failed` | Warns when dynamic import of a persisted `provider` fails during orphan cleanup |
+| `reconciler.credential.not-renewed` | Warns that a resource which the deploy didn't finish still has a credential that the deploy replaced |
 | `reconciler.source.warning` | Forwards `warn` diagnostics raised by a credential source `read` |
 | `reconciler.create.repeated` | Warns that a create runs again over an unfinished `creating` record of a class that has no `find`, and has a provider-assigned key or no `read`, so an earlier create may have left a resource with no record |
 

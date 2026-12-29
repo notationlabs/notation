@@ -71,9 +71,11 @@ Each line on `stdout` represents one reconciler event:
 
 `destroy` acquires an exclusive hold on `<app>:<stage>` and deletes orphans first, then declared resources in reverse deployment order. Any retired instances left by earlier create-first replacements are deleted before the current instance of the same resource.
 
+If you switch back to deploy after an [interrupted delete](../core/recovery.md#interrupted-deletes), Notation can recreate resources that are still in your code. To finish removing the stage, rerun destroy against the same store.
+
 ## Interrupted creates
 
-If an earlier deploy stopped mid-create, `destroy` checks whether the remote resource exists when the provider supports lookup. If the provider confirms the resource is absent or the key is unknown, `destroy` removes the state record without failing.
+If an earlier deploy stopped mid-create, `destroy` checks whether the remote resource exists when the provider supports lookup. If the provider confirms absence, `destroy` removes the record. If the key is unknown and no lookup can recover it, Blood reports a skipped delete and removes the record. Check the provider for an untracked resource before assuming cleanup is complete.
 
 ## Unregistered resource types
 
@@ -102,7 +104,7 @@ If `destroy` stops partway through, run the same command again:
 notation destroy --stage dev --live
 ```
 
-The new run deletes the resources whose state records remain. After Ctrl-C or `SIGTERM`, the process releases the hold on exit so a re-run starts immediately. After a crash, wait up to 60 seconds for the hold lease to expire.
+The new run deletes the resources whose state records remain. Press Ctrl-C once to stop new work. Blood lets running requests finish, saves their results and releases the hold. Pressing Ctrl-C again more than a second later forces an exit and can leave the hold until its lease expires. After a crash, wait up to 60 seconds for the hold lease to expire.
 
 If a retired instance refuses deletion during `destroy`, Deploy still deletes the current instance, promotes the oldest surviving retired instance to current with a pending update for its updatable fields, and exits with code `1` so the next `destroy` can retry. See [Recovery](../core/recovery.md) for details.
 

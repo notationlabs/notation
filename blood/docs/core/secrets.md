@@ -1,6 +1,6 @@
 # Secrets
 
-Pass a credential reference to a resource. Notation records a version marker in state. A plan can read a secret to check its revision. A deploy loads the value for a consumer when it needs to send it to the provider.
+Pass a credential reference to a resource. Notation records a version marker in state. Plan can read a secret to check its revision or to verify that a replacement can use it. Deploy loads the value when it checks a replacement or needs to send the secret to a provider.
 
 ## External sources
 
@@ -90,9 +90,17 @@ let webhook_token = notation.env(
 )
 ```
 
-Bump `version` each time the value changes. A plan can use the version without reading the variable. The variable must be available when a consumer needs the value.
+Bump `version` each time the value changes. Checking the revision alone does not read the variable. A replacement can still require the value during plan.
 
 If a tracked environment variable or dotenv key is missing, Notation can reuse a recorded revision with a warning. Without a recorded revision the read fails. Restore the value before deploying a new or changed binding.
+
+### Credentials for replacements
+
+A version tells Notation whether a binding has changed. It cannot supply the secret for a new instance. **Make the value available to both plan and deploy**, even when the version stays the same.
+
+For a definite replacement, Notation checks the sources for the resource and any dependents it must recreate. Deploy checks before changing cloud resources. If the check fails, restore access to the source named in the error and retry. For example, set the missing environment variable on the machine running the command. Changing the version won't restore the value.
+
+If a source depends on a resource that this deploy creates or replaces, Notation waits for its outputs. That check can fail after changes have started. If drift or a newly resolved output forces a replacement during deploy, Notation checks the affected dependents before deleting them.
 
 ### Secret managers and files
 
@@ -160,6 +168,8 @@ Deploy holds the minted value in memory while writing consumers and saves only a
 - **Non-rotatable resources** – Fail pre-flight validation and print ready-to-run `--credential` and `--replace` commands (see [Recovery](./recovery.md#manual-credentials)).
 
 Check planned rotations carefully because external systems using an older rotated token lose access.
+
+If a later change forces a rotation, Blood refreshes consumers it already deployed and then their readers. A failed refresh blocks its readers while independent repairs continue. A repair can recreate a blocking dependent but stops if it would have to rotate another credential. **Fix the reported error and deploy again promptly.** Until then, a consumer can still use the revoked value.
 
 ## Where credentials are accepted
 

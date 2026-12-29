@@ -78,9 +78,11 @@ Each line on `stdout` represents one reconciler event:
 
 `destroy` acquires an exclusive hold on `<app>:<stage>` and deletes orphans first, then declared resources in reverse dependency order. `destroy` also deletes any retired instances from earlier replacements before deleting the active resource.
 
+If you switch back to deploy after an [interrupted delete](../core/recovery.md#interrupted-deletes), Notation can recreate resources that are still in your code. To finish removing the stage, rerun destroy against the same store.
+
 ## Interrupted creates
 
-If an earlier deploy crashed mid-create, `destroy` checks whether the remote resource exists before cleaning up state. Missing remote resources or unknown keys clean up state without failing.
+If an earlier deploy crashed mid-create, `destroy` checks whether the remote resource exists before cleaning up state. If the provider confirms absence or Notation cannot recover the key, destroy removes the record. For an unknown key, check the provider for an untracked resource before assuming cleanup is complete.
 
 ## Dependency cycles
 

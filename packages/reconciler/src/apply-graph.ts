@@ -49,7 +49,8 @@ import type { ResourceRegistry } from "./resource-registry";
  *   its `full-decide` phase when `full` is set. It updates the resource
  *   when its record has an older version of a credential than the one that
  *   those `obtain` nodes left, with the new versions of all of them in the
- *   same update.
+ *   same update. It also runs when the resource failed or was blocked, and
+ *   then changes only its credentials.
  * - `repair`: decides the resource again after a `refresh` or `repair` node
  *   in `reads` changed a resource that it depends on, as it may have read an
  *   output from before that change.

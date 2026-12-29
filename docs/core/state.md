@@ -49,7 +49,9 @@ Changing `state` does not move the records of your deployments. `plan`, `deploy`
 - **Start again in the shared store** – Remove the shared store from the config, run `notation destroy --stage <stage>` for the affected stage, add the store again and deploy. This deletes the resources and their data.
 - **Ignore an old database** – Move `.notation/workflows.db` aside only if none of its stages still manage live resources.
 
-If both have records of the stage, the command prints a warning and uses the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
+Plan checks when it reads the stage. Deploy and destroy check under the stage lock, so they see records left by the previous holder. Watch checks on each stateful deploy.
+
+If both stores have records for the stage, the command warns and uses only the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
 
 **Run only one store deployment at a time.** Store provisioning is stateless and takes no lock. The Worker name is shared across stages. `notation destroy` removes tracked app resources, not the store. There is no `notation state destroy`; retire the Worker manually only after all clients have stopped using its data.
 

@@ -1,5 +1,6 @@
 ---
 "@notation/reconciler": patch
+"@notation/std": patch
 ---
 
-Redact known credentials from source prefetch notices before emitting them and from read warnings before saving them in the workflow history.
+Notation redacts known credential values from source notices and warnings before displaying or recording them. Keep secrets out of diagnostics because Notation can only redact values it knows. If Notation cannot verify that Git ignores a generated dotenv file, it now explains when to initialise a repository.

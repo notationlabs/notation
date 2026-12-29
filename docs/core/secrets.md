@@ -92,12 +92,20 @@ import { sources } from "@notation/std/resources";
 export const jobToken = new sources.Env("job-token", {
   config: {
     key: "JOB_TOKEN",
-    version: "release-3", // read only when a consumer needs to write it
+    version: "release-3",
   },
 });
 ```
 
 `version` must be a non-empty, non-whitespace string and cannot be combined with `track`.
+
+### Credentials for replacements
+
+A version tells Notation whether a binding has changed. It cannot supply the secret for a new instance. **Make the value available to both plan and deploy**, even when the version stays the same.
+
+For a definite replacement, Notation checks the sources for the resource and any dependents it must recreate. Deploy checks before changing cloud resources. If the check fails, restore access to the source named in the error and retry. For example, set the missing environment variable on the machine running the command. Changing the version won't restore the value.
+
+If a source depends on a resource that this deploy creates or replaces, Notation waits for its outputs. That check can fail after changes have started. If drift or a newly resolved output forces a replacement during deploy, Notation checks the affected dependents before deleting them.
 
 ### Stateless deployments
 

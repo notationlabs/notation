@@ -34,7 +34,7 @@ priv fn with_lock(body: () -> () fails E) needs { State, std.tasks.Tasks } fails
 
 When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared state), `with_lock()` spawns `maintain_lease()` inside a structured `scope`. The inner `defer` cancels and joins the renewal task before `State.unlock()` runs so a background tick can never race with lease release. If a heartbeat fails, `maintain_lease()` retries on the next tick.
 
-`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads the updated [record cache](./state-store.md#state-service-and-record-format) so retired instances are deleted only after every dependent has switched away.
+`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, checks [replacement credentials](./secrets-engine.md), builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads the updated [record cache](./state-store.md#state-service-and-record-format) so retired instances are deleted only after every dependent has switched away.
 
 `destroy_locked()` skips planning, runs `Cloud.prepare()` and `check_records()`, and passes `destroying: true` to `cleanup()`.
 
@@ -73,17 +73,17 @@ When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared
 
 Provider errors and `PlanError` return `Failed`, allowing independent branches to finish. State-store failures and lost leases set `EngineError.stop` to true, returning `Stopped` so Deploy stops issuing cloud mutations it cannot record.
 
-After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. A failed refresh blocks its readers. A repair that would rotate another credential stops and asks for another deploy. When a replacement deletes a blocking dependent, its turn in the repair pass recreates it. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
+After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. If a unit failed or was blocked, its resources are still live, so `renew_values()` updates only their credentials and keeps the rest of each record. If that fails, deploy emits `reconciler.credential.not-renewed`, and the next deploy tries again. A failed refresh blocks its readers. A repair that would rotate another credential stops and asks for another deploy. When a replacement deletes a blocking dependent, its turn in the repair pass recreates it. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
 
 ## State snapshots and single-resource apply
 
-`snapshot()` in `blood/packages/cli/recorded.blood` builds the `Evaluation.recorded_outputs` map before jobs start so replacements remain invisible to `~state` references throughout the deploy. It permits only outputs for which `stable_output()` is true. `finish_state_reads()` resolves any target marked `needs_read` up front because a target can depend on its own reader. Read errors turn that target into an `unread` entry that fails only readers referencing it; store failures stop the entire run.
+`snapshot()` in `blood/packages/cli/recorded.blood` builds the `Evaluation.recorded_outputs` map before jobs start so replacements remain invisible to `~state` references throughout the deploy. It permits only outputs for which `stable_output()` is true. `finish_state_reads()` resolves targets marked `needs_read` or `pending_delete` up front because a target can depend on its own reader. Read errors turn that target into an `unread` entry that fails only readers referencing it; store failures stop the entire run.
 
 Each call to `apply()` in `engine.blood` reconciles one resource through a loop:
 
 | Phase | Action |
 | :--- | :--- |
-| Resume and resolve | Runs `finish_read()` when `needs_read` is set, evaluates params, rejects `$$unknown`, and delegates sources |
+| Resume and resolve | Runs `finish_read()` when `needs_read` or `pending_delete` is set, evaluates params, rejects `$$unknown`, and delegates sources |
 | Validate and name | Checks params, preserves recorded names or generates `<prefix><app>--<stage>--<id>-<8 hex digits><ending>`, and calls `FrontEnd.check()` |
 | Create or decide | Calls `create()` for missing or creating records, then loops through `decide()` and `check_change()` |
 | Placeholder guard | Returns early on `Noop` or `Update` during pass one; rejects replace or recreate on pass two |

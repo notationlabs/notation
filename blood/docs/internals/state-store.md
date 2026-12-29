@@ -56,8 +56,8 @@ An absent `dependsOn` field in an older record tells `Record.current_edges()` to
 `blood/packages/cli/durable.blood` implements the value codec shared with `@notation/durable`. Four `Conversion` modes handle JSON values crossing the boundary between SQLite and native providers:
 
 - **`Literal`** – Wraps user objects containing a `$type` key inside `{"$type": "object", "value": ...}` so tagged codecs do not mistake them for durable dates or `undefined`.
-- **`Plain`** – Unwraps quoted `object` wrappers before passing inputs to native providers.
-- **`Read`** – Drops object members whose value is `{"$type": "undefined"}` in graph and provider messages. Stored provider data keeps its tags.
+- **`Plain`** – Unwraps literal objects for native providers and JSON plans. It omits undefined properties and writes undefined array entries as `null`.
+- **`Read`** – Drops undefined object properties for built-in types. Custom TypeScript provider params and outputs keep their tags across calls and in storage.
 - **`Sort`** – Sorts all object keys canonically before encoding writes to SQLite.
 
 `provider_output()` preserves raw tagged dates returned by AWS IAM roles (`CreateDate`, `RoleLastUsed`) and API Gateway APIs (`CreatedDate`).
@@ -81,7 +81,7 @@ In the same immediate transaction, `commit()` checks the execution ID, renews th
 
 ## Local records behind a shared store
 
-`main.blood` calls `check_local_copy()` (`local_copy.blood`) before a live command uses `State.Shared`. It reads the local database first, and asks the coordinator for its records only if the local database has some of the same deployment. `packages/core/src/provisioner/local-copy.ts` is its twin in TypeScript, which `withRuntime()` calls.
+For a shared store, `main.blood` calls `check_local_copy()` during plan. For deploy, watch and destroy, `run_locked()` in `interrupt.blood` checks under the lock using the current records. If only the local database has records for this app and stage, the command stops. If both have records, it warns and uses only the coordinator.
 
 ## Shared state and fake file store
 

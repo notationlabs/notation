@@ -42,17 +42,15 @@ priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> need
 }
 ```
 
-`replan_index()` triggers a placeholder's `full: true` step only when the placeholder decided `Noop` or `Update` and another member of the cycle produced a non-`Noop` decision.
+`replan_index()` triggers a placeholder's `full: true` step only when the placeholder decided `Noop`, `Update` or `DriftUpdate` and another member of the cycle produced a non-`Noop` decision.
 
 ## Parallel reads
 
-For a live plan with native providers and static references, `batch_end()` groups up to ten consecutive independent steps. A cycle runs one step at a time. A dependency or direct output reference to a member of the current batch starts a new batch.
+A live preview batches up to ten consecutive independent steps, including steps for TypeScript apps. `batch_end()` ends a batch before a dependency or output reference to a member of the batch. Cycles and the pre-write plan under the lock run sequentially. The CLI accepts `--concurrency` only for deploy and destroy.
 
-Each `read_step()` sees the results of earlier batches. Once all reads finish, `check_batch()` reports failures in step order. If they all succeed, `finish_step()` updates the graph in that same order. The plan that runs under the deployment lock before writes is sequential.
+Each `read_step()` sees results from earlier batches. For static references, `check_batch()` reports failures in step order. With dynamic references, the engine sends earlier steps in the batch as `evaluation.unfinished`. A TypeScript params function that reads one of those outputs fails the request. The engine retries a failed step after processing the preceding results. In both cases `finish_step()` applies results in step order.
 
 ## Parameter resolution and comparison
-
-A preview reads up to `--concurrency` consecutive steps at the same time. `batch_end()` ends a batch before a step that depends on another step in it, and `finish_step()` runs in the order of the steps. In a TypeScript app, a params function can also read an output that the resource doesn't declare. The engine sends the earlier steps of the batch as `evaluation.unfinished`, and the request fails if the params read one of them. `make_plan()` then reads that step again after the steps before it, so the plan is the same as without batches.
 
 Before stepping through units, `make_plan()` populates `known` with `planning_instance()` for every record whose `last_operation` is not `Creating`. When `needs_read` is true, `planning_instance()` sets non-key stable outputs, changing outputs, and absent updatable or fixed params to `{"$$unknown": "after-apply"}`.
 
@@ -101,7 +99,7 @@ After deciding a node, `make_plan()` updates `known` so later nodes see accurate
 | Decision outcome | Effect on known outputs |
 | :--- | :--- |
 | Create or replace | Removes the resource so dependents read unknown values |
-| Drift recreate | Keeps stable fields when readable and marks changing, updatable, and credential outputs unknown |
+| Drift recreation or interrupted delete | Keeps stable input parameters but treats provider-assigned IDs, computed outputs and credentials as unknown |
 | Update | Keeps stable outputs and credential markers while marking updatable and changing outputs unknown |
 
 On non-readable resources, updates retain desired params because no follow-up read normalizes them.

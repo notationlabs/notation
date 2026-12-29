@@ -17,12 +17,13 @@ The execution ID names the run in log lines and in the deployment hold. You don'
 @pm.run("notation", "deploy --stage prod")
 ```
 
-The new run reads state, not the old run's checkpoints:
+The new run reads the saved resource records. You can also [switch engines](./moving-to-blood.md) if you keep the same store, app and stage.
 
 | What the old run left | What the new run does |
 | :--- | :--- |
 | Resources that finished | Reads their state records and skips them when they match the code |
 | A create that was in progress | Reads the saved physical name and takes over the live resource (see [Unfinished creates](#unfinished-creates)) |
+| An interrupted update | Rechecks the fields sent to the provider and keeps both possible sets of dependencies until the outcome is known |
 | An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
 | Credentials | Reloads credential sources, and rotates rotatable credentials if a consumer needs them, because plaintext secrets are only kept in memory |
 | The deployment hold | Takes it at once after Ctrl-C, or within 60 seconds after a crash (see [Deployment holds](#deployment-holds)) |
@@ -44,7 +45,7 @@ How deploy looks depends on where the resource's key comes from:
 | Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
 | Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken`, `AccessPolicy` |
 
-`D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title, the name, the queue's consumer or the pattern already exists. If the earlier create made it, delete it at Cloudflare and deploy again. `notation destroy` can't delete it, because its ID was never saved.
+`D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title, the name, the queue's consumer or the pattern already exists. Check the account and the resource first. Remove it at Cloudflare and deploy again only if you can confirm the interrupted run created it and it is safe to remove. `notation destroy` can't delete it, because its ID was never saved.
 
 **The other classes in the last row can leave a stray resource.** If the earlier create did make the resource, nothing records it, and deploy can't find it again. Deploy prints a warning when it creates such a resource again:
 
@@ -55,6 +56,14 @@ How deploy looks depends on where the resource's key comes from:
 The warning is also emitted as the event `reconciler.create.repeated`. Check the provider's console for a second resource of that type, and delete the one that state does not name.
 
 Any retired instances left behind by an interrupted create-first replacement appear as `delete-retired` in `plan` and retry automatically on the next `deploy`. If a resource was created without saving a required output, the next `deploy` backfills it via `read` (or prompts you to recreate it with `--replace` when `read` is unsupported).
+
+## Interrupted deletes
+
+A provider can delete an instance before Notation saves the result. **If you still want to remove it**, rerun the destroy or deploy with the declaration still removed. Use the same app, stage and store.
+
+**If you still declare it**, deploy checks the saved key when the provider supports reads, even with drift detection off. If the instance is gone, deploy creates it again. This can change its ID and cannot recover deleted data.
+
+A direct reference can use the new instance's outputs. A reference to the previous state (`~state`) sees no value for the missing instance during that deploy. If the read fails, Notation blocks the affected readers. Fix the read error and retry.
 
 ## Upgrading Notation after an interrupted run
 

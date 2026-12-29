@@ -110,7 +110,9 @@ Whether triggered by `--replace` or an immutable parameter change, `deploy` exec
 - **Create-first** – Creates the replacement first, updates dependents, and deletes the old instance at the end of the deploy.
 - **Delete-first** – Deletes blocking dependents and the existing resource before creating the replacement.
 
-Resources with generated physical names replace create-first. So do resources with `replaceCreatesFirst: true`, such as a KV value, when a changed parameter forces the replacement. With only `--replace`, their key stays the same, so they replace delete-first, as do all others.
+A generated physical name lets Notation create the replacement first, even with `--replace`. For a type without a generated name, `replaceCreatesFirst` allows creation first only when a parameter forces the replacement. For example, changing a KV key creates the new key first. Forcing replacement at the same key deletes the old value first, even if you also edit the value.
+
+**Check access to credentials before replacing a resource.** An update can reuse an unchanged binding. A new instance needs its value again. The same applies to each dependent that Notation must delete and recreate. See [Credentials for replacements](../core/secrets.md#credentials-for-replacements).
 
 ### Loss protection
 

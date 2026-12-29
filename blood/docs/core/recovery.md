@@ -1,6 +1,6 @@
 # Recovery
 
-When a live deploy or destroy stops partway, run the same command again. Notation Deploy records every in-progress create, update, and retired instance in the [configured store](./state.md), so the next run skips finished resources, takes over unfinished creates, and cleans up leftover instances.
+After an interruption, keep the [same store](./state.md), app and stage. Check any create whose outcome is uncertain before retrying. Both engines plan the next run from the saved resource records.
 
 ## Re-running an interrupted run
 
@@ -47,6 +47,14 @@ If the provider confirms a create but returns no ID, and the type has no lookup,
 When an update begins, Deploy records the fields being sent and the dependencies the new settings may reference. Until the update and its follow-up read finish, deletions respect both the old and new dependency sets.
 
 The next deploy finishes any missing read or reapplies fields whose remote state is uncertain. If a consumer needs a one-time credential from that write, Deploy rotates the issuing resource or asks for a replacement value.
+
+## Interrupted deletes
+
+A provider can delete an instance before Notation saves the result. **If you still want to remove it**, rerun the destroy or deploy with the declaration still removed. Use the same app, stage and store.
+
+**If you still declare it**, deploy checks the saved key when the provider supports reads, even with drift detection off. If the instance is gone, deploy creates it again. This can change its ID and cannot recover deleted data.
+
+A direct reference can use the new instance's outputs. A reference to the previous state (`~state`) sees no value for the missing instance during that deploy. If the read fails, Notation blocks the affected readers. Fix the read error and retry.
 
 ## Retired instances
 

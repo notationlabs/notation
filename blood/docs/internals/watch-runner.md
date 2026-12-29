@@ -58,13 +58,14 @@ Each iteration executes `once(request, wanted)` to completion before reading the
 
 ## Restart boundaries
 
-Two edits cannot be applied safely inside a running watch session and force an exit:
+Whether watch continues depends on what changed and when the build failed.
 
 | Condition | Action |
 | :--- | :--- |
 | Package manifest edited | Exits immediately when any event path ends with `/package.blood` |
 | Deployment identity changed | Exits when `app`, `stage`, `state`, or `stateless` differs from the initial manifest |
-| Source compile failure | Prints the error and stays in the wait loop until a later edit succeeds |
+| Initial declaration build fails | Exits before the first deploy. Fix the error and restart watch |
+| A later build fails | Prints the error and waits for another edit |
 
 ## TypeScript delegation and drift
 
@@ -72,11 +73,12 @@ Deploy routes watch commands based on the active project config and `--engine` f
 
 | Mode | Command behavior |
 | :--- | :--- |
-| TypeScript config | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
+| TypeScript config with the TypeScript engine | The TypeScript CLI watches, builds and deploys |
+| TypeScript config with the Blood engine | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
 | Blood on TypeScript engine | `run_typescript()` pipes `provider_graph` output into `deploy --pretty --blood-manifest` when `--engine typescript` is set |
 | Native Blood stateful | Runs `once()` directly with `detect_drift` forced to `false` |
 | Native Blood stateless | Reads the destinations again on each change without opening state |
 
-For TypeScript configs, `watch_typescript()` passes `--stage` when set so the TypeScript watcher tracks Rolldown bundle inputs, including linked workspace packages, and spawns the Blood executable after each successful build. For Blood projects passing `--engine typescript`, `run_typescript()` appends `--no-drift-detection` unless the app is stateless.
+For TypeScript configs on the Blood engine, `watch_typescript()` passes `--stage` when set so the TypeScript watcher tracks Rolldown bundle inputs, including linked workspace packages, and spawns the Blood executable after each successful build. For Blood projects passing `--engine typescript`, `run_typescript()` appends `--no-drift-detection` unless the app is stateless.
 
-`main.blood` sets `options.detect_drift` to `false` for `watch` commands so routine remote drift reads do not slow down edit cycles. Running a live [plan](../cli/plan.md) still compares deployed state with the cloud. Stop watch before switching between front ends so queued edits cannot apply stale declarations.
+`main.blood` sets `options.detect_drift` to `false` for `watch` commands to skip routine drift checks. Recovery reads still run. The [TypeScript watcher](../../../docs/internals/watch-runner.md) handles new runtime directories and has its own 500 ms deploy timer. Running a live [plan](../cli/plan.md) still compares deployed state with the cloud. Stop watch before switching between front ends so queued edits cannot apply stale declarations.

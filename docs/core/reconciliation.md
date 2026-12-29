@@ -1,6 +1,6 @@
 # Reconciliation
 
-Reconciliation keeps live cloud infrastructure aligned with your TypeScript declarations. Every [`notation plan`](../cli/plan.md) and [`notation deploy`](../cli/deploy.md) evaluates your resource graph, validates constraints, checks for live drift, applies changes in dependency order, and sweeps removed resources.
+[Plan](../cli/plan.md) compares your declarations with recorded state and checks for drift. [Deploy](../cli/deploy.md) applies changes in dependency order and removes resources you deleted from code.
 
 ## First deploy
 
@@ -52,6 +52,8 @@ Skip live checks for faster runs with `--no-drift-detection`:
 @pm.run("notation", "deploy --no-drift-detection")
 ```
 
+Skipping drift detection still allows recovery reads. After an [interrupted delete](./recovery.md#interrupted-deletes), deploy checks a readable instance before reusing its outputs.
+
 ## Replacement
 
 Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement. The old resource is deleted with its data, so messages that are still in the old queue are lost.
@@ -67,8 +69,8 @@ Planning orders:prod
 Plan: 1 to create, 0 to update, 1 to replace, 0 to recreate, 0 to delete, 1 unchanged.
 ```
 
-- **Create-first (`+/-`)** – Resources with a generated [physical name](./physical-names.md) or coexistable keys create the replacement while the old resource stays live, update downstream dependents in place, and delete the retired instance at the end of the deploy.
-- **Delete-first (`-/+`)** – Resources without coexistable identifiers delete blocking dependents in reverse dependency order, delete the target, create the replacement, and redeploy dependents.
+- **Create-first (`+/-`)** – Resources with a generated [physical name](./physical-names.md) or a parameter change that forces replacement at a different key on a class with `replaceCreatesFirst` create the replacement while the old resource stays live, update downstream dependents in place, and delete the retired instance at the end of the deploy.
+- **Delete-first (`-/+`)** – Resources that must reuse a key, including a KV value replaced at the same key with `--replace`, delete blocking dependents in reverse dependency order, delete the target, create the replacement, and redeploy dependents.
 
 If two resources form a circular dependency through optional, non-replacing `contribute()` calls on an updatable resource, Notation creates that resource as a placeholder first, applies the other members, and then updates the placeholder once with the contributions. A cycle that this cannot apply fails with `ResourceCycleError` before deploy changes anything: members whose types block each other's delete, a placeholder whose type blocks the delete of a member it takes a contribution from, and a member that reads an output of the placeholder that an update can change.
 

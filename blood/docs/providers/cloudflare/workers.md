@@ -312,6 +312,10 @@ Set `stateless: true` on the app and supply `identity: .Some(notation.Identity {
 
 Finish or cancel a split rollout before deploying. If an upload stopped partway through, check which version serves traffic and retry with the same [secret destinations](./secrets.md#initialize-a-stateless-worker). The CLI waits at least 20 seconds before treating an existing Worker as empty. If the serving version already matches, it can finish the `workers.dev` route without publishing again.
 
+## If a deployment or version read fails
+
+Blood checks the serving version when it compares a Worker with your code. A missing deployment or version after a successful Worker lookup does not mean the Worker is gone. Check which version serves traffic in Cloudflare and retry after a recent upload has propagated. Blood reports a persistent read failure without recreating the Worker.
+
 ## Reference
 
 ### `WorkerOptions`

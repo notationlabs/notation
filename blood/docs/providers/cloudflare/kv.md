@@ -218,6 +218,12 @@ Cloudflare fixes the account and jurisdiction at creation. Deploy refuses to ado
 
 If a previous deploy stopped partway while creating the namespace, inspect the namespace in Cloudflare before deleting it and running deploy again.
 
+## Replacing a managed key
+
+In a stateful deployment, changing the key creates the new value before deleting the old key. Forcing a replacement at the same key with `--replace` leaves a gap while that key is absent. Edit the value in place if you only need to change its contents.
+
+If Cloudflare rate limits a create, Notation checks the key again before retrying. If another writer claimed it, inspect the value and confirm who owns the key before removing it.
+
 ## Reference
 
 ### Kv derive

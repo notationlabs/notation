@@ -1,6 +1,6 @@
 # Reconciliation
 
-Reconciliation in Notation Deploy keeps live cloud infrastructure aligned with your Blood declarations. Every live [`notation plan`](../cli/plan.md) and [`notation deploy`](../cli/deploy.md) evaluates your resource graph, checks for live drift, applies changes in dependency order, and removes resources you deleted from code.
+A live [plan](../cli/plan.md) compares your declarations with recorded state and checks for drift. A live [deploy](../cli/deploy.md) applies changes in dependency order and removes resources you deleted from code.
 
 Without `--live`, the CLI simulates deployments in `.notation/fake/` without calling cloud APIs. Pass `--live` to reconcile against your real cloud account.
 
@@ -60,13 +60,15 @@ Plan: 0 to create, 1 to update, 0 to replace, 1 to recreate, 0 to delete, 0 unch
 
 Deploy restores declared values and ignores provider-applied defaults on unset optional fields. If a deleted queue is recreated, its previous messages cannot be recovered.
 
-Deploy doesn't read a resource whose code has changed. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
+Deploy normally skips drift checks for a resource with a definite update. It still checks placeholders in dependency cycles. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
 
 Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]
 notation deploy --stage dev --live --no-drift-detection
 ```
+
+Skipping drift detection still allows recovery reads. After an [interrupted delete](./recovery.md#interrupted-deletes), deploy checks a readable instance before reusing its outputs.
 
 ## Replacement
 
@@ -87,11 +89,13 @@ Deploy chooses create-first or delete-first based on whether the replacement can
 | :----- | :--------------------------------------------------------------------------- |
 | `+`    | Create a new resource                                                        |
 | `~`    | Update an existing resource in place                                         |
-| `+/-`  | Replace create-first under a new physical name, then delete the old instance |
+| `+/-`  | Create at a new key or generated name, then delete the old instance |
 | `-/+`  | Delete blocking dependents and the old resource, then create the replacement |
 | `±`    | Recreate a resource that was deleted outside Deploy                          |
 | `-`    | Delete an orphan or a retired instance                                       |
 | `!`    | Leave an orphan in place because its provider is unavailable                 |
+
+For a KV value, changing the key allows creation first. Forcing a replacement at the same key deletes the value first. Check [replacement credentials](./secrets.md#credentials-for-replacements) for any dependents that must be recreated.
 
 If a delete-first replacement fails after Deploy deleted the dependents that blocked it, Deploy creates those dependents again in the same run, as long as every resource they use still exists. Other resources that depend on the failed replacement stay as they are until the next deploy.
 
