@@ -14,6 +14,13 @@ priv fn dotenv_trim(text: str) -> str {
     text[start..end].clone()
 }
 
+/// The first index from `start` that isn't a space or the end of a line.
+priv fn skip_space(text: str, start: u64) -> u64 {
+    let at = start
+    while at < text.len() && dotenv_space(text.byte(at)) { at += 1 }
+    at
+}
+
 priv fn dotenv_name(line: str) -> str {
     let name = dotenv_trim(line)
     if name.starts_with("export ") { return dotenv_trim(name[7..name.len()]) }
@@ -33,7 +40,7 @@ priv fn parse_dotenv(input: str) -> Map<str, str> {
         let equals = line.find("=") catch {
             NotFound { .. } => {
                 if !line.is_empty() {
-                    while start < text.len() && dotenv_space(text.byte(start)) { start += 1 }
+                    start = skip_space(text, start)
                 }
                 continue
             },
@@ -42,7 +49,7 @@ priv fn parse_dotenv(input: str) -> Map<str, str> {
         let name = if first == end { dotenv_trim(line[0..equals]) } else { dotenv_name(line[0..equals]) }
         if name.is_empty() && first != end {
             start = first
-            while start < text.len() && dotenv_space(text.byte(start)) { start += 1 }
+            start = skip_space(text, start)
             continue
         }
         // Node treats a newline immediately after '=' as an empty value.
@@ -51,7 +58,7 @@ priv fn parse_dotenv(input: str) -> Map<str, str> {
             fields.insert(name, "")
             continue
         }
-        while first < text.len() && dotenv_space(text.byte(first)) { first += 1 }
+        first = skip_space(text, first)
         if first == text.len() {
             fields.insert(name, "")
             break
@@ -59,8 +66,7 @@ priv fn parse_dotenv(input: str) -> Map<str, str> {
         end = text.find_from("\n", first) ?? text.len()
         start = end + 1
         let byte = text.byte(first)
-        let next = start
-        while next < text.len() && dotenv_space(text.byte(next)) { next += 1 }
+        let next = skip_space(text, start)
         if byte == '"' || byte == '\'' || byte == '`' {
             let quote = text[first..first + 1].clone()
             if (try text.find_from(quote, first + 1)) is .Ok(close) {
