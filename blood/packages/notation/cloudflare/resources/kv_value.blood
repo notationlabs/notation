@@ -94,12 +94,22 @@ priv fn is_there(
         let page = notation.cloudflare.ask_page(notation.cloudflare.Call {
             path: "$keys?prefix=${notation.cloudflare.percent(key)}$next",
         })?
-        for item in notation.items(notation.at(page, "result")) {
+        // PUT overwrites an existing key. Only a complete list can show that the key is free.
+        let listed = notation.at(page, "result")
+        if !listed.is_array() {
+            fail notation.cloudflare.Failure { code: "", fault: .Refused("Cloudflare did not return a KV key list") }
+        }
+        for item in notation.items(listed) {
             if notation.at(item, "name").as_str() == .Some(key.clone()) {
                 return true
             }
         }
-        cursor = notation.at(page, "result_info.cursor").as_str() ?? ""
+        let info = notation.at(page, "result_info")
+        let next = notation.at(info, "cursor")
+        if !info.is_object() || (!next.is_null() && next.as_str().is_none()) {
+            fail notation.cloudflare.Failure { code: "", fault: .Refused("Cloudflare did not return valid KV pagination information") }
+        }
+        cursor = next.as_str() ?? ""
         if cursor.is_empty() {
             break
         }

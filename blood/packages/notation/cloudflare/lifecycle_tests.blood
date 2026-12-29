@@ -45,6 +45,7 @@ priv enum Break {
 }
 
 priv struct Fake {
+    priv script: Vec<Route>
     priv before: Vec<Route>
     priv after: Vec<Route>
     /// The number of the call that breaks, from 0.
@@ -63,8 +64,13 @@ priv fn route_of(call: Call) -> str {
 priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault> {
     let route = route_of(call)
     let n = fake.calls.len()
-    fake.calls.push(route.clone())
+    fake.calls.push(if fake.script.is_empty() { route.clone() } else { "${call.method} ${call.path}" })
     let write = call.method != "GET"
+    if !fake.script.is_empty() {
+        let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
+        if reply.status == 0 { return .Err(.Unknown("lost reply")) }
+        return .Ok(Answer { status: reply.status, body: reply.body.clone() })
+    }
     if n == fake.at {
         fake.wrote = fake.wrote || write
         return match fake.how {
@@ -153,10 +159,10 @@ priv fn perform(
     }
 }
 
-priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer) -> Run needs { std.sys.Fs } {
+priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, script: Vec<Route> = []) -> Run needs { std.sys.Fs } {
     // A create starts from an empty account, and a write shows what is there.
     let before = if op == .Create { s.empty.clone() } else { s.there.clone() }
-    let shared = std.sync.Shared.new_mutex(Fake { before, after: s.there.clone(), at, how })
+    let shared = std.sync.Shared.new_mutex(Fake { script: script.clone(), before, after: s.there.clone(), at, how })
     std.sys.write_text("worker.js", CODE) catch {
         std.sys.IoError { .. } => assert false,
     }
@@ -328,17 +334,18 @@ priv fn scenarios() -> Vec<Scenario> {
         there: [ok("GET $A/storage/kv/namespaces/n1", r#"{"id":"n1","title":"t","supports_url_encoding":true}"#)],
     })
     let kv_keys = "GET $A/storage/kv/namespaces/n1/keys"
+    let no_keys = raw(kv_keys, r#"{"success":true,"result":[],"result_info":{}}"#)
     let kv_get = "GET $A/storage/kv/namespaces/n1/values/k"
     out.push(Scenario {
         name: "KV value", kind: "kv/KVValue",
         params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":"hello"}"#,
-        empty: [ok(kv_keys, "[]")],
+        empty: [no_keys.clone()],
         there: [raw(kv_get, "hello"), ok(kv_keys, r#"[{"name":"k"}]"#)],
     })
     out.push(Scenario {
         name: "KV JSON value", kind: "kv/KVJsonValue",
         params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":{"b":[2,1],"a":null}}"#,
-        empty: [ok(kv_keys, "[]")],
+        empty: [no_keys.clone()],
         there: [raw(kv_get, r#"{"a":null,"b":[2,1]}"#), ok(kv_keys, r#"[{"name":"k"}]"#)],
     })
     out.push(Scenario {
@@ -626,5 +633,42 @@ test "Worker reads only the serving version and reports a failed read" {
         assert broken.calls[2].ends_with("/versions/v1")
         assert broken.result == "Unknown"
         assert broken.message == "no answer"
+    }
+}
+
+priv struct Case {
+    priv op: Op
+    priv replies: Vec<Route>
+    priv result: str
+}
+
+priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
+    let s = scenario(name)
+    provide { std.sys.MemFs } {
+        for c in cases {
+            let ran = run(s, c.op, std.u64.MAX, .NoAnswer, c.replies)
+            let expected = std.text.join([r.route.clone() for r in c.replies], ", ")
+            let label = "$name $expected (${c.result})"
+            std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
+            std.test.assert_eq("$label ${ran.message}", ran.result, c.result)
+            if c.op == .Create && c.result == "ok" { assert chosen(s, ran.output) }
+        }
+    }
+}
+
+test "KV key answers" {
+    let keys = "GET $A/storage/kv/namespaces/n1/keys?prefix=k"
+    let value = "$A/storage/kv/namespaces/n1/values/k"
+    let first = raw(keys, r#"{"success":true,"result":[],"result_info":{"cursor":"next"}}"#)
+    let taken = ok("$keys&cursor=next", r#"[{"name":"k"}]"#)
+    let free = raw(keys, r#"{"success":true,"result":[{"name":"k-old"}],"result_info":{"cursor":""}}"#)
+    for name in ["KV value", "KV JSON value"] {
+        check_cases(name, [
+            Case { op: .Create, replies: [ok(keys, "null")], result: "Refused" },
+            Case { op: .Create, replies: [ok(keys, "[]")], result: "Refused" },
+            Case { op: .Create, replies: [first.clone(), taken.clone()], result: "Refused" },
+            Case { op: .Create, replies: [free.clone(), ok("PUT $value", "{}"), refused("GET $value", 404, 10009),
+                raw("GET $value", "old"), scenario(name).there[0].clone()], result: "ok" },
+        ])
     }
 }
