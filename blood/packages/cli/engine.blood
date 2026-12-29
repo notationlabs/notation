@@ -111,11 +111,16 @@ pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails
     }?
 }
 
-priv fn destroy_locked(wanted: notation.Manifest, limit: u64, keep: Set<str> = Set.new()) needs { Tools } fails { EngineError, PlanError } {
-    let records = [record.clone() for record in State.records()? if !keep.contains(record.id)]
+priv fn destroy_locked(wanted: notation.Manifest, limit: u64, stage: AwsStage = AwsStage {}) needs { Tools } fails { EngineError, PlanError } {
+    let all = State.records()?
+    let records = [record.clone() for record in all if !stage.keep.contains(record.id)]
     Cloud.prepare(records)?
     check_records(records)?
     cleanup(records, wanted, true, limit)?
+    for record in all {
+        let .Some(indexes) = stage.retired.get_view(record.id) else { continue }
+        delete_local_retired(record, wanted, indexes)?
+    }
 }
 
 /// Reads a resource that may not be there. It is `.None` for one that

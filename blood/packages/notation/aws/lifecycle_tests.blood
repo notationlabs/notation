@@ -292,7 +292,7 @@ priv fn scenarios() -> Vec<Scenario> {
         empty: [ok("POST /v2/apis", api)],
         there: [
             ok("GET /v2/apis/a1", api),
-            ok("GetCallerIdentity", "<Account>1</Account>"),
+            ok("GetCallerIdentity", "<Account>123456789012</Account><Arn>arn:aws:iam::123456789012:user/test</Arn>"),
         ],
     })
     out.push(Scenario {

@@ -1,3 +1,4 @@
+import { awsPartition } from "@notation/utils";
 import { hasTag } from "@notation/resource";
 import type { StateBackend, StateNode } from "@notation/state";
 
@@ -15,30 +16,36 @@ export type AwsSession = {
 export type AwsOperation = "plan" | "deploy" | "destroy";
 
 /** A global resource, such as a role, has an account and no region. */
-type Place = { accountId: string; region?: string };
+type Place = { accountId: string; region?: string; partition?: string };
 
 /**
  * The AWS types, each with the output that holds the resource's own ARN. An
  * ARN of another resource, such as the target of a rule, proves nothing.
  */
-const AWS_TYPES: Record<string, { arn?: string; global?: true }> = {
-  "aws/apiGateway/Api": { arn: "ExecuteApiSourceArn" },
+const AWS_TYPES: Record<
+  string,
+  { arn?: string; service?: string; global?: true }
+> = {
+  "aws/apiGateway/Api": { arn: "ExecuteApiSourceArn", service: "execute-api" },
   "aws/apiGateway/Authorizer": {},
   "aws/apiGateway/LambdaIntegration": {},
   "aws/apiGateway/Route": {},
   "aws/apiGateway/Stage": {},
-  "aws/eventBridge/DefaultEventBus": { arn: "Arn" },
-  "aws/eventBridge/EventBus": { arn: "Arn" },
-  "aws/eventBridge/rule": { arn: "Arn" },
-  "aws/lambda/LambdaEventSourceMapping": { arn: "EventSourceMappingArn" },
-  "aws/lambda/LambdaFunction": { arn: "FunctionArn" },
+  "aws/eventBridge/DefaultEventBus": { arn: "Arn", service: "events" },
+  "aws/eventBridge/EventBus": { arn: "Arn", service: "events" },
+  "aws/eventBridge/rule": { arn: "Arn", service: "events" },
+  "aws/lambda/LambdaEventSourceMapping": {
+    arn: "EventSourceMappingArn",
+    service: "lambda",
+  },
+  "aws/lambda/LambdaFunction": { arn: "FunctionArn", service: "lambda" },
   "aws/lambda/LambdaFunctionConcurrency": {},
-  "aws/lambda/LambdaIamRole": { arn: "Arn", global: true },
+  "aws/lambda/LambdaIamRole": { arn: "Arn", service: "iam", global: true },
   "aws/lambda/LambdaLogGroup": {},
   "aws/lambda/LambdaPermission": {},
   "aws/lambda/LambdaRolePolicy": { global: true },
   "aws/lambda/LambdaRolePolicyAttachment": { global: true },
-  "aws/sqs/Queue": { arn: "QueueArn" },
+  "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },
 };
 
 export function isAwsType(type: string): boolean {
@@ -78,6 +85,12 @@ export type AwsTargetCheck = {
   confirmed?: string;
 };
 
+export type AwsSelection = {
+  keep: string[];
+  /** Retired instances here whose current instance is elsewhere. */
+  retired?: { id: string; indexes: number[] }[];
+};
+
 /**
  * Throws unless the AWS records of a stage are at the current target.
  *
@@ -89,14 +102,28 @@ export type AwsTargetCheck = {
  * place at a time. The result has the IDs of the records that destroy must
  * then keep.
  */
-export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
+export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   const { records, current, operation } = check;
   const aws = records.filter(({ type }) => isAwsType(type));
   if (current.accountId !== undefined) assertConfirmedTarget(check);
 
-  const placesById = new Map(
-    aws.map((node) => [node.id, placesOf(node, check.saved)]),
+  const confirmed =
+    current.accountId && check.confirmed
+      ? { region: current.region, accountId: current.accountId }
+      : undefined;
+  const located = aws.map((node) => locate(node, check.saved, confirmed));
+  // The old instance must be located before we can delete its replacement.
+  const missing = located.filter(
+    ({ retired, places }) => places.length && retired.includes(undefined),
   );
+  if (missing.length) {
+    if (!current.accountId) return { keep: [] };
+    throw unknownTarget(
+      check,
+      missing.map(({ id }) => ({ id: id + " (retired)" })),
+    );
+  }
+  const placesById = new Map(located.map(({ id, places }) => [id, places]));
   const places = [...placesById.values()].flat();
   const regions = new Set(places.filter(({ region }) => region).map(format));
   const accounts = new Set(places.map(({ accountId }) => accountId));
@@ -107,26 +134,63 @@ export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
     const regional = elsewhere.find(({ region }) => region);
     throw wrongTarget(check, regional ?? elsewhere[0]!);
   }
-  const here = aws.filter(({ id }) => {
-    const own = placesById.get(id)!;
-    return own.length > 0 && own.every((at) => at.region && isAt(at, current));
+  // A legacy create can have happened in a different region from both
+  // its predecessor and its siblings. Keep it until the user confirms.
+  const unfinished = located.filter(
+    (record) =>
+      !record.current &&
+      (record.places.length || (regions.size && record.unfinished)),
+  );
+  const partial =
+    operation === "destroy" && unfinished.length > 0 && !check.confirmed;
+  const here = located.filter((record) => {
+    if (partial && unfinished.includes(record)) return false;
+    const own = record.places;
+    // Leave global resources until regional deletes are done. A split
+    // across accounts can still have several IAM roles at that point.
+    return (
+      own.length > 0 &&
+      own.every((at) => (at.region || !regions.size) && isAt(at, current))
+    );
   });
-  if (split && (operation !== "destroy" || here.length === 0)) {
+  // A replacement can straddle two targets. Remove its old instances
+  // first so the current record and its recovery status stay intact.
+  const retired: AwsSelection["retired"] = [];
+  if ((split || partial) && operation === "destroy") {
+    for (const record of located) {
+      if (here.includes(record)) continue;
+      if (record.current && isAt(record.current, current)) continue;
+      const indexes = record.retired.flatMap((old, index) =>
+        old && isAt(old, current) ? [index] : [],
+      );
+      if (indexes.length) retired.push({ id: record.id, indexes });
+    }
+  }
+  if (split && (operation !== "destroy" || (!here.length && !retired.length))) {
     throw splitStage(check, placesById);
   }
 
-  const unknown = aws.filter(({ id, type }) => {
-    if (placesById.get(id)!.length > 0) return false;
-    if (isGlobal(type)) return accounts.size === 0;
+  const unknown = located.filter(({ places, global }) => {
+    if (places.length > 0) return false;
+    if (global) return accounts.size !== 1;
     return split || regions.size === 0;
   });
   if (unknown.length > 0 && current.accountId && !check.confirmed) {
     throw unknownTarget(check, unknown);
   }
-  if (!split) return { keep: [] };
+  if (
+    operation !== "destroy" &&
+    unfinished.length &&
+    current.accountId &&
+    !check.confirmed
+  ) {
+    throw unknownTarget(check, unfinished);
+  }
+  if (!split && !partial) return { keep: [] };
 
   const deleted = new Set([...here, ...unknown].map(({ id }) => id));
   return {
+    ...(retired.length ? { retired } : {}),
     keep: records.map(({ id }) => id).filter((id) => !deleted.has(id)),
   };
 }
@@ -155,7 +219,7 @@ export type SavedTargetBackend = Pick<StateBackend, "values"> & {
 export async function checkAwsStage(
   opts: AwsStageOptions,
   operation: AwsOperation,
-): Promise<{ keep: string[]; save: AwsTarget | null }> {
+): Promise<AwsSelection & { save: AwsTarget | null }> {
   const { records, deploymentId, confirmTarget: confirmed } = opts;
   const recorded = records.some(({ type }) => isAwsType(type));
   const declared = opts.resources.some(({ type }) => isAwsType(type));
@@ -175,9 +239,12 @@ export async function checkAwsStage(
   const check = { deploymentId, operation, records, saved, confirmed };
   checkAwsTarget({ ...check, current: { region } });
   const current = { accountId: await session.accountId(), region };
-  const { keep } = checkAwsTarget({ ...check, current });
+  const selection = checkAwsTarget({ ...check, current });
   const isSaved = saved && format(saved) === format(current);
-  return { keep, save: isSaved || keep.length > 0 ? null : current };
+  // A failed partial destroy can leave a confirmed record beside only
+  // foreign ARNs. Remember its location before removing any evidence.
+  const bind = !selection.keep.length || (!saved && confirmed);
+  return { ...selection, save: bind && !isSaved ? current : null };
 }
 
 /** The error of a destroy that deleted one place of a split stage. */
@@ -189,39 +256,96 @@ export function keptElsewhere(
   const placesById = new Map(
     kept
       .filter(({ type }) => isAwsType(type))
-      .map((node) => [node.id, placesOf(node, saved)]),
+      .map((node) => [node.id, locate(node, saved).places]),
   );
+  if ([...placesById.values()].some((places) => !places.length)) {
+    return new AwsTargetError(
+      `Check the location of the remaining AWS resources of ${deploymentId} before running destroy again.\n${listPlaces(placesById)}`,
+    );
+  }
   return new AwsTargetError(
     `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(placesById)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
   );
 }
 
-function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
-  const instances = [node, ...(node.retired ?? [])];
-  const own = instances.flatMap(({ output }) => ownPlace(node.type, output));
-  if (own.length > 0 || !saved) return own;
-  return [isGlobal(node.type) ? { accountId: saved.accountId } : saved];
+function locate(node: StateNode, saved?: AwsTarget, confirmed?: AwsTarget) {
+  const current = instancePlace(node, node.output, saved);
+  const retired = (node.retired ?? []).map(({ output }) =>
+    instancePlace(node, output, saved ?? confirmed),
+  );
+  return {
+    id: node.id,
+    global: isGlobal(node.type),
+    unfinished: node.needsRead || node.lastOperation === "creating",
+    current,
+    retired,
+    places: [current, ...retired].filter((place) => place !== undefined),
+  };
 }
 
-function ownPlace(type: string, output: Record<string, unknown>): Place[] {
-  const { arn } = AWS_TYPES[type]!;
-  const place =
-    (arn && parseArn(output[arn], isGlobal(type))) ??
-    (type === "aws/sqs/Queue" ? parseQueueUrl(output.QueueUrl) : undefined);
-  return place ? [place] : [];
+function instancePlace(
+  node: StateNode,
+  output: Record<string, unknown>,
+  saved?: AwsTarget,
+): Place | undefined {
+  const own = ownPlace(node, output);
+  if (own || !saved) return own;
+  return isGlobal(node.type)
+    ? { accountId: saved.accountId, partition: awsPartition(saved.region) }
+    : saved;
 }
 
-function parseArn(value: unknown, global: boolean): Place | undefined {
-  const [prefix, , , region, accountId] = String(value).split(":");
-  if (prefix !== "arn" || !isAccountId(accountId)) return undefined;
-  if (global) return { accountId };
-  return region ? { accountId, region } : undefined;
+function ownPlace(
+  node: StateNode,
+  output: Record<string, unknown>,
+): Place | undefined {
+  const { type, id } = node;
+  const { arn, service } = AWS_TYPES[type]!;
+  const value = arn && output[arn];
+  const place = parseArn(value, service, isGlobal(type));
+  if (type !== "aws/sqs/Queue") return place;
+
+  // Delete uses the URL. An ARN alone cannot clear a conflicting URL.
+  const url = parseQueueUrl(output.QueueUrl);
+  if (url && place && format(url) !== format(place)) {
+    throw new AwsTargetError(
+      `${id} has conflicting AWS targets. QueueArn is in ${format(place)} and QueueUrl is in ${format(url)}. Check the queue before retrying.`,
+    );
+  }
+  return place ?? url;
+}
+
+function parseArn(
+  value: unknown,
+  service: string | undefined,
+  global: boolean,
+): Place | undefined {
+  if (typeof value !== "string") return;
+  const [prefix, scope, kind, region, accountId, resource] = value.split(":");
+  if (
+    prefix !== "arn" ||
+    !scope ||
+    !resource ||
+    kind !== service ||
+    !isAccountId(accountId) ||
+    global !== (region === "")
+  ) {
+    return;
+  }
+  if (global) return { accountId, partition: scope };
+  if (!region) return;
+  // Notation constructs ExecuteApiSourceArn. Older releases always put
+  // "aws" there, even for an API whose region is in another partition.
+  const partition =
+    service === "execute-api" && scope === "aws" ? awsPartition(region) : scope;
+  return { accountId, region, partition };
 }
 
 function parseQueueUrl(value: unknown): Place | undefined {
+  if (typeof value !== "string") return;
   const [, region, accountId] =
-    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\/(\d{12})\//.exec(
-      String(value),
+    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\/(\d{12})\/[^/?#]+$/.exec(
+      value,
     ) ?? [];
   return region && accountId ? { accountId, region } : undefined;
 }
@@ -236,6 +360,7 @@ function isGlobal(type: string): boolean {
 
 function isAt(place: Place, current: AwsTargetCheck["current"]): boolean {
   return (
+    (!place.partition || place.partition === awsPartition(current.region)) &&
     (!place.region || place.region === current.region) &&
     (!current.accountId || place.accountId === current.accountId)
   );
@@ -254,6 +379,11 @@ function assertConfirmedTarget({ confirmed, current }: AwsTargetCheck) {
 
 function wrongTarget(check: AwsTargetCheck, place: Place) {
   const { deploymentId, current } = check;
+  if (place.partition && place.partition !== awsPartition(current.region)) {
+    return new AwsTargetError(
+      `${deploymentId} uses AWS partition ${place.partition}, but AWS_REGION is ${current.region}. Use credentials and a region in ${place.partition}.`,
+    );
+  }
   const wrongRegion = place.region && place.region !== current.region;
   const deployed = `${deploymentId} is deployed to AWS account ${place.accountId}${place.region ? ` in ${place.region}` : ""}`;
   return new AwsTargetError(
@@ -267,14 +397,14 @@ function splitStage(check: AwsTargetCheck, placesById: Map<string, Place[]>) {
   const { deploymentId, operation, current } = check;
   const problem =
     operation === "destroy"
-      ? `None of them can be deleted from ${format(current)}. Run notation destroy once in each place that has a region.`
-      : `Notation can't ${operation} it. Run notation destroy once in each place that has a region, and then deploy again.`;
+      ? `None of them can be deleted from ${format(current)}. Run notation destroy in each listed account and region, starting with retired instances.`
+      : `Notation can't ${operation} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again.`;
   return new AwsTargetError(
     `${deploymentId} has AWS resources in more than one place.\n${listPlaces(placesById)}\n${problem} Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
   );
 }
 
-function unknownTarget(check: AwsTargetCheck, unknown: StateNode[]) {
+function unknownTarget(check: AwsTargetCheck, unknown: { id: string }[]) {
   const target = format(check.current);
   const ids = unknown.map(({ id }) => id).join(", ");
   return new AwsTargetError(

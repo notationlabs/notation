@@ -1,17 +1,67 @@
-import { GetCallerIdentityCommand } from "@aws-sdk/client-sts";
-import { stsClient } from "src/resources/utils/aws-clients";
+import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
+import { awsPartition } from "@notation/utils";
+import { region } from "./config";
 
-let accountId: Promise<string> | undefined;
+type Credentials = Awaited<ReturnType<STSClient["config"]["credentials"]>>;
+type Session = { credentials: Credentials; accountId: string };
 
-// The account is fixed for the process, and `read` of every API asks for it,
-// so it is fetched once. A failed fetch is not kept.
-export const getAwsAccountId = (): Promise<string> => {
-  accountId ??= stsClient()
-    .send(new GetCallerIdentityCommand({}))
-    .then((response) => response.Account!)
-    .catch((error) => {
-      accountId = undefined;
-      throw error;
-    });
-  return accountId;
-};
+let source: STSClient | undefined;
+let verified: Session | undefined;
+let checking: Promise<Session> | undefined;
+
+// Let the SDK resolve profiles, roles and renewals. Give STS the resolved
+// keys explicitly so it cannot pick another session while signing.
+async function resolveSession(): Promise<Session> {
+  const home = region();
+  source ??= new STSClient({ region: home });
+  const credentials = await source.config.credentials();
+  if (
+    verified &&
+    credentials.accessKeyId === verified.credentials.accessKeyId &&
+    credentials.secretAccessKey === verified.credentials.secretAccessKey &&
+    credentials.sessionToken === verified.credentials.sessionToken
+  ) {
+    return { ...verified, credentials };
+  }
+  const client = new STSClient({ region: home, credentials });
+  try {
+    const { Account: accountId, Arn } = await client.send(
+      new GetCallerIdentityCommand({}),
+    );
+    // Even a successful response must identify the caller before we bind a stage.
+    if (!accountId || !/^\d{12}$/.test(accountId)) {
+      throw new Error("AWS STS did not return a valid account ID.");
+    }
+    const caller = Arn?.split(":");
+    if (
+      caller?.[0] !== "arn" ||
+      !caller[5] ||
+      caller[1] !== awsPartition(home) ||
+      caller[4] !== accountId
+    ) {
+      throw new Error(`AWS STS returned an inconsistent identity for ${home}.`);
+    }
+    if (verified && verified.accountId !== accountId) {
+      throw new Error(
+        `AWS credentials changed from account ${verified.accountId} to ${accountId}. Restore credentials for ${verified.accountId} and retry.`,
+      );
+    }
+    return (verified = { credentials, accountId });
+  } finally {
+    client.destroy();
+  }
+}
+
+function session() {
+  return (checking ??= resolveSession().finally(() => {
+    checking = undefined;
+  }));
+}
+
+export async function verifiedCredentials(): Promise<Credentials> {
+  return (await session()).credentials;
+}
+
+export async function getAwsAccountId() {
+  return (await session()).accountId;
+}

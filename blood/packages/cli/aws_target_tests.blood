@@ -49,7 +49,7 @@ priv fn check_of(operation: AwsOperation, records: Vec<Record>, current: str, sa
 
 /// The IDs that destroy keeps, or the error.
 priv fn outcome(check: AwsCheck) -> str {
-    try { std.text.join(distinct([id.clone() for id in check_aws_target(check)?.items_view()]), " ") } catch {
+    try { std.text.join(distinct([id.clone() for id in check_aws_target(check)?.keep.items_view()]), " ") } catch {
         TargetError { message, .. } => message,
     }
 }
@@ -110,7 +110,7 @@ test "a retired instance counts" {
 
 test "a stage in two places can only be destroyed one place at a time" {
     let records: Vec<Record> = [bus_at(EAST), queue_at(WEST), role_at(WEST), worker()]
-    assert outcome(check_of(.Deploy, records, WEST)) == "shop:dev has AWS resources in more than one place.\n  111111111111: role\n  111111111111/eu-west-2: queue\n  111111111111/us-east-1: bus\nNotation can't deploy it. Run notation destroy once in each place that has a region, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there."
+    assert outcome(check_of(.Deploy, records, WEST)) == "shop:dev has AWS resources in more than one place.\n  111111111111: role\n  111111111111/eu-west-2: queue\n  111111111111/us-east-1: bus\nNotation can't deploy it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there."
     assert outcome(check_of(.Plan, records, WEST)).contains("Notation can't plan it.")
     assert outcome(check_of(.Destroy, records, WEST)) == "bus role worker"
     assert outcome(check_of(.Destroy, records, EAST)) == "queue role worker"
@@ -130,6 +130,28 @@ test "the check knows the same AWS types as the provider" {
         "lambda/LambdaPermission", "lambda/LambdaRolePolicy", "lambda/LambdaRolePolicyAttachment", "sqs/Queue",
     ] {
         assert is_aws("aws/$kind") && kind_of("aws/$kind", Map.new()).is_some()
+        let record = aws_record("id", "aws/$kind", "SourceArn", "arn:aws:events:us-east-1:222222222222:event-bus/other")
+        for state in [Operation.Creating, .Create, .Update] {
+            record.last_operation = state
+            check_unlocated(record)
+            if state != .Creating {
+                record.needs_read = true
+                check_unlocated(record)
+                record.needs_read = false
+            }
+        }
+        record.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["Description"] })
+        check_unlocated(record)
+        record.pending_update = .None
+        record.retired = [Retired { config: Map.new(), params: Map.new(), output: record.output.clone(), depends_on: [], retired_at: "" }]
+        check_unlocated(record)
+    }
+}
+
+priv fn check_unlocated(record: Record) {
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        assert outcome(check_of(operation, [record.clone()], WEST)).contains("--confirm-target $WEST")
+        assert outcome(check_of(operation, [record.clone()], OTHER, WEST)).contains("account 111111111111")
     }
 }
 
@@ -161,5 +183,62 @@ test "an app with provider classes is checked too" {
         Cloud.Providers(true)
     } {
         assert Cloud.aws_region() == .Some("eu-west-2")
+    }
+}
+
+test "destroy can finish roles left in two accounts" {
+    let second = role_at(OTHER)
+    second.id = "other"
+    let records: Vec<Record> = [role_at(WEST), second]
+    assert outcome(check_of(.Destroy, records, WEST)) == "other"
+    assert outcome(check_of(.Destroy, records, OTHER)) == "role"
+    records.push(policy())
+    assert outcome(check_of(.Destroy, records, WEST)).contains("are in: policy.")
+}
+
+test "each AWS type with an ARN identifies the destination after a read" {
+    for (kind, field, arn) in [
+        ("apiGateway/Api", "ExecuteApiSourceArn", "arn:aws:execute-api:eu-west-2:111111111111:id/*/*"),
+        ("eventBridge/DefaultEventBus", "Arn", "arn:aws:events:eu-west-2:111111111111:event-bus/default"),
+        ("eventBridge/EventBus", "Arn", "arn:aws:events:eu-west-2:111111111111:event-bus/test"),
+        ("eventBridge/rule", "Arn", "arn:aws:events:eu-west-2:111111111111:rule/test"),
+        ("lambda/LambdaEventSourceMapping", "EventSourceMappingArn", "arn:aws:lambda:eu-west-2:111111111111:event-source-mapping:abc"),
+        ("lambda/LambdaFunction", "FunctionArn", "arn:aws:lambda:eu-west-2:111111111111:function:test"),
+        ("lambda/LambdaIamRole", "Arn", "arn:aws:iam::111111111111:role/test"),
+        ("sqs/Queue", "QueueArn", "arn:aws:sqs:eu-west-2:111111111111:jobs"),
+    ] {
+        let record = aws_record("id", "aws/$kind", field, arn)
+        for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+            assert outcome(check_of(operation, [record.clone()], OTHER)).contains("account 111111111111")
+            if kind != "lambda/LambdaIamRole" {
+                assert outcome(check_of(operation, [record.clone()], EAST)).contains("Set AWS_REGION to eu-west-2")
+            }
+        }
+        record.retired = [Retired { config: Map.new(), params: Map.new(), output: record.output.clone(), depends_on: [], retired_at: "" }]
+        record.last_operation = .Update
+        record.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["Description"] })
+        assert outcome(check_of(.Deploy, [record.clone()], OTHER)).contains("account 111111111111")
+    }
+}
+
+test "an HTTP API ARN computed by an older release uses the partition of its region" {
+    for home in ["us-gov-west-1", "cn-north-1"] {
+        let api = aws_record("api", "aws/apiGateway/Api", "ExecuteApiSourceArn", "arn:aws:execute-api:$home:111111111111:id/*/*")
+        for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+            assert outcome(check_of(operation, [api.clone()], "111111111111/$home")) == ""
+            assert outcome(check_of(operation, [api.clone()], "222222222222/$home")).contains("account 111111111111")
+            assert outcome(check_of(operation, [api.clone()], WEST)) != ""
+        }
+    }
+}
+
+test "malformed addresses and ARNs from other services supply no evidence" {
+    for record in [
+        aws_record("id", "aws/eventBridge/EventBus", "Arn", "arn:aws:events:eu-west-2:111111111111"),
+        aws_record("id", "aws/eventBridge/EventBus", "Arn", "arn:aws:sqs:eu-west-2:111111111111:jobs"),
+        aws_record("id", "aws/sqs/Queue", "QueueUrl", "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs/extra"),
+        aws_record("id", "aws/sqs/Queue", "QueueUrl", "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs?query"),
+    ] {
+        check_unlocated(record)
     }
 }

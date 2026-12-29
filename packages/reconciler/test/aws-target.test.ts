@@ -185,7 +185,7 @@ describe("a stage in two places", () => {
         "  111111111111: role",
         "  111111111111/eu-west-2: queue",
         "  111111111111/us-east-1: bus",
-        `Notation can't ${name} it. Run notation destroy once in each place that has a region, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
+        `Notation can't ${name} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
       ].join("\n"),
     );
   });
@@ -271,4 +271,151 @@ describe("the requests of a check", () => {
     awsTarget.mockResolvedValue(undefined);
     expect((await checkAwsStage(opts, "deploy")).save).toEqual(west);
   });
+});
+
+it("can finish destroying roles left in two accounts", () => {
+  const records = [role(west), { ...role(other), id: "other" }];
+  expect(check("destroy", { records })).toEqual({ keep: ["other"] });
+  expect(check("destroy", { records, current: other })).toEqual({
+    keep: ["role"],
+  });
+  expect(refusal("destroy", { records: [...records, policy] }).confirm).toBe(
+    "111111111111/eu-west-2",
+  );
+});
+
+const evidence = [
+  ["aws/apiGateway/Api", "ExecuteApiSourceArn", "execute-api", "id/*/*"],
+  ["aws/eventBridge/DefaultEventBus", "Arn", "events", "event-bus/default"],
+  ["aws/eventBridge/EventBus", "Arn", "events", "event-bus/test"],
+  ["aws/eventBridge/rule", "Arn", "events", "rule/test"],
+  [
+    "aws/lambda/LambdaEventSourceMapping",
+    "EventSourceMappingArn",
+    "lambda",
+    "event-source-mapping:abc",
+  ],
+  ["aws/lambda/LambdaFunction", "FunctionArn", "lambda", "function:test"],
+  ["aws/lambda/LambdaIamRole", "Arn", "iam", "role/test"],
+  ["aws/sqs/Queue", "QueueArn", "sqs", "jobs"],
+] as const;
+
+describe("upgrading every built-in AWS type", () => {
+  for (const [type, field, service, key] of evidence) {
+    it(type, () => {
+      const region = service === "iam" ? "" : west.region;
+      const output = {
+        [field]: `arn:aws:${service}:${region}:${west.accountId}:${key}`,
+      };
+      const old = {
+        config: {},
+        params: {},
+        output,
+        dependsOn: [],
+        retiredAt: "",
+      };
+      for (const node of [
+        record("id", type, output),
+        record("id", type, output, {
+          lastOperation: "update",
+          pendingUpdate: { fields: ["Description"], dependsOn: [] },
+        }),
+        record("id", type, output, { retired: [old] }),
+      ]) {
+        for (const operation of ["plan", "deploy", "destroy"] as const) {
+          expect(
+            refusal(operation, { records: [node], current: other }).message,
+          ).toContain(west.accountId);
+          if (region) {
+            expect(
+              refusal(operation, { records: [node], current: east }).message,
+            ).toContain(west.region);
+          }
+        }
+      }
+    });
+  }
+
+  it.each([
+    ...evidence.map(([type]) => type),
+    "aws/apiGateway/Authorizer",
+    "aws/apiGateway/LambdaIntegration",
+    "aws/apiGateway/Route",
+    "aws/apiGateway/Stage",
+    "aws/lambda/LambdaFunctionConcurrency",
+    "aws/lambda/LambdaLogGroup",
+    "aws/lambda/LambdaPermission",
+    "aws/lambda/LambdaRolePolicy",
+    "aws/lambda/LambdaRolePolicyAttachment",
+  ])("preserves %s without its own ARN", (type) => {
+    const output = { SourceArn: busArn(east), RoleArn: role(other).output.Arn };
+    for (const state of [
+      { lastOperation: "creating" },
+      { needsRead: true },
+      { lastOperation: "create" },
+      { lastOperation: "update" },
+      { lastOperation: "update", needsRead: true },
+      { pendingUpdate: { fields: ["Description"], dependsOn: [] } },
+      {
+        retired: [
+          { config: {}, params: {}, output, dependsOn: [], retiredAt: "" },
+        ],
+      },
+    ] satisfies Partial<StateNode>[]) {
+      const records = [record("id", type, output, state)];
+      for (const operation of ["plan", "deploy", "destroy"] as const) {
+        expect(refusal(operation, { records }).confirm).toBe(
+          "111111111111/eu-west-2",
+        );
+        expect(
+          refusal(operation, { records, saved: west, current: other }).message,
+        ).toContain(west.accountId);
+      }
+    }
+  });
+});
+
+it.each(["us-gov-west-1", "cn-north-1"])(
+  "recognizes the HTTP API ARN older releases computed in %s",
+  (region) => {
+    const current = { ...west, region };
+    const api = record("api", "aws/apiGateway/Api", {
+      ExecuteApiSourceArn: `arn:aws:execute-api:${region}:${west.accountId}:id/*/*`,
+    });
+    for (const operation of ["plan", "deploy", "destroy"] as const) {
+      expect(check(operation, { records: [api], current })).toEqual({
+        keep: [],
+      });
+      expect(
+        refusal(operation, {
+          records: [api],
+          current: { ...current, accountId: other.accountId },
+        }).message,
+      ).toContain(west.accountId);
+      expect(
+        refusal(operation, { records: [api], current: west }),
+      ).toBeInstanceOf(AwsTargetError);
+    }
+  },
+);
+
+it("ignores malformed addresses and ARNs from other services", () => {
+  for (const node of [
+    record("id", "aws/eventBridge/EventBus", {
+      Arn: "arn:aws:events:eu-west-2:111111111111",
+    }),
+    record("id", "aws/eventBridge/EventBus", {
+      Arn: "arn:aws:sqs:eu-west-2:111111111111:jobs",
+    }),
+    record("id", "aws/sqs/Queue", {
+      QueueUrl: "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs/extra",
+    }),
+    record("id", "aws/sqs/Queue", {
+      QueueUrl: "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs?query",
+    }),
+  ]) {
+    expect(refusal("destroy", { records: [node] }).confirm).toBe(
+      "111111111111/eu-west-2",
+    );
+  }
 });

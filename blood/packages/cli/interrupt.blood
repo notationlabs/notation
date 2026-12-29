@@ -106,9 +106,9 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
                     let stage = check_aws_stage(records, wanted, operation, request.options.confirm_target)?
                     if stage.save is .Some(target) { State.save_aws_target(target)? }
                     if request.command is .Destroy {
-                        destroy_locked(wanted, request.options.concurrency, stage.keep)?
+                        destroy_locked(wanted, request.options.concurrency, stage)?
                         if !stage.keep.is_empty() {
-                            let kept = [record.clone() for record in records if stage.keep.contains(record.id)]
+                            let kept = [record.clone() for record in State.records()? if stage.keep.contains(record.id)]
                             fail kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?)
                         }
                     } else {

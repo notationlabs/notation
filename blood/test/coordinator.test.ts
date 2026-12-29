@@ -103,6 +103,15 @@ describe.each(engines)("an old coordinator, with %s", (engine) => {
   });
 });
 
+test("Blood checks the coordinator before binding the first AWS resource", async () => {
+  await using project = await Project.create(coordinator);
+  project.shared!.proxy.omitsTarget = true;
+  const result = await project.run(args("deploy", "blood"), { app: small });
+  expect(result.stderr).toMatch(/The state store is too old.*store operator/);
+  expect(project.cloud.requests).toEqual([]);
+  expect(project.records()).toEqual([]);
+});
+
 test("Blood asks for an upgrade when the store doesn't return the AWS target", async () => {
   await using project = await Project.create(coordinator);
   await project.deploy(small);
