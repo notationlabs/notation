@@ -82,6 +82,9 @@ importers:
       '@notation/cloudflare':
         specifier: workspace:*
         version: link:packages/cloudflare
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
       glob:
         specifier: ^14.0.6
         version: 14.0.9
@@ -2984,6 +2987,9 @@ packages:
 
   '@types/which-pm-runs@1.0.2':
     resolution: {integrity: sha512-M0ZefeDApctHbjqtATOiixiwafG7pXD3exxnjku4XmX9+2DmONGghv5Z8Pnm0lNLBZKvDQyuG+4pLkH2UkP5gg==}
+
+  '@types/ws@8.18.1':
+    resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
@@ -7634,6 +7640,10 @@ snapshots:
   '@types/unist@3.0.3': {}
 
   '@types/which-pm-runs@1.0.2': {}
+
+  '@types/ws@8.18.1':
+    dependencies:
+      '@types/node': 22.20.5
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     optional: true
