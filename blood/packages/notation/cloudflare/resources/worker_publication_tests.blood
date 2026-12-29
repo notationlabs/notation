@@ -72,7 +72,7 @@ priv fn install(available: bool) -> str needs { notation.cloudflare.Client } fai
     let deferred: Set<str> = Set.new()
     let _ = deferred.insert("STATE_TOKEN")
     let published = deploy(i, identity, before, secrets, deferred, "upload") { _ =>
-        if available { .Ok("candidate") } else { .Err(.Refused("missing")) }
+        if available { .Ok(notation.Secret.new("candidate")) } else { .Err(.Refused("missing")) }
     }?
     let (url, _, _) = notation.cloudflare.worker_subdomain.deploy(i, identity, published.version)?
     url

@@ -118,7 +118,7 @@ priv fn deploy_script(
     let result = notation.cloudflare.worker_script.deploy(i, identity, before, secrets, deferred, tag.text()) { name =>
         let binding = bindings.get_cloned(name) ?? .Null
         match (try load_binding(wanted, mut run, binding)) {
-            .Ok(value) => .Ok(value.expose()),
+            .Ok(value) => .Ok(value.clone()),
             .Err(error) => .Err(.Refused("Secret '$name' could not be loaded. ${error.message}")),
         }
     }?

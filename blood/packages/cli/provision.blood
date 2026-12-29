@@ -140,11 +140,11 @@ priv fn install_store(
     }
     let tag = new_id()?
     let published = notation.cloudflare.worker_script.deploy(script, expected, before, secrets, deferred, tag) { _ =>
-        if !token.is_empty() { .Ok(token.expose()) } else {
+        if !token.is_empty() { .Ok(token.clone()) } else {
             match (try initial_token(source)) {
                 .Ok(saved) => {
                     token = saved.clone()
-                    .Ok(saved.expose())
+                    .Ok(saved.clone())
                 },
                 .Err(error) => .Err(.Refused(error.message.clone())),
             }

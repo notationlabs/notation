@@ -25,15 +25,15 @@ test("only these files read the text of a secret", async () => {
     "cli/infisical.blood": 3,
     // The new item, through the input of `op`.
     "cli/one_password.blood": 1,
-    // The binding that holds the token of the state store.
-    "cli/provision.blood": 2,
-    // A binding of a Worker.
-    "cli/stateless_deploy.blood": 1,
     // Input of the TypeScript process.
     "cli/stateless_driver.blood": 1,
     "cli/tokens.blood": 1,
     // Digests.
     "cli/track.blood": 4,
+    // The registry login, through the input of `curl` and `docker`.
+    "notation/cloudflare/resources/container_image.blood": 2,
+    // The binding of a Worker.
+    "notation/cloudflare/resources/worker_publication.blood": 1,
     // The environment of `curl`.
     "notation/curl.blood": 1,
     // The definition.
