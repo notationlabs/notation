@@ -68,18 +68,11 @@ const RUN_OPTION_DEFAULTS = {
   concurrency: durable.DEFAULT_CONCURRENCY,
 };
 
-export type ResolvedRunOptions = Required<
-  Omit<NotationRunOptions, "confirmTarget">
-> &
-  Pick<NotationRunOptions, "confirmTarget">;
-
 /**
  * Fills in the run options that are not set with their default values.
  * `confirmTarget` has no default.
  */
-export function resolveRunOptions(
-  options: NotationRunOptions,
-): ResolvedRunOptions {
+export function resolveRunOptions(options: NotationRunOptions) {
   return {
     dryRun: options.dryRun ?? RUN_OPTION_DEFAULTS.dryRun,
     maxOperationAttempts:
@@ -89,8 +82,8 @@ export function resolveRunOptions(
   };
 }
 
-export type ResolvedDeployRunOptions = ResolvedRunOptions & {
-  driftDetection: boolean;
+export type ResolvedDeployRunOptions = typeof RUN_OPTION_DEFAULTS & {
+  confirmTarget?: string;
   overrides?: Overrides;
 };
 
