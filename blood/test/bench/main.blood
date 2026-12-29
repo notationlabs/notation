@@ -108,7 +108,7 @@ priv layer CountingCloud(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notat
         notation.cli.Cloud.create(i)?
     }
 
-    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
         notation.cli.Cloud.rotate(i, name)?
     }
 
