@@ -264,3 +264,27 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
         run.known.insert(id.clone(), i)
     }
 }
+
+/// Deploys an app that keeps no state. Its credentials come from `env`.
+priv fn deploy_stateless(
+    wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
+) needs {
+    Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
+} fails { EngineError } {
+    let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
+    provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
+        provide { Credentials.Session([], true) } {
+            provide { Progress.Redacted, Sources.Remembered } {
+                try {
+                    if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
+                        blood_stateless(wanted)?
+                    } else {
+                        deploy_native(wanted, stage, mode)?
+                    }
+                } catch {
+                    EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
+                }
+            }
+        }
+    }
+}

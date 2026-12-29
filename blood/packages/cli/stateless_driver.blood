@@ -1,5 +1,8 @@
 namespace notation.cli
 
+// Drives the resource classes of a stateless app that run in the TypeScript CLI.
+// stateless_deploy.blood deploys an app that needs none of them.
+
 @derive(std.Json)
 priv struct DriverRequest {
     priv op: str
@@ -117,28 +120,4 @@ priv fn blood_stateless(wanted: notation.Manifest) needs {
     run_stateless(.Some(provider_graph(wanted))) { question =>
         stateless_exchange(program, wanted, question)?
     }?
-}
-
-/// Deploys an app that keeps no state. Its credentials come from `env`.
-priv fn deploy_stateless(
-    wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
-) needs {
-    Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
-} fails { EngineError } {
-    let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
-    provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
-        provide { Credentials.Session([], true) } {
-            provide { Progress.Redacted, Sources.Remembered } {
-                try {
-                    if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
-                        blood_stateless(wanted)?
-                    } else {
-                        deploy_native(wanted, stage, mode)?
-                    }
-                } catch {
-                    EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
-                }
-            }
-        }
-    }
 }
