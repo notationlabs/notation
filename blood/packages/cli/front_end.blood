@@ -96,7 +96,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
 
     fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
         let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
-        provide { Sources.Live(env.clone()), notation.cloudflare.Client.Curl(token) } {
+        provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
             provide { Credentials.Session([], true) } {
                 provide { Progress.Redacted, Sources.Stateless } {
                     try {

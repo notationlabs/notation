@@ -2,7 +2,7 @@ namespace notation.cli
 
 test "reject a cycle or unsupported resource before a stateless write" {
     provide { std.sys.Host } {
-        provide { Cloud.Fake, Progress.Stdio(false, false), Sources.Live(std.sys.Env.snapshot()), notation.cloudflare.Client.Curl(false) } {
+        provide { Cloud.Fake, Progress.Stdio(false, false), Sources.Live(std.sys.Env.snapshot()), notation.Lock.Unused, notation.cloudflare.Client.Curl(false) } {
             let file = notation.Resource { id: "code", kind: "std/fs/File", params: Map.new() }
             let app = notation.Manifest { app: "test", stage: "dev", stateless: true, resources: [file.clone()] }
             file.depends_on = ["code"]
