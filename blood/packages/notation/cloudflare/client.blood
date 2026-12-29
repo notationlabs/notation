@@ -64,11 +64,12 @@ pub layer Client.Curl(token: bool): Client needs { notation.Lock, std.sys.Proces
         match output.status {
             .Code(0) => (),
             // `curl` stops with these before it sends the request.
-            .Code(2) | .Code(5) | .Code(6) | .Code(7) | .Code(35) | .Code(60) => {
-                fail .Refused("could not connect to Cloudflare: $reason")
+            .Code(2) => fail .Refused("curl could not start the Cloudflare request. Run curl --version and install curl 8.3 or newer.\n$reason"),
+            .Code(5) | .Code(6) | .Code(7) | .Code(35) | .Code(60) => {
+                fail .Refused("curl could not connect to api.cloudflare.com. Check your network and proxy settings, then retry.\n$reason")
             },
             // The connection can also break in the middle of an answer.
-            _ => fail .Unknown("Cloudflare didn't answer: $reason"),
+            _ => fail .Unknown("curl did not receive a complete response from api.cloudflare.com. Check the resource in Cloudflare before retrying.\n$reason"),
         }
         let (body, last) = notation.split_last_line(output.stdout)
         let words = last.split(" ")

@@ -132,6 +132,18 @@ describe.concurrent("an app that can't be deployed", () => {
     }
   });
 
+  test("an unreachable Cloudflare endpoint names the host and next step", async () => {
+    await using project = await Project.create();
+    const offline = await project.run(live[1]!, {
+      env: { FAKE_CLOUD: "http://127.0.0.1:1" },
+    });
+    expect(offline.code).toBe(1);
+    expect(offline.stderr).toContain(
+      "could not connect to api.cloudflare.com. Check your network",
+    );
+    expect(offline.stderr).not.toContain("CLOUDFLARE_API_TOKEN");
+  });
+
   test("no credentials", async () => {
     await using project = await Project.create();
     const token = await project.run(live[1]!, {
