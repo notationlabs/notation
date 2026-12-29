@@ -104,7 +104,7 @@ const alreadyExists = (key: ArtifactsNamespaceKey) =>
  * change of account. Cloudflare refuses to delete a namespace that has
  * repositories.
  *
- * Follows the blueprint `cloudflare/artifacts/namespace` at version 1.0.0.
+ * Follows the blueprint `cloudflare/artifacts/namespace` at version 1.0.2.
  */
 export const ArtifactsNamespace = artifactsNamespaceSchema.defineOperations({
   // Check for an existing namespace first. When the outcome of the create call
