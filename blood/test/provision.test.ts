@@ -1,12 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseEnv, promisify } from "node:util";
 import { afterAll, beforeAll, expect, inject, test } from "vitest";
@@ -28,15 +22,7 @@ afterAll(() => coordinator[Symbol.asyncDispose]());
 
 async function projectWithStore() {
   const project = await Project.create(coordinator);
-  const cloud = project.cloud;
-  project.shared!.proxy.serving = () => {
-    const version = cloud.workers.get(name)!.version!;
-    return {
-      id: version.id,
-      token: cloud.workerSecrets.get(version.id)!.get("STATE_TOKEN")!,
-      old: version.modules[0].content_base64 === "b2xk",
-    };
-  };
+  project.serveStore(name);
   return project;
 }
 
@@ -240,19 +226,6 @@ test("refuse a missing or mismatched coordinator before contacting Cloudflare", 
     });
     expect(project.cloud.requests).toEqual([]);
   }
-});
-
-test("provision a coordinator without Node on PATH", async () => {
-  await using project = await projectWithStore();
-  const bin = join(project.dir, "bin");
-  await mkdir(bin);
-  for (const program of ["mkdir", "dirname", "cp", "mv", "pwd", "env"]) {
-    const dir = ["env", "dirname"].includes(program) ? "/usr/bin" : "/bin";
-    await symlink(join(dir, program), join(bin, program));
-  }
-  const PATH = [join(import.meta.dirname, "helpers/bin"), bin].join(":");
-  const result = await project.ok(state, { app, env: { ...env, PATH } });
-  expect(JSON.parse(result.stdout)).toEqual({ url });
 });
 
 test("show the verified URL to pin and require it for a live plan", async () => {

@@ -48,18 +48,17 @@ async function setup(
 function writeApp(
   project: Project,
   resources: string,
-  config = "",
+  config = project.shared
+    ? 'state: .Some(notation.SharedState { url: "https://state.fake", token: .Env("STATE_TOKEN") })'
+    : "",
   handlers = "",
 ) {
-  const state = project.shared
-    ? 'state: .Some(notation.SharedState { url: "https://state.fake", token: .Env("STATE_TOKEN") }),'
-    : "";
   return project.write(
     "src/main.blood",
     `namespace inventory
 
 pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.NoAccount } {
-    let app = notation.App { name: "inventory", default_stage: "dev", ${state} ${config} }
+    let app = notation.App { name: "inventory", default_stage: "dev", ${config} }
     provide { notation.cloudflare.Provider.Program, notation.aws.Provider.Program, notation.Infra.Program(app) } {
         ${resources}
     }
@@ -211,6 +210,11 @@ test.each(["local", "shared"])(
       /^https:\/\/mermaid.live\/view#pako:/,
     );
 
+    const unmanaged = await project.run(["state", "deploy", "--live"], options);
+    expect(unmanaged.code).toBe(2);
+    expect(unmanaged.stderr).toContain(
+      coordinator ? "no managed Worker name" : "no managed state store",
+    );
     await needsNode(project, options, ["dashboard"], "dashboard");
     await needsNode(project, options, ["dashboard", "--live"], "dashboard");
     for (const command of ["plan", "deploy", "destroy", "watch"]) {
@@ -234,6 +238,44 @@ test.each(["local", "shared"])(
     expect(globSync("**/node_modules", { cwd: project.dir })).toEqual([]);
   },
   180_000,
+);
+
+test.each(["state deploy", "deploy"])(
+  "first %s creates the managed store without Node.js",
+  async (command) => {
+    await using coordinator = await Coordinator.start();
+    await using project = await Project.empty(coordinator);
+    project.serveStore("inventory-state");
+    const options = await setup(project);
+    const url = "https://inventory-state.team.workers.dev";
+    await writeApp(
+      project,
+      'let _ = notation.cloudflare.queue(id: "mail", name: "mail")',
+      'state: .Some(notation.SharedState { name: "inventory-state", token: .Env("STATE_TOKEN") })',
+    );
+    const state = ["state", "deploy", "--live"];
+    if (command === "state deploy") {
+      const result = await project.ok(
+        [...state, "--json", "--config=./package.blood", "--stage", "dev"],
+        options,
+      );
+      expect(JSON.parse(result.stdout)).toEqual({ url });
+      expect(project.records()).toEqual([]);
+    } else {
+      const result = await project.ok(["deploy", "--live"], options);
+      expect(result.stderr).toContain(url);
+      expect(project.records().map((record) => record.id)).toEqual(["mail"]);
+      expect(project.holder()).toBeNull();
+    }
+    expect(project.cloud.workers.get("inventory-state")?.version).toBeDefined();
+    expect(existsSync(join(project.dir, ".notation/workflows.db"))).toBe(false);
+    project.cloud.resetRequests();
+    const again = await project.ok([...state, "--pretty"], options);
+    expect(again.stdout).toContain(url);
+    expect(project.cloud.writes).toEqual([]);
+    expect(globSync("**/node_modules", { cwd: project.dir })).toEqual([]);
+  },
+  120_000,
 );
 
 test("the CLI explains which features need Node.js", async () => {

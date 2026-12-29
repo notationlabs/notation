@@ -150,6 +150,18 @@ export class Project {
     return project;
   }
 
+  serveStore(name: string): void {
+    const cloud = this.cloud;
+    this.shared!.proxy.serving = () => {
+      const version = cloud.workers.get(name)!.version!;
+      return {
+        id: version.id,
+        token: cloud.workerSecrets.get(version.id)!.get("STATE_TOKEN")!,
+        old: version.modules[0].content_base64 === "b2xk",
+      };
+    };
+  }
+
   /** A project with the same modules and state, and the same resources. */
   async clone(): Promise<Project> {
     const project = await Project.create(this.shared?.coordinator);
