@@ -39,21 +39,6 @@ pub enum BuildMode {
     Reuse
 }
 
-// Stateless drivers load values directly from Sources, bypassing the stateful
-// loader. Remember them before a driver can return them in a later error.
-priv layer Sources.Stateless: Sources needs { Sources, Credentials } {
-    fn infisical() -> Infisical fails { EngineError } { Sources.infisical()? }
-    fn prefetch(source: Source) fails { EngineError } { Sources.prefetch(source)? }
-    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
-        Sources.read(source, previous)?
-    }
-    fn load(source: Source, revision: str) -> str fails { EngineError } {
-        let value = Sources.load(source, revision)?
-        Credentials.keep(token_marker(source.id, "value", .None), .Some(value.clone()))
-        value
-    }
-}
-
 /// An app in Blood. Its manifest has the params, with references to outputs.
 pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std.sys.EnvMap): FrontEnd, Provider needs {
     Cloud, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock
@@ -100,7 +85,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
         let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
         provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
             provide { Credentials.Session([], true) } {
-                provide { Progress.Redacted, Sources.Stateless } {
+                provide { Progress.Redacted, Sources.Remembered } {
                     try {
                         if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
                             blood_stateless(wanted)?

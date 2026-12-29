@@ -45,7 +45,7 @@ priv fn delete_instance(
         if kind.finds {
             let key = Cloud.find(i) catch {
                 notation.Fault.NotFound(_) => return .Skipped("not-created"),
-                fault => return .Refused(scrub_fault(fault, i, i).message()),
+                fault => return .Refused(fault.message()),
             }
             for (name, value) in entries(key) {
                 target.outputs.insert(name.clone(), value.clone())
@@ -58,7 +58,7 @@ priv fn delete_instance(
     State.confirm()?
     try { Cloud.delete(target, dependents, instance is .Retired)? } catch {
         notation.Fault.NotFound(_) => return .Deleted,
-        fault => return .Refused(scrub_fault(fault, target, target).message()),
+        fault => return .Refused(fault.message()),
     }
     .Deleted
 }

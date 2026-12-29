@@ -609,7 +609,7 @@ priv fn update(
             if fault is .NotFound(_) && kind.reads && look(record.instance())?.is_none() {
                 return false
             }
-            fail failed(i, "update", scrub_fault(fault, sent, i))
+            fail failed(i, "update", fault)
         },
     }
     State.write(next)?
