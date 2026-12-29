@@ -38,17 +38,18 @@ pub fn failure_message(program: str, output: std.sys.Output) -> str {
 pub fn ask<T: std.Json>(
     dir: str, env: Vec<str>, compiled: Option<str> = .None,
 ) -> T needs { std.sys.Process } fails { ProgramError } {
+    let program = compiled ?? "blood"
     let args = env.clone()
-    if compiled is .Some(program) {
+    if !env.is_empty() {
         args.push(program.clone())
-    } else {
-        args.push("blood")
+    }
+    if compiled.is_none() {
         args.push("run")
         args.push("--dev")
     }
     let output = try {
         std.sys.Process.run(std.sys.Command {
-            program: "env",
+            program: if env.is_empty() { program.clone() } else { "env" },
             args: move args,
             cwd: dir.clone(),
             stdout: .Capture,
@@ -57,9 +58,9 @@ pub fn ask<T: std.Json>(
         })?
     } catch {
         std.sys.Nonzero { output, .. } => fail ProgramError {
-            message: failure_message(compiled ?? "blood", output),
+            message: failure_message(program, output),
         },
-        std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run $program" },
     }
     try {
         std.json.decode<T>(output.stdout.trim())?

@@ -9,7 +9,7 @@ export async function nativePath(
 ): Promise<string> {
   const bin = join(root, ".bin");
   await mkdir(bin);
-  const tools = ["blood", "clang", "ld", "git", "sh", "env", "pwd", ...extra];
+  const tools = ["blood", "clang", "ld", "git", "sh", "env", ...extra];
   for (const tool of tools) {
     const path = execFileSync("which", [tool], {
       encoding: "utf8",

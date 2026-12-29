@@ -8,7 +8,6 @@ import {
   mkdir,
   readFile,
   stat,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { parseEnv } from "node:util";
@@ -464,8 +463,6 @@ test.each(engines)(
   "tracked sources survive a switch from %s",
   async (engine) => {
     await using project = await Project.create();
-    await symlink("/bin/pwd", join(project.dir, "pwd"));
-    await symlink("/usr/bin/env", join(project.dir, "env"));
     const app = "tracked";
     const env = { PAYMENT: 'clé\n"🐈', NOTATION_TRACK_KEY: "sample-key" };
     const path = join(project.dir, ".env");

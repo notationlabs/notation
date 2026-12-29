@@ -95,8 +95,6 @@ test("deploy a compiled Worker with no Node or TypeScript CLI", async () => {
   await using project = await Project.create();
   const bin = join(project.dir, "bin");
   await mkdir(bin);
-  await symlink("/bin/pwd", join(bin, "pwd"));
-  await symlink("/usr/bin/env", join(bin, "env"));
   await symlink(
     join(import.meta.dirname, "helpers/bin/curl"),
     join(bin, "curl"),

@@ -32,7 +32,7 @@ priv struct PackageSource {
 /// different app must not redeploy this one.
 priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
     let app = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
-    let root = command("pwd", [])?.trim()
+    let root = working_directory()?
     while !(std.sys.Fs.exists("$root/workspace.blood") ?? false) {
         let parent = std.path.parent(root) ?? return ["."]
         if parent == root {

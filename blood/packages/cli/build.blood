@@ -70,6 +70,18 @@ priv fn clear_sources() needs { std.sys.Fs, Progress } {
     }
 }
 
+priv fn write_linker() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let owner_rwx: u32 = 448
+    let file = std.sys.AtomicFile.create("$BUILD_DIR/linux-cc", owner_rwx)?
+    file.write_all(std.bytes.of_str(LINKER.trim())) catch {
+        error => {
+            std.sys.AtomicFile.abort(move file)
+            fail error
+        },
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
 /// Builds every program before deploy can change any resources.
 pub fn build_functions(
     wanted: notation.Manifest,
@@ -94,7 +106,7 @@ pub fn build_functions(
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.make_dir_all(BUILD_DIR)?
-        std.sys.write_text("$BUILD_DIR/linux-cc", LINKER.trim())?
+        write_linker()?
         std.sys.write_text("$dir/package.blood", """
 Package {
     name: "$name"
@@ -107,8 +119,7 @@ Package {
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
     }
-    command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
-    let here = command("pwd", [])?
+    let here = working_directory()?
     for function in functions {
         Progress.building(function.id)
         let folder = "$BUILD_DIR/${function.id}"
@@ -117,7 +128,7 @@ Package {
             std.sys.IoError { .. } => fail EngineError { message: "could not create $folder" },
         }
         command("env", [
-            "BLOOD_CC=${here.trim()}/$BUILD_DIR/linux-cc",
+            "BLOOD_CC=$here/$BUILD_DIR/linux-cc",
             "blood", "build", "$name.${module(function)}.main",
             "--target", "aarch64-unknown-linux-gnu",
             "-o", program.clone(),

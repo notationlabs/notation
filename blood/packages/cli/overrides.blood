@@ -159,11 +159,11 @@ priv fn hash_flag(plan: Option<Plan>, id: str, current: Option<str>) -> str fail
 
 priv fn override_command(
     request: Request, stage: str, plan: Option<Plan>,
-) -> str needs { std.sys.Process } fails { EngineError } {
+) -> str needs { std.sys.Fs } fails { EngineError } {
     let action = if plan.is_some() { "deploy" } else { "plan" }
     let out = "notation $action --stage $stage"
     if request.config is .Some(path) {
-        out.push(" --config ${quoted(std.path.join(command("pwd", [])?.trim(), path))}")
+        out.push(" --config ${quoted(std.path.join(working_directory()?, path))}")
     }
     if request.live {
         out.push(" --live")
@@ -187,7 +187,7 @@ priv fn override_command(
 
 /// Check the command before a build or first-time store provisioning. The
 /// check against the current instances still runs under the deployment lock.
-priv fn require_hashes(request: Request, stage: str) needs { std.sys.Process } fails { CliError, EngineError } {
+priv fn require_hashes(request: Request, stage: str) needs { std.sys.Fs } fails { CliError, EngineError } {
     let flag = if request.options.replace.find({ t => t.hash.is_none() }) is .Some(target) {
         "--replace ${target.id}"
     } else if request.options.credentials.find({ t => t.instance_hash.is_none() }) is .Some(target) {
