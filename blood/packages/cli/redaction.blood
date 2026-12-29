@@ -2,10 +2,6 @@ namespace notation.cli
 
 // A provider can repeat a value in a later read, after the write request is gone.
 // Keep the patterns for this deployment only, as in packages/utils/src/secret-values.ts.
-priv fn new_secrets() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> {
-    std.sync.Shared.new_mutex(Vec.new<str>())
-}
-
 priv fn drop_secrets(move secrets: std.sync.Shared<std.sync.Mutex<Vec<str>>>) {
     std.sync.Shared.release_mutex(move secrets)
 }

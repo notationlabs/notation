@@ -39,7 +39,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let id: str = same_text(deployment)
     let execution: str = same_text(run)
 
-    let pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> = empty_pool()
+    let pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> = std.sync.Shared.new_mutex(Vec.new_linear<bsqlite.Database>())
     defer close_pool(move pool)
 
     fn records() -> Vec<Record> fails { EngineError } {
@@ -124,10 +124,6 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
             drain_databases(mut held)
         }
     }
-}
-
-priv fn empty_pool() -> std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> {
-    std.sync.Shared.new_mutex(Vec.new_linear<bsqlite.Database>())
 }
 
 priv fn drain_databases(mut held: Vec<bsqlite.Database>) needs { std.sys.Fs } {

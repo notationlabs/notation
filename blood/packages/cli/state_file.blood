@@ -9,11 +9,11 @@ priv struct StateFile {
 pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     let file: str = same_text(path)
 
-    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    let access: std.sync.Shared<std.sync.Mutex<()>> = std.sync.Shared.new_mutex(())
     defer close_gate(move access)
     // The operating system drops this lock when the process ends, so a deploy
     // that was stopped doesn't block the next one.
-    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = no_locks()
+    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
     defer release_locks(move held)
 
     fn records() -> Vec<Record> fails { EngineError } {
@@ -69,10 +69,6 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
     }
 }
 
-priv fn no_locks() -> std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> {
-    std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
-}
-
 priv fn release_locks(move held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>>) needs { std.sys.Fs } {
     std.sync.Shared.release_mutex_with(move held) { move locks =>
         Vec.drain_with(move locks) { move lock => std.sys.Fs.Lock.release(move lock) }
@@ -108,10 +104,6 @@ priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { 
     } catch {
         std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not write the state to $path" },
     }
-}
-
-priv fn new_gate() -> std.sync.Shared<std.sync.Mutex<()>> {
-    std.sync.Shared.new_mutex(())
 }
 
 priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {

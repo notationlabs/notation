@@ -9,10 +9,6 @@ pub struct Infisical {
     priv env: Vec<str>
 }
 
-priv fn new_login() -> std.sync.Shared<std.sync.Mutex<Option<Infisical>>> {
-    std.sync.Shared.new_mutex<Option<Infisical>>(.None)
-}
-
 priv fn drop_login(move cache: std.sync.Shared<std.sync.Mutex<Option<Infisical>>>) {
     std.sync.Shared.release_mutex(move cache)
 }

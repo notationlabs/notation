@@ -68,7 +68,7 @@ priv fn print_line(text: str) needs { std.sys.Stdio } {
 }
 
 pub layer Progress.Stdio(stream: bool, reporting: bool): Progress needs { std.sys.Stdio } {
-    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
+    let access: std.sync.Shared<std.sync.Mutex<()>> = std.sync.Shared.new_mutex(())
     defer close_gate(move access)
 
     fn building(id: str) {
