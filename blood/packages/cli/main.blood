@@ -107,6 +107,12 @@ priv fn arguments(args: Vec<str>) -> Vec<str> {
     words
 }
 
+// A config in "." keeps its original path because project_dir skips the
+// child process that would otherwise strip the directory.
+priv fn blood_config(path: str) -> bool {
+    (std.path.file_name(path) ?? "") == "package.blood"
+}
+
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let words: Vec<str> = []
     let stage: Option<str> = .None
@@ -187,7 +193,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         } else {
             words.push(word.clone())
         }
-        let package_file = word == "--config" && config is .Some("package.blood")
+        let package_file = word == "--config" && config is .Some(path) && blood_config(path)
         if word.starts_with("-") && word != "--engine" && word != "--live" && !package_file {
             for j in first..i + 1 {
                 forwarded.push(args[j].clone())
@@ -505,7 +511,7 @@ priv fn start(request: Request) needs {
         check_name(name, "stage")?
     }
     let config = request.config.clone() ?? "notation.config.ts"
-    let ts = config != "package.blood" && (std.sys.Fs.exists(config) ?? false)
+    let ts = !blood_config(config) && (std.sys.Fs.exists(config) ?? false)
     if request.command is .DeployState && ts {
         let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
         if stage is .Some(name) {
