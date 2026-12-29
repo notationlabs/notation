@@ -51,6 +51,10 @@ const list = (...stored: Stored[]) =>
 const accepted = () =>
   ok({ mutationId: "43b4f83f-97be-4ec3-b25b-c92cbc8293f7" });
 
+/** The metadata indexes of `count` other properties. */
+const others = (count: number) =>
+  Array.from({ length: count }, (_, i): Stored => [`p${i}`, "String"]);
+
 const indexMissing = () =>
   fail(404, 3000, 'vectorize.index.not_found - Index name "products"');
 
@@ -59,6 +63,8 @@ const indexDeleted = () =>
 
 const exists = () =>
   fail(400, 40004, "metadata index already exists for this name");
+
+const full = () => fail(400, 40003, "max number of metadata indexes reached");
 
 /** Answers the list call with `listed`, and a create or delete with `sent`. */
 const mock = (listed: () => Response, sent: () => Response = accepted) =>
@@ -152,7 +158,7 @@ describe("create", () => {
 
     expect(error.constructor).toBe(Error);
     expect(error.message).toBe(
-      'The metadata index on "category" of the Vectorize index products already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, then deploy again.',
+      'The metadata index on "category" of the Vectorize index products already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, wait until Cloudflare no longer lists it, then deploy again.',
     );
     expect(sent()).toEqual([`GET ${URL}/list`]);
   });
@@ -179,11 +185,7 @@ describe("create", () => {
   });
 
   it("fails when Cloudflare dropped the create, because ten others exist", async () => {
-    mock(() =>
-      list(
-        ...Array.from({ length: 10 }, (_, i): Stored => [`p${i}`, "String"]),
-      ),
-    );
+    mock(() => list(...others(10)));
 
     const error = await failure(metadataIndex.create(params, queued));
 
@@ -191,11 +193,18 @@ describe("create", () => {
     expect(error.message).toContain("can have at most 10 metadata indexes");
   });
 
+  it("waits when Cloudflare has the metadata index as the tenth and the list lacks it", async () => {
+    // Cloudflare answers 40003 instead of 40004 when the index is full.
+    mock(() => list(...others(9)), full);
+
+    const error = await failure(metadataIndex.create(params));
+
+    expect(error).toBeInstanceOf(ResourceOperationPendingError);
+    expect(error.callbackContext).toEqual(queued);
+  });
+
   it("fails with Cloudflare's message when the index is full before the create", async () => {
-    mock(
-      () => list(),
-      () => fail(400, 40003, "max number of metadata indexes reached"),
-    );
+    mock(() => list(...others(10)), full);
 
     await expect(metadataIndex.create(params)).rejects.toMatchObject({
       message: "max number of metadata indexes reached",
