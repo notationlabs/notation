@@ -80,7 +80,7 @@ pub struct Infisical {
 | `notation.one_password(options)` | `1password/secrets/OnePasswordSecret` |
 | `notation.infisical(options)` | `infisical/secrets/InfisicalSecret` |
 
-`notation.env` refuses combining `version` and `track` on the same source. When using `version`, update it whenever the environment variable's value changes. Reading credential sources requires `--live`; local preview runs without `--live` fail immediately.
+`notation.env` refuses combining `version` and `track` on the same source. When using `version`, update it whenever the environment variable's value changes. Use `--live` to plan, deploy or watch an app with credential sources.
 
 ## Binding credentials
 
@@ -99,7 +99,7 @@ On AWS Lambda, use `notation.aws.Variable.Secret(cred)`. On Cloudflare Workers, 
 | :--- | :--- |
 | `.Secret(cred)` | Binds a Worker secret updated on deploy |
 | `.InitialSecret(cred)` | Sets a stateless Worker secret once on initial ownership |
-| `.GenerateSecret { destination, bytes }` | Generates random bytes for a deferred writer during stateless install |
+| `.GenerateSecret { destination, bytes }` | Initialises a single `.Deferred` writer during stateless installation |
 | `.StoreSecret(stored)` | Binds a `notation.cloudflare.StoredSecret` from Secrets Store |
 
 `InitialSecret` and `GenerateSecret` are valid only in stateless apps (`notation.App.stateless = true`).

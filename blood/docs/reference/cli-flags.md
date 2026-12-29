@@ -4,7 +4,7 @@
 
 ## Commands
 
-Every command except `compile` resolves an `<app>:<stage>` deployment from `package.blood` (or `notation.config.ts` when present):
+Create a project with `notation new <dir>`. The commands below run in an existing project.
 
 | Command | Description |
 | :--- | :--- |
@@ -14,7 +14,7 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `pack
 | `notation watch` | Watches project files and redeploys on each edit |
 | `notation dashboard` | Starts the local state viewer via `@notation/cli` |
 | `notation plan` | Previews pending creates, updates, replacements, and deletions |
-| `notation deploy` | Acquires the deployment lock and reconciles resources to match code |
+| `notation deploy` | Reconciles resources, taking the deployment lock for stateful apps |
 | `notation destroy` | Deletes persisted resources in reverse dependency order |
 | `notation state deploy --live` | Provisions or upgrades the managed Cloudflare state store Worker |
 
@@ -33,7 +33,7 @@ Shared flags apply across multiple commands:
 | `--json` | Forces machine-readable JSON output on `stdout` |
 | `--pretty` | Forces human-readable terminal formatting |
 
-`--config` works on all commands and runs in the directory containing the named file. Passing `package.blood` selects a Blood project; any other filename selects a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
+`--config` selects the project directory containing the named file. A path ending in a file named `package.blood`, including `./package.blood`, selects a Blood project. Other filenames select a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
 
 `--stage` must satisfy name-safety rules: `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or consecutive `--`. When omitted, Deploy uses `default_stage` from `notation.App` and fails if empty.
 

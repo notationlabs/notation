@@ -27,6 +27,8 @@ Deploying orders-app:prod
 ✓ create lambda:create-order aws/lambda/LambdaFunction
 ```
 
+After a successful stateful `deploy --live --pretty`, the Blood engine prints the public URL for each enabled `workers.dev` route.
+
 **A stateful deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
 
 ## Options
@@ -174,15 +176,9 @@ When `notation.App` sets `stateless: true`, `notation deploy --live` runs each s
 notation deploy --stage prod --live
 ```
 
-Blood deploys built-in files, credentials, KV namespaces and values, Workers and their `workers.dev` routes directly. JavaScript builds, inspection of external module exports and installed TypeScript drivers still need Node.js.
+The Blood engine supports files, bundles, credential sources and writers, KV namespaces and string values, [Workers](../providers/cloudflare/workers.md#stateless-workers) and their `workers.dev` routes. See [when Node.js is needed](./overview.md#nodejs-companion-features).
 
-Give each Worker an explicit `identity` with a name and owner. Deploy checks the owner tag before changing an existing Worker. It refuses split traffic and waits for the newest upload to serve all traffic. On a retry after interruption, deploy waits at least 20 seconds before treating an existing Worker as empty. If a published version already matches, deploy can finish the route without publishing again.
-
-Stateless deploys have these limits.
-
-- **No state store or lock** – Deploy writes no SQLite database and takes no stage hold. Run only one deploy at a time against the same targets.
-- **Removed resources stay live** – Removing a declaration from code does not delete the resource at the provider.
-- **Unsupported flags** – Passing `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, or `--concurrency` exits with usage error code `2`.
+Run a single writer per destination. Removing a declaration leaves the resource in place. See [stateless mode](../reference/project-config.md#stateless-mode) for supported commands and flags.
 
 ## Exit codes
 

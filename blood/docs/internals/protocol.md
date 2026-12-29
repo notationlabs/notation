@@ -81,13 +81,13 @@ priv struct GraphRequest {
 | :--- | :--- |
 | `graph --config ... --providers plan\|apply` | Hosts a TypeScript app and its providers for `FrontEnd.TypeScript` |
 | `graph --blood-manifest --providers plan\|apply` | Loads installed TypeScript providers for `FrontEnd.Extended` |
-| `graph --blood-stateless` | Runs a stateless Blood manifest that includes installed TypeScript drivers |
+| `graph --blood-stateless` | Steps through installed stateless drivers. Blood answers requests to read, load or write built-in credentials |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
-| `state access` | Prints a TypeScript project’s state address and token to a pipe |
+| `state access` | Sends a TypeScript project’s address and token through a pipe. Refuses terminal output |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
 
-When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`.
+When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`. For a deploy that includes a ZIP it also passes `--blood-cli` so the TypeScript engine can invoke the [Blood packager](./bundle-cache.md#deterministic-archives-and-file-resources).
 
 ## Diagram export
 

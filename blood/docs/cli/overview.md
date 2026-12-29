@@ -1,10 +1,10 @@
 # CLI overview
 
-Notation Deploy ships a native `notation` binary that builds, previews, deploys, and inspects Blood applications – and can also run TypeScript projects configured with `notation.config.ts`. Every command isolates state per stage and chooses human-readable or JSON output automatically.
+The Blood CLI can run a Blood project or a TypeScript project. The default engine is Blood. The project language determines which tools evaluate your declarations.
 
 ## Install
 
-The install script builds `notation` and [`sim`](./sim.md) from source and installs them with `notation-coordinator.mjs` in `~/.notation/bin`.
+Install Blood 0.0.23, a C compiler and Git. The install script builds `notation` and [`sim`](./sim.md) from source and installs them with `notation-coordinator.mjs` in `~/.notation/bin`.
 
 ```sh [Terminal]
 curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
@@ -19,7 +19,7 @@ notation new orders
 cd orders
 ```
 
-If your app has a [shared state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
+If you want to create a [managed state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
 
 For shared state, AWS, Cloudflare and Infisical, install [curl 8.3.0 or newer](https://curl.se/docs/optionsall.html) with HTTPS support. Blood uses curl’s `--variable` and `--expand-*` options to keep credentials out of command arguments. You can compile a Blood app and package single files offline.
 
@@ -112,13 +112,15 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood handles built-in credential sources and writers, SQLite and shared state, coordinator installation and upgrades, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. Blood also packages single files and Lambda executables without external archiving tools. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+With Blood declarations and the default engine, you can use SQLite, shared state, built-in credentials, AWS and Cloudflare without Node.js. This includes installing the coordinator and deploying stateless Workers. Blood packages single files and Lambda executables for either engine without a system `zip` command.
+
+For the features below, install Node.js 22.13 or newer and add `@notation/cli` to your app. Include the provider packages your TypeScript code or engine uses. For example, for both AWS and Cloudflare run
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
 ```
 
-The `@notation` packages and the `notation` command have to be the same version. If they differ, the command stops before it uses the packages, and prints the command that updates the older of the two.
+Match the CLI and provider versions to the native command. When the native command finds a different `@notation/cli` version, it prints an update command. Include `@notation/1password` or `@notation/infisical` when using those sources with the TypeScript engine.
 
 pnpm links packages into `node_modules`, and Blood refuses links beside its source files. With pnpm, [put the Blood files in a folder of their own](../core/project-config.md#keep-both-languages-in-the-same-project).
 
@@ -127,7 +129,7 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | TypeScript declarations | Evaluates `notation.config.ts` and answers graph requests |
 | TypeScript engine | Runs the TypeScript reconciler for live commands |
 | Custom credential sources | Runs the TypeScript source class |
-| External bundles | Builds JavaScript bundles and reads external Worker exports |
+| External bundles | Builds JavaScript bundles and inspects external Worker exports for Durable Object and Workflow bindings |
 | Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |
 | Dashboard | Serves the local inspection UI |
 

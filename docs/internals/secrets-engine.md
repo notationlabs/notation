@@ -111,7 +111,7 @@ The value is kept apart from `held`. `held` is keyed by credential version, and 
 
 ### Notices
 
-`context.notify(message)` emits a `reconciler.source.notice` event (`SourceNoticeEvent` in `packages/reconciler/src/events.ts`) with `level: "info"`, the class's `resourceType` and the message. `prefetchSources` does not await the emit, and ignores an emit that fails. The emitters in use, the pretty and NDJSON emitters of the CLI and the logger subscriber, write the event before they return. Pretty output (`formatPrettyEvent` in `packages/reconciler/src/logger-subscriber.ts`) shows the event as:
+`context.notify(message)` removes known secret values from the message and emits a `reconciler.source.notice` event (`SourceNoticeEvent` in `packages/reconciler/src/events.ts`) with `level: "info"`, the class's `resourceType` and the message. `prefetchSources` does not await the emit, and ignores an emit that fails. The emitters in use, the pretty and NDJSON emitters of the CLI and the logger subscriber, write the event before they return. Pretty output (`formatPrettyEvent` in `packages/reconciler/src/logger-subscriber.ts`) shows the event as:
 
 ```txt
 … Waiting for 1Password. Approve the request in the 1Password app. (1password/secrets/OnePasswordSecret)
@@ -119,7 +119,7 @@ The value is kept apart from `held`. `held` is keyed by credential version, and 
 
 ## Source Versioning
 
-`readAndDecideSource` (`packages/reconciler/src/sources.ts`) runs `source.readSource` inside `step.run("read", ...)`. It scrubs errors with `scrubError`, emits `reconciler.source.warning` for each `warn()` message, and passes the validated result to `decideSource`.
+`readAndDecideSource` (`packages/reconciler/src/sources.ts`) runs `source.readSource` inside `step.run("read", ...)`. It scrubs errors with `scrubError`, removes known secret values from warnings before journaling, emits `reconciler.source.warning` for each `warn()` message, and passes the validated result to `decideSource`.
 
 For every declared credential on the source, `decideSource` constructs a marker using `computeSourceCredentialVersion` (`packages/reconciler/src/credentials.ts`):
 

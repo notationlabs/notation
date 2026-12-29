@@ -38,7 +38,7 @@ When recovery is possible, `create()` calls `lookup()` before retrying. If `look
 | Matching instance found | Take over the instance and compare observed params against desired params |
 | Lookup error | Stop immediately because a failed lookup does not prove absence |
 | Create reports exists | Attempt lookup and takeover when recoverable, otherwise restore the prior record and fail |
-| Create outcome unknown | Sleep 1 second, look up, renew the lease, and retry up to 10 attempts if recoverable |
+| Create outcome unknown | Sleep 1 second, look up, check the lock, and retry up to 10 attempts if recoverable |
 | Post-create validation error | Persist the create record with returned keys and fail so the next run inspects it |
 
 `cloudflare/tokens/AccountToken` never retries automatically on `Fault.Unknown` because Cloudflare allows duplicate token names. `unknown_create()` returns a message asking the operator to check for an untracked token before redeploying.

@@ -263,7 +263,6 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
     }
 }
 
-/// Deploys an app that keeps no state. Its credentials come from `env`.
 priv fn deploy_stateless(
     wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
 ) needs {
