@@ -3,4 +3,6 @@
 "@notation/reconciler": patch
 ---
 
-State records can carry `pendingDelete` when a delete was interrupted. Deploy checks whether the instance still exists before reusing its outputs, including through `~state` references. This check runs even with drift detection off.
+After an interrupted delete, plan treats provider-assigned IDs and computed outputs as uncertain. Deploy checks readable resources marked `pendingDelete` before reusing outputs, including through `~state`, even with drift detection off.
+
+If a replacement loses its reply and lookup returns the original key, Notation keeps both sets of dependencies so destroy can still remove resources in order. Switching engines preserves extra fields on resource records.

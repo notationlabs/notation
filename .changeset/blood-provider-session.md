@@ -1,7 +1,10 @@
 ---
 "@notation/core": minor
+"@notation/reconciler": minor
 ---
 
-The Blood CLI now opens shared state and resolves built-in credential sources itself. Remove uses of `serveState` and `serveSources`. Pass the resource list to `sourceSession(resources, write)` and send `ids` in prefetch requests.
+If you embed the Blood CLI, remove calls to `serveState` and `serveSources`. Blood opens shared state and handles built-in sources directly for Blood apps. Pass the resource list to `sourceSession` and include source `ids` in prefetch requests.
 
-`serveRequests` supplies an `ask` callback to the request handler. A `serveStateless` loader can return `nativeSources` to identify credentials managed by Blood. TypeScript providers can ask Blood to confirm the lock before a change. The provider session also redacts credentials supplied by Blood from later errors.
+With `serveRequests`, match concurrent replies by `call` number. Unnumbered requests still run in order and their handlers can use the new `ask` callback. Each `serveGraph` request has its own resource outputs. Retry a params request that reads an output in `evaluation.unfinished` after that resource finishes.
+
+To let stateless drivers use credentials managed by Blood, return the source IDs as `nativeSources` from the `serveStateless` loader. Direct callers of `statelessRun` can pass `ids` and `ask` in the optional second argument.

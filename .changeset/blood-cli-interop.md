@@ -1,7 +1,11 @@
 ---
 "@notation/cli": patch
+"@notation/aws": patch
+"@notation/core": patch
 ---
 
-Use matching releases of the native CLI and `@notation/cli`. For a TypeScript configuration, the CLI now passes the store address and token to Blood over a pipe and refuses to print the token to a terminal. Installed stateless drivers can use credentials that Blood manages.
+Use matching releases of the native CLI and the TypeScript packages. The Blood engine now stops if your app overrides a built-in operation or rule such as `rejectChange`. Use `--engine typescript` to keep the override. The provider graph identifies affected classes, including changes to deletion rules.
 
-The TypeScript engine now asks Blood to build single-file ZIPs and Lambda archives for Blood projects. You can remove the system `zip` dependency. The CLI reports missing Worker entry points and mismatched bundle IDs before deployment.
+For TypeScript apps, Blood can use the app's AWS SDK credentials, including container roles, without the AWS CLI. Independent provider operations can run concurrently. Keep request-specific values out of shared variables.
+
+For Blood projects, both engines use Blood to build single-file and Lambda ZIPs. You can remove the system `zip` dependency. Keep existing archives to avoid a new upload just because the rebuilt ZIP has a different hash.
