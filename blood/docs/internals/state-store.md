@@ -110,6 +110,8 @@ A lease that ended doesn't stop a run when no other run took the lock. The next 
 
 A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
 
+`State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
+
 ## Lock check before each change in the cloud
 
 A run can fall asleep and wake up after another run took the lock. So both engines confirm the lock before each request that changes a provider, also between the requests of the same resource. The lock counts as confirmed for 30 seconds after the engine sent a request that renewed the lease. After that, the engine renews the lease first. It takes the larger of the wall clock and the uptime, because either can stand still or be set back.
@@ -119,5 +121,3 @@ A run can fall asleep and wake up after another run took the lock. So both engin
 - **TypeScript providers with the Blood engine** – The provider process asks with `{ "confirm": "<id>" }`, and Blood answers with a `resume` request. The answer can wait in the pipe behind another operation, so the process asks again if it arrives more than 15 seconds after the question.
 
 A request that is already on its way can't be stopped. The next deploy reads the resource and repairs it.
-
-`State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
