@@ -11,25 +11,11 @@ priv struct FileParams {
     priv source_sha256: str
 }
 
-priv fn worker_key(owner: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(owner.len())
-    for c in owner.chars() {
-        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        out.push_byte(if ok { c.to_u8() } else { '_' })
-    }
-    out.to_str() ?? "worker"
-}
-
-priv fn worker_dir_name(owner: str) -> str {
-    "worker_${worker_key(owner)}"
-}
-
 priv fn build_worker(function: notation.Function, wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
+    let name = "${package.replace("-", "_")}_worker"
+    let dir = notation.host.WORKER_DIR
     let owner = function.owner()
-    let key = worker_key(owner)
-    let name = "${package.replace("-", "_")}_worker_$key"
-    let dir = ".notation/${worker_dir_name(owner)}"
     let wasm = "$BUILD_DIR/$owner.wasm"
     let file = "$BUILD_DIR/$owner.modules.json"
     let symbols: Vec<str> = ["read_input", "reply", "binding_call"]
@@ -68,7 +54,7 @@ priv fn build_worker(function: notation.Function, wanted: notation.Manifest) nee
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.make_dir_all(BUILD_DIR)?
-        let _ = write_if_changed("$dir/package.blood", """
+        std.sys.write_text("$dir/package.blood", """
 Package {
     name: "$name"
     deps: [Dep { name: "$package", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
@@ -78,12 +64,12 @@ Package {
     }
 }
 """)?
-        let _ = write_if_changed("$dir/worker.blood", source)?
+        std.sys.write_text("$dir/worker.blood", source)?
         command("blood", [
             "build", name.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "-o", wasm.clone(),
         ])?
         let modules = notation.cloudflare.worker_script.modules(host, std.sys.Fs.read(wasm)?)
-        let _ = write_if_changed(file, modules)?
+        std.sys.write_text(file, modules)?
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not build $file" },
         _ => ?,

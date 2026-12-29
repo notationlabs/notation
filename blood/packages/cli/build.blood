@@ -39,17 +39,6 @@ priv fn infra_program(mode: BuildMode) -> str {
     if mode == .Inspect { ".notation/inspect.bin" } else { "$BUILD_DIR/infra.bin" }
 }
 
-/// Writes `text` to `path` only when its contents differ, avoiding unnecessary
-/// mtime bumps and fsyncs on generated build inputs. Returns true if written.
-priv fn write_if_changed(path: str, text: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let bytes = std.bytes.of_str(text)
-    if (try std.sys.Fs.read(path)) is .Ok(existing) && existing == bytes {
-        return false
-    }
-    std.sys.Fs.write_atomic(path, bytes)?
-    true
-}
-
 /// Run the compiled declaration each time, so even a build reused in a
 /// different stage gets the right app, stage and provider settings.
 priv fn built_manifest(
@@ -58,20 +47,10 @@ priv fn built_manifest(
 ) -> notation.Manifest needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let program = infra_program(mode)
     if mode != .Reuse {
-        command("blood", ["build", "--dev", "-o", program.clone()]) catch {
-            fault => {
-                // Only clear generated packages on failure: deleting them on
-                // every build changes the workspace member set and forces a
-                // full restage in Blood.
-                if !notation.host.has_programs() {
-                    fail fault
-                }
-                notation.host.clear_programs() catch {
-                    notation.host.ProgramError { message } => fail EngineError { message },
-                }
-                command("blood", ["build", "--dev", "-o", program.clone()])?
-            },
+        notation.host.clear_programs() catch {
+            notation.host.ProgramError { message } => fail EngineError { message },
         }
+        command("blood", ["build", "--dev", "-o", program.clone()])?
     }
     if !(std.sys.Fs.exists(program) ?? false) {
         fail EngineError { message: "No compiled infrastructure in $program. Run notation compile first." }
@@ -85,27 +64,9 @@ priv fn built_manifest(
     }
 }
 
-priv fn remove_stale_workers(keep: Set<str>) needs { std.sys.Fs } {
-    let .Ok(entries) = try std.sys.Fs.list(".notation") else { return }
-    for entry in entries {
-        if (entry.name == "worker" || entry.name.starts_with("worker_")) && !keep.contains(entry.name) {
-            let _ = try std.sys.Fs.remove_tree(".notation/${entry.name}")
-        }
-    }
-}
-
-priv fn remove_stale_lambdas(dir: str, keep: Set<str>) needs { std.sys.Fs } {
-    if keep.is_empty() {
-        if std.sys.Fs.exists(dir) ?? false {
-            let _ = try std.sys.Fs.remove_tree(dir)
-        }
-        return
-    }
-    let .Ok(entries) = try std.sys.Fs.list(dir) else { return }
-    for entry in entries {
-        if entry.name.ends_with(".blood") && entry.name != "package.blood" && !keep.contains(entry.name) {
-            let _ = try std.sys.Fs.remove("$dir/${entry.name}")
-        }
+priv fn clear_sources() needs { std.sys.Fs, Progress } {
+    try { notation.host.clear_programs()? } catch {
+        notation.host.ProgramError { message } => Progress.line(message),
     }
 }
 
@@ -113,48 +74,40 @@ priv fn remove_stale_lambdas(dir: str, keep: Set<str>) needs { std.sys.Fs } {
 pub fn build_functions(
     wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    // The next infrastructure build must see the same workspace members as
+    // the first. Leaving wrappers here invalidates Blood's build of the app.
+    defer clear_sources()
     let workers: Set<str> = Set.new()
-    let worker_dirs: Set<str> = Set.new()
     for function in wanted.functions {
         if function.kind == "Worker" && workers.insert(function.resource.clone()) {
-            let _ = worker_dirs.insert(worker_dir_name(function.owner()))
             Progress.building(function.owner())
             build_worker(function, wanted)?
         }
     }
-    remove_stale_workers(worker_dirs)
     let functions = [f.clone() for f in wanted.functions if f.kind == "Lambda"]
-    let dir = notation.host.LAMBDA_DIR
-    let lambda_files: Set<str> = Set.new()
-    for function in functions {
-        let _ = lambda_files.insert("${function.id}.blood")
-    }
-    remove_stale_lambdas(dir, lambda_files)
     if functions.is_empty() {
         return
     }
+    let dir = notation.host.LAMBDA_DIR
     let package = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
     let name = "${package.replace("-", "_")}_lambda"
-    let wrote_linker = false
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.make_dir_all(BUILD_DIR)?
-        wrote_linker = write_if_changed("$BUILD_DIR/linux-cc", LINKER.trim())?
-        let _ = write_if_changed("$dir/package.blood", """
+        std.sys.write_text("$BUILD_DIR/linux-cc", LINKER.trim())?
+        std.sys.write_text("$dir/package.blood", """
 Package {
     name: "$name"
     deps: [Dep { name: "$package", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
 }
 """)?
         for function in functions {
-            let _ = write_if_changed("$dir/${function.id}.blood", lambda_program(name, function, wanted))?
+            std.sys.write_text("$dir/${function.id}.blood", lambda_program(name, function, wanted))?
         }
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
     }
-    if wrote_linker {
-        command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
-    }
+    command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
     let here = command("pwd", [])?
     for function in functions {
         Progress.building(function.id)
