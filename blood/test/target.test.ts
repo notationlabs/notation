@@ -15,6 +15,8 @@ const inEast = { AWS_REGION: "us-east-1" };
 const inOtherAccount = { AWS_ACCESS_KEY_ID: "other" };
 const aBus = [expect.stringMatching(/^bus /)];
 const commands = ["plan", "deploy", "destroy"] as const;
+const changedAccount =
+  "AWS credentials changed from account 123456789012 to 999999999999";
 
 /** Gives us-east-1 and the credentials `other` a cloud of their own. */
 function addClouds(project: Project) {
@@ -94,6 +96,47 @@ const Queue = stateless(sqs.Queue, {
   },
 });
 for (const QueueName of ${JSON.stringify(names)}) new Queue(QueueName, { config: { QueueName } });
+`,
+  );
+  return orders;
+}
+
+/**
+ * A TypeScript app with state. Its bus has a built-in type, and its queue
+ * a class of the app that calls the AWS clients of `@notation/aws`.
+ */
+async function ownQueue() {
+  const orders = await Orders.create();
+  await rm(join(orders.project.dir, "runtime"), { recursive: true });
+  await orders.project.write(
+    "infra/main.ts",
+    `import { eventBridge, sqs } from "@notation/aws/resources";
+import { declareDetached, defineResource } from "@notation/resource";
+import * as v from "valibot";
+
+const queue = declareDetached(() => new sqs.Queue("queue", { config: {} }));
+const Mailbox = defineResource({
+  type: "acme/queues/Mailbox",
+  provider: "@acme/billing/resources",
+  deletes: false,
+})
+  .defineSchema({
+    QueueUrl: { propertyType: "computed", presence: "required", primaryKey: true, value: v.string() },
+    QueueName: { propertyType: "param", presence: "required", immutable: true, value: v.string() },
+    VisibilityTimeout: { propertyType: "param", presence: "required", value: v.number() },
+  })
+  .defineOperations({
+    create: (params, context) => queue.create(params, context),
+    read: async (key) => {
+      const { QueueUrl, QueueName, VisibilityTimeout } = await queue.read(key);
+      return { QueueUrl, QueueName, VisibilityTimeout };
+    },
+    update: (key, patch, params, state, context) => queue.update(key, patch, params, state, context),
+    delete: (key, state, context) => queue.delete(key, state, context),
+  });
+
+new eventBridge.EventBus("bus", { config: {} });
+new Mailbox("jobs", { config: { QueueName: "jobs", VisibilityTimeout: 45 } });
 `,
   );
   return orders;
@@ -191,9 +234,7 @@ describe.each(engines)("%s", (engine) => {
       return;
     }
     expect(result.code).toBe(1);
-    expect(result.stderr + result.stdout).toContain(
-      "AWS credentials changed from account 123456789012 to 999999999999",
-    );
+    expect(result.stderr + result.stdout).toContain(changedAccount);
     expect(cloud.inventory()).toEqual([]);
   });
 
@@ -213,6 +254,94 @@ describe.each(engines)("%s", (engine) => {
     expect(result.code).toBe(1);
     expect(result.stderr + result.stdout).not.toContain("Nothing was changed");
   });
+
+  test("a class of the app creates nothing in another account if a profile changes during deploy", async () => {
+    await using orders = await ownQueue();
+    const { project } = orders;
+    const { other } = addClouds(project);
+    const profile = await switchingProfile(project, 3_600_000);
+    const result = await orders.run(engine, ["deploy"], profile);
+    expect(other.inventory()).toEqual([]);
+    if (engine === "typescript") {
+      expect(result.code, result.stderr).toBe(0);
+      expect(project.cloud.sqs.size).toBe(1);
+      return;
+    }
+    expect(result.code).toBe(1);
+    expect(result.stderr + result.stdout).toContain(changedAccount);
+    expect(project.cloud.sqs.size).toBe(0);
+  });
+
+  test.each(commands)(
+    "a class of the app stays in its account if a profile changes during %s",
+    async (command) => {
+      await using orders = await ownQueue();
+      const { project } = orders;
+      const { cloud } = project;
+      const { other } = addClouds(project);
+      await orders.ok(engine, "deploy");
+      // The other account has a queue at the same address.
+      for (const [url, queue] of cloud.sqs) {
+        other.sqs.set(url, { ...queue, VisibilityTimeout: "10" });
+      }
+      const [before, records] = [other.inventory(), project.records()];
+      const [url] = cloud.sqs.keys();
+      // Without a change, plan reads the queue to find drift.
+      if (command === "deploy") {
+        await orders.edit(
+          "apps/orders/infra/main.ts",
+          "VisibilityTimeout: 45",
+          "VisibilityTimeout: 60",
+        );
+      }
+      const profile = await switchingProfile(project, 3_600_000);
+      const result = await orders.run(engine, [command], profile);
+      expect(other.inventory()).toEqual(before);
+      expect(other.sqs.get(url!)!.VisibilityTimeout).toBe("10");
+      const calls = other.requests.map(({ name }) => name);
+      expect(calls.filter((name) => !name.startsWith("sts "))).toEqual([]);
+      if (engine === "typescript") {
+        expect(result.code, result.stderr).toBe(0);
+        return;
+      }
+      expect(result.code).not.toBe(0);
+      expect(result.stderr + result.stdout).toContain(changedAccount);
+      const mailbox = (list: typeof records) =>
+        list.find(({ id }) => id.endsWith(":jobs"));
+      expect(mailbox(project.records())?.output).toEqual(
+        mailbox(records)!.output,
+      );
+      expect(cloud.sqs.get(url!)!.VisibilityTimeout).toBe("45");
+    },
+  );
+
+  test.each(commands)(
+    "a class of the app stays in its account during %s if AWS is otherwise only in the state",
+    async (command) => {
+      await using orders = await ownQueue();
+      const { project } = orders;
+      const { other } = addClouds(project);
+      await orders.ok(engine, "deploy");
+      for (const [url, queue] of project.cloud.sqs) other.sqs.set(url, queue);
+      const before = other.inventory();
+      await orders.edit(
+        "apps/orders/infra/main.ts",
+        'new eventBridge.EventBus("bus", { config: {} });\n',
+        "",
+      );
+      const profile = await switchingProfile(project, 3_600_000);
+      const result = await orders.run(engine, [command], profile);
+      expect(other.inventory()).toEqual(before);
+      const calls = other.requests.map(({ name }) => name);
+      expect(calls.filter((name) => !name.startsWith("sts "))).toEqual([]);
+      if (engine === "typescript") {
+        expect(result.code, result.stderr).toBe(0);
+      } else {
+        expect(result.code).not.toBe(0);
+        expect(result.stderr + result.stdout).toContain(changedAccount);
+      }
+    },
+  );
 
   test("rejects an incomplete STS identity before binding a new stage", async () => {
     await using project = await Project.create();

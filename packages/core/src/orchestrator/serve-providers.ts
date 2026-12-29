@@ -63,6 +63,7 @@ import {
 import { scrubSecretValues } from "@notation/utils";
 import type { StateNode } from "@notation/state";
 import {
+  expectProjectAwsAccount,
   loadProviderRegistry,
   stateProviderPackages,
 } from "../provisioner/resource-registry";
@@ -104,7 +105,12 @@ type Operation = { instance: Instance } & (
 
 export type ProviderRequest =
   | { op: "resume"; id: string; lost?: string }
-  | { op: "register"; records: StateNode[] }
+  | {
+      op: "register";
+      records: StateNode[];
+      /** The AWS account that Blood checked, if the run uses AWS. */
+      awsAccount?: string;
+    }
   | { op: "loss"; type: ResourceType; params: DurableObject }
   | { op: "urls"; id: string; params: DurableObject; output: DurableObject }
   | { op: "source"; request: SourceRequest }
@@ -184,6 +190,7 @@ export function providerSession(
   return async (request: ProviderRequest) => {
     if (request.op === "resume") return resume(request.id, request.lost);
     if (request.op === "register") {
+      if (request.awsAccount) await expectProjectAwsAccount(request.awsAccount);
       const { registry: installed, failures } = await loadProviderRegistry(
         stateProviderPackages(request.records, resources),
       );

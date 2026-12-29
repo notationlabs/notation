@@ -93,6 +93,8 @@ priv struct AwsStage {
     priv keep: Map<str, Vec<u64>> = Map.new()
     /// The target to save before a change, if it isn't saved yet.
     priv save: Option<AwsTarget> = .None
+    /// The account of the credentials, or empty text if the stage has no AWS.
+    priv account: str = ""
 }
 
 priv fn check_aws_stage(
@@ -121,6 +123,7 @@ priv fn check_aws_stage(
     }
     let target = AwsTarget { account_id: caller.account.clone(), home }
     let stage = check_account(check, records, move locations, target)?
+    stage.account = caller.account.clone()
     let is_saved = saved == .Some(target.clone())
     // After a partial destroy, only foreign ARNs may remain beside a
     // confirmed record. Remember its location before removing any evidence.

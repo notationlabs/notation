@@ -13,4 +13,4 @@ A stage from an earlier release gets its account and region from the ARNs in its
 
 An earlier CLI ignores the saved account and region, so update it on every machine and update `@notation/aws` in each TypeScript project. The Blood CLI needs a new state store for a stage with AWS resources: update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
 
-In a stateless deploy with the Blood CLI, the classes of a TypeScript app stay in the AWS account that the login check found. A profile that switches accounts during the deploy now stops it.
+With the Blood CLI, the TypeScript classes that call the clients of `@notation/aws` stay in the AWS account that the login check found. A profile that switches accounts during `plan`, `deploy` or `destroy` now stops the command. Before, a class of the app could create, change or delete a resource in the other account.

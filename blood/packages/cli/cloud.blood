@@ -20,7 +20,8 @@ pub struct Observation {
 /// resource with every param resolved.
 pub shareable service Cloud {
     /// Load the provider classes of resources that have left the app.
-    fn prepare(_records: Vec<Record>) fails { EngineError } {}
+    /// `aws_account` is the AWS account that was checked, or empty text.
+    fn prepare(_records: Vec<Record>, _aws_account: str) fails { EngineError } {}
     fn from_graph() -> bool { false }
     fn provider(_request: std.json.Value) -> std.json.Value fails { EngineError } {
         fail EngineError { message: "No TypeScript provider session" }

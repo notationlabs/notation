@@ -313,7 +313,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
     provide { FrontEnd.Extended(move app, declared, writes), Cloud.Providers(declared) } {
         let extended = FrontEnd.manifest()?
         if request.command is .Graph {
-            Cloud.prepare([])?
+            Cloud.prepare([], "")?
         }
         let _ = run_with_credentials(request, extended, false, true)?
     }
@@ -369,7 +369,11 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
             .Plan => {
                 let records = State.records()?
                 let options = request.options.clone()
-                let _ = check_aws_stage(records, wanted, .Plan, options.confirm_target)?
+                let stage = check_aws_stage(records, wanted, .Plan, options.confirm_target)?
+                // An app that has only AWS resources in state was not checked before.
+                if !stage.account.is_empty() && checked_aws(options.accounts).is_empty() {
+                    options.accounts.push(Account { name: "AWS", account: stage.account.clone() })
+                }
                 options.missing_store = State.missing_store()
                 let plan = make_plan(records, wanted, options, false)?
                 if request.json {
@@ -469,8 +473,7 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
     }
     if wanted.stateless && request.command is .Deploy | .Watch {
         if !request.json && !(request.command is .Watch) { show_header(prepared, "${wanted.app}:${wanted.stage}") }
-        let account = if login_of(prepared) is .Some(found) { found.account } else { "" }
-        FrontEnd.deploy_stateless(wanted, account)?
+        FrontEnd.deploy_stateless(wanted, checked_aws(prepared.options.accounts))?
         return
     }
     if request.command is .DeployState && wanted.state is .Some(shared) {
@@ -527,11 +530,6 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
 priv fn with_new_store(message: str, name: str) -> str {
     let note = "  The deploy had already created the state store $name"
     if message.is_empty() { note } else { "${message.replace("\n  Nothing was changed", "")}\n$note" }
-}
-
-priv fn login_of(request: Request) -> Option<notation.aws.Identity> {
-    let .Some(settings) = request.aws else { return .None }
-    settings.identity()
 }
 
 /// The AWS SDK of a TypeScript app finds the credentials of that app.

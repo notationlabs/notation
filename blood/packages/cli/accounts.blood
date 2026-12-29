@@ -25,6 +25,12 @@ priv fn providers_in(wanted: notation.Manifest, workflow: str) -> Vec<str> {
     providers
 }
 
+/// The AWS account that the run has checked, or empty text.
+priv fn checked_aws(accounts: Vec<Account>) -> str {
+    let .Some(found) = accounts.find({ account => account.name == "AWS" }) else { return "" }
+    found.account.clone()
+}
+
 /// The logins that a run needs, before it opens the state.
 pub struct Login {
     pub accounts: Vec<Account> = []

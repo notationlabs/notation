@@ -656,7 +656,7 @@ pub fn make_plan(
     applying: bool,
 ) -> Plan needs { Cloud, FrontEnd, std.sys.Clock, Progress, Credentials, std.tasks.Tasks } fails { PlanError, EngineError } {
     let deployment = "${wanted.app}:${wanted.stage}"
-    Cloud.prepare(records)?
+    Cloud.prepare(records, checked_aws(options.accounts))?
     check_records(records)?
     check_record_classes(records, wanted)?
     let evaluation = snapshot(wanted, records, false)?

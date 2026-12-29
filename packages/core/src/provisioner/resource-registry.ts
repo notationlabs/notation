@@ -123,10 +123,18 @@ export async function projectAwsSession(): Promise<AwsSession> {
 /**
  * Makes the project's AWS package refuse every account except the one that
  * Blood checked. The classes look up the credentials again in this process,
- * and a profile can give them another account by then.
+ * and a profile can give them another account by then. A Blood app can use AWS
+ * without this package.
  */
 export async function expectProjectAwsAccount(accountId: string) {
-  const { expectAwsAccount } = await projectProvider("@notation/aws/resources");
+  let aws;
+  try {
+    aws = await projectProvider("@notation/aws/resources");
+  } catch (error) {
+    if (error instanceof Error && isNotFound(error.cause)) return;
+    throw error;
+  }
+  const { expectAwsAccount } = aws;
   if (!expectAwsAccount) {
     throw new Error(
       "This version of @notation/aws can't stay in the AWS account that was checked. Update @notation/aws to the version of the CLI.",
@@ -150,6 +158,7 @@ function providerLoader(root: string) {
       throw new Error(
         `Could not resolve ${name} from ${root} or its dependencies: ` +
           errorMessage(error),
+        { cause: error },
       );
     }
     if (!path.isAbsolute(entry)) {
@@ -223,7 +232,7 @@ function cachedDependencyDirs(root: string): () => Iterable<string> {
 }
 
 function isNotFound(error: unknown): boolean {
-  return (error as { code?: string }).code === "MODULE_NOT_FOUND";
+  return (error as { code?: string } | undefined)?.code === "MODULE_NOT_FOUND";
 }
 
 // Real paths are used because pnpm puts a package's dependencies next to its

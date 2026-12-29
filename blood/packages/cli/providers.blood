@@ -33,6 +33,10 @@ priv fn run_operation(request: std.json.Value) -> std.json.Value needs { Provide
 priv struct Registration {
     priv op: str = "register"
     priv records: Vec<Record>
+    /// The classes look up the AWS credentials again, and refuse those of any
+    /// other account.
+    @std.Json(omit_empty, rename: "awsAccount")
+    priv aws_account: str = ""
 }
 
 @derive(std.Json)
@@ -97,9 +101,9 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
     let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = std.sync.Shared.new_mutex(Registry {})
     defer close_registry(move catalog)
 
-    fn prepare(records: Vec<Record>) fails { EngineError } {
+    fn prepare(records: Vec<Record>, aws_account: str) fails { EngineError } {
         let external = [r.clone() for r in records if kind_of(r.kind, r.params).is_none() && r.category != "credential-source"]
-        let response = Provider.exchange(notation.value(Registration { records: move external }))?
+        let response = Provider.exchange(notation.value(Registration { records: move external, aws_account: aws_account.clone() }))?
         let loaded = std.json.decode<Registry>(from_durable(response).encode()) ?? fail EngineError {
             message: "Invalid TypeScript provider registry",
         }

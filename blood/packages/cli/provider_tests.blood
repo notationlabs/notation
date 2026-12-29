@@ -90,7 +90,7 @@ test "a pending update without a saved loss asks the provider once" {
                     params: Map.new(),
                     pending_update: .Some(PendingUpdate { depends_on: [], fields: ["size"] }),
                 }
-                Cloud.prepare([record.clone()])?
+                Cloud.prepare([record.clone()], "")?
                 let loss = copy_loss(record, .None)?
                 assert loss == "data (if any)"
                 let n = std.sync.Shared.with_mutex(calls) { mut c => c }

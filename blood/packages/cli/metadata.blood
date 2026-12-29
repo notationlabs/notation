@@ -182,7 +182,7 @@ priv fn destruction(
     Cloud, std.sys.Clock
 } fails { PlanError, EngineError } {
     let local = [record.clone() for record in records if !keep.contains(record.id)]
-    Cloud.prepare(records)?
+    Cloud.prepare(records, checked_aws(options.accounts))?
     check_records(records)?
     check_record_classes(local, wanted)?
     let pending = sweep(local, Set.new(), true, wanted)?
