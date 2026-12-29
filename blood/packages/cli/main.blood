@@ -450,20 +450,21 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         provision(wanted, shared, request.pretty)?
         return
     }
+    let deployment = "${wanted.app}:${wanted.stage}"
+    // The TypeScript CLI reads the same variable.
+    let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
     if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard) {
         if shared.url.is_empty() && !(request.command is .Deploy) {
             fail .Failed("State Worker '${shared.name}' has no URL. Run notation state deploy --live and add the printed URL to SharedState.")
         }
         let access = access_state(wanted, shared, request)?
-        let store = open_store(access, "${wanted.app}:${wanted.stage}", !shared.name.is_empty())
+        let store = open_store(access, deployment, !shared.name.is_empty())
         provide { State.Shared(move store) } {
+            check_local_copy(deployment, file)?
             run_live(request, wanted, typescript)?
         }
         return
     }
-    // The TypeScript CLI reads the same variable.
-    let file = std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
-    let deployment = "${wanted.app}:${wanted.stage}"
     // The TypeScript waiter recognises a direct write to the SQLite hold row.
     let id = "blood:${new_id()?}"
     provide { State.Sqlite(move file, move deployment, move id) } {
