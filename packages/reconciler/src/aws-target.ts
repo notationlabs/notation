@@ -85,6 +85,12 @@ export type AwsTargetCheck = {
   confirmed?: string;
 };
 
+export type AwsSelection = {
+  keep: string[];
+  /** Retired instances here whose current instance is elsewhere. */
+  retired?: { id: string; indexes: number[] }[];
+};
+
 /**
  * Throws unless the AWS records of a stage are at the current target.
  *
@@ -96,7 +102,7 @@ export type AwsTargetCheck = {
  * place at a time. The result has the IDs of the records that destroy must
  * then keep.
  */
-export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
+export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   const { records, current, operation } = check;
   const aws = records.filter(({ type }) => isAwsType(type));
   if (current.accountId !== undefined) assertConfirmedTarget(check);
@@ -118,7 +124,22 @@ export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
     const own = placesById.get(id)!;
     return own.length > 0 && own.every((at) => at.region && isAt(at, current));
   });
-  if (split && (operation !== "destroy" || here.length === 0)) {
+  // A replacement can straddle two targets. Remove its old instances
+  // first so the current record and its recovery status stay intact.
+  const retired: AwsSelection["retired"] = [];
+  if (split && operation === "destroy") {
+    for (const node of aws) {
+      if (!node.retired?.length) continue;
+      const at = instancePlace(node, node.output, check.saved);
+      if (!at || isAt(at, current)) continue;
+      const indexes = node.retired.flatMap(({ output }, index) => {
+        const old = instancePlace(node, output, check.saved);
+        return old && isAt(old, current) ? [index] : [];
+      });
+      if (indexes.length) retired.push({ id: node.id, indexes });
+    }
+  }
+  if (split && (operation !== "destroy" || (!here.length && !retired.length))) {
     throw splitStage(check, placesById);
   }
 
@@ -134,6 +155,7 @@ export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
 
   const deleted = new Set([...here, ...unknown].map(({ id }) => id));
   return {
+    ...(retired.length ? { retired } : {}),
     keep: records.map(({ id }) => id).filter((id) => !deleted.has(id)),
   };
 }
@@ -162,7 +184,7 @@ export type SavedTargetBackend = Pick<StateBackend, "values"> & {
 export async function checkAwsStage(
   opts: AwsStageOptions,
   operation: AwsOperation,
-): Promise<{ keep: string[]; save: AwsTarget | null }> {
+): Promise<AwsSelection & { save: AwsTarget | null }> {
   const { records, deploymentId, confirmTarget: confirmed } = opts;
   const recorded = records.some(({ type }) => isAwsType(type));
   const declared = opts.resources.some(({ type }) => isAwsType(type));
@@ -182,12 +204,12 @@ export async function checkAwsStage(
   const check = { deploymentId, operation, records, saved, confirmed };
   checkAwsTarget({ ...check, current: { region } });
   const current = { accountId: await session.accountId(), region };
-  const { keep } = checkAwsTarget({ ...check, current });
+  const selection = checkAwsTarget({ ...check, current });
   const isSaved = saved && format(saved) === format(current);
   // A failed partial destroy can leave a confirmed record beside only
   // foreign ARNs. Remember its location before removing any evidence.
-  const bind = !keep.length || (!saved && confirmed);
-  return { keep, save: bind && !isSaved ? current : null };
+  const bind = !selection.keep.length || (!saved && confirmed);
+  return { ...selection, save: bind && !isSaved ? current : null };
 }
 
 /** The error of a destroy that deleted one place of a split stage. */
@@ -208,21 +230,32 @@ export function keptElsewhere(
 
 function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
   const instances = [node, ...(node.retired ?? [])];
-  const own = instances.flatMap(({ output }) => ownPlace(node, output));
-  if (own.length > 0 || !saved) return own;
-  return [
-    isGlobal(node.type)
-      ? { accountId: saved.accountId, partition: awsPartition(saved.region) }
-      : saved,
-  ];
+  return instances.flatMap(
+    ({ output }) => instancePlace(node, output, saved) ?? [],
+  );
 }
 
-function ownPlace(node: StateNode, output: Record<string, unknown>): Place[] {
+function instancePlace(
+  node: StateNode,
+  output: Record<string, unknown>,
+  saved?: AwsTarget,
+): Place | undefined {
+  const own = ownPlace(node, output);
+  if (own || !saved) return own;
+  return isGlobal(node.type)
+    ? { accountId: saved.accountId, partition: awsPartition(saved.region) }
+    : saved;
+}
+
+function ownPlace(
+  node: StateNode,
+  output: Record<string, unknown>,
+): Place | undefined {
   const { type, id } = node;
   const { arn, service } = AWS_TYPES[type]!;
   const value = arn && output[arn];
   const place = parseArn(value, service, isGlobal(type));
-  if (type !== "aws/sqs/Queue") return place ? [place] : [];
+  if (type !== "aws/sqs/Queue") return place;
 
   // Delete uses the URL. An ARN alone cannot clear a conflicting URL.
   const url = parseQueueUrl(output.QueueUrl);
@@ -231,8 +264,7 @@ function ownPlace(node: StateNode, output: Record<string, unknown>): Place[] {
       `${id} has conflicting AWS targets. QueueArn is in ${format(place)} and QueueUrl is in ${format(url)}. Check the queue before retrying.`,
     );
   }
-  const queue = place ?? url;
-  return queue ? [queue] : [];
+  return place ?? url;
 }
 
 function parseArn(
@@ -249,8 +281,9 @@ function parseArn(
     kind !== service ||
     !isAccountId(accountId) ||
     global !== (region === "")
-  )
+  ) {
     return;
+  }
   if (global) return { accountId, partition: scope };
   return region ? { accountId, region, partition: scope } : undefined;
 }

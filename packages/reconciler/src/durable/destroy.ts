@@ -14,6 +14,7 @@ import { holdAwsTarget } from "./aws-target";
 import { withDeploymentHold } from "./deployment-hold";
 import {
   deleteResource,
+  deleteRetiredOf,
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
@@ -70,7 +71,11 @@ export async function* destroy(
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
   yield* withDeploymentHold(step, opts, async function* (step) {
-    const elsewhere = yield* holdAwsTarget(step, opts, "destroy");
+    const { keep: elsewhere, retired } = yield* holdAwsTarget(
+      step,
+      opts,
+      "destroy",
+    );
     const scope = scopeStep(step, "notation:orphans");
     const persisted = yield* scope.run("list", () => opts.state.values());
     const registry = workflowRegistry(opts);
@@ -186,10 +191,22 @@ export async function* destroy(
       "destroy",
       "a resource that depends on them was not deleted",
     );
+    for (const { id, indexes } of retired ?? []) {
+      const node = recordById.get(id)!;
+      const Resource = resolveRecordClass(registry, node);
+      if (!Resource) throw new Error(`No provider for ${node.type} of ${id}`);
+      yield* deleteRetiredOf(
+        scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
+        opts,
+        instantiateRecord(Resource, node),
+        Resource,
+        indexes,
+      );
+    }
     if (elsewhere.length > 0) {
       throw keptElsewhere(
         opts.state.deploymentId,
-        persisted.filter(({ id }) => elsewhere.includes(id)),
+        (await opts.state.values()).filter(({ id }) => elsewhere.includes(id)),
         await opts.state.awsTarget(),
       );
     }

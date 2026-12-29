@@ -54,6 +54,8 @@ priv struct Located {
     priv global: bool
     /// Empty when neither the record nor the saved target says it.
     priv places: Vec<Place>
+    priv current: Option<Place>
+    priv retired: Vec<Option<Place>>
 }
 
 priv struct AwsType {
@@ -90,7 +92,7 @@ priv fn is_aws(kind: str) -> bool { aws_type(kind).is_some() }
 /// A stage whose records are in several places can only be destroyed, one place
 /// at a time. The result has the IDs of the records that destroy must then
 /// keep.
-priv fn check_aws_target(check: AwsCheck) -> Set<str> fails { TargetError } {
+priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
     let current = check.current.clone()
     if !current.account_id.is_empty() { check_confirmed(check)? }
 
@@ -107,7 +109,20 @@ priv fn check_aws_target(check: AwsCheck) -> Set<str> fails { TargetError } {
         fail wrong_target(check, regional ?? elsewhere[0].clone())
     }
     let here = [record.id.clone() for record in located if record.is_here(current)]
-    if split && (check.operation != .Destroy || here.is_empty()) {
+    let stage = AwsStage {}
+    // Remove the old instances first when the replacement lives elsewhere.
+    if split && check.operation == .Destroy {
+        for record in located {
+            let .Some(at) = record.current else { continue }
+            if at.is_at(current) { continue }
+            let indexes: Vec<u64> = []
+            for i in 0..record.retired.len() {
+                if record.retired[i] is .Some(old) && old.is_at(current) { indexes.push(i) }
+            }
+            if !indexes.is_empty() { stage.retired.insert(record.id.clone(), move indexes) }
+        }
+    }
+    if split && (check.operation != .Destroy || (here.is_empty() && stage.retired.is_empty())) {
         fail split_stage(check, located)
     }
 
@@ -119,19 +134,19 @@ priv fn check_aws_target(check: AwsCheck) -> Set<str> fails { TargetError } {
     if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
         fail unknown_target(check, unknown)
     }
-    let keep: Set<str> = Set.new()
     if split {
         for record in check.records {
-            if !here.contains(record.id) && !unknown.contains(record.id) { keep.insert(record.id.clone()) }
+            if !here.contains(record.id) && !unknown.contains(record.id) { stage.keep.insert(record.id.clone()) }
         }
     }
-    keep
+    stage
 }
 
 /// What a check of a stage found out.
 priv struct AwsStage {
     /// The records in another place, which destroy must keep.
     priv keep: Set<str> = Set.new()
+    priv retired: Map<str, Vec<u64>> = Map.new()
     /// The target to save before a change, if it isn't saved yet.
     priv save: Option<AwsTarget> = .None
 }
@@ -157,13 +172,14 @@ priv fn check_aws_stage(
     check.current.account_id = Cloud.aws_account() catch {
         fault => fail EngineError { message: "Notation could not ask AWS which account the credentials belong to. ${fault.message()}" },
     }
-    let keep = check_aws_target(check)?
+    let stage = check_aws_target(check)?
     let target = AwsTarget { account_id: check.current.account_id.clone(), home: check.current.home.clone() }
     let is_saved = check.saved == .Some(target.clone())
     // After a partial destroy, only foreign ARNs may remain beside a
     // confirmed record. Remember its location before removing any evidence.
-    let bind = keep.is_empty() || (check.saved.is_none() && !confirmed.is_empty())
-    AwsStage { save: if bind && !is_saved { .Some(target) } else { .None }, keep }
+    let bind = stage.keep.is_empty() || (check.saved.is_none() && !confirmed.is_empty())
+    if bind && !is_saved { stage.save = .Some(target) }
+    stage
 }
 
 /// The error of a destroy that deleted one place of a split stage.
@@ -179,18 +195,28 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> f
     for record in records {
         let .Some(known) = aws_type(record.kind) else { continue }
         let places: Vec<Place> = []
-        if own_place(record, known, record.output)? is .Some(place) { places.push(place) }
+        let current = instance_place(record, known, record.output, saved)?
+        if current is .Some(place) { places.push(place.clone()) }
+        let retired: Vec<Option<Place>> = []
         for old in record.retired {
-            if own_place(record, known, old.output)? is .Some(place) { places.push(place) }
+            let at = instance_place(record, known, old.output, saved)?
+            if at is .Some(place) { places.push(place.clone()) }
+            retired.push(at)
         }
-        if places.is_empty() && saved is .Some(target) {
-            places.push(Place {
-                partition: notation.aws.partition(target.home), account_id: target.account_id.clone(), home: if known.global { "" } else { target.home.clone() },
-            })
-        }
-        out.push(Located { id: record.id.clone(), global: known.global, places: move places })
+        out.push(Located { id: record.id.clone(), global: known.global, places: move places, current, retired })
     }
     out
+}
+
+priv fn instance_place(
+    record: Record, known: AwsType, output: Map<str, std.json.Value>, saved: Option<AwsTarget>,
+) -> Option<Place> fails { TargetError } {
+    if own_place(record, known, output)? is .Some(at) { return .Some(at) }
+    let .Some(target) = saved else { return .None }
+    .Some(Place {
+        partition: notation.aws.partition(target.home), account_id: target.account_id.clone(),
+        home: if known.global { "" } else { target.home.clone() },
+    })
 }
 
 priv fn own_place(record: Record, known: AwsType, output: Map<str, std.json.Value>) -> Option<Place> fails { TargetError } {

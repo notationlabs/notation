@@ -1641,6 +1641,7 @@ async function* deleteRetiredInstances(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   Resource: ResourceClass<any, any, any>,
   workflow: "deploy" | "destroy",
+  indexes?: number[],
 ): AsyncGenerator<
   any,
   { error: Error; remaining: RetiredInstance[] } | undefined,
@@ -1651,6 +1652,10 @@ async function* deleteRetiredInstances(
   const kept: RetiredInstance[] = [];
   const refusals: unknown[] = [];
   for (const [index, instance] of instances.entries()) {
+    if (indexes && !indexes.includes(index)) {
+      kept.push(instance);
+      continue;
+    }
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
     const emit = durableEmitter(scoped, opts.emit);
@@ -1764,10 +1769,18 @@ export async function* deleteRetiredOf(
   opts: DurableWorkflowOptions,
   resource: BaseResource,
   Resource: ResourceClass<any, any, any>,
+  indexes?: number[],
 ): AsyncGenerator<any, void, any> {
   const session = yield* openStateSession(step, opts, resource);
   if (!session.node) return;
-  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy");
+  yield* deleteRetiredInstances(
+    step,
+    opts,
+    session,
+    Resource,
+    "deploy",
+    indexes,
+  );
 }
 
 export async function* warnUnregistered(

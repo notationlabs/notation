@@ -49,7 +49,7 @@ priv fn check_of(operation: AwsOperation, records: Vec<Record>, current: str, sa
 
 /// The IDs that destroy keeps, or the error.
 priv fn outcome(check: AwsCheck) -> str {
-    try { std.text.join(distinct([id.clone() for id in check_aws_target(check)?.items_view()]), " ") } catch {
+    try { std.text.join(distinct([id.clone() for id in check_aws_target(check)?.keep.items_view()]), " ") } catch {
         TargetError { message, .. } => message,
     }
 }

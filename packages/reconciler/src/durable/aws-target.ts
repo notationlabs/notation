@@ -2,6 +2,7 @@ import type { StateNode } from "@notation/state";
 import {
   checkAwsStage,
   type AwsOperation,
+  type AwsSelection,
   type AwsStageOptions,
 } from "../aws-target";
 import type { DurableStep } from "./sdk";
@@ -24,8 +25,8 @@ export async function* holdAwsTarget(
   step: DurableStep,
   opts: DurableWorkflowOptions,
   operation: AwsOperation,
-): AsyncGenerator<any, string[], any> {
-  const { keep, save } = yield* step.run("notation:target", async () =>
+): AsyncGenerator<any, AwsSelection, any> {
+  const { save, ...selection } = yield* step.run("notation:target", async () =>
     checkAwsStage(awsStage(opts, await opts.state.values()), operation),
   );
   if (save && !opts.dryRun) {
@@ -36,5 +37,5 @@ export async function* holdAwsTarget(
       draft.aws = save;
     });
   }
-  return keep;
+  return selection;
 }

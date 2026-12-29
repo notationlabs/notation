@@ -70,12 +70,17 @@ priv struct Refusals {
 
 /// Each write keeps earlier refusals and every instance we have yet to try.
 priv fn delete_retired(
-    record: Record, kind: notation.Kind, in_code: Map<str, Vec<str>>,
+    record: Record, kind: notation.Kind, in_code: Map<str, Vec<str>>, indexes: Option<Vec<u64>> = .None,
 ) -> Refusals needs { Cloud, State, Progress } fails { EngineError } {
     let refused = Refusals {}
     for index in 0..record.retired.len() {
         let old = record.retired[index]
-        let same = old.has_key(kind, record.output) || old.has_key(kind, record.params)
+        if indexes is .Some(selected) && !selected.contains(index) {
+            refused.remaining.push(old.clone())
+            continue
+        }
+        // A name in another region cannot refer to this retired instance.
+        let same = indexes.is_none() && (old.has_key(kind, record.output) || old.has_key(kind, record.params))
         let i = notation.Instance {
             id: record.id.clone(), kind: record.kind.clone(), config: old.config.clone(),
             params: old.params.clone(), outputs: old.output.clone(),
@@ -189,4 +194,13 @@ priv fn delete_record(
             message: "${refused.message(i.id)} Destroy deleted the current instance. The oldest remaining instance is now current. The next destroy retries the failed deletes.",
         }
     }
+}
+
+/// The replacement is elsewhere. Only remove the selected old instances.
+priv fn delete_local_retired(record: Record, wanted: notation.Manifest, indexes: Vec<u64>) needs {
+    Cloud, State, Progress
+} fails { EngineError } {
+    let kind = Cloud.kind(record.kind, record.params) ?? fail EngineError { message: "Unknown type ${record.kind}" }
+    let result = delete_retired(record, kind, declared_edges(wanted), .Some(indexes.clone()))?
+    if !result.reasons.is_empty() { fail EngineError { message: result.message(record.id) } }
 }
