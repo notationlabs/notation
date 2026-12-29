@@ -41,7 +41,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 }
 ```
 
-Install `@notation/cli` and `@notation/cloudflare` alongside your app so the CLI can provision the store. Once the `url` is pinned, only the token variant `.Project` still needs them:
+The Blood CLI includes the Worker bundle and loads the token from its declared source. Only TypeScript projects need the companion packages for provisioning.
 
 1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
 2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.

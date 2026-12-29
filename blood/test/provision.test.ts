@@ -1,0 +1,288 @@
+import { execFile, execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { parseEnv, promisify } from "node:util";
+import { afterAll, beforeAll, expect, inject, test } from "vitest";
+import { Coordinator, token } from "./helpers/coordinator";
+import { small } from "./helpers/sleep";
+import { Project } from "./helpers/project";
+import { engines, type Engine } from "./helpers/checks";
+
+const name = "inventory-state";
+const url = "https://inventory-state.team.workers.dev";
+const app = "managed only-store";
+const env = { NOTATION_TYPESCRIPT_CLI: "" };
+const state = ["state", "deploy", "--live", "--json"];
+let coordinator: Coordinator;
+beforeAll(async () => {
+  coordinator = await Coordinator.start();
+});
+afterAll(() => coordinator[Symbol.asyncDispose]());
+
+async function projectWithStore() {
+  const project = await Project.create(coordinator);
+  const cloud = project.cloud;
+  project.shared!.proxy.serving = () => {
+    const version = cloud.workers.get(name)!.version!;
+    return {
+      id: version.id,
+      token: cloud.workerSecrets.get(version.id)!.get("STATE_TOKEN")!,
+      old: version.modules[0].content_base64 === "b2xk",
+    };
+  };
+  return project;
+}
+
+async function install(project: Project, engine: Engine) {
+  if (engine === "blood") {
+    return project.ok(state, { app, env });
+  }
+  return promisify(execFile)(
+    inject("typescriptCli"),
+    [
+      "state",
+      "deploy",
+      "--json",
+      "--app",
+      "inventory",
+      "--stage",
+      "dev",
+      "--blood-state",
+      JSON.stringify({ name, url: "", token: { Env: { 0: "STATE_TOKEN" } } }),
+    ],
+    { cwd: project.dir, env: project.env() },
+  );
+}
+
+test.each(engines)(
+  "both engines agree on the coordinator starting with %s",
+  async (first) => {
+    await using project = await projectWithStore();
+    const { cloud } = project;
+    const other = first === "blood" ? "typescript" : "blood";
+    expect(JSON.parse((await install(project, first)).stdout)).toEqual({ url });
+    const worker = cloud.workers.get(name)!;
+    expect(worker.subdomain).toMatchObject({
+      enabled: true,
+      previews_enabled: false,
+    });
+    expect(worker.tags).toEqual(
+      expect.arrayContaining([
+        "notation:owner:inventory",
+        "notation:service:state-store",
+      ]),
+    );
+    expect(worker.version!.modules[0].name).toBe("runtime.mjs");
+    const version = worker.version!.id;
+    expect(cloud.workerSecrets.get(version)?.get("STATE_TOKEN")).toBe(token);
+    cloud.resetRequests();
+    expect(JSON.parse((await install(project, other)).stdout)).toEqual({ url });
+    expect(cloud.writes).toEqual([]);
+    expect(worker.version!.id).toBe(version);
+  },
+);
+
+test("upgrade a store that refuses deploy without losing records or the token", async () => {
+  await using project = await projectWithStore();
+  const { cloud } = project;
+  await project.ok(["deploy", "--live", "--no-compile"], {
+    app: "managed " + small,
+    env,
+  });
+  const before = project.records();
+  expect(before.length).toBeGreaterThan(0);
+  const worker = cloud.workers.get(name)!;
+  const original = worker.version!.id;
+  worker.version!.modules[0].content_base64 = "b2xk";
+  cloud.resetRequests();
+  const blocked = await project.run(["deploy", "--live", "--no-compile"], {
+    app,
+    env,
+  });
+  expect(blocked.code).toBe(1);
+  expect(blocked.stderr).toContain("too old");
+  expect(cloud.writes).toEqual([]);
+  const pinned = app + " url=" + url;
+  const wrong = await project.run(state, {
+    app: pinned,
+    env: { ...env, STATE_TOKEN: "rejected" },
+  });
+  expect(wrong.code).toBe(1);
+  expect(wrong.stderr).toContain("refused the token");
+  expect(wrong.stderr).not.toContain("rejected");
+  expect(cloud.writes).toEqual([]);
+  expect(
+    JSON.parse((await project.ok(state, { app: pinned, env })).stdout),
+  ).toEqual({ url });
+  expect(cloud.writes).toHaveLength(1);
+  expect(worker.version!.id).not.toBe(original);
+  expect(cloud.workerSecrets.get(worker.version!.id)?.get("STATE_TOKEN")).toBe(
+    token,
+  );
+  expect(project.records()).toEqual(before);
+  cloud.resetRequests();
+  await project.ok(["plan", "--live"], {
+    app: "managed " + small + " url=" + url,
+    env,
+  });
+  expect(cloud.requests.every((r) => !r.name.includes("/workers/"))).toBe(true);
+});
+
+test("generate once and never replace a missing or rejected token", async () => {
+  await using project = await projectWithStore();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  await project.write(".gitignore", ".env\n");
+  const options = { app: app + " state-token=generate", env };
+  const first = await project.ok(state, options);
+  const file = join(project.dir, ".env");
+  const saved = parseEnv(await readFile(file, "utf8")).TOKEN!;
+  expect(saved).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.stringify(first)).not.toContain(saved);
+  const { cloud } = project;
+  const version = cloud.workers.get(name)!.version!;
+  expect(cloud.workerSecrets.get(version.id)?.get("STATE_TOKEN")).toBe(saved);
+  cloud.resetRequests();
+  await project.ok(state, options);
+  for (const contents of ["", "TOKEN=incorrect\n"]) {
+    await writeFile(file, contents);
+    const result = await project.run(state, options);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(".env");
+    expect(result.stderr).not.toContain("incorrect");
+    expect(await readFile(file, "utf8")).toBe(contents);
+    expect(cloud.writes).toEqual([]);
+  }
+});
+
+test("pinned missing, moved or disabled stores fail before writes", async () => {
+  await using project = await projectWithStore();
+  const pinned = { app: app + " url=" + url, env };
+  const { cloud } = project;
+  expect((await project.run(state, pinned)).code).toBe(1);
+  expect(cloud.writes).toEqual([]);
+  await install(project, "blood");
+  cloud.resetRequests();
+  const moved = await project.run(state, {
+    app: app + " url=https://different.test",
+    env,
+  });
+  expect(moved.code).toBe(1);
+  expect(moved.stderr).toContain("pinned URL");
+  const worker = cloud.workers.get(name)!;
+  worker.subdomain!.enabled = false;
+  expect((await project.run(state, pinned)).code).toBe(1);
+  const deploy = await project.run(["deploy", "--live", "--no-compile"], {
+    app,
+    env,
+  });
+  expect(deploy.code).toBe(1);
+  expect(deploy.stderr).toContain("state deploy --live");
+  const part = worker.version!.modules[0];
+  const bytes = part.content_base64;
+  part.content_base64 = "b2xk";
+  expect((await project.run(state, { app, env })).code).toBe(1);
+  expect(cloud.writes).toEqual([]);
+  part.content_base64 = bytes;
+  await install(project, "blood");
+  expect(cloud.writes).toHaveLength(1);
+  expect(worker.subdomain!.enabled).toBe(true);
+});
+
+test("another publisher wins after authentication but before final confirmation", async () => {
+  await using project = await projectWithStore();
+  const { cloud } = project;
+  project.shared!.proxy.afterRecords = () => {
+    const worker = cloud.workers.get(name)!;
+    worker.version!.id = "winner";
+    cloud.workerSecrets.set(
+      "winner",
+      new Map([["STATE_TOKEN", "winner-secret"]]),
+    );
+  };
+  const loser = await project.run(state, { app, env });
+  expect(loser.code).toBe(1);
+  expect(loser.stdout).not.toContain(url);
+  expect(loser.stderr).toContain("inventory-state");
+  expect(loser.stderr).toContain(
+    "restore its token in environment variable 'STATE_TOKEN'",
+  );
+  expect(loser.stderr).toContain("Do not delete");
+  expect(loser.stderr).not.toContain("winner-secret");
+  expect(cloud.writes.filter((w) => w.endsWith("/versions"))).toHaveLength(1);
+});
+
+test("refuse a missing or mismatched coordinator before contacting Cloudflare", async () => {
+  await using project = await projectWithStore();
+  const notation = join(project.dir, "notation");
+  const file = join(project.dir, "notation-coordinator.mjs");
+  await copyFile(inject("notation"), notation);
+  for (const error of ["could not read", "does not match"]) {
+    if (error === "does not match") {
+      await writeFile(file, "other release");
+    }
+    const result = promisify(execFile)(notation, state, {
+      cwd: project.dir,
+      env: project.env({ app, env }),
+    });
+    await expect(result).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(error),
+    });
+    await expect(result).rejects.toMatchObject({
+      stderr: expect.stringContaining(file),
+    });
+    expect(project.cloud.requests).toEqual([]);
+  }
+});
+
+test("provision a coordinator without Node on PATH", async () => {
+  await using project = await projectWithStore();
+  const bin = join(project.dir, "bin");
+  await mkdir(bin);
+  for (const program of ["mkdir", "dirname", "cp", "mv", "pwd", "env"]) {
+    const dir = ["env", "dirname"].includes(program) ? "/usr/bin" : "/bin";
+    await symlink(join(dir, program), join(bin, program));
+  }
+  const PATH = [join(import.meta.dirname, "helpers/bin"), bin].join(":");
+  const result = await project.ok(state, { app, env: { ...env, PATH } });
+  expect(JSON.parse(result.stdout)).toEqual({ url });
+});
+
+test("show the verified URL to pin and require it for a live plan", async () => {
+  await using project = await projectWithStore();
+  const blocked = await project.run(["plan", "--live"], { app, env });
+  expect(blocked.code).toBe(1);
+  expect(blocked.stderr).toContain(name);
+  expect(project.cloud.requests).toEqual([]);
+  const result = await project.ok(["state", "deploy", "--live", "--pretty"], {
+    app,
+    env,
+  });
+  expect(result.stdout).toContain('Add url: "' + url + '"');
+  expect(result.stdout).not.toContain(token);
+});
+
+test("a concurrent change to the saved token invalidates the confirmation", async () => {
+  await using project = await projectWithStore();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  await project.write(".gitignore", ".env\n");
+  project.shared!.proxy.afterRecords = () => {
+    writeFileSync(join(project.dir, ".env"), "TOKEN=other-copy\n");
+  };
+  const loser = await project.run(state, {
+    app: app + " state-token=generate",
+    env,
+  });
+  expect(loser.code).toBe(1);
+  expect(loser.stderr).toContain("saved token changed");
+  expect(loser.stderr).toContain(".env");
+  expect(loser.stderr).not.toContain("other-copy");
+  expect(loser.stdout).not.toContain(url);
+});

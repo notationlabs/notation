@@ -1,7 +1,6 @@
 namespace notation.cli
 
-test "the CLI contains the coordinator module built for the TypeScript engine" {
-    let code = std.enc.base64_decode_vec(COORDINATOR_BASE64, .Standard) ?? Vec.new<u8>()
-    assert !code.is_empty()
-    assert std.enc.base64_str(code, .Standard) == COORDINATOR_BASE64
+test "reject coordinator bytes that do not match this CLI" {
+    let result = try verify_coordinator("notation-coordinator.mjs", std.bytes.of_str("wrong version"))
+    assert result.is_err()
 }

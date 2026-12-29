@@ -8,6 +8,7 @@ import {
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
+import { token } from "./coordinator";
 
 /**
  * Decides what happens to a write when the CLI first sends it. The CLI sends
@@ -141,6 +142,9 @@ export class StateProxy {
   route: Route = deliver;
   /** Answers as a coordinator that doesn't check the lock. */
   old = false;
+  /** The fake Cloudflare account supplies the binding values of the serving version. */
+  serving?: () => { id: string; token: string; old?: boolean };
+  afterRecords?: () => void;
   /** Every write once, in the order in which the CLI first sent them. */
   readonly writes: StateWrite[] = [];
   /** The operations of every request of the Blood engine. */
@@ -273,9 +277,30 @@ export class StateProxy {
       // `drop` cut the connection before the CLI had sent everything.
       return;
     }
-    const { authorization = "" } = request.headers;
+    let { authorization = "" } = request.headers;
+    const serving = this.serving?.();
+    if (serving) {
+      // Each test has its own deployed token. The shared workerd uses a fixed test token.
+      if (authorization === `Bearer ${serving.token}`) {
+        authorization = `Bearer ${token}`;
+      } else {
+        authorization = "Bearer wrong-token";
+      }
+      if (request.url === "/health") {
+        const health = await fetch(
+          new URL("/health", this.#target.replace("ws:", "http:")),
+          {
+            headers: { authorization },
+          },
+        );
+        response
+          .writeHead(health.status, { "x-state-version": serving.id })
+          .end();
+        return;
+      }
+    }
     const forward = async (): Promise<Reply> => {
-      if (this.old) return { status: 426, body: "" };
+      if (this.old || serving?.old) return { status: 426, body: "" };
       const url = this.#address(request).replace("ws:", "http:");
       const reply = await fetch(url, {
         method: request.method,
@@ -290,7 +315,11 @@ export class StateProxy {
     const operation = body ? JSON.parse(body) : {};
     this.posts.push(operation.op);
     if (!operation.op || operation.op === "records" || this.#bodies.has(body)) {
-      respond(await forward());
+      const reply = await forward();
+      if (operation.op === "records") {
+        this.afterRecords?.();
+      }
+      respond(reply);
       return;
     }
     this.#bodies.add(body);

@@ -11,7 +11,6 @@ import {
   type ManagedStateStore,
   type RemoteStateStore,
 } from "@notation/core";
-import { bloodState } from "./blood-state";
 import { bloodStateFile, saveStateUrl } from "./state-url";
 import { redirectStdoutToStderr } from "./stdio";
 
@@ -19,7 +18,6 @@ type Connection = DeploymentIdentity & {
   url?: string;
   store?: string;
   config?: string;
-  bloodState?: string;
   deploy?: boolean;
 };
 
@@ -49,9 +47,7 @@ export async function accessState(options: Connection) {
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage } = options;
   try {
-    const state = options.bloodState
-      ? await bloodState(JSON.parse(options.bloodState))
-      : await projectState(options);
+    const state = await projectState(options);
     if (options.deploy && !state.url && "declare" in state) {
       const { url, token, runtime } = await deployStateStore(
         { app, stage },

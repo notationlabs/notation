@@ -155,7 +155,6 @@ stateCommand
   .requiredOption("--stage <stage>")
   .option("--url <origin>")
   .option("--store <name>")
-  .option("--blood-state <descriptor>")
   .option("--deploy")
   .action(accessState);
 

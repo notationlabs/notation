@@ -14,7 +14,10 @@ if (stateProxy) {
   globalThis.WebSocket = class extends WebSocket {
     constructor(url, options) {
       const { protocol, host, pathname, search } = new URL(url);
-      if (protocol !== "wss:" || host !== "state.fake") {
+      if (
+        protocol !== "wss:" ||
+        !["state.fake", "inventory-state.team.workers.dev"].includes(host)
+      ) {
         throw new Error(`The test opened a WebSocket to ${url}`);
       }
       super(stateProxy + pathname + search, options);
@@ -36,7 +39,7 @@ const fetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.protocol !== "https:") return fetch(input, init);
-  if (url.host === "state.fake") {
+  if (["state.fake", "inventory-state.team.workers.dev"].includes(url.host)) {
     const proxy = stateProxy.replace("ws:", "http:");
     return fetch(new URL(url.pathname, proxy), init);
   }

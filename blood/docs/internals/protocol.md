@@ -84,8 +84,7 @@ priv struct GraphRequest {
 | `graph --blood-stateless` | Runs a stateless Blood manifest that includes installed TypeScript drivers |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
-| `state access --blood-state` | Prints the address and the token of a shared state Worker |
-| `state deploy --blood-state` | Provisions a shared state Worker |
+| `state access` | Prints a TypeScript project’s state address and token to a pipe |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
 
 When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`.
