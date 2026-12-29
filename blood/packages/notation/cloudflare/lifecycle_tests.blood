@@ -711,7 +711,17 @@ test "Worker answers" {
     let settings = calls[0].clone()
     let deployed = calls[1].clone()
     let version = calls[2].clone()
+    let namespaces = ok("GET $A/workers/durable_objects/namespaces?page=1&per_page=1000", "[]")
+    let create = ok("POST $A/workers/workers", "{}")
+    let upload = "POST $A/workers/workers/w/versions?deploy=true"
+    let throttled = raw(upload, r#"{"success":false,"errors":[{"code":10068,"message":"no"},{"code":971,"message":"Please wait"}]}"#)
     check_cases("Worker", [
+        Case {
+            op: .Create,
+            replies: [namespaces.clone(), create.clone(), throttled.clone(), ok(upload, r#"{"id":"v1"}"#), settings.clone(), deployed.clone(), version.clone()],
+            result: "ok",
+        },
+        Case { op: .Create, replies: [namespaces, create, throttled, refused(upload, 400, 10068)], result: "Unknown" },
         Case { op: .Read, replies: [settings.clone(), refused(deployed.route, 404, 10007)], result: "Refused" },
         Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10007)], result: "Refused" },
         Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10071), version.clone()], result: "ok" },
@@ -723,7 +733,10 @@ test "Worker answers" {
 test "R2 bucket answers" {
     let post = "POST $A/r2/buckets"
     let absent = refused("GET $B", 404, 10006)
+    let exhausted: Vec<Route> = [absent.clone()]
+    for _ in 0..TRIES { exhausted.push(refused(post, 500, 971)) }
     check_cases("R2 bucket", [
+        Case { op: .Create, replies: exhausted, result: "Refused" },
         Case { op: .Create, replies: [ok("GET $B", r#"{"name":"b"}"#)], result: "Refused" },
         Case { op: .Create, replies: [refused("GET $B", 404, 10053)], result: "Refused" },
         Case { op: .Create, replies: [absent.clone(), refused(post, 409, 10004)], result: "Refused" },
