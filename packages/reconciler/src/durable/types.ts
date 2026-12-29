@@ -2,6 +2,7 @@ import type { BaseResource, RecordedOutputs } from "@notation/resource";
 import type { ReconcilerEventEmitter } from "../events";
 import type { Overrides } from "../overrides";
 import type { PrefetchedValues } from "../prefetch";
+import type { decideSource } from "../sources";
 import type { ResourceRegistry } from "../resource-registry";
 import type { DeploymentHoldLease } from "./deployment-hold";
 import type { DurableStateBackend } from "./state-backend";
@@ -40,8 +41,15 @@ export type DurableDeployOptions = DurableWorkflowOptions & {
   overrides?: Overrides;
 };
 
+export type CheckedSource = {
+  params: Record<string, unknown>;
+  change: ReturnType<typeof decideSource>;
+};
+
 /** The options of deploy, with what deploy reads at its start. */
 export type DeployContext = DurableDeployOptions & {
+  /** Reuse a checked revision if the source still has the same inputs. */
+  sources?: ReadonlyMap<string, CheckedSource>;
   /** The outputs that `~state` refs read, from state at the start. */
   recordedOutputs: RecordedOutputs;
   /**

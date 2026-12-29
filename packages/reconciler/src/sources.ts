@@ -11,7 +11,11 @@ import {
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
 import { scrubError, scrubSecretValues } from "@notation/utils";
-import { computeSourceCredentialVersion, omitCredentials } from "./credentials";
+import {
+  computeSourceCredentialVersion,
+  omitCredentials,
+  recordSecretStrings,
+} from "./credentials";
 import type { EmitStep } from "./events";
 import {
   emitLifecycleEvent,
@@ -38,6 +42,52 @@ export function sourceState(
 ): Record<string, unknown> | undefined {
   if (!output) return undefined;
   return source.toState(omitCredentials(source, output));
+}
+
+export function replacementSourceError(
+  consumer: string,
+  source: string,
+  error: unknown,
+) {
+  const message = scrubSecretValues(
+    error instanceof Error ? error.message : String(error),
+  );
+  return new Error(
+    `Cannot recreate ${consumer}. Could not load ${source}.value. ${message}`,
+  );
+}
+
+export async function loadSourceValue(
+  source: BaseCredentialSource,
+  output: Record<string, unknown>,
+  context: CredentialSourceContext,
+) {
+  const value = await source.loadCredential(
+    sourceState(source, output),
+    context,
+  );
+  if (value === undefined) {
+    throw new Error(
+      `The load of ${source.id} (${source.type}) returned no value`,
+    );
+  }
+  recordSecretStrings(value);
+  await validateValues(source, { value }, "load");
+  return value;
+}
+
+// A source can depend on an unchanged resource. Defer only the sources
+// whose inputs come from an instance this deploy has yet to create.
+export function dependsOnCreation(
+  source: BaseCredentialSource,
+  recreated: ReadonlySet<string>,
+): boolean {
+  const pending = new Set(source.getDependencies());
+  for (const resource of pending) {
+    if (recreated.has(resource.id)) return true;
+    for (const parent of resource.getDependencies()) pending.add(parent);
+  }
+  return false;
 }
 
 /** Calls the source's `read`, and checks what it returns. */

@@ -185,7 +185,7 @@ read: (
 
 ### `loadCredential`
 
-Called during `deploy` only when a downstream consumer creates, updates, or replaces and the current process does not yet hold the secret value:
+Deploy calls `loadCredential` when a consumer needs a value the process does not hold. Plan also calls it for a known replacement, including a dependent that must be recreated, when the source can be read before the replacement.
 
 ```ts [@notation/resource]
 loadCredential: (

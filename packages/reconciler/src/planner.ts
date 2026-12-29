@@ -81,7 +81,12 @@ import {
   withStateIdentifiers,
   type Overrides,
 } from "./overrides";
-import { readAndDecideSource } from "./sources";
+import {
+  dependsOnCreation,
+  loadSourceValue,
+  readAndDecideSource,
+  replacementSourceError,
+} from "./sources";
 import { prefetchSources, prefetchedFor } from "./prefetch";
 import {
   mintedCredentials,
@@ -706,6 +711,8 @@ export async function createPlan({
     { producer: BaseResource; name: string }
   >();
 
+  const checkedSources = new Set<string>();
+
   // A create takes all the credentials. A drift update can also need the
   // value of a credential, for example after a Worker lost a secret. See
   // `obtainCredentials`. `nodeById` holds the nodes planned so far.
@@ -740,7 +747,28 @@ export async function createPlan({
       const producer = resourceById.get(id);
       const producerNode = nodeById.get(id);
       if (!producer || !producerNode) continue;
-      if (isCredentialSource(producer)) continue;
+      if (isCredentialSource(producer)) {
+        if (
+          node.replaceOrder &&
+          definite &&
+          !checkedSources.has(id) &&
+          !dependsOnCreation(producer, renewed)
+        ) {
+          try {
+            await loadSourceValue(producer, producer.output, {
+              id,
+              executionId,
+              app,
+              stage,
+              ...prefetchedFor(prefetched, producer),
+            });
+          } catch (error) {
+            throw replacementSourceError(node.id, id, error);
+          }
+          checkedSources.add(id);
+        }
+        continue;
+      }
       if (producerNode.rotates?.includes(name)) continue;
       const rotates = rotatesForWrite({
         consumer,

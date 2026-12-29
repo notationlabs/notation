@@ -83,7 +83,11 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Value: string };
     UpdateParams: { Value: string };
     ReadResult: {};
-  }>({ type: "test/sources/Secret", provider: "test" })
+  }>({
+    type: "test/sources/Secret",
+    provider: "test",
+    blocksDeleteOf: ["test/sources/Secret"],
+  })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -268,6 +272,61 @@ describe("a source", () => {
       },
     });
     expect(runtime.dump()).not.toContain("sk_1");
+    runtime.close();
+  });
+
+  it("checks the last dependent before deleting its ancestors and defers a source that needs the new parent", async () => {
+    const outside = createOutside();
+    set(outside, "KEY", "synthetic-value");
+    const { Stored, Secret } = defineResources(outside);
+    const runtime = createRuntime();
+    const graph = (name: string, dependent = false) => {
+      const parent = new Secret("parent", { config: { name, Value: "v" } });
+      const middle = new Secret("middle", {
+        config: { name: "middle", Value: "v" },
+      });
+      middle.dependOn(parent);
+      const source = new Stored("key", { config: { key: "KEY" } });
+      if (dependent) source.dependOn(parent);
+      const leaf = new Secret("leaf", {
+        config: { name: "leaf", Value: source.credentials.value },
+      });
+      leaf.dependOn(middle);
+      return [parent, middle, source, leaf];
+    };
+    await runtime.deploy("start", graph("old"));
+    outside.calls.length = 0;
+    outside.values.set("KEY", []);
+    const before = await runtime.state.values();
+    await expect(runtime.nextProcess("blocked", graph("new"))).rejects.toThrow(
+      /leaf.*key/,
+    );
+    expect(outside.calls).toEqual(["read KEY", "load KEY@0"]);
+    expect(await runtime.state.values()).toEqual(before);
+
+    set(outside, "KEY", "next-value");
+    outside.calls.length = 0;
+    await runtime.nextProcess("retry", graph("retry"));
+    expect(outside.calls.slice(0, 3)).toEqual([
+      "read KEY",
+      "load KEY@1",
+      "delete leaf",
+    ]);
+    expect(
+      outside.calls.filter((call) => call.startsWith("load")),
+    ).toHaveLength(1);
+    expect(
+      outside.calls.filter((call) => call.startsWith("read")),
+    ).toHaveLength(1);
+
+    outside.calls.length = 0;
+    await runtime.nextProcess("allowed", graph("new", true));
+    expect(outside.calls.indexOf("create new=v")).toBeGreaterThan(-1);
+    expect(outside.calls.indexOf("load KEY@1")).toBeGreaterThan(
+      outside.calls.indexOf("create new=v"),
+    );
+    expect(outside.calls).toContain("create leaf=next-value");
+    expect(runtime.dump()).not.toContain("next-value");
     runtime.close();
   });
 
