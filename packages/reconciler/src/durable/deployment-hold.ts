@@ -466,13 +466,17 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
       lookup: async (effectId) => {
         try {
           await lease.assertHeld();
+          return await guardChanges(
+            lease.assertHeld,
+            () => descriptor.lookup(effectId),
+            lease.changeSignal,
+          );
         } catch (error) {
           if (!DeploymentHoldLostError.is(error)) throw error;
           // Returned, because durable looks the effect up again later when
           // the lookup throws, and the execution would not stop.
           return { status: "failed", error };
         }
-        return descriptor.lookup(effectId);
       },
     });
 
