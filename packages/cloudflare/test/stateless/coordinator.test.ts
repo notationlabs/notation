@@ -110,6 +110,9 @@ it.each([
       };
     }, mutations);
   },
+  // Each request is interrupted twice, and every time three deploys run. It
+  // takes 2 seconds on an idle machine, and longer beside other suites.
+  30_000,
 );
 
 it("keeps the committed value when a retry supplies a different value for the same revision", async () => {
