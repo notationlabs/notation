@@ -555,18 +555,18 @@ priv fn start(request: Request) needs {
     }
     let config = request.config.clone() ?? "notation.config.ts"
     let ts = !blood_config(config) && (std.sys.Fs.exists(config) ?? false)
-    if request.command is .DeployState && ts {
-        let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
-        if stage is .Some(name) {
-            provision.push("--stage")
-            provision.push(name.clone())
-        }
-        run_tool(NOTATION_JS, provision)?
-        return
-    }
     let mode = request.build_mode()
     if ts {
         require_typescript(NOTATION_JS, "Evaluating TypeScript config '$config'")?
+        if request.command is .DeployState {
+            let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
+            if stage is .Some(name) {
+                provision.push("--stage")
+                provision.push(name.clone())
+            }
+            run_tool(NOTATION_JS, provision)?
+            return
+        }
         if request.command is .Graph {
             run_tool(NOTATION_JS, graph_args(stage, mode, config, false))?
             return

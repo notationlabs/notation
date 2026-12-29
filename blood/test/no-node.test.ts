@@ -304,6 +304,12 @@ test("the CLI explains which features need Node.js", async () => {
   expect(installed.stderr).not.toContain("npm install");
   await project.write("notation.config.ts", "");
   await needsNode(project, options, ["compile"], "notation.config.ts");
+  await needsNode(
+    project,
+    options,
+    ["state", "deploy", "--live"],
+    "notation.config.ts",
+  );
   expect(project.cloud.requests).toEqual([]);
 }, 120_000);
 
