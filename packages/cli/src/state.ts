@@ -44,6 +44,9 @@ async function projectState(options: Connection): Promise<RemoteStateStore> {
  * isn't there yet.
  */
 export async function accessState(options: Connection) {
+  if (process.stdout.isTTY) {
+    throw new Error("Refusing to print the state token to a terminal.");
+  }
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage } = options;
   try {
