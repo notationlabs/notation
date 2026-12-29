@@ -88,6 +88,23 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
   },
 );
 
+describe.concurrent.each<Engine>(["blood", "typescript"])(
+  "classes of the app on %s",
+  (engine) => {
+    test("create and delete independent resources at the same time", async () => {
+      await using orders = await Orders.create();
+      const { billing } = orders;
+      billing.delay = 300;
+      await orders.ok(engine, "deploy");
+      expect(billing.peak).toBeGreaterThan(3);
+      billing.reset();
+      await orders.ok(engine, "destroy");
+      expect(billing.peak).toBeGreaterThan(3);
+      expect(billing.items.size).toBe(0);
+    });
+  },
+);
+
 describe.concurrent("AWS credentials that only the SDK finds", () => {
   const noKeys = {
     AWS_ACCESS_KEY_ID: undefined,

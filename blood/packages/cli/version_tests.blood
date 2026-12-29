@@ -21,7 +21,7 @@ priv fn complaint(folder: str, version: str) -> str needs { std.sys.Fs, std.sys.
     installed(folder, "@notation/durable", "0.12.1")?
     // The program isn't there, so without a complaint the start fails.
     match try start_program("$folder/node_modules/.bin/notation", ["graph"]) {
-        .Ok(program) => { std.sync.Shared.release_mutex_with(move program) { move child => child.abort() }; "" },
+        .Ok(program) => { std.sync.Shared.release_mutex_with(move program) { move node => { let NodeProgram { child, .. } = move node; child.abort() } }; "" },
         .Err(e) => e.message.clone(),
     }
 }

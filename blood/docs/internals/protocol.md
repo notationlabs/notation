@@ -59,7 +59,13 @@ priv struct GraphRequest {
 
 ## Subprocess bridges
 
-`front_end.blood` and `providers.blood` spawn `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately. `ask_reporting()` loops over `read_line()` and forwards any `{ "notice": <Event> }` lines to `Progress.event()` before returning the final response, handling multiple notices delivered in one pipe read. A provider operation can also answer `{ "confirm": <id> }` before a request that changes the provider. `run_operation()` then confirms the lock and sends `{ "op": "resume", "id": <id> }`, with `lost` if another run has the lock.
+`start_program()` in `node_program.blood` spawns `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately.
+
+The tasks of a deploy share the process and ask at the same time. `ask_program()` sends `{ "call": 7, "request": <request> }`. `serveRequests()` in TypeScript runs all calls at once and replies with `{ "call": 7, "answer": <answer> }` or `{ "call": 7, "error": <message> }`. A task that waits reads the pipe for a millisecond at a time, keeps replies to other tasks for them and forwards `{ "notice": <Event> }` lines to `Progress.event()`. Each call has its own outputs of the resources (`packages/core/src/orchestrator/request-outputs.ts`), because params functions and provider classes read them from shared objects.
+
+A request without a number gets its reply before the next request is read, as in [notation graph](../cli/graph.md). `ask_in_turn()` uses this for stateless drivers, which ask questions of their own.
+
+A provider operation can also answer `{ "confirm": <id> }` before a request that changes the provider. `run_operation()` then confirms the lock and sends `{ "op": "resume", "id": <id> }`, with `lost` if another run has the lock.
 
 | Subprocess command | Purpose |
 | :--- | :--- |

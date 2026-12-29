@@ -530,7 +530,7 @@ priv fn Request.session(request: Request) -> AppSession {
 
 // Check the selected tools before watch starts waiting for edits. An edit
 // cannot put Node.js on the watcher's PATH.
-priv fn blood_declarations(request: Request) -> notation.Manifest needs {
+priv fn blood_declarations(request: Request) -> notation.Manifest needs { std.sys.Clock,
     FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
 } fails { EngineError, CliError } {
     let report = request.command is .Watch || (request.pretty && request.command is .Plan | .Deploy)

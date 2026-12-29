@@ -43,6 +43,7 @@ Use `jobs.name()` for the queue name output. Pass `.Queue(jobs)` directly to a W
 - The CLI stops if a class in your app changes a built-in type, such as a `rejectChange` on a subclass of `queues.Queue`. The Blood engine doesn't run that class. The message names the class and what it changes. See [classes that change a built-in type](docs/core/moving-from-typescript.md#classes-that-change-a-built-in-type).
 - The CLI finds `@notation/cli` in the root `node_modules` of a workspace. You no longer need a copy in the app's folder.
 - An app can use any AWS credentials that the AWS SDK finds, such as the role of a container. The AWS CLI isn't needed.
+- Operations of your own resource classes run at the same time, as in the TypeScript engine.
 - An error in your declarations is the last thing that the command prints.
 - After a deploy by the TypeScript engine, the Blood engine no longer plans an update for params that the app leaves undefined, such as the `Secrets` of a Worker without secrets.
 

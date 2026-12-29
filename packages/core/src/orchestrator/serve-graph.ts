@@ -17,6 +17,7 @@ import type { Deployment } from "src/config/deployment";
 import { customClasses, type CustomClass } from "./custom-classes";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
+import { outputsPerRequest } from "./request-outputs";
 import { providerSession, type ProviderRequest } from "./serve-providers";
 import { serveStateless } from "./serve-stateless";
 
@@ -136,7 +137,8 @@ export async function graphSession(
   };
   const provider =
     providers && providerSession(resources, scope, providers, write);
-  const answer = async (request: GraphQuery) => {
+  const outputs = outputsPerRequest(resources);
+  const respond = async (request: GraphQuery) => {
     if ("provider" in request) {
       if (!provider) {
         throw new Error("Provider operations need a deployment session");
@@ -169,6 +171,7 @@ export async function graphSession(
     }
     return resolveParams(resources, request);
   };
+  const answer = (request: GraphQuery) => outputs.run(() => respond(request));
   return { manifest, scope, resources, answer };
 }
 
