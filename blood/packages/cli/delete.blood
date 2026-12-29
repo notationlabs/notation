@@ -133,6 +133,7 @@ priv fn promote(record: Record, kind: notation.Kind, remaining: Vec<Retired>) ->
     next.output = oldest.output.clone()
     next.depends_on = .Some(oldest.depends_on.clone())
     next.needs_read = false
+    next.pending_delete = false
     next.last_operation = .Create
     next.retired = remaining.slice(1, remaining.len())
     next.pending_update = if kind.updatable.is_empty() { .None } else {
@@ -163,6 +164,15 @@ priv fn delete_record(
     }
     operation(i, "delete", "start", detail)
     let instance: InstanceState = if record.last_operation == .Creating { .Creating } else { .Current }
+    // A stop between the delete and State.remove can leave the record of
+    // a missing resource. An edit on the next deploy would update it without
+    // reading it first. Keep only the retired instances still in state.
+    if instance is .Current && kind.reads && !record.pending_delete {
+        let deleting = record.clone()
+        deleting.retired = refused.remaining.clone()
+        deleting.pending_delete = true
+        State.write(deleting)?
+    }
     let result = delete_instance(i, kind, in_code, instance)?
     if result is .Refused(message) {
         detail.error = message.clone()

@@ -4,7 +4,7 @@ priv fn instance_field(name: str, retired: bool) -> bool {
     match name {
         "config" | "params" | "output" | "dependsOn" => true,
         "retiredAt" => retired,
-        "id" | "type" | "kind" | "provider" | "group" | "pendingUpdate" | "needsRead"
+        "id" | "type" | "kind" | "provider" | "group" | "pendingUpdate" | "pendingDelete" | "needsRead"
             | "lastOperation" | "lastOperationAt" | "retired" => !retired,
         _ => false,
     }

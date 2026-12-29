@@ -25,6 +25,8 @@ export type StateNode = {
   dependsOn?: string[];
   /** An unacknowledged update may have changed these fields and dependencies. */
   pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  /** An interrupted delete may have removed the resource. */
+  pendingDelete?: boolean;
   /**
    * The mutation succeeded, and its read-back failed or did not finish. Only
    * the key and sent values are known.

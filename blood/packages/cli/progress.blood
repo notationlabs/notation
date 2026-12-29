@@ -130,6 +130,13 @@ priv fn pretty_event(event: Event) -> Option<str> {
     if event.operation.is_empty() || event.status == "error" {
         return .None
     }
+    if event.status == "skip" {
+        if event.reason == "key-unknown" {
+            return .Some("! Skipped delete of $target because the key is unknown. Check the provider for an untracked resource.")
+        }
+        let why = if event.reason == "not-created" { " (not created)" } else { "" }
+        return .Some("- Skipped ${event.operation} $target$why")
+    }
     let mark = if event.status == "start" { "…" } else { "✓" }
     let suffix = match event.reason {
         "retired" => " (the instance that a replace retired)",
