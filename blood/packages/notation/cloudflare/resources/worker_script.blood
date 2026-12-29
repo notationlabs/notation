@@ -206,7 +206,7 @@ priv fn wait_for(
     i: notation.Instance,
     version: str,
     created: bool,
-) needs { notation.cloudflare.Client } fails { notation.Fault } {
+) needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
     if version.is_empty() {
         return
     }
@@ -224,26 +224,37 @@ priv fn is_behind(
     i: notation.Instance,
     version: str,
     created: bool,
-) -> bool needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let worker = path(i, "workers")?
-    if created && code_of(worker) == "10007" {
-        return true
+) -> bool needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let deployments_call = notation.cloudflare.Call { path: "${path(i, "scripts")?}/deployments" }
+    if created {
+        let worker = path(i, "workers")?
+        let version_path = "$worker/versions/${notation.cloudflare.segment(version)?}"
+        let (worker_code, list, version_code) = all {
+            code_of(worker),
+            try notation.cloudflare.ask(deployments_call),
+            code_of(version_path),
+        }
+        if worker_code == "10007" {
+            return true
+        }
+        match list {
+            .Err(failure) => return failure.code == "10007",
+            .Ok(found) => {
+                if serving(found) != version {
+                    return true
+                }
+            },
+        }
+        return version_code == "10007" || version_code == "10071"
     }
-    let list = try notation.cloudflare.ask(notation.cloudflare.Call { path: "${path(i, "scripts")?}/deployments" })
+    let list = try notation.cloudflare.ask(deployments_call)
     match list {
         .Err(failure) => {
             // An update must see the new version before a Workflow can use it.
-            let missing = failure.code == "10007"
-            return if created { missing } else { !missing }
+            failure.code != "10007"
         },
-        .Ok(found) => {
-            if serving(found) != version {
-                return true
-            }
-        },
+        .Ok(found) => serving(found) != version,
     }
-    let code = if created { code_of("$worker/versions/${notation.cloudflare.segment(version)?}") } else { "" }
-    code == "10007" || code == "10071"
 }
 
 /// The code of the error that a read gives, or empty text.
@@ -345,7 +356,7 @@ priv fn create_call(i: notation.Instance, tags: Vec<str>) -> notation.cloudflare
 /// may belong to something that Notation doesn't manage.
 pub fn create(
     i: notation.Instance,
-) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.sys.Fs } fails { notation.Fault } {
+) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.sys.Fs, std.tasks.Tasks } fails { notation.Fault } {
     let name = i.text("ScriptName")
     // Nothing is made yet, so the engine must not take over a Worker that has
     // the name.
@@ -367,14 +378,47 @@ pub fn create(
         // The Worker is there, so the create isn't refused.
         fault => fail .Unknown("the Worker $name is there, but it has no code yet: ${fault.message()}"),
     }
-    wait_for(i, notation.at(made, "id").as_str() ?? "", true)?
-    Map.new()
+    let version_id = notation.at(made, "id").as_str() ?? ""
+    wait_for(i, version_id, true)?
+    let out: Map<str, std.json.Value> = Map.new()
+    if !version_id.is_empty() {
+        out.insert("VersionId", notation.value(version_id))
+    }
+    out
 }
 
-/// Reads the settings of the Worker, and what the version that serves its
-/// traffic has. It leaves out the code and the bindings, as TypeScript does.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
-    let request = notation.cloudflare.Call { path: path(i, "workers")? }
+priv fn fetch_worker_and_version(
+    i: notation.Instance,
+    worker_path: str,
+    expected_seg: str,
+) -> (std.json.Value, str, Option<std.json.Value>) needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { path: worker_path.clone() }
+    let version_call = notation.cloudflare.Call { path: "$worker_path/versions/$expected_seg" }
+    let (settings, rollout, cached) = all {
+        try notation.cloudflare.api(request),
+        try deployments(i),
+        try notation.cloudflare.ask(version_call),
+    }
+    let worker = match settings {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
+    }
+    let id = match rollout {
+        .Ok(list) => serving(list),
+        .Err(fault) => fail fault,
+    }
+    let prefetched: Option<std.json.Value> = match cached {
+        .Ok(found) => .Some(found),
+        .Err(_) => .None,
+    }
+    (worker, id, prefetched)
+}
+
+priv fn fetch_worker_and_deployments(
+    i: notation.Instance,
+    worker_path: str,
+) -> (std.json.Value, str) needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { path: worker_path.clone() }
     let (settings, rollout) = all {
         try notation.cloudflare.api(request),
         try deployments(i),
@@ -387,9 +431,35 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
         .Ok(list) => serving(list),
         .Err(fault) => fail fault,
     }
+    (worker, id)
+}
+
+/// Reads the settings of the Worker, and what the version that serves its
+/// traffic has. It leaves out the code and the bindings, as TypeScript does.
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let worker_path = path(i, "workers")?
+    let expected = i.text("VersionId")
+    let expected_seg: Option<str> = if expected.is_empty() {
+        .None
+    } else {
+        (try notation.cloudflare.segment(expected)).ok()
+    }
+    let (worker, id, prefetched) = match expected_seg {
+        .Some(seg) => fetch_worker_and_version(i, worker_path, seg)?,
+        .None => {
+            let (w, current_id) = fetch_worker_and_deployments(i, worker_path)?
+            (w, current_id, Option<std.json.Value>.None)
+        },
+    }
     // A create that failed halfway leaves a Worker with no version. Its date is
     // `null`, which isn't what the code has, so a deploy updates it.
-    let version = if id.is_empty() { std.json.Value.Null } else { version(i, id)? }
+    let version = if id.is_empty() {
+        std.json.Value.Null
+    } else if id == expected && prefetched is .Some(found) {
+        found
+    } else {
+        version(i, id)?
+    }
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
     if !id.is_empty() {
         out.insert("VersionId", notation.value(id))
@@ -448,7 +518,7 @@ priv fn missing_secrets(i: notation.Instance, version: std.json.Value) -> Option
 pub fn update(
     i: notation.Instance,
     changed: Vec<str>,
-) needs { notation.cloudflare.Client, std.sys.Fs } fails { notation.Fault } {
+) needs { notation.cloudflare.Client, std.sys.Fs, std.tasks.Tasks } fails { notation.Fault } {
     // The same code at another path isn't a change.
     if !changed.any({ name => name != "CodeFilePath" }) {
         return

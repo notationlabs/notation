@@ -222,7 +222,7 @@ priv fn create(
     }
     let i = record.instance()
     operation(i, "create", "start")
-    let search = kind.finds
+    let search = kind.finds && !kind.checks_exists_on_create
     if prior is .Some(old) && old.last_operation == .Creating {
         if can_recover(kind, old) {
             let previous = lookup(kind, old, false) catch { fault => fail failed(i, "create", fault) }

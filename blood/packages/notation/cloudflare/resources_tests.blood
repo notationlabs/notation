@@ -92,16 +92,20 @@ priv fn told(fault: notation.Fault) -> str {
 }
 
 priv fn creating(i: notation.Instance) -> str needs { Client, std.sys.Fs } {
-    match (try create(i)) {
-        .Ok(_) => "created",
-        .Err(fault) => told(fault),
+    provide { std.tasks.Tasks.Deterministic } {
+        match (try create(i)) {
+            .Ok(_) => "created",
+            .Err(fault) => told(fault),
+        }
     }
 }
 
 priv fn updating(i: notation.Instance, changed: Vec<str>) -> str needs { Client, std.sys.Fs } {
-    match (try update(i, changed)) {
-        .Ok(_) => "updated",
-        .Err(fault) => told(fault),
+    provide { std.tasks.Tasks.Deterministic } {
+        match (try update(i, changed)) {
+            .Ok(_) => "updated",
+            .Err(fault) => told(fault),
+        }
     }
 }
 
