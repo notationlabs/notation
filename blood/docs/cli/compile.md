@@ -48,13 +48,16 @@ For a Blood project, `compile` writes its outputs under `.notation/build/`:
 .notation/build/
 ├── infra.bin
 ├── linux-cc
+├── <lambda-id>.zip
 ├── <lambda-id>/
 │   └── bootstrap
 ├── <worker-id>.wasm
 └── <worker-id>.modules.json
 ```
 
-Temporary generated source directories under `.notation/` are removed once the build finishes. Deployments hash `bootstrap` and `.modules.json` with SHA-256 to detect code changes. A Lambda zip archive `<lambda-id>.zip` is written when deploy packages the function.
+Temporary generated source directories under `.notation/` are removed once the build finishes. Deployments hash `bootstrap` and `.modules.json` with SHA-256 to detect code changes. Blood packages each `bootstrap` in `<lambda-id>.zip` and each `notation.zip` input in `<sourceFilePath>.zip`. Both engines use this packager for Blood apps.
+
+Keep existing archives when upgrading. With unchanged inputs, `compile` keeps a matching archive and `deploy` leaves the function alone. If you start with a clean checkout, the plan can show `drift-recreate` for a missing ZIP. The rebuilt archive can differ from the older packager's output. Lambda then receives a code upload once. Further rebuilds with the same file name, bytes and entry permissions produce the same ZIP.
 
 Preview commands without `--live` write their declaration program to `.notation/inspect.bin` so a preview never overwrites the `infra.bin` used by `--no-compile`.
 

@@ -48,8 +48,8 @@ Worker code uses `FileParams` from `worker.blood` with `file_path` and `source_s
 
 - **Plain `std/fs/File` resources** – `build_inputs()` computes the hex SHA-256 directly from disk when `sourceSha256` is absent. `read_file()` re-hashes on read and fails if the input file changed after deployment started.
 - **Container images** – `build_inputs()` computes `Tag` through `notation.cloudflare.container_image.tag()`.
-- **Single-file archives** – Both engines check the source hash and stage a copy with a fixed timestamp and permissions. They use `zip -X -q -j` and rename the finished archive into place. Lambda bootstraps keep the executable bit. Packaging never changes the original file.
-- **Provider hashes and cleanup** – `read_file()` returns base64 `fileSha256` matching cloud `CodeSha256` fields. `delete_file()` removes only generated zips and `dist/.bundles/<id>` directories whose current on-disk hash still matches state outputs, preserving plain input files and newer builds.
+- **Single-file archives** – For Blood apps both engines compare the input's hex `sourceSha256` and recheck it before writing. When applying a ZIP change with `--engine typescript`, the companion invokes the same Blood executable with the planned paths and digest. Blood uses Deflate and the ZIP package with a UTF-8 basename, midnight on January 1, 1980 and Unix mode `0755` for generated bootstraps or `0644` for other files. It replaces the destination atomically and leaves the input untouched. An explicit compile can keep a matching older archive after checking its entry and decompressing it.
+- **Provider hashes and cleanup** – `read_file()` computes the base64 `fileSha256` of the actual ZIP. The deployment engine compares this with the function’s `CodeSha256` to decide whether to upload code. Recreating a missing archive only changes the code hash if the ZIP bytes differ. `delete_file()` removes only generated zips and `dist/.bundles/<id>` directories whose current on-disk hash still matches state outputs, preserving plain input files and newer builds.
 
 ## Delegated bundles and TypeScript cache
 

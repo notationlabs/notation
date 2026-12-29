@@ -86,12 +86,27 @@ test("keep the v0.40.0 TypeScript ZIP until its source changes", async () => {
   await restore(project, "typescript-archive");
   const path = join(project.dir, "sample.py.zip");
   const bytes = await readFile(path);
+  await project.ok(["compile"], { app: "archive" });
+  expect(await readFile(path)).toEqual(bytes);
   for (const engine of engines) {
     expect(changes(await project.plan("archive", ...using(engine)))).toEqual(
       [],
     );
     await project.deploy("archive", ...using(engine));
     expect(await readFile(path)).toEqual(bytes);
+  }
+  await project.remove("sample.py.zip");
+  for (const engine of engines) {
+    expect(changes(await project.plan("archive", ...using(engine)))).toEqual([
+      "drift-recreate archive",
+    ]);
+  }
+  await project.deploy("archive");
+  expect(await readFile(path)).not.toEqual(bytes);
+  for (const engine of engines) {
+    expect(changes(await project.plan("archive", ...using(engine)))).toEqual(
+      [],
+    );
   }
   await project.write("sample.py", "print(43)");
   expect(changes(await project.plan("archive"))).toEqual(["update archive"]);

@@ -177,7 +177,7 @@ test.each(["local", "shared"])(
     await using coordinator =
       state === "shared" ? await Coordinator.start() : undefined;
     await using project = await Project.empty(coordinator);
-    const options = await setup(project, "mktemp", "chmod", "touch", "zip");
+    const options = await setup(project);
     const run = (...args: string[]) => project.ok(args, options);
     await app(project, 1);
     await project.write("message.txt", "hello");

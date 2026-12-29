@@ -191,7 +191,7 @@ Workspace { members: [".", ".notation/*"] }
 
 ## Deploy to AWS
 
-Install Clang, Zig and `zip`, which build the archive for Lambda. Your AWS account needs [these permissions](../providers/aws/overview.md). Then set your region and credentials:
+Install Clang and Zig to build the Lambda executable. Blood packages it as a ZIP. Your AWS account needs [these permissions](../providers/aws/overview.md). Then set your region and credentials:
 
 ```sh [Terminal]
 export AWS_REGION=us-east-1

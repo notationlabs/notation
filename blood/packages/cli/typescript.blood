@@ -35,6 +35,11 @@ priv fn run_typescript(
             args.push("--no-drift-detection")
         }
     }
+    if args[0] == "deploy" && wanted.resources.any({ r => r.kind == "std/fs/Zip" }) {
+        let executable = std.sys.Process.self_path() ?? fail EngineError { message: "Could not locate the Blood CLI to package archives." }
+        args.push("--blood-cli")
+        args.push(move executable)
+    }
     args.push("--blood-manifest")
     let cli = wanted.typescript_cli.clone()
     let child = std.sys.spawn_io(std.sys.Command {

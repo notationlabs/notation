@@ -118,6 +118,7 @@ program
 
 program
   .command("deploy")
+  .addOption(new Option("--blood-cli <executable>").hideHelp())
   .addOption(new Option("--blood-manifest").hideHelp())
   .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
@@ -332,6 +333,7 @@ async function projectStore(options: { stage?: string; config?: string }) {
 
 async function loadDeployment(options: {
   bloodManifest?: boolean;
+  bloodCli?: string;
   stage?: string;
   config?: string;
 }) {
@@ -339,7 +341,7 @@ async function loadDeployment(options: {
     if (options.config) {
       throw new Error("A Blood manifest supplies its own config.");
     }
-    return bloodDeployment(options.stage);
+    return bloodDeployment(options.stage, options.bloodCli);
   }
   return resolveDeployment(await load(options), { stage: options.stage });
 }

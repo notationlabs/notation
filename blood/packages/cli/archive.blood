@@ -2,13 +2,29 @@ namespace notation.cli
 
 // TypeScript: packages/std/src/resources/fs/zip.ts
 
+// ZIP stores the Unix file type and permissions in the high word.
+priv const REGULAR: u32 = 0x81a4
+priv const EXECUTABLE: u32 = 0x81ed
+
+priv fn lambda_archive(resource: notation.Resource) -> bool {
+    resource.kind == "std/fs/Zip" && resource.group is .Some(group) && group.kind == "Lambda"
+}
+
+priv fn check_lambda_source(path: str) needs { std.sys.Fs } fails { EngineError } {
+    if (try std.sys.Fs.stat(path)).ok() is .Some(file) && file.len >= 250 * 1024 * 1024 {
+        fail EngineError { message: "Lambda needs less than 250 MiB uncompressed, including layers. Reduce the size of '$path'." }
+    }
+}
+
 /// Writes the zip of a single file, if the file is still the one that was planned.
 priv fn write_archive(
-    id: str,
+    resource: notation.Resource,
     params: Map<str, std.json.Value>,
-) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+) needs { std.sys.Fs } fails { EngineError } {
     let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
+    let id = resource.id
     let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
+    if lambda_archive(resource) { check_lambda_source(source)? }
     let bytes = std.sys.Fs.read(source) catch {
         std.sys.IoError { .. } => fail EngineError { message: "Notation could not read archive input '$source'. Check the path and read permissions and run notation compile again." },
     }
@@ -22,40 +38,51 @@ priv fn write_archive(
         fail EngineError { message: "Archive '$id' cannot write '$zip' for source '$source'. Use the generated output path and run notation compile again." }
     }
     let name = std.path.file_name(source) ?? fail EngineError { message: "Archive '$id' has no file name in '$source'. Set sourceFilePath to a single file." }
-    pack(zip, name, bytes, bootstrap)?
-}
-
-/// Fixed times and modes make the zip depend only on the name and the bytes.
-priv fn pack(
-    zip: str, name: str, bytes: Vec<u8>, executable: bool,
-) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
-    let dir = std.path.parent(zip) ?? ""
-    let parent = if dir.starts_with("/") { dir.clone() } else { "./$dir" }
-    let folder = archive_command(zip, "mktemp", ["-d", "$parent/.notation-zip.XXXXXXXX"])?.trim()
-    defer {
-        std.sys.Fs.remove_tree(folder) catch {
-            std.sys.IoError { .. } => Progress.line("Notation could not remove staged files for '$zip'. Check permissions and remove the temporary directory '$folder'."),
-        }
+    let mode = if bootstrap { EXECUTABLE } else { REGULAR }
+    if matches_archive(zip, name, bytes, mode) { return }
+    let archive = pack(name, move bytes, mode)?
+    let output = archive.to_bytes()
+    if lambda_archive(resource) && output.len() > notation.aws.function.MAX_UPLOAD {
+        fail EngineError { message: "Archive '$zip' is ${output.len()} bytes. Reduce it to 50 MiB or less for direct upload to Lambda." }
     }
-    // Work on a copy, so that the user's file keeps its time and mode.
-    let file = "$folder/input/$name"
-    try {
-        std.sys.Fs.create_dir_mode("$folder/input", PRIVATE_DIR)?
-        std.sys.Fs.write(file, bytes)?
-        let _ = archive_command(zip, "chmod", [if executable { "755" } else { "644" }, file.clone()])?
-        let _ = archive_command(zip, "touch", ["-t", "198001010000", file.clone()])?
-        let _ = archive_command(zip, "zip", ["-X", "-q", "-j", "$folder/out.zip", file.clone()])?
-        std.sys.Fs.rename("$folder/out.zip", zip)?
-    } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "Notation could not write archive '$zip'. Check free space and write permissions in '$parent', then rebuild it." },
-        _ => ?,
+    std.sys.Fs.write_atomic(zip, output) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not replace archive '$zip'. Check free space and write permissions in its parent directory." },
     }
 }
 
-priv fn archive_command(zip: str, program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { EngineError } {
-    command(program, args) catch {
-        EngineError { message, .. } => fail EngineError {
-            message: "Archive '$zip' could not be built with '$program'. Check that '$program' is on PATH and the output directory is writable. $message",
-        },
+// An explicit compile runs without deployment state. Keep an older packager's
+// bytes only after checking the entire entry, including its executable mode.
+priv fn matches_archive(path: str, name: str, source: [u8], mode: u32) -> bool needs { std.sys.Fs } {
+    let file = std.sys.Fs.lstat(path) ?? return false
+    let size = source.len()
+    if file.kind != .File || file.len > size + size / 8 + 1024 { return false }
+    let options = zip.Options {
+        max_entries: 1, max_archive_bytes: file.len,
+        max_entry_bytes: size, max_inflated_bytes: size, max_inflate_bytes: size,
     }
+    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path) ?? return false, options) ?? return false
+    if archive.entries().is_empty() { return false }
+    let entry = archive.entries()[0]
+    if entry.path != name || entry.uncompressed_size != size { return false }
+    // The v0.40.0 TypeScript packager omitted Unix attributes for ordinary files.
+    if entry.version_made_by >> 8 == 3 {
+        if entry.external_attrs >> 16 != mode { return false }
+    } else if mode == EXECUTABLE || entry.external_attrs != 0 {
+        return false
+    }
+    let plain = archive.bytes_at(0, options) ?? return false
+    plain.view_of() == source
+}
+
+priv fn pack(name: str, move bytes: Vec<u8>, mode: u32) -> zip.Archive fails { EngineError } {
+    let archive = zip.Archive.new()
+    archive.put_entry(zip.Entry {
+        path: name.clone(), method: .Deflated,
+        crc32: std.hash.crc32(bytes), uncompressed_size: bytes.len(),
+        raw_compressed: std.compress.deflate.deflate(bytes),
+        version_made_by: 0x0314, external_attrs: mode << 16,
+    }) catch {
+        _ => fail EngineError { message: "Cannot package '$name'. Use a valid ZIP entry name." },
+    }
+    archive
 }

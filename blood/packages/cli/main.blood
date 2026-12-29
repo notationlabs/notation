@@ -636,6 +636,11 @@ pub fn main() -> u8 needs {
     std.sys.Process.ignore_sigpipe()
     try {
         let args = arguments(std.os.args())
+        if args.len() == 2 && args[0] == "--write-archive" {
+            let resource = std.json.decode<notation.Resource>(args[1]) ?? fail CliError.Failed("Invalid archive request from the TypeScript CLI.")
+            write_archive(resource, resource.params)?
+            return 0
+        }
         if args.contains("--help") || args.contains("-h") || args.get_cloned(0) is .Some("help") {
             print_line(USAGE.trim())
             return 0

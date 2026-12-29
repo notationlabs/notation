@@ -165,7 +165,28 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         return
     }
     if edits.contains("archive") {
-        notation.zip("archive", "sample.py")
+        notation.zip("archive", setting(edits, "source") ?? "sample.py")
+        return
+    }
+    if edits.contains("bootstrap") {
+        notation.Infra.add_function(notation.Function {
+            id: "example", path: "inventory.example", kind: "Lambda", resource: "lambda:example", needs: [],
+        })
+        let file = "lambda:example:zip"
+        notation.Infra.declare(notation.Resource {
+            id: file.clone(), kind: "std/fs/Zip", group: .Some(.{ kind: "Lambda", id: "example" }), params: Map.new(),
+        })
+        if edits.contains("archive-only") { return }
+        let params: Map<str, std.json.Value> = Map.new()
+        params.insert("PackageType", notation.value("Zip"))
+        params.insert("Role", notation.value("arn:aws:iam::123456789012:role/example"))
+        params.insert("Handler", notation.value("bootstrap"))
+        params.insert("Runtime", notation.value("provided.al2023"))
+        let architectures: Vec<str> = ["arm64"]
+        params.insert("Architectures", notation.value(architectures))
+        params.insert("CodeFilePath", notation.value(notation.output(file, "filePath")))
+        params.insert("CodeSha256", notation.value(notation.output(file, "fileSha256")))
+        notation.Infra.declare(notation.Resource { id: "lambda:example", kind: "aws/lambda/LambdaFunction", params, generated_name: true })
         return
     }
     if edits.contains("stateless-worker") {

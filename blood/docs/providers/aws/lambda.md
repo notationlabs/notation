@@ -158,6 +158,10 @@ HTTP handlers return a JSON-serializable value or a `notation.Response`. Errors 
 
 For SQS consumers, a failed invocation marks only that message as failed in `batchItemFailures`, so Lambda retries it without dropping valid messages from the same batch. For EventBridge rules and schedules, a failure causes Lambda to report the invocation as an error so EventBridge can apply the rule's retry policy.
 
+## Deployment size
+
+[Lambda limits](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) apply to the complete archive. Notation uploads directly, so keep the ZIP at or below 50 MiB and the uncompressed contents including layers under 250 MiB. A large executable can fit after compression. Allow memory on the build machine for the input and compressed data. During upload, the CLI also encodes the archive as base64 in JSON.
+
 ## External code
 
 Use `notation.aws.lambda()` to deploy handlers written in another language, prebuilt `.zip` archives, or Node [bundles](../../authoring/bundles.md). Paths are relative to your app directory:

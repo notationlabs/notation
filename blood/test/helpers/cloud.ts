@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isDeepStrictEqual } from "node:util";
@@ -103,6 +104,8 @@ const awsError = (type: string, message: string) =>
  * their text, so each message here is the one that the real API sends.
  */
 export class FakeCloud {
+  readonly lambdaUploads: Buffer[] = [];
+  #functionName = "";
   readonly sqs = new Map<string, Record<string, string>>();
   readonly deletedQueueUrls: string[] = [];
   readonly buses = new Set<string>();
@@ -318,6 +321,12 @@ export class FakeCloud {
     }
     const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
     const name = `${method} ${path}`;
+    if (host.startsWith("lambda.")) {
+      return {
+        request: { name, writes: method !== "GET" },
+        run: () => this.#lambda(name, body) ?? this.#missing(name),
+      };
+    }
     return {
       request: { name, writes: method !== "GET" },
       run: () =>
@@ -325,6 +334,43 @@ export class FakeCloud {
           ? this.#cloudflareCall(method, path, url.searchParams, incoming, body)
           : undefined) ?? this.#missing(`${host} ${name}`),
     };
+  }
+
+  #lambda(name: string, body: Buffer): Reply | undefined {
+    switch (name) {
+      case "POST /2015-03-31/functions":
+      case `PUT /2015-03-31/functions/${this.#functionName}/code`: {
+        const input = JSON.parse(body.toString());
+        if (input.FunctionName) {
+          this.#functionName = input.FunctionName;
+        }
+        const code = (input.Code ?? input).ZipFile;
+        this.lambdaUploads.push(Buffer.from(code, "base64"));
+        return json({});
+      }
+      case `GET /2015-03-31/functions/${this.#functionName}`: {
+        const bytes = this.lambdaUploads.at(-1);
+        if (!bytes) {
+          return json({ __type: "ResourceNotFoundException" }, 404);
+        }
+        return json({
+          Configuration: {
+            FunctionName: this.#functionName,
+            FunctionArn: `arn:aws:lambda:eu-west-2:123456789012:function:${this.#functionName}`,
+            Role: "arn:aws:iam::123456789012:role/example",
+            Handler: "bootstrap",
+            PackageType: "Zip",
+            Runtime: "provided.al2023",
+            Architectures: ["arm64"],
+            RevisionId: String(this.lambdaUploads.length),
+            State: "Active",
+            CodeSha256: createHash("sha256").update(bytes).digest("base64"),
+          },
+        });
+      }
+      case `GET /2020-06-30/functions/${this.#functionName}/code-signing-config`:
+        return json({});
+    }
   }
 
   #missing(name: string): Reply {

@@ -1,0 +1,22 @@
+namespace notation.cli
+
+test "a stale source or an invalid destination leaves existing files intact" {
+    provide { std.sys.MemFs } {
+        let resource = notation.Resource { id: "code", kind: "std/fs/Zip", params: Map.new() }
+        let params = notation.params(ZipParams {
+            source_file_path: "code.py", file_path: "code.py.zip",
+            source_sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("planned"))),
+        })
+        std.sys.write_text("code.py.zip", "prior")?
+        std.sys.write_text("code.py", "edited")?
+        let stale = try write_archive(resource, params)
+        assert stale is .Err(error) && error.message.contains("changed since the plan")
+        assert std.sys.Fs.read_text("code.py.zip")? == "prior"
+
+        std.sys.write_text("code.py", "planned")?
+        params.insert("filePath", notation.value("code.py"))
+        let unsafe = try write_archive(resource, params)
+        assert unsafe is .Err(error) && error.message.contains("cannot write")
+        assert std.sys.Fs.read_text("code.py")? == "planned"
+    }
+}

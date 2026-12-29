@@ -21,6 +21,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
         if (zip || resource.kind == "std/fs/File") && !resource.params.contains("sourceSha256")
             && resource.params.get_cloned(input) is .Some(value) && value.as_str() is .Some(path) {
             if zip { resource.params.insert("filePath", notation.value("$path.zip")) }
+            if lambda_archive(resource) { check_lambda_source(path)? }
             let bytes = std.sys.Fs.read(path) catch {
                 std.sys.IoError { .. } => fail EngineError { message: "Resource '${resource.id}' could not read '$path'. Check the path and read permissions, then run Notation from the project root." },
             }
@@ -99,7 +100,7 @@ priv fn write_blood_file(
         let _ = ask_program(program, literal(notation.value(request)))?
         return
     }
-    write_archive(resource.id, params)?
+    write_archive(resource, params)?
 }
 
 priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {

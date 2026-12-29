@@ -152,6 +152,7 @@ priv fn attach_code(
         }
         let program = "$BUILD_DIR/${function.id}/bootstrap"
         let zip = "$BUILD_DIR/${function.id}.zip"
+        check_lambda_source(program)?
         let bytes = std.sys.Fs.read(program) catch {
             std.sys.IoError { .. } => fail EngineError { message: "No $program. Run notation compile first." },
         }

@@ -1,15 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { bundle, type BundleOptions } from "@notation/build/resources";
@@ -83,17 +73,25 @@ export type Manifest = {
 };
 
 /** Read one built package. No module or config file is generated on disk. */
-export async function bloodDeployment(stage?: string): Promise<Deployment> {
+export async function bloodDeployment(
+  stage?: string,
+  bloodCli?: string,
+): Promise<Deployment> {
   const input: Buffer[] = [];
   for await (const chunk of process.stdin) {
     input.push(chunk);
   }
-  return fromBlood(JSON.parse(Buffer.concat(input).toString()), stage);
+  return fromBlood(
+    JSON.parse(Buffer.concat(input).toString()),
+    stage,
+    bloodCli,
+  );
 }
 
 export async function fromBlood(
   manifest: Manifest,
   stage?: string,
+  bloodCli?: string,
 ): Promise<Deployment> {
   setConfigFile("package.blood");
   const { app, state, stateless } = manifest;
@@ -117,7 +115,9 @@ export async function fromBlood(
     files: {},
     state: stateless ? false : state ? await bloodState(state) : "sqlite",
     declare: () =>
-      stateless ? declareStateless(manifest) : declareBloodGraph(manifest),
+      stateless
+        ? declareStateless(manifest)
+        : declareBloodGraph(manifest, bloodCli),
   };
 }
 
@@ -298,7 +298,7 @@ function bloodChecks(node: Declaration, stage: string): ParamChecks {
   return checks;
 }
 
-async function declareBloodGraph(manifest: Manifest) {
+async function declareBloodGraph(manifest: Manifest, bloodCli?: string) {
   const providers = new Set<string>();
   for (const { id, type, provider, driver } of manifest.resources) {
     if (driver) throw new Error(`${id} requires a stateless app`);
@@ -329,7 +329,8 @@ async function declareBloodGraph(manifest: Manifest) {
           );
         }
         return bloodZip(
-          id,
+          node,
+          bloodCli,
           `.notation/build/${name}/bootstrap`,
           `.notation/build/${name}.zip`,
         );
@@ -339,7 +340,7 @@ async function declareBloodGraph(manifest: Manifest) {
           `Archive '${id}' has no input file. Set sourceFilePath to a single file.`,
         );
       }
-      return bloodZip(id, params.sourceFilePath);
+      return bloodZip(node, bloodCli, params.sourceFilePath);
     }
     const Resource = registry.get(type);
     if (!Resource) throw new Error(`No installed provider exports ${type}`);
@@ -500,9 +501,10 @@ async function declareStateless(manifest: Manifest) {
 
 const run = promisify(execFile);
 
-/** Matches the native packager so an engine switch keeps the Lambda hash. */
+/** Ask the invoking Blood CLI to write the ZIP only when the engine applies a change. */
 function bloodZip(
-  id: string,
+  { id, type, group }: Declaration,
+  bloodCli: string | undefined,
   sourceFilePath: string,
   bootstrap?: string,
 ): BaseResource {
@@ -514,40 +516,23 @@ function bloodZip(
     filePath,
   });
   const build = async (params: fs.ZipSchema["CreateParams"]) => {
-    const bytes = await readFile(sourceFilePath).catch((cause) => {
+    if (!bloodCli) {
       throw new Error(
-        `Archive '${filePath}' could not read '${sourceFilePath}'. Check the path and read permissions.`,
-        { cause },
+        "Packaging a Blood archive requires the matching Blood CLI.",
       );
-    });
+    }
     if (
-      createHash("sha256").update(bytes).digest("hex") !==
-        params.sourceSha256 ||
       params.filePath !== filePath ||
       params.sourceFilePath !== sourceFilePath
     ) {
       throw new Error(
-        `The input or output of archive '${filePath}' changed since the plan. Check '${sourceFilePath}' and start a new deploy.`,
+        `The path of archive '${id}' changed since the plan. Start a new deploy.`,
       );
     }
-    const folder = await mkdtemp(resolve(dirname(filePath), ".notation-zip."));
-    try {
-      const input = join(folder, "input", basename(sourceFilePath));
-      await mkdir(dirname(input));
-      await writeFile(input, bytes);
-      await chmod(input, bootstrap ? 0o755 : 0o644);
-      await run("touch", ["-t", "198001010000", input]);
-      const output = join(folder, "out.zip");
-      await run("zip", ["-X", "-q", "-j", output, input]);
-      await rename(output, filePath);
-    } catch (cause) {
-      throw new Error(
-        `Could not package '${sourceFilePath}' into '${filePath}'. Check that touch and zip are on PATH and the output directory is writable.`,
-        { cause },
-      );
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
+    await run(bloodCli, [
+      "--write-archive",
+      JSON.stringify({ id, type, group, params }),
+    ]);
   };
   archive.create = build;
   archive.update = async (_key, _patch, params) => build(params);

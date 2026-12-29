@@ -110,7 +110,7 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood handles built-in credential sources and writers, SQLite and shared state, coordinator installation and upgrades, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+Blood handles built-in credential sources and writers, SQLite and shared state, coordinator installation and upgrades, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. Blood also packages single files and Lambda executables without external archiving tools. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
