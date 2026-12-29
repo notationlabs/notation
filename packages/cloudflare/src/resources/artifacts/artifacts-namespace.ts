@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
   values,
@@ -145,7 +149,7 @@ export const ArtifactsNamespace = artifactsNamespaceSchema.defineOperations({
       if (known?.kind === "not found") return;
       // Cloudflare refuses to delete a namespace that has repositories.
       if (known && "code" in known && known.code === "10202") {
-        throw new Error(
+        throw new ResourceDeletionRefusedError(
           `The Artifacts namespace ${key.Namespace} in the Cloudflare account ${key.AccountId} still has repositories, and Cloudflare deletes only an empty namespace. Delete its repositories, then try again.`,
           { cause: error },
         );

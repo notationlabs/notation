@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError, type ErrorEntry } from "@notation/blueprints-core";
 import { CloudflareError } from "@notation/blueprints-cloudflare";
 import type {
@@ -559,7 +563,7 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
       const known = matchError(error, access.deletePolicy);
       if (known?.kind === "not found") return;
       if (known?.code === "12132") {
-        throw new Error(
+        throw new ResourceDeletionRefusedError(
           `An Access application still uses the policy ${key.PolicyId} in the Cloudflare account ${key.AccountId}, and Cloudflare deletes only a policy that no application uses. Remove the policy from its applications, then try again.`,
           { cause: error },
         );

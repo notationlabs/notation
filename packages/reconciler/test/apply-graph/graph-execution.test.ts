@@ -312,6 +312,8 @@ describe("apply graph", () => {
       expect(calls).toEqual(
         gone ? ["delete rule"] : ["delete rule", "create rule"],
       );
+      expect(live.has("rule")).toBe(!gone);
+      expect(Boolean(await runtime.state.get("rule"))).toBe(!gone);
       expect(live.get("bus")?.path).toBe(gone ? undefined : "/");
       expect(Boolean((await runtime.state.get("bus"))?.pendingDelete)).toBe(
         gone,
