@@ -388,7 +388,10 @@ export async function* withDeploymentHold(
     const guarded = guardStep(step, lease);
     // The previous holder may have removed the last shared record.
     if (opts.state.checkLocalCopy) {
-      yield* guarded.run("notation:check-local-copy", opts.state.checkLocalCopy);
+      yield* guarded.run(
+        "notation:check-local-copy",
+        opts.state.checkLocalCopy,
+      );
     }
     yield* body(guarded);
   } catch (caught) {

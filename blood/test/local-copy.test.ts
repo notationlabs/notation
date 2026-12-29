@@ -49,6 +49,8 @@ describe.each(engines)("switching to shared state, with %s", (engine) => {
       );
       expect(stderr).toContain(".notation/workflows.db has 2 resources");
       expect(stderr).toContain("run notation destroy");
+      expect(stderr).toContain("--stage dev");
+      expect(stderr).toContain("--live");
     }
     expect(project.cloud.requests).toEqual([]);
     expect(project.records()).toEqual([]);

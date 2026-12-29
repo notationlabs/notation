@@ -46,8 +46,8 @@ If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Not
 Changing `state` does not move the records of your deployments. `plan`, `deploy`, `watch` and `destroy` stop if the shared store has no records of the stage and the local database on your machine has some. Without this check, a deploy would create every resource again. You can then do one of these:
 
 - **Keep the resources** – Remove the shared store from `notation.config.ts` and go on with the local database.
-- **Start again in the shared store** – Remove the shared store from the config, run `notation destroy`, add the store again and deploy. This deletes the resources and their data.
-- **Ignore an old database** – If the resources no longer exist, move `.notation/workflows.db` to another folder. The file can have records of other stages too.
+- **Start again in the shared store** – Remove the shared store from the config, run `notation destroy --stage <stage>` for the affected stage, add the store again and deploy. This deletes the resources and their data.
+- **Ignore an old database** – Move `.notation/workflows.db` aside only if none of its stages still manage live resources.
 
 If both have records of the stage, the command prints a warning and uses the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
 
