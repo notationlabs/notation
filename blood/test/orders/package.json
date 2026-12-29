@@ -1,16 +1,8 @@
 {
   "private": true,
-  "type": "module",
-  "name": "@acme/orders",
-  "dependencies": {
-    "@acme/billing": "*",
-    "@notation/aws": "*",
-    "@notation/cloudflare": "*",
-    "@notation/core": "*",
-    "@notation/resource": "*",
-    "@notation/std": "*"
-  },
-  "devDependencies": {
-    "@notation/cli": "*"
-  }
+  "name": "acme",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
 }

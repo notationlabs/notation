@@ -9,12 +9,15 @@ import {
   type RunOptions,
 } from "./project";
 
-const app = join(import.meta.dirname, "../orders");
+const workspace = join(import.meta.dirname, "../orders");
 const packages = join(import.meta.dirname, "../../../packages");
 
 export type Engine = "blood" | "typescript";
 
-/** The TypeScript app in `test/orders`, which has provider classes of its own. */
+/**
+ * The npm workspace in `test/orders`. It has a TypeScript app, and a package
+ * with the provider classes that the app uses.
+ */
 export class Orders implements AsyncDisposable {
   private constructor(
     readonly project: Project,
@@ -22,9 +25,9 @@ export class Orders implements AsyncDisposable {
   ) {}
 
   static async create(): Promise<Orders> {
-    const project = await Project.empty();
-    await cp(app, project.dir, { recursive: true });
-    await install(project.dir);
+    const project = await Project.empty(undefined, "apps/orders");
+    await cp(workspace, project.root, { recursive: true });
+    await install(project.root);
     return new Orders(project, await Billing.start());
   }
 
@@ -53,9 +56,9 @@ export class Orders implements AsyncDisposable {
     return JSON.parse(stdout).nodes;
   }
 
-  /** Changes the text of a file of the app. */
+  /** Changes the text of a file in the workspace. */
   async edit(file: string, from: string, to: string): Promise<void> {
-    const path = join(this.project.dir, file);
+    const path = join(this.project.root, file);
     const text = await readFile(path, "utf8");
     if (!text.includes(from)) throw new Error(`${file} doesn't have ${from}`);
     await writeFile(path, text.replace(from, to));
@@ -67,9 +70,10 @@ export class Orders implements AsyncDisposable {
   }
 }
 
-async function install(dir: string): Promise<void> {
+/** Installs every package in the root folder only, as npm does. */
+async function install(root: string): Promise<void> {
   const link = async (target: string, name: string) => {
-    const path = join(dir, "node_modules", name);
+    const path = join(root, "node_modules", name);
     await mkdir(dirname(path), { recursive: true });
     await symlink(target, path);
   };
@@ -85,6 +89,6 @@ async function install(dir: string): Promise<void> {
     await link(join(packages, name), `@notation/${name}`);
   }
   await link(join(packages, "core/node_modules/valibot"), "valibot");
-  await link(join(dir, "billing"), "@acme/billing");
+  await link(join(root, "packages/billing"), "@acme/billing");
   await link(inject("typescriptCli"), ".bin/notation");
 }

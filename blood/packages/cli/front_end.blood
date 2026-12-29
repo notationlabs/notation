@@ -112,12 +112,10 @@ pub enum AppSession {
     Apply
 }
 
-const NOTATION_JS: str = "node_modules/.bin/notation"
-
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, session: AppSession): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, session)?
+pub layer FrontEnd.TypeScript(move cli: str, move stage: Option<str>, mode: BuildMode, move config: str, session: AppSession): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(cli, stage, mode, config, session)?
     defer close_program(move program)
 
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
@@ -305,14 +303,14 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 }
 
 priv fn open_program(
-    stage: Option<str>, mode: BuildMode, config: str, session: AppSession,
+    cli: str, stage: Option<str>, mode: BuildMode, config: str, session: AppSession,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     let args = graph_args(stage, mode, config, session == .Apply)
     if session != .Graph {
         args.push("--providers")
         args.push(if session == .Apply { "apply" } else { "plan" })
     }
-    start_program(NOTATION_JS, move args)?
+    start_program(cli, move args)?
 }
 
 priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {

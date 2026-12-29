@@ -51,5 +51,14 @@ test "the command doesn't start another version of the package, and says how to 
         assert complaint(app, "0.1.0")?.contains("\n  pnpm add @notation/aws@$VERSION @notation/cli@$VERSION\n")
 
         assert complaint(app, VERSION)?.starts_with("could not run ")
+
+        // npm installs the packages of a workspace in its root folder.
+        std.sys.Fs.remove_tree("$app/node_modules")?
+        let _ = complaint(temp.path(), "0.1.0")?
+        assert update_packages("$app/node_modules/.bin/notation", "0.1.0")
+            == "pnpm add @notation/aws@$VERSION @notation/cli@$VERSION"
+        std.sys.Fs.make_dir_all("${temp.path()}/node_modules/.bin")?
+        std.sys.write_text("${temp.path()}/node_modules/.bin/notation", "")?
+        assert in_or_above("$app/", NOTATION_JS) == .Some("$app/../../node_modules/.bin/notation")
     }
 }

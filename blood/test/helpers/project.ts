@@ -113,14 +113,20 @@ export class Project {
   readonly cloud = new FakeCloud();
 
   private constructor(
+    /** The temporary folder that has the project. */
+    readonly root: string,
     readonly dir: string,
     readonly shared: SharedState | undefined,
   ) {}
 
-  static async empty(coordinator?: Coordinator): Promise<Project> {
-    const dir = await mkdtemp(join(tmpdir(), "notation-"));
+  /** `app` is the path of the project in its workspace, if it has one. */
+  static async empty(coordinator?: Coordinator, app = "."): Promise<Project> {
+    const root = await mkdtemp(join(tmpdir(), "notation-"));
+    const dir = join(root, app);
+    await mkdir(dir, { recursive: true });
     const object = await coordinator?.createObject();
     const project = new Project(
+      root,
       dir,
       coordinator &&
         object && {
@@ -172,7 +178,7 @@ export class Project {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.cloud.stop();
     await this.shared?.proxy.stop();
-    await rm(this.dir, { recursive: true, force: true });
+    await rm(this.root, { recursive: true, force: true });
   }
 
   /** The variables that every command gets. None is a real credential. */

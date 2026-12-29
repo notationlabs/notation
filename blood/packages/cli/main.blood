@@ -269,7 +269,7 @@ priv fn choose_output(mut request: Request) needs { std.sys.Stdio, std.sys.Env }
 }
 
 /// The deployment that the code declares.
-priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, EngineError } {
+priv fn declared() -> notation.Manifest needs { FrontEnd, std.sys.Fs } fails { CliError, EngineError } {
     let wanted = FrontEnd.manifest()?
     for resource in wanted.resources {
         if !resource.provider.is_empty() && kind_of(resource.kind, resource.params).is_some() {
@@ -281,6 +281,9 @@ priv fn declared() -> notation.Manifest needs { FrontEnd } fails { CliError, Eng
         fail .Failed("No stage given. Pass --stage, or set default_stage in notation.App")
     }
     check_name(wanted.stage, "stage")?
+    if wanted.typescript_cli == NOTATION_JS {
+        wanted.typescript_cli = installed_cli()
+    }
     wanted
 }
 
@@ -578,22 +581,23 @@ priv fn start(request: Request) needs {
     let ts = !blood_config(config) && (std.sys.Fs.exists(config) ?? false)
     let mode = request.build_mode()
     if ts {
-        require_typescript(NOTATION_JS, "Evaluating TypeScript config '$config'")?
+        let cli = installed_cli()
+        require_typescript(cli, "Evaluating TypeScript config '$config'")?
         if request.command is .DeployState {
             let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
             if stage is .Some(name) {
                 provision.push("--stage")
                 provision.push(name.clone())
             }
-            run_tool(NOTATION_JS, provision)?
+            run_tool(cli, provision)?
             return
         }
         if request.command is .Graph {
-            run_tool(NOTATION_JS, graph_args(stage, mode, config, false))?
+            run_tool(cli, graph_args(stage, mode, config, false))?
             return
         }
         if request.command is .Compile {
-            run_tool(NOTATION_JS, ["compile", "--config", config.clone()])?
+            run_tool(cli, ["compile", "--config", config.clone()])?
             return
         }
         if !request.live && !(request.command is .Viz) {
@@ -605,11 +609,11 @@ priv fn start(request: Request) needs {
             if request.command is .Plan | .Deploy {
                 args.push("--via-blood")
             }
-            run_tool(NOTATION_JS, args)?
+            run_tool(cli, args)?
             return
         }
         if request.command is .Watch {
-            watch_typescript(request.stage, config)?
+            watch_typescript(cli, request.stage, config)?
             return
         }
         if request.command is .Dashboard {
@@ -618,13 +622,13 @@ priv fn start(request: Request) needs {
                 command.push("--stage")
                 command.push(name.clone())
             }
-            run_tool(NOTATION_JS, command)?
+            run_tool(cli, command)?
             return
         }
         provide {
             notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
             Cloud.Live(notation.cloudflare.container_image.docker_paths()),
-            FrontEnd.TypeScript(move stage, mode, move config, request.session()),
+            FrontEnd.TypeScript(move cli, move stage, mode, move config, request.session()),
         } {
             once(request, declared()?, true)?
         }

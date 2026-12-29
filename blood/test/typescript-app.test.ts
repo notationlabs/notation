@@ -44,8 +44,12 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
       expect(decisions(await orders.plan(engine))).toEqual({});
       expect(decisions(await orders.plan(other))).toEqual({});
 
-      await orders.edit("infra/billing.ts", "seats: 5", "seats: 6");
-      await orders.edit("infra/billing.ts", '"partner"', '"reseller"');
+      await orders.edit("apps/orders/infra/billing.ts", "seats: 5", "seats: 6");
+      await orders.edit(
+        "apps/orders/infra/billing.ts",
+        '"partner"',
+        '"reseller"',
+      );
       const changed = {
         "plan:partner": "delete-orphan",
         "subscription:partner": "delete-orphan",
@@ -64,7 +68,7 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
       expect(decisions(await orders.plan(other))).toEqual({});
 
       // A class of the app refuses the delete.
-      await orders.edit("infra/billing.ts", '"enterprise", ', "");
+      await orders.edit("apps/orders/infra/billing.ts", '"enterprise", ', "");
       const before = [...billing.items.keys()];
       const refused = await orders.run(engine, ["deploy"]);
       expect(refused.code).toBe(1);
@@ -94,12 +98,16 @@ export const mail = new Mail(`;
     await using orders = await Orders.create();
     const { billing, project } = orders;
     await orders.edit(
-      "infra/messages.ts",
+      "apps/orders/infra/messages.ts",
       "export const mail = new queues.Queue(",
       custom,
     );
     await orders.ok("typescript", "deploy");
-    await orders.edit("infra/messages.ts", "orders-mail", "orders-post");
+    await orders.edit(
+      "apps/orders/infra/messages.ts",
+      "orders-mail",
+      "orders-post",
+    );
     const records = project.records();
     project.cloud.resetRequests();
     billing.reset();
@@ -126,7 +134,7 @@ export const mail = new Mail(`;
   test("stops the Blood engine for a class made with the same type", async () => {
     await using orders = await Orders.create();
     await orders.edit(
-      "billing/resources.js",
+      "packages/billing/resources.js",
       'type: "acme/billing/Plan"',
       'type: "cloudflare/kv/KVNamespace"',
     );
@@ -147,7 +155,11 @@ export const mail = new Mail(`;
       ...mail,
       provider: "@acme/billing/resources",
     });
-    await orders.edit("infra/main.ts", 'import "./messages.ts";\n', "");
+    await orders.edit(
+      "apps/orders/infra/main.ts",
+      'import "./messages.ts";\n',
+      "",
+    );
     project.cloud.resetRequests();
     for (const command of ["plan", "deploy", "destroy"]) {
       const { code, stderr } = await orders.run("blood", [command]);

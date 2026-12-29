@@ -43,17 +43,19 @@ priv fn read_json(file: str) -> std.json.Value needs { std.sys.Fs } {
 /// Updates every @notation package that the app installs at the same version.
 /// The others, such as @notation/durable, have versions of their own.
 priv fn update_packages(program: str, installed: str) -> str needs { std.sys.Fs } {
-    let app = if program.ends_with("node_modules/.bin/notation") {
-        program[0..program.len() - "node_modules/.bin/notation".len()].clone()
+    let app = if program.ends_with(NOTATION_JS) && !program.starts_with("../") {
+        program[0..program.len() - NOTATION_JS.len()].clone()
     } else {
+        // The command runs in the folder of the app.
         ""
     }
     let words: Vec<str> = [install_command(app)]
     let manifest = read_json("${app}package.json")
     for list in ["dependencies", "devDependencies"] {
         for (name, _) in entries(notation.members(notation.at(manifest, list))) {
-            let package = read_json("${app}node_modules/$name/package.json")
-            if name.starts_with("@notation/") && notation.at(package, "version").as_str() == .Some(installed.clone()) {
+            if !name.starts_with("@notation/") { continue }
+            let package = read_json(in_or_above(app, "node_modules/$name/package.json") ?? "")
+            if notation.at(package, "version").as_str() == .Some(installed.clone()) {
                 words.push("$name@$VERSION")
             }
         }
