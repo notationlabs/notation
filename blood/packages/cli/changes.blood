@@ -117,7 +117,10 @@ priv fn changes_of(resource: notation.Resource, wanted: notation.Manifest, recor
     }
     for name in names {
         let actual = change.observed.get_cloned(name)
-        let old = record.params.get_cloned(name)
+        // The interrupted request may already have changed the remote value.
+        let old: Option<std.json.Value> = if record.pending_update is .Some(update) && update.fields.contains(name) {
+            .Some(unknown())
+        } else { record.params.get_cloned(name) }
         let new = params.get_cloned(name)
         let drift = (change.decision == .DriftUpdate || change.decision == .DriftReplace)
             && actual.is_some() && (old == new || !has_unknown(new.clone() ?? .Null))
