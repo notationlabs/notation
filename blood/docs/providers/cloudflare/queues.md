@@ -188,7 +188,7 @@ Cloudflare refuses to delete a queue when any of these references exist:
 
 | Option | Description |
 | :--- | :--- |
-| `id` | Required resource ID in state |
+| `id` | Required resource ID in state, 1 to 64 bytes |
 | `name` | Required mutable queue name, unique in the account across jurisdictions |
 | `jurisdiction` | Optional immutable `QueueJurisdiction` for data residency |
 | `delivery_delay` | Optional delay in seconds before consumers receive new messages |
