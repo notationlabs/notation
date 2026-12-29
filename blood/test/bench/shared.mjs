@@ -250,80 +250,43 @@ function summarizeCloud(requests) {
 }
 
 function parseArgs(argv) {
-  const out = { bin: DEFAULT_BIN, delay: 50, json: false, concurrency: 10, breakdown: false };
+  const out = { bin: DEFAULT_BIN, delay: 50, json: false, concurrency: 10, breakdown: false, runs: 1 };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--bin") out.bin = resolve(argv[++i]);
     else if (argv[i] === "--delay") out.delay = Number(argv[++i]);
     else if (argv[i] === "--concurrency") out.concurrency = Number(argv[++i]);
+    else if (argv[i] === "--runs") out.runs = Number(argv[++i]);
     else if (argv[i] === "--json") out.json = true;
     else if (argv[i] === "--breakdown") out.breakdown = true;
   }
   return out;
 }
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  const dir = await mkdtemp(join(tmpdir(), "notation-shared-bench-"));
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+async function runOnce(opts, appDir, baseEnv) {
   const state = new BenchState(opts.delay);
   const cloud = new FakeCloud();
   cloud.delay = opts.delay;
-
+  await state.start();
+  await cloud.start();
+  const env = { ...baseEnv, FAKE_CLOUD: cloud.url, STATE_PROXY: state.proxyAddress };
   try {
-    const appDir = join(dir, "app");
-    await mkdir(join(appDir, "src"), { recursive: true });
-    await cp(join(ROOT, "blood/packages/notation"), join(appDir, "sdk"), {
-      recursive: true,
-      filter: (src) => !src.endsWith("_tests.blood"),
-    });
-    await writeFile(join(appDir, "sdk/package.blood"), 'Package { name: "notation" }\n');
-    const sources = appSources();
-    await writeFile(join(appDir, "workspace.blood"), sources.workspace);
-    await writeFile(join(appDir, "package.blood"), sources.pkg);
-    await writeFile(join(appDir, "src/main.blood"), sources.main);
-    await writeFile(join(appDir, "worker.mjs"), sources.worker);
-
-    await state.start();
-    await cloud.start();
-
-    const binDir = join(dir, ".bench-bin");
-    await mkdir(binDir);
-    await symlink(join(CURL_WRAPPER_DIR, "curl"), join(binDir, "curl"));
-    const realCurl = (await runCommand("which", ["curl"], appDir, process.env)).stdout.trim();
-    const baseEnv = {
-      ...process.env,
-      PATH: `${binDir}:${process.env.PATH}`,
-      REAL_CURL: realCurl,
-      FAKE_CLOUD: cloud.url,
-      STATE_PROXY: state.proxyAddress,
-      STATE_TOKEN: TOKEN,
-      NOTATION_TRACK_KEY: "bench-hmac-key",
-      API_KEY: "bench-secret-value",
-      AWS_REGION: "us-east-1",
-      AWS_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",
-      AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-      CLOUDFLARE_ACCOUNT_ID: "bench-account",
-      CLOUDFLARE_API_TOKEN: "bench-cf-token",
-      NOTATION_TYPESCRIPT_CLI: "",
-    };
-
-    // Warm the Blood compilation cache once before timing.
-    const compile = await runCommand(opts.bin, ["compile"], appDir, baseEnv);
-    if (compile.code !== 0) {
-      throw new Error(`compile failed (${compile.code}):\n${compile.stderr}`);
-    }
-
     const phases = [
       { name: "deploy1", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: {} },
       { name: "plan", args: ["plan", "--live", "--json"], env: {} },
       { name: "noop", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: {} },
       { name: "change1", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: { BENCH_CHANGE: "1" } },
     ];
-
     const results = [];
     for (const phase of phases) {
       state.resetCounts();
       cloud.resetRequests();
-      const res = await runCommand(opts.bin, phase.args, appDir, { ...baseEnv, ...phase.env });
+      const res = await runCommand(opts.bin, phase.args, appDir, { ...env, ...phase.env });
       if (res.code !== 0) {
         throw new Error(`${phase.name} failed (${res.code}):\n${res.stderr}\n${res.stdout.slice(0, 1000)}`);
       }
@@ -339,10 +302,8 @@ async function main() {
         if (nonNoop.length > 0) {
           throw new Error(`plan expected all noop, got ${nonNoop.length}: ${nonNoop[0].id}=${nonNoop[0].decision}`);
         }
-      } else {
-        if (state.recordCount !== 200) {
-          throw new Error(`${phase.name}: expected 200 state records, got ${state.recordCount}`);
-        }
+      } else if (state.recordCount !== 200) {
+        throw new Error(`${phase.name}: expected 200 state records, got ${state.recordCount}`);
       }
       const cloudSummary = summarizeCloud(cloud.requests);
       if (phase.name === "noop" && (cloudSummary.writes !== 0 || (state.ops.write ?? 0) !== 0)) {
@@ -366,6 +327,65 @@ async function main() {
         cloud_by_endpoint: cloudSummary.byKind,
       });
     }
+    return results;
+  } finally {
+    await state.stop();
+    await cloud.stop();
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const dir = await mkdtemp(join(tmpdir(), "notation-shared-bench-"));
+
+  try {
+    const appDir = join(dir, "app");
+    await mkdir(join(appDir, "src"), { recursive: true });
+    await cp(join(ROOT, "blood/packages/notation"), join(appDir, "sdk"), {
+      recursive: true,
+      filter: (src) => !src.endsWith("_tests.blood"),
+    });
+    await writeFile(join(appDir, "sdk/package.blood"), 'Package { name: "notation" }\n');
+    const sources = appSources();
+    await writeFile(join(appDir, "workspace.blood"), sources.workspace);
+    await writeFile(join(appDir, "package.blood"), sources.pkg);
+    await writeFile(join(appDir, "src/main.blood"), sources.main);
+    await writeFile(join(appDir, "worker.mjs"), sources.worker);
+
+    const binDir = join(dir, ".bench-bin");
+    await mkdir(binDir);
+    await symlink(join(CURL_WRAPPER_DIR, "curl"), join(binDir, "curl"));
+    const realCurl = (await runCommand("which", ["curl"], appDir, process.env)).stdout.trim();
+    const baseEnv = {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH}`,
+      REAL_CURL: realCurl,
+      STATE_TOKEN: TOKEN,
+      NOTATION_TRACK_KEY: "bench-hmac-key",
+      API_KEY: "bench-secret-value",
+      AWS_REGION: "us-east-1",
+      AWS_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",
+      AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      CLOUDFLARE_ACCOUNT_ID: "bench-account",
+      CLOUDFLARE_API_TOKEN: "bench-cf-token",
+      NOTATION_TYPESCRIPT_CLI: "",
+    };
+
+    // Warm the Blood compilation cache once before timing.
+    const compile = await runCommand(opts.bin, ["compile"], appDir, baseEnv);
+    if (compile.code !== 0) {
+      throw new Error(`compile failed (${compile.code}):\n${compile.stderr}`);
+    }
+
+    const trials = [];
+    for (let r = 0; r < opts.runs; r++) {
+      trials.push(await runOnce(opts, appDir, baseEnv));
+    }
+    const results = trials[0].map((first, i) => ({
+      ...first,
+      elapsed_ms: median(trials.map((t) => t[i].elapsed_ms)),
+      samples_ms: trials.map((t) => t[i].elapsed_ms),
+    }));
 
     if (opts.json) {
       console.log(JSON.stringify(results, null, 2));
@@ -378,8 +398,9 @@ async function main() {
         const ops = Object.entries(r.state_ops)
           .map(([k, v]) => `${k}=${v}`)
           .join(" ");
+        const samples = opts.runs > 1 ? `  [${r.samples_ms.join(", ")}]` : "";
         console.log(
-          `${r.phase.padEnd(9)} ${String(r.elapsed_ms).padStart(8)} ${String(r.total_requests).padStart(9)} ${String(r.state_requests).padStart(9)} ${String(r.cloud_requests).padStart(9)} ${String(r.cloud_reads).padStart(7)} ${String(r.cloud_writes).padStart(7)}  ${ops}`,
+          `${r.phase.padEnd(9)} ${String(r.elapsed_ms).padStart(8)} ${String(r.total_requests).padStart(9)} ${String(r.state_requests).padStart(9)} ${String(r.cloud_requests).padStart(9)} ${String(r.cloud_reads).padStart(7)} ${String(r.cloud_writes).padStart(7)}  ${ops}${samples}`,
         );
         if (opts.breakdown) {
           for (const [ep, count] of Object.entries(r.cloud_by_endpoint).sort((a, b) => b[1] - a[1])) {
@@ -389,8 +410,6 @@ async function main() {
       }
     }
   } finally {
-    await state.stop();
-    await cloud.stop();
     await rm(dir, { recursive: true, force: true });
   }
 }
