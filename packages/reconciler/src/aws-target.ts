@@ -122,7 +122,12 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   }
   const here = aws.filter(({ id }) => {
     const own = placesById.get(id)!;
-    return own.length > 0 && own.every((at) => at.region && isAt(at, current));
+    // Leave global resources until regional deletes are done. A split
+    // across accounts can still have several IAM roles at that point.
+    return (
+      own.length > 0 &&
+      own.every((at) => (at.region || !regions.size) && isAt(at, current))
+    );
   });
   // A replacement can straddle two targets. Remove its old instances
   // first so the current record and its recovery status stay intact.
@@ -145,7 +150,7 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
 
   const unknown = aws.filter(({ id, type }) => {
     if (placesById.get(id)!.length > 0) return false;
-    if (isGlobal(type)) return accounts.size === 0;
+    if (isGlobal(type)) return accounts.size !== 1;
     return split || regions.size === 0;
   });
   if (unknown.length > 0 && current.accountId && !check.confirmed) {
@@ -344,8 +349,8 @@ function splitStage(check: AwsTargetCheck, placesById: Map<string, Place[]>) {
   const { deploymentId, operation, current } = check;
   const problem =
     operation === "destroy"
-      ? `None of them can be deleted from ${format(current)}. Run notation destroy once in each place that has a region.`
-      : `Notation can't ${operation} it. Run notation destroy once in each place that has a region, and then deploy again.`;
+      ? `None of them can be deleted from ${format(current)}. Run notation destroy in each listed account and region, starting with retired instances.`
+      : `Notation can't ${operation} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again.`;
   return new AwsTargetError(
     `${deploymentId} has AWS resources in more than one place.\n${listPlaces(placesById)}\n${problem} Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
   );

@@ -185,7 +185,7 @@ describe("a stage in two places", () => {
         "  111111111111: role",
         "  111111111111/eu-west-2: queue",
         "  111111111111/us-east-1: bus",
-        `Notation can't ${name} it. Run notation destroy once in each place that has a region, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
+        `Notation can't ${name} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
       ].join("\n"),
     );
   });
@@ -271,4 +271,15 @@ describe("the requests of a check", () => {
     awsTarget.mockResolvedValue(undefined);
     expect((await checkAwsStage(opts, "deploy")).save).toEqual(west);
   });
+});
+
+it("can finish destroying roles left in two accounts", () => {
+  const records = [role(west), { ...role(other), id: "other" }];
+  expect(check("destroy", { records })).toEqual({ keep: ["other"] });
+  expect(check("destroy", { records, current: other })).toEqual({
+    keep: ["role"],
+  });
+  expect(refusal("destroy", { records: [...records, policy] }).confirm).toBe(
+    "111111111111/eu-west-2",
+  );
 });

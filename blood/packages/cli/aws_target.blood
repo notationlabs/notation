@@ -108,7 +108,7 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
         let regional = elsewhere.find({ place => !place.home.is_empty() })
         fail wrong_target(check, regional ?? elsewhere[0].clone())
     }
-    let here = [record.id.clone() for record in located if record.is_here(current)]
+    let here = [record.id.clone() for record in located if record.is_here(current, regions.is_empty())]
     let stage = AwsStage {}
     // Remove the old instances first when the replacement lives elsewhere.
     if split && check.operation == .Destroy {
@@ -129,7 +129,7 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
     let unknown = [
         record.id.clone() for record in located
         if record.places.is_empty()
-            && (if record.global { accounts.is_empty() } else { split || regions.is_empty() })
+            && (if record.global { accounts.len() != 1 } else { split || regions.is_empty() })
     ]
     if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
         fail unknown_target(check, unknown)
@@ -275,9 +275,10 @@ priv fn Place.text(place: Place) -> str {
 }
 
 /// Whether destroy can delete every instance of the record from here.
-priv fn Located.is_here(record: Located, current: Place) -> bool {
+/// Leave IAM for last, even when roles in several accounts remain.
+priv fn Located.is_here(record: Located, current: Place, only_global: bool) -> bool {
     !record.places.is_empty()
-        && !record.places.any({ place => place.home.is_empty() || !place.is_at(current) })
+        && !record.places.any({ place => (!only_global && place.home.is_empty()) || !place.is_at(current) })
 }
 
 priv fn distinct(names: Vec<str>) -> Vec<str> {
@@ -314,8 +315,8 @@ priv fn wrong_target(check: AwsCheck, place: Place) -> TargetError {
 
 priv fn split_stage(check: AwsCheck, located: Vec<Located>) -> TargetError {
     let problem = match check.operation {
-        .Destroy => "None of them can be deleted from ${check.current.text()}. Run notation destroy once in each place that has a region.",
-        operation => "Notation can't ${if operation == .Plan { "plan" } else { "deploy" }} it. Run notation destroy once in each place that has a region, and then deploy again.",
+        .Destroy => "None of them can be deleted from ${check.current.text()}. Run notation destroy in each listed account and region, starting with retired instances.",
+        operation => "Notation can't ${if operation == .Plan { "plan" } else { "deploy" }} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again.",
     }
     TargetError {
         message: "${check.deployment} has AWS resources in more than one place.\n${list_places(located)}\n$problem Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.",
