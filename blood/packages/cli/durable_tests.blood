@@ -8,6 +8,13 @@ test "a literal tag survives SQLite and a round trip through the provider" {
     assert notation.same(plain(from_durable(to_durable(wire))), input)
 }
 
+test "plan JSON omits undefined fields and keeps array positions and literal tags" {
+    let wire = std.json.Value.parse(r#"{"missing":{"$type":"undefined"},"detail":{"absent":{"$type":"undefined"},"items":[{"$type":"undefined"},{"$type":"object","value":{"$type":"undefined"}}]}}"#)?
+    let shown = notation.value(plain_fields(notation.members(wire)))
+    let expected = std.json.Value.parse(r#"{"detail":{"items":[null,{"$type":"undefined"}]}}"#)?
+    assert notation.same(shown, expected)
+}
+
 test "AWS dates stay dates and only undefined members disappear" {
     let date = (try notation.aws.date_value("2026-12-24T12:26:21.987654+01:00")).ok() ?? .Null
     let values: Map<str, std.json.Value> = Map.new()
@@ -15,4 +22,51 @@ test "AWS dates stay dates and only undefined members disappear" {
     values.insert("missing", (try std.json.Value.parse(r#"{"$type":"undefined"}"#)).ok() ?? .Null)
     let result = from_durable(to_durable(notation.value(values)))
     assert result.encode() == r#"{"created":{"$type":"date","value":"2026-12-24T11:26:21.987Z"}}"#
+}
+
+test "record fields keep undefined values while optional metadata can be undefined" {
+    let missing = std.json.Value.parse(r#"{"$type":"undefined"}"#)?
+    let fields = one_param("missing", missing)
+    let record = test_record("queue", 1)
+    record.config = fields.clone()
+    record.params = fields.clone()
+    record.output = fields.clone()
+    let wire = notation.members(notation.value(record))
+    wire.insert("pendingUpdate", missing.clone())
+    wire.insert("needsRead", missing.clone())
+    wire.insert("driver", missing.clone())
+    let saved = read_record(notation.value(wire).encode())?
+    assert saved.pending_update.is_none()
+    assert !saved.needs_read
+    let result = to_durable(record_value(saved))
+    assert notation.at(result, "config.missing") == missing
+    assert notation.at(result, "params.missing") == missing
+    assert notation.at(result, "output.missing") == missing
+    assert notation.at(result, "driver") == missing
+}
+
+test "a driver can name fields $$type and extra on the record and on a retired instance" {
+    let record = notation.members(notation.value(test_record("queue", 1)))
+    record.insert("$$type", notation.value("date"))
+    record.insert("extra", notation.value("current"))
+    let old = std.json.Value.parse(r#"{"$type":"object","value":{"$type":"object","extra":7,"params":{},"config":{},"output":{},"dependsOn":[],"retiredAt":"then"}}"#)?
+    let retired: Vec<std.json.Value> = [old]
+    record.insert("retired", notation.value(retired))
+    let wire = literal_object(notation.value(record))
+    let saved = decode_record(wire)?
+    assert notation.same(record_value(saved), wire)
+}
+
+test "changes visit literal tag fields and distinguish undefined from null" {
+    let value = std.json.Value.parse(r#"{"$type":"object","value":{"$type":"object","value":[{"$type":"undefined"},null]}}"#)?
+    let changes: Vec<ParamChange> = []
+    change_at(mut changes, "offer", "state", .Some(absent_value()), .Some(value.clone()), .None)
+    assert changes.len() == 2
+    assert changes[0].field == "offer.$$type" && changes[0].before.is_none()
+    assert changes[0].after == .Some(notation.value("object"))
+    assert changes[1].field == "offer.value.1" && changes[1].after == .Some(.Null)
+
+    let detail = notation.value(one_param("missing", absent_value()))
+    change_at(mut changes, "detail", "state", .Some(detail), .Some(unknown()), .None)
+    assert changes[2].before == .Some(std.json.Value.parse(r#"{"missing":null}"#)?)
 }

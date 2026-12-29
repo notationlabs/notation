@@ -1,9 +1,19 @@
+import type { StateNode } from "@notation/state";
+import { keptElsewhere } from "../aws-target";
 import { destruction } from "../destroy-plan";
-import { ApprovedCopies, checkApproval, reviewedCopies } from "../approval";
+import {
+  ApprovedCopies,
+  checkApproval,
+  reviewedCopies,
+  type ReviewSnapshot,
+} from "../approval";
 import { resolveRecordClass } from "../resource-registry";
+import { heldAwsTarget, saveAwsTarget } from "./aws-target";
 import { withDeploymentHold, upgradeResourceIds } from "./deployment-hold";
+import { continueOldRun } from "./old-run";
 import {
   deleteResource,
+  deleteRetiredOf,
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
@@ -51,6 +61,9 @@ import type { DurableStep } from "./sdk";
  * A delete that fails blocks the deletes of the records it depends on. Every
  * other delete runs, and destroy then throws for every failure and every
  * blocked record.
+ *
+ * When the AWS records are in several places, destroy deletes only those at
+ * the current target, and then throws with the places that are left.
  */
 export async function* destroy(
   step: DurableStep,
@@ -58,12 +71,34 @@ export async function* destroy(
 ): AsyncGenerator<any, void, any> {
   yield* withDeploymentHold(step, opts, async function* (step) {
     const scope = scopeStep(step, "notation:orphans");
-    const snapshot = yield* scope.run("list", () =>
+    // v0.40 recorded an array here.
+    const listed: ReviewSnapshot | StateNode[] = yield* scope.run("list", () =>
       opts.state.reviewSnapshot(),
     );
+    if (Array.isArray(listed)) {
+      const continued = yield* continueOldRun(
+        step,
+        opts,
+        "destroy",
+        async function* (step, opts) {
+          yield* deleteAll(step, opts, destruction(opts, listed));
+        },
+      );
+      if (continued) return;
+      throw new Error(
+        "Another run changed the state of this destroy. This version has changed nothing. Run notation destroy again.",
+      );
+    }
+    const snapshot = listed;
     const persisted = snapshot.records;
-    const { plan, graph, warnings, resourceById, recordById, registry } =
-      destruction(opts, persisted);
+    const { save, keep: elsewhere } = yield* heldAwsTarget(
+      step,
+      opts,
+      "destroy",
+      persisted,
+    );
+    const planned = destruction(opts, persisted, elsewhere);
+    const { plan, recordById, registry } = planned;
     const reviewed = reviewedCopies(
       "destroy",
       opts.state.deploymentId,
@@ -76,39 +111,74 @@ export async function* destroy(
       ...opts,
       approvedCopies: new ApprovedCopies(checkApproval(opts, reviewed)),
     };
+    yield* saveAwsTarget(step, opts, save);
     yield* upgradeResourceIds(step, opts);
-    for (const { node, keptDependencies } of warnings) {
-      yield* warnUnregistered(scope, opts, node, keptDependencies, "destroy");
+    for (const id of Object.keys(elsewhere)) opts.reporter?.keep(id);
+    yield* deleteAll(step, checked, planned);
+    for (const [id, indexes] of Object.entries(elsewhere)) {
+      if (!indexes.length) continue;
+      const node = recordById.get(id)!;
+      const Resource = resolveRecordClass(registry, node);
+      if (!Resource) throw new Error(`No provider for ${node.type} of ${id}`);
+      yield* deleteRetiredOf(
+        scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
+        checked,
+        instantiateRecord(Resource, node),
+        Resource,
+        indexes,
+      );
     }
+    if (Object.keys(elsewhere).length) {
+      throw keptElsewhere(
+        opts.state.deploymentId,
+        (await opts.state.values()).filter(({ id }) =>
+          Object.hasOwn(elsewhere, id),
+        ),
+        await opts.state.awsTarget(),
+      );
+    }
+  });
+}
 
-    const outcomes = yield* runDeleteGraph(
-      step,
-      checked,
-      graph,
-      async function* (id) {
-        const resource = resourceById.get(id);
-        if (resource) {
-          yield* deleteResource(
-            scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
-            resource,
-            checked,
-            "destroy",
-          );
-          return;
-        }
-        const node = recordById.get(id)!;
+/** The deletes of `destruction`, and its warnings. */
+async function* deleteAll(
+  step: DurableStep,
+  opts: DurableWorkflowOptions,
+  planned: ReturnType<typeof destruction>,
+): AsyncGenerator<any, void, any> {
+  const scope = scopeStep(step, "notation:orphans");
+  const { graph, warnings, resourceById, recordById, registry } = planned;
+  for (const { node, keptDependencies } of warnings) {
+    yield* warnUnregistered(scope, opts, node, keptDependencies, "destroy");
+  }
+
+  const outcomes = yield* runDeleteGraph(
+    step,
+    opts,
+    graph,
+    async function* (id) {
+      const resource = resourceById.get(id);
+      if (resource) {
         yield* deleteResource(
-          scope.scope(encodeURIComponent(id)),
-          instantiateRecord(resolveRecordClass(registry, node)!, node),
-          checked,
+          scopeStep(step, `notation:destroy:${encodeURIComponent(id)}`),
+          resource,
+          opts,
           "destroy",
         );
-      },
-    );
-    throwIfFailed(
-      outcomes,
-      "destroy",
-      "a resource that depends on them was not deleted",
-    );
-  });
+        return;
+      }
+      const node = recordById.get(id)!;
+      yield* deleteResource(
+        scope.scope(encodeURIComponent(id)),
+        instantiateRecord(resolveRecordClass(registry, node)!, node),
+        opts,
+        "destroy",
+      );
+    },
+  );
+  throwIfFailed(
+    outcomes,
+    "destroy",
+    "a resource that depends on them was not deleted",
+  );
 }

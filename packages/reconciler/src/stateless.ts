@@ -1,4 +1,5 @@
 import type { RunReporter } from "./run";
+import type { ReconcilerEvent } from "./events";
 import { randomUUID } from "node:crypto";
 import {
   isCredentialSource,
@@ -30,6 +31,16 @@ import { retryPending, runPendingOperation, reportWait } from "./operations";
 import { canPrefetch, prefetchedFor, prefetchSources } from "./prefetch";
 import { createStepRunner, runOperation } from "./step-runner";
 
+/**
+ * Whether a stateless deploy is about to change something. It decides on each
+ * change just before it makes it. A deploy with state decides much earlier.
+ */
+export function isStatelessChange(event: ReconcilerEvent): boolean {
+  return (
+    event.event === "reconciler.deploy.decision" && event.decision !== "noop"
+  );
+}
+
 export async function deployStateless(
   resources: BaseResource[],
   scope: NameScope,
@@ -39,7 +50,12 @@ export async function deployStateless(
   return statelessRun(scope).deploy(resources, emit, reporter);
 }
 
-export function statelessRun(scope: NameScope) {
+type NativeSources = {
+  ids: Set<string>;
+  ask: (question: unknown) => Promise<string>;
+};
+
+export function statelessRun(scope: NameScope, native?: NativeSources) {
   const executionId = randomUUID();
   const values = new Map<string, unknown>();
   const prepared = new Set<BaseCredentialSource>();
@@ -79,12 +95,10 @@ export function statelessRun(scope: NameScope) {
 
     const params = await resource.getParams();
     await validateParams(resource, params, "deploy");
-    const { result } = await readSource(
-      resource,
-      params,
-      sourceContext(resource),
-      undefined,
-    );
+    const result = native?.ids.has(resource.id)
+      ? { revision: await native.ask({ read: resource.id }) }
+      : (await readSource(resource, params, sourceContext(resource), undefined))
+          .result;
     resource.setOutput(
       decideSource(resource, undefined, params, result).output,
     );
@@ -97,10 +111,15 @@ export function statelessRun(scope: NameScope) {
     version: string,
   ) {
     if (!values.has(version)) {
-      const value = await source.loadCredential(
-        sourceState(source, source.output),
-        sourceContext(source),
-      );
+      const value = native?.ids.has(source.id)
+        ? await native.ask({
+            load: source.id,
+            revision: sourceState(source, source.output)?.revision,
+          })
+        : await source.loadCredential(
+            sourceState(source, source.output),
+            sourceContext(source),
+          );
       recordSecretStrings(value);
       await validateValues(source, { [name]: value }, "load");
       values.set(version, value);
@@ -212,6 +231,7 @@ export function statelessRun(scope: NameScope) {
       .filter(canPrefetch)
       .filter(
         (source) =>
+          !native?.ids.has(source.id) &&
           statelessDriver(source) === "source" &&
           !writerInputs.has(source) &&
           !prepared.has(source),
@@ -361,7 +381,26 @@ export function statelessRun(scope: NameScope) {
         }
 
         try {
-          if (generate) {
+          if (native?.ids.has(id)) {
+            let decision = await native.ask({ write: id });
+            if (decision === "input" && deploy.input) {
+              const input = await loadRef(deploy.input);
+              if (typeof input !== "string") {
+                throw new Error(
+                  `The input to writer '${id}' is not a string. Choose a source that returns a string.`,
+                );
+              }
+              decision = await native.ask({ input });
+            }
+            if (decision === "create" || decision === "update") {
+              await report(decision);
+              changed = true;
+            } else if (decision !== "noop") {
+              throw new Error(
+                `Blood returned no write decision for '${id}'. Check that both CLI versions match.`,
+              );
+            }
+          } else if (generate) {
             await deploy.initialise(context, generate);
           } else {
             await deploy.write(context, async () => {

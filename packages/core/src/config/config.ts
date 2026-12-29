@@ -29,6 +29,18 @@ export type ManagedStateStore = {
 export type RemoteStateStore =
   { url: string; token: CredentialRef<string> } | ManagedStateStore;
 
+/** Checks the token before publishing it or putting it in an HTTP header. */
+export function stateToken(value: unknown) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error("The state token must be a non-empty string");
+  }
+
+  if (/[\r\n]/.test(value)) {
+    throw new Error("The state token must be a single line.");
+  }
+  return value;
+}
+
 export function stateTokenRef({ token }: RemoteStateStore) {
   return isCredentialRef(token) ? token : token.credentials.value;
 }

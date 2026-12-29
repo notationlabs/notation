@@ -1,6 +1,6 @@
 # notation deploy
 
-Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. If a deploy stops partway through, running it again skips resources that already finished.
+Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. After an interruption, a stateful deploy plans again from the saved records. Check [unfinished creates](../core/recovery.md#unfinished-creates) before retrying.
 
 ## Usage
 
@@ -11,9 +11,9 @@ notation plan --stage prod --live
 notation deploy --stage prod --live
 ```
 
-Without `--live`, Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
+Without `--live`, stateful Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
 
-On a first live deploy with a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
+For an unpinned [managed store](../core/state.md#managed-cloudflare-store), `deploy --live` can create the Worker. In an interactive terminal outside CI, pretty mode asks for confirmation. Pin the printed URL in `SharedState`. Only [`state deploy --live`](./state-deploy.md#upgrade-the-runtime) upgrades the coordinator.
 
 ```text [Terminal]
 ? Connect to the state store orders-state, or create it if it's missing?
@@ -98,6 +98,7 @@ Some replaces only turn out to be necessary during the deploy, for example when 
 | `--override-loss-protection <id>` | Allows a replace that the resource's class refuses |
 | `--credential <id>.<credential>@<hash>=<var>` | Takes a credential from the environment variable `<var>` |
 | `--concurrency <count>` | Sets how many resources deploy changes at once (default `10`) |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 [CLI Flags](../reference/cli-flags.md) has the exact syntax.
 
@@ -120,7 +121,7 @@ Pass `--no-drift-detection` to skip live `read` checks for resources whose desir
 notation deploy --stage prod --live --no-drift-detection
 ```
 
-Deploy still creates missing resources, applies parameter updates, reads newly created resources to confirm required outputs, and refreshes credential sources.
+Deploy still applies parameter changes, reads new resources to confirm required outputs and refreshes credential sources. It also finishes pending reads and checks [interrupted deletes](../core/recovery.md#interrupted-deletes). It can miss an out-of-band deletion until you enable drift detection again.
 
 ## Interrupted deploys
 
@@ -130,15 +131,7 @@ If a deploy stops partway through, run the same command again:
 notation deploy --stage prod --live
 ```
 
-The new deploy skips finished resources and attempts to recover interrupted creates when the provider supports lookup. How soon a re-run can acquire the stage lock depends on how the previous run ended:
-
-| How the deploy stopped | When a re-run starts |
-| :--- | :--- |
-| Ctrl-C or `SIGTERM` | Immediately once the process releases the hold on exit |
-| Crash or power loss | Within 60 seconds when the hold lease expires |
-| Failed with an error | Immediately after resolving the cause |
-
-With SQLite state, if another process still holds the lock, Deploy exits immediately with code `1` and reports `Another deploy of <app>:<stage> is running. Run the command again when it has finished.` Never delete the state database to clear a lock – doing so erases recovery records. See [Recovery](../core/recovery.md) for how unfinished creates and updates are handled.
+If another run still owns the [deployment lock](../core/recovery.md#deployment-holds), the Blood engine exits with code `1`. After a crash, allow up to 60 seconds for the lease to expire. Check [unfinished creates](../core/recovery.md#unfinished-creates) before retrying.
 
 ## Request a replacement
 
@@ -165,7 +158,9 @@ Whether triggered by `--replace` or an immutable parameter change, Deploy replac
 - **Create-first** – Creates the replacement first, updates dependents, and deletes the retired instance at the end of the deploy.
 - **Delete-first** – Deletes blocking dependents and the current instance before creating the replacement.
 
-Resources with generated physical names replace create-first. So do resources with `create_first`, such as a KV value, when a changed parameter forces the replacement. With only `--replace`, their key stays the same, so they replace delete-first, as do all others.
+A generated physical name lets Notation create the replacement first, even with `--replace`. For a type without a generated name, `create_first` allows creation first only when a parameter forces the replacement. For example, changing a KV key creates the new key first. Forcing replacement at the same key deletes the old value first, even if you also edit the value.
+
+**Check access to credentials before replacing a resource.** An update can reuse an unchanged binding. A new instance needs its value again. The same applies to each dependent that Notation must delete and recreate. See [Credentials for replacements](../core/secrets.md#credentials-for-replacements).
 
 ### Loss protection
 
@@ -244,17 +239,15 @@ When `notation.App` sets `stateless: true`, `notation deploy --live` runs each s
 notation deploy --stage prod --live
 ```
 
-Stateless deploys differ from stateful deploys:
+The Blood engine supports files, bundles, credential sources and writers, KV namespaces and string values, [Workers](../providers/cloudflare/workers.md#stateless-workers) and their `workers.dev` routes. See [when Node.js is needed](./overview.md#nodejs-companion-features).
 
-- **No state store or lock** – Deploy writes no SQLite database and takes no stage hold. Run only one deploy at a time against the same targets.
-- **Removed resources stay live** – Removing a declaration from code does not delete the resource at the provider.
-- **Unsupported flags** – Passing `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, or `--concurrency` exits with usage error code `2`.
+Run a single writer per destination. Removing a declaration leaves the resource in place. See [stateless mode](../reference/project-config.md#stateless-mode) for supported commands and flags.
 
 ## Exit codes
 
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything is deployed |
-| `1` | The deploy failed, and may have changed something |
+| `1` | The deploy failed, and may have changed something. This includes a deploy that created the state store before it stopped |
 | `2` | The deploy stopped before it changed anything |
 | `3` | The deploy needs approval, and changed nothing |

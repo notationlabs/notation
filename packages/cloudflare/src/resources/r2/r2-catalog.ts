@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import {
   resource,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   type OutputRef,
 } from "@notation/resource";
@@ -228,7 +229,7 @@ export const R2Catalog = r2CatalogSchema
         const known = matchError(error, r2.deleteCatalog);
         if (known?.kind === "not found") return;
         if (known?.code === "10409") {
-          throw new Error(
+          throw new ResourceDeletionRefusedError(
             `The catalog of the bucket ${key.BucketName} in the Cloudflare account ${key.AccountId} still has namespaces or tables, and deploy deletes only an empty catalog. Drop its tables and namespaces with an Iceberg client, then try again.`,
             { cause: error },
           );

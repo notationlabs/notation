@@ -14,4 +14,6 @@ The first deploy or destroy renames the IDs in the state. It doesn't change or r
 
 Use the new IDs in `--replace`, `--credential` and `--override-loss-protection`, and in scripts that read JSON output.
 
-If you run your own dispatcher with the embedded runtime, let the workers of the old version finish before you upgrade. This version can't continue an execution that an earlier version started. It stops that execution before it changes any resource, and the next deploy finishes the work. `notation deploy`, `deployApp` and `destroyApp` always start a new execution, so this doesn't affect them.
+If you share state, update the CLI on every machine and CI job before the first deploy with this version.
+
+If you run your own dispatcher with the embedded runtime, a worker on this version can continue an execution that version 0.40 started. See the note about that.

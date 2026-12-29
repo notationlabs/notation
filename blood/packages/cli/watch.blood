@@ -4,7 +4,7 @@ namespace notation.cli
 
 /// The TypeScript compiler watches its bundle inputs, including imports from
 /// linked packages. It runs this executable on each successful build.
-priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError, CliError } {
+priv fn watch_typescript(cli: str, stage: Option<str>, config: str) needs { std.sys.Process, std.sys.Fs } fails { EngineError, CliError } {
     let executable = std.sys.Process.self_path() catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not find the Blood CLI" },
     }
@@ -13,7 +13,7 @@ priv fn watch_typescript(stage: Option<str>, config: str) needs { std.sys.Proces
         args.push("--stage")
         args.push(name.clone())
     }
-    run_tool(NOTATION_JS, args)?
+    run_tool(cli, args)?
 }
 
 @derive(std.Json)
@@ -32,7 +32,7 @@ priv struct PackageSource {
 /// different app must not redeploy this one.
 priv fn watch_paths() -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { EngineError } {
     let app = notation.host.package_name() ?? fail EngineError { message: "package.blood has no name" }
-    let root = command("pwd", [])?.trim()
+    let root = working_directory()?
     while !(std.sys.Fs.exists("$root/workspace.blood") ?? false) {
         let parent = std.path.parent(root) ?? return ["."]
         if parent == root {
@@ -73,8 +73,9 @@ priv fn watch_refusal(request: Request, stage: str, losses: Vec<(str, str)>) nee
 }
 
 priv fn watch_heading(s: Screen, files: Vec<str>) needs { Progress, std.sys.Process } fails { EngineError } {
-    let time = command("date", ["+%H:%M:%S"])?.trim()
-    let text = s.bold(time)
+    // Only `date` knows the time zone. Watch can do without the time.
+    let time = command("date", ["+%H:%M:%S"]) ?? ""
+    let text = s.bold(time.trim())
     if !files.is_empty() {
         text.push("  ${std.text.join(files.slice(0, std.num.min(files.len(), 3)), ", ")}")
         if files.len() > 3 { text.push(" and ${files.len() - 3} more") }
@@ -83,11 +84,11 @@ priv fn watch_heading(s: Screen, files: Vec<str>) needs { Progress, std.sys.Proc
 }
 
 priv fn watch_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let watcher = watch.Watch.open(watch.Config {
         ignore: [".*", "node_modules", "dist", "*.zip"],
-        coalesce_ms: 200,
+        coalesce_ms: 50,
         gitignore: true,
     }) catch { std.sys.IoError { .. } => fail .Failed("Could not open a file watcher") }
     defer (move watcher).close()
@@ -97,7 +98,7 @@ priv fn watch_app(request: Request) needs {
         }
     }
     let initial: Option<notation.Manifest> = .None
-    let root = "${command("pwd", [])?.trim()}/"
+    let root = "${working_directory()?}/"
     let idle = "Watching for changes, Ctrl-C to stop"
     let logged = false
     let files: Vec<str> = []
@@ -105,10 +106,15 @@ priv fn watch_app(request: Request) needs {
         watch_heading(request.screen, files)?
         files = []
         let app: Option<notation.Manifest> = try {
-            .Some(declared()?)
+            .Some(blood_declarations(request)?)
         } catch {
             CliError.Failed(message) | CliError.Usage(message) => { print_problem(message); .None },
-            EngineError { message, fix, command, .. } => { print_problem(problem(message, fix, command)); .None },
+            EngineError { message, fix, command, stop, .. } => {
+                // An edit can't install the tools that are missing.
+                if stop && initial.is_none() { fail EngineError { message, fix, command, stop } }
+                print_problem(problem(message, fix, command))
+                .None
+            },
             _ => ?,
         }
         if app is .Some(wanted) {
@@ -123,7 +129,7 @@ priv fn watch_app(request: Request) needs {
                 logged = false
             }
             try {
-                once(request, wanted)?
+                once(request, wanted, false)?
             } catch {
                 CliError.Failed(message) | CliError.Usage(message) => print_problem(message),
                 EngineError { message, fix, command, .. } => print_problem(problem(message, fix, command)),

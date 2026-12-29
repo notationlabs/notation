@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -16,18 +13,16 @@ const Pattern = "example.com/api/*";
 
 type Route = { id: string; pattern: string; script: string | null };
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 /** The routes of the fake zone, by ID. */
 let routes: Map<string, Route>;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-routes-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   routes = new Map();
   executions = 0;
@@ -59,9 +54,8 @@ beforeEach(async () => {
   });
 });
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

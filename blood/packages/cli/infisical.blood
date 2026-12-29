@@ -1,0 +1,196 @@
+namespace notation.cli
+
+priv struct Infisical {
+    priv site: str
+    priv token: notation.Secret
+    priv expires: u64
+    priv env: Vec<str>
+}
+
+priv fn drop_login(move cache: std.sync.Shared<std.sync.Mutex<Option<Infisical>>>) {
+    std.sync.Shared.release_mutex(move cache)
+}
+
+priv fn inf_request(
+    env: Vec<str>, url: str, token: Option<notation.Secret>, body: std.json.Value = .Null, lookup: str = "",
+) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
+    let args: Vec<str> = [
+        "--disable", "--silent", "--max-time", "30", "--write-out", "\n%{http_code}",
+        "--globoff", "--proto", "=https,http",
+    ]
+    let vars = env.clone()
+    if token is .Some(bearer) {
+        if bearer.has_line_break() { fail EngineError { message: "The bearer token contains a line break. Supply a single-line access token or CI request token." } }
+        notation.add_bearer(mut args, mut vars, bearer)
+    }
+    if !body.is_null() {
+        args.push("--json")
+        args.push("@-")
+    }
+    args.push("--url")
+    args.push(url.clone())
+    let input = if body.is_null() { "" } else { body.encode() }
+    let operation = if lookup != "" { "read the secret" } else if body.is_null() { "request an OIDC token" } else if token.is_none() { "sign in to Infisical" } else { "create the secret" }
+    let failed = EngineError { message: "Notation could not $operation. Check that curl 8.3.0 or newer is installed, the service is reachable and the configured domain is correct." }
+    let response = notation.run_curl(move args, input, .Some(move vars)) ?? fail failed
+    if !(response.status is .Code(0)) { fail failed }
+    let (text, last) = notation.split_last_line(response.stdout)
+    let status = std.num.parse_u64(last) ?? fail failed
+    let data = std.json.Value.parse(text) ?? .Null
+    if status == 404 && !lookup.is_empty() {
+        let detail = notation.at(data, "message").as_str() ?? ""
+        if detail == "Secret not found" || detail == "Secret with name '$lookup' not found" { return .Null }
+    }
+    if status < 200 || status >= 300 {
+        let action = match status {
+            401 => "Renew the access token or check the sign-in credentials.",
+            403 => "Grant the identity permission for this operation and check its scope.",
+            404 => "Check the API domain, project, environment and folder.",
+            429 => "Wait for the rate limit to reset before retrying.",
+            _ => "Check the service status and API domain before retrying.",
+        }
+        fail EngineError { message: "Notation could not $operation (HTTP $status). $action" }
+    }
+    if data.is_null() {
+        fail EngineError { message: "The service returned invalid JSON while trying to $operation. Check the API domain and proxy settings." }
+    }
+    data
+}
+
+priv fn oidc(env: std.sys.EnvMap, vars: Vec<str>) -> notation.Secret needs { std.sys.Process } fails { EngineError } {
+    let jwt = secret_variable(env, "INFISICAL_JWT")
+    if !jwt.is_empty() { return jwt }
+    let url = env.get("ACTIONS_ID_TOKEN_REQUEST_URL") ?? ""
+    let token = secret_variable(env, "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if url.is_empty() || token.is_empty() { fail EngineError { message: "The CI job has no OIDC token. Grant id-token write permission in GitHub Actions or set INFISICAL_JWT in another CI system." } }
+    let audience = env.get("INFISICAL_OIDC_AUDIENCE") ?? ""
+    if !audience.is_empty() {
+        url.push(if url.contains("?") { "&" } else { "?" })
+        url.push("audience=${notation.cloudflare.percent(audience)}")
+    }
+    let reply = inf_request(vars, url, .Some(token))?
+    let value = notation.at(reply, "value").as_str() ?? fail EngineError { message: "GitHub Actions returned no OIDC token. Grant the job id-token write permission and check INFISICAL_OIDC_AUDIENCE." }
+    notation.Secret.new(value)
+}
+
+priv fn login(env: std.sys.EnvMap) -> Infisical needs { std.sys.Clock, std.sys.Process } fails { EngineError } {
+    let site = env.get("INFISICAL_DOMAIN") ?? "https://app.infisical.com"
+    while site.ends_with("/") { site = site[0..site.len() - 1].clone() }
+    if site.ends_with("/api") { site = site[0..site.len() - 4].clone() }
+    let vars: Vec<str> = []
+    for name in ["PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"] {
+        if env.get(name) is .Some(value) { vars.push("$name=$value") }
+    }
+    let token = secret_variable(env, "INFISICAL_TOKEN")
+    if !token.is_empty() { return Infisical { site, token, expires: std.u64.MAX, env: vars } }
+    let client = env.get("INFISICAL_UNIVERSAL_AUTH_CLIENT_ID") ?? ""
+    let secret = secret_variable(env, "INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET")
+    let body: Map<str, str> = Map.new()
+    let method = if !client.is_empty() || !secret.is_empty() {
+        if client.is_empty() || secret.is_empty() {
+            fail EngineError { message: "Infisical Universal Auth requires a client ID and secret. Set both INFISICAL_UNIVERSAL_AUTH_CLIENT_ID and INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET." }
+        }
+        body.insert("clientId", client)
+        body.insert("clientSecret", secret.expose())
+        "universal-auth"
+    } else {
+        let id = env.get("INFISICAL_IDENTITY_ID") ?? ""
+        if id.is_empty() { fail EngineError { message: "Infisical has no login credentials. Set INFISICAL_TOKEN, configure Universal Auth with INFISICAL_UNIVERSAL_AUTH_CLIENT_ID and INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET, or set INFISICAL_IDENTITY_ID for OIDC." } }
+        body.insert("identityId", id)
+        body.insert("jwt", oidc(env, vars)?.expose())
+        "oidc-auth"
+    }
+    let reply = inf_request(vars, "$site/api/v1/auth/$method/login", .None, notation.value(body))?
+    let access = notation.Secret.new(notation.at(reply, "accessToken").as_str() ?? "")
+    if access.is_empty() { fail EngineError { message: "Infisical returned no access token. Check the machine identity and its authentication method." } }
+    let seconds = notation.at(reply, "expiresIn").as_u64() ?? 600
+    let expires = std.sys.Clock.now() + std.num.min(seconds, 86400) * 500_000_000
+    Infisical { site, token: access, expires, env: vars }
+}
+
+priv fn inf_client(
+    env: std.sys.EnvMap, cache: std.sync.Shared<std.sync.Mutex<Option<Infisical>>>,
+) -> Infisical needs { std.sys.Clock, std.sys.Process } fails { EngineError } {
+    std.sync.Shared.with_mutex(cache) { mut saved =>
+        if saved is .Some(client) && client.expires > std.sys.Clock.now() { return client.clone() }
+        let client = login(env)?
+        saved = .Some(client.clone())
+        client
+    }
+}
+
+priv fn inf_path(source: Source) -> str {
+    let path = source.field("path")
+    let start: u64 = 0
+    let end = path.len()
+    while start < end && path.byte(start) == '/' { start += 1 }
+    while end > start && path.byte(end - 1) == '/' { end -= 1 }
+    "/${path[start..end]}"
+}
+
+priv fn inf_url(client: Infisical, source: Source) -> str {
+    "${client.site}/api/v4/secrets/${notation.cloudflare.percent(source.field("key"))}"
+}
+
+priv fn find_inf(
+    client: Infisical, source: Source, expand: bool, version: str = "",
+) -> Option<RemoteValue> needs { std.sys.Process } fails { EngineError } {
+    let url = inf_url(client, source)
+    url.push("?projectId=${notation.cloudflare.percent(source.field("projectId"))}")
+    url.push("&environment=${notation.cloudflare.percent(source.field("environment"))}")
+    url.push("&secretPath=${notation.cloudflare.percent(inf_path(source))}")
+    url.push("&type=shared&viewSecretValue=true&includeImports=true&expandSecretReferences=$expand")
+    if !version.is_empty() { url.push("&version=${notation.cloudflare.percent(version)}") }
+    let data = inf_request(client.env, url, .Some(client.token.clone()), .Null, source.field("key"))?
+    if data.is_null() { return .None }
+    let bad = EngineError { message: "The Infisical response lacks a valid secret ID, version or value. Check INFISICAL_DOMAIN and access to the v4 secrets API." }
+    let id = notation.at(data, "secret.id").as_str() ?? fail bad
+    let number = notation.at(data, "secret.version").as_u64() ?? fail bad
+    if notation.at(data, "secret.secretValueHidden").as_bool() == .Some(true) {
+        fail EngineError { message: "Infisical hid the secret value. Give the identity a role that can read secret values." }
+    }
+    let value = notation.at(data, "secret.secretValue").as_str() ?? fail bad
+    if value.is_empty() { fail EngineError { message: "The Infisical value is empty. Set a nonempty value and check any referenced secrets." } }
+    .Some(RemoteValue { value: notation.Secret.new(value), revision: "version:$id:$number" })
+}
+
+priv fn read_inf(
+    client: Infisical, source: Source, execution: str, revision: str = "",
+) -> RemoteValue needs { std.sys.Process } fails { EngineError } {
+    let missing = EngineError { message: "The secret was not found. Check the key and folder or create a shared secret there." }
+    if revision.starts_with("version:") {
+        let split = revision.rfind(":") ?? fail missing
+        let saved = find_inf(client, source, false, revision[split + 1..revision.len()])? ?? fail missing
+        if saved.revision != revision { fail EngineError { message: "The secret was replaced or an import returned a different version. Check the current secret and run deploy again." } }
+        return saved
+    }
+    let expanded = find_inf(client, source, true)? ?? fail missing
+    if revision.is_empty() && source.field("track").is_empty() {
+        let stored = find_inf(client, source, false)? ?? fail missing
+        expanded.revision = if stored.value == expanded.value { stored.revision.clone() } else { "exec:$execution" }
+    }
+    expanded
+}
+
+priv fn write_inf(
+    client: Infisical, source: Source, load: () -> Result<notation.Secret, EngineError>,
+) -> Decision needs { std.sys.Process } fails { EngineError } {
+    if find_inf(client, source, false)?.is_some() { return .Noop }
+    let value = load()?
+    if value.is_blank() { fail EngineError { message: "The initial value is blank. Supply a nonblank credential or generate random bytes." } }
+    let body: Map<str, str> = Map.new()
+    body.insert("type", "shared")
+    body.insert("projectId", source.field("projectId"))
+    body.insert("environment", source.field("environment"))
+    body.insert("secretPath", inf_path(source))
+    body.insert("secretValue", value.expose())
+    let reply = inf_request(client.env, inf_url(client, source), .Some(client.token.clone()), notation.value(body))?
+    if reply.get_view("approval").is_some() {
+        fail EngineError { message: "Infisical requires approval. Approve the new secret and run deploy again." }
+    }
+    let failed = EngineError { message: "Notation could not verify the new secret. Check its ID and value in Infisical before retrying." }
+    let id = notation.at(reply, "secret.id").as_str() ?? fail failed
+    let saved = find_inf(client, source, true)? ?? fail failed
+    if !saved.revision.starts_with("version:$id:") || saved.value != value { fail failed }
+    .Create
+}

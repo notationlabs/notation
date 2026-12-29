@@ -10,6 +10,9 @@ priv fn retry_command(request: Request, stage: str) -> str {
 
 priv fn same_command(request: Request, stage: str) -> str fails { EngineError } {
     let out = retry_command(request, stage)
+    if !request.options.confirm_target.is_empty() {
+        out.push(" --confirm-target ${quoted(request.options.confirm_target)}")
+    }
     if request.command is .Deploy | .Watch {
         for target in request.options.replace {
             let suffix = hash_flag(.None, target.id, target.hash)?

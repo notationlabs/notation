@@ -4,6 +4,10 @@
  * ship today, and generic shapes that no shipped type forms yet. Each runs
  * through a durable deploy against the cloud of `fake-cloud.ts`.
  */
+import {
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -25,6 +29,7 @@ import {
   type Scenario,
   type TypeInfo,
 } from "../helpers/fake-cloud";
+import { resourceStateStore } from "../../src/durable/stores";
 import { createRuntime } from "../helpers/in-memory-runtime";
 
 // The types that ship today, with the types whose delete each one blocks,
@@ -875,6 +880,201 @@ describe("credentials of producers that share a consumer", () => {
       runtime.close();
     }
   }
+
+  describe("when the cloud refuses a delete after the rotation", () => {
+    it.each([
+      {
+        name: "the replaced consumer",
+        code: [{ id: "b", type: "T", value: "1", deps: [takes("p")] }],
+        refused: "b",
+      },
+      {
+        name: "a consumer after the replaced one",
+        code: [
+          { id: "b", type: "T", value: "1", deps: [takes("p")] },
+          { id: "c", type: "T", value: "1", deps: [takes("p"), n("b")] },
+        ],
+        refused: "b",
+      },
+      {
+        name: "a consumer whose blocking resource stays",
+        code: [
+          { id: "b", type: "T", value: "1", deps: [takes("p")] },
+          { id: "guard", type: "Guard", deps: [n("b")] },
+        ],
+        refused: "guard",
+      },
+    ] satisfies { name: string; code: CodeResource[]; refused: string }[])(
+      "gives the new key, and nothing else, to $name",
+      async ({ code, refused }) => {
+        const world = defineWorld({
+          ...types,
+          Guard: { blocks: ["T"] },
+        });
+        const runtime = createRuntime({ registry: world.registry });
+        const old: CodeResource[] = [
+          { id: "p", type: "P", deps: [] },
+          { id: "a", type: "T", deps: [takes("p")] },
+          ...code,
+        ];
+        const next = old.map((resource) =>
+          resource.value ? { ...resource, value: "2" } : resource,
+        );
+        const paths = { b: "/new/" };
+        try {
+          await runtime.deploy("old", world.declare(old, {}));
+          for (const id of ["next", "again"]) {
+            world.calls.length = 0;
+            world.failing.add(`delete ${refused}`);
+            await expect(
+              runtime.nextProcess(id, world.declare(next, paths)),
+            ).rejects.toThrow(`delete ${refused} failed`);
+            expect(world.calls).toContain("rotate p");
+            expect(world.revokedHeld(next, new Set())).toEqual([]);
+            expect(world.live.get("b")).toMatchObject({
+              path: "/",
+              value: "1",
+            });
+          }
+          await runtime.nextProcess("last", world.declare(next, paths));
+          expect(world.mismatches(next, paths)).toEqual([]);
+        } finally {
+          runtime.close();
+        }
+      },
+    );
+
+    it("sends every key again when an earlier update has no recorded outcome", async () => {
+      const world = defineWorld({
+        ...types,
+        S: { blocks: [], producer: true, source: true },
+      });
+      const runtime = createRuntime({ registry: world.registry });
+      const { state } = runtime;
+      const code: CodeResource[] = [
+        { id: "s", type: "S", deps: [] },
+        { id: "p", type: "P", deps: [] },
+        { id: "b", type: "T", deps: [takes("p")] },
+        { id: "c", type: "T", deps: [takes("s"), takes("p"), n("b")] },
+      ];
+      try {
+        await runtime.deploy("old", world.declare(code, {}));
+        world.live.get("c")!.secrets = world.live
+          .get("c")!
+          .secrets.map((key) => key.replace("s#source", "s#earlier"));
+        expect(world.revokedHeld(code, new Set())).toEqual([
+          "c holds s#earlier",
+        ]);
+        const record = (await state.get("c"))!;
+        await runtime.stores
+          .store(resourceStateStore, state.storeId("c"))
+          .update(() => ({
+            ...record,
+            group: null,
+            pendingUpdate: { dependsOn: [], fields: ["secrets"] },
+          }));
+
+        world.failing.add("delete b");
+        await expect(
+          runtime.nextProcess("next", world.declare(code, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(world.revokedHeld(code, new Set())).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
+
+    it("renews a binding the refused replacement would have dropped", async () => {
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      const p = { id: "p", type: "P", deps: [] };
+      const b = { id: "b", type: "T", deps: [takes("p")] };
+      const next = [p, { ...b, id: "a" }, { ...b, deps: [] }];
+      try {
+        await runtime.deploy("old", world.declare([p, b], {}));
+        world.failing.add("delete b");
+        await expect(
+          runtime.nextProcess("next", world.declare(next, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(world.calls).toContain("rotate p");
+        expect(world.calls).toContain("update b");
+        expect(world.revokedHeld(next, new Set())).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
+
+    it.each(["guarded", "uncertain"])(
+      "warns instead of writing through a %s delete",
+      async (reason) => {
+        const world = defineWorld(types, {
+          before(op) {
+            if (op === "delete" && reason === "uncertain") {
+              throw new Error("delete timed out");
+            }
+          },
+          after() {},
+        });
+        const runtime = createRuntime({ registry: world.registry });
+        const code = [
+          { id: "p", type: "P", deps: [] },
+          { id: "b", type: "T", deps: [takes("p")] },
+        ];
+        try {
+          await runtime.deploy("old", world.declare(code, {}));
+          const next = world.declare(code, { b: "/new/" });
+          if (reason === "guarded") {
+            Object.defineProperty(next[1], "rejectChange", {
+              value: (
+                _before: unknown,
+                _after: unknown,
+                { replace }: { replace: boolean },
+              ) => (replace ? undefined : "update forbidden"),
+            });
+            world.failing.add("delete b");
+          }
+          await expect(runtime.nextProcess("next", next)).rejects.toThrow(
+            /delete/,
+          );
+          expect(world.calls).toContain("rotate p");
+          expect(world.calls).not.toContain("update b");
+          expect(runtime.events).toContainEqual(
+            expect.objectContaining({
+              event: "reconciler.credential.not-renewed",
+              resourceId: "b",
+            }),
+          );
+        } finally {
+          runtime.close();
+        }
+      },
+    );
+
+    it("warns when the consumer cannot take the new key", async () => {
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      const code: CodeResource[] = [
+        { id: "p", type: "P", deps: [] },
+        { id: "b", type: "T", deps: [takes("p")] },
+      ];
+      try {
+        await runtime.deploy("old", world.declare(code, {}));
+        world.failing.add("delete b").add("update b");
+        await expect(
+          runtime.nextProcess("next", world.declare(code, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(runtime.events).toContainEqual(
+          expect.objectContaining({
+            event: "reconciler.credential.not-renewed",
+            resourceId: "b",
+            message: expect.stringContaining("update b failed"),
+          }),
+        );
+      } finally {
+        runtime.close();
+      }
+    });
+  });
 
   it("refreshes a consumer of two producers once, with both new keys, after a later consumer rotates both", async () => {
     // `d` is replaced, so its create receives both keys, and both rotate in
@@ -2785,3 +2985,82 @@ describe("buildApplyGraph", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+
+it.each(["remove", "replace"])(
+  "recreates a resource edited after a stopped %s",
+  async (action) => {
+    const world = defineWorld(
+      { table: { blocks: [] } },
+      {
+        before() {},
+        after(op) {
+          if (op === "delete") throw runtime.crash();
+        },
+      },
+    );
+    const runtime = createRuntime({ registry: world.registry });
+    const table = (value: string, path = "/") =>
+      world.declare([{ id: "a", type: "table", value, deps: [] }], { a: path });
+    try {
+      await runtime.deploy("first", table("1"));
+      await expect(
+        runtime.deploy("stop", action === "remove" ? [] : table("1", "/other")),
+      ).rejects.toThrow("simulated process crash");
+      await runtime.abandon("stop");
+      expect(world.live.size).toBe(0);
+      expect((await runtime.state.get("a"))?.pendingDelete).toBe(true);
+      await runtime.nextProcess("edit", table("2"));
+      expect(world.live.get("a")?.value).toBe("2");
+    } finally {
+      runtime.close();
+    }
+  },
+);
+
+it.each(["missing", "present"])(
+  "keeps a failed delete when the next read is stale (%s)",
+  async (stale) => {
+    let deleting = false;
+    const world = defineWorld(real, {
+      before(op, id) {
+        if (id !== "child") return;
+        if (op === "delete") {
+          deleting = true;
+          if (stale === "missing") {
+            throw new ResourceDeletionRefusedError("delete failed");
+          }
+          throw new Error("delete failed");
+        }
+        if (deleting && op === "read" && stale === "missing") {
+          throw new ResourceNotFoundError(id);
+        }
+      },
+      after() {},
+    });
+    const runtime = createRuntime({ registry: world.registry });
+    const app = () =>
+      world.declare(
+        [
+          { id: "parent", type: "Bucket", deps: [] },
+          { id: "child", type: "Bucket", deps: [n("parent")] },
+        ],
+        {},
+      );
+    try {
+      await runtime.deploy("old", app());
+      await expect(runtime.destroy("remove", app())).rejects.toThrow(
+        "delete failed",
+      );
+      expect(world.live.has("parent")).toBe(true);
+      expect((await runtime.state.get("child"))?.pendingDelete).toBe(true);
+      if (stale === "present") {
+        // The provider finishes the timed-out delete after destroy returns.
+        expect(world.live.delete("child")).toBe(true);
+        await runtime.nextProcess("restore", app());
+        expect(world.live.has("child")).toBe(true);
+      }
+    } finally {
+      runtime.close();
+    }
+  },
+);

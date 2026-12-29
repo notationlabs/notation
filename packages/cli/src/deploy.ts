@@ -8,7 +8,8 @@ import {
   type Overrides,
 } from "@notation/core";
 import { getApproval, withApprovalProblems } from "./approval";
-import { CliError, withoutChanges } from "./cli-error";
+import { afterStoreCreated, CliError, withoutChanges } from "./cli-error";
+import { withConfirmedTarget } from "./confirm-target";
 import { defaultLogger, type Logger } from "./logger";
 import type { OutputMode } from "./output";
 import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
@@ -22,6 +23,8 @@ export type DeployCommandOptions = CommandTarget & {
   driftDetection?: boolean;
   /** How many resources deploy may change at once. */
   concurrency?: number;
+  /** From `--confirm-target`. */
+  confirmTarget?: string;
   logger?: Logger;
   /** Loses data without asking. */
   yes?: boolean;
@@ -47,10 +50,11 @@ export async function deploy(
     deployment.state === false &&
     (opts.overrides ||
       opts.driftDetection === false ||
+      opts.confirmTarget !== undefined ||
       opts.concurrency !== undefined)
   ) {
     throw new CliError(
-      "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --no-drift-detection or --concurrency.",
+      "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --confirm-target, --no-drift-detection or --concurrency.",
     );
   }
   await withoutChanges(() => assertHashesGiven(deployment, opts));
@@ -69,59 +73,77 @@ export async function deploy(
 
   const again = `notation deploy ${targetFlags(deployment, opts)}`;
   try {
-    // A stateless deploy never deletes a resource.
+    // A stateless deploy never deletes a resource. The review reads the
+    // cloud, so it can also need the AWS target.
+    let confirmTarget = opts.confirmTarget;
     const approval =
       state === false
         ? undefined
-        : await withDeployCommands(deployment, opts, () =>
-            getApproval({
-              app,
-              workflow: "deploy",
-              output,
-              yes: opts.yes,
-              approve: opts.approve,
-              command: [again, ...sameFlags(opts)].join(" "),
-              overrides: opts.overrides,
-              runtime: store?.runtime,
-            }),
-          );
-    await showRun(
-      {
-        app,
-        workflow: "deploy",
-        output,
-        again,
-        verbose: opts.verbose,
-      },
-      ({ emit, executionId, signal }) =>
-        withDeployCommands(deployment, opts, async () => {
-          if (state === false) {
-            await deployStatelessApp({ deployment: app, emit });
-            return;
-          }
-          await withApprovalProblems(again, () =>
-            deployApp({
-              deployment: app,
-              runtime: store?.runtime,
-              emit,
-              executionId,
-              signal,
-              driftDetection: opts.driftDetection,
-              concurrency: opts.concurrency,
-              overrides: opts.overrides,
-              approval,
-            }),
-          );
-        }),
+        : await withConfirmedTarget(confirmTarget, (confirmed) => {
+            confirmTarget = confirmed;
+            return withDeployCommands(deployment, opts, () =>
+              getApproval({
+                app,
+                workflow: "deploy",
+                output,
+                yes: opts.yes,
+                approve: opts.approve,
+                command: [again, ...sameFlags(opts, confirmed)].join(" "),
+                overrides: opts.overrides,
+                confirmTarget: confirmed,
+                runtime: store?.runtime,
+              }),
+            );
+          });
+    await withConfirmedTarget(confirmTarget, (confirmed) =>
+      showRun(
+        {
+          app,
+          workflow: "deploy",
+          output,
+          again,
+          verbose: opts.verbose,
+        },
+        ({ emit, executionId, signal }) =>
+          withDeployCommands(deployment, opts, async () => {
+            if (state === false) {
+              await deployStatelessApp({ deployment: app, emit });
+              return;
+            }
+            await withApprovalProblems(again, () =>
+              deployApp({
+                deployment: app,
+                runtime: store?.runtime,
+                emit,
+                executionId,
+                signal,
+                driftDetection: opts.driftDetection,
+                concurrency: opts.concurrency,
+                confirmTarget: confirmed,
+                overrides: opts.overrides,
+                approval,
+              }),
+            );
+          }),
+      ),
     );
+  } catch (error) {
+    if (!store?.changed || typeof state !== "object" || !("name" in state)) {
+      throw error;
+    }
+    throw afterStoreCreated(error, state.name);
   } finally {
     store?.runtime.close();
   }
 }
 
 /** The user's flags that change what deploy does. */
-function sameFlags(opts: DeployCommandOptions): string[] {
+function sameFlags(
+  opts: DeployCommandOptions,
+  confirmTarget: string | undefined,
+): string[] {
   return [
+    ...(confirmTarget ? [`--confirm-target ${confirmTarget}`] : []),
     ...(opts.overrides ? [formatOverrides(opts.overrides)] : []),
     ...(opts.compile === false ? ["--no-compile"] : []),
     ...(opts.driftDetection === false ? ["--no-drift-detection"] : []),

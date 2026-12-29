@@ -45,6 +45,18 @@ const viaCore = (path: string, url?: string) =>
     "state deploy",
   );
 
+it("does not publish a multiline token saved by an earlier attempt", async () => {
+  const cloud = fakeWorkers();
+  cloud.failure = "reject version";
+  writeFileSync(
+    join(root, ".env"),
+    'STORE="synthetic-first\nsynthetic-second"',
+  );
+  await expect(viaCore(".env")).rejects.toThrow("single line");
+  expect(cloud.versions).toHaveLength(0);
+  expect(writes()).toEqual(["POST"]);
+});
+
 it("attributes the token write to its own resource", async () => {
   fakeWorkers();
   const graph = await collectResourceGraph(

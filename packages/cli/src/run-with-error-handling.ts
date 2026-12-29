@@ -6,7 +6,13 @@ import {
   UnobtainableCredentialError,
   type ReportedOperation,
 } from "@notation/core";
-import { CliError, ExitCode, exitCodeOf, wasShown } from "./cli-error";
+import {
+  CliError,
+  ExitCode,
+  exitCodeOf,
+  storeCreatedNote,
+  wasShown,
+} from "./cli-error";
 import { formatError, projectFrames } from "./format-error";
 import type { Logger } from "./logger";
 import { printProblem } from "./print-problem";
@@ -29,10 +35,13 @@ export async function runWithErrorHandling(
     return (await fn()) ?? ExitCode.Ok;
   } catch (error: unknown) {
     printError(error, opts);
+    const note = storeCreatedNote(error);
+    if (note) opts.logger.error(`  ${note}`);
     const exitCode = exitCodeOf(error);
     if (
       exitCode === ExitCode.Unchanged &&
       !(error instanceof CliError) &&
+      !String((error as Error).message).includes("Nothing was changed") &&
       ["deploy", "destroy"].includes(opts.command)
     ) {
       opts.logger.error("  Nothing was changed");

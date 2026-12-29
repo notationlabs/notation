@@ -64,3 +64,106 @@ test "the state survives a power cut at any moment" {
         assert sweep.passed()
     }
 }
+
+priv struct FlakyStore {
+    priv records: Map<str, Record> = Map.new()
+    priv reads: u64 = 0
+    priv fail_next: bool = false
+}
+
+priv fn open_flaky() -> std.sync.Shared<std.sync.Mutex<FlakyStore>> {
+    std.sync.Shared.new_mutex(FlakyStore {})
+}
+
+priv fn close_flaky(move flaky: std.sync.Shared<std.sync.Mutex<FlakyStore>>) {
+    std.sync.Shared.release_mutex(move flaky)
+}
+
+priv fn share_flaky(flaky: std.sync.Shared<std.sync.Mutex<FlakyStore>>) -> std.sync.Shared<std.sync.Mutex<FlakyStore>> {
+    flaky.share()
+}
+
+/// Applies writes and removes before reporting a lost reply when `fail_next` is set.
+priv layer FlakyState(store: std.sync.Shared<std.sync.Mutex<FlakyStore>>): State {
+    let shared: std.sync.Shared<std.sync.Mutex<FlakyStore>> = share_flaky(store)
+    defer close_flaky(move shared)
+
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { "" }
+    fn records() -> Vec<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(shared) { mut s =>
+            s.reads += 1
+            let out: Vec<Record> = []
+            for id in s.records.keys_view() {
+                if s.records.get_cloned(id) is .Some(r) {
+                    out.push(move r)
+                }
+            }
+            out.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+            out
+        }
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        let lost = std.sync.Shared.with_mutex(shared) { mut s =>
+            s.records.insert(record.id.clone(), record.clone())
+            let was = s.fail_next
+            s.fail_next = false
+            was
+        }
+        if lost {
+            fail EngineError { message: "lost reply after write" }
+        }
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        let lost = std.sync.Shared.with_mutex(shared) { mut s =>
+            let _ = s.records.remove(id)
+            let was = s.fail_next
+            s.fail_next = false
+            was
+        }
+        if lost {
+            fail EngineError { message: "lost reply after remove" }
+        }
+    }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { .None }
+    fn renew() fails { EngineError } {}
+    fn confirm() fails { EngineError } {}
+    fn unlock() {}
+}
+
+test "State.Cached reloads after a failed write or remove" {
+    let store = open_flaky()
+    defer close_flaky(move store)
+    provide { FlakyState(store) } {
+        provide { State.Cached } {
+            let a = test_record("a", 1)
+            let b = test_record("b", 1)
+            b.depends_on = .Some(["a"])
+            State.write(a)?
+            State.write(b)?
+            assert State.records()?.len() == 2
+            assert State.dependents("a", Map.new(), false)?.len() == 1
+            let reads_before = std.sync.Shared.with_mutex(store) { mut s => s.reads }
+
+            // Failed write whose effect actually landed in the backing store.
+            std.sync.Shared.with_mutex(store) { mut s => s.fail_next = true }
+            let updated = test_record("a", 9)
+            assert (try State.write(updated)).is_err()
+            let reloaded = State.record("a")?
+            assert reloaded is .Some(r) && r.params.get_cloned("Size") == .Some(notation.value(9u64))
+            assert std.sync.Shared.with_mutex(store) { mut s => s.reads } == reads_before + 1
+
+            // Failed remove whose effect actually landed in the backing store.
+            std.sync.Shared.with_mutex(store) { mut s => s.fail_next = true }
+            assert (try State.remove("b")).is_err()
+            assert State.record("b")?.is_none()
+            assert State.dependents("a", Map.new(), false)?.is_empty()
+            assert std.sync.Shared.with_mutex(store) { mut s => s.reads } == reads_before + 2
+        }
+    }
+}

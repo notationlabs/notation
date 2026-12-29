@@ -6,11 +6,30 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.N
     let edits = (std.sys.Env.var("INVENTORY") ?? "").split(" ")
     let app = notation.App {
         name: setting(edits, "app") ?? "inventory",
+        stateless: edits.contains("stateless"),
         default_stage: setting(edits, "default-stage") ?? "dev",
         typescript_cli: std.sys.Env.var("NOTATION_TYPESCRIPT_CLI") ?? "",
+        state: if edits.contains("managed") {
+            .Some(notation.SharedState {
+                name: setting(edits, "store") ?? "inventory-state", url: setting(edits, "url") ?? "", token: state_token(edits),
+            })
+        } else if edits.contains("shared") {
+            .Some(notation.SharedState { url: "https://state.fake", token: state_token(edits) })
+        } else {
+            .None
+        },
     }
     provide { notation.aws.Provider.Program, notation.cloudflare.Provider.Program, notation.Infra.Program(app) } {
         infra(edits)
+    }
+}
+
+priv fn state_token(edits: Vec<str>) -> notation.StateToken {
+    match setting(edits, "state-token") ?? "" {
+        "generate" => .Generate(.Dotenv { path: ".env", key: "TOKEN" }),
+        "dotenv" => .Dotenv { path: ".env", key: "TOKEN" },
+        "op" => .OnePassword("op://test/api/credential"),
+        _ => .Env("STATE_TOKEN"),
     }
 }
 
@@ -35,6 +54,97 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 }
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
+    if edits.contains("only-store") { return }
+    if edits.contains("checkpoint") {
+        notation.file("checkpoint", "checkpoint.txt")
+        return
+    }
+    if edits.contains("pipeline") {
+        let db = notation.cloudflare.d1_database(
+            id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",
+            read_replication_mode: if edits.contains("replicas") { .Some(.Auto) } else { .None },
+        )
+        let jobs = notation.cloudflare.queue(id: "queue:jobs", name: setting(edits, "name") ?? "inventory-jobs")
+        let report = notation.cloudflare.workflow(id: "report", class_name: "Report")
+        let processor = notation.cloudflare.worker("processor", .File("processor.mjs"), .{
+            compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+            url: false, bindings: [("ORDERS", .D1(db)), ("REPORT", .Workflow(report))],
+        })
+        let _ = jobs.consumer("consumer:jobs", .{
+            target: .Worker(processor.script_name()), batch_size: .Some(number(edits, "batch", 5)),
+        })
+        return
+    }
+    if edits.contains("catalog") {
+        let key = if edits.contains("token") {
+            notation.cloudflare.account_token(.{ id: "maintenance", policies: [
+                .{ effect: .Allow, permission_groups: ["Queues Read"], resources: [.Account] },
+            ] })
+        } else {
+            notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        }
+        let bucket = notation.cloudflare.r2_bucket(id: "photos", name: "inventory-photos")
+        let _ = bucket.catalog("catalog", .Some(key))
+        return
+    }
+    if edits.contains("bound") {
+        let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
+            compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+            url: false, bindings: [("PAYMENT", .Secret(key))],
+        })
+        return
+    }
+    if edits.contains("tracked") {
+        let _ = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let _ = notation.dotenv(id: "file", key: "TOKEN", path: ".env", track: .Some(.Scrypt))
+        let _ = notation.env(id: "lazy", key: "MISSING", version: .Some("v1"))
+        return
+    }
+    if edits.contains("writers") {
+        if edits.contains("mixed") { notation.file("example", "package.blood") }
+        let input = notation.env(id: "input", key: "PAYMENT")
+        let token = notation.dotenv_secret(.Random(32), id: "generated", path: ".env", key: "RANDOM")
+        let _ = notation.dotenv_secret(.Initial(token), id: "copy", path: ".env", key: "COPY")
+        let _ = notation.dotenv_secret(.Value(input), id: "sync", path: ".env", key: "SYNC")
+        return
+    }
+    if edits.contains("inf") {
+        let options = notation.Infisical { id: "token", project_id: "project", environment: "dev", path: "web/", key: "API" }
+        if edits.contains("copy") {
+            let token = notation.infisical(options)
+            let _ = notation.dotenv_secret(.Value(token), id: "copy", path: ".env", key: "COPY")
+        } else if edits.contains("stateless") {
+            let _ = notation.infisical_secret(.Random(24), options)
+        } else {
+            let _ = notation.infisical(options)
+            let _ = notation.infisical(id: "other", project_id: "project", environment: "dev", key: "OTHER")
+        }
+        return
+    }
+    if edits.contains("op-read") {
+        for id in ["primary", "second"] {
+            let _ = notation.one_password(id: id.clone(), reference: "op://test/api/credential")
+        }
+        return
+    }
+    if edits.contains("op-late") {
+        // These sources depend on another one, so they aren't fetched before the deploy.
+        let _ = notation.env(id: "input", key: "OP_SAMPLE")
+        for id in ["first", "second", "third"] {
+            let source = notation.Resource {
+                id: id.clone(), kind: "1password/secrets/OnePasswordSecret", params: Map.new(), depends_on: ["input"],
+            }
+            source.params.insert("reference", notation.value("op://test/$id/credential"))
+            notation.Infra.declare(move source)
+        }
+        return
+    }
+    if edits.contains("op-write") {
+        let input = notation.env(id: "input", key: "OP_SAMPLE")
+        let _ = notation.api_credential(.Initial(input), id: "api", vault: "test", title: "api")
+        return
+    }
     if edits.contains("queues") {
         let jobs = notation.cloudflare.queue(id: "jobs", name: setting(edits, "name") ?? "inventory-jobs")
         let date = std.time.Date { year: 2026, month: 10, day: 12 }
@@ -78,6 +188,35 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         }
         return
     }
+    if edits.contains("archive") {
+        notation.zip("archive", setting(edits, "source") ?? "sample.py")
+        return
+    }
+    if edits.contains("bootstrap") {
+        notation.Infra.add_function(notation.Function {
+            id: "example", path: "inventory.example", kind: "Lambda", resource: "lambda:example", needs: [],
+        })
+        let file = "lambda:example:zip"
+        notation.Infra.declare(notation.Resource {
+            id: file.clone(), kind: "std/fs/Zip", group: .Some(.{ kind: "Lambda", id: "example" }), params: Map.new(),
+        })
+        if edits.contains("archive-only") { return }
+        let params: Map<str, std.json.Value> = Map.new()
+        params.insert("PackageType", notation.value("Zip"))
+        params.insert("Role", notation.value("arn:aws:iam::123456789012:role/example"))
+        params.insert("Handler", notation.value("bootstrap"))
+        params.insert("Runtime", notation.value("provided.al2023"))
+        let architectures: Vec<str> = ["arm64"]
+        params.insert("Architectures", notation.value(architectures))
+        params.insert("CodeFilePath", notation.value(notation.output(file, "filePath")))
+        params.insert("CodeSha256", notation.value(notation.output(file, "fileSha256")))
+        notation.Infra.declare(notation.Resource { id: "lambda:example", kind: "aws/lambda/LambdaFunction", params, generated_name: true })
+        return
+    }
+    if edits.contains("stateless-worker") {
+        stateless_worker(edits)
+        return
+    }
     if edits.contains("workers") {
         workers(edits)
         return
@@ -112,6 +251,11 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         let settings = notation.cloudflare.kv_namespace(
             id: "settings", title: setting(edits, "title") ?? "inventory-settings",
         )
+        if edits.contains("mapped") {
+            let source = notation.output(settings.id.text(), "NamespaceId")
+            let label = source.map<str, str>({ id => "namespace $id" })
+            settings.json_value("label", "label", label.map<str, str>({ text => "using $text" }))
+        }
         settings.value("greeting", setting(edits, "key") ?? "greeting", setting(edits, "greeting") ?? "hello")
         if has(edits, "limit") {
             settings.value("limit", "limit", "10")
@@ -132,7 +276,20 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
 
 priv fn workers(edits: Vec<str>) needs { notation.cloudflare.Infra } {
     let date = std.time.Date { year: 2026, month: 10, day: 12 }
-    let api = notation.cloudflare.worker("api", .File("api.mjs"), .{ compatibility_date: date, url: false })
+    let api = notation.cloudflare.worker("api", .File("api.mjs"), .{
+        compatibility_date: date, url: edits.contains("subdomain"),
+    })
+    if edits.contains("token") {
+        let token = notation.cloudflare.account_token(.{ id: "queues", policies: [
+            .{ effect: .Allow, permission_groups: ["Queues Read"], resources: [.Account] },
+        ] })
+        api.add_bindings([("TOKEN", .Secret(token.clone()))])
+        if edits.contains("second") {
+            let _ = notation.cloudflare.worker("second", .File("second.mjs"), .{
+                compatibility_date: date, url: false, bindings: [("TOKEN", .Secret(token))],
+            })
+        }
+    }
     if edits.contains("data") {
         let db = notation.cloudflare.d1_database(id: "orders", name: "inventory-orders")
         let index = notation.cloudflare.vectorize_index(

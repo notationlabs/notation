@@ -1,4 +1,5 @@
 export {
+  AwsTargetError,
   ApprovalRequiredError,
   type Approval,
   type RunApproval,
@@ -7,6 +8,7 @@ export {
   UnobtainableCredentialError,
   findReportedError,
   formatOverrides,
+  isStatelessChange,
   parseCredentialTarget,
   parseReplaceTarget,
   findCredentialOverride,

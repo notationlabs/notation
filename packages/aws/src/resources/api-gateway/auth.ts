@@ -14,6 +14,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { findOnlyInPages } from "src/resources/utils/paginate";
+import { listInApi } from "./list";
 import { Api, type ApiInstance } from "./api";
 
 // A JWT authorizer needs an identity source.
@@ -107,26 +108,13 @@ export const RouteAuth = apiSchema
       }
       return { AuthorizerId };
     },
-    // AWS assigns the authorizer's ID, so `find` matches on the name within
-    // the API. GetAuthorizers answers no authorizers when the API does not
-    // exist.
     find: async (params) => {
-      let authorizer;
-      try {
-        authorizer = await findOnlyInPages(
-          (NextToken) =>
-            apiGatewayV2Client().getAuthorizers({
-              ApiId: params.ApiId,
-              NextToken,
-            }),
-          (item) => item.Name === params.Name,
-          `API Gateway authorizer named ${params.Name} in API ${params.ApiId}`,
-          (item) => item.AuthorizerId,
-        );
-      } catch (error) {
-        if (ResourceNotFoundError.is(error)) throw error;
-        throw mapToStandardError(error);
-      }
+      const authorizer = await findOnlyInPages(
+        listInApi(apiGatewayV2Client().getAuthorizers, params.ApiId),
+        (item) => item.Name === params.Name,
+        `API Gateway authorizer named ${params.Name} in API ${params.ApiId}`,
+        (item) => item.AuthorizerId,
+      );
       return { AuthorizerId: authorizer.AuthorizerId };
     },
     read: async (key) => {

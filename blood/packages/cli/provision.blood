@@ -1,0 +1,272 @@
+namespace notation.cli
+
+// packages/cloudflare/src/stateless/state-coordinator.ts and NodeDurableRuntime.deployStore
+
+priv fn pin_store(url: str) -> str {
+    "Add url: ${std.json.encode(url)} to SharedState in your Blood app and commit the change."
+}
+
+priv fn provision(
+    wanted: notation.Manifest, state: notation.SharedState, request: Request,
+) needs {
+    Cloud, Sources, Progress, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random,
+} fails { CliError, EngineError } {
+    if state.name.is_empty() {
+        fail .Usage("App '${wanted.app}' has no managed Worker name. Set SharedState.name to the Worker you want to deploy.")
+    }
+    let _ = check_packages(wanted, ["@notation/cloudflare/resources"])?
+    let pretty = !request.json
+    if pretty && state.url.is_empty() {
+        confirm_store(request.screen, "Deploy the state store ${state.name} and enable its endpoint?")?
+    }
+    if pretty {
+        Progress.line("Checking state Worker '${state.name}' in Cloudflare. After an interrupted setup, allow time for an earlier upload to appear.")
+    }
+    let access = managed_store(wanted, state, .Upgrade)?
+    if !pretty {
+        print_line(notation.cloudflare.object([("url", notation.value(access.url))]).encode())
+        return
+    }
+    Progress.line("Verified state store '${state.name}' at ${access.url}.")
+    if state.url.is_empty() { Progress.line(pin_store(access.url)) }
+}
+
+priv fn coordinator(name: str) -> notation.Instance needs { std.sys.Env } fails { EngineError } {
+    let account = std.sys.Env.var_non_empty("CLOUDFLARE_ACCOUNT_ID") ?? fail EngineError {
+        message: "Worker '$name' needs an account. Set CLOUDFLARE_ACCOUNT_ID to the account that owns the state store.",
+    }
+    let params = source_params([
+        ("AccountId", account), ("ScriptName", name.clone()), ("MainModule", "runtime.mjs"),
+        ("CompatibilityDate", "2026-10-12"),
+    ])
+    params.insert("CompatibilityFlags", notation.value<Vec<str>>(["nodejs_compat"]))
+    params.insert("PreviewsEnabled", notation.value(false))
+    params.insert("DurableObjectNamespaces", notation.value<Vec<std.json.Value>>([notation.value(source_params([("id", "state"), ("className", "State")]))]))
+    params.insert("Bindings", notation.value<Vec<std.json.Value>>([
+        notation.value(source_params([("type", "durable_object_namespace"), ("name", "STATE_DO"), ("class_name", "State")])),
+        notation.value(source_params([("type", "version_metadata"), ("name", "VERSION")])),
+    ]))
+    notation.Instance { id: "state", kind: SCRIPT, params, outputs: Map.new() }
+}
+
+@derive(Copy, Eq)
+priv enum StoreAction {
+    /// Only looks for the store.
+    Find
+    /// Also creates it if it is missing.
+    Connect
+    /// Also publishes the coordinator of this version.
+    Upgrade
+}
+
+priv fn managed_store(
+    wanted: notation.Manifest, state: notation.SharedState, action: StoreAction,
+) -> StateAccess needs {
+    Cloud, Sources, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+} fails { EngineError } {
+    let source = state_source(state)?
+    let script = coordinator(state.name)?
+    let identity = notation.Identity { name: state.name.clone(), owner: wanted.app.clone(), service: .Some("state-store") }
+    let deployment = "${wanted.app}:${wanted.stage}"
+    let changes = new_changes()
+    defer release_changes(move changes)
+    provide {
+        ChangeWatch(changes), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()), Credentials.Session([], true),
+    } {
+        let access = install_store(script, identity, state, source, deployment, action) catch {
+            notation.Fault.Unknown(message) | notation.Fault.NotFound(message) | notation.Fault.Exists(message) | notation.Fault.Refused(message) =>
+                fail EngineError { message: "Notation could not deploy state Worker '${state.name}'. ${Credentials.scrub(message)} ${recovery(source)}", changed: has_changed(changes) },
+            EngineError { message, stop } => fail EngineError { message: "Notation could not set up state Worker '${state.name}'. ${Credentials.scrub(message)}", stop, changed: has_changed(changes) },
+        }
+        access.created = has_changed(changes)
+        access
+    }
+}
+
+priv fn recovery(source: Source) -> str {
+    "Let other state deploys finish. If another upload won, check the serving version in Cloudflare and restore its token in ${source.address()} from that installer's secure copy. Then run notation state deploy --live once. Do not delete the Worker or generate another token."
+}
+
+priv fn store_token(source: Source) -> notation.Secret needs { Sources, Credentials } fails { EngineError } {
+    let token = read_state_token(source)?
+    Credentials.remember(token)
+    token
+}
+
+priv fn new_state_token() -> notation.Secret needs { std.sys.Random } fails { EngineError } {
+    let bytes = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => fail EngineError { message: "Notation could not generate a state token. Check the system random number generator and retry." },
+    }
+    notation.Secret.new(std.enc.hex_str(bytes))
+}
+
+priv fn initial_token(source: Source) -> notation.Secret needs { Sources, Credentials, std.sys.Random, notation.Lock } fails { EngineError } {
+    let written = Sources.write(source, false) { try new_state_token() }?
+    if written != .Noop {
+        // `ChangeWatch` notes that something has changed.
+        notation.Lock.confirm() catch { fault => fail EngineError { message: fault.message() } }
+    }
+    store_token(source)?
+}
+
+priv fn check_store(
+    state: notation.SharedState, origin: str, live: notation.cloudflare.worker_script.Serving, enabled: bool, upgrade: bool,
+) fails { EngineError } {
+    if !state.url.is_empty() {
+        if live.id.is_empty() || state_origin(state.url)? != origin {
+            fail EngineError { message: "The pinned URL '${state.url}' does not match a deployed store in this account. Check the account and restore the original Worker before retrying." }
+        }
+        if !enabled {
+            fail EngineError { message: "The pinned state store is disabled. Restore workers.dev for '${state.name}' in Cloudflare before retrying." }
+        }
+    }
+    if live.id.is_empty() { return }
+    let binding = live.bindings.get_cloned("STATE_DO") ?? .Null
+    if notation.at(binding, "class_name").as_str() != .Some("State") || binding.get_view("script_name").is_some()
+        || !live.namespaces.contains("State") || !live.inherit.contains("STATE_TOKEN") {
+        fail EngineError { message: "Version '${live.id}' lacks the original State namespace or token. Restore the STATE_DO and STATE_TOKEN bindings before upgrading." }
+    }
+    if !enabled && !upgrade {
+        fail EngineError { message: "The state endpoint is disabled. Check the published code and run notation state deploy --live to enable it." }
+    }
+}
+
+priv fn install_store(
+    script: notation.Instance, identity: notation.Identity, state: notation.SharedState, source: Source,
+    deployment: str, action: StoreAction,
+) -> StateAccess needs {
+    notation.Lock, notation.cloudflare.Client, Sources, Credentials, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env,
+} fails { EngineError, notation.Fault } {
+    let code = coordinator_code()?
+    let versions: Map<str, str> = Map.new()
+    versions.insert("STATE_TOKEN", "initial")
+    let secrets = notation.cloudflare.worker_script.revisions(versions)?
+    let before = notation.cloudflare.worker_script.inspect(script, identity, code, secrets)?
+    let live = before.serving
+    let enabled = notation.at(before.worker, "subdomain.enabled").as_bool() ?? false
+    let origin = notation.cloudflare.worker_subdomain.origin(script)?
+    let upgrade = action == .Upgrade
+    if action == .Find && live.id.is_empty() {
+        return StateAccess { missing: state.name.clone(), url: "", token: notation.Secret.new("") }
+    }
+    check_store(state, origin, live, enabled, upgrade)?
+    let expected = identity.clone()
+    let token = notation.Secret.new("")
+    let deferred: Set<str> = Set.new()
+    if live.id.is_empty() {
+        expected.expect = .Some(.Absent)
+        if state.token is .Generate(_) {
+            let _ = deferred.insert("STATE_TOKEN")
+        } else {
+            token = store_token(source)?
+        }
+    } else {
+        token = store_token(source)?
+        let access = StateAccess { url: origin.clone(), token: token.clone() }
+        if !upgrade { return access }
+        if enabled { check_health(access, live.id, source)? }
+        expected.expect = .Some(.Serving { url: origin.clone(), version: live.id.clone(), enabled, verify_only: !enabled })
+    }
+    let tag = new_id()?
+    let token_error: Option<EngineError> = .None
+    let published = notation.cloudflare.worker_script.deploy(script, expected, before, secrets, deferred, tag) { _ =>
+        if !token.is_empty() { .Ok(token.clone()) } else {
+            match (try initial_token(source)) {
+                .Ok(saved) => {
+                    token = saved.clone()
+                    .Ok(saved.clone())
+                },
+                .Err(error) => {
+                    token_error = .Some(error.clone())
+                    .Err(.Refused(error.message.clone()))
+                },
+            }
+        }
+    } catch {
+        fault => {
+            if token_error is .Some(problem) { fail problem.clone() }
+            fail fault
+        },
+    }
+    let (url, _, _) = notation.cloudflare.worker_subdomain.deploy(script, identity, published.version)?
+    if url != origin { fail .Refused("The workers.dev origin changed from '$origin' to '$url'. Check the account subdomain before connecting.") }
+    let access = StateAccess { url, token }
+    confirm_store_version(script, identity, deployment, source, access, published.version)?
+    access
+}
+
+priv struct Health {
+    priv status: u64
+    /// The Worker version that answered, or empty text.
+    priv version: str
+}
+
+// Even a coordinator that predates the records API authenticates /health.
+priv fn store_health(access: StateAccess) -> Health needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let answer = call_store("${access.url}/health", access.token, curl_environment(), [
+        "--write-out", "\n%header{x-state-version}\n%{http_code}",
+    ], "")?
+    let (_, version) = notation.split_last_line(answer.body)
+    Health { status: answer.status, version }
+}
+
+priv fn check_health(
+    access: StateAccess, version: str, source: Source,
+) needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let answer = store_health(access)?
+    if answer.status == 401 {
+        fail EngineError { message: "The store at ${access.url} refused the token. Restore the original token in ${source.address()}. ${recovery(source)}" }
+    }
+    if answer.status != 200 || answer.version != version {
+        fail EngineError { message: "The health endpoint at ${access.url} did not authenticate version '$version'. Check which version serves the URL and retry after the rollout finishes." }
+    }
+}
+
+priv fn confirm_store_version(
+    script: notation.Instance, identity: notation.Identity, deployment: str,
+    source: Source, access: StateAccess, version: str,
+) needs {
+    notation.cloudflare.Client, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+} fails { EngineError, notation.Fault } {
+    let store = open_store(access, deployment, true)
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < 90_000_000_000 {
+        let health = store_health(access)?
+        if health.version == version {
+            if health.status == 401 { fail .Refused("Version '$version' refused the saved token at ${access.url}.") }
+            if health.status == 200 {
+                let reply = post(store, r#"{"op":"records"}"#)?
+                if reply.status == 401 { fail .Refused("The records endpoint at ${access.url} refused the saved token.") }
+                if reply.status == 200 && notation.at(std.json.Value.parse(reply.body) ?? .Null, "records").is_array() {
+                    confirm_publication(script, identity, source, access, version)?
+                    return
+                }
+            }
+        } else if !health.version.is_empty() {
+            let _ = notation.cloudflare.worker_script.verify(script, identity, version)?
+        }
+        notation.cloudflare.Client.wait(1000)
+    }
+    fail .Refused("After 90 seconds, version '$version' at ${access.url} still did not return authenticated state records. Check the route and deployment in Cloudflare.")
+}
+
+priv fn confirm_publication(
+    script: notation.Instance, identity: notation.Identity, source: Source, access: StateAccess, version: str,
+) needs { notation.cloudflare.Client, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError, notation.Fault } {
+    // A fresh source session must see the saved value, even if the first read
+    // of a 1Password item or Infisical key is still cached.
+    provide { Sources.Live(std.sys.Env.snapshot()) } {
+        let saved = read_state_token(source) catch {
+            EngineError { message, .. } => fail .Refused("Notation could not reread the saved token for version '$version'. $message"),
+        }
+        if saved != access.token {
+            fail .Refused("The saved token changed during deployment of version '$version'.")
+        }
+    }
+    let current = notation.cloudflare.worker_script.verify(script, identity, version)?
+    if notation.at(current, "subdomain.enabled").as_bool() != .Some(true)
+        || notation.at(current, "subdomain.previews_enabled").as_bool() != .Some(false)
+        || notation.cloudflare.worker_subdomain.origin(script)? != access.url {
+        fail .Refused("The route changed while checking version '$version'.")
+    }
+}

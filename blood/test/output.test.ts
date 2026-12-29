@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { engines, using } from "./helpers/checks";
+import { beyondLogin } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 function events(stdout: string) {
@@ -21,7 +22,7 @@ describe.concurrent.each(engines)("output of the %s engine", (engine) => {
       "Cloudflare verify",
       "sts GetCallerIdentity",
     ]);
-    expect(project.cloud.requests).toEqual([]);
+    expect(project.cloud.requests.filter(beyondLogin)).toEqual([]);
     const failed = await project.run([...args, "--json"], {
       env: { CLOUDFLARE_API_TOKEN: undefined },
     });
@@ -90,6 +91,32 @@ describe.concurrent.each(engines)("output of the %s engine", (engine) => {
 });
 
 describe.concurrent("native commands", () => {
+  test("approval covers the queue found after an interrupted create", async () => {
+    await using project = await Project.create();
+    const app = "without=audit without=mail without=settings without=photos";
+    await project.deploy(app);
+    const id = "aws:sqs-queue:jobs";
+    const jobs = project.records().find((row) => row.id === id)!;
+    project.setState("notation/resource-state-v2", `inventory%3Adev:${id}`, {
+      ...jobs,
+      lastOperation: "creating",
+      output: {},
+    });
+    const deploy = ["deploy", "--live", "--no-compile", "--json"];
+    const options = { app: app + " fifo" };
+    const review = await project.run(deploy, options);
+    expect(review.code, review.stderr).toBe(3);
+    const approval = events(review.stdout).at(-1);
+    expect(approval.deletes).toContainEqual(
+      expect.objectContaining({ id, decision: "replace", data: "messages" }),
+    );
+    await project.ok([...deploy, "--approve", approval.code], options);
+    expect(project.cloud.sqs.has(String(jobs.output.QueueUrl))).toBe(false);
+    expect(
+      project.records().find((row) => row.id === id)?.params.FifoQueue,
+    ).toBe(true);
+  });
+
   test("status reads the saved deployment and skips provider logins", async () => {
     await using project = await Project.create();
     await project.deploy();

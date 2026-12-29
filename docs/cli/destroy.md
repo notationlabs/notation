@@ -64,6 +64,7 @@ The code stops working if the list changes. Scripts that may delete everything, 
 | `--yes` | Destroys without asking, for scripts that run unattended |
 | `--json` | Prints one JSON event on each line |
 | `--concurrency <count>` | Sets how many resources destroy deletes at once (default `10`) |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 ## JSON output
 
@@ -77,9 +78,11 @@ With `--json`, `destroy` prints the same events as [`notation deploy`](./deploy.
 
 `destroy` acquires an exclusive hold on `<app>:<stage>` and deletes orphans first, then declared resources in reverse dependency order. `destroy` also deletes any retired instances from earlier replacements before deleting the active resource.
 
+If you switch back to deploy after an [interrupted delete](../core/recovery.md#interrupted-deletes), Notation can recreate resources that are still in your code. To finish removing the stage, rerun destroy against the same store.
+
 ## Interrupted creates
 
-If an earlier deploy crashed mid-create, `destroy` checks whether the remote resource exists before cleaning up state. Missing remote resources or unknown keys clean up state without failing.
+If an earlier deploy crashed mid-create, `destroy` checks whether the remote resource exists before cleaning up state. If the provider confirms absence or Notation cannot recover the key, destroy removes the record. For an unknown key, check the provider for an untracked resource before assuming cleanup is complete.
 
 ## Dependency cycles
 

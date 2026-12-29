@@ -1,0 +1,138 @@
+namespace notation.cli
+
+// Drives the resource classes of a stateless app that run in the TypeScript CLI.
+// stateless_deploy.blood deploys an app that needs none of them.
+
+@derive(std.Json)
+priv struct DriverRequest {
+    priv op: str
+    @std.Json(omit_empty)
+    priv manifest: Option<notation.Manifest> = .None
+    @std.Json(omit_empty)
+    priv id: str = ""
+    /// The classes look up the AWS credentials again, and refuse those of any
+    /// other account.
+    @std.Json(omit_empty, rename: "awsAccount")
+    priv aws_account: str = ""
+}
+
+@derive(std.Json)
+priv struct DriverReply {
+    priv order: Option<Vec<str>> = .None
+    priv events: Vec<Event>
+    priv failure: Option<str> = .None
+}
+
+/// Sets `changed` if a class of the app has started to change its resource.
+priv fn driver_reply(response: std.json.Value, mut changed: bool) -> DriverReply needs { Progress } fails { EngineError } {
+    let reply = std.json.decode<DriverReply>(from_durable(response).encode()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "The stateless driver returned an invalid reply. Check that the TypeScript CLI and Blood CLI versions match." },
+    }
+    for event in reply.events {
+        // The driver decides on each change just before it makes it.
+        if event.event == "reconciler.deploy.decision" && event.decision != .Some(.Noop) { changed = true }
+        Progress.event(event)
+    }
+    if reply.failure is .Some(message) { fail EngineError { message: message.clone(), changed } }
+    reply
+}
+
+priv fn run_stateless(
+    manifest: Option<notation.Manifest>, account: str, exchange: std.json.Value -> std.json.Value fails E,
+) needs { Progress } fails { EngineError, E } {
+    let prepare = DriverRequest { op: "prepare", manifest: manifest.clone(), aws_account: account.clone() }
+    let changed = false
+    let reply = driver_reply(exchange(literal(notation.value(prepare)))?, mut changed)?
+    let order = reply.order ?? fail EngineError { message: "The stateless driver returned no deployment order. Check that the TypeScript CLI and Blood CLI versions match." }
+    for id in order {
+        let request = DriverRequest { op: "apply", id: id.clone() }
+        let _ = driver_reply(exchange(notation.value(request))?, mut changed)?
+    }
+}
+
+priv fn driver_source(wanted: notation.Manifest, id: str) -> notation.Resource fails { EngineError } {
+    for resource in wanted.resources {
+        if resource.id == id && resource.provider.is_empty() && builtin_source(resource.kind) {
+            return resource.clone()
+        }
+    }
+    fail EngineError { message: "The driver requested an unknown built-in credential '$id'. Check the source ID and the installed TypeScript CLI version." }
+}
+
+priv fn initial_input(wanted: notation.Manifest, resource: notation.Resource) -> std.json.Value fails { EngineError } {
+    if resource.params.get_cloned("value") is .Some(value) { return value }
+    if resource.params.get_cloned("initialValue") is .Some(initial) { return initial }
+    for owner in wanted.resources {
+        if owner.kind != "cloudflare/workers/WorkerScript" { continue }
+        let bindings = notation.members(owner.params.get_cloned("Secrets") ?? .Null)
+        for (_, binding) in entries(bindings) {
+            if credential_of(notation.at(binding, "secret")) is .Some(ref) && ref.id == resource.id {
+                return notation.at(binding, "initialValue")
+            }
+        }
+    }
+    fail EngineError { message: "Resource '${resource.id}' has no initial value for ${source_of(wanted, resource)?.address()}. Supply a credential, a random byte count or a Worker that initialises it." }
+}
+
+// A writer can ask for its input only after confirming that it needs it.
+// The driver may have to read and load another source before replying.
+priv fn read_stateless(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
+    wanted: notation.Manifest, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Clock, Sources, std.sys.Process, Progress } fails { EngineError } {
+    let response = ask_in_turn(program, request)?
+    loop {
+        if notation.at(response, "read").as_str() is .Some(id) {
+            let source = source_of(wanted, driver_source(wanted, id)?)?
+            let revision = Sources.read(source, .None)?
+            response = ask_in_turn(program, notation.value(revision.text))?
+        } else if notation.at(response, "load").as_str() is .Some(id) {
+            let source = source_of(wanted, driver_source(wanted, id)?)?
+            let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "The driver supplied no revision for resource '$id' using ${source.address()}. Check that the TypeScript CLI and Blood CLI versions match." }
+            response = ask_in_turn(program, notation.value(Sources.load(source, revision)?.expose()))?
+        } else {
+            return response
+        }
+    }
+}
+
+priv fn written_value(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
+    wanted: notation.Manifest, id: str, input: std.json.Value,
+) -> notation.Secret needs { std.sys.Clock, Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+    if credential_of(input).is_none() { return generate_secret(input)? }
+    let reply = read_stateless(program, wanted, notation.value("input"))?
+    let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
+    notation.Secret.new(text)
+}
+
+priv fn stateless_exchange(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
+    wanted: notation.Manifest, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Clock, Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+    let response = read_stateless(program, wanted, request)?
+    loop {
+        if notation.at(response, "write").as_str() is .Some(id) {
+            let writer = driver_source(wanted, id)?
+            if !writer.writer { fail EngineError { message: "Resource '$id' is read-only. Declare a credential writer for this destination." } }
+            let input = initial_input(wanted, writer)?
+            let source = source_of(wanted, writer)?
+            let action = Sources.write(source, writer.params.contains("value")) {
+                try written_value(program, wanted, id, input)
+            }?
+            response = read_stateless(program, wanted, notation.value(action))?
+        } else {
+            return response
+        }
+    }
+}
+
+priv fn blood_stateless(wanted: notation.Manifest, account: str) needs { std.sys.Clock,
+    Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress,
+} fails { EngineError } {
+    let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
+    defer close_program(move program)
+    run_stateless(.Some(provider_graph(wanted)), account) { question =>
+        stateless_exchange(program, wanted, question)?
+    }?
+}

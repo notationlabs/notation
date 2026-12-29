@@ -298,3 +298,53 @@ describe("deployApp's signal", () => {
     ).rejects.toThrow("interrupted");
   });
 });
+
+it("changes nothing if the signal aborts as the run reports its start", async () => {
+  const calls: string[] = [];
+  const Thing = resource({
+    type: "test/workflows/thing",
+    provider: "test",
+    deletes: "rows",
+  })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => undefined,
+      delete: async () => {
+        calls.push("delete");
+      },
+    });
+  getResourceGraph.mockResolvedValue({
+    resources: [new Thing("thing")],
+  } as never);
+  const runtime = new NodeDurableRuntime({
+    deployment,
+    databasePath: ":memory:",
+  });
+  try {
+    await deployApp({
+      deployment,
+      runtime,
+      executionId: "create",
+      emit: () => {},
+    });
+    const controller = new AbortController();
+    const reason = new Error("interrupted");
+    await expect(
+      destroyApp({
+        deployment,
+        runtime,
+        executionId: "stop",
+        approval: "all",
+        signal: controller.signal,
+        emit: (event) => {
+          if (event.event === "reconciler.run.started") {
+            controller.abort(reason);
+          }
+        },
+      }),
+    ).rejects.toBe(reason);
+    expect(calls).toEqual([]);
+  } finally {
+    runtime.close();
+  }
+});

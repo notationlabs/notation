@@ -25,6 +25,7 @@ import {
   ResourceOperationPendingError,
   type DurableObject,
 } from "@notation/resource";
+import { awsSession } from "../aws-session";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -342,6 +343,7 @@ describe("Lambda code", () => {
       ...stored,
     };
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [lambda],

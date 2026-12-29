@@ -1,0 +1,173 @@
+namespace notation.cli
+
+/// The records of a deployment, and which of them depend on each other.
+priv struct RecordCache {
+    priv loaded: bool = false
+    priv by_id: Map<str, Record> = Map.new()
+    /// Whether `dependents` and `undeclared` are filled in. Only a delete needs
+    /// them.
+    priv indexed: bool = false
+    /// For each ID, the records that depend on it.
+    priv dependents: Map<str, Set<str>> = Map.new()
+    /// Older records that don't say what they depend on. The code says it.
+    priv undeclared: Set<str> = Set.new()
+}
+
+priv fn close_cache(move cache: std.sync.Shared<std.sync.Mutex<RecordCache>>) {
+    std.sync.Shared.release_mutex(move cache)
+}
+
+priv fn RecordCache.load(mut cache: RecordCache) needs { State } fails { EngineError } {
+    if cache.loaded {
+        return
+    }
+    let records = State.records()?
+    while (try records.pop()) is .Ok(record) {
+        cache.by_id.insert(record.id.clone(), move record)
+    }
+    cache.loaded = true
+}
+
+priv fn RecordCache.build_index(mut cache: RecordCache) {
+    if cache.indexed {
+        return
+    }
+    for id in cache.by_id.keys_view() {
+        if cache.by_id.get_view(id) is .Some(record) {
+            cache.index(record)
+        }
+    }
+    cache.indexed = true
+}
+
+priv fn RecordCache.index(mut cache: RecordCache, record: Record) {
+    if record.depends_on.is_none() {
+        let _ = cache.undeclared.insert(record.id.clone())
+    }
+    for target in record.needs() {
+        let ids = cache.dependents.get_cloned(target) ?? Set.new<str>()
+        if ids.insert(record.id.clone()) {
+            cache.dependents.insert(target.clone(), move ids)
+        }
+    }
+}
+
+priv fn RecordCache.unindex(mut cache: RecordCache, record: Record) {
+    let _ = cache.undeclared.remove(record.id)
+    for target in record.needs() {
+        if cache.dependents.get_cloned(target) is .Some(ids) && ids.remove(record.id) {
+            cache.dependents.insert(target.clone(), move ids)
+        }
+    }
+}
+
+priv fn RecordCache.put(mut cache: RecordCache, record: Record) {
+    if !cache.loaded {
+        return
+    }
+    cache.forget(record.id)
+    if cache.indexed {
+        cache.index(record)
+    }
+    cache.by_id.insert(record.id.clone(), record.clone())
+}
+
+priv fn RecordCache.forget(mut cache: RecordCache, id: str) {
+    if cache.by_id.remove(id) is .Some(old) && cache.indexed {
+        cache.unindex(old)
+    }
+}
+
+/// Review and execution each read the records once. Taking or releasing the
+/// lock discards the snapshot. A failed write also forces a fresh read because
+/// the store may have either version.
+pub layer State.Cached: State needs { State } {
+    let cache: std.sync.Shared<std.sync.Mutex<RecordCache>> = std.sync.Shared.new_mutex(RecordCache {})
+    defer close_cache(move cache)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now =>
+            now.load()?
+            let out: Vec<Record> = Vec.with_capacity(now.by_id.len())
+            for id in now.by_id.keys_view() {
+                if now.by_id.get_cloned(id) is .Some(record) {
+                    out.push(move record)
+                }
+            }
+            out.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+            out
+        }
+    }
+
+    fn record(id: str) -> Option<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now =>
+            now.load()?
+            now.by_id.get_cloned(id)
+        }
+    }
+
+    fn dependents(id: str, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now =>
+            now.load()?
+            now.build_index()
+            let possible = now.dependents.get_cloned(id) ?? Set.new<str>()
+            for other in now.undeclared.items_view() {
+                let _ = possible.insert(other.clone())
+            }
+            let ids = [other.clone() for other in possible.items_view()]
+            ids.sort()
+            let out: Vec<notation.Dependent> = []
+            for other in ids {
+                if now.by_id.get_view(other) is .Some(record) {
+                    append_dependents(record, id, in_code, retired, mut out)
+                }
+            }
+            out
+        }
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        State.write(record) catch {
+            fault => {
+                std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+                fail fault
+            },
+        }
+        std.sync.Shared.with_mutex(cache) { mut now => now.put(record) }
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        State.remove(id) catch {
+            fault => {
+                std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+                fail fault
+            },
+        }
+        std.sync.Shared.with_mutex(cache) { mut now => now.forget(id) }
+    }
+
+    fn upgrade() fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.upgrade()?
+    }
+
+    fn missing_store() -> str { State.missing_store() }
+
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.lock()?
+    }
+
+    fn renew() fails { EngineError } { State.renew()? }
+
+    fn confirm() fails { EngineError } { State.confirm()? }
+
+    fn unlock() {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.unlock()
+    }
+}

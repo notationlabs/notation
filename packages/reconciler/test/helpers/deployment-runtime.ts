@@ -55,6 +55,11 @@ export function createRuntime(
     renewInterval?: number;
     /** The concurrency limit of deploy's and destroy's graphs. */
     concurrency?: number;
+    aws?: durable.DurableWorkflowOptions["aws"];
+    confirmTarget?: string;
+    /** Read at execution time, as is `dryRun`. */
+    approval?: durable.DurableWorkflowOptions["approval"];
+    reporter?: durable.DurableWorkflowOptions["reporter"];
   } = {},
 ) {
   const database = createSqliteDb({ path: ":memory:" });
@@ -126,6 +131,10 @@ export function createRuntime(
       // Read at execution time, as is `dryRun`.
       overrides: options.overrides,
       concurrency: options.concurrency,
+      aws: options.aws,
+      confirmTarget: options.confirmTarget,
+      approval: options.approval,
+      reporter: options.reporter,
     });
   });
   const destroy = workflow(async function* (step, event) {
@@ -138,6 +147,10 @@ export function createRuntime(
       emit: options.emit,
       maxOperationAttempts: options.maxOperationAttempts,
       concurrency: options.concurrency,
+      aws: options.aws,
+      confirmTarget: options.confirmTarget,
+      approval: options.approval,
+      reporter: options.reporter,
     });
   });
   const router = createWorkflowRouter({ deploy, destroy });

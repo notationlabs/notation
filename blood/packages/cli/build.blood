@@ -70,10 +70,24 @@ priv fn clear_sources() needs { std.sys.Fs, Progress } {
     }
 }
 
+priv fn write_linker() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let owner_rwx: u32 = 448
+    let file = std.sys.AtomicFile.create("$BUILD_DIR/linux-cc", owner_rwx)?
+    file.write_all(std.bytes.of_str(LINKER.trim())) catch {
+        error => {
+            std.sys.AtomicFile.abort(move file)
+            fail error
+        },
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
 /// Builds every program before deploy can change any resources.
 pub fn build_functions(
     wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    // The next infrastructure build must see the same workspace members as
+    // the first. Leaving wrappers here invalidates Blood's build of the app.
     defer clear_sources()
     let workers: Set<str> = Set.new()
     for function in wanted.functions {
@@ -92,7 +106,7 @@ pub fn build_functions(
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.make_dir_all(BUILD_DIR)?
-        std.sys.write_text("$BUILD_DIR/linux-cc", LINKER.trim())?
+        write_linker()?
         std.sys.write_text("$dir/package.blood", """
 Package {
     name: "$name"
@@ -105,15 +119,16 @@ Package {
     } catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not write $dir" },
     }
-    command("chmod", ["+x", "$BUILD_DIR/linux-cc"])?
-    let here = command("pwd", [])?
+    let here = working_directory()?
     for function in functions {
         Progress.building(function.id)
         let folder = "$BUILD_DIR/${function.id}"
         let program = "$folder/bootstrap"
-        command("mkdir", ["-p", folder.clone()])?
+        std.sys.Fs.make_dir_all(folder) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not create $folder" },
+        }
         command("env", [
-            "BLOOD_CC=${here.trim()}/$BUILD_DIR/linux-cc",
+            "BLOOD_CC=$here/$BUILD_DIR/linux-cc",
             "blood", "build", "$name.${module(function)}.main",
             "--target", "aarch64-unknown-linux-gnu",
             "-o", program.clone(),
@@ -148,6 +163,7 @@ priv fn attach_code(
         }
         let program = "$BUILD_DIR/${function.id}/bootstrap"
         let zip = "$BUILD_DIR/${function.id}.zip"
+        check_lambda_source(program)?
         let bytes = std.sys.Fs.read(program) catch {
             std.sys.IoError { .. } => fail EngineError { message: "No $program. Run notation compile first." },
         }
@@ -172,6 +188,7 @@ priv fn module(function: notation.Function) -> str {
 priv fn lambda_program(name: str, function: notation.Function, wanted: notation.Manifest) -> str {
     let layers: Vec<str> = ["notation.aws.Events.Lambda"]
     if function.needs.any({ need => need != "notation.aws.Env" }) {
+        layers.push("notation.Lock.Unused")
         layers.push("notation.aws.Client.Curl(notation.aws.settings())")
     }
     for need in function.needs {

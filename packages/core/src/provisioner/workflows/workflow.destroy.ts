@@ -38,6 +38,7 @@ export async function destroyApp({
   dryRun,
   maxOperationAttempts,
   concurrency,
+  confirmTarget,
 }: DestroyAppOptions) {
   return reportRun("destroy", emit, async (reporter) => {
     const { deployment, resources, accounts } = await prepareApp(
@@ -49,6 +50,7 @@ export async function destroyApp({
       dryRun,
       maxOperationAttempts,
       concurrency,
+      confirmTarget,
     };
     await runHoldingDeployment({
       deployment,

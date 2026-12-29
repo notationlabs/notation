@@ -40,7 +40,7 @@ Each service isolates one boundary of a deployment run:
 | `Progress` | Serializes decisions, lifecycle events, warnings, and build diagnostics |
 | `Provider` | Relays JSON requests to an external TypeScript graph or provider subprocess |
 
-Implementations live in `front_end.blood`, `cloud.blood`, `providers.blood`, `sqlite.blood`, `shared_state.blood`, `state.blood`, `credentials.blood`, and `progress.blood`. The SDK under `blood/packages/notation/` defines declarations (`Infra`, `Manifest`, `Resource`), while provider submodules under `aws/` and `cloudflare/` execute API calls against resolved `notation.Instance` values.
+Implementations live in `front_end.blood`, `cloud.blood`, `providers.blood`, `sqlite.blood`, `shared_state.blood`, `state_file.blood`, `credentials.blood`, and `progress.blood`. The SDK under `blood/packages/notation/` defines declarations (`Infra`, `Manifest`, `Resource`), while provider submodules under `aws/` and `cloudflare/` execute API calls against resolved `notation.Instance` values.
 
 ## CLI dispatch and project scoping
 
@@ -75,7 +75,7 @@ flowchart TD
   SL -- "yes" --> SL_RUN["FrontEnd.deploy_stateless()"]
   SL -- "no" --> ST{"State backend"}
   ST -- "fake" --> S_FILE["State.File (.notation/fake/)"]
-  ST -- "shared" --> S_SH["State.Shared (state connect)"]
+  ST -- "shared" --> S_SH["State.Shared (curl)"]
   ST -- "sqlite" --> S_SQL["State.Sqlite (workflows.db)"]
   S_FILE --> RUN["run, run_with_credentials, execute"]
   S_SH --> RUN
@@ -89,7 +89,9 @@ Four cross-language modes fall out of this wiring:
 - **TypeScript app on the Blood engine** – `FrontEnd.TypeScript` keeps `notation graph --config ... --providers` open as a child process while the Blood engine plans and reconciles.
 - **Blood front end on the TypeScript engine** – Passing `--engine typescript` calls `run_typescript()` in `typescript.blood`, piping `provider_graph(wanted)` into `node_modules/.bin/notation <cmd> --blood-manifest`.
 
-Stateless apps skip `State` altogether and delegate `deploy` and `watch` to `FrontEnd.deploy_stateless()`, which invokes `notation graph --blood-stateless`.
+For a TypeScript app, `check_classes()` refuses changes to built-in operations and rules that the native engine would skip. `check_record_classes()` also checks orphan records for built-in types managed by other packages. See [which changes require the TypeScript engine](../core/moving-from-typescript.md#classes-that-change-a-built-in-type).
+
+Stateless apps skip `State`. For built-in resources, Blood orders the declarations by dependency and keeps outputs in memory for the current deploy or watch pass. A Blood app with custom TypeScript drivers uses `notation graph --blood-stateless` so the drivers can share their graph.
 
 ## Cross-language contracts
 
@@ -102,6 +104,6 @@ Both engines exchange state and declarations through four shared contracts rathe
 | `provider_graph` | Strips derived fields and maps output refs into named `dependencies` for TypeScript classes |
 | `Hold` | Coordinates exclusive deploys in `notation/deployment-hold` with a 60s lease and 15s renewal |
 
-In `config.blood`, `provider_config()` uses `dependency_fields()` to pull output targets out of fields such as `Role`, `CodeFilePath`, and `BucketName`, then removes derived fields such as `CodeSha256`, `MainModule`, and `AccountId` so TypeScript `deriveParams` receives the original input config. `State.Sqlite` writes `blood:<id>` execution IDs into the same `notation/resource-state` and `notation/deployment-hold` rows that TypeScript reads (see [State Store](./state-store.md)).
+In `config.blood`, `provider_config()` uses `dependency_fields()` to pull output targets out of fields such as `Role`, `CodeFilePath`, and `BucketName`, then removes derived fields such as `CodeSha256`, `MainModule`, and `AccountId` so TypeScript `deriveParams` receives the original input config. The `blood:` execution ID is in the deployment hold. Both engines use the same [resource keys](./state-store.md#local-sqlite-store).
 
 To verify parity after changing normalization or planning, plan the same declarations with both engines, apply with one, confirm a live plan with the other shows no unexpected changes, then edit one mutable field and repeat in reverse.

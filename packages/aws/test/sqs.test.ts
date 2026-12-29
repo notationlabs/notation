@@ -23,6 +23,7 @@ import {
 import { resolveLambda } from "src/lambda/lambda-declaration";
 import { queue } from "src/sqs";
 import { deployLogGroup, inModule, lambdaGroup, Unknown } from "./declare";
+import { awsSession } from "./aws-session";
 
 const code = { type: "file", path: "src/fns/handler.fn.js" } as const;
 
@@ -635,6 +636,7 @@ test("a plan creates the queue and the policy before the mapping", async () => {
   });
 
   const plan = await createPlan({
+    ...awsSession,
     app: "app",
     stage: "test",
     resources: graph.resources,

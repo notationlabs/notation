@@ -1,0 +1,25 @@
+namespace notation.cli
+
+// TypeScript: packages/cli/src/plan.ts
+
+pub fn order_name(order: ReplaceOrder) -> str {
+    match order {
+        .CreateFirst => "create, then delete",
+        .DeleteFirst => "delete, then create",
+    }
+}
+
+pub fn decision_name(decision: Decision) -> str {
+    match decision {
+        .Create => "create",
+        .Update => "update",
+        .Replace => "replace",
+        .DriftUpdate => "drift-update",
+        .DriftReplace => "drift-replace",
+        .DriftRecreate => "drift-recreate",
+        .DeleteOrphan => "delete-orphan",
+        .KeepOrphan => "keep-orphan",
+        .DeleteRetired => "delete-retired",
+        .Noop => "noop",
+    }
+}

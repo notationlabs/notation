@@ -467,13 +467,14 @@ Stateless Workers enforce limits on ownership, concurrency, credentials, and cle
 
 For a bundled coordinator, use the [managed Cloudflare store](../../core/state.md#remote-state-managed-cloudflare-store). To supply your own Worker bundle, use `stateCoordinator()` from `@notation/cloudflare/stateless` and connect apps to it with `state: { url, token }`.
 
-This example uses `@notation/durable`. Install it if your project doesn't have it:
+Use the coordinator from the same release as your clients. A plain Durable server lacks the deployment lock checks and the Blood state operations. In the stateless bootstrap project, copy the bundled Worker after each package upgrade.
 
 ```sh [Terminal]
-@pm.add("@notation/durable")
+mkdir -p code
+node -e 'require("node:fs").copyFileSync(require.resolve("@notation/cloudflare/coordinator"), "code/index.mjs")'
 ```
 
-Declare the coordinator in a stateless bootstrap project alongside a prebuilt `workerd` bundle that exports `State` and delegates requests to `runtimeFetch`:
+Declare the Worker and its token source in the bootstrap project.
 
 ::code-group
 
@@ -493,23 +494,6 @@ export const coordinator = stateCoordinator("state", {
 });
 ```
 
-```js [src/coordinator.mjs]
-import { RuntimeObject, runtimeFetch } from "@notation/durable/cloudflare";
-
-export class State extends RuntimeObject() {}
-
-const serve = runtimeFetch({
-  namespace: (env) => env.STATE_DO,
-  token: (env) => env.STATE_TOKEN,
-});
-
-export default {
-  fetch(request, env) {
-    return serve(request, env);
-  },
-};
-```
-
 ```ts [notation.config.ts]
 import { defineConfig } from "@notation/core/config";
 
@@ -523,7 +507,7 @@ export default defineConfig({
 
 ::
 
-Bundle `src/coordinator.mjs` into `code/index.mjs` as a single ESM module with `cloudflare:*` kept external (for example, with `esbuild --bundle --format=esm --platform=node --external:cloudflare:*`), then deploy with `STATE_TOKEN` exported in the environment.
+For the first deploy, export `STATE_TOKEN` and run `notation deploy` in the bootstrap project. To upgrade an existing coordinator, pause clients across all stages, keep the same Worker, owner, namespace and token version, then redeploy the bootstrap project. Verify the plan in a client project before resuming deployments.
 
 `stateCoordinator(id, options)` composes a file, script, and subdomain and returns the `WorkerSubdomain` so you can read `coordinator.outputRef("Url")`:
 
@@ -559,7 +543,7 @@ export default defineConfig({
 Operating a `stateCoordinator` follows the stateless Worker rules, with additional constraints for upgrades, token rotation, and cleanup:
 
 - **Code upgrades inherit `STATE_TOKEN`** – Keep the token's `version` unchanged to deploy a new bundle without supplying `STATE_TOKEN` again. Notation compares the `State` namespace ID before and after the update and reports an error if it changes. It has no saved ID to compare across separate runs.
-- **Rotating `STATE_TOKEN`** – `STATE_TOKEN` grants access to every deployment stored on that coordinator. Bump `version` (for example, `"r1"` to `"r2"`), set the new `STATE_TOKEN`, and deploy while no stateful deployments are running so active clients do not need to reconnect mid-run. If you need dual-slot overlap during rotation, compose `workers.WorkerScript` and `workers.WorkerSubdomain` directly with `STATE_TOKEN` and `STATE_TOKEN_NEXT` secrets and check both slots in your Worker handler.
+- **Rotating `STATE_TOKEN`** – `STATE_TOKEN` grants access to every deployment stored on that coordinator. Bump `version` (for example, `"r1"` to `"r2"`), set the new `STATE_TOKEN`, and deploy while no stateful deployments are running so active clients do not need to reconnect mid-run. If you need dual-slot overlap during rotation, compose `workers.WorkerScript` and `workers.WorkerSubdomain` directly with `STATE_TOKEN` and `STATE_TOKEN_NEXT` secrets. The bundled coordinator accepts either token.
 - **Single writer and manual cleanup** – Run one coordinator deploy at a time. Removing `stateCoordinator()` from code leaves the Worker and its Durable Object storage in place; delete the Worker directly in Cloudflare only after no projects use it.
 
 ## Reference

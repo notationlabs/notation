@@ -4,6 +4,8 @@
 
 ## Commands
 
+Run `notation new <dir>` from the parent directory. It takes exactly one directory name and no flags. The commands below run in an existing project.
+
 Each stateful command resolves an `<app>:<stage>` deployment from `package.blood` (or `notation.config.ts` when present):
 
 | Command | Description |
@@ -16,11 +18,11 @@ Each stateful command resolves an `<app>:<stage>` deployment from `package.blood
 | `notation watch` | Watches project files and redeploys on each edit |
 | `notation dashboard` | Starts the local state viewer via `@notation/cli` |
 | `notation plan` | Previews pending creates, updates, replacements, and deletions |
-| `notation deploy` | Acquires the deployment lock and reconciles resources to match code |
+| `notation deploy` | Reconciles resources, taking the deployment lock for stateful apps |
 | `notation destroy` | Deletes persisted resources in reverse dependency order |
 | `notation state deploy --live` | Provisions or upgrades the managed Cloudflare state store Worker |
 
-Flags and commands may appear in any order. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
+For these project commands, flags can come before or after the command. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
 
 ## Shared flags
 
@@ -35,7 +37,7 @@ Shared flags apply across multiple commands:
 | `--json` | Forces machine-readable JSON output on `stdout` |
 | `--pretty` | Indents the JSON events printed by `--json` |
 
-`--config` works on all commands and runs in the directory containing the named file. Passing `package.blood` selects a Blood project; any other filename selects a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
+`--config` selects the project directory containing the named file. A path ending in a file named `package.blood`, including `./package.blood`, selects a Blood project. Other filenames select a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
 
 `--stage` must satisfy name-safety rules: `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or consecutive `--`. When omitted, Deploy uses `default_stage` from `notation.App` and fails if empty.
 
@@ -60,10 +62,11 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 | `--override-loss-protection <id>` | Bypasses loss-protection guards for an explicitly replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |
 | `--concurrency <count>` | Sets the maximum simultaneous resource operations |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 `--no-compile` works on `graph` and `deploy --live`.
 
-`--no-drift-detection` works only on `deploy` and is automatically disabled when running without `--live` or under `watch`. New resources, parameter updates, and credential sources still run.
+`--no-drift-detection` works only on `deploy`. Dry runs and `watch` skip drift checks automatically. New resources, parameter updates, and credential sources still run.
 
 `--concurrency` works on `deploy` and `destroy`, requires a positive integer of at least `1`, and defaults to `10`.
 
@@ -71,7 +74,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 
 `--override-loss-protection` is repeatable on `plan` and `deploy`. Every `<id>` must also appear in `--replace` on the same command.
 
-`--credential` is repeatable on `plan --live` and `deploy --live`. It reads the named environment variable so secret values never appear on the command line. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
+`--credential` is repeatable on `plan --live` and `deploy --live`. Pass the variable name on the command line. Plan checks the target. Deploy reads the secret from the environment. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
 
 ## Execution mode behavior
 
@@ -81,7 +84,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | :--- | :--- |
 | Local fake preview | Omits `--live` on Blood apps; writes `.notation/fake/<app>--<stage>.json` |
 | Local SQLite | Uses `NOTATION_DATABASE_PATH` or `.notation/workflows.db` with `--live` |
-| Shared remote state | Connects via `@notation/cli` when `notation.App.state` is set |
+| Shared remote state | Blood connects to `SharedState.url` with `curl` and reads the token from the configured source |
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 
@@ -143,6 +146,8 @@ Text has colours in a terminal. Set `NO_COLOR` to turn them off. In a terminal, 
 
 Notation asks questions only when `stdin` and `stdout` are both terminals. It never asks in CI, or when it finds an environment variable that a coding agent sets, such as `CLAUDECODE` or `CODEX_SANDBOX`.
 
+The CLI ignores `SIGPIPE`, so a closed log reader does not interrupt a process between a cloud write and its state record update.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -151,6 +156,8 @@ Notation asks questions only when `stdin` and `stdout` are both terminals. It ne
 | `1` | The command failed, and may have changed something |
 | `2` | The command stopped before it changed anything, for example because of an invalid flag, an error in your code, or a failed login |
 | `3` | The command needs approval, and changed nothing |
+| `130` | Live deploy, destroy or watch interrupted by `SIGINT` (Ctrl-C) |
+| `143` | Live deploy, destroy or watch interrupted by `SIGTERM` |
 
 `notation plan` exits with `0` when there are changes to deploy. `notation watch` exits with `1` if `package.blood` or the deployment settings change, after a deploy that is running has finished.
 
@@ -203,6 +210,9 @@ Each event has `version: 1` and an `event` name. The `reconciler.` events also h
 | `reconciler.provider.load-failed` | Warns when loading a `provider` package fails |
 | `reconciler.source.warning` | Forwards a warning `message` from a credential source |
 | `reconciler.create.repeated` | Warns that deploy creates a resource again over an unfinished create that it can't look up, which may have left a resource with no record |
+| `reconciler.credential.not-renewed` | Warns that a resource which the deploy didn't finish still has a credential that the deploy replaced |
+| `reconciler.read.invalid-value` | Warns when a provider read returns an invalid field value |
+| `reconciler.source.notice` | Prints an informational message from a credential source |
 
 Lifecycle events include `operation`, `status` (`"start" | "success" | "error" | "skip" | "dry-run"`), `resourceId`, `resourceType`, and optional `reason` (`"taken-over" | "dependency-replaced" | "retired" | "read-not-implemented" | "not-created" | "key-unknown" | "passed"`), `replacedDependency`, `credential`, `errorName`, and `errorMessage`. Decision events include `resourceId`, `resourceType`, `decision` (`"create" | "update" | "replace" | "drift-update" | "drift-replace" | "drift-recreate" | "noop"`), optional `replaceFields`, `replaceOrder` (`"create-first" | "delete-first"`), and `placeholder: true`.
 

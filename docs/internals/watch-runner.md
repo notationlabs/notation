@@ -6,7 +6,7 @@
 
 `compile(build, opts)` (`packages/cli/src/compile.ts`) builds a project's infrastructure entry and runtime modules sequentially using a shared `ModuleAnalyses` instance (`{ files }`).
 
-`compileInfra` bundles `infraEntry` (`platform: "node"`, `tsconfig: true`, `sourcemap: true`) to ESM `.mjs` files under `filePaths.dist.dir()` using `infraEntryPlugin` and `infraPlugin`. In watch mode, it starts `rolldownWatch` with `watch: { exclude: infraWatchExclude }` (`ignoredGlobs` from `@notation/build`) so writing to `dist/` never re-triggers builds, resolving only after the first `BUNDLE_END` event.
+`compileInfra` bundles `infraEntry` (`platform: "node"`, `tsconfig: true`, `sourcemap: true`) to ESM `.mjs` files under `filePaths.dist.dir()` using `infraEntryPlugin` and `infraPlugin`. In watch mode, it starts `rolldownWatch` with `infraWatchExclude` to ignore build output. It enables `watcher.useDebounce` so Rolldown scans a new directory after Linux has had time to attach the watcher. A file written during that gap can otherwise go unnoticed. The initial build resolves at the first `BUNDLE_END` event.
 
 `compileRuntimeModules` filters `modules.filter((m) => m.entry)` and builds each declaration module into `dist/<module path>/index.mjs` using `functionBuildOptions(module.platform)` and `runtimePlugin`. In watch mode, it resolves once Rolldown emits `END`.
 

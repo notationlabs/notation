@@ -94,9 +94,11 @@ A `SourcePrefetchError` names each failed source, its type and its message:
 - **The `notation:prefetch` step** calls `prefetchSources` right after the `notation:recorded-outputs` step. This is after `notation:validate` and after the deployment hold is acquired. So a validation or override error comes before any prompt that a `prefetch` shows, and a deploy that waits for the hold shows no prompt while it waits. Nothing has changed at that point. The step function runs in each delivery until it has once succeeded. So if the process stops during the step, for example at the 1Password prompt, the next delivery calls `prefetch` again before any change. If the step fails, the journal holds its `SourcePrefetchError`, and a delivery that replays the step fails with the same error.
 - **A delivery that replays the `notation:prefetch` step** calls `prefetchSources` at most once, and only when a `read` or `loadCredential` of a source that `canPrefetch` accepts runs. `DeployContext.getPrefetched` is a function that starts the call the first time it is called, and returns the same promise after that. The promise keeps a rejection, because the deploy fails anyway. `sourceContext` calls it inside the `read` step, so a `read` that is replayed from the journal does not call it. `loadSourceCredential` calls it before `loadCredential`. A `read` or `loadCredential` of a source that `canPrefetch` rejects, such as a source of a class with no `prefetch`, does not call it. A delivery that replays every `read` and loads no value calls no `prefetch`. A delivery that does need values fetches all the sources in one call for each class, so it shows at most one prompt.
 
-`loadCredential` is not a step. In each delivery, the engine calls it at most once for each source: at the first consumer that it reaches, that it creates or updates, and whose value the process does not hold. This happens also when the consumer's operation is replayed from the journal, because a new process does not hold the value. So a wake after a retry delay can call `prefetch` when an earlier delivery created or updated a consumer of a source.
+For a definite replacement, plan calls `loadCredential` for sources with known inputs that the new instance and its dependents need. Deploy calls `checkReplacementSources` before applying the graph. It checks even sources that depend on unchanged resources, deferring those that need outputs from new or replaced instances. A late delete-first replacement triggers another check for its blocking dependents.
 
-In a plan, and in the `notation:prefetch` step of a deploy, a source that fails in `prefetch` stops the command before it changes anything. Without `prefetch`, it would have failed in its `read`, after other resources had changed. In a delivery that replays the `notation:prefetch` step, a failed `prefetch` throws from the `read` or `loadCredential` that started it, so the `SourcePrefetchError` can come after resources have changed. It lists every source that failed, also sources that the delivery does not read or load. The error comes from the first `read` or `loadCredential` of any source that `canPrefetch` accepts, even when that source was fetched and a different source failed.
+Deploy keeps loaded values in memory by version. It never journals the result of `loadCredential`. A process that resumes after a retry delay may need to fetch the value again.
+
+In a plan, and in the `notation:prefetch` step of a deploy, a source that fails in `prefetch` stops the command before it changes anything. Without `prefetch`, a source that no replacement check needs can fail later, after other resources have changed. In a delivery that replays the `notation:prefetch` step, a failed `prefetch` throws from the `read` or `loadCredential` that started it, so the `SourcePrefetchError` can come after resources have changed. It lists every source that failed, also sources that the delivery does not read or load. The error comes from the first `read` or `loadCredential` of any source that `canPrefetch` accepts, even when that source was fetched and a different source failed.
 
 ### Passing the result to `read` and `loadCredential`
 
@@ -111,7 +113,7 @@ The value is kept apart from `held`. `held` is keyed by credential version, and 
 
 ### Notices
 
-`context.notify(message)` emits a `reconciler.source.notice` event (`SourceNoticeEvent` in `packages/reconciler/src/events.ts`) with `level: "info"`, the class's `resourceType` and the message. `prefetchSources` does not await the emit, and ignores an emit that fails. The emitters in use, the pretty and NDJSON emitters of the CLI and the logger subscriber, write the event before they return. Pretty output (`formatPrettyEvent` in `packages/reconciler/src/logger-subscriber.ts`) shows the event as:
+`context.notify(message)` removes known secret values from the message and emits a `reconciler.source.notice` event (`SourceNoticeEvent` in `packages/reconciler/src/events.ts`) with `level: "info"`, the class's `resourceType` and the message. `prefetchSources` does not await the emit, and ignores an emit that fails. The emitters in use, the pretty and NDJSON emitters of the CLI and the logger subscriber, write the event before they return. Pretty output (`formatPrettyEvent` in `packages/reconciler/src/logger-subscriber.ts`) shows the event as:
 
 ```txt
 … Waiting for 1Password. Approve the request in the 1Password app. (1password/secrets/OnePasswordSecret)
@@ -119,7 +121,7 @@ The value is kept apart from `held`. `held` is keyed by credential version, and 
 
 ## Source Versioning
 
-`readAndDecideSource` (`packages/reconciler/src/sources.ts`) runs `source.readSource` inside `step.run("read", ...)`. It scrubs errors with `scrubError`, emits `reconciler.source.warning` for each `warn()` message, and passes the validated result to `decideSource`.
+`readAndDecideSource` (`packages/reconciler/src/sources.ts`) runs `source.readSource` inside `step.run("read", ...)`. It scrubs errors with `scrubError`, removes known secret values from warnings before journaling, emits `reconciler.source.warning` for each `warn()` message, and passes the validated result to `decideSource`.
 
 For every declared credential on the source, `decideSource` constructs a marker using `computeSourceCredentialVersion` (`packages/reconciler/src/credentials.ts`):
 
@@ -157,7 +159,7 @@ Because the version hashes only `source.id`, `name`, `toComparableParams`, and `
 2. **Source read** – `deployStateless` reads sources in dependency order, except when only writers use a source. In that case it waits until a writer requests the input. It calls `readSource` with `state = undefined` and stores `decideSource(resource, undefined, params, result).output` on `resource`. The output includes the revision and the `$credential` marker, never plaintext.
 3. **On-demand loading** – When a stateless driver calls `context.credential(marker)`, `deployStateless` confirms `marker.$credential.resource` is in `resource.getDependencies()`, is a credential source, and has `getCredentialVersion(source, name) === version`. On a cache miss in `values`, it calls `source.loadCredential`, scrubs returned strings with `recordSecretStrings`, validates under `"load"`, and caches the value by `version` so multiple consumers trigger at most one load per deployment.
 
-`sources.Env` (`packages/std/src/resources/sources/env.ts`) also accepts an explicit `version` param (non-empty, non-whitespace, mutually exclusive with `track`). When `version` is set, `read` returns `{ revision: params.version }` without reading `process.env[params.key]`, so a stateless or stateful deploy only reads the environment variable if a consumer actually needs to write that revision.
+`sources.Env` (`packages/std/src/resources/sources/env.ts`) also accepts an explicit `version` param (non-empty, non-whitespace, mutually exclusive with `track`). When `version` is set, `read` returns `{ revision: params.version }` without reading `process.env[params.key]`, but checking a replacement or writing a changed binding still loads the value.
 
 ### Writable credentials
 

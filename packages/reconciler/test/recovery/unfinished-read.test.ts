@@ -14,6 +14,7 @@ import {
   type BaseResource,
 } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
+import { resourceStateStore } from "../../src/durable/stores";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/in-memory-runtime";
@@ -591,3 +592,31 @@ it.each(["constructor", "toString", "__proto__"])(
     runtime.close();
   },
 );
+
+it("checks an interrupted delete before reading a state reference", async () => {
+  const world = createWorld();
+  const runtime = createRuntime({ registry: world.registry });
+  try {
+    await runtime.deploy("first", world.declare("1"));
+    const store = runtime.stores.store(
+      resourceStateStore,
+      runtime.state.storeId("app"),
+    );
+    const { state } = await store.get();
+    await store.update(() => ({ ...state!, pendingDelete: true }));
+    world.live.delete("app");
+    const { nodes } = await plan(world, runtime, world.declare("1"));
+    expect(nodes.find(({ id }) => id === "p")!.params!.sources).toEqual([
+      UNKNOWN_AFTER_APPLY,
+    ]);
+    expect(nodes.find(({ id }) => id === "child")!.params!.from).toEqual(
+      UNKNOWN_AFTER_APPLY,
+    );
+    await runtime.nextProcess("again", world.declare("1"));
+    expect(world.live.get("p")!.sources).toEqual([]);
+    expect(world.live.get("app")!.arn).toBe("arn:app:2");
+    expect((await runtime.state.get("app"))!.pendingDelete).toBeFalsy();
+  } finally {
+    runtime.close();
+  }
+});

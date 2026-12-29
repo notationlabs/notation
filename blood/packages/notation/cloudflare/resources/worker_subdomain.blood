@@ -29,12 +29,17 @@ priv fn turn_on(i: notation.Instance) needs { notation.cloudflare.Client } fails
     })?
 }
 
+/// Whether the Worker, as the API returns it, has its workers.dev address.
+pub fn enabled(worker: std.json.Value) -> bool {
+    notation.at(worker, "subdomain.enabled").as_bool() ?? false
+}
+
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     turn_on(i)?
     // Cloudflare can report the address as off for a while.
     for _ in 0..15 {
         let worker = (try notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })).ok() ?? .Null
-        if notation.at(worker, "subdomain.enabled").as_bool() == .Some(true) {
+        if enabled(worker) {
             break
         }
         notation.cloudflare.Client.wait(2000)
@@ -42,12 +47,8 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
     Map.new()
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
     let name = i.text("ScriptName")
-    let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
-    if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
-        fail .NotFound("the Worker $name isn't served on workers.dev")
-    }
     let account_call = notation.cloudflare.Call { path: "${notation.cloudflare.account_path(i)?}/workers/subdomain" }
     let account = notation.cloudflare.api(account_call) catch {
         // The account has no subdomain, but the Worker is there.
@@ -56,10 +57,33 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
     }
     let subdomain = notation.at(account, "subdomain").as_str() ?? ""
     if subdomain.is_empty() {
-        fail .Refused("the Cloudflare account has no workers.dev subdomain")
+        fail .Refused("Worker '$name' has no account subdomain. Register a workers.dev subdomain in Cloudflare and deploy again.")
+    }
+    "https://$name.$subdomain.workers.dev"
+}
+
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let name = i.text("ScriptName")
+    let request = notation.cloudflare.Call { path: path(i)? }
+    // Blood 0.0.23 can't compile `all` here for a program with its own clock.
+    let (settings, address) = scope {
+        let first = fork { try notation.cloudflare.api(request) }
+        let other = try origin(i)
+        (std.tasks.Task.join_ok(move first), move other)
+    }
+    let worker = match settings {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
+    }
+    if !enabled(worker) {
+        fail .NotFound("Worker '$name' is disabled on workers.dev. Check the route settings and enable it before connecting.")
+    }
+    let url = match address {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
     }
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
-    out.insert("Url", notation.value("https://$name.$subdomain.workers.dev"))
+    out.insert("Url", notation.value(url))
     if i.params.contains("PreviewsEnabled") {
         out.insert("PreviewsEnabled", notation.at(worker, "subdomain.previews_enabled"))
     }
@@ -78,4 +102,33 @@ pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails {
         path: path(i)?,
         body: notation.cloudflare.object([("subdomain", subdomain)]).encode(),
     })?
+}
+
+/// Confirm a lost PATCH by reading. A retry after a crash can finish just
+/// the route, provided the same version is still serving.
+pub fn deploy(
+    i: notation.Instance, identity: notation.Identity, version: str,
+) -> (str, bool, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let worker = notation.cloudflare.worker_script.verify(i, identity, version)?
+    let previews = notation.cloudflare.param(i, "PreviewsEnabled").as_bool() ?? true
+    let was_enabled = enabled(worker)
+    let changed = !was_enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
+    if changed {
+        let failure = match (try turn_on(i)) {
+            .Ok(_) => notation.Fault.Refused("Cloudflare did not confirm the workers.dev settings for '${identity.name}'. Check the route and preview URL settings in Cloudflare before retrying."),
+            .Err(.Unknown(_)) => notation.Fault.Unknown("Cloudflare did not reply to the route update for '${identity.name}'. Check whether workers.dev and preview URLs changed before retrying."),
+            .Err(fault) => fail fault.clone(),
+        }
+        for attempt in 0..30 {
+            if attempt > 0 { notation.cloudflare.Client.wait(1000) }
+            let route = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+            if enabled(route)
+                && notation.at(route, "subdomain.previews_enabled").as_bool() == .Some(previews) {
+                let _ = notation.cloudflare.worker_script.verify(i, identity, version)?
+                return (origin(i)?, was_enabled, true)
+            }
+        }
+        fail failure
+    }
+    (origin(i)?, was_enabled, false)
 }

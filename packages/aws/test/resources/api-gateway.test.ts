@@ -11,6 +11,7 @@ import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   validateValues,
   ValueValidationError,
 } from "@notation/resource";
@@ -22,6 +23,7 @@ import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
 import { Route } from "src/resources/api-gateway/route";
 import { Stage } from "src/resources/api-gateway/stage";
+import { awsSession } from "../aws-session";
 
 vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
@@ -412,6 +414,7 @@ describe("API Gateway API drift", () => {
     });
 
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [api],
@@ -490,6 +493,7 @@ describe("API Gateway stage drift", () => {
       });
 
       const plan = await createPlan({
+        ...awsSession,
         app: "app",
         stage: "test",
         resources: [api, stage],
@@ -631,6 +635,7 @@ describe("API Gateway stage drift", () => {
     });
 
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [api, stage],
@@ -675,6 +680,54 @@ describe("API Gateway authorizer", () => {
     );
   });
 
+  it("retries an API edit that conflicted with another edit", async () => {
+    const details = {
+      code: "ConflictException",
+      status: 409,
+      message:
+        "Unable to complete operation due to concurrent modification. Please try again later.",
+    };
+    const conflict = awsError(
+      AwsInvalidInputError,
+      "CreateAuthorizer",
+      details,
+      {
+        kind: "invalid input",
+        ...details,
+      },
+    );
+    mockClient({
+      createAuthorizer: () => {
+        throw conflict;
+      },
+      deleteAuthorizer: () => {
+        throw awsError(AwsError, "DeleteAuthorizer", details);
+      },
+    });
+
+    await expect(auth.create(params)).rejects.toSatisfy(
+      ResourceOperationPendingError.is,
+    );
+    await expect(
+      auth.delete({ ApiId: "api-1", AuthorizerId: "a-1" }, {} as any),
+    ).rejects.toSatisfy(ResourceOperationPendingError.is);
+  });
+
+  it("does not retry a different authorizer conflict", async () => {
+    const error = awsError(AwsInvalidInputError, "CreateAuthorizer", {
+      code: "ConflictException",
+      status: 409,
+      message: "Unable to complete operation due to concurrent modification.",
+    });
+    mockClient({
+      createAuthorizer: () => {
+        throw error;
+      },
+    });
+
+    await expect(auth.create(params)).rejects.toBe(error);
+  });
+
   it("finds the authorizer with the name in the API", async () => {
     const calls = mockClient({
       getAuthorizers: () => ({
@@ -687,6 +740,31 @@ describe("API Gateway authorizer", () => {
 
     await expect(auth.find!(params)).resolves.toEqual({ AuthorizerId: "a-2" });
     expect(calls[0]!.input).toEqual({ ApiId: "api-1", NextToken: undefined });
+  });
+
+  it("fails the authorizer search when a later page is missing", async () => {
+    const error = notFound("GetAuthorizers");
+    mockClient({
+      getAuthorizers: ({ NextToken }) => {
+        if (NextToken) throw error;
+        return { Items: [], NextToken: "more" };
+      },
+    });
+
+    await expect(auth.find!(params)).rejects.toBe(error);
+  });
+
+  it("reports no authorizer when the API does not exist", async () => {
+    const error = notFound("GetAuthorizers");
+    mockClient({
+      getAuthorizers: () => {
+        throw error;
+      },
+    });
+
+    const found = auth.find!(params);
+    await expect(found).rejects.toSatisfy(ResourceNotFoundError.is);
+    await expect(found).rejects.toMatchObject({ cause: error });
   });
 
   it("reports no authorizer when none has the name", async () => {
@@ -788,6 +866,20 @@ describe("API Gateway route", () => {
     await expect(
       route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
     ).rejects.toSatisfy(ResourceNotFoundError.is);
+  });
+
+  it("fails the route search when a later page is missing", async () => {
+    const error = notFound("GetRoutes");
+    mockClient({
+      getRoutes: ({ NextToken }) => {
+        if (NextToken) throw error;
+        return { Items: [], NextToken: "more" };
+      },
+    });
+
+    await expect(
+      route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
+    ).rejects.toBe(error);
   });
 
   it("reports no route when the API does not exist", async () => {

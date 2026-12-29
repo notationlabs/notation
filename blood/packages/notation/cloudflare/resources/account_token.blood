@@ -219,13 +219,12 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation
 }
 
 /// Gives the token a new value and returns it. The old value stops working.
-/// The value is a secret, so it must not get into the state.
-pub fn roll(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+pub fn roll(i: notation.Instance) -> notation.Secret needs { notation.cloudflare.Client } fails { notation.Fault } {
     let value = ask(notation.cloudflare.Call { method: "PUT", path: "${one(i)?}/value" })?
     let .Some(text) = value.as_str() else {
         fail .Unknown("Cloudflare gave no value for the API token of ${i.id}")
     }
-    text
+    notation.Secret.new(text)
 }
 
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {

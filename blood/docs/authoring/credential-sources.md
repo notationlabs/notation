@@ -53,14 +53,7 @@ All four helpers accept optional `track`. `notation.env` also accepts optional `
 
 ## Track revisions
 
-Backends without native version numbers can detect secret changes by hashing plaintext into an opaque revision. Pass `version` on `notation.env` when you manage the version string yourself, or pass `track` as `Option<notation.Track>` to compare hashes across runs.
-
-| Variant | Behavior |
-| :--- | :--- |
-| `.Hmac` | Keyed HMAC-SHA256 digest using `NOTATION_TRACK_KEY` |
-| `.Scrypt` | Salted scrypt digest with no external key |
-
-Use `.Scrypt` only for high-entropy generated secrets. Do not set both `version` and `track` on the same `notation.env` declaration – Deploy refuses that combination during graph evaluation. See [Secrets](../core/secrets.md) for default tracking behavior and rotation rules.
+Choose [how to track changes](../core/secrets.md#external-sources-change-tracking) on the source. Keep the app, stage, source ID and HMAC key stable when switching engines.
 
 ## Initialize secrets in stateless apps
 
@@ -94,38 +87,18 @@ Each writer takes a `notation.SecretInput` as its first argument.
 
 Only `notation.dotenv_secret` accepts `.Value(ref)`. Passing `0` to `.Random(size)` is refused before apply.
 
-When a stateless Cloudflare Worker initializes a deferred secret writer during installation, bind it with `.GenerateSecret` or `.InitialSecret` from `notation.cloudflare.Binding`:
-
-```blood [infra/worker-secrets.blood]
-let signing = notation.infisical_secret(
-    .Deferred,
-    id: "signing",
-    project_id: "proj_orders",
-    environment: "prod",
-    key: "SIGNING_KEY",
-)
-let _ = notation.cloudflare.worker(
-    "orders-api",
-    .Bundle(api_bundle),
-    compatibility_date: .{ year: 2026, month: 10, day: 12 },
-    identity: .Some(notation.Identity { name: "orders-api", owner: "orders" }),
-    bindings: [
-        ("SIGNING_KEY", .GenerateSecret { destination: signing, bytes: 32 }),
-    ],
-)
-```
+Give each destination a single writer. Bind a `.Deferred` writer to exactly one Worker secret with [`.GenerateSecret`](../providers/cloudflare/secrets.md#initialize-a-stateless-worker). Use `.InitialSecret` with an existing source.
 
 Providers can also issue credentials directly. For example, `notation.cloudflare.account_token` declares a `cloudflare/tokens/AccountToken` and returns `notation.credential(id, "Value")`. Managed state stores authenticate before the resource graph exists, so configure them with `notation.StateToken` rather than `notation.Credential`.
 
 ## How sources execute
 
-During plan and deploy, Deploy opens a credential source session (`graph --sources` through the app's `typescript_cli`, or routed through the active provider bridge) and separates inspection from loading:
+With Blood declarations and the Blood engine, the CLI reads built-in sources directly. Each plan, deploy or watch pass has a fresh session. A TypeScript provider uses its existing private pipe to get a value when it writes a changed binding.
 
-- **Prefetch** – Sends sources without dependencies in one batch so vault clients can prepare sessions.
+- **Prefetch** – Fetches independent 1Password items up front and passes the IDs of independent custom sources to the provider process.
 - **Read** – Computes each source's `revision` output during both plan and deploy without storing plaintext in state. Provider warnings emit as `reconciler.source.warning` events.
-- **Load on write only** – Calls `load` during deploy only when a target binding's credential marker differs from the previous deployment. Unchanged Lambda environment secrets, Worker secrets, and R2 Catalog tokens are skipped.
-- **Target validation** – On built-in resources, Deploy accepts credential references only in `WorkerScript.Secrets`, `R2Catalog.Token`, `SecretsStoreSecret.Value`, and `LambdaFunction.Environment.Variables`.
-- **Error scrubbing** – Deploy redacts both raw and JSON-escaped secret values from provider error messages before printing or recording failures.
+- **Loading values** – An update can reuse an unchanged binding. A replacement needs the value again, including when replacing a parent forces a dependent to be recreated. Plan and deploy check that the source can supply it before deletion. If the source depends on a resource that deploy will create or replace, deploy waits for that resource.
+- **Target validation** – Check the [supported fields](../core/secrets.md#where-credentials-are-accepted) before binding a credential.
 
 ## Support a custom backend
 

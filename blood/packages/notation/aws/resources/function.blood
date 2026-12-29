@@ -2,6 +2,8 @@ namespace notation.aws.function
 
 // TypeScript: packages/aws/src/resources/lambda/lambda.ts
 
+pub const MAX_UPLOAD: u64 = 50 * 1024 * 1024
+
 const API: str = "/2015-03-31/functions"
 const SIGNING: str = "/2020-06-30/functions"
 
@@ -50,6 +52,21 @@ pub fn lambda(
     notation.aws.rest_call("lambda", method, path, params)?
 }
 
+priv fn encoded_zip(i: notation.Instance) -> std.json.Value needs { std.sys.Fs } fails { notation.Fault } {
+    let zip = i.text("CodeFilePath")
+    if (try std.sys.Fs.stat(zip)).ok() is .Some(file) && file.len > MAX_UPLOAD {
+        fail .Refused("Reduce '$zip' to 50 MiB or less for direct upload to Lambda.")
+    }
+    let bytes = std.sys.Fs.read(zip) catch {
+        std.sys.IoError { .. } => fail .Refused("could not read $zip"),
+    }
+    let hash = std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
+    if hash != i.text("CodeSha256") {
+        fail .Refused("$zip changed after deploy started")
+    }
+    .Str(std.enc.base64_str(bytes, .Standard))
+}
+
 /// Check the file against the deployed hash before sending the code.
 priv fn send_code(
     i: notation.Instance,
@@ -58,20 +75,14 @@ priv fn send_code(
     move params: Map<str, std.json.Value>,
     in_code: bool,
 ) needs { notation.aws.Client, std.sys.Fs } fails { notation.Fault } {
-    let zip = i.text("CodeFilePath")
-    let bytes = std.sys.Fs.read(zip) catch {
-        std.sys.IoError { .. } => fail .Refused("could not read $zip"),
-    }
-    let hash = std.enc.base64_str(std.crypto.sha256(bytes), .Standard)
-    if hash != i.text("CodeSha256") {
-        fail .Refused("$zip changed after deploy started")
-    }
-    let code: Map<str, std.json.Value> = Map.new()
-    code.insert("ZipFile", notation.value(std.enc.base64_str(bytes, .Standard)))
+    // notation.value would encode and parse the whole base64 string again.
+    let code = encoded_zip(i)?
     if in_code {
-        params.insert("Code", notation.value(code))
+        let keys: Vec<str> = ["ZipFile"]
+        let values: Vec<std.json.Value> = [move code]
+        params.insert("Code", .Object { keys: keys.items, values: values.items })
     } else {
-        params.insert("ZipFile", notation.at(notation.value(code), "ZipFile"))
+        params.insert("ZipFile", move code)
     }
     let _ = notation.aws.send(notation.aws.Call {
         service: "lambda",
@@ -127,7 +138,11 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.a
             names.push("SigningJobArn")
             names.push("SigningProfileVersionArn")
             let out = notation.pick(notation.members(config), names)
-            let signing = lambda("GET", "$SIGNING/$name/code-signing-config", Map.new())?
+            // GetFunction succeeded. A missing signing configuration cannot establish that the function is gone.
+            let signing = lambda("GET", "$SIGNING/$name/code-signing-config", Map.new()) catch {
+                notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+                _ => ?,
+            }
             if signing.get_view("CodeSigningConfigArn").is_some() {
                 out.insert("CodeSigningConfigArn", notation.at(signing, "CodeSigningConfigArn"))
             }

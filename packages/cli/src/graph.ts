@@ -7,14 +7,12 @@ import {
   graphSession,
   type GraphQuery,
   serveGraph,
-  serveSources,
   serveStateless,
   serveRequests,
   setConfigFile,
   type Deployment,
 } from "@notation/core";
 import { bundle, type BundleOptions } from "@notation/build/resources";
-import { fs } from "@notation/std/resources";
 import { compile } from "./compile";
 import { fromBlood, type Manifest } from "./blood";
 import { redirectStdoutToStderr } from "./stdio";
@@ -84,7 +82,12 @@ export async function bloodStateless() {
         const { resources } = await getResourceGraph(declare!, scope, {
           mode: "stateless",
         });
-        return { scope, resources };
+        const nativeSources = new Set(
+          manifest.resources
+            .filter((node) => !node.provider && !node.driver)
+            .map((node) => node.id),
+        );
+        return { scope, resources, nativeSources };
       },
     );
   } finally {
@@ -92,19 +95,8 @@ export async function bloodStateless() {
   }
 }
 
-export async function sources() {
-  setConfigFile("notation.config.ts");
-  const { write, restore } = redirectStdoutToStderr();
-  try {
-    await serveSources({ input: process.stdin, write });
-  } finally {
-    restore();
-  }
-}
-
 type BuildInput = { id: string; write?: string; inspect?: boolean } & (
   | { type: "std/fs/File"; params: { filePath: string } }
-  | { type: "std/fs/Zip"; params: { sourceFilePath: string } }
   | { type: "build/bundle/Bundle"; params: BundleOptions }
 );
 
@@ -117,7 +109,9 @@ async function workerExports(path: string) {
     JSON.parse(source);
   const main = modules.find((part) => part.name === "index.mjs");
   if (!main) {
-    throw new Error(`No index.mjs in ${path}`);
+    throw new Error(
+      `Worker module list '${path}' has no index.mjs. Run notation compile to rebuild it.`,
+    );
   }
   return readEntryExports(
     main.name,
@@ -134,24 +128,20 @@ export async function buildFiles() {
     await serveRequests<BuildInput>(
       { input: process.stdin, write },
       async (file) => {
+        const id = file.id;
         if (file.type === "std/fs/File") {
           return { exports: await workerExports(file.params.filePath) };
         }
-        if (file.type === "std/fs/Zip") {
-          const archive = new fs.Zip(file.id, {
-            config: { sourceFilePath: file.params.sourceFilePath },
-          });
-          const params = await archive.getParams();
-          return await buildFile(file.id, params, file.write, () =>
-            archive.create(params, {} as never),
-          );
-        }
         if (file.type !== "build/bundle/Bundle") {
-          throw new Error("Expected a zip or a bundle");
+          throw new Error(
+            `Resource '${id}' is neither a module file nor a JavaScript bundle. Check that the TypeScript and Blood CLI versions match.`,
+          );
         }
         const source = bundle(file.params);
         if (source.id !== file.id) {
-          throw new Error(`Expected bundle ${source.id}, got ${file.id}`);
+          throw new Error(
+            `The bundle ID '${source.id}' differs from the requested ID '${file.id}'. Recompile the app and retry.`,
+          );
         }
         if (file.inspect) {
           return { exports: source.exports };

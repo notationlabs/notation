@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -22,20 +19,18 @@ type StoredDatabase = {
 const scope = { app: "shop", stage: "dev" };
 const DatabaseName = "shop--dev--orders";
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let databases: Map<string, StoredDatabase>;
 let nextId: number;
 let loseCreateReply: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-d1-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   databases = new Map();
   nextId = 0;
@@ -87,9 +82,8 @@ function answerDatabase(method: string, idOrName: string, json: any) {
   return ok({ uuid, ...database });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

@@ -1,0 +1,161 @@
+namespace notation.cloudflare.worker_script
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.stateless.ts
+
+priv fn settings_match(i: notation.Instance, worker: std.json.Value) -> bool {
+    let desired = i.clone()
+    if !i.params.contains("Logpush") { desired.params.insert("Logpush", notation.value(false)) }
+    if !i.params.contains("Observability") { desired.params.insert("Observability", logs_off()) }
+    if !i.params.contains("TailConsumers") { desired.params.insert("TailConsumers", notation.value(Vec.new<str>())) }
+    let live: Map<str, std.json.Value> = Map.new()
+    read_settings(desired, worker, mut live)
+    notation.same(notation.value(live), notation.value(notation.pick(desired.params, ["Logpush", "Observability", "TailConsumers"])))
+}
+
+priv fn confirm_settings(
+    i: notation.Instance, identity: notation.Identity, creating: bool,
+) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let tags: Vec<str> = ["notation:owner:${identity.owner}"]
+    if identity.service is .Some(service) { tags.push("notation:service:$service") }
+    let request = if creating { create_call(i, tags)? } else {
+        notation.cloudflare.Call { method: "PATCH", path: path(i, "workers")?, body: std.json.encode(settings(i)) }
+    }
+    let _ = notation.cloudflare.api(request) catch {
+        notation.Fault.Unknown(_) => std.json.Value.Null,
+        _ => ?,
+    }
+    for attempt in 0..30 {
+        if attempt > 0 { notation.cloudflare.Client.wait(1000) }
+        let worker = owned(i, identity)?
+        if worker.is_null() { continue }
+        if creating { check_empty(worker, identity)? }
+        if settings_match(i, worker) { return worker }
+    }
+    fail .Refused("Cloudflare did not confirm the requested settings for Worker '${identity.name}'. Check its tags, logging and tail consumers in Cloudflare before retrying.")
+}
+
+priv fn other_deploy(identity: notation.Identity) -> notation.Fault {
+    .Refused("The deployment of '${identity.name}' changed during the run. Check the serving version and workers.dev route, then retry after other deploys finish.")
+}
+
+/// Fails if the Worker isn't what the caller saw earlier in the run.
+priv fn check_expectation(
+    i: notation.Instance, identity: notation.Identity, before: Inspection,
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let live = before.serving
+    match identity.expect {
+        .Some(.Serving { url, version, enabled: was_enabled, verify_only }) => {
+            if live.id.is_empty() || version != live.id || was_enabled != notation.cloudflare.worker_subdomain.enabled(before.worker)
+                || url != notation.cloudflare.worker_subdomain.origin(i)? {
+                fail other_deploy(identity)
+            }
+            if verify_only && !live.current { fail .Refused("The published version differs from the requested code or bindings. Verify the Worker in Cloudflare and restore the matching version before enabling its route.") }
+        },
+        .Some(_) => { if !live.id.is_empty() { fail other_deploy(identity) } },
+        .None => {},
+    }
+}
+
+priv fn only_verifies(identity: notation.Identity) -> bool {
+    identity.expect is .Some(.Serving { verify_only, .. }) && verify_only
+}
+
+/// A version upload replaces all bindings. Every inherited value must refer
+/// to the version whose annotations we checked.
+priv fn publish(
+    i: notation.Instance, identity: notation.Identity, before: Inspection, worker: std.json.Value,
+    secrets: Revisions, move values: Vec<std.json.Value>, tag: str,
+) -> Serving needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let annotations = notation.cloudflare.object([
+        ("workers/tag", notation.value(tag)),
+        ("workers/message", if secrets.message.is_empty() { std.json.Value.Null } else { notation.value(secrets.message) }),
+    ])
+    let upload = version_request(i, before.wanted.modules, move values, [], annotations)?
+    let expected: Await = match (try notation.cloudflare.api(upload)) {
+        .Ok(result) => {
+            let id = field(result, "id")
+            if id.is_empty() { .Tag(tag.clone()) } else { .Id(id.clone()) }
+        },
+        .Err(.Unknown(_)) => .Tag(tag.clone()),
+        .Err(fault) => fail .Refused("Cloudflare rejected the upload for Worker '${identity.name}'. Check the module and binding names against the Cloudflare error and fix the declaration. ${fault.message()}"),
+    }
+    let version = observe_until(i, worker, identity, expected)?
+    let after = compare(i, before.wanted, secrets, version)?
+    if !after.current { fail .Refused("The published version '${field(version, "id")}' differs from the requested code, bindings or secret revisions. Inspect that version in Cloudflare and stop other publishers before retrying.") }
+    if !before.serving.id.is_empty() && !notation.same(notation.value(before.serving.namespaces), notation.value(after.namespaces)) {
+        fail .Refused("The Durable Object namespace IDs changed after publication. Stop deploying and verify that the Worker still points to the original namespaces before sending traffic.")
+    }
+    after
+}
+
+priv fn secret(name: str, result: Result<notation.Secret, notation.Fault>) -> std.json.Value fails { notation.Fault } {
+    let value = match result {
+        .Ok(secret) => secret.clone(),
+        .Err(fault) => fail fault.clone(),
+    }
+    if value.is_blank() { fail .Refused("Secret '$name' is blank. Set a nonblank value in its credential source and deploy again.") }
+    secret_binding(name, notation.value(value.expose()))
+}
+
+/// The owned Worker, if `id` is still both its newest and its serving version.
+pub fn verify(
+    i: notation.Instance, identity: notation.Identity, id: str,
+) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let worker = owned(i, identity)?
+    if worker.is_null() || latest(i)? != id || newest(i)? != id {
+        fail other_deploy(identity)
+    }
+    if id.is_empty() { check_empty(worker, identity)? }
+    worker
+}
+
+/// Fails if another deploy published a version or changed the route since `before`.
+priv fn verify_unchanged(
+    i: notation.Instance, identity: notation.Identity, before: Inspection,
+) needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let current = verify(i, identity, before.serving.id)?
+    if notation.cloudflare.worker_subdomain.enabled(current) != notation.cloudflare.worker_subdomain.enabled(before.worker) {
+        fail .Refused("The workers.dev route changed during deployment. Verify the route in Cloudflare and wait for any other deploy to finish before retrying.")
+    }
+}
+
+pub struct Published {
+    pub version: str
+    pub changed: bool
+}
+
+pub fn deploy(
+    i: notation.Instance, identity: notation.Identity, before: Inspection, secrets: Revisions,
+    deferred: Set<str>, tag: str, load: str -> Result<notation.Secret, notation.Fault>,
+) -> Published needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let live = before.serving
+    check_expectation(i, identity, before)?
+    let creating = before.worker.is_null()
+    let edit = creating || !settings_match(i, before.worker)
+    if only_verifies(identity) || (live.current && !edit) {
+        return Published { version: live.id.clone(), changed: false }
+    }
+    let values: Vec<std.json.Value> = []
+    for name in secrets.hashes.keys_view() {
+        if live.inherit.contains(name) {
+            values.push(inherited_binding(name, live.id))
+        } else if !deferred.contains(name) {
+            values.push(secret(name, load(name))?)
+        }
+    }
+    if edit && !creating {
+        verify_unchanged(i, identity, before)?
+    }
+    let worker = if edit { confirm_settings(i, identity, creating)? } else { before.worker.clone() }
+    if live.current { return Published { version: live.id.clone(), changed: true } }
+    if live.id.is_empty() {
+        if !observe_until(i, worker, identity, .Created)?.is_null() { fail .Refused("The newly created Worker already has a deployment. Check who published it and verify its owner before retrying.") }
+        for name in deferred.items_view() {
+            if !secrets.initial.contains(name) { fail .Refused("Secret '$name' lacks an initial revision. Bind it to a deferred writer using GenerateSecret.") }
+            values.push(secret(name, load(name))?)
+        }
+    }
+    verify_unchanged(i, identity, before)?
+    let after = publish(i, identity, before, worker, secrets, move values, tag)?
+    Published { version: after.id.clone(), changed: true }
+}

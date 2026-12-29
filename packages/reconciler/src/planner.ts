@@ -24,6 +24,11 @@ import {
   type StateNode,
 } from "@notation/state";
 import { buildApplyGraph, placeholderUseError } from "./apply-graph";
+import {
+  checkAwsStage,
+  type AwsSession,
+  type SavedTargetBackend,
+} from "./aws-target";
 import { assertDependenciesPresent } from "./dependency-graph";
 import {
   assertCycleDeployable,
@@ -92,7 +97,12 @@ import {
   withStateIdentifiers,
   type Overrides,
 } from "./overrides";
-import { readAndDecideSource } from "./sources";
+import {
+  dependsOnCreation,
+  loadSourceValue,
+  readAndDecideSource,
+  replacementSourceError,
+} from "./sources";
 import { prefetchSources, prefetchedFor } from "./prefetch";
 import {
   mintedCredentials,
@@ -125,7 +135,11 @@ type WorkingNode = PlanNode & { params: Record<string, unknown> };
 
 export type CreatePlanOptions = {
   resources: BaseResource[];
-  state: StateBackend;
+  state: StateBackend & SavedTargetBackend;
+  /** Required for a stage with AWS resources. */
+  aws?: () => Promise<AwsSession>;
+  /** What the user passed as `--confirm-target`. */
+  confirmTarget?: string;
   driftDetection?: boolean;
   emit?: ReconcilerEventEmitter;
   maxOperationAttempts?: number;
@@ -147,19 +161,39 @@ export type CreatePlanOptions = {
   executionId?: string;
 };
 
-export async function createPlan({
-  resources,
-  state: backend,
-  driftDetection,
-  emit,
-  maxOperationAttempts,
-  registry,
-  overrides,
-  deploymentId,
-  app,
-  stage,
-  executionId = randomUUID(),
-}: CreatePlanOptions): Promise<Plan> {
+export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
+  const { resources, state, aws, confirmTarget, app, stage } = options;
+  const records = await state.values();
+  await checkAwsStage(
+    {
+      deploymentId: options.deploymentId ?? `${app}:${stage}`,
+      resources,
+      records,
+      state,
+      aws,
+      confirmTarget,
+    },
+    "plan",
+  );
+  return planRecords(options, records);
+}
+
+/** Plans against one snapshot of the records. The caller checks the target. */
+export async function planRecords(
+  {
+    resources,
+    driftDetection,
+    emit,
+    maxOperationAttempts,
+    registry,
+    overrides,
+    deploymentId,
+    app,
+    stage,
+    executionId = randomUUID(),
+  }: Omit<CreatePlanOptions, "state" | "aws" | "confirmTarget">,
+  stateNodes: StateNode[],
+): Promise<Plan> {
   const resourceById = new Map(
     resources.map((resource) => [resource.id, resource]),
   );
@@ -167,7 +201,6 @@ export async function createPlan({
   const nodes: WorkingNode[] = [];
   assertDependenciesPresent(resources);
 
-  const stateNodes = await backend.values();
   // Use one snapshot throughout the plan, including during an ID upgrade.
   const stateById = new Map(stateNodes.map((node) => [node.id, node]));
   const state = { get: async (id: string) => stateById.get(id) };
@@ -526,7 +559,12 @@ export async function createPlan({
       resource.setOutput(null as any);
       // Deploy generates a new name for the resource that it creates again.
       params = fillPhysicalNames(known.unnamed, unknownNames(resource));
-    } else if (action.decision === "drift-recreate") {
+    } else if (
+      action.decision === "drift-recreate" ||
+      stateNode?.pendingDelete
+    ) {
+      // Deploy may have to recreate an instance even when plan skips drift
+      // detection. Its old provider ID and computed outputs can change.
       resource.setOutput(outputsAfterRecreate(resource, params));
     } else if (
       action.decision === "update" ||
@@ -759,6 +797,8 @@ export async function createPlan({
     { producer: BaseResource; name: string }
   >();
 
+  const checkedSources = new Set<string>();
+
   // A create takes all the credentials. A drift update can also need the
   // value of a credential, for example after a Worker lost a secret. See
   // `obtainCredentials`. `nodeById` holds the nodes planned so far.
@@ -793,7 +833,28 @@ export async function createPlan({
       const producer = resourceById.get(id);
       const producerNode = nodeById.get(id);
       if (!producer || !producerNode) continue;
-      if (isCredentialSource(producer)) continue;
+      if (isCredentialSource(producer)) {
+        if (
+          node.replaceOrder &&
+          definite &&
+          !checkedSources.has(id) &&
+          !dependsOnCreation(producer, renewed)
+        ) {
+          try {
+            await loadSourceValue(producer, producer.output, {
+              id,
+              executionId,
+              app,
+              stage,
+              ...prefetchedFor(prefetched, producer),
+            });
+          } catch (error) {
+            throw replacementSourceError(node.id, id, error);
+          }
+          checkedSources.add(id);
+        }
+        continue;
+      }
       if (producerNode.rotates?.includes(name)) continue;
       const rotates = rotatesForWrite({
         consumer,

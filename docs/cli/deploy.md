@@ -29,7 +29,7 @@ A row appears for each resource that changes, with the time that the change took
 
 On the first deploy, Notation looks for the [state store](../core/state.md#remote-state-managed-cloudflare-store) by name and creates it if it's missing. Run only one deploy at a time during setup. Commit the URL that Notation adds to `notation.config.ts`, so that later deploys connect to the store directly.
 
-Deploying the app never upgrades the store. Since Notation 0.38.0, `deploy` and `destroy` read the workflow history of the store. If you last deployed the store with an earlier version, run `notation state deploy` first. `notation plan` also works with the older store.
+Deploying the app never upgrades the store. For shared state, [upgrade the coordinator](./state-deploy.md#upgrade-the-runtime) before your first plan or deploy with this release.
 
 Two deploys of the same stage never run at the same time. The second one waits for the first (see [Deployment holds](../core/recovery.md#deployment-holds)).
 
@@ -89,6 +89,7 @@ Some replaces only turn out to be necessary during the deploy, for example when 
 | `--override-loss-protection <id>` | Allows a replace that the resource's class refuses |
 | `--credential <id>.<credential>@<hash>=<var>` | Takes a credential from the environment variable `<var>` |
 | `--concurrency <count>` | Sets how many resources deploy changes at once (default `10`) |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 [CLI Flags](../reference/cli-flags.md) has the exact syntax.
 
@@ -152,7 +153,9 @@ Whether triggered by `--replace` or an immutable parameter change, `deploy` exec
 - **Create-first** – Creates the replacement first, updates dependents, and deletes the old instance at the end of the deploy.
 - **Delete-first** – Deletes blocking dependents and the existing resource before creating the replacement.
 
-Resources with generated physical names replace create-first. So do resources with `replaceCreatesFirst: true`, such as a KV value, when a changed parameter forces the replacement. With only `--replace`, their key stays the same, so they replace delete-first, as do all others.
+A generated physical name lets Notation create the replacement first, even with `--replace`. For a type without a generated name, `replaceCreatesFirst` allows creation first only when a parameter forces the replacement. For example, changing a KV key creates the new key first. Forcing replacement at the same key deletes the old value first, even if you also edit the value.
+
+**Check access to credentials before replacing a resource.** An update can reuse an unchanged binding. A new instance needs its value again. The same applies to each dependent that Notation must delete and recreate. See [Credentials for replacements](../core/secrets.md#credentials-for-replacements).
 
 ### Loss protection
 
@@ -258,6 +261,6 @@ Stateless deploys differ from stateful deploys:
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything is deployed |
-| `1` | The deploy failed, and may have changed something |
+| `1` | The deploy failed, and may have changed something. This includes a deploy that created the state store before it stopped |
 | `2` | The deploy stopped before it changed anything |
 | `3` | The deploy needs approval, and changed nothing |

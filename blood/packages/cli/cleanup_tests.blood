@@ -1,0 +1,131 @@
+namespace notation.cli
+
+test "a stale missing read after a refused delete cannot orphan a child" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [link("parent")])]
+        assert settle(app) == ""
+        refuse_keys(["child"])
+        let world = Lab.world()
+        world.lag = 1
+        Lab.put(world)
+        let failure = run_destroy(app)
+        assert Lab.world().records.len() == 2
+        assert Lab.world().things.len() == 2
+        assert failure.contains("cannot delete child")
+    }
+}
+
+test "a changed type stops deploy before writes and destroy uses the recorded type" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Route, [link("parent")])]
+        assert settle(app) == ""
+        app[0].size = 3
+        app[1].shape = .Given
+        assert run_deploy(app).contains("deployed as test/Route")
+        assert Lab.world().effects == 0
+        assert run_destroy(app) == ""
+        assert Lab.world().calls == ["delete child", "delete parent"]
+        assert Lab.world().things.is_empty()
+    }
+}
+
+test "a failed or unknown orphan keeps its dependencies and lets independent deletes finish" {
+    provide { Simulation } {
+        for destroying in [true, false] {
+            for missing in [true, false] {
+                Lab.put(World {})
+                let app: Vec<Part> = [
+                    part("root", .Given, []), part("middle", .Given, [link("root")]),
+                    part("child", .Given, [link("middle")]), part("other", .Given, []),
+                ]
+                assert settle(app) == ""
+                let world = Lab.world()
+                if missing {
+                    for record in mut world.records {
+                        if record.id == "child" { record.kind = "test/Unavailable" }
+                    }
+                } else {
+                    world.refused_keys = ["child"]
+                }
+                Lab.put(world)
+                let failure = if destroying { run_destroy(app) } else { run_deploy([]) }
+                assert failure.is_empty() == missing
+                assert Lab.world().calls == ["delete other"]
+                assert Lab.world().records.len() == 3
+                assert Lab.world().things.len() == 3
+            }
+        }
+    }
+}
+
+test "a pending move protects both targets until deploy sends the final link" {
+    provide { Simulation } {
+        for trouble in [Trouble.StopBefore, .StopAfter] {
+            for revert in [true, false] {
+                Lab.put(World {})
+                let app: Vec<Part> = [part("a", .Given, []), part("b", .Given, []), part("user", .Given, [link("a")])]
+                assert settle(app) == ""
+                app[2].uses = [link("b")]
+                arm(.Some((2, trouble)))
+                assert !run_deploy(app).is_empty()
+                let pending = Lab.world().records[2]
+                assert pending.depends_on == .Some(["a"])
+                assert pending.pending_update is .Some(update) && update.depends_on == ["b"]
+                refuse_keys(["user"])
+                assert !run_destroy([]).is_empty()
+                assert Lab.world().calls.is_empty()
+                let target = if revert { "a" } else { "b" }
+                let next: Vec<Part> = [part(target, .Given, []), part("user", .Given, [link(target)])]
+                refuse_keys([])
+                assert deploy_code(code_of(next), DeployOptions { detect_drift: false, concurrency: 1 }) == ""
+                assert Lab.world().calls == ["update user", if revert { "delete b" } else { "delete a" }]
+                assert settle(next) == ""
+            }
+        }
+    }
+}
+
+test "an unavailable orphan keeps a retired instance and its dependencies" {
+    provide { Simulation } {
+        let app: Vec<Part> = [
+            part("parent", .Given, []), part("a", .Opaque, [link("parent")]), part("user", .Given, [link("a")]),
+        ]
+        assert settle(app) == ""
+        let world = Lab.world()
+        for record in mut world.records {
+            if record.id == "user" { record.kind = "test/Unavailable" }
+        }
+        Lab.put(world)
+        let next: Vec<Part> = [part("a", .Opaque, [])]
+        next[0].path = 1
+        assert run_deploy(next) == ""
+        assert Lab.world().calls == ["create a"]
+        assert Lab.world().records[0].retired.len() == 1
+        let plan = make_plan(State.records()?, code_of(next), DeployOptions {}, false)?
+        assert !plan.nodes.any({ node => node.decision == .DeleteRetired || node.decision == .DeleteOrphan })
+        arm(.None)
+        assert run_destroy(next) == ""
+        assert Lab.world().effects == 0
+        assert Lab.world().things.len() == 4
+    }
+}
+
+test "a protected blocker refuses the whole cascade before the first delete" {
+    provide { Simulation } {
+        let world = World { guarded: ["guard"] }
+        let kind = test_kind(.Route)
+        kind.checks_changes = true
+        world.kinds.insert(type_of(.Route), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [
+            part("a", .Given, []), part("first", .Route, [link("a")]), part("guard", .Route, [link("a")]),
+        ]
+        assert settle(app) == ""
+        app[0].path = 1
+        assert run_plan(app).err() == .Some("guard is guarded")
+        assert run_deploy(app) == "guard is guarded"
+        assert Lab.world().effects == 0
+    }
+}

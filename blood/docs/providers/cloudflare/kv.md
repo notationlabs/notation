@@ -93,7 +93,7 @@ pub fn declare_orders(options: notation.cloudflare.WorkerOptions) needs { notati
 
 ::
 
-Include the app and stage in `title`, because a second stage using the same title in the same account fails to deploy. Binding a `notation.cloudflare.Namespace` automatically creates the deployment dependency so the namespace exists before the Worker uploads.
+Include the app and stage in `title`. If two stages share a title, the second stateful deploy fails and a [stateless deploy](#stateless-kv) writes to the first stage’s namespace. Binding a `notation.cloudflare.Namespace` automatically creates the deployment dependency so the namespace exists before the Worker uploads.
 
 Removing the namespace declaration from code deletes the namespace and all of its keys on the next deploy.
 
@@ -204,13 +204,25 @@ Cloudflare Workers KV propagates writes asynchronously across edge locations:
 
 Cloudflare caps each KV value at 25 MiB. Store larger blobs in [R2](./r2.md).
 
+## Stateless KV
+
+With `stateless: true`, declare a namespace and raw text keys with `ns.value(...)`. JSON documents require state. Deploy uses the existing namespace with the exact title, even one created outside Notation. It fails if the title is ambiguous and creates a namespace if none matches. **Deploy overwrites an existing key if the text differs.**
+
+Run one writer at a time. Changing the title leaves the old namespace in place. Delete retired keys and namespaces in Cloudflare.
+
 ## Change or delete a namespace
 
-Updating `title` renames the namespace in place while keeping its `NamespaceId` and keys.
+With a state store, updating `title` renames the namespace in place while keeping its `NamespaceId` and keys.
 
 Cloudflare fixes the account and jurisdiction at creation. Deploy refuses to adopt an existing namespace with the same title and blocks replacements that change `CLOUDFLARE_ACCOUNT_ID` or `jurisdiction`. To change the jurisdiction, remove the namespace declaration and deploy, then add it back and deploy again. Removing a namespace or running `notation destroy --live` deletes all keys, including values written by Workers.
 
 If a previous deploy stopped partway while creating the namespace, inspect the namespace in Cloudflare before deleting it and running deploy again.
+
+## Replacing a managed key
+
+In a stateful deployment, changing the key creates the new value before deleting the old key. Forcing a replacement at the same key with `--replace` leaves a gap while that key is absent. Edit the value in place if you only need to change its contents.
+
+If Cloudflare rate limits a create, Notation checks the key again before retrying. If another writer claimed it, inspect the value and confirm who owns the key before removing it.
 
 ## Reference
 
@@ -255,7 +267,7 @@ The service `id` must be 1 to 64 ASCII letters, digits, hyphens, or underscores.
 | `key` | Required immutable KV key name inside the namespace |
 | `value` | Optional initial `std.json.Value` document subset |
 
-Every KV key must be 1 to 512 bytes after URL percent-encoding, cannot contain NUL, LF, or CR, and cannot be `"."` or `".."`. Values are capped at 25 MiB. Create refuses to overwrite an existing key, and changing a key name or namespace creates the new key before deleting the old key.
+Every KV key must be 1 to 512 bytes after URL percent-encoding, cannot contain NUL, LF, or CR, and cannot be `"."` or `".."`. Values are capped at 25 MiB. A stateful create refuses to overwrite an existing key, and changing a key name or namespace creates the new key before deleting the old key.
 
 ### Runtime helpers
 

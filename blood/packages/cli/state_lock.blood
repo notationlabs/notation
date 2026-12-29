@@ -1,0 +1,46 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/guard-changes.ts
+
+/// The lock of the deployment. `taken` is false for a command that takes none.
+priv layer DeploymentLock(taken: bool): notation.Lock needs { State } {
+    fn confirm() fails { notation.Fault } {
+        if !taken { return }
+        State.confirm() catch {
+            // An earlier request can have made the resource, so a create has to
+            // keep its record.
+            EngineError { message, .. } => fail .Unknown(message),
+        }
+    }
+}
+
+pub struct Changes {
+    priv started: bool = false
+}
+
+/// Notes whether a command that takes no lock has started to change the cloud.
+/// The clients confirm the lock before each change.
+priv layer ChangeWatch(changes: std.sync.Shared<std.sync.Mutex<Changes>>): notation.Lock {
+    let state: std.sync.Shared<std.sync.Mutex<Changes>> = share_changes(changes)
+    defer release_changes(move state)
+
+    fn confirm() fails { notation.Fault } {
+        std.sync.Shared.with_mutex(state) { mut now => now.started = true }
+    }
+}
+
+priv fn new_changes() -> std.sync.Shared<std.sync.Mutex<Changes>> {
+    std.sync.Shared.new_mutex(Changes {})
+}
+
+priv fn share_changes(changes: std.sync.Shared<std.sync.Mutex<Changes>>) -> std.sync.Shared<std.sync.Mutex<Changes>> {
+    changes.share()
+}
+
+priv fn release_changes(move changes: std.sync.Shared<std.sync.Mutex<Changes>>) {
+    std.sync.Shared.release_mutex(move changes)
+}
+
+priv fn has_changed(changes: std.sync.Shared<std.sync.Mutex<Changes>>) -> bool {
+    std.sync.Shared.with_mutex(changes) { mut now => now.started }
+}

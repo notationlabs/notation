@@ -5,11 +5,11 @@ import type {
   GetBucketLifecycleOutput,
   PutBucketLifecycleInput,
 } from "@notation/blueprints-cloudflare/r2";
-import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
 import { inBucketQueue } from "./bucket-queue";
-import { bucketRequest } from "./bucket-request";
+import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -317,18 +317,12 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
             `The ${bucketOf(key)} already has a lifecycle rule with the id ${JSON.stringify(RuleId)}. Give the rule another id, or delete the existing rule and deploy again.`,
           );
         }
-        try {
-          await r2.putBucketLifecycle({
-            ...bucketRequest(key),
-            rules: [...rules, toApiRule(RuleId, rest)],
-          });
-        } catch (error) {
-          const known = matchError(error, r2.putBucketLifecycle);
-          if (known?.kind === "not found") {
-            throw bucketLagError(key.BucketName, error);
-          }
-          throw mapToStandardCreateError(error, { known });
-        }
+        await putBucketSetting(
+          key,
+          "lifecycle",
+          { rules: [...rules, toApiRule(RuleId, rest)] },
+          "create",
+        );
       });
     },
 
@@ -353,18 +347,19 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
       await inBucketQueue(key, async () => {
         try {
           const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
-          await r2.putBucketLifecycle({
-            ...bucketRequest(key),
-            rules: [
-              ...rules.filter((rule) => rule.id !== key.RuleId),
-              toApiRule(key.RuleId, params),
-            ],
-          });
+          await putBucketSetting(
+            key,
+            "lifecycle",
+            {
+              rules: [
+                ...rules.filter((rule) => rule.id !== key.RuleId),
+                toApiRule(key.RuleId, params),
+              ],
+            },
+            "update",
+          );
         } catch (error) {
-          const known = matchError(error, [
-            r2.getBucketLifecycle,
-            r2.putBucketLifecycle,
-          ]);
+          const known = matchError(error, r2.getBucketLifecycle);
           if (known?.kind === "not found") {
             throw bucketLagError(key.BucketName, error);
           }
@@ -378,15 +373,16 @@ export const R2LifecycleRule = r2LifecycleRuleSchema
         try {
           const { rules } = await r2.getBucketLifecycle(bucketRequest(key));
           if (!rules.some((rule) => rule.id === key.RuleId)) return;
-          await r2.putBucketLifecycle({
-            ...bucketRequest(key),
-            rules: rules.filter((rule) => rule.id !== key.RuleId),
-          });
+          await putBucketSetting(
+            key,
+            "lifecycle",
+            {
+              rules: rules.filter((rule) => rule.id !== key.RuleId),
+            },
+            "delete",
+          );
         } catch (error) {
-          const known = matchError(error, [
-            r2.getBucketLifecycle,
-            r2.putBucketLifecycle,
-          ]);
+          const known = matchError(error, r2.getBucketLifecycle);
           if (known?.kind === "not found") {
             return;
           }

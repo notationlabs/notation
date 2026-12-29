@@ -14,6 +14,7 @@ import { fromProjectRoot } from "@notation/core/paths";
 import {
   isUnknownAfterApply,
   resource,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type OutputRef,
@@ -220,7 +221,7 @@ async function deleteReferencedScript(
     const listed = one
       ? holders[0]
       : `${holders.slice(0, -1).join(", ")} and ${holders.at(-1)}`;
-    throw new Error(
+    throw new ResourceDeletionRefusedError(
       `Cannot delete the Worker "${key.ScriptName}": ${listed} ${one ? "refers" : "refer"} to it, and this deployment does not manage ${one ? "that reference" : "those references"}. Deleting the Worker would break ${one ? "it" : "them"}. Remove ${one ? "the reference" : "the references"} to "${key.ScriptName}" first.`,
       { cause: refusal },
     );

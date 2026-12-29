@@ -2,6 +2,9 @@ namespace notation.cli
 
 // TypeScript: packages/std/src/resources/fs and packages/build/src/resources/bundle.ts
 
+/// Mode 0700. Blood has no octal literals.
+priv const PRIVATE_DIR: u32 = 448
+
 priv fn is_bundle(kind: str) -> bool {
     kind == "build/bundle/Bundle"
 }
@@ -10,19 +13,17 @@ priv fn generated_file(kind: str) -> bool {
     is_bundle(kind) || kind == "std/fs/Zip"
 }
 
-priv fn needs_builder(resource: notation.Resource) -> bool {
-    is_bundle(resource.kind) || (resource.kind == "std/fs/Zip" && resource.params.contains("sourceFilePath"))
-}
-
-/// The TypeScript packager fixes the archive's time and compression. Reusing
-/// it keeps the same source file from producing a different Lambda hash.
-priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Clock, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let build = false
     for resource in mut wanted.resources {
-        if resource.kind == "std/fs/File" && !resource.params.contains("sourceSha256")
-            && resource.params.get_cloned("filePath") is .Some(value) && value.as_str() is .Some(path) {
+        let zip = resource.kind == "std/fs/Zip"
+        let input = if zip { "sourceFilePath" } else { "filePath" }
+        if (zip || resource.kind == "std/fs/File") && !resource.params.contains("sourceSha256")
+            && resource.params.get_cloned(input) is .Some(value) && value.as_str() is .Some(path) {
+            if zip { resource.params.insert("filePath", notation.value("$path.zip")) }
+            if lambda_archive(resource) { check_lambda_source(path)? }
             let bytes = std.sys.Fs.read(path) catch {
-                std.sys.IoError { .. } => fail EngineError { message: "could not read $path for ${resource.id}" },
+                std.sys.IoError { .. } => fail EngineError { message: "Resource '${resource.id}' could not read '$path'. Check the path and read permissions, then run Notation from the project root." },
             }
             resource.params.insert("sourceSha256", notation.value(std.enc.hex_str(std.crypto.sha256(bytes))))
         }
@@ -32,7 +33,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
             }
             resource.params.insert("Tag", notation.value(tag))
         }
-        build = build || needs_builder(resource)
+        build = build || is_bundle(resource.kind)
     }
     if !build {
         return
@@ -41,10 +42,10 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
     defer close_program(move program)
     let exports: Map<str, std.json.Value> = Map.new()
     for resource in mut wanted.resources {
-        if needs_builder(resource) {
+        if is_bundle(resource.kind) {
             let answer = ask_program(program, literal(notation.value(resource)))?
             let fields = answer.get_view("params") ?? fail EngineError {
-                message: "The TypeScript packager gave no params for ${resource.id}",
+                message: "The TypeScript packager returned no parameters for '${resource.id}'. Check that the installed CLI versions match and rebuild the bundle.",
             }
             resource.build = .Some(notation.FileBuild {
                 client: wanted.typescript_cli.clone(),
@@ -67,7 +68,7 @@ priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std
                 let handler = (resource.params.get_cloned("Handler") ?? .Null).as_str() ?? ""
                 let export = handler.replace("index.", "")
                 if stars.is_empty() && !names.is_empty() && !names.contains(notation.value(export)) {
-                    fail EngineError { message: "${resource.id} needs $export, but $dependency doesn't export it" }
+                    fail EngineError { message: "Resource '${resource.id}' needs a missing export '$export' from '$dependency'. Export that handler or change the handler name." }
                 }
             }
         }
@@ -79,7 +80,7 @@ priv fn file_request(
     params: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> fails { EngineError } {
     let key = if is_bundle(resource.kind) { "FileSha256" } else { "sourceSha256" }
-    let hash = params.get_cloned(key) ?? fail EngineError { message: "${resource.id} has no $key" }
+    let hash = params.get_cloned(key) ?? fail EngineError { message: "Resource '${resource.id}' has no $key. Run notation compile to rebuild the file before deploying." }
     let request: Map<str, std.json.Value> = Map.new()
     request.insert("id", notation.value(resource.id))
     request.insert("type", notation.value(resource.kind))
@@ -90,7 +91,7 @@ priv fn file_request(
 priv fn write_blood_file(
     resource: notation.Resource,
     params: Map<str, std.json.Value>,
-) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+) needs { std.sys.Clock, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let request = file_request(resource, params)?
     if resource.build is .Some(file) {
         let program = start_program(file.client, ["graph", "--files"])?
@@ -99,27 +100,7 @@ priv fn write_blood_file(
         let _ = ask_program(program, literal(notation.value(request)))?
         return
     }
-    // Lambda needs the executable bit on bootstrap. The timestamp is fixed
-    // so that the same program makes the same archive.
-    let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
-    let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
-    let bytes = std.sys.Fs.read(source) catch {
-        std.sys.IoError { .. } => fail EngineError { message: "could not read $source" },
-    }
-    if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
-        fail EngineError { message: "$source changed since the plan. Start a new deploy." }
-    }
-    if !source.starts_with("$BUILD_DIR/") || !source.ends_with("/bootstrap") || !zip.starts_with("$BUILD_DIR/")
-        || !zip.ends_with(".zip") || source.split("/").contains("..") || zip.split("/").contains("..") {
-        fail EngineError { message: "Invalid bootstrap archive for ${resource.id}" }
-    }
-    command("touch", ["-t", "198001010000", source.clone()])?
-    if std.sys.Fs.exists(zip) ?? true {
-        try { std.sys.Fs.remove(zip)? } catch {
-            std.sys.IoError { .. } => fail EngineError { message: "could not remove $zip" },
-        }
-    }
-    let _ = command("zip", ["-X", "-q", "-j", zip.clone(), source.clone()])?
+    write_archive(resource, params)?
 }
 
 priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.sys.Fs } fails { notation.Fault } {
@@ -128,14 +109,14 @@ priv fn read_file(i: notation.Instance) -> Map<str, std.json.Value> needs { std.
     let bytes = std.sys.Fs.read(path) catch {
         std.sys.IoError { .. } => {
             if !(std.sys.Fs.exists(path) ?? true) {
-                fail .NotFound("no file at $path")
+                fail .NotFound("File '$path' is missing. Restore it or run notation compile to rebuild it.")
             }
-            fail .Refused("could not read $path")
+            fail .Refused("Notation could not read '$path'. Check the path and read permissions before retrying.")
         },
     }
     let hash = std.crypto.sha256(bytes)
     if i.kind == "std/fs/File" && std.enc.hex_str(hash) != i.text("sourceSha256") {
-        fail .Refused("$path changed after deploy started")
+        fail .Refused("File '$path' changed during deployment. Finish writing it and start a new deploy.")
     }
     let encoded = notation.value(std.enc.base64_str(hash, .Standard))
     let out = i.params.clone()
@@ -173,6 +154,6 @@ priv fn delete_file(i: notation.Instance) needs { std.sys.Fs } fails { notation.
             std.sys.Fs.remove(path)?
         }
     } catch {
-        std.sys.IoError { .. } => fail .Refused("could not remove $path"),
+        std.sys.IoError { .. } => fail .Refused("Notation could not remove '$path'. Check write permissions on its parent directory and retry."),
     }
 }

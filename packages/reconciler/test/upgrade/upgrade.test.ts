@@ -8,27 +8,40 @@
  * redelivered. A deploy of the same code follows each. Every process is a
  * real node process, on a durable SQLite store and a fake cloud in files.
  *
- * The pairs are `old->new`, from the release before the apply graph to this
- * checkout, and `new->new`, this checkout on both sides, as a control. The
- * `batch/` cases run `chain->new` instead of `old->new`: from v0.34.0, whose
- * consumers of a credential each take a turn of their own, to this checkout,
- * whose consumers share a batch. Each old release is extracted with
- * `git archive` into `tmp/upgrade/<rev>` and built there once. Each case leaves its files in `tmp/upgrade/runs`.
+ * The pairs are `last->new`, from the last release to this checkout,
+ * `old->new`, from the release before the apply graph, and `new->new`, this
+ * checkout on both sides, as a control. The `batch/` cases run `chain->new`
+ * instead of `old->new`: from v0.34.0, whose consumers of a credential each
+ * take a turn of their own, to this checkout, whose consumers share a batch.
+ * The cases of deletes run only from the last release and as a control. Each
+ * old release is extracted with `git archive` into `tmp/upgrade/<rev>` and
+ * built there once. Each case leaves its files in `tmp/upgrade/runs`.
  *
  * The test fails on a resource left without a record, a duplicate, or a
  * revoked secret, except in the windows that `KNOWN` lists, and on any
  * outcome that differs from `EXPECTED`. See "Upgrade Outcomes"
  * in docs/internals/durable-execution.md.
  */
-import { execFileSync, execSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
+import {
+  findProblems,
+  MUTATIONS,
+  type Cloud,
+  type Decl,
+  type Snapshot,
+} from "./problems";
+import { writeJournal } from "./journal";
 
 /** v0.32.1, the release before deploy and destroy ran as a graph. */
 const OLD_REV = "8dbd32af";
 /** v0.34.0, the release before the consumers of a credential shared batches. */
 const CHAIN_REV = "d9eb85f2";
+/** v0.40.0, the last release. Update it with each release. */
+const LAST_REV = "a4ce9e10";
 const here = import.meta.dirname;
 const repo = execFileSync("git", ["rev-parse", "--show-toplevel"], {
   cwd: here,
@@ -38,25 +51,45 @@ const cache = path.join(repo, "tmp", "upgrade");
 const builds = {
   old: path.join(cache, OLD_REV),
   chain: path.join(cache, CHAIN_REV),
+  last: path.join(cache, LAST_REV),
   new: repo,
 };
 const runs = path.join(cache, "runs");
 
+/**
+ * With RECORD_JOURNALS=1, the cases in `JOURNALS` write what the last release
+ * left to `journals/`, which `resume.test.ts` continues in every pull request.
+ */
+const RECORD_JOURNALS = process.env.RECORD_JOURNALS === "1";
+const JOURNALS = new Set([
+  "create/effect-recorded",
+  "replace/retired-delete-after",
+  "rotate/rotate-recorded",
+  "delete-first-source/before-decide",
+  "delete-first-source/r-removed",
+  "delete-first/a-removed",
+  "delete-orphan/b-removed",
+  "delete-destroy/b-removed",
+  "delete-failed/graph-finished",
+]);
+
 /** Past the lease of the execution claim and of the deployment hold. */
 const LEASE_PAST = 130_000;
 
-type Decl = {
-  id: string;
-  cls: "Item" | "Gen" | "Found" | "Blind" | "Producer";
-  name?: string;
-  path?: string;
-  link?: string;
-  secretOf?: string;
-};
 type Kill = { at: string; match?: string };
-type Case = { name: string; setup?: Decl[]; decl: Decl[]; kill: Kill };
+type Case = {
+  name: string;
+  setup?: Decl[];
+  decl: Decl[];
+  /** Deploy unless set. Runs after the deploy of `setup`. */
+  workflow?: "destroy";
+  kill: Kill;
+  /** Fails the delete of `name` in the first process. See `process.mjs`. */
+  failDelete?: { name: string; how: "refused" | "lost" };
+};
 
 const pairs = [
+  ["last", "new"],
   ["old", "new"],
   ["chain", "new"],
   ["new", "new"],
@@ -64,9 +97,17 @@ const pairs = [
 type Pair = `${(typeof pairs)[number][0]}->${(typeof pairs)[number][1]}`;
 /** The pairs that case `c` runs. */
 const pairsOf = (c: Case) =>
-  pairs.filter(([from]) =>
-    c.name.startsWith("batch/") ? from !== "old" : from !== "chain",
-  );
+  pairs.filter(([from]) => {
+    if (from === "old") {
+      // One case of a class that blocks deletes, which 0.32 can't continue.
+      return (
+        !/^(batch|delete-)/.test(c.name) ||
+        c.name === "delete-first/r-delete-before"
+      );
+    }
+    if (from === "chain") return c.name.startsWith("batch/");
+    return true;
+  });
 
 const two: Decl[] = [
   { id: "a", cls: "Item" },
@@ -86,6 +127,23 @@ const rot1: Decl[] = [
 const rot2: Decl[] = [...rot1, { id: "d", cls: "Item", secretOf: "p" }];
 const batch: Decl[] = [...rot2, { id: "e", cls: "Item", secretOf: "p" }];
 
+// `r` blocks the delete of `a`, so the replace of `a` deletes `r`, then `a`,
+// and creates both again.
+const rule1: Decl[] = [
+  { id: "a", cls: "Item", path: "/1" },
+  { id: "r", cls: "Rule", link: "a" },
+];
+const rule2: Decl[] = [
+  { id: "a", cls: "Item", path: "/2" },
+  { id: "r", cls: "Rule", link: "a" },
+];
+// The same, but `r` takes a value from a source.
+const withVault = ([a, r]: Decl[]): Decl[] => [
+  { id: "v", cls: "Vault" },
+  a!,
+  { ...r!, secretOf: "v" },
+];
+
 const createPoints = (res: string, key: string): [string, Kill][] => [
   [
     "creating-recorded",
@@ -102,6 +160,19 @@ const createPoints = (res: string, key: string): [string, Kill][] => [
   ["during-read", { at: "read" }],
   ["final-record", { at: "heap.writeStep", match: `^state:persist:${res}$` }],
   ["before-result", { at: "heap.writeStep", match: `^notation:hold:release$` }],
+];
+
+const deletePoints = (id: string): [string, Kill][] => [
+  [`${id}-delete-before`, { at: "delete:before", match: `^${id}$` }],
+  [`${id}-delete-after`, { at: "delete:after", match: `^${id}$` }],
+  [
+    `${id}-removed`,
+    { at: "heap.writeStep", match: `^state:delete:${id}(:|$)` },
+  ],
+];
+const releasePoint: [string, Kill] = [
+  "before-result",
+  { at: "heap.writeStep", match: `^notation:hold:release$` },
 ];
 
 const cases: Case[] = [
@@ -185,6 +256,59 @@ const cases: Case[] = [
     decl: batch,
     kill,
   })),
+  ...[
+    [
+      "before-decide",
+      { at: "heap.writeStep", match: "^notation:prefetch$" },
+    ] as [string, Kill],
+    ...deletePoints("r"),
+    ...deletePoints("a"),
+    ["a-created", { at: "create:after", match: "^a$" }] as [string, Kill],
+    releasePoint,
+  ].flatMap(([point, kill]) => [
+    { name: `delete-first/${point}`, setup: rule1, decl: rule2, kill },
+    {
+      name: `delete-first-source/${point}`,
+      setup: withVault(rule1),
+      decl: withVault(rule2),
+      kill,
+    },
+  ]),
+  ...[...deletePoints("b"), releasePoint].map(([point, kill]) => ({
+    name: `delete-orphan/${point}`,
+    setup: two,
+    decl: [two[0]!],
+    kill,
+  })),
+  ...[...deletePoints("b"), ...deletePoints("a"), releasePoint].map(
+    ([point, kill]) => ({
+      name: `delete-destroy/${point}`,
+      setup: two,
+      decl: two,
+      workflow: "destroy" as const,
+      kill,
+    }),
+  ),
+  // The delete of `r` failed, and so did all of the graph, which takes no new
+  // steps after its result is recorded.
+  {
+    name: "delete-failed/graph-finished",
+    setup: rule1,
+    decl: rule2,
+    failDelete: { name: "r", how: "refused" as const },
+    kill: { at: "heap.writeStep", match: "^notation:apply$" },
+  },
+  // The delete of `r` failed, and the process stopped before the deploy did.
+  ...(["refused", "lost"] as const).map((how) => ({
+    name: `delete-failed/${how}`,
+    setup: rule1,
+    decl: rule2,
+    failDelete: { name: "r", how },
+    kill: {
+      at: "heap.writeStep",
+      match: "^notation:deploy:a:replace:dependents:r:.*remote:attempt:0$",
+    },
+  })),
 ];
 
 /**
@@ -203,14 +327,30 @@ const EXPECTED: Record<
 > = Object.fromEntries(
   cases.map(({ name }) => {
     const point = name.split("/")[1]!;
+    const oldResumeFails =
+      ["final-record", "before-result"].includes(point) ||
+      (name.startsWith("replace/") && point.startsWith("retired-delete")) ||
+      name === "rotate/new-consumer-created" ||
+      name.startsWith("delete-first/");
+    const chainResumeFails = name === "batch/consumer-created";
+    // The first process recorded the failure, or left a replacement that
+    // deploy doesn't take over. The last release fails these too.
+    const resumeFails =
+      name.startsWith("delete-failed/") || point === "a-created";
+    // The execution had done its last step in the state and the cloud, or the
+    // fresh one had nothing left to do.
     const newStaleCompletes =
-      point === "before-result" && !name.startsWith("rotate/");
+      (point === "before-result" && !name.startsWith("rotate/")) ||
+      name === "delete-orphan/b-removed" ||
+      name === "delete-destroy/a-removed";
     return [
       name,
       {
-        "old->new": "resume=failed fresh=completed stale=failed",
-        "chain->new": "resume=failed fresh=completed stale=failed",
-        "new->new": `resume=completed fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        // The fresh run gave the records their new IDs, so the old one stops.
+        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
+        "new->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
       },
     ];
   }),
@@ -239,39 +379,53 @@ const lost = [
   "DUPLICATE ba live twice",
 ];
 const final = [...lost, "live count 2 != 1"];
-const KNOWN: Record<string, string[]> = {
-  ...Object.fromEntries(
-    (["old->new", "new->new"] as Pair[]).flatMap((pair) => [
-      [`assigned-nofind/accepted-unrecorded ${pair} resume`, final],
-      [`assigned-nofind/accepted-unrecorded ${pair} resume repeat`, final],
-      [`assigned-nofind/accepted-unrecorded ${pair} fresh`, final],
-      [`assigned-nofind/accepted-unrecorded ${pair} fresh stale`, lost],
-      [`assigned-nofind/accepted-unrecorded ${pair} fresh repeat`, final],
-      [`assigned-nofind/effect-recorded ${pair} fresh`, final],
-      [`assigned-nofind/effect-recorded ${pair} fresh stale`, lost],
-      [`assigned-nofind/effect-recorded ${pair} fresh repeat`, final],
-    ]),
-  ),
-  "assigned-nofind/during-read old->new fresh": final,
-  "assigned-nofind/during-read old->new fresh stale": lost,
-  "assigned-nofind/during-read old->new fresh repeat": final,
-  // The step keys of the old build have IDs without the provider and type, so
-  // this build stops at the resume. The next deploy finds the resource by its
-  // name, or without a `find` creates it again.
-  ...Object.fromEntries(
-    ["accepted-unrecorded", "effect-recorded", "during-read"].flatMap(
-      (point) => [
-        [`assigned-find/${point} old->new resume`, unowned("found")],
-        [`assigned-nofind/${point} old->new resume`, unowned("blind")],
-        [`assigned-nofind/${point} old->new resume repeat`, final],
-      ],
-    ),
-  ),
+const KNOWN: Record<string, string[]> = Object.fromEntries([
+  // A failed delete keeps the record, until the next deploy finds out whether
+  // the provider deleted the resource.
+  ["delete-failed/lost last->new resume", ["record r -> r is not live"]],
+  ["delete-failed/lost new->new resume", ["record r -> r is not live"]],
+  ...(["last->new", "old->new", "new->new"] as Pair[]).flatMap((pair) => [
+    [`assigned-nofind/accepted-unrecorded ${pair} resume`, final],
+    [`assigned-nofind/accepted-unrecorded ${pair} resume repeat`, final],
+    [`assigned-nofind/accepted-unrecorded ${pair} fresh`, final],
+    [`assigned-nofind/accepted-unrecorded ${pair} fresh stale`, lost],
+    [`assigned-nofind/accepted-unrecorded ${pair} fresh repeat`, final],
+    [`assigned-nofind/effect-recorded ${pair} fresh`, final],
+    [`assigned-nofind/effect-recorded ${pair} fresh stale`, lost],
+    [`assigned-nofind/effect-recorded ${pair} fresh repeat`, final],
+    ...(pair === "old->new"
+      ? [
+          [`assigned-nofind/during-read ${pair} fresh`, final],
+          [`assigned-nofind/during-read ${pair} fresh stale`, lost],
+          [`assigned-nofind/during-read ${pair} fresh repeat`, final],
+        ]
+      : []),
+  ]),
+]);
+
+/**
+ * The changes that a process makes to the cloud before it fails explicitly,
+ * by case, pair and phase. Any other is a finding. The old build recorded
+ * its rotation of `p` under a step key that this build doesn't replay, so
+ * this build rotates `p` again. Its update of `c` then meets the record that
+ * the old execution advanced, and fails, which leaves `c` on the revoked
+ * value until the next deploy updates it.
+ */
+const CHANGES_BEFORE_FAILURE: Record<string, string[]> = {
+  "rotate/new-consumer-created old->new resume": ["rotate p"],
+  // Durable stops this one at its end, after it has done all of its work, as
+  // it did not repeat the steps of the turns of v0.34.0.
+  "batch/consumer-created chain->new resume": [
+    "rotate p",
+    "create e",
+    "update d",
+    "update c",
+  ],
 };
 
 /** The errors with which a process may fail. Any other is a finding. */
 const EXPLICIT =
-  /^(VersionConflict: State version conflict for [\w:-]+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: )/;
+  /^(VersionConflict: State version conflict for [\w:-]+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: |ResourcesFailedError: The deploy failed\.\nThese resources failed:\n  (\S*r: delete \S*r|\S*a: Cannot create the replacement of \S*a))/;
 
 type Result = {
   outcome: string;
@@ -279,33 +433,15 @@ type Result = {
   causes?: string[];
 };
 
-type Record_ = {
-  id: string;
-  version: number;
-  lastOperation: string;
-  needsRead?: boolean;
-  output?: { id?: string; name?: string };
-  retired?: { output?: { id?: string; name?: string } }[];
-};
-
-type Cloud = {
-  live: Record<
-    string,
-    { type: string; name?: string; path?: string; secret?: string }
-  >;
-  issued: Record<string, string>;
-  calls: string[];
-};
-
-function run(
+async function run(
   build: keyof typeof builds,
   dir: string,
   label: string,
   executionId: string,
   decl: Decl[],
   extra: Record<string, unknown> = {},
-): Result {
-  const child = spawnSync(
+): Promise<Result> {
+  const child = await promisify(execFile)(
     process.execPath,
     [
       path.join(here, "process.mjs"),
@@ -318,8 +454,8 @@ function run(
         ...extra,
       }),
     ],
-    { encoding: "utf8", timeout: 120_000 },
-  );
+    { timeout: 120_000, killSignal: "SIGTERM" },
+  ).catch((error) => error);
   if (child.signal === "SIGKILL") return { outcome: "killed" };
   try {
     return JSON.parse(child.stdout.trim().split("\n").pop()!);
@@ -339,10 +475,6 @@ function advance(dir: string, ms: number) {
   fs.writeFileSync(file, JSON.stringify({ skew: skew + ms }));
 }
 
-const keyOf = (output?: { id?: string; name?: string }) =>
-  output?.id ?? output?.name;
-const MUTATIONS = /^(create|update|delete|rotate) /;
-
 /** The calls that the process with `label` made to the cloud. */
 function callsOf(dir: string, label: string): string[] {
   const file = path.join(dir, "cloud.json");
@@ -353,90 +485,18 @@ function callsOf(dir: string, label: string): string[] {
     .map((call) => call.slice(label.length + 1));
 }
 
-/**
- * Lists what is wrong with the state and the cloud in `dir`, read with the
- * `to` build: a resource that no record owns, two live resources with one
- * name, a key that two records own, and a record whose resource is gone.
- * With `final`, after a deploy that completed, also a record that is not
- * settled, a retired instance, an old path, a revoked secret, and a count
- * of resources that differs from the code.
- */
-function problems(
+/** Reads the state in `dir` with the `to` build, and checks it. */
+async function problems(
   to: keyof typeof builds,
   dir: string,
   decl: Decl[],
   final: boolean,
-): string[] {
-  const snapshot = run(to, dir, "inspect", "inspect", [], {
+): Promise<string[]> {
+  const snapshot = (await run(to, dir, "inspect", "inspect", [], {
     inspect: true,
-  }) as unknown as { records?: Record_[]; cloud: Cloud };
+  })) as unknown as Partial<Snapshot>;
   if (!snapshot.records) return [`inspect failed: ${JSON.stringify(snapshot)}`];
-  const { records, cloud } = snapshot;
-  const found: string[] = [];
-  const owned = new Map<string, string>();
-  for (const record of records) {
-    const keys = [record.output, ...(record.retired ?? []).map((i) => i.output)]
-      .map(keyOf)
-      .filter((key) => key !== undefined);
-    for (const key of keys) {
-      if (owned.has(key)) found.push(`key ${key} owned twice`);
-      owned.set(key, record.id);
-    }
-  }
-  for (const [key, item] of Object.entries(cloud.live)) {
-    if (!owned.has(key)) {
-      found.push(`LOST ${key} (${item.type}) is live, no record owns it`);
-    }
-  }
-  const names = Object.values(cloud.live)
-    .map((item) => item.name)
-    .filter(Boolean);
-  for (const name of new Set(names)) {
-    if (names.filter((other) => other === name).length > 1) {
-      found.push(`DUPLICATE ${name} live twice`);
-    }
-  }
-  for (const record of records) {
-    const key = keyOf(record.output);
-    if (record.lastOperation !== "creating" && key && !cloud.live[key]) {
-      found.push(`record ${record.id} -> ${key} is not live`);
-    }
-  }
-  if (!final) return found;
-  for (const d of decl) {
-    const record = records.find(({ id }) => id === d.id);
-    if (!record) {
-      found.push(`no record for ${d.id}`);
-      continue;
-    }
-    if (record.lastOperation === "creating") {
-      found.push(`${d.id} still creating`);
-    }
-    if (record.needsRead) found.push(`${d.id} needsRead`);
-    if (record.retired?.length) found.push(`${d.id} has retired instances`);
-    const live = cloud.live[keyOf(record.output)!];
-    if (live && d.path && live.path !== d.path) {
-      found.push(`${d.id} path ${live.path}`);
-    }
-    if (
-      live &&
-      d.secretOf &&
-      !Object.values(cloud.issued).includes(live.secret!)
-    ) {
-      found.push(`${d.id} holds revoked secret ${live.secret}`);
-    }
-  }
-  for (const record of records) {
-    if (!decl.some(({ id }) => id === record.id)) {
-      found.push(`extra record ${record.id}`);
-    }
-  }
-  if (Object.keys(cloud.live).length !== decl.length) {
-    found.push(
-      `live count ${Object.keys(cloud.live).length} != ${decl.length}`,
-    );
-  }
-  return found;
+  return findProblems(snapshot as Snapshot, decl, final);
 }
 
 type Phase = {
@@ -452,25 +512,28 @@ type Phase = {
  * command again does. A deploy that still changes something is followed by
  * another, which must change nothing.
  */
-function repeat(
+async function repeat(
   to: keyof typeof builds,
   dir: string,
   prefix: string,
   c: Case,
-): Phase {
+): Promise<Phase> {
   advance(dir, LEASE_PAST);
-  const result = run(to, dir, `${prefix}:e3`, "e3", c.decl);
+  const { workflow } = c;
+  const result = await run(to, dir, `${prefix}:e3`, "e3", c.decl, { workflow });
   const phase = {
     outcome: result.outcome,
     error: result.error,
-    problems: problems(to, dir, c.decl, result.outcome === "completed"),
+    problems: await problems(to, dir, goal(c), result.outcome === "completed"),
   };
   if (
     callsOf(dir, `${prefix}:e3`).some((call) => MUTATIONS.test(call)) &&
     result.outcome === "completed"
   ) {
     advance(dir, 1_000);
-    const again = run(to, dir, `${prefix}:e4`, "e4", c.decl);
+    const again = await run(to, dir, `${prefix}:e4`, "e4", c.decl, {
+      workflow,
+    });
     expect(again.outcome).toBe("completed");
     expect(
       callsOf(dir, `${prefix}:e4`).filter((call) => MUTATIONS.test(call)),
@@ -479,56 +542,86 @@ function repeat(
   return phase;
 }
 
+/** What is left after `c` completes. */
+const goal = (c: Case) => (c.workflow === "destroy" ? [] : c.decl);
+
 /** Runs case `c` from build `from` to build `to`, and returns each phase. */
-function runCase(
+async function runCase(
   c: Case,
   from: keyof typeof builds,
   to: keyof typeof builds,
-): Record<string, Phase> {
+): Promise<Record<string, Phase>> {
   const base = path.join(runs, `${c.name.replace("/", "--")}--${from}-${to}`);
   fs.rmSync(base, { recursive: true, force: true });
   const first = path.join(base, "first");
   fs.mkdirSync(first, { recursive: true });
   if (c.setup) {
-    expect(run(from, first, "s0", "s0", c.setup).outcome).toBe("completed");
+    expect((await run(from, first, "s0", "s0", c.setup)).outcome).toBe(
+      "completed",
+    );
     advance(first, 1_000);
   }
-  const killed = run(from, first, "e1", "e1", c.decl, { kill: c.kill });
+  const { workflow, kill, failDelete } = c;
+  const killed = await run(from, first, "e1", "e1", c.decl, {
+    workflow,
+    kill,
+    failDelete,
+  });
   expect(killed, "the kill point was reached").toEqual({ outcome: "killed" });
   advance(first, LEASE_PAST);
+  if (RECORD_JOURNALS && from === "last" && JOURNALS.has(c.name)) {
+    writeJournal(first, {
+      name: c.name,
+      release: LAST_REV,
+      workflow,
+      decl: c.decl,
+    });
+  }
 
   const resumeDir = path.join(base, "resume");
   fs.cpSync(first, resumeDir, { recursive: true });
-  const resumed = run(to, resumeDir, "A:e1", "e1", c.decl);
+  const resumed = await run(to, resumeDir, "A:e1", "e1", c.decl, { workflow });
   const resume = {
     outcome: resumed.outcome,
     error: resumed.error,
-    problems: problems(to, resumeDir, c.decl, resumed.outcome === "completed"),
+    problems: await problems(
+      to,
+      resumeDir,
+      goal(c),
+      resumed.outcome === "completed",
+    ),
     changes: callsOf(resumeDir, "A:e1").filter((call) => MUTATIONS.test(call)),
   };
 
   const freshDir = path.join(base, "fresh");
   fs.cpSync(first, freshDir, { recursive: true });
-  const started = run(to, freshDir, "B:e2", "e2", c.decl);
+  const started = await run(to, freshDir, "B:e2", "e2", c.decl, { workflow });
   const fresh = {
     outcome: started.outcome,
     error: started.error,
-    problems: problems(to, freshDir, c.decl, started.outcome === "completed"),
+    problems: await problems(
+      to,
+      freshDir,
+      goal(c),
+      started.outcome === "completed",
+    ),
   };
   advance(freshDir, LEASE_PAST);
-  const redelivered = run(to, freshDir, "B:e1", "e1", c.decl);
+  const redelivered = await run(to, freshDir, "B:e1", "e1", c.decl, {
+    workflow,
+  });
   const stale = {
     outcome: redelivered.outcome,
     error: redelivered.error,
-    problems: problems(to, freshDir, c.decl, false),
+    problems: await problems(to, freshDir, goal(c), false),
     changes: callsOf(freshDir, "B:e1").filter((call) => MUTATIONS.test(call)),
   };
   return {
     resume,
-    "resume repeat": repeat(to, resumeDir, "A", c),
+    "resume repeat": await repeat(to, resumeDir, "A", c),
     fresh,
     "fresh stale": stale,
-    "fresh repeat": repeat(to, freshDir, "B", c),
+    "fresh repeat": await repeat(to, freshDir, "B", c),
   };
 }
 
@@ -580,35 +673,41 @@ function buildOld(rev: string, dir: string) {
   fs.writeFileSync(done, rev);
 }
 
-describe(`a deploy continued by another build, from ${OLD_REV} and ${CHAIN_REV}`, () => {
-  beforeAll(() => {
-    buildNew();
-    buildOld(OLD_REV, builds.old);
-    buildOld(CHAIN_REV, builds.chain);
-  }, 1_200_000);
+describe.concurrent(
+  `a deploy continued by another build, from ${LAST_REV}, ${OLD_REV} and ${CHAIN_REV}`,
+  () => {
+    beforeAll(() => {
+      buildNew();
+      buildOld(OLD_REV, builds.old);
+      buildOld(CHAIN_REV, builds.chain);
+      buildOld(LAST_REV, builds.last);
+    }, 1_200_000);
 
-  for (const c of cases) {
-    for (const [from, to] of pairsOf(c)) {
-      const pair: Pair = `${from}->${to}`;
-      it(`${c.name} ${pair}`, { timeout: 300_000 }, () => {
-        const phases = runCase(c, from, to);
-        expect(
-          `resume=${phases.resume!.outcome} fresh=${phases.fresh!.outcome} stale=${phases["fresh stale"]!.outcome}`,
-        ).toBe(EXPECTED[c.name]![pair]);
-        for (const [name, phase] of Object.entries(phases)) {
-          expect(phase.problems, name).toEqual(
-            KNOWN[`${c.name} ${pair} ${name}`] ?? [],
-          );
-          // An explicit failure, such as a replay that no longer reaches
-          // its recorded outcome, must not have changed the cloud.
-          if (phase.outcome === "failed") {
-            expect(phase.error, name).toMatch(EXPLICIT);
-            expect(phase.changes ?? [], name).toEqual([]);
+    for (const c of cases) {
+      for (const [from, to] of pairsOf(c)) {
+        const pair: Pair = `${from}->${to}`;
+        it(`${c.name} ${pair}`, { timeout: 300_000 }, async () => {
+          const phases = await runCase(c, from, to);
+          expect(
+            `resume=${phases.resume!.outcome} fresh=${phases.fresh!.outcome} stale=${phases["fresh stale"]!.outcome}`,
+          ).toBe(EXPECTED[c.name]![pair]);
+          for (const [name, phase] of Object.entries(phases)) {
+            expect(phase.problems, name).toEqual(
+              KNOWN[`${c.name} ${pair} ${name}`] ?? [],
+            );
+            // An explicit failure, such as a replay that no longer reaches
+            // its recorded outcome, must not have changed the cloud.
+            if (phase.outcome === "failed") {
+              expect(phase.error, name).toMatch(EXPLICIT);
+              expect(phase.changes, name).toEqual(
+                CHANGES_BEFORE_FAILURE[`${c.name} ${pair} ${name}`] ?? [],
+              );
+            }
           }
-        }
-        expect(phases["resume repeat"]!.outcome).toBe("completed");
-        expect(phases["fresh repeat"]!.outcome).toBe("completed");
-      });
+          expect(phases["resume repeat"]!.outcome).toBe("completed");
+          expect(phases["fresh repeat"]!.outcome).toBe("completed");
+        });
+      }
     }
-  }
-});
+  },
+);

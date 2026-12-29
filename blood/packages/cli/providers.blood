@@ -4,23 +4,45 @@ namespace notation.cli
 
 /// Provider classes live in the same process as the declarations that use them.
 pub shareable service Provider {
-    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError }
+    fn exchange(_request: std.json.Value) -> std.json.Value fails { EngineError } {
+        fail EngineError { message: "No TypeScript provider session" }
+    }
+}
+
+@derive(std.Json)
+priv struct Resume {
+    priv op: str = "resume"
+    priv id: str
+    @std.Json(omit_empty)
+    priv lost: str = ""
+}
+
+/// Runs an operation of a provider class. Its reply can be a question whether
+/// this run still has the lock, before each request that changes the provider.
+priv fn run_operation(request: std.json.Value) -> std.json.Value needs { Provider, State } fails { EngineError } {
+    let answer = Provider.exchange(request)?
+    while notation.at(answer, "confirm").as_str() is .Some(id) {
+        let lost = ""
+        State.confirm() catch { EngineError { message, .. } => { lost = message } }
+        answer = Provider.exchange(notation.value(Resume { id, lost }))?
+    }
+    answer
 }
 
 @derive(std.Json)
 priv struct Registration {
     priv op: str = "register"
     priv records: Vec<Record>
+    /// The classes look up the AWS credentials again, and refuse those of any
+    /// other account.
+    @std.Json(omit_empty, rename: "awsAccount")
+    priv aws_account: str = ""
 }
 
 @derive(std.Json)
 priv struct Registry {
     priv kinds: Map<str, notation.Kind> = Map.new()
     priv warnings: Vec<Event> = []
-}
-
-priv fn registry() -> std.sync.Shared<std.sync.Mutex<Registry>> {
-    std.sync.Shared.new_mutex(Registry {})
 }
 
 priv fn close_registry(move catalog: std.sync.Shared<std.sync.Mutex<Registry>>) {
@@ -48,17 +70,16 @@ priv struct ProviderReply {
     priv problem: str = ""
 }
 
-priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider } fails { notation.Fault } {
-    let answer = Provider.exchange(notation.value(request)) catch {
+priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider, State } fails { notation.Fault } {
+    let answer = run_operation(notation.value(request)) catch {
         EngineError { message, .. } => {
-            // Losing the process after a create leaves its outcome uncertain.
-            if request.op == "create" {
+            if request.op == "create" || request.op == "delete" {
                 fail .Unknown(message)
             }
             fail .Refused(message)
         },
     }
-    provider_reply(request.instance.id, from_durable(answer))?
+    provider_reply(request.instance.id, answer)?
 }
 
 priv fn provider_reply(id: str, answer: std.json.Value) -> ProviderReply fails { notation.Fault } {
@@ -76,13 +97,13 @@ priv fn provider_reply(id: str, answer: std.json.Value) -> ProviderReply fails {
 
 /// Native resource types keep their own providers. A type supplied by the app
 /// uses its class in code, or the package recorded in state for an orphan.
-pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress } {
-    let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = registry()
+pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress, State } {
+    let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = std.sync.Shared.new_mutex(Registry {})
     defer close_registry(move catalog)
 
-    fn prepare(records: Vec<Record>) fails { EngineError } {
+    fn prepare(records: Vec<Record>, aws_account: str) fails { EngineError } {
         let external = [r.clone() for r in records if kind_of(r.kind, r.params).is_none() && r.category != "credential-source"]
-        let response = Provider.exchange(notation.value(Registration { records: move external }))?
+        let response = Provider.exchange(notation.value(Registration { records: move external, aws_account: aws_account.clone() }))?
         let loaded = std.json.decode<Registry>(from_durable(response).encode()) ?? fail EngineError {
             message: "Invalid TypeScript provider registry",
         }
@@ -95,7 +116,20 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
     fn from_graph() -> bool { declared }
 
     fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
-        from_durable(Provider.exchange(request)?)
+        let answer = run_operation(request)?
+        // These replies carry the app's outputs, including undefined fields.
+        let op = notation.at(request, "op").as_str() ?? ""
+        if op == "observe" { return answer }
+        if op == "change" {
+            // Node prepares the diff for display before the codec quotes
+            // literal objects. Only the observed values go back to Node.
+            let fields = notation.members(answer)
+            if fields.remove("diff") is .Some(diff) {
+                fields.insert("diff", plain(diff))
+            }
+            return notation.value(fields)
+        }
+        from_durable(answer)
     }
 
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {

@@ -1,0 +1,25 @@
+namespace notation.cli
+
+test "each state token becomes a source that Blood can read" {
+    let at = notation.StateKey { project_id: "p", environment: "dev", key: "TOKEN" }
+    let cases: Vec<(notation.StateToken, str)> = [
+        (.Env("TOKEN"), "environment variable 'TOKEN'"),
+        (.Generate(.Dotenv { path: ".env", key: "TOKEN" }), "key 'TOKEN' in dotenv file '.env'"),
+        (.Generate(.ApiCredential { vault: "v", title: "t" }), "1Password field 'op://v/t/credential'"),
+        (.Generate(.Infisical(at.clone())), "key 'TOKEN' in Infisical project 'p', environment 'dev', folder '/'"),
+        (.Infisical(at), "key 'TOKEN' in Infisical project 'p', environment 'dev', folder '/'"),
+    ]
+    for (token, address) in cases {
+        let source = token_source(token)
+        assert source.is_some()
+        if source is .Some(found) { assert found.address() == address }
+    }
+    assert token_source(.Project).is_none()
+}
+
+test "the token goes only to an HTTPS origin" {
+    assert state_origin("https://state.example.com/")? == "https://state.example.com"
+    for url in ["http://state.example.com", "https://a@b.com", "https://b.com/path", "https://b.com?x", "https://"] {
+        assert (try state_origin(url)).is_err()
+    }
+}

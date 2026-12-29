@@ -1,5 +1,6 @@
 import { displayParams, type BaseResource } from "@notation/resource";
 import type { StateNode } from "@notation/state";
+import type { AwsSelection } from "./aws-target";
 import { orderDestroyUnits } from "./cycles";
 import { createBlocksDelete } from "./delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "./orphan-sweep";
@@ -23,6 +24,8 @@ import {
 export function destruction(
   opts: { resources: BaseResource[]; registry?: ResourceRegistry },
   persisted: StateNode[],
+  /** The records in another AWS account or region, from `AwsSelection`. */
+  elsewhere: AwsSelection["keep"] = {},
 ) {
   const registry = workflowRegistry(opts);
   const resourceById = new Map(
@@ -44,7 +47,7 @@ export function destruction(
   }
 
   const warnings: { node: StateNode; keptDependencies: string[] }[] = [];
-  const kept = new Set<string>();
+  const kept = new Set(Object.keys(elsewhere));
   for (const node of persisted) {
     const resource = resourceById.get(node.id);
     if (!resource || resource.type === node.type) continue;
@@ -106,14 +109,16 @@ export function destruction(
     const node = recordById.get(id)!;
     const Resource = resolveRecordClass(registry, node);
     const group = resourceById.get(id)?.group ?? node.group;
+    const partial = Object.hasOwn(elsewhere, id) ? elsewhere[id] : undefined;
     const add = (retiredIndex?: number) => {
       const retired =
         retiredIndex === undefined ? undefined : node.retired![retiredIndex]!;
+      const stays = kept.has(id) && !(retired && partial);
       const copy = retired ?? node;
       nodes.push({
         id,
         type: node.type,
-        decision: kept.has(id)
+        decision: stays
           ? "keep-orphan"
           : retired
             ? "delete-retired"
@@ -124,13 +129,14 @@ export function destruction(
         ...(Resource?.schema
           ? { params: displayParams(Resource.schema, copy.params) }
           : {}),
-        ...(!kept.has(id)
-          ? { deletes: copyLoss(Resource, node, retired) }
-          : {}),
+        ...(!stays ? { deletes: copyLoss(Resource, node, retired) } : {}),
       });
     };
-    node.retired?.forEach((_, index) => add(index));
-    add();
+    node.retired?.forEach((_, index) => {
+      if (!partial || partial.includes(index)) add(index);
+    });
+    // The error at the end of destroy lists what it leaves in other places.
+    if (!partial) add();
   }
   const plan: Plan = { createdAt: new Date().toISOString(), nodes };
   const graph = unblockLoops(

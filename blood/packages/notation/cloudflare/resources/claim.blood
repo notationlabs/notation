@@ -34,7 +34,7 @@ pub fn claim(
                 request.headers.push("If-Match: $etag")
             }
         }
-        let _ = ask(request) catch {
+        let written = once(request, retry) catch {
             Failure { code, .. } if retry && pending == .Some(code.clone()) => {
                 Client.wait(2000)
                 continue
@@ -42,7 +42,7 @@ pub fn claim(
             Failure { code: "1019", .. } if match_etag => fail .Refused(conflict.clone()),
             Failure { fault, .. } => fail fault,
         }
-        return Map.new()
+        if written.is_some() { return Map.new() }
     }
     fail .Refused("The resource is unavailable")
 }

@@ -17,14 +17,13 @@ async function expectRefused(
   project: Project,
   message: RegExp,
   runs = commands,
-  exitCode = 2,
 ): Promise<void> {
   const file = join(project.dir, database);
   const before = await readFile(file).catch(() => undefined);
   project.cloud.resetRequests();
   for (const args of runs) {
     const { code, stderr } = await project.run(args);
-    expect(code, args[0]).toBe(exitCode);
+    expect(code, args[0]).toBe(2);
     expect(stderr, args[0]).toMatch(message);
   }
   expect(project.cloud.writes).toEqual([]);
@@ -108,7 +107,7 @@ describe.concurrent("a damaged store", () => {
     await using project = await Project.create();
     await project.deploy();
     project.setState("notation/deployment-hold", "inventory:dev", "{");
-    await expectRefused(project, /workflows\.db/, commands.slice(1), 1);
+    await expectRefused(project, /workflows\.db/, commands.slice(1));
   });
 
   test("a directory in the place of the database", async () => {
@@ -128,7 +127,7 @@ describe.concurrent("a damaged store", () => {
       const { code, stderr } = await project.run(commands[1]!, {
         env: { NOTATION_DATABASE_PATH: file },
       });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toContain("locked/state.db");
       expect(project.cloud.writes).toEqual([]);
     },
@@ -158,6 +157,82 @@ describe.concurrent("a damaged store", () => {
 });
 
 describe.concurrent("a store that others use", () => {
+  test.each(engines)(
+    "keeps driver fields across a failed update with %s and a retry with the other engine",
+    async (engine) => {
+      await using project = await Project.create();
+      const other = engine === "blood" ? "typescript" : "blood";
+      await project.deploy("", ...using(other));
+
+      const id = "aws:sqs-queue:jobs";
+      const jobs = () => project.records().find((record) => record.id === id)!;
+      const missing = { $type: "undefined" };
+      const date = { $type: "date", value: "2026-01-01T00:00:00.000Z" };
+      const driver = {
+        missing,
+        counter: { $type: "bigint", value: "9007199254740993" },
+        order: {
+          $type: "map",
+          entries: [
+            [date, missing],
+            ["next", 1],
+          ],
+        },
+        seen: { $type: "set", values: [2, 1, missing] },
+        error: {
+          $type: "error",
+          name: "Error",
+          message: "lost",
+          cause: missing,
+        },
+        literal: { $type: "object", value: { $type: "undefined", missing } },
+      };
+      const retired = {
+        config: {},
+        params: {},
+        output: { QueueUrl: jobs().output.QueueUrl + "-old", driver },
+        dependsOn: [],
+        retiredAt: date.value,
+        owner: "old",
+      };
+      editRecord(project, id, (record) => ({
+        ...record,
+        driver,
+        owner: "current",
+        retired: [retired],
+      }));
+
+      project.cloud.refuse = ({ name }) =>
+        name === "sqs SetQueueAttributes"
+          ? {
+              status: 403,
+              body: '{"__type":"AccessDenied","message":"denied"}',
+            }
+          : undefined;
+      const app = "visibility=60";
+      const failed = await project.run(
+        [...commands[1]!, "--yes", ...using(engine)],
+        { app },
+      );
+      expect(failed.code, failed.stderr).toBe(1);
+      expect(jobs().pendingUpdate).toBeDefined();
+      expect(jobs()).toMatchObject({
+        driver,
+        owner: "current",
+        retired: [retired],
+      });
+
+      project.cloud.refuse = undefined;
+      await project.deploy(app, ...using(other));
+      expect(jobs()).toMatchObject({
+        driver,
+        owner: "current",
+        lastOperation: "update",
+      });
+      await expectSettled(project, app);
+    },
+  );
+
   test.each([
     ["an empty file", undefined],
     [

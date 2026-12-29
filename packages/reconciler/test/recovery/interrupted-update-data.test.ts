@@ -1,5 +1,6 @@
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { ApprovalRequiredError, reviewChanges } from "../../src/approval";
+import { legacyResourceStore } from "../../src/durable/stores";
 import { createResourceRegistry } from "../../src/resource-registry";
 import * as v from "valibot";
 import { expect, it } from "vitest";
@@ -92,5 +93,53 @@ it("asks before it deletes data that an interrupted update may have added", asyn
 
   options.approval = reviewed.approval;
   await runtime.deploy("fourth", []);
+  expect(world.live.has("api")).toBe(false);
+});
+
+it("asks before it deletes what an interrupted update of v0.40 may have added", async () => {
+  const world = createWorld();
+  const options = { registry: world.registry, approval: undefined as any };
+  const runtime = createRuntime(options);
+  const { state } = runtime;
+  world.live.set("api", ["Room"]);
+  const params = { name: "api", objects: [] };
+  await runtime.stores
+    .store(legacyResourceStore, state.storeId("api"))
+    .update(() => ({
+      id: "api",
+      type: "test/workers/Script",
+      provider: "test",
+      group: null,
+      config: params,
+      params,
+      output: params,
+      dependsOn: [],
+      // v0.40 recorded the fields, and not the data that they can add.
+      pendingUpdate: { fields: ["objects"], dependsOn: [] },
+      lastOperation: "create" as const,
+      lastOperationAt: "2026-01-01",
+    }));
+
+  for (const workflow of ["deploy", "destroy"] as const) {
+    const reviewed = await reviewChanges(workflow, {
+      resources: [],
+      state,
+      app: "shop",
+      stage: "prod",
+      deploymentId: state.deploymentId,
+      registry: world.registry,
+    });
+    expect(reviewed.plan.nodes[0]!.deletes, workflow).toBe("data (if any)");
+    if (workflow === "deploy") options.approval = reviewed.approval;
+  }
+  const { approval } = options;
+  options.approval = undefined;
+  await expect(runtime.deploy("unasked", [])).rejects.toSatisfy(
+    ApprovalRequiredError.is,
+  );
+  expect(world.live.has("api")).toBe(true);
+
+  options.approval = approval;
+  await runtime.deploy("approved", []);
   expect(world.live.has("api")).toBe(false);
 });

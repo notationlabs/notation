@@ -7,7 +7,7 @@ test "every consumer of a token has its current value after a deploy" (seed: u64
     provide { Simulation } {
         verify.property(seed: seed, trials: 60) { mut t =>
             Lab.put(World {})
-            let app = with_token(mut t, drawn_app(mut t, 4))
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
             let next = change_takers(mut t, drawn_change(mut t, app))
             t.show("app", drawn_text(app))
             t.show("next", drawn_text(next))
@@ -25,7 +25,7 @@ test "the next deploy repairs the consumers of a token after anything goes wrong
     provide { Simulation } {
         verify.property(seed: seed, trials: 60) { mut t =>
             Lab.put(World {})
-            let app = with_token(mut t, drawn_app(mut t, 4))
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
             let next = change_takers(mut t, drawn_change(mut t, app))
             if refused(settle(app)) { return true }
             let trouble = troubles()[t.pick(6)]
@@ -86,6 +86,147 @@ test "a refused call never takes down a worker before the new value is there" {
     }
 }
 
+/// The workers that `app` declares and that have an old value of a token. If
+/// the token itself is gone, there is no newer value.
+priv fn left_behind(world: World, app: Vec<Part>) -> Vec<str> {
+    let left: Vec<str> = []
+    for thing in world.things {
+        if !app.any({ part => part.id == thing.owner }) { continue }
+        for (name, value) in entries(notation.members(thing.params.get_cloned("Secrets") ?? .Null)) {
+            let .Some(token) = world.things.find({ other => other.owner == name }) else { continue }
+            if value.as_str() != .Some(value_of(token)) && !left.contains(thing.owner) { left.push(thing.owner.clone()) }
+        }
+    }
+    left
+}
+
+test "a worker that the cloud refuses to delete gets the new value" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app = token_and(["a", "b"])
+        assert settle(app) == ""
+        let next = app.clone()
+        // The new code of `b` also has a new size, which has to wait.
+        next[2].path = 1
+        next[2].size = 3
+        refuse_keys(["b"])
+        for _ in 0..2 {
+            let failure = run_deploy(next)
+            assert failure.contains("cannot delete b")
+            let world = Lab.world()
+            assert left_behind(world, next).is_empty()
+            let b = world.things.find({ thing => thing.owner == "b" })
+            assert b.map({ move thing => thing.params.contains("Size") }) == .Some(false)
+            assert missing_edges(world).is_empty()
+        }
+        assert run_plan(app) == .Ok([])
+        refuse_keys([])
+        assert settle(next) == ""
+    }
+}
+
+test "resuming the read after renewal keeps an earlier unfinished move" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let original = token_and(["worker"])
+        original.push(part("target", .Given, []))
+        assert settle(original) == ""
+        let moved = original.clone()
+        moved[1].uses.push(link("target"))
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy(moved).is_empty()
+        assert Lab.world().calls == ["update worker"]
+
+        let replace = original.clone()
+        replace[1].path = 1
+        refuse_keys(["worker"])
+        let before = Lab.world()
+        assert run_deploy(replace).contains("cannot delete worker")
+        // Stop after the renewal is recorded, before its read finishes.
+        let at = Lab.world().effects - 1
+        Lab.put(before)
+        arm(.Some((at, .StopAfter)))
+        assert !run_deploy(replace).is_empty()
+        assert Lab.world().records.any({ r => r.id == "worker" && r.needs_read && r.pending_update.is_some() })
+
+        refuse_keys([])
+        let reverted = token_and(["worker"])
+        assert deploy_code(code_of(reverted), DeployOptions { detect_drift: false, concurrency: 1 }) == ""
+        assert std.text.join(Lab.world().calls, ", ") == "update worker, delete target"
+        assert differences(Lab.world(), reverted).is_empty()
+    }
+}
+
+test "a refused replacement cannot update a fixed credential or a worker whose delete is uncertain" {
+    provide { Simulation } {
+        for fixed in [true, false] {
+            Lab.put(World {})
+            let app = token_and(["worker"])
+            assert settle(app) == ""
+            let world = Lab.world()
+            if fixed {
+                let worker = test_kind(.Worker)
+                worker.fixed.push("Secrets")
+                worker.updatable = ["Size", "Links", "Seen"]
+                world.kinds.insert(type_of(.Worker), move worker)
+            } else {
+                world.unreadable = "worker"
+            }
+            Lab.put(world)
+            app[1].path = 1
+            refuse_keys(["worker"])
+            assert run_deploy(app).contains("cannot delete worker")
+            assert Lab.world().calls.contains("rotate token")
+            assert !Lab.world().calls.contains("update worker")
+            assert Lab.world().mistakes.is_empty()
+            assert Lab.world().warned.contains("worker")
+        }
+    }
+}
+
+test "a worker whose replacement never started gets the new value" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Route, [.Worker])
+        Lab.put(world)
+        let app = token_and(["a"])
+        app.push(part("guard", .Route, [link("a")]))
+        assert settle(app) == ""
+        app[1].path = 1
+        refuse_keys(["guard"])
+        assert run_deploy(app).contains("cannot delete guard")
+        assert Lab.world().calls.contains("rotate token")
+        assert left_behind(Lab.world(), app).is_empty()
+        refuse_keys([])
+        assert settle(app) == ""
+    }
+}
+
+test "after a refused call, deploy names every worker that lacks the new value" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
+            let next = change_takers(mut t, drawn_change(mut t, app))
+            if refused(settle(app)) { return true }
+            let at = 1 + t.pick(16)
+            arm(.Some((at, .Refuse)))
+            let failure = run_deploy(next)
+            let world = Lab.world()
+            // The state store has no such answer, so the process stopped.
+            if world.stopped { return true }
+            let left = [id.clone() for id in left_behind(world, next) if !world.warned.contains(id)]
+            t.show("app", drawn_text(app))
+            t.show("next", drawn_text(next))
+            t.show("refused", "$at")
+            t.show("calls", std.text.join(world.calls, ", "))
+            t.show("failure", failure)
+            t.show("left behind", std.text.join(left, ", "))
+            left.is_empty()
+        }
+    }
+}
+
 test "a rotation whose reply was lost is noticed after the code is reverted" {
     provide { Simulation } {
         for trouble in [Trouble.LoseReply, .GoOffline, .StopAfter] {
@@ -111,5 +252,81 @@ test "a token that came back without its value is not created twice" {
         Lab.put(world)
         assert settle(app) == ""
         assert Lab.world().things.filter({ thing => thing.owner == "token" }).len() == 1
+    }
+}
+
+priv fn shared_tokens() -> Vec<Part> {
+    let app = token_and(["a", "b"])
+    app.push(part("second", .Token, []))
+    for i in 1..3 { app[i].uses.push(Use { id: "second", taken: .Secret }) }
+    app
+}
+
+test "a late rotation of both tokens refreshes a shared consumer and its reader" {
+    provide { Simulation } {
+        let app = shared_tokens()
+        app.push(part("reader", .Given, [Use { id: "a", taken: .Revision }]))
+        assert settle(app) == ""
+        let world = Lab.world()
+        // Only the drift read of b reveals that it needs both values again.
+        world.things = [thing.clone() for thing in world.things if thing.owner != "b"]
+        Lab.put(world)
+        assert run_deploy(app) == ""
+        let calls = Lab.world().calls
+        assert calls.contains("rotate token") && calls.contains("rotate second")
+        assert calls.filter({ call => call == "update a" }).len() == 1
+        assert calls.contains("update reader")
+        assert differences(Lab.world(), app).is_empty()
+        assert settle(app) == ""
+    }
+}
+
+test "an unavailable value stops a replacement before it deletes the consumer" {
+    provide { Simulation } {
+        for cascade in [false, true] {
+            let world = World {}
+            let kind = test_kind(.Token)
+            kind.rotates = []
+            world.kinds.insert(type_of(.Token), move kind)
+            let_block(mut world, .Worker, [.Given])
+            Lab.put(world)
+            let app = token_and(["a"])
+            app.push(part("parent", .Given, []))
+            app[1].uses.push(link("parent"))
+            assert settle(app) == ""
+            if cascade { app[2].path = 1 } else { app[1].path = 1 }
+            app.push(part("independent", .Given, []))
+            let failure = run_deploy(app)
+            assert failure.contains("token.Value")
+            assert run_plan(app).err() == .Some(failure.clone())
+            assert Lab.world().effects == 0
+        }
+    }
+}
+
+test "a refresh cannot silently revoke a second token" {
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Worker)
+        kind.updatable = ["Size", "Links", "Secrets"]
+        kind.fixed.push("Seen")
+        world.kinds.insert(type_of(.Worker), move kind)
+        Lab.put(world)
+        let app = token_and(["a", "b"])
+        app.push(part("second", .Token, []))
+        let secret = Use { id: "second", taken: .Secret }
+        app.push(part("early", .Worker, [secret.clone()]))
+        app.push(part("reader", .Worker, [secret.clone(), Use { id: "a", taken: .Revision }]))
+        app.push(part("leaf", .Given, [link("reader")]))
+        assert settle(app) == ""
+        let drift = Lab.world()
+        drift.things = [thing.clone() for thing in drift.things if thing.owner != "b"]
+        Lab.put(drift)
+        let failure = run_deploy(app)
+        assert Lab.world().calls.contains("rotate token")
+        assert !Lab.world().calls.contains("rotate second")
+        assert failure.contains("second.Value")
+        assert failure.contains("leaf blocked by reader")
+        assert settle(app) == ""
     }
 }

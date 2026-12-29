@@ -1,0 +1,110 @@
+namespace notation.cloudflare.worker_script
+
+priv struct Account {
+    priv worker: bool = false
+    priv uploaded: bool = false
+    priv route: bool = false
+    priv writes: Vec<str> = []
+    priv lag: u64 = 2
+    priv tag: str = "upload"
+    priv seconds: u64 = 0
+    priv rotated: bool = false
+}
+
+priv fn Account.answer(mut a: Account, call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+    if call.method != "GET" {
+        let sent = std.json.Value.parse(call.body) ?? .Null
+        if call.path.ends_with("/workers") {
+            assert notation.at(sent, "tags").encode().contains("notation:owner:shop")
+            a.worker = true
+        } else if call.path.ends_with("/versions?deploy=true") {
+            assert notation.at(sent, "annotations.workers/tag").as_str() == .Some("upload")
+            assert notation.at(sent, "annotations.workers/message").as_str() == .Some(TOKEN_HASH)
+            assert call.body.contains("candidate")
+            a.uploaded = true
+        } else {
+            assert call.method == "PATCH"
+            a.route = true
+        }
+        a.writes.push(call.method.clone())
+        fail .Unknown("lost reply")
+    }
+    if !a.worker {
+        return notation.cloudflare.Answer { status: 404, body: r#"{"errors":[{"code":10007}]}"# }
+    }
+    let result = if call.path.ends_with("/deployments") {
+        if a.uploaded && a.lag == 0 { r#"{"deployments":[{"versions":[{"version_id":"v1","percentage":100}]}]}"# } else {
+            if a.uploaded { a.lag -= 1 }
+            r#"{"deployments":[]}"#
+        }
+    } else if call.path.ends_with("/versions") {
+        if a.uploaded { r#"[{"id":"v1"}]"# } else { "[]" }
+    } else if call.path.ends_with("include=modules") {
+        LIVE.replace("HASH", if a.rotated { "r2" } else { TOKEN_HASH }).replace("\"workers/message\"", "\"workers/tag\":\"${a.tag}\",\"workers/message\"")
+    } else if call.path.ends_with("/subdomain") {
+        r#"{"subdomain":"team"}"#
+    } else {
+        "{\"tags\":[\"notation:owner:shop\"],\"subdomain\":{\"enabled\":${a.route},\"previews_enabled\":true}}"
+    }
+    notation.cloudflare.Answer { status: 200, body: "{\"result\":$result}" }
+}
+
+priv layer Publishing(move account: std.sync.Shared<std.sync.Mutex<Account>>): notation.cloudflare.Client {
+    fn send(call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+        match (std.sync.Shared.with_mutex(account) { mut a => try a.answer(call) }) {
+            .Ok(response) => response.clone(),
+            .Err(fault) => fail fault.clone(),
+        }
+    }
+    fn wait(milliseconds: u64) {
+        std.sync.Shared.with_mutex(account) { mut a => a.seconds += milliseconds / 1000 }
+    }
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv fn install(available: bool) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let i = script()
+    let versions: Map<str, str> = Map.new()
+    versions.insert("STATE_TOKEN", "initial")
+    let secrets = revisions(versions)?
+    let identity = notation.Identity { name: "demo", owner: "shop" }
+    let before = inspect(i, identity, std.bytes.of_str("a"), secrets)?
+    let deferred: Set<str> = Set.new()
+    let _ = deferred.insert("STATE_TOKEN")
+    let published = deploy(i, identity, before, secrets, deferred, "upload") { _ =>
+        if available { .Ok(notation.Secret.new("candidate")) } else { .Err(.Refused("missing")) }
+    }?
+    let (url, _, _) = notation.cloudflare.worker_subdomain.deploy(i, identity, published.version)?
+    url
+}
+
+test "confirm lost create, upload and route replies without writing twice" {
+    let account = std.sync.Shared.new_mutex(Account {})
+    defer std.sync.Shared.release_mutex(move account)
+    provide { Publishing(std.sync.Shared.share(account)) } {
+        assert (install(true) ?? "") == "https://demo.team.workers.dev"
+        assert (install(false) ?? "") == "https://demo.team.workers.dev"
+    }
+    let writes = std.sync.Shared.with_mutex(account) { mut a => std.text.join(a.writes, ",") }
+    assert writes == "POST,POST,PATCH"
+}
+
+test "resume an empty Worker after the visibility window and reject a different upload" {
+    let account = std.sync.Shared.new_mutex(Account { worker: true, tag: "other" })
+    defer std.sync.Shared.release_mutex(move account)
+    provide { Publishing(std.sync.Shared.share(account)) } {
+        assert (try install(true)).is_err()
+    }
+    let (wait, writes) = std.sync.Shared.with_mutex(account) { mut a => (a.seconds, a.writes.len()) }
+    assert wait >= 80 && writes == 1
+}
+
+test "a missing initial revision prevents settings and route writes" {
+    let account = std.sync.Shared.new_mutex(Account { worker: true, uploaded: true, lag: 0, rotated: true })
+    defer std.sync.Shared.release_mutex(move account)
+    provide { Publishing(std.sync.Shared.share(account)) } {
+        assert (try install(true)).is_err()
+    }
+    let count = std.sync.Shared.with_mutex(account) { mut a => a.writes.len() }
+    assert count == 0
+}

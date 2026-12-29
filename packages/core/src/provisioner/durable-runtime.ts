@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   ExecutionDispatcher,
@@ -25,10 +26,12 @@ import {
   resolveOutputRefs,
   type DurableValue,
 } from "@notation/resource";
-import { statelessRun } from "@notation/reconciler";
+import { isStatelessChange, statelessRun } from "@notation/reconciler";
 import {
   stateOrigin,
+  stateToken,
   stateTokenRef,
+  type RemoteStateStore,
   type ManagedStateStore,
 } from "src/config/config";
 import type { StoreClient } from "@notation/durable/runtime";
@@ -40,17 +43,10 @@ import {
   type DeploymentIdentity,
 } from "src/config/deployment";
 import { ExecutionAdmissionError } from "@notation/durable";
+import { checkLocalCopy } from "./local-copy";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
-}
-
-function stateToken(value: unknown) {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error("The state token must be a non-empty string");
-  }
-
-  return value;
 }
 
 export type NodeDurableRuntimeOptions = {
@@ -87,9 +83,9 @@ export class NodeDurableRuntime {
    */
   readonly storeClient: StoreClient;
   readonly clock: () => number;
+  readonly #isShared: boolean;
   readonly #connection: ReturnType<typeof createSqliteDb> | RemoteStoreRuntime;
   readonly #runtime: SqliteRuntime | RemoteStoreRuntime;
-  readonly #remoteStore?: "managed" | "unmanaged";
   readonly #logger: Logger;
   readonly #leaseDuration: number | undefined;
   #running = false;
@@ -116,10 +112,7 @@ export class NodeDurableRuntime {
       throw new Error("Cannot use databasePath with remote state");
     }
 
-    const { app, stage } = opts.deployment;
-    const token = stateToken(
-      await statelessRun({ app, stage }).credential(stateTokenRef(state)),
-    );
+    const token = await loadStateToken(opts.deployment, state);
 
     return this.connect(opts, state.url, token, { signal });
   }
@@ -133,6 +126,23 @@ export class NodeDurableRuntime {
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,
   ): Promise<NodeDurableRuntime | undefined> {
+    const found = await this.locateStore({ app, stage }, store);
+    if (!found) return undefined;
+    return this.connect(
+      { deployment: { app, stage, state: store } },
+      found.url,
+      found.token,
+    );
+  }
+
+  /**
+   * The address and the token of a managed store whose URL isn't in the config
+   * yet, or undefined if the store doesn't exist. Creates nothing.
+   */
+  static async locateStore(
+    { app, stage }: DeploymentIdentity,
+    store: ManagedStateStore,
+  ): Promise<{ url: string; token: string } | undefined> {
     const run = statelessRun({ app, stage });
     const target = declareDetached(() => store.declare({ app }));
     const found = await run.read(store.name, () => target.read());
@@ -143,17 +153,15 @@ export class NodeDurableRuntime {
       );
     }
     const token = stateToken(await run.credential(stateTokenRef(store)));
-    return this.connect(
-      { deployment: { app, stage, state: store } },
-      stateOrigin(found.url),
-      token,
-    );
+    return { url: stateOrigin(found.url), token };
   }
 
   static async deployStore(
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,
     command: "deploy" | "state deploy",
+    /** Called before each change, including the first save of the token. */
+    onChange: () => void = () => {},
   ) {
     const scope = { app, stage };
     const run = statelessRun(scope);
@@ -179,8 +187,15 @@ export class NodeDurableRuntime {
         );
       await token();
     } else if (current) {
-      const runtime = await this.connect(opts, current, await token());
-      if (command === "deploy") return { url: current, runtime };
+      if (command === "deploy") {
+        const accepted = await token();
+        const runtime = await this.connect(opts, current, accepted);
+        return { url: current, runtime, getToken: () => accepted };
+      }
+      // Check the token before the upgrade. The store can be an older one.
+      const runtime = await this.connect(opts, current, await token(), {
+        phase: "before upgrade",
+      });
       runtime.close();
     }
 
@@ -195,41 +210,59 @@ export class NodeDurableRuntime {
     if (!graph.resources.includes(endpoint.url.resource)) {
       throw new Error("The state URL must be an output of the service graph");
     }
-    await run.deploy(graph.resources);
+    await run.deploy(graph.resources, (event) => {
+      if (isStatelessChange(event)) onChange();
+    });
     const url = stateOrigin(resolveOutputRefs(endpoint.url, deployLookup));
 
     if (current && url !== current) {
       throw new Error("The state store URL changed during deployment");
     }
 
-    return {
-      url,
-      runtime: await this.connect(opts, url, await token(), {
-        retryMs: 90_000,
-      }),
-    };
+    const accepted = await token();
+    const runtime = await this.connect(opts, url, accepted, {
+      phase: "after deploy",
+    });
+    return { url, runtime, getToken: () => accepted };
   }
 
   private static async connect(
     opts: NodeDurableRuntimeOptions,
     origin: string,
     token: string,
-    { signal, retryMs = 7000 }: { signal?: AbortSignal; retryMs?: number } = {},
+    {
+      signal,
+      phase,
+    }: { signal?: AbortSignal; phase?: "before upgrade" | "after deploy" } = {},
   ) {
     recordSecretValue(token);
-    const id = resolveDeploymentId(opts.deployment);
-    const url = new URL(encodeURIComponent(id), origin).href;
+    const { url, locked } = storeAddress(opts.deployment, origin);
 
-    // A newly deployed Worker can serve HTTP before it accepts WebSockets.
-    // Durable handles reconnects only after the first handshake succeeds.
-    const deadline = Date.now() + retryMs;
+    // A newly deployed Worker can serve HTTP before it accepts WebSockets,
+    // and an older version can still answer. Durable handles reconnects only
+    // after the first handshake succeeds.
+    const address = phase === "before upgrade" ? url : locked;
+    const deadline = Date.now() + (phase === "after deploy" ? 90_000 : 7000);
     for (let attempt = 0; ; attempt++) {
       let remote: RemoteStoreRuntime;
 
       try {
-        remote = await connectRemoteRuntime({ url, token });
+        remote = await connectRemoteRuntime({ url: address, token });
       } catch (error) {
         const remaining = deadline - Date.now();
+        if (
+          !signal?.aborted &&
+          address === locked &&
+          (phase !== "after deploy" || remaining <= 0)
+        ) {
+          await assertChecksLock(
+            url,
+            locked,
+            token,
+            opts.deployment.state,
+            signal,
+          );
+        }
         if (remaining <= 0) throw error;
 
         await sleep(Math.min(remaining, 1000 * 2 ** attempt, 5000), undefined, {
@@ -253,13 +286,9 @@ export class NodeDurableRuntime {
     this.#logger = opts.logger ?? pino({ level: "silent" });
     this.#leaseDuration = opts.leaseDuration;
 
+    this.#isShared = remote !== undefined;
     if (remote) {
       this.#connection = this.#runtime = remote;
-      const { state } = opts.deployment;
-      this.#remoteStore =
-        typeof state === "object" && "declare" in state
-          ? "managed"
-          : "unmanaged";
     } else {
       if (
         opts.deployment.state !== undefined &&
@@ -281,7 +310,27 @@ export class NodeDurableRuntime {
     this.state = new DurableStateBackend(
       this.#runtime.stores,
       this.deploymentId,
+      this.#isShared ? () => this.checkLocalCopy() : undefined,
     );
+  }
+
+  /** Checks that a shared store isn't used for a stage of the local database. */
+  async checkLocalCopy(): Promise<void> {
+    const databasePath = resolveDatabasePath();
+    if (!this.#isShared || !fs.existsSync(databasePath)) return;
+    const { app, stage } = this.deployment;
+    const local = new NodeDurableRuntime({
+      deployment: { app, stage, state: "sqlite" },
+      databasePath,
+    });
+    try {
+      await checkLocalCopy(this.deploymentId, this.state, {
+        databasePath,
+        values: () => local.state.values(),
+      });
+    } finally {
+      local.close();
+    }
   }
 
   /**
@@ -371,35 +420,6 @@ export class NodeDurableRuntime {
     return this.#runtime.executions.get(executionId);
   }
 
-  // Durable 0.11 accepts a 0.12 connection but rejects the history read
-  // on every delivery. Check before admission to avoid endless retries.
-  // Checking on connect would also block `notation state deploy`.
-  async checkRemoteStore(
-    executionId: string,
-    upgradeCommand = "notation state deploy",
-  ): Promise<void> {
-    if (!this.#remoteStore) return;
-    try {
-      await this.#runtime.heap.readHistory({ executionId });
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        error.message !==
-          'The runtime does not serve "heap.readHistory" to this caller'
-      ) {
-        throw error;
-      }
-      const upgrade =
-        this.#remoteStore === "managed"
-          ? `Run ${upgradeCommand} to upgrade it.`
-          : "Ask the store operator to upgrade it to support heap.readHistory.";
-      throw new Error(
-        `The state store is too old for this version of Notation. ${upgrade}`,
-        { cause: error },
-      );
-    }
-  }
-
   /**
    * Admits a new execution. An ID that already names an execution is
    * rejected rather than resumed, so a run never replays recorded steps
@@ -410,7 +430,6 @@ export class NodeDurableRuntime {
     executionId,
     params,
   }: RunWorkflowOptions): Promise<void> {
-    await this.checkRemoteStore(executionId);
     const admission = await this.#runtime.executions.admit({
       executionId,
       workflowId,
@@ -439,6 +458,61 @@ export class NodeDurableRuntime {
 
     this.#connection.close();
   }
+}
+
+/** Loads the token of a shared store from its credential source. */
+export async function loadStateToken(
+  { app, stage }: DeploymentIdentity,
+  state: RemoteStateStore,
+): Promise<string> {
+  return stateToken(
+    await statelessRun({ app, stage }).credential(stateTokenRef(state)),
+  );
+}
+
+/**
+ * The addresses of a deployment in a shared store. A store that doesn't check
+ * the lock on each write refuses a connection to `locked`. The client also
+ * reconnects to it, so an older version of the store that somebody deploys
+ * later gets no writes.
+ */
+function storeAddress(deployment: DeploymentIdentity, origin: string) {
+  const id = encodeURIComponent(resolveDeploymentId(deployment));
+  const { href: url } = new URL(id, origin);
+  return { url, locked: `${url}/locked` };
+}
+
+/** Throws when the store accepts the token, but not a connection to `locked`. */
+async function assertChecksLock(
+  url: string,
+  locked: string,
+  token: string,
+  state: Deployment["state"],
+  caller?: AbortSignal,
+) {
+  // A stalled diagnostic request must not prevent the next handshake.
+  const timeout = AbortSignal.timeout(1000);
+  const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+  const status = async (address: string) => {
+    const headers = { Authorization: `Bearer ${token}` };
+    const reply = await fetch(address, { headers, redirect: "manual", signal });
+    await reply.body?.cancel();
+    return reply.status;
+  };
+  const [plain, checked] = await Promise.all([
+    status(url),
+    status(locked),
+  ]).catch(() => []);
+  // An old store rejects the extra path segment (400) or asks for a
+  // WebSocket on both paths (426). A temporary failure proves neither.
+  if (plain !== 426 || (checked !== 400 && checked !== 426)) return;
+  const action =
+    typeof state === "object" && "declare" in state
+      ? "Update @notation/cloudflare and run notation state deploy (add --live with the Blood CLI)."
+      : "Ask the store operator to upgrade the coordinator.";
+  throw new Error(
+    `The state store is too old for this version of Notation. Let active deploys in all stages finish. ${action}`,
+  );
 }
 
 /**

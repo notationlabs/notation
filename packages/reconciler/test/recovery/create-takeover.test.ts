@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+  changeSignal,
   resource,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -26,10 +27,12 @@ describe("recoverable creates", () => {
     const remote = new Map<string, NamedRemote>();
     const calls: string[] = [];
     const control: {
+      onRead?: () => void;
       hiddenReads?: number;
       /** Create makes nothing, and throws this. */
       failCreate?: Error;
       keepOnDelete?: boolean;
+      loseReply?: boolean;
       /** The params that read does not return. */
       unread?: string[];
     } = {};
@@ -64,8 +67,12 @@ describe("recoverable creates", () => {
             );
           }
           remote.set(params.name, { ...params });
+          if (control.loseReply) {
+            throw new ResourceCreationUnknownError("lost reply");
+          }
         },
         read: async (key: any) => {
+          control.onRead?.();
           const found = remote.get(key.name);
           if (control.hiddenReads) {
             control.hiddenReads -= 1;
@@ -248,6 +255,26 @@ describe("recoverable creates", () => {
       });
     return { Refused, read };
   }
+
+  it("guards provider requests during lookup after a lost create reply", async () => {
+    const { Named, control } = defineNamed("test/durable/lookup-hold");
+    const runtime = createRuntime(
+      [new Named("role", { config: { name: "app", path: "/" } as any })],
+      "lookup-hold",
+    );
+    try {
+      control.loseReply = true;
+      expect((await runtime.run("first")).status).toBe("suspended");
+      const guarded: boolean[] = [];
+      control.onRead = () => guarded.push(changeSignal() !== undefined);
+      runtime.advance(1_000);
+      await runtime.run("first");
+      expect(guarded.length).toBeGreaterThan(0);
+      expect(guarded).not.toContain(false);
+    } finally {
+      runtime.close();
+    }
+  });
 
   it("takes over a resource that an abandoned execution's create made", async () => {
     const { Named, remote, calls } = defineNamed("test/durable/takeover-noop");
@@ -560,6 +587,35 @@ describe("recoverable creates", () => {
         lastOperation: "create",
         params: { path: "/other/" },
       });
+      runtime.close();
+    });
+
+    it("keeps the dependencies of a replacement that lost its reply at the old key", async () => {
+      const { Named, remote, control } = defineNamed("test/durable/lost-link");
+      const item = (name: string, path = "/") =>
+        new Named(name, { config: { name, path } as any });
+      const target = item("target");
+      const resources = [target, item("app")];
+      const runtime = createRuntime(resources, "lost-link");
+      await runtime.run("first");
+
+      const replacement = item("app", "/new");
+      replacement.dependOn(target);
+      resources[1] = replacement;
+      control.loseReply = true;
+      await expect(runtime.run("second")).resolves.toMatchObject({
+        status: "suspended",
+      });
+      runtime.advance(1_000);
+      await expect(runtime.run("second")).rejects.toThrow(
+        "Cannot create the replacement",
+      );
+      expect(remote.get("app")?.path).toBe("/new");
+      const record = await runtime.state.get("app");
+      expect(record?.pendingUpdate?.dependsOn).toContain("target");
+      control.loseReply = false;
+      await runtime.run("third");
+      expect((await runtime.state.get("app"))?.dependsOn).toEqual(["target"]);
       runtime.close();
     });
 
