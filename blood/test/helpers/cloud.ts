@@ -104,6 +104,7 @@ const awsError = (type: string, message: string) =>
  */
 export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
+  readonly deletedQueueUrls: string[] = [];
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
   readonly versions = new Map<string, Version[]>();
@@ -222,8 +223,9 @@ export class FakeCloud {
     for (const name of from.buses) this.buses.add(name);
     for (const [id, item] of from.workers) this.workers.set(id, item);
     for (const [id, item] of from.versions) this.versions.set(id, item);
-    for (const [id, item] of from.workerSecrets)
+    for (const [id, item] of from.workerSecrets) {
       this.workerSecrets.set(id, item);
+    }
     for (const [id, item] of from.workflows) this.workflows.set(id, item);
     for (const [id, item] of from.indexes) this.indexes.set(id, item);
     for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
@@ -388,6 +390,7 @@ export class FakeCloud {
         Object.assign(attributes, input.Attributes);
         return json({});
       case "DeleteQueue":
+        this.deletedQueueUrls.push(input.QueueUrl);
         this.sqs.delete(input.QueueUrl);
         return json({});
     }

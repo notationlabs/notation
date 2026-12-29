@@ -119,12 +119,14 @@ async function rehearse(
     created: run.created,
     requests: cloud.requests.length,
     mutations: cloud.writes,
+    deletedQueueUrls: cloud.deletedQueueUrls,
   };
 }
 
 const scenarios = Object.keys(cases) as Scenario[];
 test.each(scenarios)("rehearse %s", { timeout: 120000 }, async (scenario) => {
-  const { created, requests, mutations } = await rehearse(scenario);
+  const { created, requests, mutations, deletedQueueUrls } =
+    await rehearse(scenario);
   const lines = [
     `DRY RUN ${scenario} (${requests} local provider requests, simulated IDs)`,
   ];
@@ -137,7 +139,9 @@ test.each(scenarios)("rehearse %s", { timeout: 120000 }, async (scenario) => {
       lines.push(`  ${count} versions`);
       if (scenario !== "pipeline") lines.push("  workers.dev route");
       if (scenario === "coordinator") {
-        lines.push("  State Durable Object namespace (SQLite), dev deployment");
+        lines.push(
+          "  STATE_TOKEN secret, State Durable Object namespace (SQLite), dev deployment",
+        );
       }
       if (scenario === "secrets") {
         lines.push("  KEY secret (inherited, then rotated)");
@@ -155,10 +159,10 @@ test.each(scenarios)("rehearse %s", { timeout: 120000 }, async (scenario) => {
     lines.push(`DELETE ${url} [${item.id}]`);
   }
   if (scenario === "sqs") {
-    expect(mutations.filter((call) => call === "sqs DeleteQueue")).toHaveLength(
-      created.length,
+    expect(deletedQueueUrls.toSorted()).toEqual(
+      created.map((queue) => queue.id).sort(),
     );
-    for (const queue of created) lines.push("DELETE " + queue.id);
+    for (const url of deletedQueueUrls) lines.push("DELETE " + url);
   }
   console.log(lines.join("\n"));
 });
