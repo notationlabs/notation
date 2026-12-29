@@ -147,7 +147,7 @@ export class StateProxy {
   afterRecords?: () => void;
   /** Every write once, in the order in which the CLI first sent them. */
   readonly writes: StateWrite[] = [];
-  /** The operations of every request of the Blood engine. */
+  /** Every Blood request, counting delete intents separately from other writes. */
   readonly posts: string[] = [];
   #server: Server;
   #sockets = new WebSocketServer({ noServer: true });
@@ -313,7 +313,11 @@ export class StateProxy {
       response.writeHead(reply.status).end(reply.body);
 
     const operation = body ? JSON.parse(body) : {};
-    this.posts.push(operation.op);
+    this.posts.push(
+      operation.op === "write" && JSON.parse(operation.state).pendingDelete
+        ? "pendingDelete"
+        : operation.op,
+    );
     if (!operation.op || operation.op === "records" || this.#bodies.has(body)) {
       const reply = await forward();
       if (operation.op === "records") {
