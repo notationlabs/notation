@@ -17,7 +17,6 @@ pub fn kind(params: Map<str, std.json.Value>) -> notation.Kind {
         stable: ["QueueUrl", "QueueArn"],
         fixed: ["QueueName", "FifoQueue"],
         finds: true,
-        checks_exists_on_create: true,
     }
 }
 

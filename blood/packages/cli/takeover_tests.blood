@@ -104,17 +104,3 @@ test "an edit after a stopped delete recreates the missing resource" {
         assert settle(app) == ""
     }
 }
-
-test "a fresh create skips the pre-create lookup when the provider checks existence on create" {
-    provide { Simulation } {
-        let world = World {}
-        let kind = test_kind(.Found)
-        kind.checks_exists_on_create = true
-        world.kinds.insert(type_of(.Found), move kind)
-        Lab.put(world)
-        let app: Vec<Part> = [part("a", .Found, [])]
-        assert settle(app) == ""
-        assert Lab.world().made == 1
-        assert Lab.world().things.len() == 1
-    }
-}
