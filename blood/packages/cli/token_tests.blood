@@ -86,6 +86,82 @@ test "a refused call never takes down a worker before the new value is there" {
     }
 }
 
+/// The workers that `app` declares and that have a value which no longer works.
+priv fn left_behind(world: World, app: Vec<Part>) -> Vec<str> {
+    [
+        thing.owner.clone() for thing in world.things
+        if app.any({ part => part.id == thing.owner }) && !revoked(world, thing.params).is_empty()
+    ]
+}
+
+test "a worker that the cloud refuses to delete gets the new value" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app = token_and(["a", "b"])
+        assert settle(app) == ""
+        let next = app.clone()
+        // The new code of `b` also has a new size, which has to wait.
+        next[2].path = 1
+        next[2].size = 3
+        refuse_keys(["b"])
+        for _ in 0..2 {
+            let failure = run_deploy(next)
+            assert failure.contains("cannot delete b")
+            let world = Lab.world()
+            assert left_behind(world, next).is_empty()
+            let b = world.things.find({ thing => thing.owner == "b" })
+            assert b.map({ move thing => thing.params.contains("Size") }) == .Some(false)
+            assert missing_edges(world).is_empty()
+        }
+        assert run_plan(app) == .Ok([])
+        refuse_keys([])
+        assert settle(next) == ""
+    }
+}
+
+test "a worker whose replacement never started gets the new value" {
+    provide { Simulation } {
+        let world = World {}
+        let_block(mut world, .Route, [.Worker])
+        Lab.put(world)
+        let app = token_and(["a"])
+        app.push(part("guard", .Route, [link("a")]))
+        assert settle(app) == ""
+        app[1].path = 1
+        refuse_keys(["guard"])
+        assert run_deploy(app).contains("cannot delete guard")
+        assert Lab.world().calls.contains("rotate token")
+        assert left_behind(Lab.world(), app).is_empty()
+        refuse_keys([])
+        assert settle(app) == ""
+    }
+}
+
+test "after a refused call, deploy names every worker that lacks the new value" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 60) { mut t =>
+            Lab.put(World {})
+            let app = with_tokens(mut t, drawn_app(mut t, 4), t.pick(2) == 1)
+            let next = change_takers(mut t, drawn_change(mut t, app))
+            if refused(settle(app)) { return true }
+            let at = 1 + t.pick(16)
+            arm(.Some((at, .Refuse)))
+            let failure = run_deploy(next)
+            let world = Lab.world()
+            // The state store has no such answer, so the process stopped.
+            if world.stopped { return true }
+            let left = [id.clone() for id in left_behind(world, next) if !failure.contains("$id still has a value")]
+            t.show("app", drawn_text(app))
+            t.show("next", drawn_text(next))
+            t.show("refused", "$at")
+            t.show("calls", std.text.join(world.calls, ", "))
+            t.show("failure", failure)
+            t.show("left behind", std.text.join(left, ", "))
+            left.is_empty()
+        }
+    }
+}
+
 test "a rotation whose reply was lost is noticed after the code is reverted" {
     provide { Simulation } {
         for trouble in [Trouble.LoseReply, .GoOffline, .StopAfter] {

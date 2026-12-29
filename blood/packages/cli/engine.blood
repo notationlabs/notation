@@ -564,13 +564,15 @@ priv fn united(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Returns false if the resource is no longer in the cloud.
+/// Returns false if the resource is no longer in the cloud. `unsettled` is what
+/// an earlier update may have changed, if this one doesn't send it again.
 priv fn update(
     resource: notation.Resource,
     record: Record,
     config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     change: Change,
+    unsettled: Option<PendingUpdate> = .None,
 ) -> bool needs { Tools } fails { EngineError } {
     let previous = before_write(record, change)
     let fields = obtain_credentials(resource.kind, config, params, previous)?
@@ -614,6 +616,7 @@ priv fn update(
         depends_on: .Some(resource.depends_on.clone()),
         last_operation: .Update,
         last_operation_at: now(),
+        pending_update: unsettled.clone(),
         needs_read: kind.reads,
         retired: record.retired.clone(),
         extra: record.extra.clone(),
@@ -636,7 +639,7 @@ priv fn update(
         },
     }
     State.write(next)?
-    let _ = finish_read(next)?
+    let _ = finish_read(next, false, unsettled.is_some())?
     operation(i, "update", "success")
     true
 }

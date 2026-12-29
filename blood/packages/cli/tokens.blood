@@ -352,20 +352,64 @@ priv fn check_repair_values(
     }
 }
 
+/// Gives a resource whose job didn't finish the current value of each token
+/// that it takes. Everything else stays as its record says, because deploy
+/// didn't get as far as the new code.
+priv fn renew_values(
+    declared: notation.Resource, evaluation: Evaluation, versions: Map<str, std.json.Value>,
+) needs { Tools } fails { EngineError } {
+    let .Some(record) = State.record(declared.id)? else { return }
+    if record.last_operation == .Creating || record.awaiting_read() { return }
+    let .Some(kind) = Cloud.kind(record.kind, record.params) else { return }
+    let params = record.params.clone()
+    let config = record.config.clone()
+    if !set_versions(mut params, versions) { return }
+    let _ = set_versions(mut config, versions)
+    let change = Change {
+        decision: .Update, diff: Diff {}, replace_fields: [], order: .None,
+        names: [name.clone() for (name, value) in entries(params) if !notation.same(value, record.params.get_cloned(name) ?? .Null)],
+    }
+    // A rotation here would revoke the value of another consumer.
+    check_repair_values(record.id, params, before_write(record, change))?
+    if !kind.hidden.is_empty() {
+        // The record leaves these out. The path to a Worker's code is one.
+        let known: Map<str, notation.Instance> = Map.new()
+        for other in referenced(declared)? { known.insert(other.id.clone(), other.instance()) }
+        match (try FrontEnd.params(declared, known, evaluation)) {
+            .Ok(inputs) => for name in kind.hidden {
+                if inputs.params.get_cloned(name) is .Some(value) && !has_unknown(value) { params.insert(name.clone(), move value) }
+            },
+            .Err(error) => if error.stop { fail error },
+        }
+    }
+    let unsettled = record.pending_update.map({ move pending => PendingUpdate {
+        depends_on: pending.depends_on, fields: [name.clone() for name in pending.fields if !change.names.contains(name)],
+    } })
+    let resource = declared.clone()
+    resource.depends_on = record.depends_on.clone() ?? []
+    resource.group = record.group.clone()
+    let _ = update(resource, record, config, params, change, unsettled)?
+}
+
 /// A later drift read can make a token roll after an earlier consumer
 /// has finished. Bring those consumers up to date even when the write
 /// that needed the rotation failed. Refreshes can change outputs, so their
 /// readers follow in the same dependency order as the original jobs.
+/// A consumer whose own job didn't finish also gets the value, because it is
+/// still live. A provider can refuse to delete it after the rotation.
 priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) needs { Tools } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
     let versions: Map<str, std.json.Value> = Map.new()
+    // A source never revokes a value.
+    let issued: Map<str, std.json.Value> = Map.new()
     for record in records {
         let .Some(kind) = Cloud.kind(record.kind, record.params) else { continue }
         for name in kind.credentials {
             if record.output.get_view(name) is .Some(marker) && Credentials.held(marker)
                 && credential_of(marker) is .Some(ref) {
                 versions.insert(credential_key(ref), marker.to_owned())
+                if !kind.source { issued.insert(credential_key(ref), marker.to_owned()) }
             }
         }
     }
@@ -375,32 +419,41 @@ priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) need
     let refreshed: Set<str> = Set.new()
     let failed: Set<u64> = Set.new()
     for i in 0..units.len() {
-        if !(result.results[i] is .Done) && !(result.results[i] is .Restored(_)) {
-            continue
-        }
-        let blocked = [jobs[n].id.clone() for n in jobs[i].required if failed.contains(n)]
-        if !blocked.is_empty() {
-            result.results[i] = .Blocked(std.text.join(blocked, ", "))
+        if result.results[i] is .Done | .Restored(_) {
+            let blocked = [jobs[n].id.clone() for n in jobs[i].required if failed.contains(n)]
+            if !blocked.is_empty() {
+                result.results[i] = .Blocked(std.text.join(blocked, ", "))
+            }
+            for id in units[i].members {
+                if !(result.results[i] is .Done | .Restored(_)) { break }
+                try {
+                    let resource = declaration(wanted, id)?
+                    let fields = (record_of(records, id).map({ move record => record.params })) ?? Map.new()
+                    if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
+                        continue
+                    }
+                    let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, .Repair)?
+                    let _ = refreshed.insert(id.clone())
+                } catch {
+                    PlanError { message } => result.results[i] = .Failed(message),
+                    EngineError { message, stop: false } => result.results[i] = .Failed(message),
+                    _ => ?,
+                }
+            }
+            if result.results[i] is .Done | .Restored(_) { continue }
             let _ = failed.insert(i)
-            continue
         }
         for id in units[i].members {
-            try {
-                let resource = declaration(wanted, id)?
-                let fields = (record_of(records, id).map({ move record => record.params })) ?? Map.new()
-                if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
-                    continue
-                }
-                let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, .Repair)?
-                let _ = refreshed.insert(id.clone())
-            } catch {
-                PlanError { message } => result.results[i] = .Failed(message),
-                EngineError { message, stop: false } => result.results[i] = .Failed(message),
+            try { renew_values(declaration(wanted, id)?, evaluation, issued)? } catch {
+                PlanError { message } | EngineError { message, stop: false } => {
+                    let reason = match result.results[i] {
+                        .Failed(earlier) => earlier.clone(),
+                        .Blocked(earlier) => "${jobs[i].id} blocked by $earlier",
+                        _ => "",
+                    }
+                    result.results[i] = .Failed("$reason\n$message\n$id still has a value that this deploy replaced. It may not work until a deploy succeeds.")
+                },
                 _ => ?,
-            }
-            if result.results[i] is .Failed(_) {
-                let _ = failed.insert(i)
-                break
             }
         }
     }
