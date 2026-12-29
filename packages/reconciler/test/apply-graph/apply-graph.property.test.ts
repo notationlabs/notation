@@ -7,8 +7,8 @@
  * refuse before any change, and plan must refuse with the same message.
  * When a failure is injected, each resource that neither failed nor was
  * blocked must hold only live keys, and the deploy after it must converge.
- * After a failed delete, those that failed or were blocked must too, except
- * for a key that the next version of the code no longer takes.
+ * After a failed delete, those that failed or were blocked must too, even for
+ * a key that the next version of the code no longer takes.
  * Plan must build the graph that deploy runs, and replace what deploy
  * replaces. The scenarios with credentials add producers of a key that a
  * rotate revokes, sources of a key that deploy loads, and consumers that
@@ -413,25 +413,7 @@ async function run(
     }
     const revoked = world.revokedHeld(scenario.next, notApplied(first));
     if (failure.op === "delete") {
-      // A resource that the cloud refused to delete is still live, and so are
-      // those that its failure blocked. Each must have the current key of the
-      // producers that it takes a key from in both versions of the code.
-      const taken = new Set(
-        scenario.next.flatMap(({ id, deps }) =>
-          deps.filter((dep) => dep.credential).map((dep) => `${id} ${dep.id}`),
-        ),
-      );
-      const kept = world
-        .revokedHeld(scenario.next, new Set())
-        .filter((problem) => {
-          const [id, keys] = problem.split(" holds ");
-          return keys!
-            .split(",")
-            .some((key) =>
-              taken.has(`${id} ${key.slice(0, key.indexOf("#"))}`),
-            );
-        });
-      expect(kept).toEqual([]);
+      expect(world.revokedHeld(scenario.next, new Set())).toEqual([]);
     }
     await runtime.abandon("next");
     const { error: again, knownRefusal: refusedAgain } =

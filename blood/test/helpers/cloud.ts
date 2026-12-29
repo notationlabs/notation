@@ -137,7 +137,8 @@ export class FakeCloud {
   /** Delays every answer, so that a deploy is still running when a test looks. */
   delay = 0;
   /** Set to refuse a call. */
-  refuse: ((request: CloudRequest) => Reply | undefined) | undefined;
+  refuse:
+    ((request: CloudRequest, body: Buffer) => Reply | undefined) | undefined;
 
   trace?: (index: number, event: string) => void;
 
@@ -175,7 +176,7 @@ export class FakeCloud {
         incoming.socket.destroy();
         return;
       }
-      const reply = this.refuse?.(request) ?? run();
+      const reply = this.refuse?.(request, body) ?? run();
       this.trace?.(index, `processed ${reply.status}`);
       if (
         this.#stall?.at === index ||

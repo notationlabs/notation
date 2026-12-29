@@ -2,4 +2,4 @@
 "@notation/reconciler": patch
 ---
 
-When a deploy rotates a credential and then can't replace a resource that takes it, for example because the provider refuses the delete, the resource that stays gets the new value. Before, it kept the revoked value until a later deploy succeeded. If the provider doesn't accept the new value, the event `reconciler.credential.not-renewed` names the resource.
+When a provider refuses to delete a resource after deploy rotates its credential, deploy tries to give the running resource the new value. If deploy cannot confirm the resource is still there or cannot update it in place, `reconciler.credential.not-renewed` warns that it may still have a revoked credential.

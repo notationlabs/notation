@@ -165,7 +165,7 @@ decide:c ─▶ early:c ─┘
 - **No rotation beside a sibling that may not rotate.** `obtain:token:b` also waits for the last node of every earlier consumer of `token2`, when `b`'s turn has an `obtain` node of `token2`. If one of them failed or was blocked, `obtain:token2:b` may not rotate, and `b` can be blocked by it. A rotation of the token would then revoke the value that `b` still uses. So every `obtain` node of the turn sees the same earlier failures, and none of them rotates. This is stricter than needed when `obtain:token2:b` would need no rotation, as `b` could then run. Whether it needs one depends on the values that the process holds, which a redelivery can lose, so the rule uses only the outcomes of the nodes before the turn, which every delivery sees alike. An `obtain` node can still fail while a sibling rotates, and the refresh nodes after the turn then use the versions of those that finished.
 - **Every consumer checks its own record once.** `refresh:a:a` follows the `obtain` nodes of `a`'s own turn, and reads `a`'s record even when nothing rotated. After a redelivery, `apply:a` can replay its operation from the journal with an older version than the token now has, and the record holds the version that the operation sent. This refresh then updates `a` in the same deploy.
 - **A turn starts after the refresh nodes of the turn before.** A refresh updates a consumer again, which can change an output that a later consumer takes. If the later consumer decided before that refresh, it would decide on the old output. Where the output is in a param that forces a replace, and a record blocks that consumer's delete, its `repair` node cannot undo the decision, and every later deploy fails in the same way. So the decide node of each turn, and of each turn of a batch, waits for the refresh nodes after the turn or batch before it. The `obtain` nodes already waited for them.
-- **A consumer that failed or was blocked still gets the new value.** The provider can refuse to delete `b` after `obtain:token:b` rotated for `b`'s replacement. `b` then stays, with a revoked value. So `refresh:b:b` updates only the credentials of `b`, and keeps the other params, the config and the dependencies of its record. The same applies to the consumers that `b` blocked. The deploy still fails. If this update fails too, deploy emits `reconciler.credential.not-renewed`, and the next deploy tries again. The node skips a resource with an unfinished create, read or delete.
+- **A failed or blocked consumer can still need a new credential.** If the provider refuses to delete `b` after `obtain:token:b` rotates its token, the running `b` has a revoked token. After all rotations, the final node checks consumers whose own apply or full step failed or was blocked against their records, including bindings the new code dropped. If a read confirmed that the refusal left `b` in place, the node tries to update its credentials. It keeps the other params, config and dependencies in the record. The deploy still fails. If the last read or delete is unresolved, the provider forbids the update or the update fails, deploy emits `reconciler.credential.not-renewed`.
 - **A consumer's refresh nodes run in the order of the turns**, so that none takes the record back to an older version.
 - **A placeholder has a turn in the chain for each phase.** Its first turn runs from `decide:P` to `apply:P`, and only when its params without contributions take the producer's credential. Its second turn runs from `full-decide:P` through `obtain:token:P:full` to `full:P`. The second phase can receive a credential that the first did not. Examples are a credential that only a contribution from another member sets, or a value that the drift read of the first node found the remote lost. `full:P` takes the version that the `obtain` nodes before its second turn left, so P is refreshed only after its second turn, and after the `obtain` nodes that follow it.
 - **Two placeholders of a cycle that take each other's credentials update one after the other.** An `obtain` node of one writes the record that the full nodes of the other read and write. So `full-decide` of the later placeholder, in the order of the cycle's placeholders, waits for `full` of the earlier one.
@@ -292,7 +292,7 @@ Deploy accepts these limits. It fails with an error, or refuses before any chang
 | **A replace blocked by a retired instance after a failed deploy** | A deploy fails, so its cleanup does not run and a retired instance stays. By their records, the resources that the replace of Y must delete first then block each other's deletes in a loop. Each deploy of the same code refuses to replace Y, with `Deploy cannot order the changes to`, and deletes nothing for that replace (see [Apply Graph](#apply-graph)). It can stay refused where the sequential deploy before the apply graph got through after one or two more deploys. Each state that the random tests found needs resource types with both of these traits: a create-first type has a delete-first type in its `blocksDeleteOf`, and types block each other's deletes in a loop, which includes a type that blocks itself. No type that Notation ships has either trait, but a custom type can | Deploy the previous version of the code, then this version. The deploy of the previous version can itself report a failure, and still delete the retired instance. To avoid the state, don't give custom types both traits |
 | **A new resource is replaced after a crash** | A redelivery has no credential values in memory, so it can rotate a credential that the first delivery had already rotated. The consumers are then updated again. If the first delivery had created a resource that reads an output of a consumer in a param that forces a replace, the redelivery creates it again and deletes the instance of the first delivery. Plan shows only the create, as it cannot foresee a crash | No action is needed. Each instance that such a replace deletes was created by the same deploy |
 | **A create that deploy can't look up** | A class has no `find`, and the provider assigns its key, or the class has no `read`. The process stops after the provider accepted the create and before the create effect recorded its result. A redelivery has no lookup for the effect, and a later execution has no key in the `creating` record, so either one creates the resource again. The first resource has no record. Deploy emits `reconciler.create.repeated`, which the CLI prints as a warning. Of the shipped classes, `LambdaIntegration`, `AccountToken`, `AccessPolicy`, `D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` are such classes. A create of the last six fails when the resource already exists, so deploy fails and doesn't create a second one. A later execution also creates again when the earlier execution recorded the effect's result but stopped before the `created` write, as only the earlier execution's journal holds the key | Find the stray resource at the provider, and delete it by hand. A `find` would close the window only where the provider lets deploy identify the resource before create returns: `LambdaIntegration` has no field that deploy sets and the provider keeps unique, an `AccountToken` that a `find` found would have no value until a roll, the name of an `AccessPolicy` isn't unique, and a `find` of `D1Database`, `DNSRecord`, `KVNamespace`, `Queue`, `QueueConsumer` or `WorkersRoute` would take over resources that deploy didn't create |
-| **Another version continues an execution** | Not promised. A newer version can add or rename steps, so a resumed journal can fail with `VersionConflict` or `DeploymentHoldLostError` before any provider call. A version before 0.33 saves an assigned key only after the read-back, so a new execution after such a crash creates a find-less resource again, as in the row above | Drain or pin workers by version. Redeliver an in-flight execution with the new version before admitting a new one, then deploy again (see [Embedded Runtime](../reference/embedded-runtime.md#upgrading-notation)). [Upgrade Outcomes](#upgrade-outcomes) lists what each kill point leads to |
+| **Another version continues an execution** | This version continues an execution of 0.40, the last release. [Upgrade Outcomes](#upgrade-outcomes) lists the points at which it stops instead, and what the older versions do. A version before 0.33 saves an assigned key only after the read-back, so a new execution after such a crash creates a find-less resource again, as in the row above. Continuing an execution of a newer version with an older one is not supported | Redeliver an in-flight execution with the new version before admitting a new one. If it fails or diverges, start a new execution (see [Embedded Runtime](../reference/embedded-runtime.md#upgrading-notation)) |
 | **A credential in a param that cannot take one** | `KVValue.Key` is a param that only a replace changes, and `ContainerImage.BuildArgs` is `hidden`. Plan and deploy refuse a credential in either before any change, with `assertNoReplaceOnlyCredential` and `assertNoHiddenCredential` | Give the credential to a param that an update can change, such as `KVValue.Value`. A container image cannot take a credential at build time |
 
 ### Regression Histories
@@ -308,15 +308,43 @@ Each history is a minimised sequence of code, failures and deploys whose outcome
 | **A late replace that records block, after another consumer's rotation** | The deploy fails with `Cannot replace w in this deploy`, names the rotation for the change to `secret:b`, and says to deploy again. No applied consumer holds a revoked value. The next deploy deletes the blocking record first and replaces `w` | `credentials/credential-rotation.test.ts`, "fails a replace that records block, and the next deploy replaces the consumer" |
 | **A late replace that records block, after its own rotation** | Renaming `w` rotates the token in w's own turn, which moves the output that `w` reads. Each fresh deploy fails with the same calls and an error that names w's own change and says to change the code; an unrelated update still goes through. Once `w` no longer reads the output, the next deploy converges. If the provider stops moving the output, the next deploy replaces `w`. After a crash at any step, the redelivery names the same cause | `credentials/credential-rotation.test.ts`, "fails a replace whose own rotation changes what it reads" and "replaces it on the next deploy when the provider stops moving the output it reads"; `credentials/credential-crash.property.test.ts` (`slow`), "watcher renamed" |
 | **A redelivery after a crash in the cleanup** | The redelivery rotates nothing, and its cleanup deletes every retired instance; the next deploy changes nothing. An instance whose delete the provider refuses stays retired in state, and the deploy fails until the delete succeeds. One exception is kept on purpose: an orphan whose type is not registered stays, and still holds the revoked value, while the deploy succeeds | `apply-graph/changed-outputs.test.ts`, "a redelivery after a crash in the cleanup" |
-| **A deploy that another build continues** | See [Upgrade Outcomes](#upgrade-outcomes) | `upgrade/upgrade.test.ts` (`slow`) |
+| **A deploy that another build continues** | See [Upgrade Outcomes](#upgrade-outcomes) | `upgrade/resume.test.ts`, `upgrade/upgrade.test.ts` (`slow`) |
 
 ### Upgrade Outcomes
 
+This version continues a deploy or destroy that version 0.40 started. Durable sets two limits on that, which every new step must respect:
+
+- **Outside a graph**, a new step stops the execution as `diverged` while the journal still has steps that the replay has not reached. `step.patched` returns false in that case, so a new step can go behind it.
+- **Inside a graph node**, a new step runs, also when the old version has finished the work after it. A state write then fails with `VersionConflict`, because the record has moved on. Once the graph's result is recorded, it takes no new step at all.
+
+So this version leaves out a check that it added when the old version may have passed it:
+
+| Check | How deploy knows that the old version may have passed it | Then |
+| :--- | :--- | :--- |
+| Source values, before the graph | `notation:validate` recorded null, and not a list of changes | The decide node of each delete-first replace checks the sources of the dependents that it deletes, if this version read the record |
+| `pendingDelete`, before a delete | `persisted-record` was recorded without `guardsDeletes` | That delete runs without the mark. Every record that this version reads first gets the mark |
+| New credentials for a failed consumer | `notation:validate` recorded null | A consumer that failed can keep a revoked credential until the next deploy |
+| Local copy of a shared store | `step.patched("notation:check-local-copy")` returns false | The old version has already read the shared records |
+
 `packages/reconciler/test/upgrade/upgrade.test.ts`, a `slow` test, kills the process of a first deploy at one point, then lets a process of another build continue from what it left. **Resume** redelivers the same execution. **Fresh** starts a new one after the lease ran out, after which the abandoned execution is redelivered (**stale**). A deploy of the same code follows both, and must leave the state and the cloud right, or change something once and then nothing.
 
-`old->new` goes from v0.32.1 (`8dbd32af`, before the apply graph) to the checkout; `new->new` is the control. Run it with `pnpm exec vitest run --tags-filter slow packages/reconciler/test/upgrade`. It takes about a minute, or longer the first time, when it extracts, installs and builds the old release in `tmp/upgrade/8dbd32af`. Each case leaves its store, cloud and trace in `tmp/upgrade/runs`.
+`last->new` goes from v0.40.0 (`a4ce9e10`), the last release, to the checkout. `old->new` goes from v0.32.1 (`8dbd32af`, before the apply graph); `new->new` is the control. Run it with `pnpm exec vitest run --tags-filter slow packages/reconciler/test/upgrade`. It takes about a minute, or a few more the first time, when it extracts, installs and builds the old releases in `tmp/upgrade`. It needs the commits of those releases, so fetch them in a shallow clone. Each case leaves its store, cloud and trace in `tmp/upgrade/runs`.
 
-Types: `create` has a key that deploy chooses, `assigned-find` a key that the provider assigns and a `find`, `assigned-nofind` such a key and no `find`. `replace` replaces a resource create-first, leaving a retired instance. `rotate` rotates a producer's credential for a new consumer.
+`resume.test.ts` runs in every pull request and takes less than a second. It continues journals of v0.40.0, stored in `test/upgrade/journals`, with the source of the checkout. When it fails, a change to the steps stops the deploys that are in flight during an upgrade. Fix the change, and don't record the journals again. After a release, set `LAST_REV` in `upgrade.test.ts` to it and run the slow test with `RECORD_JOURNALS=1`, which records the journals of that release.
+
+Types: `create` has a key that deploy chooses, `assigned-find` a key that the provider assigns and a `find`, `assigned-nofind` such a key and no `find`. `replace` replaces a resource create-first, leaving a retired instance. `rotate` rotates a producer's credential for a new consumer. `delete-first` replaces a resource delete-first, after a dependent that blocks its delete, also with a dependent that takes a value from a source. `delete-orphan` deletes a resource that left the code, and `delete-destroy` destroys two resources.
+
+From v0.40.0, `last->new` has the outcomes of `new->new` in every case below, except that a deploy that v0.40.0 started does not give a new credential to the consumers that fail. The cases of deletes run from v0.40.0 only:
+
+| Case | last->new and new->new resume | last->new and new->new fresh / stale |
+| :--- | :--- | :--- |
+| delete-first, delete-orphan and delete-destroy, before or after each delete, record removed, before the result | completed | completed / failed, or completed when nothing was left to do |
+| delete-first, replacement accepted but not recorded | failed, explicit | completed / failed |
+| delete of a dependent failed | failed, with the error of the delete | completed / failed |
+
+In the second row, deploy finds a resource with the key that it has just deleted, and does not take it over. The error says that the next deploy replaces it again. In the third row, the record of a resource whose delete lost its reply stays, until the next deploy checks it or deletes it again.
+
+**A deploy of v0.32.1 stops as `diverged`, before any change, if a registered class lists a type in `blocksDeleteOf`.** Classes of `@notation/aws` and `@notation/cloudflare` do. Since 0.33 such a deploy records `notation:apply:list` before the graph, and an older journal has no such step. Start a new execution once the hold's lease has ended. The `old->new` column below is for apps without such a class.
 
 The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 (`d9eb85f2`), in which each consumer of a credential takes a turn of its own, to the checkout, in which the consumers share a batch. A first deploy creates `p` and its consumer `c`, and the next adds the consumers `d` and `e`, so deploy rotates the key of `p`. The batch's `obtain` node has other step keys than the turns of v0.34.0, so the checkout rotates `p` again after a kill that follows the rotation. It then updates the consumers that v0.34.0 already updated or created, and creates the others once.
 
@@ -341,9 +369,9 @@ The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 
 | rotate, new consumer created | failed, explicit | completed / failed | completed | completed / failed |
 | rotate, before the result | failed, explicit | completed / failed | completed | completed / failed |
 
-"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or a divergence, when the build does not repeat the steps that the old build recorded. None of them changes the cloud, with one exception: in `old->new` rotate, new consumer created, resume rotates the producer again, as the old build recorded its rotation under a step key that this build doesn't replay, and then fails on the consumer's record, which the old execution advanced. That consumer keeps the revoked value until the next deploy. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError` or a divergence, as the fresh execution took the hold.
+"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or a divergence, when the build does not repeat the steps that the old build recorded. The first two say to run the command again. A divergence comes from Durable, which names the step and not the remedy, and it needs a new execution too. None of them changes the cloud, with one exception: in `old->new` rotate, new consumer created, resume rotates the producer again, as the old build recorded its rotation under a step key that this build doesn't replay, and then fails on the consumer's record, which the old execution advanced. That consumer keeps the revoked value until the next deploy. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError` or a divergence, as the fresh execution took the hold.
 
-No case leaves a revoked secret, a record whose resource is gone, or a key that two records own. Every duplicate is of a type with a provider-assigned key and no `find`. Only the `during the read` duplicate depends on the upgrade: the old build recorded the key after the read, and this build records it before.
+No case leaves a revoked secret or a key that two records own. Only a delete that lost its reply leaves a record whose resource is gone, until the next deploy. Every duplicate is of a type with a provider-assigned key and no `find`. Only the `during the read` duplicate depends on the upgrade: the old build recorded the key after the read, and this build records it before.
 
 Each duplicate now comes with the warning `reconciler.create.repeated` (see the row "A create that deploy can't look up" in [Known Limits](#known-limits)).
 
@@ -359,7 +387,7 @@ Top-level workflow steps use the `notation:` prefix:
 | :--- | :--- |
 | `notation:providers` | `@notation/core` provider package list |
 | `notation:providers:<package>:emit` | Provider package load failure warning |
-| `notation:validate` | Pre-hold overrides and known-param check |
+| `notation:validate` | Pre-hold overrides and known-param check. Returns the resources that deploy creates or replaces, and null up to 0.40 |
 | `notation:overrides` | Post-hold override re-validation |
 | `notation:unfinished-reads` | Which `~state` targets have a record with `needsRead` or `pendingDelete` |
 | `notation:unfinished:<id>:*` | The read of such a target |
@@ -370,6 +398,8 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:hold:wait:<n>` | Wait for the holder to change or its lease to end, in attempt `<n>` |
 | `notation:hold:emit:*` | `reconciler.hold.waiting` delivery |
 | `notation:hold:release` | Hold release on completion |
+| `notation:check-local-copy` | Check that a shared store does not hide records of the local database. `step.patched` with the same name records whether the execution makes it |
+| `notation:replacement-sources:*` | Source values that a replace and its dependents take |
 | `notation:apply` | `step.dag` of the apply graph |
 | `notation:apply:finished` | Record that every node of the apply graph has finished |
 | `notation:apply:list` | State list read for the cascades of the apply graph |
@@ -389,7 +419,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 
 | Key | Description |
 | :--- | :--- |
-| `*:persisted-record` | Initial snapshot read in `openStateSession` |
+| `*:persisted-record` | Initial snapshot read in `openStateSession`. Its `guardsDeletes` is missing in journals up to 0.40 |
 | `*:params` | Cached `getParams` evaluation |
 | `*:physical-names` | Generated `physicalName` values |
 | `*:drift-read:*` | Drift-check read scope |
@@ -405,7 +435,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:remote:attempt:<n>` | Single read, update, or delete attempt |
 | `*:remote:retry-delay:<n>` | Durable sleep between pending attempts |
 | `*:delete:find` | Find lookup when deleting a `"creating"` record |
-| `*:delete:read:*` | Read after a delete that failed |
+| `*:delete:read:*` | Read after a provider explicitly refused a delete |
 | `*:dependents` | State scan for `deleteTakesDependents` |
 | `*:retired:<n>:*` | Delete of retired instance `<n>` |
 | `*:replace:dependents:params:<dependent id>` | Params of a cascaded dependent, for its `rejectChange` |
@@ -420,6 +450,8 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `notation:deploy:<id>:obtain:<consumer id>[:full]:*` | The `obtain` node of producer `<id>` for a consumer, or with `:full` for the second phase of a placeholder |
 | `*:credential:<id>:<name>:<n>:rotate` | Attempt `<n>` of an `obtain` node to rotate a credential and hold its value |
 | `notation:deploy:<id>:refresh:<consumer id>[:full]:<versions>:*` | A `refresh` node of `<id>`, after the `obtain` nodes of `<consumer id>`'s turn, with a hash of the versions it updates to |
+| `notation:renew:round:<n>` | Credential versions held after the graph finished its rotations |
+| `notation:deploy:<id>:renew:<versions>:*` | Update a failed or blocked consumer using its recorded bindings |
 | `*:hidden-params` | Params that state leaves out, for a `refresh` node that changes only the credentials |
 | `*:round:<n>` | What a `refresh` or `repair` node ran for, in each delivery that rotated again |
 | `*:credential:<id>:<name>:needed` | Whether deploy had no value in memory for a credential that an operation receives |
@@ -441,7 +473,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:creating` | Pre-create `"creating"` record write |
 | `state:persist:<id>:created` | Key and sent params of a create that the provider answered, with `needsRead`, before the read |
 | `state:persist:<id>:deleting` | `pendingDelete` before deleting a readable current instance |
-| `state:persist:<id>:not-deleted` | Removal of `pendingDelete` after a delete that failed and left the instance in place |
+| `state:persist:<id>:not-deleted` | Removal of this attempt’s `pendingDelete` after a refusal and a read that found the instance |
 | `state:persist:<id>:updating` | `pendingUpdate`, before an update |
 | `state:persist:<id>:observed` | Outputs of a read that an earlier deploy did not finish |
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |
@@ -454,6 +486,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:<write>:<id>[:<stage>]:after-takeover` | Write following a takeover |
 | `state:persist:<id>:credential:<version>:obtain:<consumer id>[:full]` | Write of a rotated version by an `obtain` node |
 | `state:<write>:<id>[:<stage>]:refresh:<consumer id>[:full]:<versions>` | Write by a `refresh` node |
+| `state:<write>:<id>[:<stage>]:renew:<versions>` | Write during credential renewal after a failure |
 | `state:<write>:<id>[:<stage>]:repair:<changes>` | Write by a `repair` node |
 | `state:delete:<id>:replace:<replaced id>` | Blocking dependent removal for `<replaced id>` |
 

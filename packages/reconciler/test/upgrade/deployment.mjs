@@ -184,7 +184,12 @@ export async function runDeployment(args, modules) {
           maybeKill("delete:before", key.name);
           const fail =
             args.failDelete?.name === key.name && args.failDelete.how;
-          if (fail === "refused") throw new Error(`delete ${key.name} refused`);
+          if (fail === "refused") {
+            // Only a build that knows this class can tell a refusal from a lost
+            // reply.
+            const Refused = R.ResourceDeletionRefusedError ?? Error;
+            throw new Refused(`delete ${key.name} refused`);
+          }
           cloudOp(`delete ${key.name}`, (c) => {
             if (!c.live[key.name])
               throw new R.ResourceNotFoundError(`${key.name} not found`);

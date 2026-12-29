@@ -100,7 +100,7 @@ async function answer(
       fault:
         error instanceof Error && error.name === "ResourceNotFoundError"
           ? "not-found"
-          : ResourceCreationUnknownError.is(error)
+          : message.op === "delete" || ResourceCreationUnknownError.is(error)
             ? "unknown"
             : "refused",
       message: String(error),

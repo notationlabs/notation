@@ -172,7 +172,7 @@ priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails
     if State.record(resource.id)? is .Some(found) {
         let record = found.clone()
         if record.awaiting_read() {
-            let (read, observation) = finish_read(record, true, record.pending_delete)?
+            let (read, observation) = finish_read(record, true)?
             before.observed = move observation
             record = move read
         }
@@ -290,7 +290,7 @@ priv fn apply(
             // The other members read its outputs before its second pass.
             if !missing_outputs(record, kind).is_empty() {
                 assert_can_read(record, kind)?
-                let _ = finish_read(record, false, true)?
+                let _ = finish_read(record)?
             }
             // Keep the live bindings until all of their targets are ready.
             return took_over
@@ -495,9 +495,10 @@ priv fn read_outputs(
 
 /// A failed read keeps the key and the immutable values from before an
 /// update. A successful read replaces those values before checking them.
-/// With `keep_pending`, an update that stopped halfway still has to be repeated.
+/// Reading back a credential renewal cannot settle fields of an earlier
+/// update that the renewal did not send.
 priv fn finish_read(
-    record: Record, resuming: bool = false, keep_pending: bool = false,
+    record: Record, resuming: bool = false,
 ) -> (Record, Option<Observation>) needs { Tools } fails { EngineError } {
     let i = record.instance()
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
@@ -546,7 +547,6 @@ priv fn finish_read(
     assert_outputs(next, kind)?
     next.needs_read = false
     next.pending_delete = false
-    if !keep_pending { next.pending_update = .None }
     State.write(next)?
     if record.last_operation == .Update {
         for name in kind.stable {
@@ -642,7 +642,7 @@ priv fn update(
         },
     }
     State.write(next)?
-    let _ = finish_read(next, false, unsettled.is_some())?
+    let _ = finish_read(next)?
     operation(i, "update", "success")
     true
 }

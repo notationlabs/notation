@@ -70,16 +70,9 @@ On a hard refusal (`Fault.Refused` or a failed `FrontEnd.write_file()`), `restor
 
 ## Interrupted deletes
 
-An error from a delete doesn't show whether the instance is gone, because the provider can delete it before the reply is lost. So the engine reads the instance after every failed delete, if its type has a read:
+A failed delete keeps the record and blocks deletion of its dependencies. Only a successful delete or a direct “not found” answer to the delete counts as success. A read may lag behind a create or an accepted delete.
 
-| The read | Result |
-| :--- | :--- |
-| Finds no instance | The delete succeeded, and the deploy or destroy continues |
-| Finds the instance | The delete failed, and its error is reported. The record stays as it was |
-| Finds the instance, but the provider may still be deleting it | The error is reported, and the record keeps `pendingDelete` |
-| Fails | The error of the delete is reported, and the record keeps `pendingDelete` |
-
-This applies to current instances, retired instances, and instances whose create did not finish. Only the record of a current instance has `pendingDelete`.
+When the provider explicitly refuses a delete and a read confirms that the current instance exists, the engine clears the mark it just wrote. A TypeScript provider signals this with `ResourceDeletionRefusedError`. A timeout, an ordinary exception or a failed read leaves the mark for the next deploy.
 
 Before deleting a current instance that the provider can read, the engine saves `pendingDelete: true`. The process can stop after the provider deletes the instance and before the engine removes the record.
 

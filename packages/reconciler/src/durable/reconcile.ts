@@ -726,20 +726,33 @@ export async function* renewCredentials(
 ): AsyncGenerator<any, void, any> {
   const session = yield* openStateSession(step, opts, resource);
   const { node, persist } = session;
-  if (
-    !node ||
-    node.type !== resource.type ||
-    isCreatingRecord(node) ||
-    node.needsRead ||
-    node.pendingDelete
-  ) {
-    return;
-  }
+  if (!node || node.type !== resource.type || isCreatingRecord(node)) return;
   const params = withCredentialVersions(node.params, versions);
-  const patch = withRotatedFields({}, params, node.params, resource);
-  const fields = Object.keys(patch);
-  if (fields.length === 0) return;
-  const { pendingUpdate } = node;
+  if (!getChangedCredentials(params, node.params).length) return;
+  if (node.needsRead || node.pendingDelete) {
+    throw new Error("The last read or delete has no confirmed outcome.");
+  }
+  // Only the credential changes belong in this patch. Keep any other
+  // unfinished fields for the next deploy.
+  const { pendingUpdate, ...recorded } = node;
+  setRecordedOutput(resource, node.output);
+  const hidden = yield* step.run("hidden-params", () =>
+    getHiddenParams(resource, opts),
+  );
+  const resourceParams = { ...params, ...hidden };
+  await validateParams(resource, resourceParams, "deploy");
+  const action = decideAction({
+    resource,
+    stateNode: recorded,
+    params: resourceParams,
+  });
+  if (action.decision !== "update") {
+    throw new Error("The credential cannot be changed in place.");
+  }
+  const fields = Object.keys(action.patch);
+  const remaining = pendingUpdate?.fields.filter(
+    (field) => !fields.includes(field),
+  );
   const recordedParams = settledParams(node);
   const received = getChangedCredentials(params, recordedParams);
   if (yield* obtainCredentials(step, opts, resource, received, false)) {
@@ -747,16 +760,12 @@ export async function* renewCredentials(
       `Updating ${resource.id} needs a credential value that this deploy does not have. A rotation now would revoke the value that other resources use.`,
     );
   }
-  setRecordedOutput(resource, node.output);
   const dependsOn = node.dependsOn ?? getDependencyIds(resource);
-  const hidden = yield* step.run("hidden-params", () =>
-    getHiddenParams(resource, opts),
-  );
   yield* markUpdating(session as RecordedSession, dependsOn, fields);
   yield* updateResourceOperation(step, {
     resource,
-    resourceParams: { ...params, ...hidden },
-    patch,
+    resourceParams,
+    patch: action.patch,
     recordedParams,
     persistedOutput: node.output,
     config: withCredentialVersions(node.config, versions),
@@ -769,25 +778,17 @@ export async function* renewCredentials(
         next && {
           ...next,
           group: (node.group ?? null) as ResourceGroupRef | null,
-          ...(pendingUpdate && {
-            pendingUpdate: {
-              ...pendingUpdate,
-              fields: pendingUpdate.fields.filter(
-                (field) => !fields.includes(field),
-              ),
-            },
-          }),
+          ...(pendingUpdate &&
+            remaining?.length && {
+              pendingUpdate: { ...pendingUpdate, fields: remaining },
+            }),
         },
         stage,
       ),
   });
 }
 
-/**
- * The params that state leaves out, such as the path to a Worker's code.
- * Returns none when the resource's params cannot be computed, because a
- * dependency has no outputs. The update then fails if it needs one.
- */
+/** The params that state leaves out, such as the path to a Worker's code. */
 async function getHiddenParams(
   resource: BaseResource,
   opts: DeployContext,
@@ -796,18 +797,14 @@ async function getHiddenParams(
     .filter(([, item]) => item.propertyType === "param" && item.hidden)
     .map(([name]) => name);
   if (names.length === 0) return {};
-  try {
-    const params: Record<string, unknown> = await resource.getParams({
-      recordedOutputs: opts.recordedOutputs,
-    });
-    return Object.fromEntries(
-      names
-        .filter((name) => params[name] !== undefined)
-        .map((name) => [name, params[name]]),
-    ) as DurableObject;
-  } catch {
-    return {};
-  }
+  const params: Record<string, unknown> = await resource.getParams({
+    recordedOutputs: opts.recordedOutputs,
+  });
+  return Object.fromEntries(
+    names
+      .filter((name) => params[name] !== undefined)
+      .map((name) => [name, params[name]]),
+  ) as DurableObject;
 }
 
 /**
@@ -1275,39 +1272,23 @@ function uncertainUpdate(
  * the record. An edit would normally update without reading. Make it check
  * whether the instance exists, even with drift detection off.
  */
-async function* markDeleting(session: RecordedSession, resource: BaseResource) {
+async function* markDeleting(
+  session: RecordedSession,
+  resource: BaseResource,
+  deleting = true,
+) {
   const { node, guardsDeletes } = session;
   if (!guardsDeletes || !resource.read) return;
+  // A refusal of this attempt cannot settle an earlier delete.
   if (node.pendingDelete || isCreatingRecord(node)) return;
   yield* session.persist(
     {
       ...toPersistedState(node, node.dependsOn ?? []),
       // Keep the list left by deleteRetiredInstances.
       retired: undefined,
-      pendingDelete: true,
+      pendingDelete: deleting || undefined,
     },
-    "deleting",
-  );
-}
-
-/**
- * Clears the mark of `markDeleting`, or one that an earlier process left,
- * after a delete that failed and left the resource as it was.
- */
-async function* clearDeleting(
-  session: RecordedSession,
-  resource: BaseResource,
-) {
-  const { node } = session;
-  if (!resource.read || isCreatingRecord(node)) return;
-  yield* session.persist(
-    {
-      ...toPersistedState(node, node.dependsOn ?? []),
-      // As in `markDeleting`.
-      retired: undefined,
-      pendingDelete: undefined,
-    },
-    "not-deleted",
+    deleting ? "deleting" : "not-deleted",
   );
 }
 
@@ -1340,9 +1321,8 @@ async function* deleteForReplace(
     emit: durableEmitter(deleteStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
     remove: session.remove,
-    keep: () => clearDeleting(session, shared.resource),
+    keep: () => markDeleting(session, shared.resource, false),
     recordedParams: session.node.params,
-    trustFailure: !session.guardsDeletes,
   });
 }
 
@@ -1692,11 +1672,10 @@ export async function* deleteResource(
         : session.remove,
       keep: async function* () {
         writing = true;
-        yield* clearDeleting(session, resource);
+        yield* markDeleting(session, resource, false);
         writing = false;
       },
       recordedParams: node.params,
-      trustFailure: !session.guardsDeletes,
       creating: isCreatingRecord(node),
     });
   } catch (error) {
@@ -1852,7 +1831,6 @@ async function* deleteRetiredInstances(
           );
         },
         recordedParams: instance.params,
-        trustFailure: !session.guardsDeletes,
       });
     } catch (error) {
       // Only the provider's refusal is explained. A failed state write, such

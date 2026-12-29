@@ -409,7 +409,7 @@ test "a resource stays deleted if what it needs is gone too" {
     }
 }
 
-test "a lost reply to a deletion doesn't stop a replacement" {
+test "a resource stays deleted if what it needs may be gone" {
     provide { Simulation } {
         Lab.put(World {})
         let app: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
@@ -420,14 +420,14 @@ test "a lost reply to a deletion doesn't stop a replacement" {
         let found = false
         for at in 1..20 {
             Lab.put(before)
+            // The cloud deletes `y`, but the reply is lost.
             arm(.Some((at, .LoseReply)))
             let failure = run_deploy(next)
             let world = Lab.world()
-            // The store and creates don't have this answer, so look for a deploy that got through.
-            if failure == "" && world.effects >= at {
+            if failure.contains("no reply for y") && std.text.join(world.calls, ", ") == "delete d, delete y" {
                 found = true
-                assert std.text.join(world.calls, ", ") == "delete d, delete y, create y, create d"
-                assert differences(world, next).is_empty()
+                assert failure.contains("d blocked by y")
+                assert world.mistakes.is_empty()
             }
             assert settle(next) == ""
         }

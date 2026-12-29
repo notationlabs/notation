@@ -588,6 +588,59 @@ test("local preview names the credential source and suggests a live plan", async
   expect(project.cloud.requests).toEqual([]);
 });
 
+test.each(engines)(
+  "a catalog that refuses deletion gets the token rotated by %s",
+  async (engine) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    let stored: string | undefined;
+    cloud.refuse = ({ name }, body) => {
+      if (!name.includes("/basin-catalog/")) return;
+      if (name.endsWith("/delete")) {
+        return cloudflareError(
+          409,
+          10409,
+          "WarehouseNotEmpty: Warehouse is not empty",
+        );
+      }
+      if (name.endsWith("/enable")) {
+        stored = JSON.parse(body.toString()).credential?.token;
+      }
+      if (!stored) return cloudflareError(404, 40401, "Warehouse not found");
+      const result = {
+        name: "photos",
+        catalog_uri: "https://example.test",
+        status: "active",
+        credential_status: "present",
+      };
+      return { status: 200, body: JSON.stringify({ success: true, result }) };
+    };
+    const app = "catalog token";
+    const other = engine === "blood" ? "typescript" : "blood";
+    await project.deploy(app, ...using(other));
+    const old = stored;
+    expect(old).toBeTruthy();
+    const plan = await project.plan(
+      app,
+      "--replace",
+      "catalog",
+      ...using(engine),
+    );
+    const hash = plan.find(({ id }) => id === "catalog")!.instanceHash;
+    const result = await project.run(
+      [...deploy, "--replace", "catalog@" + hash, ...using(engine)],
+      { app },
+    );
+    expect(result.code, result.stderr).toBe(1);
+    expect(result.stderr + result.stdout).toMatch(/tables|namespaces/);
+    expect(stored).not.toBe(old);
+    expect(stored).toBe([...cloud.tokens.values()][0]!.value);
+    cloud.resetRequests();
+    await project.deploy(app, ...using(other), "--no-drift-detection");
+    expect(cloud.writes).toEqual([]);
+  },
+);
+
 test.each(
   engines.flatMap((engine) =>
     ["catalog", "photos"].map((target) => ({ engine, target })),

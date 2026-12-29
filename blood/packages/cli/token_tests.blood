@@ -125,6 +125,65 @@ test "a worker that the cloud refuses to delete gets the new value" {
     }
 }
 
+test "resuming the read after renewal keeps an earlier unfinished move" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let original = token_and(["worker"])
+        original.push(part("target", .Given, []))
+        assert settle(original) == ""
+        let moved = original.clone()
+        moved[1].uses.push(link("target"))
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy(moved).is_empty()
+        assert Lab.world().calls == ["update worker"]
+
+        let replace = original.clone()
+        replace[1].path = 1
+        refuse_keys(["worker"])
+        let before = Lab.world()
+        assert run_deploy(replace).contains("cannot delete worker")
+        // Stop after the renewal is recorded, before its read finishes.
+        let at = Lab.world().effects - 1
+        Lab.put(before)
+        arm(.Some((at, .StopAfter)))
+        assert !run_deploy(replace).is_empty()
+        assert Lab.world().records.any({ r => r.id == "worker" && r.needs_read && r.pending_update.is_some() })
+
+        refuse_keys([])
+        let reverted = token_and(["worker"])
+        assert deploy_code(code_of(reverted), DeployOptions { detect_drift: false, concurrency: 1 }) == ""
+        assert std.text.join(Lab.world().calls, ", ") == "update worker, delete target"
+        assert differences(Lab.world(), reverted).is_empty()
+    }
+}
+
+test "a refused replacement cannot update a fixed credential or a worker whose delete is uncertain" {
+    provide { Simulation } {
+        for fixed in [true, false] {
+            Lab.put(World {})
+            let app = token_and(["worker"])
+            assert settle(app) == ""
+            let world = Lab.world()
+            if fixed {
+                let worker = test_kind(.Worker)
+                worker.fixed.push("Secrets")
+                worker.updatable = ["Size", "Links", "Seen"]
+                world.kinds.insert(type_of(.Worker), move worker)
+            } else {
+                world.unreadable = "worker"
+            }
+            Lab.put(world)
+            app[1].path = 1
+            refuse_keys(["worker"])
+            assert run_deploy(app).contains("cannot delete worker")
+            assert Lab.world().calls.contains("rotate token")
+            assert !Lab.world().calls.contains("update worker")
+            assert Lab.world().mistakes.is_empty()
+            assert Lab.world().warned.contains("worker")
+        }
+    }
+}
+
 test "a worker whose replacement never started gets the new value" {
     provide { Simulation } {
         let world = World {}

@@ -145,7 +145,22 @@ export class ResourceAlreadyExistsError extends Error {
   }
 }
 
+/** The provider rejected the delete and cannot apply it later. */
+export class ResourceDeletionRefusedError extends Error {
+  readonly _tag = "ResourceDeletionRefusedError" as const;
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ResourceDeletionRefusedError";
+  }
+
+  static is(error: unknown): error is ResourceDeletionRefusedError {
+    return hasTag(error, "ResourceDeletionRefusedError");
+  }
+}
+
 export type ResourceOperationSignal =
+  | ResourceDeletionRefusedError
   | ResourceNotFoundError
   | ResourceOperationPendingError
   | ResourceCreationUnknownError

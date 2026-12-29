@@ -54,6 +54,9 @@ const CHANGES: Record<string, string[]> = {
   "delete-destroy/b-removed": ["delete a"],
 };
 
+/** The release had failed this deploy, but had not reported it. */
+const FAILED = "delete-failed/graph-finished";
+
 let dir: string;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "notation-resume-"));
@@ -86,7 +89,8 @@ const changes = ({ cloud }: Snapshot) =>
 describe("a deploy that the last release started", () => {
   const journals = readJournals();
 
-  it.each(journals.map((journal) => [journal.name, journal] as const))(
+  const unfinished = journals.filter(({ name }) => name !== FAILED);
+  it.each(unfinished.map((journal) => [journal.name, journal] as const))(
     "continues after %s",
     async (name, journal) => {
       const result = await continueJournal(journal);
@@ -108,14 +112,25 @@ describe("a deploy that the last release started", () => {
     expect(changes(await inspect())).toEqual([]);
   });
 
-  it("reads after a failed delete that the release had not started", async () => {
+  it("marks a delete that the release had not started", async () => {
     const journal = journals.find(
       ({ name }) => name === "delete-first-source/before-decide",
     )!;
     const result = await continueJournal(journal, {
       failDelete: { name: "r", how: "lost" },
     });
-    expect(result).toMatchObject({ outcome: "completed" });
-    expect(findProblems(await inspect(), journal.decl, true)).toEqual([]);
+    expect(result.outcome).toBe("failed");
+    const { records } = await inspect();
+    expect(records.find(({ id }) => id === "r")).toMatchObject({
+      pendingDelete: true,
+    });
+  });
+
+  it("reports the failure of a graph that the release had finished", async () => {
+    const journal = journals.find(({ name }) => name === FAILED)!;
+    const result = await continueJournal(journal);
+    expect(result.outcome).toBe("failed");
+    expect(result.error).toContain("r: delete r refused");
+    expect(changes(await inspect())).toEqual([]);
   });
 });

@@ -104,9 +104,7 @@ export async function* deploy(
     // `apply` throws when a resource failed or was blocked, and the cleanup
     // then does not run. A dependent that a failed apply did not move keeps
     // the retired instance that it still uses.
-    // Up to version 0.40, validate recorded null. When this version continues
-    // such a deploy, it checks the sources of each replace in its decide node.
-    yield* apply(step, deployOpts, changes ?? []);
+    yield* apply(step, deployOpts, changes);
     yield* cleanup(step, deployOpts);
   });
 }

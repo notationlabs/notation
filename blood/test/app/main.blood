@@ -76,7 +76,13 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         return
     }
     if edits.contains("catalog") {
-        let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let key = if edits.contains("token") {
+            notation.cloudflare.account_token(.{ id: "maintenance", policies: [
+                .{ effect: .Allow, permission_groups: ["Queues Read"], resources: [.Account] },
+            ] })
+        } else {
+            notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        }
         let bucket = notation.cloudflare.r2_bucket(id: "photos", name: "inventory-photos")
         let _ = bucket.catalog("catalog", .Some(key))
         return

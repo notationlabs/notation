@@ -9,6 +9,7 @@ import * as v from "valibot";
 import {
   credentialSourceResource,
   resource,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
@@ -144,6 +145,9 @@ export function defineWorld(
     [...user.keys, ...user.links].includes(name);
   const fail = (op: Op, rid: string) => {
     if (failing.delete(`${op} ${rid}`)) {
+      if (op === "delete") {
+        throw new ResourceDeletionRefusedError(`delete ${rid} failed`);
+      }
       throw new Error(`${op} ${rid} failed`);
     }
   };

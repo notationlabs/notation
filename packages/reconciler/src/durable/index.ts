@@ -90,7 +90,7 @@
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
- *   *:delete:read:*            the read after a delete that failed
+ *   *:delete:read:*            the read after an explicit delete refusal
  *   *:emit:<event>[:<operation>:<status>]   event delivery checkpoint
  *   notation:hold:<step>:<n>   deployment hold: inspect, now, acquire and
  *                              wait, in attempt <n> to acquire it

@@ -2,6 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { changes, engines, expectSettled, using } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
+import { sleepAt, expectGone } from "./helpers/sleep";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
 
@@ -27,6 +29,39 @@ async function restore(project: Project, name: string) {
     );
   }
 }
+
+test.each(engines)(
+  "%s cannot undo a takeover during a refused delete of a v0.40.0 key",
+  async (engine) => {
+    await using project = await Project.create(coordinator);
+    const app =
+      "without=jobs without=audit without=mail without=photos without=limit";
+    const keys = new Map([["greeting", "hello"]]);
+    project.cloud.namespaces.set("ns-1", { title: "inventory-settings", keys });
+    await restore(project, "blood-kv");
+    const name = "DELETE /storage/kv/namespaces/ns-1/values/greeting";
+    project.cloud.refuse = (call) =>
+      call.name === name ? cloudflareError(403, 1, "Not allowed") : undefined;
+    await using sleeper = await sleepAt(
+      project,
+      { from: app, command: "destroy", app },
+      engine,
+      { name, occurrence: 1 },
+    );
+    expect(
+      project.records().find((r) => r.id === "greeting")?.pendingDelete,
+    ).toBe(true);
+    project.cloud.refuse = undefined;
+    await project.destroy(
+      app,
+      ...using(engine === "blood" ? "typescript" : "blood"),
+    );
+    const late = await sleeper.wake();
+    expect(late.writes).toEqual([]);
+    expect(late.cloudCalls).toEqual([]);
+    expectGone(project);
+  },
+);
 
 test("update and destroy a namespace deployed by v0.40.0 Blood", async () => {
   await using project = await Project.create(coordinator);

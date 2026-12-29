@@ -125,7 +125,13 @@ export type PlannedChanges = [id: string, change: "create" | ReplaceOrder][];
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
-  changes: PlannedChanges,
+  /**
+   * Null when a version up to 0.40 validated the deploy, and this version
+   * continues it. That version can have finished the graph, and a finished
+   * graph takes no new steps. So the steps that this version added are left
+   * out, except where a node can tell that the old version did not reach it.
+   */
+  changes: PlannedChanges | null,
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
@@ -164,7 +170,7 @@ export async function* apply(
   }
   const recreated = new Set<string>();
   const consumers = new Set<string>();
-  for (const [id, order] of changes) {
+  for (const [id, order] of changes ?? []) {
     recreated.add(id);
     if (order !== "create") consumers.add(id);
     if (order !== "delete-first") continue;
@@ -266,7 +272,7 @@ export async function* apply(
 
   // Every node captures this map, which rule 4 of `step.dag` allows only for
   // chained nodes. It is safe here because each node sets only its own
-  // entry, and the map is read only after `step.dag` returns.
+  // entry, and only the final node reads it before the graph returns.
   const outcomes = new Map<string, ApplyOutcome>();
   yield* step.dag(
     "notation:apply",
@@ -286,15 +292,18 @@ export async function* apply(
       // Once `step.dag` has recorded its result, a replay can start no step
       // in it. This tells the replay not to rotate a credential again.
       if (!opts.dryRun) {
-        node("finished", [...handles.values()], () =>
-          step.run("notation:apply:finished", async () => {
+        node("finished", [...handles.values()], async function* () {
+          if (changes) {
+            yield* renewFailedConsumers(step, opts, graph, outcomes);
+          }
+          return yield* step.run("notation:apply:finished", async () => {
             await opts.state.recordApplied(
               opts.executionId,
               Object.fromEntries(opts.rotations),
             );
             return null;
-          }),
-        );
+          });
+        });
       }
       // `step.dag` records its result, and the outcomes contain errors and
       // decisions, so they are passed back through `outcomes` instead.
@@ -749,9 +758,8 @@ async function* obtainNode(
  * (`taken`), it reads the record even when nothing rotated, for an
  * operation that a redelivery replayed from the journal with an older
  * version. After a later turn, it acts only if one of the turn's `obtain`
- * nodes rotated. When the consumer's last apply or full node did not finish,
- * it changes only the consumer's credentials, as `renewNode` describes. It
- * does nothing in a dry run.
+ * nodes rotated. It does nothing in a dry run, or when the consumer's last
+ * apply or full node did not finish.
  */
 async function* refreshNode(
   step: DurableStep,
@@ -766,21 +774,7 @@ async function* refreshNode(
       (other.kind === "apply" || other.kind === "full") &&
       other.resourceId === node.resourceId,
   )!.outcome;
-  if (opts.dryRun) return done;
-  const ids = [
-    encodeURIComponent(node.consumer!),
-    ...(node.full ? ["full"] : []),
-  ];
-  const name = `refresh:${ids.join(":")}`;
-  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:${name}`;
-  if (own.status !== "done") {
-    const producers = earlier
-      .filter(({ id }) => node.obtains!.includes(id))
-      .map(({ node: { resourceId } }) =>
-        opts.resources.find(({ id }) => id === resourceId)!,
-      );
-    return yield* renewNode(step, opts, resource, producers, { name, prefix });
-  }
+  if (own.status !== "done" || opts.dryRun) return done;
   // The `obtain` nodes of a turn see the same earlier failures, so when
   // one is blocked the others rotated nothing. One can still rotate while
   // another fails, as they run at once. A failed one rotated nothing
@@ -798,6 +792,12 @@ async function* refreshNode(
     rotated ||= Boolean(outcome.obtained?.rotated);
   }
   if (!node.taken && !rotated) return done;
+  const ids = [
+    encodeURIComponent(node.consumer!),
+    ...(node.full ? ["full"] : []),
+  ];
+  const name = `refresh:${ids.join(":")}`;
+  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:${name}`;
   // The graph does not say which consumer of a batch needed the rotation,
   // so the cause names them all.
   const turns = node.batch ?? [node.consumer!];
@@ -824,52 +824,58 @@ async function* refreshNode(
 }
 
 /**
- * Gives a consumer that failed or was blocked the current credentials of
- * `producers`, because it is still live. The provider can refuse to delete it
- * after the rotation for its replacement, for example. Reads the versions
- * from the producers, as the consumer's own `obtain` nodes may not have run.
- * Leaves out a credential that this process has no value for, as a rotation
- * would revoke what the other consumers use.
- *
- * The outcome is always `done`, as the deploy already fails for the consumer.
+ * A failed consumer may still use a credential that the new code dropped.
+ * Wait for every rotation, then check its record against the versions this
+ * process holds. Loading a missing value could revoke another consumer's key.
  */
-async function* renewNode(
+async function* renewFailedConsumers(
   step: DurableStep,
   opts: DeployContext,
-  resource: BaseResource,
-  producers: BaseResource[],
-  { name, prefix }: { name: string; prefix: string },
-): AsyncGenerator<any, ApplyOutcome, any> {
-  const versions = Object.fromEntries(
-    producers
+  graph: ApplyGraph,
+  outcomes: ReadonlyMap<string, ApplyOutcome>,
+): AsyncGenerator<any, void, any> {
+  // A failed late refresh has already applied the consumer. Updating it
+  // again can force a new rotation and the same blocked replace on every retry.
+  const failed = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.kind !== "apply" && node.kind !== "full") continue;
+    if (outcomes.get(node.id)?.status !== "done") failed.add(node.resourceId);
+  }
+  if (!failed.size) return;
+  const issued = Object.fromEntries(
+    opts.resources
       .filter((producer) => !isCredentialSource(producer))
       .flatMap((producer) => Object.entries(getCredentialVersions(producer)))
       .filter(([, version]) => holdsCredential(version)),
   );
-  return yield* eachRound(
+  yield* eachRound(
     step,
-    prefix,
-    versions,
+    "notation:renew",
+    issued,
     async function* (versions, tag) {
-      const scope = scopeStep(step, `${prefix}:${tag}`, `${name}:${tag}`);
-      const result = yield* settle(async function* () {
-        yield* renewCredentials(scope, opts, resource, versions);
-        return done;
-      });
-      if (result.status === "failed") {
-        const { error } = result;
-        yield* durableEmitter(
-          scope,
-          opts.emit,
-        )({
-          level: "warn",
-          event: "reconciler.credential.not-renewed",
-          resourceId: resource.id,
-          resourceType: resource.type,
-          message: `still has a credential that this deploy replaced, so it may not work until a deploy succeeds. ${error instanceof Error ? error.message : String(error)}`,
-        });
+      if (!Object.keys(versions).length) return;
+      for (const resource of opts.resources) {
+        if (!failed.has(resource.id)) continue;
+        const key = `renew:${tag}`;
+        const prefix = `notation:deploy:${encodeURIComponent(resource.id)}:${key}`;
+        const scope = scopeStep(step, prefix, key);
+        const result = yield* settle(() =>
+          renewCredentials(scope, opts, resource, versions),
+        );
+        if (result) {
+          const { error } = result;
+          yield* durableEmitter(
+            scope,
+            opts.emit,
+          )({
+            level: "warn",
+            event: "reconciler.credential.not-renewed",
+            resourceId: resource.id,
+            resourceType: resource.type,
+            message: `still has a credential that this deploy replaced, so it may not work until a deploy succeeds. ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
       }
-      return done;
     },
   );
 }

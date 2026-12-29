@@ -70,6 +70,7 @@ const JOURNALS = new Set([
   "delete-first/a-removed",
   "delete-orphan/b-removed",
   "delete-destroy/b-removed",
+  "delete-failed/graph-finished",
 ]);
 
 /** Past the lease of the execution claim and of the deployment hold. */
@@ -288,6 +289,15 @@ const cases: Case[] = [
       kill,
     }),
   ),
+  // The delete of `r` failed, and so did all of the graph, which takes no new
+  // steps after its result is recorded.
+  {
+    name: "delete-failed/graph-finished",
+    setup: rule1,
+    decl: rule2,
+    failDelete: { name: "r", how: "refused" as const },
+    kill: { at: "heap.writeStep", match: "^notation:apply$" },
+  },
   // The delete of `r` failed, and the process stopped before the deploy did.
   ...(["refused", "lost"] as const).map((how) => ({
     name: `delete-failed/${how}`,
@@ -325,9 +335,8 @@ const EXPECTED: Record<
     const chainResumeFails = name === "batch/consumer-created";
     // The first process recorded the failure, or left a replacement that
     // deploy doesn't take over. The last release fails these too.
-    const newResumeFails =
-      name === "delete-failed/refused" || point === "a-created";
-    const lastResumeFails = newResumeFails || name === "delete-failed/lost";
+    const resumeFails =
+      name.startsWith("delete-failed/") || point === "a-created";
     // The execution had done its last step in the state and the cloud, or the
     // fresh one had nothing left to do.
     const newStaleCompletes =
@@ -337,10 +346,10 @@ const EXPECTED: Record<
     return [
       name,
       {
-        "last->new": `resume=${lastResumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
         "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
-        "new->new": `resume=${newResumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        "new->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
       },
     ];
   }),
@@ -367,9 +376,10 @@ const lost = [
 ];
 const final = [...lost, "live count 2 != 1"];
 const KNOWN: Record<string, string[]> = Object.fromEntries([
-  // The last release had recorded that the delete failed. The record then says
-  // that `r` is there until the next deploy deletes it again.
+  // A failed delete keeps the record, until the next deploy finds out whether
+  // the provider deleted the resource.
   ["delete-failed/lost last->new resume", ["record r -> r is not live"]],
+  ["delete-failed/lost new->new resume", ["record r -> r is not live"]],
   ...(["last->new", "old->new", "new->new"] as Pair[]).flatMap((pair) => [
     [`assigned-nofind/accepted-unrecorded ${pair} resume`, final],
     [`assigned-nofind/accepted-unrecorded ${pair} resume repeat`, final],

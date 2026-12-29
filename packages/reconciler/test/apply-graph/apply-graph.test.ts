@@ -4,6 +4,10 @@
  * ship today, and generic shapes that no shipped type forms yet. Each runs
  * through a durable deploy against the cloud of `fake-cloud.ts`.
  */
+import {
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { MemoryStateBackend, type StateNode } from "@notation/state";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -979,6 +983,72 @@ describe("credentials of producers that share a consumer", () => {
         runtime.close();
       }
     });
+
+    it("renews a binding the refused replacement would have dropped", async () => {
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      const p = { id: "p", type: "P", deps: [] };
+      const b = { id: "b", type: "T", deps: [takes("p")] };
+      const next = [p, { ...b, id: "a" }, { ...b, deps: [] }];
+      try {
+        await runtime.deploy("old", world.declare([p, b], {}));
+        world.failing.add("delete b");
+        await expect(
+          runtime.nextProcess("next", world.declare(next, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(world.calls).toContain("rotate p");
+        expect(world.calls).toContain("update b");
+        expect(world.revokedHeld(next, new Set())).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
+
+    it.each(["guarded", "uncertain"])(
+      "warns instead of writing through a %s delete",
+      async (reason) => {
+        const world = defineWorld(types, {
+          before(op) {
+            if (op === "delete" && reason === "uncertain") {
+              throw new Error("delete timed out");
+            }
+          },
+          after() {},
+        });
+        const runtime = createRuntime({ registry: world.registry });
+        const code = [
+          { id: "p", type: "P", deps: [] },
+          { id: "b", type: "T", deps: [takes("p")] },
+        ];
+        try {
+          await runtime.deploy("old", world.declare(code, {}));
+          const next = world.declare(code, { b: "/new/" });
+          if (reason === "guarded") {
+            Object.defineProperty(next[1], "rejectChange", {
+              value: (
+                _before: unknown,
+                _after: unknown,
+                { replace }: { replace: boolean },
+              ) => (replace ? undefined : "update forbidden"),
+            });
+            world.failing.add("delete b");
+          }
+          await expect(runtime.nextProcess("next", next)).rejects.toThrow(
+            /delete/,
+          );
+          expect(world.calls).toContain("rotate p");
+          expect(world.calls).not.toContain("update b");
+          expect(runtime.events).toContainEqual(
+            expect.objectContaining({
+              event: "reconciler.credential.not-renewed",
+              resourceId: "b",
+            }),
+          );
+        } finally {
+          runtime.close();
+        }
+      },
+    );
 
     it("warns when the consumer cannot take the new key", async () => {
       const world = defineWorld(types);
@@ -2941,6 +3011,54 @@ it.each(["remove", "replace"])(
       expect((await runtime.state.get("a"))?.pendingDelete).toBe(true);
       await runtime.nextProcess("edit", table("2"));
       expect(world.live.get("a")?.value).toBe("2");
+    } finally {
+      runtime.close();
+    }
+  },
+);
+
+it.each(["missing", "present"])(
+  "keeps a failed delete when the next read is stale (%s)",
+  async (stale) => {
+    let deleting = false;
+    const world = defineWorld(real, {
+      before(op, id) {
+        if (id !== "child") return;
+        if (op === "delete") {
+          deleting = true;
+          if (stale === "missing") {
+            throw new ResourceDeletionRefusedError("delete failed");
+          }
+          throw new Error("delete failed");
+        }
+        if (deleting && op === "read" && stale === "missing") {
+          throw new ResourceNotFoundError(id);
+        }
+      },
+      after() {},
+    });
+    const runtime = createRuntime({ registry: world.registry });
+    const app = () =>
+      world.declare(
+        [
+          { id: "parent", type: "Bucket", deps: [] },
+          { id: "child", type: "Bucket", deps: [n("parent")] },
+        ],
+        {},
+      );
+    try {
+      await runtime.deploy("old", app());
+      await expect(runtime.destroy("remove", app())).rejects.toThrow(
+        "delete failed",
+      );
+      expect(world.live.has("parent")).toBe(true);
+      expect((await runtime.state.get("child"))?.pendingDelete).toBe(true);
+      if (stale === "present") {
+        // The provider finishes the timed-out delete after destroy returns.
+        expect(world.live.delete("child")).toBe(true);
+        await runtime.nextProcess("restore", app());
+        expect(world.live.has("child")).toBe(true);
+      }
     } finally {
       runtime.close();
     }

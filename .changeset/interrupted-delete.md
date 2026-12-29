@@ -1,9 +1,12 @@
 ---
 "@notation/state": patch
+"@notation/resource": patch
+"@notation/cloudflare": patch
+"@notation/core": patch
 "@notation/reconciler": patch
 ---
 
-After a failed delete, Notation reads the resource. If it is gone, the deploy or destroy continues. If it is still there, the next plan isn't affected by the failed delete.
+A failed delete keeps the resource in state. TypeScript providers can throw `ResourceDeletionRefusedError` when the provider definitely rejected a delete. If a read confirms the instance is still there, Notation clears the mark for that attempt.
 
 After an interrupted delete, plan treats provider-assigned IDs and computed outputs as uncertain. Deploy checks readable resources marked `pendingDelete` before reusing outputs, including through `~state`, even with drift detection off.
 
