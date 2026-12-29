@@ -553,3 +553,13 @@ test("stateless drivers can ask Blood to initialise a writer and copy a credenti
   expect(values.SYNC).toEqual(env.PAYMENT);
   expect(JSON.stringify(result)).not.toContain(env.PAYMENT);
 });
+
+test("local preview names the credential source and suggests a live plan", async () => {
+  await using project = await Project.create();
+  const result = await project.run(["plan"], { app: "op-read" });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toMatch(
+    /cannot read credential source '.+'. Run notation plan --live/,
+  );
+  expect(project.cloud.requests).toEqual([]);
+});

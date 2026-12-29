@@ -329,9 +329,8 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_lo
     Interrupts, std.sys.Fs
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
-    let active = reading && wanted.resources.any({ resource => is_source(resource.kind) })
-    if active && !request.live {
-        fail .Failed("Reading credential sources needs --live")
+    if reading && !request.live && wanted.resources.find({ resource => is_source(resource.kind) }) is .Some(source) {
+        fail .Failed("The local preview cannot read credential source '${source.id}'. Run notation plan --live to check it against live state before deploying.")
     }
     provide { Credentials.Session(request.options.credentials.clone(), mixed || !Cloud.from_graph()), Progress.Redacted } {
         execute(request, wanted, can_load) catch {
