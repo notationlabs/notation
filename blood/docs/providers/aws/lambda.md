@@ -203,6 +203,10 @@ External functions created with `notation.aws.lambda()` return `notation.aws.Fun
 
 `notation compile` builds each Blood handler as an `arm64` Linux executable named `bootstrap` and packages it for the `provided.al2023` runtime. When switching an existing deployment from TypeScript to Blood, expect the function's architecture, runtime, handler, and code archive to change while preserving the logical ID and connected triggers. See [Moving from TypeScript](../../core/moving-from-typescript.md) and [notation compile](../../cli/compile.md).
 
+## If the signing configuration read fails
+
+Blood can find the function and still fail to read its code signing configuration. In that case Blood reports the read error and keeps the function in state. Check access to the configuration and retry before requesting a replacement.
+
 ## Reference
 
 ### Derive outputs

@@ -113,6 +113,10 @@ let _ = jobs.consumer("consumer:jobs", .{
 
 Deploy updates settings and dead-letter routing in place. Removing a setting restores its default. Changing the consumer type or Worker replaces the consumer, leaving the queue briefly without one. Deploy refuses to take over an existing consumer. To change its resource ID, deploy once without the consumer, then deploy with the new ID.
 
+If Notation loses the reply while creating a consumer, it looks for a single consumer of the requested type. For a Worker consumer the script name must also match. If another writer creates an identical consumer during the request, Notation cannot tell them apart.
+
+If the process stopped before saving the ID, the next deploy can report an existing consumer. Check the queue, consumer type and attached Worker in Cloudflare. Remove the consumer and retry only if you can confirm the interrupted deploy created it. Leave another application's consumer in place.
+
 ## Tag a queue
 
 ```blood [main.blood]

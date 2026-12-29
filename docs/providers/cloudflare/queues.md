@@ -231,7 +231,9 @@ The output `ConsumerId` is the ID that Cloudflare gives the consumer.
 
 `notation plan` fails when the config has a parameter of the other type, or when a `worker` consumer has no `ScriptName`. It finds a consumer that was deleted outside Notation, and each parameter that was changed there, also one that your code doesn't set.
 
-If a deploy stops while it creates the consumer, the next deploy can fail because the queue already has a consumer. Delete that consumer at Cloudflare, then deploy again.
+If Notation loses the reply while creating a consumer, it looks for a single consumer of the requested type. For a Worker consumer the script name must also match. If another writer creates an identical consumer during the request, Notation cannot tell them apart.
+
+If the process stopped before saving the ID, the next deploy can report an existing consumer. Check the queue, consumer type and attached Worker in Cloudflare. Remove the consumer and retry only if you can confirm the interrupted deploy created it. Leave another application's consumer in place.
 
 ### `QueueTags`
 

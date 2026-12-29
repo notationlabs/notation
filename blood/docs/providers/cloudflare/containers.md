@@ -104,6 +104,10 @@ Deploy waits until the rollout completes and fails after 10 minutes if the rollo
 
 Changing `network.mode` requires replacing the application. Removing a `container` field from a Durable Object deletes its container application while leaving the Durable Object namespace intact.
 
+## Recovering an interrupted application create
+
+When a create loses its reply, Notation looks for an application with both the exact name and the Durable Object namespace of the declared class. If a conflict persists, check both in Cloudflare before removing an application. A similar name alone does not identify the instance.
+
 ## Reference
 
 ### `notation.cloudflare.Container`

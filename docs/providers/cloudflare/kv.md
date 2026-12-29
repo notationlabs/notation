@@ -291,6 +291,12 @@ Cloudflare Workers KV propagates writes asynchronously across edge locations:
 
 Cloudflare also caps KV values at 25 MiB. Because Notation stores KV values in state, use [R2](./r2.md) for large blobs or multi-megabyte payloads.
 
+## Replacing a managed key
+
+In a stateful deployment, changing the key creates the new value before deleting the old key. Forcing a replacement at the same key with `--replace` leaves a gap while that key is absent. Edit the value in place if you only need to change its contents.
+
+If Cloudflare rate limits a create, Notation checks the key again before retrying. If another writer claimed it, inspect the value and confirm who owns the key before removing it.
+
 ## Reference
 
 ### `kvJson`
