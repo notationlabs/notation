@@ -275,9 +275,27 @@ priv fn pending_fields(mut outputs: Map<str, std.json.Value>, names: Vec<str>) {
     }
 }
 
+// A delete may have succeeded. Keep the key on the record for lookup,
+// but show readers only the inputs deploy will reuse if it has to create.
+priv fn after_recreate(
+    id: str, type_name: str, kind: notation.Kind, desired: Map<str, std.json.Value>,
+) -> notation.Instance {
+    let kept = [name.clone() for name in desired.keys_view() if !kind.reads || kind.is_stable(name)]
+    let params = notation.pick(desired, kept)
+    let outputs = params.clone()
+    pending_fields(mut outputs, kind.stable)
+    pending_fields(mut outputs, kind.changing)
+    pending_fields(mut outputs, kind.updatable)
+    pending_fields(mut outputs, kind.credentials)
+    notation.Instance { id: id.clone(), kind: type_name.clone(), params: move params, outputs: move outputs }
+}
+
 /// An update keeps immutable outputs to check the next read against. Until
 /// that read succeeds only the key, sent params and credential markers count.
 priv fn planning_instance(record: Record) -> notation.Instance needs { Cloud } {
+    if record.pending_delete && Cloud.kind(record.kind, record.params) is .Some(kind) {
+        return after_recreate(record.id, record.kind, kind, record.params)
+    }
     let instance = record.instance()
     if record.needs_read && Cloud.kind(record.kind, record.params) is .Some(kind) {
         for name in kind.stable {
@@ -502,20 +520,8 @@ priv fn finish_step(
     fill_names(raw, mut node.params)
     if node.decision == .Create || node.decision.replaces() {
         let _ = state.known.remove(node.id)
-    } else if node.decision == .DriftRecreate {
-        let kept = [name.clone() for name in node.params.keys_view() if !kind.reads || kind.is_stable(name)]
-        let params = notation.pick(node.params, kept)
-        let outputs = params.clone()
-        pending_fields(mut outputs, kind.stable)
-        pending_fields(mut outputs, kind.changing)
-        pending_fields(mut outputs, kind.updatable)
-        pending_fields(mut outputs, kind.credentials)
-        state.known.insert(node.id.clone(), notation.Instance {
-            id: node.id.clone(),
-            kind: node.kind.clone(),
-            params: move params,
-            outputs: move outputs,
-        })
+    } else if node.decision == .DriftRecreate || (previous is .Some(old) && old.pending_delete) {
+        state.known.insert(node.id.clone(), after_recreate(node.id, node.kind, kind, node.params))
     } else if node.decision.updates() && state.known.get_cloned(node.id) is .Some(instance) {
         // The provider can normalize even an unchanged param during an update.
         let outputs = if kind.reads { Map.new<str, std.json.Value>() } else { node.params.clone() }
