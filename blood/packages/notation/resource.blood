@@ -48,6 +48,9 @@ pub struct Kind {
     /// Whether the resource can be found without the part of its key that the
     /// cloud chooses.
     pub finds: bool = false
+    /// Whether `create` itself checks for an existing resource before writing,
+    /// so a fresh create does not need a separate pre-create `find` call.
+    pub checks_exists_on_create: bool = false
     /// The types that can't be deleted while a resource of this type uses them.
     pub blocks: Vec<str> = []
     pub checks_changes: bool = false
