@@ -15,6 +15,9 @@ priv fn provision(
         fail .Usage("App '${wanted.app}' has no managed Worker name. Set SharedState.name to the Worker you want to deploy.")
     }
     if pretty && state.url.is_empty() { confirm_store(state.name, true)? }
+    if pretty {
+        Progress.line("Checking state Worker '${state.name}' in Cloudflare. After an interrupted setup, allow time for an earlier upload to appear.")
+    }
     let access = managed_store(wanted, state, true)?
     if !pretty {
         Progress.line(notation.cloudflare.object([("url", notation.value(access.url))]).encode())
@@ -57,7 +60,7 @@ priv fn managed_store(
         install_store(script, identity, state, source, deployment, upgrade) catch {
             notation.Fault.Unknown(message) | notation.Fault.NotFound(message) | notation.Fault.Exists(message) | notation.Fault.Refused(message) =>
                 fail EngineError { message: "Notation could not deploy state Worker '${state.name}'. ${Credentials.scrub(message)} ${recovery(source)}" },
-            EngineError { message, stop } => fail EngineError { message: "State Worker '${state.name}' could not be verified. ${Credentials.scrub(message)}", stop },
+            EngineError { message, stop } => fail EngineError { message: "Notation could not set up state Worker '${state.name}'. ${Credentials.scrub(message)}", stop },
         }
     }
 }
@@ -139,6 +142,7 @@ priv fn install_store(
         expected.expect = .Some(.Serving { url: origin.clone(), version: live.id.clone(), enabled, verify_only: !enabled })
     }
     let tag = new_id()?
+    let token_error: Option<EngineError> = .None
     let published = notation.cloudflare.worker_script.deploy(script, expected, before, secrets, deferred, tag) { _ =>
         if !token.is_empty() { .Ok(token.clone()) } else {
             match (try initial_token(source)) {
@@ -146,10 +150,18 @@ priv fn install_store(
                     token = saved.clone()
                     .Ok(saved.clone())
                 },
-                .Err(error) => .Err(.Refused(error.message.clone())),
+                .Err(error) => {
+                    token_error = .Some(error.clone())
+                    .Err(.Refused(error.message.clone()))
+                },
             }
         }
-    }?
+    } catch {
+        fault => {
+            if token_error is .Some(problem) { fail problem.clone() }
+            fail fault
+        },
+    }
     let (url, _, _) = notation.cloudflare.worker_subdomain.deploy(script, identity, published.version)?
     if url != origin { fail .Refused("The workers.dev origin changed from '$origin' to '$url'. Check the account subdomain before connecting.") }
     let access = StateAccess { url, token }

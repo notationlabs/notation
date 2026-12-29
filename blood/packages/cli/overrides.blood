@@ -108,7 +108,7 @@ priv fn check_overrides(
             if at > 0 && record_of(records, id[0..at]).is_some() {
                 fail PlanError { message: "The instance hash in $id must be 8 hex characters" }
             }
-            fail PlanError { message: "Cannot replace $id because it isn't in the state of $deployment" }
+            fail PlanError { message: "The state for $deployment has no resource '$id'. Check the stage and copy the resource ID from the declaration before retrying --replace." }
         }
         if !wanted.resources.any({ r => r.id == id }) {
             fail PlanError { message: "$id is no longer in the code. Deploy will delete it." }

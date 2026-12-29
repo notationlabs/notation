@@ -83,5 +83,13 @@ pub fn update(i: notation.Instance) needs { notation.cloudflare.Client } fails {
 }
 
 pub fn delete(i: notation.Instance) needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let _ = notation.cloudflare.api(notation.cloudflare.Call { method: "DELETE", path: one(i)? })?
+    let call = notation.cloudflare.Call { method: "DELETE", path: one(i)? }
+    let _ = notation.cloudflare.ask(call) catch {
+        notation.cloudflare.Failure { fault, code } => {
+            if code == "11005" && fault is .Refused(reason) {
+                fail .Refused("Cloudflare refused to delete queue '${i.text("QueueName")}'. Check its Worker producers and dead-letter consumers. Move or remove the binding that still uses this queue before retrying.\n$reason")
+            }
+            fail fault
+        },
+    }
 }

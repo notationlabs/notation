@@ -92,6 +92,15 @@ priv fn sim_close(move shared: std.sync.Shared<std.sync.Mutex<SimRun>>) needs { 
     }
 }
 
+/// The handler has no FFI permission to exit. Send the reason to the parent
+/// on the same pipe as the outcome before stopping the child.
+priv fn stop_simulation(reason: str) needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out(std.json.encode(reason))).is_err() {
+        std.sys.Stdio.eprintln(reason)
+    }
+    assert false
+}
+
 /// Runs a call and prints an `Outcome` as JSON.
 pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
     let run: std.sync.Shared<std.sync.Mutex<SimRun>> = sim_open(move input)
@@ -121,8 +130,7 @@ pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
             }
         }
         if !problem.is_empty() {
-            std.sys.Stdio.eprintln(problem)
-            assert false
+            stop_simulation(problem)
         }
     }
 
@@ -160,7 +168,6 @@ pub layer Sim.Program(move input: Call): Sim needs { std.sys.Stdio } {
     }
 
     fn stop(reason: str) {
-        std.sys.Stdio.eprintln(reason)
-        assert false
+        stop_simulation(reason)
     }
 }

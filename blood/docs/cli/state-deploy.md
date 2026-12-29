@@ -1,6 +1,6 @@
 # notation state deploy
 
-Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#remote-state-managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
+Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
 
 ## Before you start
 
@@ -22,7 +22,7 @@ let store = notation.SharedState {
 }
 ```
 
-Pass `state: .Some(store)` in `notation.App`. Ensure `.env` is ignored by Git before running the command so the CLI can write the generated token safely.
+Pass `state: .Some(store)` in `notation.App`. Before provisioning, [check that Git ignores `.env`](../core/state.md#managed-cloudflare-store) so the CLI can write the generated token safely.
 
 ## Create the store
 
@@ -32,7 +32,7 @@ Run the command once before your first `plan --live`:
 notation state deploy --live --stage dev
 ```
 
-The Blood CLI looks up the Worker by name and checks its owner. It saves a generated token only after it confirms creation or finds an empty, disabled Worker with the expected owner and service tags. A retry reuses the saved token. An existing deployment needs its original token.
+The Blood CLI looks up the Worker by name and checks its owner. It saves a generated token only after it confirms creation or finds an empty, disabled Worker with the expected owner and service tags. If setup stopped after creating an empty Worker, the retry checks for delayed uploads for at least 20 seconds before treating it as empty. Leave it running. A retry reuses the saved token. An existing deployment needs its original token.
 
 Blood checks that the saved token opens the published version, reads the records and checks the serving version again. Add the printed `url` to your `SharedState` declaration and commit that change. Keep the token in the configured secret source.
 

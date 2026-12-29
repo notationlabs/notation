@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { changes, engines, expectSettled, using } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 test.each(engines)(
@@ -145,4 +146,24 @@ test("a missing consumer is recreated without changing its queue", async () => {
     before!.consumer_id,
   );
   await expectSettled(project, "queues pull");
+});
+
+test("a queue in use stays in state for a retry", async () => {
+  await using project = await Project.create();
+  const app = "queues without=consumer without=tags name=orders";
+  await project.deploy(app);
+  const [queue] = project.cloud.queues.keys();
+  project.cloud.refuse = ({ name }) => {
+    if (name === `DELETE /queues/${queue}`) {
+      return cloudflareError(400, 11005, "Queue has a Worker producer");
+    }
+  };
+  const result = await project.run(["destroy", "--live"], { app });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("queue 'orders'. Check its Worker producers");
+  expect(result.stderr).toContain("Queue has a Worker producer");
+  expect(project.records().map((r) => r.id)).toContain("queue:jobs");
+  project.cloud.refuse = undefined;
+  await project.destroy(app);
+  expect(project.cloud.queues.size).toBe(0);
 });

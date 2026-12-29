@@ -54,7 +54,7 @@ pub layer Client.Curl(token: bool): Client needs { notation.Lock, std.sys.Proces
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
         if !token {
-            fail .Refused("Set CLOUDFLARE_API_TOKEN to an API token of the account. The token needs the permissions of the resources that the deploy changes, such as Workers Scripts: Edit for a Worker.")
+            fail .Refused("CLOUDFLARE_API_TOKEN is missing or empty. Export an API token for the account in CLOUDFLARE_ACCOUNT_ID and retry.")
         }
         if call.method != "GET" {
             notation.Lock.confirm()?
@@ -64,11 +64,12 @@ pub layer Client.Curl(token: bool): Client needs { notation.Lock, std.sys.Proces
         match output.status {
             .Code(0) => (),
             // `curl` stops with these before it sends the request.
-            .Code(2) | .Code(5) | .Code(6) | .Code(7) | .Code(35) | .Code(60) => {
-                fail .Refused("could not connect to Cloudflare: $reason")
+            .Code(2) => fail .Refused("curl could not start the Cloudflare request. Run curl --version and install curl 8.3 or newer.\n$reason"),
+            .Code(5) | .Code(6) | .Code(7) | .Code(35) | .Code(60) => {
+                fail .Refused("curl could not connect to api.cloudflare.com. Check your network and proxy settings, then retry.\n$reason")
             },
             // The connection can also break in the middle of an answer.
-            _ => fail .Unknown("Cloudflare didn't answer: $reason"),
+            _ => fail .Unknown("curl did not receive a complete response from api.cloudflare.com. Check the resource in Cloudflare before retrying.\n$reason"),
         }
         let (body, last) = notation.split_last_line(output.stdout)
         let words = last.split(" ")
@@ -200,6 +201,13 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
         }
         let place = call.path.split("?")[0].clone()
         let end = if code.is_empty() { "" } else { " ($code)" }
+        if answer.status == 401 || answer.status == 403 {
+            let detail = if code.is_empty() { "" } else { ", code $code" }
+            fail Failure {
+                code,
+                fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail). Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
+            }
+        }
         let message = "${call.method} $place: $reason$end"
         let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
         let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(code)) {

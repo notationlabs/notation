@@ -111,7 +111,7 @@ let shared_key = notation.one_password(
 )
 ```
 
-`notation.infisical` accepts `id`, `project_id`, `environment`, `path`, `key`, and `track`. Install `@notation/cli` and the matching provider package alongside your app so the CLI can load these sources during `--live` plans and deploys. A failed source read stops the deployment before changing consumers.
+`notation.infisical` accepts `id`, `project_id`, `environment`, `path`, `key`, and `track`. Blood reads dotenv files directly, calls `op` for 1Password and uses `curl` for Infisical. These built-in sources work without Node.js. Keep local secret files out of Git. The starter ignores `.env`, so add `.env.local` to `.gitignore` if you use the path above. Run `notation plan --live` to check the source before deploying. A failed source read stops the deployment before changing consumers.
 
 ### Writable credentials
 

@@ -184,3 +184,13 @@ priv fn decision(
         replace_order: order,
     })
 }
+
+priv fn show_worker_urls(wanted: notation.Manifest) needs { State, Progress } fails { EngineError } {
+    for resource in wanted.resources {
+        if resource.kind == "cloudflare/workers/WorkerSubdomain"
+            && State.record(resource.id)? is .Some(record)
+            && record.output.get_cloned("Url") is .Some(value) && value.as_str() is .Some(url) {
+            Progress.line("The public URL for ${record.id} is $url")
+        }
+    }
+}

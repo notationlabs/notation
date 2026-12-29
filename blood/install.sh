@@ -29,9 +29,11 @@ git fetch -q --depth 1 "$repo" "$ref"
 git checkout -q FETCH_HEAD
 [ -f workspace.blood ] || { echo "Notation $ref has no Blood packages." >&2; exit 1; }
 
-echo "Building notation and sim from $ref..."
+echo "Fetching Blood packages for $ref..."
 blood pkg fetch
+echo "Building notation from $ref. The first build can take several minutes."
 blood build notation.cli.main -o "$temp/notation"
+echo "Building sim from $ref..."
 blood build notation.sim.main -o "$temp/sim"
 
 # `notation new` pins an app to the revision that its tools came from.

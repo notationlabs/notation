@@ -41,8 +41,9 @@ describe.concurrent("watch", () => {
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
-    const { code, stderr } = await watch.done;
+    const { code, stdout, stderr } = await watch.done;
     expect(code).toBe(130);
+    expect(stdout).toContain("Save a change to deploy again or press Ctrl-C");
     expect(stderr.match(/Building infrastructure for inventory/g)).toHaveLength(
       2,
     );
@@ -59,8 +60,10 @@ describe.concurrent("watch", () => {
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
-    expect((await watch.done).stdout).toContain(
-      "declares eventbridge-bus:audit more than once",
+    const { stdout } = await watch.done;
+    expect(stdout).toContain("Fix the error and save a change to retry");
+    expect(stdout).toContain(
+      "declares resource 'eventbridge-bus:audit' more than once",
     );
   });
 

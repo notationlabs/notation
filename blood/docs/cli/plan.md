@@ -13,7 +13,7 @@ notation plan --stage prod --live
 
 A live plan compiles your artifacts, evaluates the resource graph, reads unchanged resources for drift detection, and checks credential source revisions. Unlike [`notation deploy`](./deploy.md), `plan` always compiles on `--live` and never skips drift checks.
 
-When using a [managed shared state store](../core/state.md#remote-state-managed-cloudflare-store), `plan` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) first before planning a new app. `plan` rejects `stateless: true`.
+When using a [managed shared state store](../core/state.md#managed-cloudflare-store), `plan` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) first before planning a new app. `plan` rejects `stateless: true`.
 
 Without `--live`, Blood apps preview against local records in `.notation/fake/<app>--<stage>.json` with no cloud calls. Plans that include credential sources or installed provider classes require `--live`.
 

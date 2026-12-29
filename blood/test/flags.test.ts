@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { cloudflareError } from "./helpers/cloud";
 import { changes, engines, using } from "./helpers/checks";
 import { Project, type RunOptions } from "./helpers/project";
 
@@ -15,10 +16,10 @@ describe.concurrent("flags", () => {
     await using project = await Project.create();
     const mistakes: [string, RegExp][] = [
       ["", /^notation new/],
-      ["deplyo", /unknown command: deplyo/],
-      ["deploy extra", /unknown command: deploy extra/],
-      ["destroy --yes", /unknown option --yes/],
-      ["deploy -x", /unknown option -x/],
+      ["deplyo", /command 'deplyo'. Choose a command/],
+      ["deploy extra", /command 'deploy extra'/],
+      ["destroy --yes", /option '--yes'. Check the spelling/],
+      ["deploy -x", /option '-x'/],
       ["deploy --stage", /--stage needs a name/],
       ["plan --stage --json", /--stage needs a name/],
       ["destroy --stage dev --stage prod", /--stage is both dev and prod/],
@@ -122,6 +123,22 @@ describe.concurrent("an app that can't be deployed", () => {
     expect(project.cloud.requests).toEqual([]);
   });
 
+  test("a live plan identifies the region of the stage", async () => {
+    await using project = await Project.create();
+    const plan = await project.ok(["plan", "--live", "--pretty"]);
+    expect(plan.stderr).toContain("AWS_REGION is eu-west-2 for inventory:dev.");
+  });
+
+  test("an unknown replacement names the ID and stage", async () => {
+    await using project = await Project.create();
+    const result = await project.run(["plan", "--replace", "queue:jbos"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(
+      "inventory:dev has no resource 'queue:jbos'. Check the stage",
+    );
+    expect(project.cloud.requests).toEqual([]);
+  });
+
   test("no Cloudflare account", async () => {
     await using project = await Project.create();
     for (const id of [undefined, ""]) {
@@ -131,15 +148,43 @@ describe.concurrent("an app that can't be deployed", () => {
     }
   });
 
+  test("an unreachable Cloudflare endpoint names the host and next step", async () => {
+    await using project = await Project.create();
+    const offline = await project.run(live[1]!, {
+      env: { FAKE_CLOUD: "http://127.0.0.1:1" },
+    });
+    expect(offline.code).toBe(1);
+    expect(offline.stderr).toContain(
+      "could not connect to api.cloudflare.com. Check your network",
+    );
+    expect(offline.stderr).not.toContain("CLOUDFLARE_API_TOKEN");
+  });
+
   test("no credentials", async () => {
     await using project = await Project.create();
     const token = await project.run(live[1]!, {
       env: { CLOUDFLARE_API_TOKEN: undefined },
     });
     expect(token.code).toBe(1);
-    expect(token.stderr).toContain("CLOUDFLARE_API_TOKEN");
+    expect(token.stderr).toContain(
+      "CLOUDFLARE_API_TOKEN is missing or empty. Export an API token",
+    );
     expect(token.stderr).not.toContain("fake-account");
   });
+
+  test.each([401, 403])(
+    "Cloudflare refused access with HTTP %i",
+    async (status) => {
+      await using project = await Project.create();
+      project.cloud.refuse = () =>
+        cloudflareError(status, 10000, "Authentication error");
+      const result = await project.run(live[1]!);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Cloudflare refused GET /accounts/");
+      expect(result.stderr).toContain(`HTTP ${status}`);
+      expect(result.stderr).toContain("Check that CLOUDFLARE_API_TOKEN");
+    },
+  );
 
   test("a config that doesn't exist", async () => {
     await using project = await Project.create();
@@ -162,6 +207,7 @@ describe.concurrent("an app that can't be deployed", () => {
     const PATH = `${bin}:${process.env.PATH}`;
     const { code, stderr } = await project.run(["plan"], { env: { PATH } });
     expect(code).toBe(1);
+    expect(stderr).toContain("Building the infrastructure declarations");
     expect(stderr).toContain(error);
   });
 });

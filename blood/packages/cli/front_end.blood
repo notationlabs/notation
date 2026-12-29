@@ -45,6 +45,9 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {
         try {
+            if mode != .Reuse {
+                Progress.building("the infrastructure declarations in package.blood")
+            }
             let wanted = built_manifest(stage, mode)?
             if mode != .Reuse {
                 notation.host.check_functions(wanted, mode != .Compile)?

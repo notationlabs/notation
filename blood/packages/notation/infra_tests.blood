@@ -131,10 +131,10 @@ test "relinking a resource that the CLI read changes nothing" {
 test "infra code that can't be deployed prints why and no manifest" {
     provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
         let cases: Vec<(Declared, str)> = [
-            (Declared { resources: [queue("queue:0"), queue("queue:0")] }, "declares queue:0 more than once"),
+            (Declared { resources: [queue("queue:0"), queue("queue:0")] }, "declares resource 'queue:0' more than once. Give each resource a unique ID"),
             (
                 Declared { resources: [declared("a", "test/A", r#"{"Url":{"$output":{"resource":"b","name":"Url"}}}"#)] },
-                "doesn't declare b",
+                "does not declare 'b'. Correct the reference",
             ),
             (
                 Declared { parts: [Part { id: "a", param: "Name", value: value("x") }] },

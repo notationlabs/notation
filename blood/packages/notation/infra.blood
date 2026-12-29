@@ -201,7 +201,7 @@ priv fn missing_outputs(resources: Vec<Resource>) -> Vec<str> {
                 }
                 for id in outputs_in(input) {
                     if !ids.contains(id) {
-                        problems.push("${resource.id} uses an output of $id for $name, but the infra code doesn't declare $id")
+                        problems.push("Resource '${resource.id}' uses an output of '$id' for $name, but the app does not declare '$id'. Correct the reference or restore the missing declaration.")
                     }
                 }
             }
@@ -262,7 +262,7 @@ priv fn connect(mut run: Run) -> Vec<str> {
         }
     }
     for id in declared_twice(run.manifest.resources) {
-        problems.push("the infra code declares $id more than once")
+        problems.push("The app declares resource '$id' more than once. Give each resource a unique ID and update its references.")
     }
     let connected: Set<str> = Set.new()
     for function in run.manifest.functions.clone() {

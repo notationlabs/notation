@@ -27,3 +27,10 @@ test "function_check_symbols deduplicates and optionally omits compiled handlers
     assert function_check_symbols(manifest, true) == ["orders.a.handle", "orders.Events.Sim", "orders.b.handle"]
     assert function_check_symbols(manifest, false) == ["orders.Events.Sim"]
 }
+
+test "a missing cross linker explains the tool to install and preserves the failing target" {
+    let error = "link todos/bootstrap: exited 127\n.notation/build/linux-cc: 15: exec: zig: not found"
+    let message = compiler_message(error)
+    assert message.contains("Install Zig")
+    assert message.contains(error)
+}

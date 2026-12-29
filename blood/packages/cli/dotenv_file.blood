@@ -50,7 +50,7 @@ priv fn require_ignored(path: str) needs { std.sys.Process } fails { EngineError
             if output.status is .Code(1) {
                 fail EngineError { message: "Git does not ignore '$path'. Add it to .gitignore and make sure Git no longer tracks the file." }
             }
-            fail EngineError { message: "Git could not check whether '$path' is ignored. Run git check-ignore from the project root and ensure the file is inside the repository." }
+            fail EngineError { message: "Git could not check whether '$path' is ignored. Run git check-ignore -- '$path' from the project root. If this is a new project outside a repository, run git init there and retry." }
         },
         std.sys.IoError { .. } => fail EngineError { message: "Notation could not start Git. Install Git and put it on PATH to check that '$path' is ignored." },
     }
