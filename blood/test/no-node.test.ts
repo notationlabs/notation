@@ -379,3 +379,30 @@ pub fn hello() -> str {
   expect(project.cloud.writes).toEqual([]);
   expect(existsSync(project.database)).toBe(false);
 }, 120_000);
+
+test("a live deploy shows the public Worker URL without a dashboard", async () => {
+  await using project = await Project.empty();
+  const options = await setup(project);
+  await project.write(
+    "hello.mjs",
+    "export default {fetch(){return new Response('hello')}}",
+  );
+  await writeApp(
+    project,
+    `let _ = notation.cloudflare.worker("hello", .File("hello.mjs"), .{
+            compatibility_date: .{ year: 2026, month: 10, day: 12 },
+        })`,
+  );
+  const args = ["deploy", "--pretty"];
+  const preview = await project.ok(args, options);
+  expect(preview.stdout).not.toContain("workers.dev");
+  const live = await project.ok([...args, "--live"], options);
+  const [name] = project.cloud.workers.keys();
+  expect(live.stdout).toContain(
+    `The public URL for worker:hello:subdomain is https://${name}.team.workers.dev`,
+  );
+  const json = await project.ok(["deploy", "--live", "--json"], options);
+  for (const line of json.stdout.trim().split("\n")) {
+    JSON.parse(line);
+  }
+}, 120_000);

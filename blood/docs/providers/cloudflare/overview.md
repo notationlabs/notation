@@ -158,18 +158,12 @@ Build the Worker, check the live plan and deploy the `dev` stage. The live comma
 ```sh [Terminal]
 notation compile
 notation plan --live
-notation deploy --live
+notation deploy --live --pretty
 ```
 
 ### Call the Worker
 
-Open the local dashboard to inspect the generated script name:
-
-```sh [Terminal]
-notation dashboard --live
-```
-
-Select `worker:status` at `http://localhost:6682` and copy its **Script name**. Press `Ctrl+C` when finished, then send a request with your `workers.dev` subdomain:
+Copy the URL for `worker:status:subdomain` from the end of `notation deploy --live --pretty`. Append `/?id=1042` to that URL. For example,
 
 ```sh [Terminal]
 curl "https://<script-name>.<your-subdomain>.workers.dev/?id=1042"

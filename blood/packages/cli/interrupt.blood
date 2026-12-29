@@ -104,6 +104,9 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
                         destroy_locked(wanted, request.options.concurrency)?
                     } else {
                         deploy_locked(wanted, request.options)?
+                        if request.live && request.pretty {
+                            show_worker_urls(wanted)?
+                        }
                     }
                 }
             }
