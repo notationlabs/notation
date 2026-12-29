@@ -104,12 +104,6 @@ priv fn without_nulls(value: std.json.Value) -> std.json.Value {
     }
 }
 
-priv enum DriftRead {
-    Unchecked
-    Missing
-    Found(Map<str, std.json.Value>)
-}
-
 priv struct Comparison {
     priv requested: bool
     priv detect_drift: bool
@@ -117,47 +111,6 @@ priv struct Comparison {
     priv override: bool
     priv may_keep: bool = false
     priv observed: Option<Observation> = .None
-    priv pre_read: DriftRead = .Unchecked
-}
-
-/// Whether `decide` would read the live resource in the cloud, assuming
-/// validation passes.
-priv fn drift_needed(
-    kind: notation.Kind,
-    record: Record,
-    params: Map<str, std.json.Value>,
-    options: Comparison,
-) -> bool needs { Cloud } {
-    if !kind.reads || !options.detect_drift || !kind.provider.is_empty() || options.observed.is_some() {
-        return false
-    }
-    if !options.requested && !kind.finds && record.last_operation != .Creating && !known_key(kind, record.instance()) {
-        return false
-    }
-    let change = compare(kind, record, params, options.requested)
-    if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
-        if (try notation.aws.gateway.check_stage(record.params, params)).is_err() {
-            return false
-        }
-    }
-    if change.decision.replaces() && !options.placeholder {
-        return false
-    }
-    if change.decision == .Update {
-        let settled = params.clone()
-        for name in change.names {
-            if record.params.get_cloned(name) is .Some(value) {
-                settled.insert(name.clone(), move value)
-            } else {
-                let _ = settled.remove(name)
-            }
-        }
-        let certain = !may_disappear(change, params) || compare(kind, record, settled, false).decision != .Noop
-        if certain && !options.placeholder {
-            return false
-        }
-    }
-    true
 }
 
 /// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
@@ -212,18 +165,11 @@ priv fn decide(
     }
     let live = match options.observed {
         .Some(read) => read.output.clone(),
-        .None => match options.pre_read {
-            .Found(live) => live.clone(),
-            .Missing => {
+        .None => match look(record.instance())? {
+            .Some(live) => live,
+            .None => {
                 change.decision = .DriftRecreate
                 return change
-            },
-            .Unchecked => match look(record.instance())? {
-                .Some(live) => live,
-                .None => {
-                    change.decision = .DriftRecreate
-                    return change
-                },
             },
         },
     }

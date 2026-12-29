@@ -222,6 +222,7 @@ test "SettingChanges runs tags for distinct queues in parallel and serializes sh
 }
 
 priv struct ReadTracker {
+    priv refuse: bool = false
     priv busy: u64 = 0
     priv busiest: u64 = 0
     priv ids: Vec<str> = []
@@ -257,8 +258,32 @@ priv layer TrackedReadCloud(tracker: std.sync.Shared<std.sync.Mutex<ReadTracker>
             t.ids.push(i.id.clone())
         }
         defer std.sync.Shared.with_mutex(shared) { mut t => t.busy -= 1 }
-        std.time.sleep(std.time.millis(50))
+        std.time.sleep(std.time.millis(if i.id == "r0" { 100 } else { 50 }))
+        if (std.sync.Shared.with_mutex(shared) { mut t => t.refuse }) {
+            fail .Refused("read refused")
+        }
         Cloud.read(i)?
+    }
+}
+
+test "plan reports all failed reads in order and stops before the next batch" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 100, drawn: seed })
+        let app = separate(3)
+        assert deploy_at_once(app, 2) == ""
+        let tracker = std.sync.Shared.new_mutex(ReadTracker { refuse: true })
+        defer release_tracker(move tracker)
+        provide { TrackedReadCloud(tracker) } {
+            let message = try {
+                let _ = make_plan(State.records()?, code_of(app), DeployOptions { concurrency: 2 }, false)?
+                ""
+            } catch {
+                EngineError { message, .. } => message,
+                PlanError { message } => message,
+            }
+            assert message == "r0 failed: read refused\nr1 failed: read refused"
+        }
+        assert std.sync.Shared.with_mutex(tracker) { mut t => t.ids.len() } == 2
     }
 }
 
