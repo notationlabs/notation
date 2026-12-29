@@ -76,17 +76,23 @@ describe.concurrent("two runs at once", () => {
     await expectSettled(project);
   });
 
-  test("the TypeScript engine doesn't deploy while the native engine does", async () => {
+  test("the TypeScript engine waits for the native engine to finish", async () => {
     await using project = await Project.create();
     const pause = project.cloud.stall(0);
     await using first = project.start(deploy);
     await during(first, pause.reached);
-    const second = await project.run([...deploy, ...using("typescript")]);
+    const holder = project.holder()!.executionId;
+    await using second = project.start([
+      ...deploy,
+      ...using("typescript"),
+      "--json",
+    ]);
+    await second.waitForOutput("reconciler.hold.waiting");
+    expect(project.holder()!.executionId).toBe(holder);
     pause.resume();
-    const result = await first.done;
-    expect(result.code, result.stderr).toBe(0);
-    expect(second.code, second.stderr).toBe(1);
-    expect(second.stderr).toMatch(running);
+    for (const result of await Promise.all([first.done, second.done])) {
+      expect(result.code, result.stderr + result.stdout).toBe(0);
+    }
     await expectSettled(project);
   });
 
