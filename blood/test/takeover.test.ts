@@ -97,11 +97,14 @@ async function takeOver(
   const next = scenario.then ?? command;
 
   const pause = moment === "just locked" ? pauseWithLock(project) : undefined;
-  const other = project.start(args(next, second), { app });
-  if (pause) await during(other, pause.locked);
-  else expect((await other.done).code).toBe(0);
-  const late = await sleeper.wake();
-  pause?.resume();
+  await using other = project.start(args(next, second), { app });
+  if (pause) {
+    await during(other, pause.locked);
+  } else {
+    const result = await other.done;
+    expect(result.code, result.stderr + result.stdout).toBe(0);
+  }
+  const late = await sleeper.wake().finally(() => pause?.resume());
   const { code, stderr } = await other.done;
 
   expectLate(late, project);
@@ -112,19 +115,19 @@ async function takeOver(
 }
 
 async function takeOverAtEach(
+  before: Project,
+  all: Point[],
   direction: Direction,
   takeover: Takeover,
 ): Promise<void> {
-  const { scenario, points } = takeover;
-  await using before = await Project.create(coordinator);
-  await before.write("api.mjs", handler);
-  await before.write("second.mjs", handler);
-  await before.deploy(scenario.from);
-  const chosen = points(await pointsOf(before, scenario, direction.first));
-  expect(chosen.length).toBeGreaterThan(1);
+  const chosen = takeover.points(all);
+  expect(chosen.length, JSON.stringify(all)).toBeGreaterThan(0);
   await forEach(
     chosen,
-    ({ name }) => name,
+    (point) =>
+      "write" in point
+        ? `record write ${point.write + 1}, ${point.name}`
+        : `${point.name} #${point.occurrence}`,
     (point) => takeOver(before, direction, takeover, point),
   );
 }
@@ -139,8 +142,41 @@ const everyWrite = (points: Point[]) => points;
 describe.each(directions)(
   "$first falls asleep, and $second takes over",
   (direction) => {
-    const run = (takeover: Takeover) => () =>
-      takeOverAtEach(direction, takeover);
+    // Each replay gets a clone. Only the reference deployment and its trace
+    // are shared. The command after takeover cannot affect that trace.
+    const fixtures = new Map<Scenario, { before: Project; points: Point[] }>();
+    afterAll(async () => {
+      for (const { before } of fixtures.values()) {
+        await before[Symbol.asyncDispose]();
+      }
+    });
+
+    const run = (takeover: Takeover) => async () => {
+      const scenario =
+        takeover.scenario === undone ? change : takeover.scenario;
+      let fixture = fixtures.get(scenario);
+      if (!fixture) {
+        const before = await Project.create(coordinator);
+        try {
+          await before.write("api.mjs", handler);
+          await before.write("second.mjs", handler);
+          await before.deploy(scenario.from);
+          const points = await pointsOf(before, scenario, direction.first);
+          expect(cloudCalls(points).length).toBeGreaterThan(1);
+          if (scenario === change) {
+            expect(
+              firstOfEachRecord(lostWrites(points)).length,
+            ).toBeGreaterThan(1);
+          }
+          fixture = { before, points };
+          fixtures.set(scenario, fixture);
+        } catch (error) {
+          await before[Symbol.asyncDispose]();
+          throw error;
+        }
+      }
+      await takeOverAtEach(fixture.before, fixture.points, direction, takeover);
+    };
 
     function testWrites(choose: (points: Point[]) => Point[]): void {
       const lost = (all: Point[]) => choose(lostWrites(all));
@@ -183,17 +219,24 @@ describe.each(directions)(
       "during a call of a destroy",
       run({ scenario: destroy, points: cloudCalls, moment: "finished" }),
     );
-    test(
-      "during a call of a rotation",
-      run({
-        scenario: rotation,
-        points: cloudCalls,
-        moment: "finished",
-        expectLate(late, project) {
-          expectCurrentToken(project);
-          expectNothing(late);
-        },
-      }),
+    const phase = (name: string) => {
+      if (name.includes("/tokens/")) return "token";
+      if (name.endsWith("/versions")) return "version";
+      return "Worker";
+    };
+    test.each(["token", "Worker", "version"])(
+      "during a call of a rotation (%s)",
+      (part) =>
+        run({
+          scenario: rotation,
+          points: (all) =>
+            cloudCalls(all).filter(({ name }) => phase(name) === part),
+          moment: "finished",
+          expectLate(late, project) {
+            expectCurrentToken(project);
+            expectNothing(late);
+          },
+        })(),
     );
   },
 );

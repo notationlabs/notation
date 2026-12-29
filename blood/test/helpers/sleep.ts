@@ -25,7 +25,7 @@ export type Point =
   /** At a write of a record, before or after the coordinator gets it. */
   | { name: string; write: number; effect: "lost" | "kept" }
   /** At a change in the cloud, which happens. Its reply waits. */
-  | { name: string; cloudCall: number };
+  | { name: string; occurrence: number };
 
 export const small = "without=mail without=photos without=audit";
 
@@ -72,7 +72,17 @@ export async function sleepAt(
   const { cloud } = project;
   const proxy = await StateProxy.start(project.shared!.object.url);
   const asleep = Promise.withResolvers<void>();
-  const stall = "cloudCall" in point ? cloud.stall(point.cloudCall) : undefined;
+  // The order of independent reads can change between the probe and the replay.
+  let seen = 0;
+  const stall =
+    "occurrence" in point
+      ? cloud.stall(
+          (request) =>
+            request.writes &&
+            operation(request.name) === point.name &&
+            ++seen === point.occurrence,
+        )
+      : undefined;
   void stall?.reached.then(asleep.resolve);
   const sending: Promise<void>[] = [];
   if ("write" in point) {
@@ -97,14 +107,23 @@ export async function sleepAt(
     proxy,
     clock,
   });
-  await during(run, asleep.promise);
-  await Promise.all(sending);
-  proxy.sleep();
-  await setClock(clock, LEASE);
-  await project.shared!.object.advance(LEASE);
+  try {
+    await during(run, asleep.promise);
+
+    await Promise.all(sending);
+    proxy.sleep();
+    await setClock(clock, LEASE);
+    await project.shared!.object.advance(LEASE);
+  } catch (error) {
+    stall?.resume();
+    await run[Symbol.asyncDispose]();
+    await proxy.stop();
+    throw error;
+  }
 
   return {
     async [Symbol.asyncDispose]() {
+      stall?.resume();
       await run[Symbol.asyncDispose]();
       await proxy.stop();
     },
@@ -139,6 +158,11 @@ export function expectGone(project: Project): void {
   expect(project.holder()).toBeNull();
 }
 
+// A newly created Worker has a different random suffix on each replay.
+function operation(name: string): string {
+  return name.replace(/(--dev--[\w-]+)-[0-9a-f]{8}(?=\/|$)/, "$1");
+}
+
 /** Every point of a run, in the order of a run that nothing disturbs. */
 export async function pointsOf(
   before: Project,
@@ -148,6 +172,7 @@ export async function pointsOf(
   await using project = await before.clone();
   await project.ok(args(command, engine), { app });
   const { writes } = project.shared!.proxy;
+  const seen = new Map<string, number>();
   return [
     ...writes
       .filter((write) => write.changesRecord)
@@ -155,9 +180,12 @@ export async function pointsOf(
         { name: `${name}, lost`, write, effect: "lost" },
         { name: `${name}, kept`, write, effect: "kept" },
       ]),
-    ...project.cloud.requests.flatMap(({ name, writes }, cloudCall) =>
-      writes ? [{ name, cloudCall }] : [],
-    ),
+    ...project.cloud.writes.map((call) => {
+      const name = operation(call);
+      const occurrence = (seen.get(name) ?? 0) + 1;
+      seen.set(name, occurrence);
+      return { name, occurrence };
+    }),
   ];
 }
 
@@ -166,4 +194,4 @@ export const lostWrites = (all: Point[]) =>
 export const keptWrites = (all: Point[]) =>
   all.filter((point) => "write" in point && point.effect === "kept");
 export const cloudCalls = (all: Point[]) =>
-  all.filter((point) => "cloudCall" in point);
+  all.filter((point) => "occurrence" in point);
