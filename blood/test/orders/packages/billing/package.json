@@ -1,0 +1,12 @@
+{
+  "type": "module",
+  "name": "@acme/billing",
+  "version": "1.0.0",
+  "exports": {
+    "./resources": "./resources.js"
+  },
+  "dependencies": {
+    "@notation/resource": "*",
+    "valibot": "*"
+  }
+}

@@ -18,7 +18,9 @@ import * as v from "valibot";
 import { resolveDeploymentId } from "src/config/deployment";
 import { deployApp, destroyApp, planApp } from "src/provisioner";
 import {
+  expectProjectAwsAccount,
   loadProviderRegistry,
+  projectProvider,
   stateProviderPackages,
 } from "src/provisioner/resource-registry";
 import { setConfigFile } from "src/utils/paths";
@@ -313,6 +315,45 @@ it("leaves out a class that declares another provider", async () => {
   } finally {
     delete (globalThis as any).__notationTestSubpathQueue;
   }
+});
+
+describe("the AWS account that Blood checked", () => {
+  function installAws(source: string) {
+    const dir = path.join(root, "node_modules/@notation/aws");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({
+        name: "@notation/aws",
+        type: "module",
+        exports: { "./resources": "./resources.js" },
+      }),
+    );
+    fs.writeFileSync(path.join(dir, "resources.js"), source);
+  }
+
+  it("is passed to the AWS package of the project", async () => {
+    installAws(
+      "export const accounts = []; export const expectAwsAccount = (id) => accounts.push(id);",
+    );
+    await expectProjectAwsAccount("123456789012");
+    const { accounts } = await projectProvider("@notation/aws/resources");
+    expect(accounts).toEqual(["123456789012"]);
+  });
+
+  it("needs no AWS package in a project without one", async () => {
+    await expectProjectAwsAccount("123456789012");
+  });
+
+  it.each([
+    ["export {};", "Update @notation/aws"],
+    ['throw new Error("broken");', "broken"],
+  ])("stops if the AWS package has %s", async (source, message) => {
+    installAws(source);
+    await expect(expectProjectAwsAccount("123456789012")).rejects.toThrow(
+      message,
+    );
+  });
 });
 
 it("does not import a builtin module", async () => {

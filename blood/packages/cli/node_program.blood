@@ -1,0 +1,210 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/orchestrator/line-protocol.ts
+
+/// A process of the TypeScript CLI that answers questions. Each question and
+/// each reply is a line of JSON. Tasks can ask at the same time, and each of
+/// them waits for the reply with the number of its question.
+priv linear struct NodeProgram {
+    priv child: std.sys.IoChild
+    priv questions: u64
+    /// The replies that no task has taken yet. A reply to a question without a
+    /// number is under 0.
+    priv replies: Map<u64, std.json.Value>
+    priv notices: Vec<std.json.Value>
+    /// The start of a line whose end hasn't arrived.
+    priv unread: std.bytes.Bytes
+    /// Why no more replies will come.
+    priv ended: Option<str>
+}
+
+/// How long a task waits for output before other tasks can write a question or
+/// take a reply.
+const TURN_NS: u64 = 1_000_000
+
+/// Only stdout carries the protocol. Forward diagnostics as they happen,
+/// including while a provider is waiting for a network response.
+priv fn protocol_pipes() -> std.sys.SpawnOptions {
+    let pipes = std.sys.SpawnOptions.piped()
+    pipes.stderr = .Inherit
+    pipes
+}
+
+priv fn start_program(
+    executable: str,
+    move args: Vec<str>,
+) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(executable)?
+    let child = std.sys.spawn_io(std.sys.Command {
+        program: executable.clone(),
+        args: move args,
+        cwd: "",
+        stdout: .Capture,
+        stderr: .Inherit,
+        timeout_ns: 0,
+    }, protocol_pipes()) catch {
+        std.sys.IoError { .. } => fail EngineError {
+            message: "could not run $executable. Install the app's packages first",
+        },
+    }
+    std.sync.Shared.new_mutex(NodeProgram {
+        child: move child, questions: 0, replies: Map.new(), notices: [], unread: std.bytes.Bytes.new(), ended: .None,
+    })
+}
+
+priv fn close_program(
+    move program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
+) needs { std.sys.Process, Progress } {
+    std.sync.Shared.release_mutex_with(move program) { move node =>
+        let NodeProgram { child, .. } = move node
+        // The end of its input ends the program.
+        if (try (move child).close_exit()).is_err() {
+            Progress.line("Could not wait for the TypeScript process to exit")
+        }
+    }
+}
+
+priv fn ask_program(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Process, std.sys.Clock, Progress } fails { EngineError } {
+    let number = std.sync.Shared.with_mutex(program) { mut node =>
+        node.questions += 1
+        node.write("{\"call\":${node.questions},\"request\":${to_durable(request).encode()}}")?
+        node.questions
+    }
+    let reply = wait_for_reply(program, number)?
+    notation.at(reply, "answer")
+}
+
+/// For a program that asks questions of its own before it replies. Only one task
+/// can use it.
+priv fn ask_in_turn(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Process, std.sys.Clock, Progress } fails { EngineError } {
+    std.sync.Shared.with_mutex(program) { mut node => node.write(to_durable(request).encode())? }
+    wait_for_reply(program, 0)?
+}
+
+/// An error in the declarations ends the program before it prints the graph.
+/// It has printed the error on stderr, so a second message would only hide it.
+priv fn read_graph(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
+) -> std.json.Value needs { std.sys.Process, std.sys.Clock, Progress } fails { EngineError } {
+    match try wait_for_reply(program, 0) {
+        .Ok(graph) => graph,
+        .Err(e) => {
+            let exit = std.sync.Shared.with_mutex(program) { mut node => node.child.wait_within(1_000_000_000) ?? .None }
+            fail EngineError { message: if exit is .Some(.Code(_)) { "" } else { e.message.clone() } }
+        },
+    }
+}
+
+/// A vault may wait for approval, so this forwards notices while the request
+/// runs. A task can read the notices and the reply of another one. It forwards
+/// the notices before that task can take its reply.
+priv fn wait_for_reply(
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>, number: u64,
+) -> std.json.Value needs { std.sys.Process, std.sys.Clock, Progress } fails { EngineError } {
+    loop {
+        let reply = std.sync.Shared.with_mutex(program) { mut node =>
+            let reply = node.take_reply(number)?
+            for notice in std.mem.take(mut node.notices) {
+                report(notice)
+            }
+            reply
+        }
+        if reply is .Some(answer) {
+            if notation.at(answer, "error").as_str() is .Some(message) {
+                fail EngineError { message }
+            }
+            return answer
+        }
+        // The mutex isn't fair. Without a pause this task could lock it again
+        // before a task that waits for it.
+        std.time.sleep(std.time.nanos(50_000))
+    }
+}
+
+priv fn report(notice: std.json.Value) needs { Progress } {
+    match try std.json.decode<Event>(notice.encode()) {
+        .Ok(event) => Progress.event(event),
+        .Err(_) => Progress.line(unknown_notice(notice)),
+    }
+}
+
+priv fn unknown_notice(notice: std.json.Value) -> str {
+    if notation.at(notice, "message").as_str() is .Some(message) {
+        return "! $message"
+    }
+    "! Notation sent a progress update that it can't show. This is a bug in Notation, and the command carries on. Please report it at https://github.com/notationlabs/notation/issues"
+}
+
+priv fn NodeProgram.write(mut node: NodeProgram, line: str) fails { EngineError } {
+    if node.ended is .Some(message) {
+        fail EngineError { message: message.clone() }
+    }
+    node.child.write_all(std.bytes.of_str("$line\n")) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
+    }
+}
+
+/// Waits for one turn at most, and returns nothing if the reply hasn't come.
+priv fn NodeProgram.take_reply(mut node: NodeProgram, number: u64) -> Option<std.json.Value> needs { std.sys.Process } fails { EngineError } {
+    if node.replies.remove(number) is .Some(reply) {
+        return .Some(reply)
+    }
+    if node.ended is .Some(message) {
+        fail EngineError { message: message.clone() }
+    }
+    node.read_lines()
+    node.replies.remove(number)
+}
+
+priv fn NodeProgram.read_lines(mut node: NodeProgram) needs { std.sys.Process } {
+    let start = node.unread.len()
+    let size = node.child.read_stdout_within(mut node.unread, TURN_NS) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != .TimedOut {
+                node.ended = .Some("could not read from $NOTATION_JS")
+            }
+            return
+        },
+    }
+    if size == 0 {
+        node.ended = .Some("$NOTATION_JS ended without a reply")
+        return
+    }
+    let end = node.unread.len()
+    while end > start && node.unread.view_of()[end - 1] != '\n' {
+        end -= 1
+    }
+    if end == start {
+        return
+    }
+    let bytes = std.mem.take(mut node.unread)
+    node.unread.push_bytes(bytes.view_of()[end..bytes.len()])
+    let lines = std.text.from_utf8_slice(bytes.view_of()[0..end]) ?? ""
+    for line in lines.split("\n") {
+        if !line.is_empty() && node.ended.is_none() {
+            node.read_line(line)
+        }
+    }
+}
+
+/// After a line that isn't JSON, a reply may be lost, and its question would
+/// wait forever. So this closes the program's input, and every question fails.
+priv fn NodeProgram.read_line(mut node: NodeProgram, line: str) needs { std.sys.Process } {
+    let value = std.json.Value.parse(line) catch {
+        std.json.Bad { .. } => {
+            node.child.close_stdin()
+            node.ended = .Some("$NOTATION_JS gave an invalid answer")
+            return
+        },
+    }
+    if value.get_view("notice") is .Some(notice) {
+        node.notices.push(notice.to_owned())
+    } else {
+        let number = notation.at(value, "call").as_u64() ?? 0
+        node.replies.insert(number, value)
+    }
+}

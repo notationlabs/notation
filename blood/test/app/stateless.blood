@@ -1,0 +1,25 @@
+namespace inventory
+
+priv fn stateless_worker(edits: Vec<str>) needs { notation.cloudflare.Infra } {
+    let bindings: Vec<(str, notation.cloudflare.Binding)> = []
+    if edits.contains("kv") {
+        let ns = notation.cloudflare.kv_namespace(id: "cache", title: "cache")
+        ns.value("entry", "key", setting(edits, "data") ?? "value")
+        bindings.push(("CACHE", .Kv(ns)))
+    }
+    if edits.contains("secret") {
+        let ref = notation.env(id: "source", key: "CANDIDATE", version: .Some(setting(edits, "revision") ?? "r1"))
+        bindings.push(("KEY", .Secret(ref)))
+    }
+    if edits.contains("generate") {
+        let ref = notation.dotenv_secret(.Deferred, id: "saved", path: ".env", key: "GENERATED")
+        bindings.push(("TOKEN", .GenerateSecret { destination: ref, bytes: 32 }))
+    }
+    let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
+        compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+        identity: .Some(notation.Identity { name: setting(edits, "script") ?? "orders", owner: setting(edits, "owner") ?? "shop" }),
+        logpush: edits.contains("logs"),
+        previews_enabled: .Some(edits.contains("previews")),
+        bindings: move bindings,
+    })
+}

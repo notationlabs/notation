@@ -42,7 +42,13 @@ priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> need
 }
 ```
 
-`replan_index()` triggers a placeholder's `full: true` step only when the placeholder decided `Noop` or `Update` and another member of the cycle produced a non-`Noop` decision.
+`replan_index()` triggers a placeholder's `full: true` step only when the placeholder decided `Noop`, `Update` or `DriftUpdate` and another member of the cycle produced a non-`Noop` decision.
+
+## Parallel reads
+
+A live preview batches up to ten consecutive independent steps, including steps for TypeScript apps. `batch_end()` ends a batch before a dependency or output reference to a member of the batch. Cycles and the pre-write plan under the lock run sequentially. The CLI accepts `--concurrency` only for deploy and destroy.
+
+Each `read_step()` sees results from earlier batches. For static references, `check_batch()` reports failures in step order. With dynamic references, the engine sends earlier steps in the batch as `evaluation.unfinished`. A TypeScript params function that reads one of those outputs fails the request. The engine retries a failed step after processing the preceding results. In both cases `finish_step()` applies results in step order.
 
 ## Parameter resolution and comparison
 
@@ -50,7 +56,7 @@ Before stepping through units, `make_plan()` populates `known` with `planning_in
 
 For each step, `resolve_params()` substitutes `$$state` references from the pre-deploy `Evaluation` snapshot, `$$output` and `$$credential` references from `known`, and evaluates `$$derived` and `$$text` expressions. Unresolved references produce the unknown marker. When `apply` is false, an unknown `CodeFilePath` on a `WorkerScript` marks `MainModule` unknown, and an unknown `QueueId` on an `R2EventNotification` marks `AccountId`, `BucketName`, and `Jurisdiction` unknown.
 
-`compare()` in `plan.blood` diffs `record.params` against desired params using `add_diff()` in `blood/packages/cli/diff.blood`, which tracks `added`, `deleted`, and `updated` entries recursively across maps and lists. Fields in `kind.hidden` and generated names absent from code are skipped. Any field listed in `record.pending_update.fields` is treated as unknown so the next run always reconciles it. Changes to `primary`, `secondary`, `fixed`, or any field on a resource with an empty `updatable` list populate `replace_fields`.
+`compare()` in `decide.blood` diffs `record.params` against desired params using `add_diff()` in `blood/packages/cli/diff.blood`, which tracks `added`, `deleted`, and `updated` entries recursively across maps and lists. Fields in `kind.hidden` and generated names absent from code are skipped. Any field listed in `record.pending_update.fields` is treated as unknown so the next run always reconciles it. Changes to `primary`, `secondary`, `fixed`, or any field on a resource with an empty `updatable` list populate `replace_fields`.
 
 | Decision | Condition |
 | :--- | :--- |
@@ -67,7 +73,7 @@ For each step, `resolve_params()` substitutes `$$state` references from the pre-
 
 `decide()` handles drift detection on preview runs. If `compare()` returns `Update` on a non-placeholder resource, `decide()` substitutes recorded values for every unknown changed field; if the settled comparison yields `Noop`, it performs a live read anyway:
 
-```blood [blood/packages/cli/plan.blood]
+```blood [blood/packages/cli/decide.blood]
 let settled = params.clone()
 if change.decision == .Update && !placeholder {
     for name in change.names {
@@ -93,7 +99,7 @@ After deciding a node, `make_plan()` updates `known` so later nodes see accurate
 | Decision outcome | Effect on known outputs |
 | :--- | :--- |
 | Create or replace | Removes the resource so dependents read unknown values |
-| Drift recreate | Keeps stable fields when readable and marks changing, updatable, and credential outputs unknown |
+| Drift recreation or interrupted delete | Keeps stable input parameters but treats provider-assigned IDs, computed outputs and credentials as unknown |
 | Update | Keeps stable outputs and credential markers while marking updatable and changing outputs unknown |
 
 On non-readable resources, updates retain desired params because no follow-up read normalizes them.

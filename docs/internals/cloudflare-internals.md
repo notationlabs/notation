@@ -16,7 +16,7 @@ export const r2 = new R2({ token: apiToken });
 
 The client calls `apiToken()` before each call, so a call without `CLOUDFLARE_API_TOKEN` fails with Notation's message. Each method returns the `result` of Cloudflare's answer, such as the bucket that `r2.getBucket(...)` returns, while paginated methods such as `r2.listBuckets(...)` return `{ result, result_info }` with the next page cursor.
 
-The client waits and retries after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
+The generated client waits and retries after a `429`, for `Retry-After` or 5 seconds, up to 5 tries. When a call fails, the client throws one of these errors:
 
 | Error                                                                                                                             | When                                                                                                             |
 | :-------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
@@ -59,7 +59,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Legacy fetch wrapper (`client.ts`)
 
-`cloudflare()` (`packages/cloudflare/src/api/client.ts`), used by `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`), enforces `REQUEST_TIMEOUT_MS = 120_000` via `AbortSignal.timeout`, decodes bodies with `new TextDecoder("utf-8", { ignoreBOM: true })`, converts timeouts and `TypeError` network failures into `CloudflareApiNetworkError`, and translates HTTP `429` or `isRateLimited(errors)` responses into throttled `ResourceOperationPendingError` (parsing `Retry-After` or defaulting to `5_000` ms).
+`cloudflare()` (`packages/cloudflare/src/api/client.ts`), used by `findScriptNamespace`, stateful KV creates and R2 writes that depend on a previous read, enforces `REQUEST_TIMEOUT_MS = 120_000` via `AbortSignal.timeout`, decodes bodies with `new TextDecoder("utf-8", { ignoreBOM: true })`, converts timeouts and network failures into `CloudflareApiNetworkError`, and translates HTTP `429` or `isRateLimited(errors)` responses into throttled `ResourceOperationPendingError` (parsing `Retry-After` or defaulting to `5_000` ms).
 
 ### Account key tracking
 
@@ -206,7 +206,7 @@ The blueprint lists the error `11009` (the name is taken) only for the create ca
 
 ### Consumers
 
-`QueueConsumer` (`packages/cloudflare/src/resources/queues/queue-consumer.ts`) follows `Queue` for a consumer that exists. A queue has at most one, so `create` calls `listQueueConsumers` first and fails when the list has a consumer, and turns the error `11004` into a plain error. The class has no `find`. When the outcome of the create call is unknown, `create` looks for the consumer again with `findCreated`.
+`QueueConsumer` (`packages/cloudflare/src/resources/queues/queue-consumer.ts`) follows `Queue` for a consumer that exists. A queue has at most one, so `create` calls `listQueueConsumers` first and fails when the list has a consumer, and turns the error `11004` into a plain error. The class has no `find`. When the outcome of the create call is unknown, `create` looks for the consumer again with `findCreated`. It accepts only a single consumer with the requested type and, for a Worker, the requested script.
 
 `Type` and `ScriptName` are immutable. Cloudflare refuses a PUT with another type. It answers a PUT with another Worker as if it had changed the Worker, but keeps the old one, so an update would report a false success. A replace doesn't delete the queue, so the class has no `rejectChange`, and `read` returns both params.
 
@@ -417,7 +417,7 @@ Cloudflare keeps the triggers when a target workflow is deleted, also when a wor
 
 `ContainerApplication` (`packages/cloudflare/src/resources/containers/container-application.ts`) sets `blocksDeleteOf: [WorkerScript.type]` so replacing a hosting Worker deletes its container application first. `containerApplicationName` (`packages/cloudflare/src/id.ts`) formats names as `<app>-<stage>-<base>-<hash8>` (prefixed with `c-` if starting with a digit) because Cloudflare rejects `--` and leading digits or hyphens.
 
-- **`create`** – Looks up the namespace with `findScriptNamespace`, and fails with a plain error naming the class and the Worker when Cloudflare lists none. It retries code `1606` (`DURABLE_OBJECT_NOT_FOUND`) with `ResourceOperationPendingError`, and fails with a plain error on `1608` (`DURABLE_OBJECT_ALREADY_HAS_APPLICATION`) and on the `1602` that reports a taken name, so deploy never takes an application over. The resource sets `readLagsCreate`, because Cloudflare can report a new application as not found for about a second.
+- **`create`** – Looks up the namespace with `findScriptNamespace`, and fails with a plain error naming the class and the Worker when Cloudflare lists none. It retries code `1606` (`DURABLE_OBJECT_NOT_FOUND`) with `ResourceOperationPendingError`, and fails with a plain error on `1608` (`DURABLE_OBJECT_ALREADY_HAS_APPLICATION`) and on the `1602` that reports a taken name, so deploy does not take over a conflicting application. After an interrupted create, `find` requires an exact match on both name and Durable Object namespace ID. The resource sets `readLagsCreate`, because Cloudflare can report a new application as not found for about a second.
 - **`update`** – Sends `PATCH` for `MaxInstances` and `POST .../rollouts` with `strategy: "rolling"`, `kind: "full_auto"`, `step_percentage: 25`, and `target_configuration: rolloutTarget(state.Configuration, patch.Configuration)` (`packages/cloudflare/src/api/containers.ts`). `rolloutTarget` explicitly populates cleared keys (`environment_variables: []`, `network: {}`, `instance_type: "lite"`, `vcpu: 0.0625`, `memory_mib: 256`, `disk: { size_mb: 2000 }`) because Cloudflare merges rollout targets with the active configuration.
 - **`rejectChange`** – `rejectNetworkModeChange` blocks switching between `"private"` and `"public"` unless `Name` changes to replace the application.
 
@@ -533,6 +533,8 @@ Network drops, timeouts, and 5xx errors after Cloudflare executes a write surfac
 3. `workers.WorkerSubdomain(`${id}:route`)` enables `workers.dev` with `PreviewsEnabled: false` and is returned so callers can reference `outputRef("Url")`.
 
 Disabling `PreviewsEnabled` keeps version-prefixed preview URLs off the state coordinator endpoint and allows script names up to 63 characters. The bundled `packages/cloudflare/src/services/runtime.mjs` exposes `VERSION.id` via `/health`.
+
+`State` in `packages/cloudflare/src/services/state.mjs` extends the Durable Object of `@notation/durable`. It refuses a write to a record by an execution that doesn't have the hold of the deployment. The TypeScript engine connects over WebSocket, and the Blood engine sends each operation as a `POST`.
 
 The [managed store](./state-store.md#managed-store-lifecycle) declares `stateCoordinator` with the app as owner and the bundled runtime as code. `WorkerSubdomain.read()` calls `WorkerScript.read()` to verify ownership, the serving version, `STATE_TOKEN` and the local `State` namespace binding. It returns the `workers.dev` URL, serving version and route status. Core checks the pinned origin before deployment. The script inherits `STATE_TOKEN` on upgrades.
 

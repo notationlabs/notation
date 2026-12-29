@@ -9,6 +9,7 @@ import * as v from "valibot";
 import {
   credentialSourceResource,
   resource,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
@@ -26,6 +27,8 @@ export type TypeInfo = {
    * create-first.
    */
   createFirst?: boolean;
+  /** The provider assigns the key. Only a searchable type supports lookup by rid. */
+  assigned?: "searchable" | "opaque";
   /**
    * Whether the type issues a credential, `Key`, which create returns and
    * a rotate replaces. A rotate revokes the previous key.
@@ -61,7 +64,12 @@ export type Dep = {
   credential?: boolean;
   output?: "revision" | "serial";
 };
-export type CodeResource = { id: string; type: string; deps: Dep[] };
+export type CodeResource = {
+  id: string;
+  type: string;
+  deps: Dep[];
+  value?: string;
+};
 export type Scenario = {
   types: Record<string, TypeInfo>;
   old: CodeResource[];
@@ -74,12 +82,14 @@ type Live = {
   rid: string;
   type: string;
   path: string;
+  value?: string;
   keys: string[];
   links: string[];
   /** The keys of producers that the resource has in its params. */
   secrets: string[];
   /** The outputs of other resources that the resource has in its params. */
   taken: string[];
+  outputKeys: string[];
   /** How often an update changed the resource, for a type that `moves`. */
   revision: number;
   /** A number that only this instance has. */
@@ -93,7 +103,13 @@ const pathOf = (paths: Record<string, string>, id: string) =>
 export type Op = "create" | "update" | "delete" | "rotate";
 
 /** A fake cloud for the types of a scenario, keyed by physical name. */
-export function defineWorld(types: Record<string, TypeInfo>) {
+export function defineWorld(
+  types: Record<string, TypeInfo>,
+  hooks?: {
+    before(op: Op | "read", id: string): void | Promise<void>;
+    after(op: Op): void;
+  },
+) {
   const live = new Map<string, Live>();
   const calls: string[] = [];
   /**
@@ -130,6 +146,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     [...user.keys, ...user.links].includes(name);
   const fail = (op: Op, rid: string) => {
     if (failing.delete(`${op} ${rid}`)) {
+      if (op === "delete") {
+        throw new ResourceDeletionRefusedError(`delete ${rid} failed`);
+      }
       throw new Error(`${op} ${rid} failed`);
     }
   };
@@ -153,7 +172,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   // once.
   const load = { latency: 0, inFlight: 0, peakInFlight: 0 };
   const slow =
-    (call: (...args: any[]) => Promise<any>) =>
+    (call: (...args: any[]) => Promise<any>, op: Op | "read") =>
     async (...args: any[]) => {
       load.inFlight += 1;
       load.peakInFlight = Math.max(load.peakInFlight, load.inFlight);
@@ -161,7 +180,12 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         if (load.latency > 0) {
           await new Promise((resolve) => setTimeout(resolve, load.latency));
         }
-        return await call(...args);
+        if (hooks) {
+          await hooks.before(op, args[0].rid ?? live.get(args[0].name)?.rid);
+        }
+        const result = await call(...args);
+        if (op !== "read") hooks?.after(op);
+        return result;
       } finally {
         load.inFlight -= 1;
       }
@@ -171,9 +195,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       constructor(...args: any[]) {
         super(...args);
         for (const op of ["create", "read", "update", "delete"] as const) {
-          if (this[op]) this[op] = slow(this[op]);
+          if (this[op]) this[op] = slow(this[op], op);
         }
-        if (this.rotate) this.rotate = { Key: slow(this.rotate.Key) };
+        if (this.rotate) this.rotate = { Key: slow(this.rotate.Key, "rotate") };
       }
     };
 
@@ -216,6 +240,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         type: typeOf(name),
         deletes: info.deletes ?? false,
         provider: "test",
+        replaceCreatesFirst: info.assigned === "opaque",
         blocksDeleteOf: info.blocks
           .filter((other) => !isSource(other))
           .map(typeOf),
@@ -223,7 +248,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         .defineSchema({
           name: {
             presence: "required",
-            propertyType: "param",
+            propertyType: info.assigned ? "computed" : "param",
+            ...(info.assigned ? { immutable: true } : {}),
             primaryKey: true,
             value: v.string(),
             ...(info.createFirst ? { physicalName: { maxLength: 64 } } : {}),
@@ -237,6 +263,11 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             presence: "required",
             propertyType: "param",
             immutable: true,
+            value: v.string(),
+          },
+          value: {
+            presence: "optional",
+            propertyType: "param",
             value: v.string(),
           },
           keys: {
@@ -289,7 +320,26 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             : {}),
         } as any)
         .defineOperations({
+          ...(info.assigned === "searchable"
+            ? {
+                find: async (params: any): Promise<any> => {
+                  const matches = [...live].filter(
+                    ([, item]) => item.type === name && item.rid === params.rid,
+                  );
+                  if (!matches.length) {
+                    throw new ResourceNotFoundError(params.rid);
+                  }
+                  if (matches.length > 1) {
+                    throw new Error("ambiguous " + params.rid);
+                  }
+                  return { name: matches[0]![0] };
+                },
+              }
+            : {}),
           create: async (params: any) => {
+            if (info.assigned) {
+              params = { ...params, name: "assigned-" + (serials + 1) };
+            }
             fail("create", params.rid);
             assertExist(params.name, [...params.keys, ...params.links]);
             assertLive(params.name, params.secrets ?? []);
@@ -300,14 +350,17 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               rid: params.rid,
               type: name,
               path: params.path,
+              ...(params.value !== undefined ? { value: params.value } : {}),
               keys: params.keys,
               links: params.links,
               secrets: params.secrets ?? [],
               taken: takenBy(params),
+              outputKeys: params.outputKeys ?? [],
               revision: 0,
               serial: ++serials,
             });
             calls.push(`create ${params.rid}`);
+            if (info.assigned) return { name: params.name };
             // A producer returns its key, which the schema above declares.
             return (
               info.producer ? { Key: issue(params.name) } : undefined
@@ -335,6 +388,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               name: key.name,
               rid: found.rid,
               path: found.path,
+              ...(found.value !== undefined ? { value: found.value } : {}),
               keys: found.keys,
               links: found.links,
               ...(info.revision
@@ -360,6 +414,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               assertLive(key.name, secrets);
               found.secrets = secrets;
             }
+            if (patch.value !== undefined) found.value = patch.value;
             found.links = params.links;
             found.taken = takenBy(params);
             if (info.revision === "moves") found.revision += 1;
@@ -411,7 +466,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         ...(outputLinks.length > 0 ? { outputLinks } : {}),
       };
     };
-    for (const { id, type, deps } of code) {
+    for (const { id, type, deps, value } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
       const Class = classes[type] as any;
@@ -419,9 +474,10 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         ? new Class(id, { config: { name: id } })
         : new Class(id, {
             config: {
-              ...(info.createFirst ? {} : { name: id }),
+              ...(info.createFirst || info.assigned ? {} : { name: id }),
               rid: id,
               path: pathOf(paths, id),
+              ...(value !== undefined ? { value } : {}),
               keys: declared.filter((dep) => dep.key && inCloud(dep)).map(ref),
               links: declared
                 .filter((dep) => !dep.key && inCloud(dep))
@@ -455,10 +511,16 @@ export function defineWorld(types: Record<string, TypeInfo>) {
    * resource that the code does not declare or that has more than one
    * instance.
    */
-  function mismatches(code: CodeResource[], paths: Record<string, string>) {
+  function mismatches(
+    code: CodeResource[],
+    paths: Record<string, string>,
+    untracked?: string,
+  ) {
     const problems: string[] = [];
     const nameOf = (rid: string) =>
-      [...live.entries()].find(([, item]) => item.rid === rid)?.[0];
+      [...live.entries()].find(
+        ([key, item]) => key !== untracked && item.rid === rid,
+      )?.[0];
     for (const { id, type, deps } of code) {
       if (isSource(type)) continue;
       const name = nameOf(id);
@@ -507,7 +569,8 @@ export function defineWorld(types: Record<string, TypeInfo>) {
     }
     const ids = new Set(code.map(({ id }) => id));
     const counts = new Map<string, number>();
-    for (const { rid } of live.values()) {
+    for (const [key, { rid }] of live) {
+      if (key === untracked) continue;
       counts.set(rid, (counts.get(rid) ?? 0) + 1);
       if (!ids.has(rid)) problems.push(`${rid} is left over`);
     }

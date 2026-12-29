@@ -1,4 +1,6 @@
 import {
+  beforeChange,
+  changeSignal,
   resource,
   ResourceOperationPendingError,
   UNKNOWN_AFTER_APPLY,
@@ -113,6 +115,7 @@ it("reports a provider's deletion loss and public URLs to the Blood engine", asy
   const params = { Name: "host" };
   await expect(ask({ op: "loss", type: host.type, params })).resolves.toEqual({
     deletes: false,
+    varies: false,
   });
   await expect(
     ask({ op: "urls", id: host.id, params, output: { Name: "saved" } }),
@@ -159,3 +162,104 @@ it.each([
     expect(planned).toHaveProperty("diff.updated", expected.diff.updated);
   },
 );
+
+/** A session with a resource whose create makes two changes. */
+function twoChanges(parallelFailure?: Promise<void>) {
+  const sent: string[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  const Pair = resource({
+    type: "test/host/Pair",
+    provider: "test",
+    deletes: false,
+  })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => {
+        async function send(change: string) {
+          await beforeChange();
+          signals.push(changeSignal());
+          sent.push(change);
+        }
+        await Promise.all([send("first"), parallelFailure]);
+        await send("second");
+      },
+      delete: async () => {},
+    });
+  const ask = providerSession(
+    [new Pair("pair") as never],
+    { app: "shop", stage: "prod" },
+    "apply",
+  );
+  type Reply = { confirm: string };
+  const create = () =>
+    ask({
+      op: "create",
+      instance: {
+        id: "pair",
+        type: "test/host/Pair",
+        config: {},
+        params: {},
+        outputs: {},
+      },
+    }) as Promise<Reply>;
+  const resume = (id: string, lost?: string) =>
+    ask({ op: "resume", id, lost }) as Promise<Reply>;
+  return { sent, signals, create, resume };
+}
+
+it("asks whether the deploy still has the lock before each change", async () => {
+  const { sent, create, resume } = twoChanges();
+  const first = await create();
+  const other = await create();
+  expect(sent).toEqual([]);
+  const second = await resume(first.confirm);
+  expect(sent).toEqual(["first"]);
+  expect(await resume(second.confirm)).toEqual({ output: {} });
+  expect(sent).toEqual(["first", "second"]);
+
+  expect(await resume(other.confirm, "Lost the lock")).toEqual({
+    fault: "unknown",
+    message: "Lost the lock",
+  });
+  expect(sent).toHaveLength(2);
+});
+
+it("returns a parallel failure while a change waits for confirmation", async () => {
+  const pending = Promise.withResolvers<void>();
+  const { create, resume, sent } = twoChanges(pending.promise);
+  const first = await create();
+  pending.reject(new Error("read failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  expect(await resume(first.confirm)).toEqual({
+    fault: "refused",
+    message: "read failed",
+  });
+  expect(sent).toEqual([]);
+});
+
+it("cancels outstanding requests when a provider loses the lock", async () => {
+  const { signals, create, resume } = twoChanges();
+  const first = await create();
+  const second = await resume(first.confirm);
+  expect(signals[0]?.aborted).toBe(false);
+  await resume(second.confirm, "Lost the lock");
+  expect(signals[0]?.aborted).toBe(true);
+});
+
+it("asks again when the answer about the lock took too long", async () => {
+  vi.useFakeTimers();
+  try {
+    const { sent, create, resume } = twoChanges();
+    const first = await create();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const again = await resume(first.confirm);
+    expect(again.confirm).not.toBe(first.confirm);
+    expect(sent).toEqual([]);
+
+    await resume(again.confirm);
+    expect(sent).toEqual(["first"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

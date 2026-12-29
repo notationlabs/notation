@@ -33,7 +33,7 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 ### Watched files
 
-`watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
+`watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). On Linux, creating a directory and a matching runtime file together triggers a rebuild without a second save. `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
 
 ### Changes that delete data
 
@@ -41,7 +41,7 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 ### Coalesced redeploys
 
-Rapid edits are debounced into a single deploy. Edits saved during an active deploy queue one follow-up deploy instead of interrupting the running deployment.
+Watch waits 500 ms after the last build or bundle change before starting a deploy. Edits saved during an active deploy queue one follow-up deploy instead of interrupting the running deployment.
 
 ## Config file changes
 
@@ -70,7 +70,7 @@ Each deploy differs from [`notation deploy`](./deploy.md) in three ways:
 | Aspect | Behaviour |
 | :--- | :--- |
 | Compilation | Uses the build in `dist/` that `watch` keeps up to date |
-| Drift detection | Doesn't look for changes made outside Notation, so deploys are fast. With `state: false`, it still reads each resource from the provider |
+| Drift detection | Doesn't look for changes made outside Notation, so deploys are fast. It still reads a resource after an interrupted write or delete. With `state: false`, it reads each resource from the provider |
 | Ctrl-C | Passes the signal on to a deploy that is running, and exits once the deploy has stopped |
 
 Run [`notation plan`](./plan.md) when you need to check remote drift.

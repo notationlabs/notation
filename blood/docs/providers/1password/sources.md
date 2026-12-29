@@ -4,13 +4,7 @@ Read fields from 1Password items into Blood infrastructure during `--live` plans
 
 ## Install the client
 
-Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op`) on every machine and CI runner that executes `plan` or `deploy`. Then install `@notation/1password` alongside `@notation/cli` in your project's Node workspace:
-
-```sh [Terminal]
-@pm.add("@notation/1password")
-```
-
-Notation Deploy invokes `op` through `@notation/1password` during `--live` commands.
+Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op` v2) on every machine and CI runner that executes `plan` or `deploy`. Blood calls `op` directly. Install `@notation/1password` alongside `@notation/cli` for TypeScript declarations or `--engine typescript`.
 
 ## Bind a vault field
 
@@ -95,26 +89,18 @@ export OP_ACCOUNT="acme.1password.com"
 
 ### Desktop approval prompts
 
-When using the 1Password desktop app, `op` prompts for approval once per terminal session. Deploy fetches all items at the start of `plan` and `deploy`, so you see at most one prompt before any cloud resource changes. If nobody approves within 60 seconds, the command fails with an authorization timeout.
+Approve the first `op` request in the desktop app. The Blood engine fetches independent items up front and reuses each item for all its fields. Sources that depend on other resources can require later reads.
 
 ## Run in CI with a service account
 
-Create a 1Password service account, grant access to the vaults your references use, and export `OP_SERVICE_ACCOUNT_TOKEN` in your workflow:
+Grant the service account access to the vaults in your references. After installing the project tools and `op`, pass the token to the deploy step.
 
 ```yaml [.github/workflows/deploy.yml]
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: 1password/install-cli-action@v1
-      - run: notation deploy --live --stage prod
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          NOTATION_TRACK_KEY: ${{ secrets.NOTATION_TRACK_KEY }}
+- run: notation deploy --live --stage prod
+  env:
+    OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+    NOTATION_TRACK_KEY: ${{ secrets.NOTATION_TRACK_KEY }}
 ```
-
-A service account cannot read `Personal`, `Private`, `Employee`, or default `Shared` vaults, so a reference that works locally can fail in CI. Each `plan` and `deploy` calls `op` once per item, subject to your plan's hourly and daily service account read limits.
 
 ## Store a managed state token
 
@@ -212,6 +198,4 @@ Use `.Some(.Hmac)` with `NOTATION_TRACK_KEY` for items that people edit, and `.S
 
 ### Errors
 
-If one or more items cannot be fetched, `plan` and `deploy` fail at the start and list each failing source. Secret values are scrubbed from `op` error output.
-
-If an item is deleted and recreated with the same name during a deploy, or if an item changes mid-deploy without `track`, Deploy aborts because `op` cannot fetch historical item versions. Re-run `deploy` to pick up the current value.
+If a read fails, check the vault, item, field and account named by `OP_ACCOUNT`. The Blood engine reuses prefetched values for that run. When it has to read again, it checks the item ID and version or the tracked digest. If that check fails, verify the current value and rerun deploy.

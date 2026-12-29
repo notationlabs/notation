@@ -1,0 +1,80 @@
+namespace notation.cli
+
+/// The resource already exists when the read fails. A retry must not issue
+/// another write, even for a provider that accepts duplicate creates.
+test "an incomplete read keeps the write and blocks only its readers" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 24) { mut t =>
+            Lab.put(World {})
+            let app: Vec<Part> = [part("parent", .Given, [])]
+            let operation = t.pick(3)
+            if operation != 0 {
+                app.push(part("a", .Opaque, [link("parent")]))
+            }
+            assert settle(app) == ""
+            if operation == 0 {
+                app.push(part("a", .Opaque, [link("parent")]))
+            } else if operation == 1 {
+                app[1].size = 2
+            } else {
+                app[1].path = 1
+            }
+            app.push(part("reader", .Given, [Use { id: "a", taken: .Revision }]))
+            let world = Lab.world()
+            if t.pick(2) == 0 { world.omitted = "Revision" } else { world.unreadable = "a" }
+            Lab.put(world)
+            let failure = run_deploy(app)
+            t.show("operation", operation)
+            t.show("failure", failure)
+            let failed = Lab.world()
+            let record = record_of(failed.records, "a") ?? return false
+            if failure.is_empty() || !record.needs_read || record.pending_update.is_some()
+                || record.depends_on != .Some(["parent"]) || untracked(failed).len() > 0
+                || record.last_operation != (if operation == 1 { Operation.Update } else { Operation.Create })
+                || record.retired.len() != (if operation == 2 { 1 } else { 0 }) { return false }
+            if t.pick(2) == 0 {
+                return run_destroy(app).is_empty() && Lab.world().things.is_empty() && Lab.world().records.is_empty()
+            }
+            let retry = failed.clone()
+            retry.omitted = ""
+            retry.unreadable = "a"
+            Lab.put(retry)
+            app.push(part("other", .Given, []))
+            arm(.None)
+            if run_deploy(app).is_empty() || Lab.world().calls != ["create other"] { return false }
+            retry = Lab.world()
+            retry.unreadable = ""
+            Lab.put(retry)
+            arm(.None)
+            let end = run_deploy(app)
+            t.show("end", end)
+            let calls = Lab.world().calls
+            end.is_empty() && !calls.contains("update a") && !calls.contains("create a")
+                && calls.contains("create reader") && differences(Lab.world(), app).is_empty()
+        }
+    }
+}
+
+test "an incomplete read cannot hide a change of an immutable output" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.things[0].serial = 9
+        world.omitted = "Revision"
+        Lab.put(world)
+        app[0].size = 2
+        assert run_deploy(app).contains("Revision")
+        world = Lab.world()
+        assert world.records[0].needs_read
+        assert world.records[0].output.get_cloned("Serial") == .Some(notation.value("a#1"))
+        world.omitted = ""
+        Lab.put(world)
+        arm(.None)
+        assert run_deploy(app).contains("immutable output Serial")
+        assert Lab.world().records[0].output.get_cloned("Serial") == .Some(notation.value("a#9"))
+        assert run_deploy(app) == ""
+        assert Lab.world().calls.is_empty()
+    }
+}

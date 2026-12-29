@@ -1,8 +1,10 @@
-import { STSClient } from "@aws-sdk/client-sts";
+import { createRequire } from "node:module";
+import { verifiedCredentials } from "../context";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { APIGatewayV2 } from "@notation/blueprints-aws-apigatewayv2";
 import { IAM } from "@notation/blueprints-aws-iam";
 import { Lambda } from "@notation/blueprints-aws-lambda";
+import { beforeChange, changeSignal } from "@notation/resource";
 import { region } from "src/resources/config";
 import { EventBridge } from "@notation/blueprints-aws-eventbridge";
 import { SQS } from "@notation/blueprints-aws-sqs";
@@ -15,16 +17,109 @@ function lazy<T>(create: () => T): () => T {
   return () => (client ??= create());
 }
 
-export const stsClient = lazy(() => new STSClient({ region: region() }));
-export const cloudWatchLogsClient = lazy(
-  () => new CloudWatchLogs({ region: region() }),
+const READ = /^(get|list|describe)/;
+
+// Stop a lost run before the SDK starts resolving credentials.
+function guardMethods<T extends object>(client: T, strict: boolean): T {
+  for (const [name, method] of Object.entries(client)) {
+    if (READ.test(name)) continue;
+    // A proxy, because `matchError` reads a property of the method.
+    const change = new Proxy(method, {
+      async apply(target, self, args) {
+        await beforeChange();
+        if (!strict) {
+          const signal = changeSignal();
+          if (signal) {
+            const options = args[1];
+            const caller = options?.abortSignal;
+            args[1] = {
+              ...options,
+              abortSignal: caller ? AbortSignal.any([caller, signal]) : signal,
+            };
+          }
+        }
+        return Reflect.apply(target, self, args);
+      },
+    });
+    Object.assign(client, { [name]: change });
+  }
+  return client;
+}
+
+// Blueprints owns the SDK client. Only its abortSignal is public. In
+// SDK versions that use Smithy's Node transport we can also check each
+// attempt after signing, even if the process slept during a retry delay.
+function checked<T extends object>(service: string, create: () => T): () => T {
+  return lazy(() => {
+    const restore = interceptTransport(service);
+    let client: T;
+    let strict: boolean;
+    try {
+      client = create();
+    } finally {
+      strict = restore?.() ?? false;
+    }
+    return guardMethods(client, strict);
+  });
+}
+
+// Each service can have its own copy of Smithy. Install the hook only
+// during synchronous construction. A bundled SDK can skip this factory.
+function interceptTransport(service: string): (() => boolean) | undefined {
+  try {
+    const blueprint = createRequire(
+      import.meta.resolve(`@notation/blueprints-aws-${service}`),
+    );
+    const sdk = createRequire(blueprint.resolve(`@aws-sdk/client-${service}`));
+    const { NodeHttpHandler } = sdk(
+      "@smithy/node-http-handler",
+    ) as typeof import("@smithy/node-http-handler");
+    const original = NodeHttpHandler.create;
+    if (typeof original !== "function") return;
+    let installed = false;
+    NodeHttpHandler.create = function (...args) {
+      const handler = original.apply(this, args);
+      try {
+        const send = handler.handle.bind(handler);
+        handler.handle = async (request, options) => {
+          // AWS also uses POST for some reads.
+          if (request.method !== "GET" && request.method !== "HEAD") {
+            await beforeChange();
+          }
+          return send(request, options);
+        };
+        installed = true;
+      } catch {
+        // A read-only handler still supports the public abort signal.
+      }
+      return handler;
+    };
+    return () => {
+      NodeHttpHandler.create = original;
+      return installed;
+    };
+  } catch {
+    // The SDK can move the handler or stop exporting it.
+    return undefined;
+  }
+}
+
+const options = () => ({
+  region: region(),
+  credentials: () => verifiedCredentials(),
+});
+export const cloudWatchLogsClient = checked(
+  "cloudwatch-logs",
+  () => new CloudWatchLogs(options()),
 );
-export const lambdaClient = lazy(() => new Lambda({ region: region() }));
-export const apiGatewayV2Client = lazy(
-  () => new APIGatewayV2({ region: region() }),
+export const lambdaClient = checked("lambda", () => new Lambda(options()));
+export const apiGatewayV2Client = checked(
+  "apigatewayv2",
+  () => new APIGatewayV2(options()),
 );
-export const iamClient = lazy(() => new IAM({ region: region() }));
-export const eventBridgeClient = lazy(
-  () => new EventBridge({ region: region() }),
+export const iamClient = checked("iam", () => new IAM(options()));
+export const eventBridgeClient = checked(
+  "eventbridge",
+  () => new EventBridge(options()),
 );
-export const sqsClient = lazy(() => new SQS({ region: region() }));
+export const sqsClient = checked("sqs", () => new SQS(options()));

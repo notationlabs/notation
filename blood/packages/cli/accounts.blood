@@ -9,6 +9,8 @@ pub struct Account {
     pub as_name: str = ""
 }
 
+const AWS: str = "@notation/aws/resources"
+
 priv fn providers_in(wanted: notation.Manifest, workflow: str) -> Vec<str> {
     let providers: Vec<str> = []
     if workflow != "destroy" && wanted.state is .Some(state) && state.url.is_empty() {
@@ -23,11 +25,44 @@ priv fn providers_in(wanted: notation.Manifest, workflow: str) -> Vec<str> {
     providers
 }
 
-pub fn check_accounts(wanted: notation.Manifest, workflow: str) -> Vec<Account> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { EngineError } {
-    check_packages(wanted, providers_in(wanted, workflow))?
+/// The AWS account that the run has checked, or empty text.
+priv fn checked_aws(accounts: Vec<Account>) -> str {
+    let .Some(found) = accounts.find({ account => account.name == "AWS" }) else { return "" }
+    found.account.clone()
 }
 
-pub fn check_saved_accounts(wanted: notation.Manifest, workflow: str, records: Vec<Record>) -> Vec<Account> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { EngineError } {
+/// The logins that a run needs, before it opens the state.
+pub struct Login {
+    pub accounts: Vec<Account> = []
+    /// The AWS client of the run uses these, so that it stays in the account.
+    pub aws: Option<notation.aws.Settings> = .None
+}
+
+pub fn check_accounts(wanted: notation.Manifest, workflow: str, settings: notation.aws.Settings) -> Login needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock
+} fails { EngineError } {
+    let names = providers_in(wanted, workflow)
+    let login = Login {}
+    if names.contains(AWS) {
+        check_region(settings.region())?
+        let bound = provide { notation.Lock.Unused } { try settings.sign_in() }
+        login.accounts.push(aws_account(settings.region(), match bound {
+            .Ok(found) => {
+                login.aws = .Some(found.clone())
+                .Ok(found.identity() ?? notation.aws.Identity { account: "", arn: "" })
+            },
+            .Err(fault) => .Err(fault.clone()),
+        })?)
+    }
+    login.accounts.append_move(check_packages(wanted, names)?)
+    login
+}
+
+/// Checks the logins that only the resources in state need. The client of the
+/// run asks AWS here, so that it stays in the account.
+priv fn check_saved_accounts(wanted: notation.Manifest, workflow: str, records: Vec<Record>) -> Vec<Account> needs {
+    Cloud, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock
+} fails { EngineError } {
     let checked = providers_in(wanted, workflow)
     let remaining: Vec<str> = []
     for record in records {
@@ -35,18 +70,21 @@ pub fn check_saved_accounts(wanted: notation.Manifest, workflow: str, records: V
             remaining.push(record.provider.clone())
         }
     }
-    check_packages(wanted, remaining)?
+    let accounts: Vec<Account> = []
+    if remaining.contains(AWS) {
+        let home = Cloud.aws_region() ?? ""
+        check_region(home)?
+        accounts.push(aws_account(home, try Cloud.aws_identity())?)
+    }
+    accounts.append_move(check_packages(wanted, remaining)?)
+    accounts
 }
 
+/// Checks the providers other than AWS.
 priv fn check_packages(wanted: notation.Manifest, names: Vec<str>) -> Vec<Account> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { EngineError } {
     let accounts: Vec<Account> = []
-    if names.contains("@notation/aws/resources") {
-        provide { notation.aws.Client.Curl(notation.aws.settings()) } {
-            accounts.push(check_aws()?)
-        }
-    }
     if names.contains("@notation/cloudflare/resources") {
-        provide { notation.cloudflare.Client.Curl(notation.cloudflare.has_token()) } {
+        provide { notation.Lock.Unused, notation.cloudflare.Client.Curl(notation.cloudflare.has_token()) } {
             accounts.push(check_cloudflare()?)
         }
     }
@@ -76,21 +114,26 @@ priv fn aws_login(message: str) -> EngineError {
     EngineError { message: message.clone(), fix: "Set AWS_PROFILE to a profile that works, or run:", command: "aws login" }
 }
 
-priv fn check_aws() -> Account needs { notation.aws.Client } fails { EngineError } {
-    let area = notation.aws.Client.aws_region()
-    if area.trim().is_empty() {
+priv fn check_region(home: str) fails { EngineError } {
+    if home.trim().is_empty() {
         fail EngineError {
             message: "AWS_REGION is not set", fix: "Set AWS_REGION to your deployment region, for example:",
             command: "export AWS_REGION=eu-west-2",
         }
     }
-    let xml = notation.aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new()) catch {
-        fault => {
+}
+
+priv fn aws_account(home: str, caller: Result<notation.aws.Identity, notation.Fault>) -> Account fails { EngineError } {
+    match caller {
+        .Ok(found) => Account { name: "AWS", account: found.account.clone(), r#region: home.clone(), as_name: found.arn.clone() },
+        .Err(fault) => {
             let text = fault.message()
             if text.contains("ExpiredToken") { fail aws_login("AWS credentials expired") }
             if text.contains("InvalidClientTokenId") || text.contains("SignatureDoesNotMatch") || text.contains("UnrecognizedClientException") {
                 fail aws_login("AWS rejected the credentials")
             }
+            // The answer named no caller, or another account than before.
+            if text.contains("AWS STS ") || text.contains("credentials changed from account") { fail EngineError { message: move text } }
             if text.contains("AWS_") || text.contains("profile") || text.contains("credentials") {
                 fail aws_login("No AWS credentials found")
             }
@@ -100,9 +143,6 @@ priv fn check_aws() -> Account needs { notation.aws.Client } fails { EngineError
             }
         },
     }
-    let id = notation.aws.between(xml, "<Account>", "</Account>")
-    if id.is_empty() { fail aws_login("AWS returned no account ID") }
-    Account { name: "AWS", account: move id, r#region: move area, as_name: notation.aws.between(xml, "<Arn>", "</Arn>") }
 }
 
 priv fn cloudflare_token(message: str) -> EngineError {

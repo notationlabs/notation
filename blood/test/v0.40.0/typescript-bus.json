@@ -1,0 +1,31 @@
+{
+  "rows": [
+    {
+      "instance_id": "01a2bf78-6fef-736a-a099-077e0c073ab9",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:eventbridge-bus:audit",
+      "version": 2,
+      "state": {
+        "config": {},
+        "dependsOn": [],
+        "group": {
+          "id": "audit",
+          "parents": [],
+          "type": "aws/eventBridge/eventBus"
+        },
+        "id": "eventbridge-bus:audit",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:44:31.135Z",
+        "needsRead": true,
+        "output": {
+          "Name": "inventory--dev--audit-21ef4ff0"
+        },
+        "params": {
+          "Name": "inventory--dev--audit-21ef4ff0"
+        },
+        "provider": "@notation/aws/resources",
+        "type": "aws/eventBridge/EventBus"
+      }
+    }
+  ]
+}

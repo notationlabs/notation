@@ -28,7 +28,9 @@ function meaning(records: StateRecord[]): unknown[] {
       value?.$type === "undefined"
     )
       return;
-    if (name === "needsRead" && value === false) return;
+    if ((name === "needsRead" || name === "pendingDelete") && value === false) {
+      return;
+    }
     return typeof value === "string"
       ? value.replace(/(--dev--\w+)-[0-9a-f]{8}/, "$1")
       : value;
@@ -139,3 +141,75 @@ describe.concurrent("both engines", () => {
     }
   });
 });
+
+test.each(engines)(
+  "%s leaves an existing queue alone after a crash at the first lookup",
+  async (engine) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    // The queue name has a random suffix. Occupy it before answering the lookup.
+    cloud.onQueueLookup = (url) => {
+      cloud.sqs.set(url, {});
+      cloud.onQueueLookup = undefined;
+    };
+    cloud.intercept({
+      at: 1,
+      effect: "kept",
+      then: () => running.signal("SIGKILL"),
+    });
+    const running = project.start(
+      ["deploy", "--live", "--no-compile", ...using(engine)],
+      { app: "without=audit without=settings without=mail without=photos" },
+    );
+    expect((await running.done).code).toBeNull();
+    expect(cloud.requests.map(({ name }) => name)).toEqual([
+      "sts GetCallerIdentity",
+      "sqs GetQueueUrl",
+    ]);
+    expect(cloud.sqs.size).toBe(1);
+    const interrupted = project.records();
+    project.expireLease();
+    await project.destroy("", ...using(engine));
+    expect(cloud.deletedQueueUrls).toEqual([]);
+    expect(cloud.sqs.size).toBe(1);
+    expect(interrupted).toEqual([]);
+  },
+);
+
+test.each(engines)(
+  "%s stops before creating a queue when the lookup is inconclusive",
+  async (engine) => {
+    const app = "without=audit without=settings without=mail without=photos";
+    for (const reply of [
+      { status: 200, body: "{}" },
+      {
+        status: 400,
+        body: JSON.stringify({
+          __type: "com.amazonaws.sqs#QueueDoesNotExist",
+          message:
+            "The specified queue does not exist or you do not have access to it.",
+        }),
+      },
+    ]) {
+      await using project = await Project.create();
+      const { cloud } = project;
+      cloud.refuse = ({ name }) =>
+        name === "sqs GetQueueUrl" ? reply : undefined;
+      const failed = await project.run(
+        ["deploy", "--live", "--no-compile", ...using(engine)],
+        { app },
+      );
+      expect(failed.code, reply.body).toBe(1);
+      if (reply.status === 400) {
+        expect(failed.stdout + failed.stderr).toContain(
+          "Check the queue name, AWS region and sqs:GetQueueUrl permission.",
+        );
+      }
+      expect(cloud.requests.map(({ name }) => name)).toEqual([
+        "sts GetCallerIdentity",
+        "sqs GetQueueUrl",
+      ]);
+      expect(project.records()).toEqual([]);
+    }
+  },
+);

@@ -1,0 +1,189 @@
+namespace notation.cli
+
+/// The kinds of source that Blood reads itself, without the TypeScript process.
+@derive(Eq, Copy)
+pub enum SourceKind {
+    Env
+    Dotenv
+    OnePassword
+    Infisical
+}
+
+/// The name that the manifest and the state have for the kind.
+pub fn SourceKind.type_name(kind: SourceKind) -> str {
+    match kind {
+        .Env => "std/sources/Env",
+        .Dotenv => "std/sources/Dotenv",
+        .OnePassword => "1password/secrets/OnePasswordSecret",
+        .Infisical => "infisical/secrets/InfisicalSecret",
+    }
+}
+
+pub fn SourceKind.parse(type_name: str) -> Option<SourceKind> {
+    let kinds: Vec<SourceKind> = [.Env, .Dotenv, .OnePassword, .Infisical]
+    kinds.find({ kind => kind.type_name() == type_name })
+}
+
+pub struct Source {
+    priv id: str
+    priv kind: SourceKind
+    priv params: Map<str, std.json.Value>
+    priv salt: str
+}
+
+pub fn Source.field(source: Source, name: str) -> str {
+    (source.params.get_cloned(name) ?? .Null).as_str() ?? ""
+}
+
+pub fn Source.address(source: Source) -> str {
+    let key = source.field("key")
+    match source.kind {
+        .Env => "environment variable '${key}'",
+        .Dotenv => "key '$key' in dotenv file '${source.field("path")}'",
+        .OnePassword => "1Password field '${source.field("reference")}'",
+        .Infisical => "key '$key' in Infisical project '${source.field("projectId")}', environment '${source.field("environment")}', folder '${inf_path(source)}'",
+    }
+}
+
+pub fn Source.failure(source: Source, problem: EngineError) -> EngineError {
+    EngineError { message: "Resource '${source.id}' uses ${source.address()}. ${problem.message}", stop: problem.stop }
+}
+
+priv fn Source.unset(source: Source) -> str {
+    if source.kind == .Env { return "The variable is unset. Export it in the shell or CI job that runs Notation." }
+    "The key is missing. Add it to the file and run Notation from the project root."
+}
+
+/// The value of a source on this machine, if it is set.
+priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<notation.Secret> needs { std.sys.Fs } fails { EngineError } {
+    let key = source.field("key")
+    let text: Option<str> = match source.kind {
+        .Env => env.get(key),
+        .Dotenv => parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key),
+        .OnePassword | .Infisical => .None,
+    }
+    text.map({ move value => notation.Secret.new(value) })
+}
+
+pub struct Revision {
+    priv text: str
+    priv warnings: Vec<str> = []
+}
+
+pub shareable service Sources {
+    fn prefetch(source: Source) fails { EngineError }
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
+    fn load(source: Source, revision: str) -> notation.Secret fails { EngineError }
+    /// Writes the value from `load` to the place that the source names. An
+    /// existing value stays, unless `overwrite` is true. `load` runs only if
+    /// its value is needed.
+    fn write(
+        source: Source, overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError }
+}
+
+/// A variable with a secret in it. It is empty if the variable isn't set.
+priv fn secret_variable(env: std.sys.EnvMap, name: str) -> notation.Secret {
+    notation.Secret.new(env.get(name) ?? "")
+}
+
+priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError } {
+    let id = std.Uuid.v4() catch {
+        std.os.Errno { .. } => fail EngineError { message: "Notation could not get random bytes for this run. Check the system random number generator and retry." },
+    }
+    id.text()
+}
+
+pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs {
+    Progress, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock,
+} fails { EngineError } {
+    let execution: str = source_execution()?
+    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex(Map.new<str, str>())
+    defer drop_strings(move hashes)
+    let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = std.sync.Shared.new_mutex(Map.new<str, std.json.Value>())
+    defer drop_items(move items)
+    let approved: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
+    defer drop_approval(move approved)
+    let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = std.sync.Shared.new_mutex<Option<Infisical>>(.None)
+    defer drop_login(move auth)
+
+    fn prefetch(source: Source) fails { EngineError } {
+        let _ = read_op(items, approved, source, true) catch { problem => fail source.failure(problem) }
+    }
+
+    fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
+        try {
+            let key = secret_variable(env, "NOTATION_TRACK_KEY")
+            let track = source.field("track")
+            if track == "hmac" && key.is_empty() {
+                fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
+            }
+            let remote: Option<RemoteValue> = match source.kind {
+                .OnePassword => .Some(read_op(items, approved, source)?),
+                .Infisical => .Some(read_inf(inf_client(env, auth)?, source, execution)?),
+                .Env | .Dotenv => .None,
+            }
+            if remote is .Some(entry) {
+                if track.is_empty() { return Revision { text: entry.revision.clone() } }
+                return Revision { text: tracked(hashes, source, key, entry.value)? }
+            }
+            if source.params.contains("version") {
+                let version = source.field("version")
+                if source.kind != .Env || version.trim().is_empty() || !track.is_empty() {
+                    fail EngineError { message: "The version is invalid. Give an environment variable a nonblank version or choose a tracking method. Omit version for other sources." }
+                }
+                return Revision { text: version.clone() }
+            }
+            if track.is_empty() { return Revision { text: execution.clone() } }
+            let .Some(value) = source.local(env)? else {
+                let message = source.unset()
+                let text = previous ?? fail EngineError { message: message.clone() }
+                return Revision { text: text.clone(), warnings: ["Resource '${source.id}' uses ${source.address()}. $message Notation kept the recorded revision without checking the value."] }
+            }
+            Revision { text: tracked(hashes, source, key, value)? }
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+
+    fn load(source: Source, revision: str) -> notation.Secret fails { EngineError } {
+        try {
+            let key = secret_variable(env, "NOTATION_TRACK_KEY")
+            let value = match source.kind {
+                .OnePassword => {
+                    let entry = read_op(items, approved, source)?
+                    if source.field("track").is_empty() && entry.revision != revision {
+                        fail EngineError { message: "The 1Password item changed during deployment. Check the item and run deploy again." }
+                    }
+                    entry.value.clone()
+                },
+                .Infisical => read_inf(inf_client(env, auth)?, source, execution, revision)?.value,
+                .Env | .Dotenv => source.local(env)? ?? fail EngineError { message: source.unset() },
+            }
+            if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
+            if !source.field("track").is_empty() && tracked(hashes, source, key, value)? != revision {
+                fail EngineError { message: "The value changed during deployment. Check who is updating it and run deploy again." }
+            }
+            value
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+    fn write(
+        source: Source, overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
+    ) -> Decision fails { EngineError } {
+        try {
+            if overwrite && source.kind != .Dotenv {
+                fail EngineError { message: "Only dotenv can overwrite an existing credential. Use an initial value for this destination." }
+            }
+            match source.kind {
+                .Dotenv => write_dotenv(source.field("path"), source.field("key"), overwrite) { load() }?,
+                .OnePassword => write_op(op_reference(source.field("reference"))?) { load() }?,
+                .Infisical => write_inf(inf_client(env, auth)?, source) { load() }?,
+                .Env => fail read_only(source),
+            }
+        } catch {
+            problem => fail source.failure(problem),
+        }
+    }
+}

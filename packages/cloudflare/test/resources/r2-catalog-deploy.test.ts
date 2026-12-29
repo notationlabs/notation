@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -18,7 +15,6 @@ const BucketName = "shop--dev--lake";
 
 type Catalog = { active: boolean; token?: string; hasNamespace?: boolean };
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let bucketExists: boolean;
 let catalog: Catalog | undefined;
@@ -28,13 +24,12 @@ let executions: number;
 const setToken = (value: string) =>
   sourceValues.set("CATALOG_TOKEN", { value, revision: randomUUID() });
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-catalog-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   bucketExists = false;
   catalog = undefined;
@@ -99,9 +94,8 @@ function answerCatalog(action: string, body: unknown) {
   });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   sourceValues.clear();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();

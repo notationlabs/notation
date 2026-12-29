@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import * as v from "valibot";
 import {
   afterEach,
@@ -35,7 +32,6 @@ const registry = createResourceRegistry([KVNamespace, KVJsonValue]);
 
 const keyNotFound = () => fail(404, 10009, "get: 'key not found'");
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 // The stored text of each key in the namespace ns1.
 let values: Map<string, string>;
@@ -127,14 +123,13 @@ const twoContributions: Declare = (namespace) => {
   flags.contribute({ features: { uploads: true }, limits: { uploadMb: 50 } });
 };
 
-beforeEach(async () => {
+beforeEach(() => {
   calls.length = 0;
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-kv-json-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   values = new Map();
   fakeKV();
@@ -144,7 +139,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   runtime.close();
-  await rm(directory, { recursive: true, force: true });
 });
 
 describe("kvJson()", () => {

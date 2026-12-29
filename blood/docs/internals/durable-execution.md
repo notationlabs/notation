@@ -32,9 +32,9 @@ priv fn with_lock(body: () -> () fails E) needs { State, std.tasks.Tasks } fails
 }
 ```
 
-When `State.lock()` returns a renewal duration (15 seconds for local SQLite), `with_lock()` spawns `maintain_lease()` inside a structured `scope`. The inner `defer` cancels and joins the renewal task before `State.unlock()` runs so a background tick can never race with lease release. If a heartbeat fails, `maintain_lease()` retries on the next tick.
+When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared state), `with_lock()` spawns `maintain_lease()` inside a structured `scope`. The inner `defer` cancels and joins the renewal task before `State.unlock()` runs so a background tick can never race with lease release. If a heartbeat fails, `maintain_lease()` retries on the next tick.
 
-`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads a fresh snapshot from `State.records()` so retired instances are deleted only after every dependent has switched away.
+`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, checks [replacement credentials](./secrets-engine.md), builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads the updated [record cache](./state-store.md#state-service-and-record-format) so retired instances are deleted only after every dependent has switched away.
 
 `destroy_locked()` skips planning, runs `Cloud.prepare()` and `check_records()`, and passes `destroying: true` to `cleanup()`.
 
@@ -73,22 +73,22 @@ When `State.lock()` returns a renewal duration (15 seconds for local SQLite), `w
 
 Provider errors and `PlanError` return `Failed`, allowing independent branches to finish. State-store failures and lost leases set `EngineError.stop` to true, returning `Stopped` so Deploy stops issuing cloud mutations it cannot record.
 
-After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
+After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. A failed or blocked unit can still have running resources. `renew_values()` tries to update their credentials in place, keeping the rest of each record. If the last read or delete is unresolved, the provider forbids the update or the update fails, deploy emits `reconciler.credential.not-renewed`. A failed refresh blocks its readers. A repair that would rotate another credential stops and asks for another deploy. When a replacement deletes a blocking dependent, its turn in the repair pass recreates it. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
 
 ## State snapshots and single-resource apply
 
-`snapshot()` in `blood/packages/cli/recorded.blood` builds the `Evaluation.recorded_outputs` map before jobs start so replacements remain invisible to `~state` references throughout the deploy. It permits only outputs for which `stable_output()` is true. `finish_state_reads()` resolves any target marked `needs_read` up front because a target can depend on its own reader. Read errors turn that target into an `unread` entry that fails only readers referencing it; store failures stop the entire run.
+`snapshot()` in `blood/packages/cli/recorded.blood` builds the `Evaluation.recorded_outputs` map before jobs start so replacements remain invisible to `~state` references throughout the deploy. It permits only outputs for which `stable_output()` is true. `finish_state_reads()` resolves targets marked `needs_read` or `pending_delete` up front because a target can depend on its own reader. Read errors turn that target into an `unread` entry that fails only readers referencing it; store failures stop the entire run.
 
 Each call to `apply()` in `engine.blood` reconciles one resource through a loop:
 
 | Phase | Action |
 | :--- | :--- |
-| Resume and resolve | Runs `finish_read()` when `needs_read` is set, evaluates params, rejects `$$unknown`, and delegates sources |
+| Resume and resolve | Runs `finish_read()` when `needs_read` or `pending_delete` is set, evaluates params, rejects `$$unknown`, and delegates sources |
 | Validate and name | Checks params, preserves recorded names or generates `<prefix><app>--<stage>--<id>-<8 hex digits><ending>`, and calls `FrontEnd.check()` |
 | Create or decide | Calls `create()` for missing or creating records, then loops through `decide()` and `check_change()` |
 | Placeholder guard | Returns early on `Noop` or `Update` during pass one; rejects replace or recreate on pass two |
 | Metadata sync | Backfills missing outputs on `Noop` and writes the record if `depends_on`, `provider`, or `group` changed |
 
-On a `DeleteFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
+On a `CreateFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
 
 When `cleanup()` runs at the end of `deploy_locked()` or `destroy_locked()`, it filters out kept unregistered orphans, logs `reconciler.orphan-deletion.skipped` with their kept dependencies, builds `delete_jobs()`, and executes them through the same `run_jobs()` scheduler.

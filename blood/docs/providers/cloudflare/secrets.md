@@ -148,7 +148,9 @@ pub fn infra() needs { notation.cloudflare.Infra } {
 }
 ```
 
-Keep `.env` untracked and ignored by Git. Use `.InitialSecret(source)` instead of `.GenerateSecret` to copy an existing initial credential on first install. Both binding variants require `stateless: true` on `notation.App`.
+Keep `.env` untracked and ignored by Git. If installation stops after saving the value, retry with the same file. The writer reuses the saved value. Only `.GenerateSecret` can initialise a `.Deferred` writer. Give the writer a single binding.
+
+Use `.InitialSecret(source)` to copy an existing credential on first install. For both initial binding types the Worker inherits the secret during later code changes. If the serving version lacks the binding or its revision, restore the original version before retrying. To propagate changes from a source, use `.Secret(source)` with [change tracking](../../core/secrets.md#external-sources-change-tracking).
 
 ## Reference
 

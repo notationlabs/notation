@@ -2,6 +2,8 @@
 
 Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Moving from TypeScript](docs/core/moving-from-typescript.md) before moving an existing deployment.
 
+Upgrading an existing app? Read the [Blood release notes](CHANGELOG.md) before the first live plan, especially if you share state or use Cloudflare queues.
+
 ## Create an app
 
 Install Blood 0.0.23, a C compiler and Git. Then build the commands `notation` and `sim`, and create an app:
@@ -16,9 +18,9 @@ sim GET /todos
 notation plan
 ```
 
-`sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [quickstart](docs/core/quickstart.md) explains the files and deploys the app to AWS.
+`sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [AWS quickstart](docs/core/quickstart.md) explains the files. To build the Lambda for a live plan or deploy, install Clang and Zig. For a Worker, follow the [Cloudflare quickstart](docs/providers/cloudflare/overview.md#quickstart) in a fresh project with `wasm-ld` on your path.
 
-Blood apps don't need Node.js. Some [optional features](docs/cli/overview.md#nodejs-companion-features), such as the shared store and the dashboard, use the TypeScript packages.
+Blood apps don't need Node.js. Some [optional features](docs/cli/overview.md#nodejs-companion-features), such as JavaScript bundling and the dashboard, use the TypeScript packages.
 
 ## Work on this checkout
 
@@ -28,6 +30,7 @@ From the root of the repository, build the commands and try the orders example:
 blood pkg fetch
 mkdir -p blood/.out
 blood build notation.cli.main -o blood/.out/notation
+cp blood/notation-coordinator.mjs blood/.out/
 blood build notation.sim.main -o blood/.out/sim
 export PATH="$PWD/blood/.out:$PATH"
 cd blood/examples/orders

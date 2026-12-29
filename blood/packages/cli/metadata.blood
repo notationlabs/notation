@@ -77,15 +77,28 @@ priv struct LossRequest {
     priv params: Map<str, std.json.Value>
 }
 
-priv fn deletion_loss(kind: str, params: Map<str, std.json.Value>) -> str needs { Cloud } fails { PlanError } {
+priv fn deletion_loss(
+    kind: str, params: Map<str, std.json.Value>, pending: Option<std.json.Value> = .Some(notation.value(false)),
+) -> str needs { Cloud } fails { PlanError } {
     if is_source(kind) { return "" }
     let .Some(info) = Cloud.kind(kind, params) else { return "data (if any)" }
-    if !info.provider.is_empty() {
+    let varies = kind == "cloudflare/workers/WorkerScript"
+    let loss = if !info.provider.is_empty() {
         let answer = provider_check(LossRequest { kind: kind.clone(), params: params.clone() })?
-        let loss = notation.at(answer, "deletes")
-        if loss == notation.value(false) { return "" }
-        return loss.as_str() ?? fail PlanError { message: "Invalid deletes for $kind" }
+        varies = notation.at(answer, "varies") == notation.value(true)
+        let deletes = notation.at(answer, "deletes")
+        if deletes == notation.value(false) { "" } else {
+            deletes.as_str() ?? fail PlanError { message: "Invalid deletes for $kind" }
+        }
+    } else {
+        builtin_loss(kind, params)
     }
+    if !loss.is_empty() { return loss }
+    if pending is .Some(known) { return known.as_str() ?? "" }
+    if varies { "data (if any)" } else { "" }
+}
+
+priv fn builtin_loss(kind: str, params: Map<str, std.json.Value>) -> str {
     match kind {
         "aws/sqs/Queue" | "cloudflare/queues/Queue" => "messages",
         "aws/apiGateway/Api" => "URL",
@@ -107,34 +120,52 @@ priv fn deletion_loss(kind: str, params: Map<str, std.json.Value>) -> str needs 
 /// Object class of a Worker (TypeScript: copyLoss).
 priv fn copy_loss(record: Record, old: Option<Retired>) -> str needs { Cloud } fails { PlanError } {
     let params = record.params.clone()
-    let may_lose = record.may_lose()
+    let may_lose = record.possible_loss()
     if old is .Some(copy) {
         params = copy.params.clone()
         may_lose = copy.may_lose.clone()
     }
-    let loss = deletion_loss(record.kind, params)?
-    if loss.is_empty() { may_lose } else { loss }
+    deletion_loss(record.kind, params, may_lose)?
 }
 
-pub fn Record.may_lose(record: Record) -> str {
-    if record.pending_update is .Some(update) { update.deletes.clone() } else { "" }
+/// What an unfinished update can have added to the resource. `.None` means that
+/// v0.40 wrote the record, which kept only the fields of such an update.
+pub fn Record.possible_loss(record: Record) -> Option<std.json.Value> {
+    if record.pending_update is .Some(update) { update.deletes.clone() } else { .Some(notation.value(false)) }
+}
+
+/// The `deletes` to record before an update that sends `params`.
+priv fn pending_loss(record: Record, params: Map<str, std.json.Value>) -> Option<std.json.Value> needs { Cloud } fails { EngineError } {
+    let loss = deletion_loss(record.kind, params) catch { PlanError { message } => fail EngineError { message } }
+    if loss.is_empty() { record.possible_loss() } else { .Some(notation.value(loss)) }
+}
+
+priv fn record_indexes(records: Vec<Record>) -> Map<str, u64> {
+    let indexes: Map<str, u64> = Map.new()
+    for i in 0..records.len() { indexes.insert(records[i].id.clone(), i) }
+    indexes
 }
 
 priv fn finish_plan(
     move nodes: Vec<PlanNode>, records: Vec<Record>, wanted: notation.Manifest, options: DeployOptions,
 ) -> Plan needs { Cloud, std.sys.Clock } fails { PlanError } {
+    let declarations: Map<str, u64> = Map.new()
+    for i in 0..wanted.resources.len() { declarations.insert(wanted.resources[i].id.clone(), i) }
+    let saved = record_indexes(records)
     for node in mut nodes {
-        node.group = resource_group(wanted, node.id, records)
+        let declared = declarations.get_cloned(node.id)
+        let previous = saved.get_cloned(node.id)
+        if declared is .Some(i) { node.group = group_id(wanted.resources[i].group) }
+        if node.group.is_none() && previous is .Some(i) { node.group = group_id(records[i].group) }
         if node.decision.replaces() || node.decision == .DeleteOrphan || node.decision == .DeleteRetired {
-            let loss = if record_of(records, node.id) is .Some(record) {
+            let loss = if previous is .Some(index) {
+                let record = records[index]
                 copy_loss(record, if node.retired_index is .Some(i) { record.retired.get_cloned(i) } else { .None })?
             } else { deletion_loss(node.kind, node.params)? }
             node.deletes = .Some(if loss.is_empty() { notation.value(false) } else { notation.value(loss) })
         }
         let fields = sensitive_fields(node.kind, node.params)
-        if wanted.resources.find({ r => r.id == node.id }) is .Some(resource) {
-            protect_refs(mut fields, resource, wanted)
-        }
+        if declared is .Some(i) { protect_refs(mut fields, wanted.resources[i], wanted) }
         if node.diff is .Some(diff) { node.diff = .Some(display_diff(diff, fields)) }
         node.params = if Cloud.kind(node.kind, node.params).is_none() && !is_source(node.kind) {
             Map.new()
@@ -143,21 +174,37 @@ priv fn finish_plan(
     Plan { created_at: now(), nodes: move nodes, urls: saved_urls(records), missing_store: options.missing_store.clone() }
 }
 
-priv fn destruction(wanted: notation.Manifest, records: Vec<Record>, options: DeployOptions) -> Plan needs {
+/// The records in `keep` are in another AWS account or region. Destroy leaves
+/// them, except for the retired instances at the listed indexes.
+priv fn destruction(
+    wanted: notation.Manifest, records: Vec<Record>, options: DeployOptions, keep: Map<str, Vec<u64>> = Map.new(),
+) -> Plan needs {
     Cloud, std.sys.Clock
 } fails { PlanError, EngineError } {
-    Cloud.prepare(records)?
+    let local = [record.clone() for record in records if !keep.contains(record.id)]
+    Cloud.prepare(records, checked_aws(options.accounts))?
     check_records(records)?
-    let pending = sweep(records, Set.new(), true, wanted)?
+    check_record_classes(local, wanted)?
+    let pending = sweep(local, Set.new(), true, wanted)?
     let nodes: Vec<PlanNode> = []
     for record in pending.order {
-        let keep = pending.kept.contains(record.id)
-        if !keep { plan_retired(record, mut nodes)? }
+        let stays = pending.kept.contains(record.id)
+        if !stays { plan_retired(record, mut nodes)? }
         nodes.push(PlanNode {
             id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone(),
             depends_on: record.depends_on.clone() ?? [], replace_fields: [], replace_order: .None, diff: .None,
-            decision: if keep { .KeepOrphan } else { .DeleteOrphan },
+            decision: if stays { .KeepOrphan } else { .DeleteOrphan },
         })
+    }
+    for record in records {
+        for index in keep.get_cloned(record.id) ?? [] {
+            let old = record.retired[index]
+            nodes.push(PlanNode {
+                id: record.id.clone(), kind: record.kind.clone(), params: old.params.clone(),
+                depends_on: old.depends_on.clone(), replace_fields: [], replace_order: .None, diff: .None,
+                decision: .DeleteRetired, retired_at: .Some(old.retired_at.clone()), retired_index: .Some(index),
+            })
+        }
     }
     finish_plan(move nodes, records, wanted, options)?
 }

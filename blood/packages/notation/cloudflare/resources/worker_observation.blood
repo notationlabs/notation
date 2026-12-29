@@ -1,0 +1,116 @@
+namespace notation.cloudflare.worker_script
+
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.stateless.ts
+
+priv fn owned(i: notation.Instance, identity: notation.Identity) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    if !notation.cloudflare.valid_dns_label(identity.name) || identity.name.len() > 63
+        || identity.name != i.text("ScriptName") || identity.owner.trim().is_empty() {
+        fail .Refused("The Worker name '${identity.name}' or its owner does not match the deployment. Set a valid DNS label and the original owner in identity.")
+    }
+    let request = notation.cloudflare.Call { path: path(i, "workers")? }
+    let worker = notation.cloudflare.ask(request) catch {
+        notation.cloudflare.Failure { fault, code } => {
+            if code == "10007" && fault is .NotFound(_) { return .Null }
+            fail fault
+        },
+    }
+    let tags = notation.items(notation.at(worker, "tags"))
+    let owners = [tag.clone() for tag in tags if (tag.as_str() ?? "").starts_with("notation:owner:")]
+    if owners.len() != 1 || owners[0].as_str() != .Some("notation:owner:${identity.owner}") {
+        fail .Refused("Worker '${identity.name}' does not have exactly one owner tag matching 'notation:owner:${identity.owner}'. Check the account and owner or choose an unused Worker name.")
+    }
+    worker
+}
+
+priv fn check_empty(worker: std.json.Value, identity: notation.Identity) fails { notation.Fault } {
+    if identity.service is .Some(service) {
+        if notation.cloudflare.worker_subdomain.enabled(worker) || !notation.items(notation.at(worker, "tags")).contains(notation.value("notation:service:$service")) {
+            fail .Refused("Worker '${identity.name}' has no deployment and either serves a route or lacks 'notation:service:$service'. Check its tags and route in Cloudflare before resuming installation.")
+        }
+    }
+}
+
+priv fn latest(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let live = deployments(i)?
+    let list = notation.at(live, "deployments")
+    if !list.is_array() { fail .Refused("Cloudflare returned no deployment list. Check the Worker’s deployments and the token’s Workers Scripts permissions before retrying.") }
+    check_rollout(i, live)?
+    let id = serving(live)
+    if id.is_empty() && !notation.items(list).is_empty() { fail .Refused("No version serves all traffic. Finish or cancel the rollout in Cloudflare before deploying.") }
+    id
+}
+
+priv fn newest(i: notation.Instance) -> str needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let versions = notation.cloudflare.api(notation.cloudflare.Call { path: "${path(i, "workers")?}/versions" })?
+    if !versions.is_array() { fail .Refused("Cloudflare returned no version list. Check Workers Scripts read access and retry after the current upload finishes.") }
+    let list = notation.items(versions)
+    if list.is_empty() { return "" }
+    let id = field(list[0], "id")
+    if id.is_empty() { fail .Refused("The newest upload has no version ID. Check the newest version in Cloudflare before retrying.") }
+    id
+}
+
+priv enum Await {
+    Existing
+    Created
+    Id(str)
+    Tag(str)
+}
+
+priv fn observe(
+    i: notation.Instance, worker: std.json.Value, identity: notation.Identity, expected: Await, elapsed: u64,
+) -> Option<std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let id = latest(i)?
+    let upload = newest(i)?
+    if id.is_empty() && upload.is_empty() {
+        check_empty(worker, identity)?
+        // After a crash the two lists can both be empty for up to 14.3 seconds.
+        if expected is .Created || (expected is .Existing && elapsed >= 20) { return .Some(.Null) }
+        return .None
+    }
+    if id.is_empty() || upload != id { return .None }
+    if expected is .Id(want) && want != id { return .None }
+    let version = notation.cloudflare.api(notation.cloudflare.Call {
+        path: "${path(i, "workers")?}/versions/${notation.cloudflare.segment(id)?}?include=modules",
+    })?
+    if field(version, "id") != id { fail .Refused("Cloudflare returned a different version when reading '$id'. Wait for the current rollout to finish and deploy again.") }
+    if expected is .Tag(tag) && field(version.get("annotations") ?? .Null, "workers/tag") != tag {
+        return .None
+    }
+    .Some(version)
+}
+
+priv fn observe_until(
+    i: notation.Instance, worker: std.json.Value, identity: notation.Identity, expected: Await,
+) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
+    for second in 0..=60 {
+        if second > 0 { notation.cloudflare.Client.wait(1000) }
+        let seen = observe(i, worker, identity, expected, second) catch {
+            notation.Fault.NotFound(_) => continue,
+            _ => ?,
+        }
+        if seen is .Some(version) { return version.clone() }
+    }
+    let target = match expected {
+        .Id(id) => "version '$id'",
+        .Tag(tag) => "upload with tag '$tag' after losing the publication reply",
+        .Existing | .Created => "the current deployment",
+    }
+    fail .Refused("Notation could not confirm $target for Worker '${identity.name}'. Compare the newest upload with the version serving all traffic in Cloudflare. Let any other deploy finish before retrying.")
+}
+
+pub struct Inspection {
+    pub serving: Serving
+    pub worker: std.json.Value
+    priv wanted: Desired
+}
+
+pub fn inspect(
+    i: notation.Instance, identity: notation.Identity, code: Vec<u8>, secrets: Revisions,
+) -> Inspection needs { notation.cloudflare.Client } fails { notation.Fault } {
+    let wanted = desired(i, code, secrets)?
+    let worker = owned(i, identity)?
+    let version = if worker.is_null() { std.json.Value.Null } else { observe_until(i, worker, identity, .Existing)? }
+    let serving = if version.is_null() { Serving {} } else { compare(i, wanted, secrets, version)? }
+    Inspection { serving, worker, wanted }
+}

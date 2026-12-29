@@ -12,6 +12,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/api/errors";
+import { cloudflare, CloudflareApiError, segment } from "src/api/client";
 import { kv } from "src/api/kv";
 import type { KVNamespaceInstance } from "./kv-namespace";
 
@@ -275,16 +276,24 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
             throw new Error(keyTakenMessage(className, params));
           }
           try {
-            await kv.putValue(putRequest(params, text));
+            // The generated client retries a 429 inside PUT, skipping keyExists.
+            const { AccountId, NamespaceId, Key } = params;
+            const body = new FormData();
+            body.append("value", new Blob([text]));
+            await cloudflare(
+              "PUT",
+              `/accounts/${segment(AccountId)}/storage/kv/namespaces/${segment(NamespaceId)}/values/${segment(Key)}`,
+              body,
+            );
           } catch (error) {
-            const known = matchError(error, kv.putValue);
             if (
-              known?.kind === "not found" &&
-              known.code === NAMESPACE_NOT_FOUND
+              error instanceof CloudflareApiError &&
+              error.status === 404 &&
+              error.hasCode(Number(NAMESPACE_NOT_FOUND))
             ) {
               throw new NamespaceNotFound(undefined, { cause: error });
             }
-            throw mapToStandardCreateError(error, { known });
+            throw mapToStandardCreateError(error);
           }
           written = true;
         }

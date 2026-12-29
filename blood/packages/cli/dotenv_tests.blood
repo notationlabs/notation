@@ -1,0 +1,65 @@
+namespace notation.cli
+
+test "dotenv preserves quoted whitespace, comments, escapes and multiline values" {
+    let fields = parse_dotenv(" # ignore\nexport A = ' # ' #x\r\nB=\"a\\nb\nc\"\nC=first\nC=last#z\nEMPTY=\nD=`x`")
+    assert fields.get_cloned("A") == .Some(" # ")
+    assert fields.get_cloned("B") == .Some("a\nb\nc")
+    assert fields.get_cloned("C") == .Some("last")
+    assert fields.get_cloned("EMPTY") == .Some("")
+    assert fields.get_cloned("D") == .Some("x")
+}
+
+test "dotenv edits round trip without changing other keys" {
+    assert edit_dotenv("A=1\r\nexport B='2'\r\n", "B", " #3 ")? == "A=1\r\nB=' #3 '\r\n"
+    assert edit_dotenv("A=1", "B", "new")? == "A=1\nB=new\n"
+    assert (try edit_dotenv("A=2\nA=3", "A", "x")).is_err()
+    assert (try edit_dotenv("A='x\ny'", "A", "x")).is_err()
+    assert (try edit_dotenv("", "KEY", "x\nY=1")).is_err()
+}
+
+test "dotenv refuses an unignored destination without loading its input" {
+    provide { std.sys.Host, SilentProgress } {
+        let temp = std.r#test.TempDir.with_prefix("env")?
+        defer (move temp).close_quiet()
+        let path = "${temp.path()}/.env"
+        let result = try write_dotenv(path, "KEY", false) {
+            assert false
+            .Ok(notation.Secret.new("unreachable"))
+        }
+        assert result.is_err()
+        assert !std.sys.Fs.exists(path)?
+        assert !std.sys.Fs.exists("$path.notation-lock")?
+    }
+}
+
+@derive(std.Json)
+priv struct DotenvCase {
+    priv text: str
+    priv fields: Map<str, str>
+}
+
+test "dotenv matches Node parseEnv on generated files" {
+    provide { std.sys.Host } {
+        let script = "blood/test/dotenv-cases.mjs"
+        for up in ["", "../", "../../", "../../../"] {
+            if !std.sys.Fs.exists("$up$script")? { continue }
+            let command = std.sys.command("node")
+            command.args = ["$up$script"]
+            let output = std.sys.Process.run(command)?
+            let cases = std.json.decode<Vec<DotenvCase>>(output.stdout)?
+            assert cases.len() == 20480
+            let differences: u64 = 0
+            for sample in cases {
+                let fields = parse_dotenv(sample.text)
+                if fields == sample.fields { continue }
+                differences += 1
+                if differences <= 12 {
+                    std.sys.Stdio.eprintln("Node ${std.json.encode(sample)} Blood ${std.json.encode(fields)}")
+                }
+            }
+            if differences > 0 { std.test.fail_msg("$differences of ${cases.len()} dotenv files differ") }
+            return
+        }
+        std.test.fail_msg("Missing $script")
+    }
+}

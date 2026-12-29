@@ -12,7 +12,12 @@ import {
   standardError,
   type StandardErrorOptions,
 } from "@notation/resource";
-import { isRateLimited, type CloudflareErrorItem } from "src/api/client";
+import {
+  CloudflareApiError,
+  CloudflareApiNetworkError,
+  isRateLimited,
+  type CloudflareErrorItem,
+} from "src/api/client";
 
 const RATE_LIMIT_RETRY_MS = 5_000;
 
@@ -106,6 +111,8 @@ function outcomeUnknown(error: unknown): boolean {
   ) {
     return false;
   }
+  if (error instanceof CloudflareApiNetworkError) return true;
+  if (error instanceof CloudflareApiError) return error.status >= 500;
   const metadata = errorMetadata(error);
   if (!metadata) return false;
   return metadata.status === undefined || metadata.status >= 500;

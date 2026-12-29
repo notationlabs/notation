@@ -62,6 +62,7 @@ export type PersistedResourceState = Pick<
   | "lastOperationAt"
   | "recentUpdates"
   | "pendingUpdate"
+  | "pendingDelete"
   | "needsRead"
   | "urls"
 > & {
@@ -119,6 +120,9 @@ export type PersistStage =
   | "creating"
   | "created"
   | "updating"
+  | "deleting"
+  // The delete failed, and the resource is still there.
+  | "not-deleted"
   | "observed"
   | "taken-over"
   | "restored"
@@ -201,6 +205,8 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    * holds the remote's values.
    */
   observedOutput?: Record<string, unknown>;
+  /** The config to record, when it is not the resource's own. */
+  config?: Record<string, DurableValue>;
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;
@@ -208,10 +214,17 @@ export type UpdateResourceParams = ResolvedResourceParams & {
 
 export type DeleteResourceParams = ResourceOperationBaseParams & {
   remove: RemoveState;
+  /**
+   * Runs after an explicit refusal and a read that found the instance,
+   * before the operation rethrows the refusal.
+   */
+  keep?: () => AsyncGenerator<unknown, void, unknown>;
+  /** The params in the record, which the read after a failed delete gets. */
+  recordedParams: Record<string, unknown>;
   /** Passed to the resource's `delete`. */
   deletion?: ResourceDeletion;
-  /** Set when the record is a "creating" record: its params. */
-  creatingParams?: Record<string, unknown>;
+  /** Set when the record is a "creating" record. */
+  creating?: boolean;
 };
 
 export function getErrorDetails(
@@ -272,11 +285,7 @@ export type OperationEventParams = ResourceOperationBaseParams &
   Partial<
     Pick<
       UpdateResourceParams & DeleteResourceParams,
-      | "resourceParams"
-      | "recordedParams"
-      | "persistedOutput"
-      | "observedOutput"
-      | "creatingParams"
+      "resourceParams" | "recordedParams" | "persistedOutput" | "observedOutput"
     >
   >;
 
@@ -288,6 +297,5 @@ export function operationScrubber(params: OperationEventParams) {
     params.recordedParams,
     params.persistedOutput,
     params.observedOutput,
-    params.creatingParams,
   );
 }

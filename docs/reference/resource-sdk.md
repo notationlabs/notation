@@ -66,7 +66,7 @@ Each metadata field controls a specific reconciler behaviour:
 | `readLag` | How many seconds after an update `read` can still return the old values. `plan` and `deploy` ignore an old value for that time, instead of reporting drift. Pass a function if it differs by field |
 | `blocksDeleteOf` | Dependency types this resource must delete before and recreate after during delete-first replacement |
 | `deleteTakesDependents` | Passes `{ dependents }` as the fourth argument to `delete` |
-| `replaceCreatesFirst` | Replaces create-first without `physicalName` when each creation yields a distinct key |
+| `replaceCreatesFirst` | Allows create-first when a parameter forces replacement. Set this only if that change yields a distinct key. See [Physical names](./physical-names.md). |
 | `readLagsCreate` | Retries `ResourceNotFoundError` from post-create `read` calls for eventually consistent providers |
 
 `provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false`. With `readLagsCreate`, deploy repeats the read every 2 seconds while the provider reports the resource as not found, up to 30 reads by default (about a minute).
@@ -530,6 +530,17 @@ export type RejectChangeContext = {
 ```
 
 `desired` is `undefined` when the resource was removed from code. Return an error message to block the change or `undefined` to allow it; operators can bypass `rejectChange` with `--override-loss-protection <id>` when `context.requested` is `true` (see [CLI Flags](./cli-flags.md)).
+
+### `beforeChange()`
+
+In a stateful operation, call `beforeChange()` immediately before each request that changes the provider, including retries. If another run took the deployment lock, the check throws. The engine checks global `fetch` calls automatically except for GET and HEAD. It rejects automatic redirects on guarded writes. If you handle a redirect manually, check the destination and send the next request through the guard too.
+
+```ts [@notation/resource]
+export function beforeChange(): Promise<void>;
+export function changeSignal(): AbortSignal | undefined;
+```
+
+If an SDK retries internally, pass it the signal from `changeSignal()` after the check. When available, this signal aborts if the run loses the lock or the last confirmation gets too old. A provider can still complete a request it already received.
 
 ## Operation errors
 

@@ -7,19 +7,14 @@ import {
 } from "commander";
 import { existsSync } from "node:fs";
 import { version } from "../package.json";
+import { awsCredentials } from "./aws-credentials";
 import { CliError, ExitCode, withoutChanges } from "./cli-error";
 import { compile } from "./compile";
 import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
 import { deploy, parseOverrides } from "./deploy";
 import { destroy } from "./destroy";
-import {
-  graph,
-  buildFiles,
-  sources,
-  bloodStateless,
-  bloodGraph,
-} from "./graph";
+import { graph, buildFiles, bloodStateless, bloodGraph } from "./graph";
 import { plan } from "./plan";
 import { resolveOutputMode } from "./output";
 import { formatHelp, recoveryOptions } from "./help";
@@ -31,7 +26,7 @@ import { editDistance } from "./edit-distance";
 import { status } from "./status";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
-import { connectState, deployStateStore } from "./state";
+import { accessState, deployStateStore } from "./state";
 import { bloodDashboard, dashboard } from "./dashboard";
 import {
   NodeDurableRuntime,
@@ -52,6 +47,11 @@ process.setSourceMapsEnabled(true);
 const configOption = ["--config <path>", "Config file to use"] as const;
 const stageOption = ["--stage <stage>", "Stage to use"] as const;
 const jsonOption = ["--json", "Print an event as JSON on each line"] as const;
+const confirmTargetOption = () =>
+  new Option(
+    "--confirm-target <account/region>",
+    "Confirm the AWS account and region of resources whose state doesn't say, such as 123456789012/eu-west-2",
+  ).helpGroup(recoveryOptions);
 const collect = (value: string, previous: string[] = []) => [
   ...previous,
   value,
@@ -117,6 +117,8 @@ program
     await compile(resolveBuild(project));
   });
 
+program.command("aws-credentials", { hidden: true }).action(awsCredentials);
+
 program
   .command("dashboard")
   .addOption(new Option("--app <name>").hideHelp())
@@ -147,6 +149,7 @@ program
 
 program
   .command("deploy")
+  .addOption(new Option("--blood-cli <executable>").hideHelp())
   .addOption(new Option("--blood-manifest").hideHelp())
   .addOption(new Option("--via-blood").hideHelp())
   .option(...configOption)
@@ -169,6 +172,7 @@ program
   .addOption(replaceOption("@hash"))
   .addOption(overrideLossProtectionOption())
   .addOption(credentialOption("@hash"))
+  .addOption(confirmTargetOption())
   .addOption(concurrencyOption())
   .action(async (options) => {
     const deployment = await loadDeployment(options);
@@ -180,6 +184,7 @@ program
       verbose: options.verbose,
       driftDetection: options.driftDetection,
       concurrency: options.concurrency,
+      confirmTarget: options.confirmTarget,
       overrides: parseOverrides(options),
       config: options.config,
       viaBlood: options.viaBlood,
@@ -192,16 +197,15 @@ const stateCommand = program
   .helpCommand(false);
 
 stateCommand
-  .command("connect", { hidden: true })
+  .command("access", { hidden: true })
   .option(...configOption)
   .requiredOption("--app <name>")
   .requiredOption("--stage <stage>")
   .option("--url <origin>")
   .option("--store <name>")
-  .option("--blood-state <descriptor>")
   .option("--deploy")
   .option("--find")
-  .action(connectState);
+  .action(accessState);
 
 stateCommand
   .command("deploy")
@@ -251,6 +255,7 @@ program
   .option(...stageOption)
   .summary("Delete your app")
   .description("Delete your app. Lists everything and asks first.")
+  .addOption(confirmTargetOption())
   .option(...jsonOption)
   .addOption(prettyOption())
   .addOption(concurrencyOption())
@@ -262,6 +267,7 @@ program
     await destroy(deployment, {
       output: resolveOutputMode(options),
       concurrency: options.concurrency,
+      confirmTarget: options.confirmTarget,
       yes: options.yes,
       approve: options.approve,
       config: options.config,
@@ -272,7 +278,6 @@ program
 program
   .command("graph", { hidden: true })
   .addOption(new Option("--files").hideHelp())
-  .addOption(new Option("--sources").hideHelp())
   .addOption(new Option("--blood-accounts <providers>").hideHelp())
   .addOption(
     new Option("--providers <mode>").choices(["plan", "apply"]).hideHelp(),
@@ -290,10 +295,6 @@ program
     if (options.bloodAccounts) {
       const { bloodAccounts } = await import("./blood-accounts");
       await bloodAccounts(JSON.parse(options.bloodAccounts));
-      return;
-    }
-    if (options.sources) {
-      await sources();
       return;
     }
     if (options.files) {
@@ -331,6 +332,7 @@ program
   .addOption(replaceOption("[@hash]"))
   .addOption(overrideLossProtectionOption())
   .addOption(credentialOption("[@hash]"))
+  .addOption(confirmTargetOption())
   .action(async (options) => {
     const deployment = await loadDeployment(options);
     if (deployment.state === false) {
@@ -338,6 +340,7 @@ program
     }
     await plan(deployment, {
       output: resolveOutputMode(options),
+      confirmTarget: options.confirmTarget,
       overrides: parseOverrides(options),
       config: options.config,
       viaBlood: options.viaBlood,
@@ -398,6 +401,7 @@ async function projectStore(options: { stage?: string; config?: string }) {
 
 async function loadDeployment(options: {
   bloodManifest?: boolean;
+  bloodCli?: string;
   stage?: string;
   config?: string;
 }) {
@@ -405,7 +409,9 @@ async function loadDeployment(options: {
     if (options.config) {
       throw new CliError("A Blood manifest supplies its own config");
     }
-    return withoutChanges(() => bloodDeployment(options.stage));
+    return withoutChanges(() =>
+      bloodDeployment(options.stage, options.bloodCli),
+    );
   }
   const project = await load(options);
   return withoutChanges(() =>

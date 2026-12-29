@@ -7,8 +7,37 @@ namespace notation.cli
 /// name could match any earlier one, so its write waits for all of them.
 priv struct SettingChanges {
     priv field: str
+    priv targets: Map<str, str> = Map.new()
+    priv unassigned: Set<str> = Set.new()
     priv last: Map<str, u64> = Map.new()
+    priv refs: Map<str, u64> = Map.new()
     priv computed: Option<u64> = .None
+}
+
+/// Only Cloudflare assigns queue and database IDs. Separate creates get
+/// distinct IDs, but two existing records can refer to the same target.
+priv fn assigned_ids(
+    field: str, owner_kind: str, wanted: notation.Manifest, by_id: Map<str, Record>,
+) -> SettingChanges {
+    let queue = SettingChanges { field: field.clone() }
+    for resource in wanted.resources {
+        if resource.kind != owner_kind { continue }
+        if by_id.get_view(resource.id) is .Some(record) && record.last_operation != .Creating
+            && record.output.get_view(field) is .Some(value) && value.as_str() is .Some(id) {
+            queue.targets.insert(resource.id.clone(), id.clone())
+        } else {
+            queue.unassigned.insert(resource.id.clone())
+        }
+    }
+    queue
+}
+
+priv fn wait_for_settings(mut job: Job, index: u64, changes: Map<str, u64>) {
+    for key in changes.keys_view() {
+        if changes.get_cloned(key) is .Some(earlier) && earlier != index {
+            wait_for_job(mut job, earlier, false)
+        }
+    }
 }
 
 priv fn SettingChanges.chain(
@@ -17,20 +46,32 @@ priv fn SettingChanges.chain(
     if queue.computed is .Some(earlier) && earlier != index {
         wait_for_job(mut job, earlier, false)
     }
-    let .Some(name) = (params.get_cloned(queue.field) ?? .Null).as_str() else {
-        for name in queue.last.keys_view() {
-            if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
+    let value = params.get_cloned(queue.field) ?? .Null
+    let target = value.as_str()
+    if value.get_view("$$output") is .Some(ref) && notation.at(ref, "name").as_str() == .Some(queue.field.clone()) {
+        let owner = notation.at(ref, "resource").as_str() ?? ""
+        if queue.unassigned.contains(owner) {
+            wait_for_settings(mut job, index, queue.last)
+            if queue.refs.get_cloned(owner) is .Some(earlier) && earlier != index {
                 wait_for_job(mut job, earlier, false)
             }
+            queue.refs.insert(owner, index)
+            return
         }
-        queue.last = Map.new()
-        queue.computed = .Some(index)
+        target = queue.targets.get_cloned(owner)
+    }
+    wait_for_settings(mut job, index, queue.refs)
+    if target is .Some(name) {
+        if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
+            wait_for_job(mut job, earlier, false)
+        }
+        queue.last.insert(name, index)
         return
     }
-    if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
-        wait_for_job(mut job, earlier, false)
-    }
-    queue.last.insert(name, index)
+    wait_for_settings(mut job, index, queue.last)
+    queue.last = Map.new()
+    queue.refs = Map.new()
+    queue.computed = .Some(index)
 }
 
 priv fn SettingChanges.previous(mut queue: SettingChanges, mut job: Job, index: u64, record: Record) {
@@ -43,10 +84,14 @@ priv fn SettingChanges.previous(mut queue: SettingChanges, mut job: Job, index: 
 priv fn apply_jobs(
     units: Vec<Unit>, wanted: notation.Manifest, records: Vec<Record>, blocked: Map<str, Vec<str>>,
 ) -> Vec<Job> needs { Cloud } fails { PlanError } {
+    let by_id: Map<str, Record> = Map.new()
+    for record in records {
+        by_id.insert(record.id.clone(), record.clone())
+    }
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
-    let queues = SettingChanges { field: "QueueId" }
-    let databases = SettingChanges { field: "DatabaseId" }
+    let queues = assigned_ids("QueueId", "cloudflare/queues/Queue", wanted, by_id)
+    let databases = assigned_ids("DatabaseId", "cloudflare/d1/D1Database", wanted, by_id)
     let buckets = SettingChanges { field: "BucketName" }
     let triggers = SettingChanges { field: "ScriptName" }
     let changes: Map<str, u64> = Map.new()
@@ -76,22 +121,22 @@ priv fn apply_jobs(
             }
             if bucket_setting(resource.kind) {
                 buckets.chain(mut job, i, resource.params)
-                if record_of(records, id) is .Some(old) {
+                if by_id.get_view(id) is .Some(old) {
                     buckets.previous(mut job, i, old)
                 }
             } else if resource.kind == "cloudflare/queues/QueueTags" || resource.kind == "cloudflare/queues/QueueConsumer" {
                 queues.chain(mut job, i, resource.params)
-                if record_of(records, id) is .Some(old) {
+                if by_id.get_view(id) is .Some(old) {
                     queues.previous(mut job, i, old)
                 }
             } else if resource.kind == "cloudflare/d1/D1DatabaseTags" {
                 databases.chain(mut job, i, resource.params)
-                if record_of(records, id) is .Some(old) {
+                if by_id.get_view(id) is .Some(old) {
                     databases.previous(mut job, i, old)
                 }
             } else if resource.kind == "cloudflare/workflows/WorkflowsScriptTriggers" {
                 triggers.chain(mut job, i, resource.params)
-                if record_of(records, id) is .Some(old) {
+                if by_id.get_view(id) is .Some(old) {
                     triggers.previous(mut job, i, old)
                 }
             }
@@ -131,7 +176,7 @@ priv fn apply_unit(
         if placeholder {
             resource.depends_on = first_edges(resource, unit.members)
         }
-        if apply(resource, wanted, options, first, false, false)? && placeholder {
+        if apply(resource, wanted, options, first)? && placeholder {
             created.insert(id.clone())
         }
         if rotate.get_cloned(id) is .Some(names) {
@@ -144,26 +189,20 @@ priv fn apply_unit(
     first.exclude = []
     for id in unit.placeholders {
         started = (unit.members.find_index({ name => name == id }) ?? 0) + 1
-        let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
+        let _ = apply(declaration(wanted, id)?, wanted, options, first, .Full(created.contains(id)))?
         applied(id)?
     }
 }
 
 priv fn applied(id: str) needs { State, Execution } fails { EngineError } {
-    if record_of(State.records()?, id) is .Some(record) && record.retired.is_empty() {
+    if State.record(id)? is .Some(record) && record.retired.is_empty() {
         Execution.done(id, "", "", [])
     }
 }
 
-/// Whether other resources can use the resource as its record describes it. The
-/// record isn't enough, because a delete whose reply was lost leaves it as it was.
-priv fn is_usable(record: Record) -> bool needs { Cloud, Progress } {
-    if record.last_operation == .Creating || record.pending_update.is_some() || record.needs_read { return false }
-    if record.category == "credential-source" { return true }
-    let kind = Cloud.kind(record.kind, record.params) ?? return false
-    if !kind.reads { return true }
-    let live = look(record.instance()) catch { EngineError { .. } => .None }
-    live.is_some()
+/// Whether other resources can use the resource as its record describes it.
+priv fn is_usable(record: Record) -> bool {
+    record.last_operation != .Creating && record.pending_update.is_none() && !record.awaiting_read()
 }
 
 /// A replacement first deletes what blocks it. If the replacement then fails,
@@ -185,7 +224,7 @@ priv fn restore_deleted(work: Work, i: u64, started: u64) -> Vec<str> needs { To
             ready = ready && record_of(records, parent) is .Some(record) && is_usable(record)
         }
         if !ready { continue }
-        let _ = apply(resource, wanted, options, current, false, false)?
+        let _ = apply(resource, wanted, options, current)?
         restored.push(id.clone())
     }
     restored

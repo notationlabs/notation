@@ -3,6 +3,18 @@ namespace notation.aws
 // TypeScript: the clients in @notation/blueprints-aws-*, and
 // packages/aws/src/resources/utils/{aws-clients,errors}.ts
 
+/// IAM has no region in its ARN, but it is global only within a partition.
+pub fn partition(home: str) -> str {
+    if home.starts_with("cn-") { return "aws-cn" }
+    if home.starts_with("us-gov-") { return "aws-us-gov" }
+    if home.starts_with("us-iso-") { return "aws-iso" }
+    if home.starts_with("us-isob-") { return "aws-iso-b" }
+    if home.starts_with("eu-isoe-") { return "aws-iso-e" }
+    if home.starts_with("us-isof-") { return "aws-iso-f" }
+    if home.starts_with("eusc-") { return "aws-eusc" }
+    "aws"
+}
+
 /// A call to an AWS API.
 pub struct Call {
     /// The service's name in the address and in the signature, such as `lambda`.
@@ -27,66 +39,28 @@ pub struct Answer {
 /// Sends calls to AWS.
 pub shareable service Client {
     fn aws_region() -> str
-    /// Fails only if there is no answer.
+    fn identity() -> Identity fails { notation.Fault } { caller_identity()? }
+    /// A failed credential check stops the call before it reaches the service.
     fn send(call: Call) -> Answer fails { notation.Fault }
     fn wait(milliseconds: u64)
 }
 
 /// curl signs each request with the credentials in its environment.
-pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, std.sys.Clock } {
-    let cache: std.sync.Shared<std.sync.Mutex<Option<Signing>>> = new_signing_cache()
+pub layer Client.Curl(move config: Settings): Client needs { notation.Lock, std.sys.Process, std.sys.Clock } {
+    let cache: std.sync.Shared<std.sync.Mutex<SigningCache>> = new_signing_cache()
     defer drop_signing_cache(move cache)
 
     fn aws_region() -> str {
         config.home.clone()
     }
 
+    fn identity() -> Identity fails { notation.Fault } {
+        let found = signing(config, cache, true)?
+        Identity { account: found.account.clone(), arn: found.arn.clone() }
+    }
+
     fn send(call: Call) -> Answer fails { notation.Fault } {
-        if config.home.is_empty() {
-            fail .Refused("Set AWS_REGION to the region to deploy to")
-        }
-        let identity = signing(config, cache)?
-        let home = config.home.clone()
-        // IAM has a single address, and its calls are signed for this region.
-        let global = call.service == "iam"
-        let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
-        let signed_for = if global { "us-east-1" } else { home }
-        let args: Vec<str> = [
-            "--disable", "--silent", "--show-error",
-            "--connect-timeout", "20",
-            "--max-time", "120",
-            "--request", call.method.clone(),
-            "--aws-sigv4", "aws:amz:$signed_for:${call.service}",
-            "--variable", "%AWS_ACCESS_KEY_ID",
-            "--variable", "%AWS_SECRET_ACCESS_KEY",
-            "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
-            "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
-        ]
-        if identity.session {
-            args.push("--variable")
-            args.push("%AWS_SESSION_TOKEN")
-            args.push("--expand-header")
-            args.push("x-amz-security-token: {{AWS_SESSION_TOKEN}}")
-        }
-        for header in call.headers {
-            args.push("--header")
-            args.push(header.clone())
-        }
-        if !call.body.is_empty() {
-            args.push("--data-binary")
-            args.push("@-")
-        }
-        // The AWS SDK escapes the path again when it signs. curl signs its
-        // URL as given. Send the original path and leave the query alone.
-        let uri = call.path.split("?")[0]
-        if uri.contains("%") {
-            args.push("--request-target")
-            args.push(call.path.clone())
-            args.push("https://$host${uri.replace("%", "%25")}${call.path[uri.len()..call.path.len()]}")
-        } else {
-            args.push("https://$host${call.path}")
-        }
-        read_answer(notation.run_curl(move args, call.body, move identity.env)?, host)?
+        curl_call(config.home, signing(config, cache, false)?, call)?
     }
 
     fn wait(milliseconds: u64) {
@@ -94,10 +68,57 @@ pub layer Client.Curl(move config: Settings): Client needs { std.sys.Process, st
     }
 }
 
+priv fn curl_call(home: str, move identity: Signing, call: Call) -> Answer needs {
+    notation.Lock, std.sys.Process, std.sys.Clock
+} fails { notation.Fault } {
+    // IAM has a single address, and its calls are signed for this region.
+    let global = call.service == "iam"
+    let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
+    let signed_for = if global { "us-east-1" } else { home }
+    let args: Vec<str> = [
+        "--disable", "--silent", "--show-error",
+        "--connect-timeout", "20",
+        "--max-time", "120",
+        "--request", call.method.clone(),
+        "--aws-sigv4", "aws:amz:$signed_for:${call.service}",
+        "--variable", "%AWS_ACCESS_KEY_ID",
+        "--variable", "%AWS_SECRET_ACCESS_KEY",
+        "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
+        "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
+    ]
+    if identity.session {
+        args.push("--variable")
+        args.push("%AWS_SESSION_TOKEN")
+        args.push("--expand-header")
+        args.push("x-amz-security-token: {{AWS_SESSION_TOKEN}}")
+    }
+    for header in call.headers {
+        args.push("--header")
+        args.push(header.clone())
+    }
+    if !call.body.is_empty() {
+        args.push("--data-binary")
+        args.push("@-")
+    }
+    // The AWS SDK escapes the path again when it signs. curl signs its
+    // URL as given. Send the original path and leave the query alone.
+    let uri = call.path.split("?")[0]
+    if uri.contains("%") {
+        args.push("--request-target")
+        args.push(call.path.clone())
+        args.push("https://$host${uri.replace("%", "%25")}${call.path[uri.len()..call.path.len()]}")
+    } else {
+        args.push("https://$host${call.path}")
+    }
+    if !call.query && call.method != "GET" {
+        notation.Lock.confirm()?
+    }
+    read_answer(notation.run_curl(move args, call.body, move identity.env)?, host)?
+}
+
 /// What `curl` got back. Its last line has the status and the error's name.
 priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notation.Fault } {
-    let end = output.stdout.rfind("\n") ?? 0
-    let last = output.stdout[end..output.stdout.len()].trim()
+    let (body, last) = notation.split_last_line(output.stdout)
     let words = last.split(" ")
     let status = std.num.parse_u64(words[0]) ?? 0
     let reason = output.stderr.trim()
@@ -106,7 +127,7 @@ priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notatio
     if status == 0 || !(output.status is .Code(0)) {
         // `curl` stops with 6 or 7 if it can't connect, so AWS got nothing.
         if output.status is .Code(6) | .Code(7) {
-            fail .Refused("could not connect to $host: $reason")
+            fail .Refused("curl could not connect to $host. Check AWS_REGION for this stage and your network connection, then retry.\n$reason")
         }
         fail .Unknown("$host didn't answer: $reason")
     }
@@ -114,20 +135,29 @@ priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notatio
         status,
         // The name can have more after it, as in `NotFound:http://...`.
         error: if words.len() > 1 { words[1].split(":")[0].clone() } else { "" },
-        body: output.stdout[0..end].clone(),
+        body: move body,
     }
 }
 
 /// The error names that mean the resource isn't there.
-priv fn is_not_found(name: str) -> bool {
+priv fn is_not_found(call: Call, status: u64, name: str, text: str) -> bool {
+    // SQS uses the same code when the caller may lack access.
+    if name == "QueueDoesNotExist" || name == "AWS.SimpleQueueService.NonExistentQueue" {
+        return call.service == "sqs" && status == 400 && text == "The specified queue does not exist."
+    }
     let names: Vec<str> = [
         "ResourceNotFoundException", "NoSuchEntity", "NoSuchEntityException", "NotFoundException",
-        "QueueDoesNotExist", "AWS.SimpleQueueService.NonExistentQueue",
     ]
     names.contains(name)
 }
 
-priv fn is_there_already(call: Call, name: str, text: str) -> bool {
+priv fn is_there_already(call: Call, status: u64, name: str, text: str) -> bool {
+    // API Gateway also reports conflicts for quotas and resources still in use.
+    if call.service == "apigateway" && name == "ConflictException" {
+        if call.method != "POST" || status != 409 { return false }
+        if call.path.ends_with("/stages") { return text == "Stage already exists" }
+        return call.path.ends_with("/routes") && text.starts_with("Route with key ") && text.ends_with(" already exists for this API")
+    }
     if name == "ResourceConflictException" && call.service == "lambda" {
         // A busy Lambda has the same error code as an existing function,
         // mapping or permission.
@@ -141,7 +171,12 @@ priv fn is_there_already(call: Call, name: str, text: str) -> bool {
 }
 
 /// The error names that mean the same call can succeed later.
-priv fn retry_delay(call: Call, name: str, text: str) -> Option<u64> {
+priv fn retry_delay(call: Call, status: u64, name: str, text: str) -> Option<u64> {
+    // The same conflict code also covers duplicates and resources still in use.
+    if call.service == "apigateway" && status == 409 && name == "ConflictException"
+        && text == "Unable to complete operation due to concurrent modification. Please try again later." {
+        return .Some(RETRY_AFTER_MS)
+    }
     if name == "QueueDeletedRecently" || name == "AWS.SimpleQueueService.QueueDeletedRecently" {
         return .Some(5000)
     }
@@ -195,16 +230,21 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         }
         let (name, text) = error_of(answer)
         let message = "$name: $text"
-        if is_not_found(name) {
+        if is_not_found(call, answer.status, name, text) {
             fail .NotFound(message)
         }
-        if is_there_already(call, name, text) {
+        if call.service == "sqs" && call.headers.contains("x-amz-target: AmazonSQS.GetQueueUrl")
+            && (name == "QueueDoesNotExist" || name == "AWS.SimpleQueueService.NonExistentQueue")
+            && text == "The specified queue does not exist or you do not have access to it." {
+            fail .Refused("$message Check the queue name, AWS region and sqs:GetQueueUrl permission.")
+        }
+        if is_there_already(call, answer.status, name, text) {
             fail .Exists(message)
         }
         if answer.status >= 500 && !call.query && call.method != "GET" {
             fail .Unknown(message)
         }
-        if retry_delay(call, name, text) is .Some(delay) {
+        if retry_delay(call, answer.status, name, text) is .Some(delay) {
             if tries < notation.MAX_OPERATION_ATTEMPTS {
                 Client.wait(delay)
                 continue
@@ -301,6 +341,29 @@ pub fn form_call(
         headers: ["content-type: application/x-www-form-urlencoded"],
         body: form,
     })?
+}
+
+/// Who the credentials belong to.
+pub fn identity() -> Identity needs { Client } fails { notation.Fault } {
+    Client.identity()?
+}
+
+priv fn caller_identity() -> Identity needs { Client } fails { notation.Fault } {
+    let xml = form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
+    let account = between(xml, "<Account>", "</Account>")
+    // Even a successful response must identify the caller before we bind a stage.
+    if account.len() != 12 { fail .Unknown("AWS STS did not return a valid account ID") }
+    for digit in account.chars() {
+        if digit < '0' || digit > '9' { fail .Unknown("AWS STS did not return a valid account ID") }
+    }
+    let arn = between(xml, "<Arn>", "</Arn>")
+    let caller = arn.split(":")
+    let home = Client.aws_region()
+    if caller.len() < 6 || caller[0] != "arn" || caller[5].is_empty()
+        || caller[1] != partition(home) || caller[4] != account {
+        fail .Unknown("AWS STS returned an inconsistent identity for $home.")
+    }
+    Identity { account: move account, arn: move arn }
 }
 
 priv fn parsed(body: str) -> std.json.Value {

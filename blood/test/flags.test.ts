@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { cloudflareError } from "./helpers/cloud";
 import { changes, engines, using } from "./helpers/checks";
 import { Project, type RunOptions } from "./helpers/project";
 
@@ -35,6 +36,9 @@ describe.concurrent("flags", () => {
       ["state deploy", /state deploy needs --live/],
       ["plan --config", /--config needs a path/],
       ["deploy --credential token.value@01234567=X", /--credential needs/],
+      ["deploy --live --confirm-target", /needs one AWS account and region/],
+      ["deploy --confirm-target 123456789012/eu-west-2", /with --live/],
+      ["watch --live --confirm-target=1/eu", /needs plan, deploy or destroy/],
     ];
     await Promise.all(
       mistakes.map(async ([line, message]) => {
@@ -61,6 +65,19 @@ describe.concurrent("flags", () => {
       expect(stderr).toBe("");
     },
   );
+
+  test("a relative path to package.blood selects Blood even beside a TypeScript config", async () => {
+    await using project = await Project.create();
+    await project.write("notation.config.ts", "");
+    for (const config of ["package.blood", "./package.blood"]) {
+      const graph = await project.ok([
+        "graph",
+        "--no-compile",
+        `--config=${config}`,
+      ]);
+      expect(JSON.parse(graph.stdout).app).toBe("inventory");
+    }
+  });
 
   test("a TypeScript command keeps its exit code and target", async () => {
     await using project = await Project.create();
@@ -127,6 +144,8 @@ async function expectMessage(
   expect(project.cloud.writes).toEqual([]);
 }
 
+const withoutAws = "without=jobs without=audit";
+
 describe.concurrent("an app that can't be deployed", () => {
   test.each([
     ["two resources with one ID", "twice", /audit/],
@@ -147,6 +166,16 @@ describe.concurrent("an app that can't be deployed", () => {
     expect(project.cloud.requests).toEqual([]);
   });
 
+  test("an unknown replacement names the ID and stage", async () => {
+    await using project = await Project.create();
+    const result = await project.run(["plan", "--replace", "queue:jbos"]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(
+      "inventory:dev has no resource 'queue:jbos'. Check the stage",
+    );
+    expect(project.cloud.requests).toEqual([]);
+  });
+
   test("no Cloudflare account", async () => {
     await using project = await Project.create();
     for (const id of [undefined, ""]) {
@@ -154,6 +183,18 @@ describe.concurrent("an app that can't be deployed", () => {
         env: { CLOUDFLARE_ACCOUNT_ID: id },
       });
     }
+  });
+
+  test("an unreachable Cloudflare endpoint names the host and next step", async () => {
+    await using project = await Project.create();
+    const offline = await project.run(live[1]!, {
+      app: withoutAws,
+      env: { FAKE_CLOUD: "http://127.0.0.1:1" },
+    });
+    expect(offline.code).toBe(2);
+    expect(offline.stderr).toContain(
+      "Could not verify the Cloudflare API token\n\nCheck your connection",
+    );
   });
 
   test("no credentials", async () => {
@@ -165,6 +206,20 @@ describe.concurrent("an app that can't be deployed", () => {
     expect(token.stderr).toContain("CLOUDFLARE_API_TOKEN");
     expect(token.stderr).not.toContain("fake-account");
   });
+
+  test.each([401, 403])(
+    "Cloudflare refused access with HTTP %i",
+    async (status) => {
+      await using project = await Project.create();
+      project.cloud.refuse = () =>
+        cloudflareError(status, 10000, "Authentication error");
+      const result = await project.run(live[1]!, { app: withoutAws });
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain("Cloudflare refused GET /accounts/");
+      expect(result.stdout).toContain(`HTTP ${status}`);
+      expect(result.stdout).toContain("Check that CLOUDFLARE_API_TOKEN");
+    },
+  );
 
   test("a config that doesn't exist", async () => {
     await using project = await Project.create();

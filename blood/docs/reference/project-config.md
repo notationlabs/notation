@@ -6,7 +6,7 @@ A Blood project for Notation Deploy uses `package.blood` to select its entry mod
 
 `notation.App`, `notation.SharedState`, `notation.StateToken`, `notation.StateSecret`, and `notation.StateKey` are defined in `namespace notation`:
 
-```blood [packages/notation/manifest.blood]
+```blood [blood/packages/notation/manifest.blood]
 @derive(std.Json, Eq)
 pub struct App {
     pub name: str
@@ -58,7 +58,7 @@ pub struct StateKey {
 | `default_stage` | Fallback stage when `--stage` and `NOTATION_STAGE` are unset |
 | `stateless` | Selects stateless provider drivers with no deployment store |
 | `state` | Optional `notation.SharedState` configuring remote state |
-| `typescript_cli` | Executable path for dashboard, state client, and provider services |
+| `typescript_cli` | Path to `@notation/cli` for [features that use Node.js](../cli/overview.md#nodejs-companion-features) |
 
 `name` is required. `default_stage` defaults to `""`, which makes `--stage` mandatory. `stateless` defaults to `false`. `state` defaults to `.None`, selecting local SQLite for live deployments. `typescript_cli` defaults to `"node_modules/.bin/notation"`.
 
@@ -95,7 +95,7 @@ Deploy validates `App`, `SharedState`, and declared resources during graph colle
 - **Stateless state conflict** – Setting `stateless: true` while `state` is `.Some(...)` fails graph validation.
 - **Stateless resource markers** – Resources setting `writer`, `identity`, or `driver` fail outside a stateless app; custom-provider resources without `driver` fail inside a stateless app.
 - **Worker identity and secrets** – In a stateless app, every `WorkerScript` requires an `identity` with `name` and `owner`. In a stateful app, `InitialSecret` and `GenerateSecret` are refused.
-- **Unpinned shared state** – Every command except `compile`, `graph`, `viz`, `dashboard`, `state deploy`, and `deploy` fails if `state.url` is empty. When `deploy --live` runs interactively in a non-CI terminal with an empty `state.url`, the CLI prompts before creating or connecting to the store.
+- **Unpinned shared state** – `plan --live`, `destroy --live` and `watch --live` require a pinned `state.url`. When `deploy --live` runs interactively in a non-CI terminal with an empty `state.url`, the CLI prompts before creating or connecting to the store.
 - **Managed provisioning** – `notation state deploy --live` requires `state` to be `.Some` with a non-empty `name`.
 - **Custom provider collisions** – Naming a custom `provider` for a built-in resource type fails startup.
 

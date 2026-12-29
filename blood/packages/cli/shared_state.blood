@@ -1,166 +1,398 @@
 namespace notation.cli
 
-// TypeScript: packages/core/src/orchestrator/serve-state.ts
+// The other side is packages/cloudflare/src/services/state.mjs.
 
-/// The state client reads requests on stdin. Ask on the caller's terminal
-/// before handing it that pipe, as deployStateStore does for a direct deploy.
-priv fn confirm_store(s: Screen, name: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Tty } fails { CliError } {
-    if s.interactive && !confirm(s, "Connect to the state store $name, or create it if it's missing?") {
-        fail .Interrupted { status: 3, message: "✗ Stopped\n  Nothing was changed" }
-    }
-}
-
-priv fn state_args(wanted: notation.Manifest, state: notation.SharedState, request: Request) -> Vec<str> {
-    let args: Vec<str> = [
-        "state", "connect", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
-    ]
-    if state.token is .Project {
-        if !state.url.is_empty() {
-            args.push("--url")
-            args.push(state.url.clone())
-        } else {
-            args.push("--store")
-            args.push(state.name.clone())
-        }
-        if request.config is .Some(path) {
-            args.push("--config")
-            args.push(path.clone())
-        }
-    } else {
-        args.push("--blood-state")
-        args.push(std.json.encode(state))
-    }
-    if request.command is .Deploy && state.url.is_empty() {
-        args.push("--deploy")
-    } else if request.command is .Plan && state.url.is_empty() {
-        args.push("--find")
-    }
-    args
-}
-
-priv fn provision(wanted: notation.Manifest, pretty: bool) needs { std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
-    let .Some(state) = wanted.state else {
-        fail .Usage("Give the app a managed SharedState to use state deploy")
-    }
-    if state.name.is_empty() {
-        fail .Usage("Give SharedState the name of the Worker to provision")
-    }
-    run_tool(wanted.typescript_cli, [
-        "state", "deploy", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
-        "--blood-state", std.json.encode(state), if pretty { "--pretty" } else { "--json" },
-    ])?
+@derive(std.Json)
+priv struct StoreRequest {
+    priv op: str
+    @std.Json(omit_empty)
+    priv run: str = ""
+    @std.Json(omit_empty)
+    priv lock: str = ""
+    @std.Json(omit_empty)
+    priv id: str = ""
+    priv expected: u64 = 0
+    @std.Json(omit_empty)
+    priv state: str = ""
+    /// The rows with the old IDs that `copies` replaces.
+    priv from: Vec<StoreRow> = []
+    priv copies: Vec<StoreCopy> = []
 }
 
 @derive(std.Json)
-priv struct StateRequest {
-    priv op: str
-    @std.Json(omit_empty)
-    priv id: Option<str> = .None
-    @std.Json(omit_empty)
-    priv record: Option<Record> = .None
+priv struct StoreReply {
+    priv lock: str = ""
+    priv records: Vec<StoreRow> = []
+    /// The rows of an older version of Notation.
+    priv legacy: Option<Vec<StoreRow>> = .None
+    /// The row of the AWS target, or `null`. An older store leaves it out.
+    priv target: Option<str> = .None
+    /// Why the store refused the operation.
+    priv refused: str = ""
 }
 
-/// The TypeScript client stays connected to the coordinator until the
-/// command ends. It renews the lease while this process calls the cloud.
-pub layer State.Shared(move client: str, move args: Vec<str>, move deployment: str): State needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let missing: std.sync.Shared<std.sync.Mutex<str>> = empty_store_name()
-    defer release_store_name(move missing)
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_state(client, move args, deployment, missing)?
-    defer close_program(move program)
+@derive(std.Json)
+priv struct StoreRow {
+    priv id: str
+    @std.Json(omit_empty)
+    priv instance: str = ""
+    priv version: u64
+    /// The record as Durable encodes it, or `null` for one that is gone.
+    @std.Json(omit_empty)
+    priv state: str = ""
+}
+
+@derive(std.Json)
+priv struct StoreCopy {
+    priv id: str
+    priv expected: u64
+    priv state: str
+}
+
+pub struct Store {
+    priv url: str
+    priv managed: bool
+    priv deployment: str
+    priv token: notation.Secret
+    /// The environment of `curl`.
+    priv env: Vec<str>
+}
+
+/// What this run knows about the store.
+priv struct Session {
+    /// The ID that the store gave the lock, until the unlock.
+    priv lock: str = ""
+    /// Why this run can't write any more, or empty text.
+    priv lost: str = ""
+    /// When the last request that renewed the lease was sent.
+    priv renewed: Moment = Moment { wall: 0, uptime: 0 }
+    /// Only this run writes while it has the lock, so it reads them once.
+    priv rows: Map<str, StoreRow> = Map.new()
+    /// The records of an older version, and how far the upgrade of their IDs is.
+    priv legacy: Vec<StoreRow> = []
+    /// The AWS target from the reply that had the records.
+    priv target: Option<str> = .None
+}
+
+/// The wall clock can be set back, and the uptime can stand still while the
+/// machine sleeps.
+@derive(Copy)
+priv struct Moment {
+    priv wall: i64
+    priv uptime: u64
+}
+
+priv fn moment() -> Moment needs { std.sys.Clock } {
+    Moment { wall: now_millis(), uptime: std.sys.Clock.now() }
+}
+
+priv fn Moment.age(then: Moment) -> i64 needs { std.sys.Clock } {
+    std.num.max(now_millis() - then.wall, ((std.sys.Clock.now() - then.uptime) / 1_000_000).to_i64())
+}
+
+/// How long to ask a store that doesn't answer. A run that has the lock waits
+/// longer, because its changes in the cloud aren't recorded yet.
+const FIRST_ANSWER_MILLIS: i64 = 10_000
+const ANSWER_MILLIS: i64 = 60_000
+const ATTEMPT_MILLIS: i64 = 20_000
+
+/// A managed store that `plan` didn't find. The first deploy creates it.
+pub layer State.Missing(move name: str): State {
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { name.clone() }
+    fn records() -> Vec<Record> fails { EngineError } { [] }
+    fn write(_record: Record) fails { EngineError } { fail no_store(name) }
+    fn remove(_id: str) fails { EngineError } { fail no_store(name) }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } { fail no_store(name) }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { fail no_store(name) }
+    fn renew() fails { EngineError } { fail no_store(name) }
+    fn confirm() fails { EngineError } { fail no_store(name) }
+    fn unlock() {}
+}
+
+priv fn no_store(name: str) -> EngineError {
+    EngineError { stop: true, message: "The state store $name doesn't exist yet. Run notation deploy --live to create it." }
+}
+
+/// Keeps the records in the project's own Worker, which checks the lock on each
+/// write.
+pub layer State.Shared(move store: Store): State needs {
+    std.sys.Process, std.sys.Clock, std.sys.Random, Progress
+} {
+    let session: std.sync.Shared<std.sync.Mutex<Session>> = std.sync.Shared.new_mutex(Session {})
+    defer close_session(move session)
 
     fn upgrade() fails { EngineError } {
-        let response = state_request(program, notation.value(StateRequest { op: "upgrade" }))?
-        let count = std.num.parse_u64(notation.at(response, "count").encode()) ?? 0
-        if count > 0 {
-            Progress.event(Event { event: "reconciler.state.renaming", count: .Some(count) })
+        let (lock, legacy, rows) = std.sync.Shared.with_mutex(session) { mut now =>
+            (now.lock.clone(), now.legacy.clone(), now.stored(store.deployment))
+        }
+        let plan = renaming(rows, store.deployment)?
+        if plan.done { return }
+        report_renaming(plan.count)
+        let first = store_id(store.deployment, "").len()
+        let request = StoreRequest { op: "upgrade", lock }
+        request.from = [StoreRow { id: row.id.clone(), version: row.version } for row in legacy]
+        request.copies = [StoreCopy {
+            id: copy.key[first..copy.key.len()].clone(), expected: copy.version, state: copy.state.clone(),
+        } for copy in plan.copies]
+        // TypeScript may have copied every row but left the marker at "copying".
+        let after = store.opened(ask_store(store, session, request)?)?
+        std.sync.Shared.with_mutex(session) { mut now =>
+            now.rows = after.rows.clone()
+            now.legacy = after.legacy.clone()
         }
     }
 
-    fn missing_store() -> str {
-        std.sync.Shared.with_mutex(missing) { mut name => name.clone() }
-    }
+    fn missing_store() -> str { "" }
 
     fn records() -> Vec<Record> fails { EngineError } {
-        let absent = std.sync.Shared.with_mutex(missing) { mut name => !name.is_empty() }
-        if absent { return [] }
-        let answer = state_request(program, notation.value(StateRequest { op: "records" }))?
-        let records = notation.at(answer, "records")
-        if !(records is .List { .. }) {
-            fail EngineError { stop: true, message: "The state store didn't return its records" }
+        let known: Option<Vec<Row>> = std.sync.Shared.with_mutex(session) { mut now =>
+            if now.lock.is_empty() { Option<Vec<Row>>.None } else { .Some(now.stored(store.deployment)) }
         }
-        let out: Vec<Record> = []
-        for value in notation.items(records) {
-            out.push(read_record(value.encode())?)
+        let rows = known ?? {
+            let reply = ask_store(store, session, StoreRequest { op: "records" })?
+            std.sync.Shared.with_mutex(session) { mut now => now.target = reply.target.clone() }
+            store.opened(reply)?.stored(store.deployment)
         }
-        out
+        projected_records(rows, store.deployment)?
     }
 
     fn write(record: Record) fails { EngineError } {
-        let request = StateRequest { op: "write", record: .Some(persisted(record)) }
-        let _ = state_request(program, notation.value(request))?
+        put(store, session, "write", record.id, to_durable(record_value(persisted(record))).encode())?
     }
 
     fn remove(id: str) fails { EngineError } {
-        let request = StateRequest { op: "remove", id: .Some(id.clone()) }
-        let _ = state_request(program, notation.value(request))?
+        put(store, session, "remove", id, "null")?
+    }
+
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        let known = std.sync.Shared.with_mutex(session) { mut now => now.target.clone() }
+        let state = known ?? ask_store(store, session, StoreRequest { op: "records" })?.target ?? fail EngineError {
+            stop: true, message: store.too_old(),
+        }
+        read_target(state)?
+    }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } {
+        let lock = std.sync.Shared.with_mutex(session) { mut now => now.lock.clone() }
+        let state = target_state(target)
+        let _ = ask_store(store, session, StoreRequest { op: "target", lock, state: state.clone() })?
+        std.sync.Shared.with_mutex(session) { mut now => now.target = .Some(state) }
     }
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
-        let _ = state_request(program, notation.value(StateRequest { op: "lock" }))?
-        .None
+        let sent = moment()
+        let reply = ask_store(store, session, StoreRequest { op: "lock", run: new_id()? })?
+        let next = store.opened(reply)?
+        next.lock = reply.lock.clone()
+        next.renewed = sent
+        std.sync.Shared.with_mutex(session) { mut now => now = next.clone() }
+        .Some(std.time.millis(RENEW_MILLIS))
     }
 
-    fn renew() fails { EngineError } {
-        let _ = state_request(program, notation.value(StateRequest { op: "renew" }))?
+    fn renew() fails { EngineError } { renew_lease(store, session)? }
+
+    fn confirm() fails { EngineError } {
+        while true {
+            let now = std.sync.Shared.with_mutex(session) { mut now => now.clone() }
+            if !now.lost.is_empty() {
+                fail EngineError { stop: true, message: now.lost }
+            }
+            if now.renewed.age() < LEASE_MILLIS / 2 {
+                return
+            }
+            // This can take so long that the lease is old again.
+            renew_lease(store, session)?
+        }
     }
 
     fn unlock() {
+        let now = std.sync.Shared.with_mutex(session) { mut now => std.mem.replace(mut now, Session {}) }
+        if now.lock.is_empty() || !now.lost.is_empty() {
+            return
+        }
         try {
-            let _ = state_request(program, notation.value(StateRequest { op: "unlock" }))?
+            let _ = ask_store(store, session, StoreRequest { op: "unlock", lock: now.lock })?
         } catch {
-            EngineError { message, .. } => Progress.line("Closing the connection to release the deployment lease. $message"),
+            EngineError { message, .. } => Progress.line("Could not release the lock of the deployment. It ends within a minute. $message"),
         }
     }
 }
 
-priv fn state_request(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
-    ask_program(program, request) catch {
-        EngineError { message, .. } => fail EngineError { message, stop: true },
+priv fn close_session(move session: std.sync.Shared<std.sync.Mutex<Session>>) {
+    std.sync.Shared.release_mutex(move session)
+}
+
+priv fn open_store(access: StateAccess, deployment: str, managed: bool) -> Store needs { std.sys.Env } {
+    Store {
+        url: "${access.url}/${notation.cloudflare.percent(deployment)}",
+        managed,
+        deployment: deployment.clone(),
+        token: access.token.clone(),
+        env: curl_environment(),
     }
 }
 
-priv fn empty_store_name() -> std.sync.Shared<std.sync.Mutex<str>> {
-    std.sync.Shared.new_mutex("")
+priv fn curl_environment() -> Vec<str> needs { std.sys.Env } {
+    ["$name=$value" for (name, value) in std.sys.Env.vars()]
 }
 
-priv fn release_store_name(move name: std.sync.Shared<std.sync.Mutex<str>>) {
-    std.sync.Shared.release_mutex(move name)
+priv fn Store.opened(store: Store, reply: StoreReply) -> Session fails { EngineError } {
+    let legacy = reply.legacy.clone() ?? fail EngineError { stop: true, message: store.too_old() }
+    let out = Session { legacy, target: reply.target.clone() }
+    for row in reply.records {
+        out.rows.insert(row.id.clone(), row.clone())
+    }
+    out
 }
 
-priv fn open_state(
-    client: str,
-    move args: Vec<str>,
-    deployment: str,
-    missing: std.sync.Shared<std.sync.Mutex<str>>,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let program = start_program(client, move args)?
-    let line = try {
-        std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
-    } catch {
-        fault => {
-            close_program(move program)
-            fail fault
+priv fn Session.stored(now: Session, deployment: str) -> Vec<Row> {
+    let out = [row.stored(LEGACY, deployment) for row in now.legacy]
+    for id in now.rows.keys_view() {
+        if now.rows.get_view(id) is .Some(row) { out.push(row.stored(RECORDS, deployment)) }
+    }
+    out
+}
+
+priv fn StoreRow.stored(row: StoreRow, store: str, deployment: str) -> Row {
+    Row {
+        store: store.clone(), key: store_id(deployment, row.id), state: row.state.clone(),
+        version: row.version, instance_id: row.instance.clone(),
+    }
+}
+
+priv fn put(
+    store: Store, session: std.sync.Shared<std.sync.Mutex<Session>>, op: str, id: str, state: str,
+) needs { std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let (lock, expected) = std.sync.Shared.with_mutex(session) { mut now =>
+        (now.lock.clone(), match now.rows.get_view(id) { .Some(row) => row.version, .None => 0 })
+    }
+    let request = StoreRequest { op: op.clone(), lock, id: id.clone(), expected, state: state.clone() }
+    let _ = ask_store(store, session, request)?
+    std.sync.Shared.with_mutex(session) { mut now =>
+        now.rows.insert(id.clone(), StoreRow { id: id.clone(), version: expected + 1, state: state.clone() })
+    }
+}
+
+priv fn renew_lease(
+    store: Store, session: std.sync.Shared<std.sync.Mutex<Session>>,
+) needs { std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let lock = std.sync.Shared.with_mutex(session) { mut now => now.lock.clone() }
+    let _ = ask_store(store, session, StoreRequest { op: "renew", lock })?
+}
+
+/// Sends the request until the store answers. The store gives the same answer
+/// to a request that it has already carried out.
+priv fn ask_store(
+    store: Store, session: std.sync.Shared<std.sync.Mutex<Session>>, request: StoreRequest,
+) -> StoreReply needs { std.sys.Process, std.sys.Clock } fails { EngineError } {
+    let (lost, locked) = std.sync.Shared.with_mutex(session) { mut now => (now.lost.clone(), !now.lock.is_empty()) }
+    if !lost.is_empty() {
+        fail EngineError { stop: true, message: lost }
+    }
+    let waited: i64 = 0
+    while true {
+        let sent = moment()
+        let answer = post(store, std.json.encode(request))?
+        if answer.status == 200 || answer.status == 409 {
+            let reply = std.json.decode<StoreReply>(answer.body) ?? fail EngineError {
+                stop: true, message: "The state store sent an answer that Notation can't read",
+            }
+            if !reply.refused.is_empty() {
+                let message = refusal(store.deployment, request.id, reply.refused)
+                if reply.refused == "lost" {
+                    std.sync.Shared.with_mutex(session) { mut now => now.lost = message.clone() }
+                }
+                fail EngineError { stop: true, message }
+            }
+            if !request.lock.is_empty() {
+                std.sync.Shared.with_mutex(session) { mut now =>
+                    if sent.uptime > now.renewed.uptime { now.renewed = sent }
+                }
+            }
+            return reply
+        }
+        let limit = if locked { ANSWER_MILLIS } else { FIRST_ANSWER_MILLIS }
+        // A machine that slept during an attempt still gets another one.
+        waited += std.num.min(sent.age(), ATTEMPT_MILLIS) + 500
+        if !answer.again || waited > limit {
+            fail EngineError { stop: true, message: answer.problem }
+        }
+        std.time.sleep(std.time.millis(500))
+    }
+    fail EngineError { stop: true, message: "The state store didn't answer" }
+}
+
+priv fn refusal(deployment: str, id: str, reason: str) -> str {
+    match reason {
+        "busy" => "Another deploy of $deployment is running. Run the command again when it has finished.",
+        "lost" => "Another deploy of $deployment took the lock, so this one stopped before its next change. Run the command again.",
+        "changed" if id.is_empty() => "The state of $deployment changed during upgrade. Run the command again.",
+        "changed" => "The record of $id changed outside this deploy, so the deploy stopped. Run the command again.",
+        _ => "The state store refused the request: $reason",
+    }
+}
+
+priv struct StoreAnswer {
+    priv status: u64 = 0
+    priv body: str = ""
+    priv problem: str = ""
+    /// Whether the same request can succeed later.
+    priv again: bool = false
+}
+
+priv fn post(store: Store, body: str) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
+    let answer = call_store(store.url, store.token, store.env, [
+        "--request", "POST", "--header", "content-type: application/json", "--data-binary", "@-",
+        "--write-out", "\n%{http_code}",
+    ], body)?
+    if answer.status == 426 { answer.problem = store.too_old() }
+    answer
+}
+
+priv fn Store.too_old(store: Store) -> str {
+    let upgrade = if store.managed {
+        "Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI."
+    } else {
+        "Ask the store operator to upgrade the coordinator after active deploys in all stages finish."
+    }
+    "The state store is too old for this version of Notation. $upgrade"
+}
+
+/// `options` has to print the HTTP status on the last line. `curl` gets the
+/// token from its environment and the body from its input, so neither is in the
+/// list of processes. It doesn't follow a redirect.
+priv fn call_store(
+    url: str, token: notation.Secret, env: Vec<str>, options: Vec<str>, body: str,
+) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
+    let args: Vec<str> = [
+        // Leaves out `~/.curlrc`, which could print the token.
+        "--disable",
+        "--silent", "--show-error",
+        "--connect-timeout", "5",
+        "--max-time", "${ATTEMPT_MILLIS / 1000}",
+    ]
+    let vars = env.clone()
+    notation.add_bearer(mut args, mut vars, token)
+    args.append_move(options.clone())
+    args.push(url.clone())
+    let output = notation.run_curl(move args, body, .Some(move vars)) catch {
+        notation.Fault.Unknown(message) => return StoreAnswer { problem: message, again: true },
+        fault => fail EngineError { stop: true, message: fault.message() },
+    }
+    if !(output.status is .Code(0)) {
+        return StoreAnswer { problem: "The state store didn't answer: ${output.stderr.trim()}", again: true }
+    }
+    let (text, last) = notation.split_last_line(output.stdout)
+    let status = std.num.parse_u64(last) ?? 0
+    StoreAnswer {
+        status,
+        body: text,
+        problem: match status {
+            401 => "The state store refused the token. Check the URL and the token.",
+            _ => "The state store answered with HTTP $status",
         },
+        again: status >= 500 || status == 429,
     }
-    let reply = std.json.Value.parse(line) ?? .Null
-    if notation.at(reply, "deploymentId").as_str() != .Some(deployment.clone()) {
-        close_program(move program)
-        fail EngineError { stop: true, message: "The state client didn't open $deployment" }
-    }
-    if notation.at(reply, "missingStore").as_str() is .Some(store) {
-        std.sync.Shared.with_mutex(missing) { mut name => name = store.clone() }
-    }
-    move program
 }

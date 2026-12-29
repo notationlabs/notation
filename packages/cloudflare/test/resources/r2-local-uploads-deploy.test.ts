@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -14,20 +11,18 @@ import { calls, fail, mockFetch, ok } from "../mock-api";
 const scope = { app: "shop", stage: "dev" };
 const BucketName = "shop--dev--uploads";
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let bucketExists: boolean;
 let enabled: boolean;
 let losePutReply: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-local-uploads-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   bucketExists = false;
   enabled = false;
@@ -71,9 +66,8 @@ function answerLocalUploads(method: string, body: unknown) {
   return ok({});
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

@@ -44,6 +44,12 @@ jobs:
         run: pnpm exec pok test run
 
   blood-tests:
+    # Each part builds its own programs, which takes most of the time.
+    name: blood-tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [engine, cli]
     runs-on: ubuntu-latest
 
     permissions:
@@ -71,9 +77,11 @@ jobs:
 
       # The tests don't reach all of the CLI, so they can pass without this.
       - name: Check
+        if: matrix.part == 'engine'
         run: blood check blood/packages blood/examples blood/test
 
       - name: Test
+        if: matrix.part == 'engine'
         run: |
           blood test blood/packages
           blood test blood/examples/orders
@@ -97,5 +105,17 @@ jobs:
       - name: Install local bin scripts
         run: pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 
+      - name: Install the WebAssembly linker
+        run: |
+          if ! command -v wasm-ld; then
+            sudo apt-get update
+            sudo apt-get install -y lld
+          fi
+
+      - name: Compare deployment engines
+        if: matrix.part == 'engine'
+        run: pnpm exec pok test compare
+
       - name: Test the built CLI
+        if: matrix.part == 'cli'
         run: pnpm exec pok test blood

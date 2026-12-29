@@ -75,14 +75,17 @@ export function computeSourceCredentialVersion(
   const previous = createHash("sha256")
     .update(
       sortedJson.encode([
-        resourceName(source.id),
+        resourceName(source.qualifiedId),
         name,
         toComparableParams(source.schema, params),
         revision,
       ]),
     )
     .digest("hex");
-  return qualifySourceVersion(source.id, previous);
+  // A run of v0.40 recorded `previous`. The ID upgrade qualifies it later.
+  return source.id === source.qualifiedId
+    ? qualifySourceVersion(source.id, previous)
+    : previous;
 }
 
 // Two products can now share a declaration ID. They must not share a slot

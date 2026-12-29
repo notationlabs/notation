@@ -35,9 +35,14 @@ export type StateNode = {
   pendingUpdate?: {
     dependsOn: string[];
     fields: string[];
-    /** The data that the resource has if the update arrived. */
-    deletes?: string;
+    /**
+     * The data that the resource has if the update arrived, or `false`. Absent
+     * in a record from v0.40, which didn't know.
+     */
+    deletes?: string | false;
   };
+  /** An interrupted delete may have removed the resource. */
+  pendingDelete?: boolean;
   /**
    * The mutation succeeded, and its read-back failed or did not finish. Only
    * the key and sent values are known.
@@ -70,8 +75,11 @@ export type RetiredInstance = {
   dependsOn: string[];
   /** When the replace that retired the instance started. */
   retiredAt: string;
-  /** The `pendingUpdate.deletes` of the record when it was retired. */
-  mayLose?: string;
+  /**
+   * The `pendingUpdate.deletes` of the record when it was retired, or `false`
+   * if it had no such update. Absent if v0.40 retired it.
+   */
+  mayLose?: string | false;
 };
 
 // The predicate names the "creating" operation, so that a false result

@@ -1,11 +1,11 @@
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
 import { inBucketQueue } from "./bucket-queue";
-import { bucketRequest } from "./bucket-request";
+import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -94,15 +94,12 @@ export const R2LocalUploads = r2LocalUploadsSchema
             `The bucket ${params.BucketName} in the Cloudflare account ${params.AccountId} already has local uploads on. If you changed the id of the bucket's R2LocalUploads, deploy without the resource, then add it with the new id and deploy again. If local uploads were turned on outside notation, turn them off in the bucket's settings and deploy again, or remove the R2LocalUploads resource.`,
           );
         }
-        try {
-          await r2.putLocalUploads({ ...bucketRequest(params), enabled: true });
-        } catch (error) {
-          const known = matchError(error, r2.putLocalUploads);
-          if (known?.kind === "not found") {
-            throw bucketLagError(params.BucketName, error);
-          }
-          throw mapToStandardCreateError(error, { known });
-        }
+        await putBucketSetting(
+          params,
+          "local-uploads",
+          { enabled: true },
+          "create",
+        );
       });
     },
 

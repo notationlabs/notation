@@ -47,13 +47,15 @@ priv fn reviewed(
     let list: Vec<str> = []
     let copies: Vec<str> = []
     let losses = false
+    let saved = record_indexes(records)
     for node in plan.nodes {
         let .Some(loss) = node.deletes else { continue }
         if loss.as_str().is_some() { losses = true } else if !destroying { continue }
-        let .Some(record) = record_of(records, node.id) else {
+        let .Some(index) = saved.get_cloned(node.id) else {
             list.push(digest([notation.value("new"), notation.value(node.id), notation.value(node.kind), loss.clone()]))
             continue
         }
+        let record = records[index]
         let retired: Option<Retired> = if node.retired_index is .Some(i) { record.retired.get_cloned(i) } else { .None }
         let copy = copy_hash(record, retired, loss)
         let instance = if record.instance_id.is_empty() { absent_value() } else { notation.value(record.instance_id) }
@@ -76,11 +78,12 @@ priv fn reviewed(
     Review { plan: move plan, code: hash[0..8].clone(), approval: move hash, losses, copies: move copies }
 }
 
-pub fn review(wanted: notation.Manifest, options: DeployOptions, destroying: bool) -> Review needs { Tools } fails { EngineError, PlanError } {
+pub fn review(wanted: notation.Manifest, options: DeployOptions, destroying: bool) -> Review needs { Tools } fails { EngineError, PlanError, TargetError } {
     let records = State.records()?
+    let stage = check_aws_stage(records, wanted, if destroying { .Destroy } else { .Deploy }, options.confirm_target)?
     let preview = options.clone()
     preview.detect_drift = false
-    let plan = if destroying { destruction(wanted, records, preview)? } else { make_plan(records, wanted, preview, false)? }
+    let plan = if destroying { destruction(wanted, records, preview, stage.keep)? } else { make_plan(records, wanted, preview, false)? }
     reviewed(wanted, options, destroying, records, move plan)
 }
 
@@ -92,6 +95,22 @@ priv fn check_approval(reviewed_plan: Review, options: DeployOptions) fails { En
         }
     } else if options.approval != reviewed_plan.approval {
         fail EngineError { approval: true, message: "The approved list of deletes has changed. Review it again." }
+    }
+}
+
+/// Only a lookup of the interrupted create can carry its approval to the
+/// discovered key. A later lookup of the new params may find another resource.
+priv fn approve_takeover(kind: notation.Kind, prior: Record, found: Record) needs { Cloud, Execution } fails { EngineError } {
+    if Execution.all() { return }
+    for (name, value) in entries(recorded_key(kind, prior.output)) {
+        if found.output.get_cloned(name) != .Some(value.clone()) { return }
+    }
+    for rule in kind.names {
+        if prior.params.get_cloned(rule.param) != found.params.get_cloned(rule.param) { return }
+    }
+    let loss = copy_loss(found, .None) catch { PlanError { message } => fail EngineError { message } }
+    if !loss.is_empty() && Execution.allows(copy_hash(prior, .None, notation.value(loss)), true) {
+        Execution.grant(copy_hash(found, .None, notation.value(loss)))
     }
 }
 

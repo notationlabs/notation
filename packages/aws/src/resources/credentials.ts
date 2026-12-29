@@ -4,7 +4,7 @@ import {
   type STSClientConfig,
 } from "@aws-sdk/client-sts";
 import type { CredentialProblem, ProviderAccount } from "@notation/core";
-import { rememberAwsAccountId } from "./context";
+import { AwsIdentityError, getAwsIdentity } from "./context";
 
 type AwsCredentials = {
   region?: string;
@@ -21,6 +21,11 @@ const login = {
   command: "aws login",
 };
 
+const identity = {
+  text: "Check your connection and AWS_REGION, then test your login with:",
+  command: "aws sts get-caller-identity",
+};
+
 export async function checkCredentials({
   region,
   credentials,
@@ -35,18 +40,22 @@ export async function checkCredentials({
     };
   }
 
-  let client: STSClient | undefined;
   try {
-    client = new STSClient({ region, credentials });
-    const { Account, Arn } = await client.send(
-      new GetCallerIdentityCommand({}),
-    );
+    // The clients and the check of the stage's target use the same session,
+    // so one request to STS serves them all.
+    if (!credentials && region === process.env.AWS_REGION) {
+      const { accountId, arn } = await getAwsIdentity();
+      return { name: "AWS", account: accountId, region, as: arn };
+    }
+    const { Account, Arn } = await callerIdentity({ region, credentials });
     if (!Account) {
       return { message: "AWS returned no account ID", fix: login };
     }
-    if (!credentials) rememberAwsAccountId(Account);
     return { name: "AWS", account: Account, region, as: Arn };
   } catch (error) {
+    if (error instanceof AwsIdentityError) {
+      return { message: error.message, fix: identity };
+    }
     const name = error instanceof Error ? error.name : "";
     if (name === "CredentialsProviderError") {
       return { message: "No AWS credentials found", fix: login };
@@ -65,12 +74,16 @@ export async function checkCredentials({
     }
     return {
       message: "Could not verify AWS credentials",
-      fix: {
-        text: "Check your connection and AWS_REGION, then test your login with:",
-        command: "aws sts get-caller-identity",
-      },
+      fix: identity,
     };
+  }
+}
+
+async function callerIdentity(config: STSClientConfig) {
+  const client = new STSClient(config);
+  try {
+    return await client.send(new GetCallerIdentityCommand({}));
   } finally {
-    client?.destroy();
+    client.destroy();
   }
 }

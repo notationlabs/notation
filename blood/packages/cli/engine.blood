@@ -18,6 +18,8 @@ pub struct DeployOptions {
     pub replace: Vec<ReplaceTarget> = []
     pub credentials: Vec<CredentialTarget> = []
     pub override_loss_protection: Vec<str> = []
+    /// The AWS account and region that the user confirmed for the stage.
+    pub confirm_target: str = ""
 }
 
 priv fn failed(i: notation.Instance, op: str, fault: notation.Fault) -> EngineError needs { Progress } {
@@ -74,24 +76,34 @@ pub fn deploy(
     wanted: notation.Manifest,
     options: DeployOptions,
 ) needs { Tools } fails { EngineError, PlanError } {
-    with_lock() { deploy_locked(wanted, options)? }?
+    with_lock() {
+        provide { State.Cached } {
+            deploy_locked(wanted, options, State.records()?)?
+        }
+    }?
 }
 
-priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
-    execute_locked(wanted, options, false)?
+/// Deploy and destroy decide everything, and check the approval, before they
+/// write anything. `stage` says which AWS resources are in another place.
+priv fn deploy_locked(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage = AwsStage {},
+) needs { Tools } fails { EngineError, PlanError } {
+    execute_locked(wanted, options, records, stage, false)?
 }
 
-priv fn execute_locked(wanted: notation.Manifest, options: DeployOptions, destroying: bool) needs { Tools } fails { EngineError, PlanError } {
-    let records = State.records()?
-    let plan = if destroying { destruction(wanted, records, options)? } else { make_plan(records, wanted, options, true)? }
+priv fn execute_locked(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage, destroying: bool,
+) needs { Tools } fails { EngineError, PlanError } {
+    let plan = if destroying { destruction(wanted, records, options, stage.keep)? } else { make_plan(records, wanted, options, true)? }
     let checked = reviewed(wanted, options, destroying, records, move plan)
     check_approval(checked, options)?
+    if stage.save is .Some(target) { State.save_aws_target(target)? }
     provide { Execution.Recording(wanted.clone(), records.clone(), destroying, checked.copies.clone(), options.approval.clone()) } {
         Execution.start()
         try {
             State.upgrade()?
             if destroying {
-                cleanup(records, wanted, true, options.concurrency)?
+                destroy_records(records, wanted, options.concurrency, stage.keep)?
             } else {
                 deploy_changes(wanted, options, records, checked.plan)?
             }
@@ -99,11 +111,11 @@ priv fn execute_locked(wanted: notation.Manifest, options: DeployOptions, destro
         } catch {
             EngineError { message, stop, .. } => {
                 Execution.finish(message, State.records() ?? records.clone())
-                fail EngineError { message, stop }
+                fail EngineError { message, stop, changed: Execution.changed() }
             },
             PlanError { message } => {
                 Execution.finish(message, State.records() ?? records.clone())
-                fail PlanError { message }
+                fail EngineError { message, changed: Execution.changed() }
             },
         }
     }
@@ -121,6 +133,9 @@ priv fn deploy_changes(wanted: notation.Manifest, options: DeployOptions, record
     let evaluation = snapshot(wanted, records, true)?
     finish_state_reads(records, mut evaluation)?
     prefetch_sources(wanted, evaluation)?
+    let (replaced, recreated) = replacement_ids(plan.nodes)
+    evaluation.deferred_sources = deferred_sources(wanted, recreated)
+    check_replacement_sources(wanted, records, evaluation, replaced, recreated)?
     let blocked = cascades(records, wanted)
     let units = ordered_units(wanted, blocked)?
     let jobs = apply_jobs(units, wanted, records, blocked)?
@@ -134,13 +149,36 @@ priv fn deploy_changes(wanted: notation.Manifest, options: DeployOptions, record
 
 /// Deletes everything in the deployment.
 pub fn destroy(wanted: notation.Manifest, limit: u64 = 10, options: DeployOptions = DeployOptions {}) needs { Tools } fails { EngineError, PlanError } {
-    with_lock() { destroy_locked(wanted, limit, options)? }?
-}
-
-priv fn destroy_locked(wanted: notation.Manifest, limit: u64, options: DeployOptions = DeployOptions {}) needs { Tools } fails { EngineError, PlanError } {
     let request = options.clone()
     request.concurrency = limit
-    execute_locked(wanted, request, true)?
+    with_lock() {
+        provide { State.Cached } {
+            destroy_locked(wanted, request, State.records()?)?
+        }
+    }?
+}
+
+priv fn destroy_locked(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage = AwsStage {},
+) needs { Tools } fails { EngineError, PlanError } {
+    execute_locked(wanted, options, records, stage, true)?
+}
+
+/// `keep` has the records in another AWS account or region, and their retired
+/// instances that are here.
+priv fn destroy_records(
+    records: Vec<Record>, wanted: notation.Manifest, limit: u64, keep: Map<str, Vec<u64>>,
+) needs { Tools, Execution } fails { EngineError, PlanError } {
+    let local = [record.clone() for record in records if !keep.contains(record.id)]
+    cleanup(local, wanted, true, limit)?
+    if keep.is_empty() { return }
+    for record in records {
+        let .Some(indexes) = keep.get_view(record.id) else { continue }
+        if !indexes.is_empty() { delete_local_retired(record, wanted, indexes)? }
+    }
+    let kept = [record.clone() for record in State.records()? if keep.contains(record.id)]
+    for record in kept { Execution.done(record.id, "kept", "", []) }
+    fail EngineError { message: kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?).message }
 }
 
 /// Reads a resource that may not be there. It is `.None` for one that
@@ -181,31 +219,78 @@ priv fn entries(map: Map<str, std.json.Value>) -> Vec<(str, std.json.Value)> {
     out
 }
 
+/// What a job knows when it starts.
+priv struct Before {
+    priv record: Option<Record> = .None
+    /// What the cloud returned, if an earlier deploy had left a read to finish.
+    priv observed: Option<Observation> = .None
+    /// The instances that the params can refer to.
+    priv known: Map<str, notation.Instance> = Map.new()
+}
+
+priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails { EngineError } {
+    let before = Before {}
+    if State.record(resource.id)? is .Some(found) {
+        let record = found.clone()
+        if record.awaiting_read() {
+            let (read, observation) = finish_read(record, true)?
+            before.observed = move observation
+            record = move read
+        }
+        before.known.insert(resource.id.clone(), record.instance())
+        before.record = .Some(move record)
+    }
+    for record in referenced(resource)? {
+        if record.id != resource.id {
+            before.known.insert(record.id.clone(), record.instance())
+        }
+    }
+    before
+}
+
+/// The records that the params of a resource can refer to.
+priv fn referenced(resource: notation.Resource) -> Vec<Record> needs { FrontEnd, State } fails { EngineError } {
+    if FrontEnd.dynamic_refs(resource) {
+        return State.records()?
+    }
+    let ids: Set<str> = Set.new()
+    for id in resource.depends_on {
+        let _ = ids.insert(id.clone())
+    }
+    for ref in resource.refs(false) {
+        let _ = ids.insert(ref.resource.clone())
+    }
+    let out: Vec<Record> = []
+    for id in ids.items_view() {
+        if State.record(id)? is .Some(record) {
+            out.push(move record)
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv enum ApplyPass {
+    First
+    Full(bool)
+    Repair
+}
+
 /// Returns true if the step made a new instance.
 priv fn apply(
     resource: notation.Resource,
     wanted: notation.Manifest,
     options: DeployOptions,
     evaluation: Evaluation,
-    full: bool,
-    just_created: bool,
+    pass: ApplyPass = .First,
 ) -> bool needs { Tools, Execution } fails { EngineError, PlanError } {
+    let full = pass is .Full(_)
+    let just_created = pass is .Full(true)
+    let repair = pass is .Repair
     let placeholder = !evaluation.exclude.is_empty()
-    let known: Map<str, notation.Instance> = Map.new()
-    let records = State.records()?
-    let previous = record_of(records, resource.id)
-    let observed: Option<Observation> = .None
-    for record in records {
-        if record.id == resource.id && record.needs_read {
-            let (read, observation) = finish_read(record, true)?
-            observed = move observation
-            known.insert(record.id.clone(), read.instance())
-            previous = .Some(move read)
-        } else {
-            known.insert(record.id.clone(), record.instance())
-        }
-    }
-    let inputs = FrontEnd.params(resource, known, evaluation)?
+    let before = read_before(resource)?
+    let previous = before.record
+    let inputs = FrontEnd.params(resource, before.known, evaluation)?
     let raw = inputs.params
     let config = inputs.config
     let params = raw.clone()
@@ -233,6 +318,9 @@ priv fn apply(
     FrontEnd.check(resource, params, placeholder)?
     let took_over = false
     if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
+        }
         let retired = match previous {
             .Some(prior) => prior.retired,
             .None => [],
@@ -245,11 +333,11 @@ priv fn apply(
         let record = current.clone()
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
-            detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
-            observed: observed.clone(),
+            detect_drift: !took_over && !just_created && !record.awaiting_read() && options.detect_drift,
+            observed: before.observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
-        if record.needs_read {
+        if record.awaiting_read() {
             // A resumed read left this flag set because the resource was absent.
             change.decision = .DriftRecreate
             change.replace_fields.clear()
@@ -263,7 +351,7 @@ priv fn apply(
             // The other members read its outputs before its second pass.
             if !missing_outputs(record, kind).is_empty() {
                 assert_can_read(record, kind)?
-                let _ = finish_read(record, false, true)?
+                let _ = finish_read(record)?
             }
             // Keep the live bindings until all of their targets are ready.
             return took_over
@@ -302,6 +390,9 @@ priv fn apply(
             return took_over
         }
         if change.decision.updates() {
+            if repair {
+                check_repair_values(resource.id, params, before_write(record, change))?
+            }
             if update(resource, record, config, params, change)? {
                 return took_over
             }
@@ -313,6 +404,9 @@ priv fn apply(
             }
             change.decision = .DriftRecreate
             decision(resource, .DriftRecreate, [], .None, placeholder)
+        }
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
         }
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
@@ -342,7 +436,7 @@ priv fn replace(
             output: record.output.clone(),
             depends_on: record.current_edges(declared_edges(wanted)),
             retired_at: now(),
-            may_lose: record.may_lose(),
+            may_lose: record.possible_loss(),
         })
         if !Execution.all() {
             let loss = copy_loss(record, .None)?
@@ -353,8 +447,11 @@ priv fn replace(
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
     approve_removal(record, record, false, false)?
-    // A credential that can't be obtained must fail this before the delete.
-    let _ = obtain_credentials(resource.kind, config, params, Map.new())?
+    // A source can supply its revision even when it can't supply the value.
+    let fields = obtain_credentials(resource.kind, config, params, Map.new())?
+    let next = record.instance()
+    next.params = fields.params
+    let _ = for_write(next, Map.new())?
     let in_code = declared_edges(wanted)
     delete_blockers(record, wanted, in_code, options, evaluation, late)?
     delete_record(record, in_code, .Replace)?
@@ -368,7 +465,7 @@ priv fn provider_of(kind: str) -> str needs { Cloud } {
     if Cloud.kind(kind, Map.new()) is .Some(info) && !info.provider.is_empty() {
         return info.provider.clone()
     }
-    "@notation/${kind.split("/")[0]}/resources"
+    builtin_package(kind)
 }
 
 /// The params that a record keeps.
@@ -471,9 +568,10 @@ priv fn read_outputs(
 
 /// A failed read keeps the key and the immutable values from before an
 /// update. A successful read replaces those values before checking them.
-/// With `keep_pending`, an update that stopped halfway still has to be repeated.
+/// Reading back a credential renewal cannot settle fields of an earlier
+/// update that the renewal did not send.
 priv fn finish_read(
-    record: Record, resuming: bool = false, keep_pending: bool = false,
+    record: Record, resuming: bool = false,
 ) -> (Record, Option<Observation>) needs { Tools } fails { EngineError } {
     let i = record.instance()
     let kind = Cloud.kind(i.kind, i.params) ?? fail EngineError { message: "Unknown type ${i.kind} of ${i.id}" }
@@ -489,7 +587,7 @@ priv fn finish_read(
         }
         operation(i, "read", "skip", reason: "read-not-implemented")
     } else {
-        let retry = kind.read_lags_create && record.last_operation == .Create
+        let retry = kind.read_lags_create && record.last_operation == .Create && (!resuming || record.needs_read)
         let result = read_outputs(i, retry) catch {
             notation.Fault.NotFound(_) if resuming => {
                 operation(i, "read", "success")
@@ -521,8 +619,8 @@ priv fn finish_read(
     next.output = saved(record.kind, next.output)
     assert_outputs(next, kind)?
     next.needs_read = false
+    next.pending_delete = false
     next.urls = public_urls(next)?
-    if !keep_pending { next.pending_update = .None }
     State.write(next)?
     if record.last_operation == .Update {
         for name in kind.stable {
@@ -543,13 +641,15 @@ priv fn united(a: Vec<str>, b: Vec<str>) -> Vec<str> {
     out
 }
 
-/// Returns false if the resource is no longer in the cloud.
+/// Returns false if the resource is no longer in the cloud. `unsettled` is what
+/// an earlier update may have changed, if this one doesn't send it again.
 priv fn update(
     resource: notation.Resource,
     record: Record,
     config: Map<str, std.json.Value>,
     params: Map<str, std.json.Value>,
     change: Change,
+    unsettled: Option<PendingUpdate> = .None,
 ) -> bool needs { Tools } fails { EngineError } {
     let previous = before_write(record, change)
     let fields = obtain_credentials(resource.kind, config, params, previous)?
@@ -558,16 +658,10 @@ priv fn update(
     // An earlier update can have stopped halfway too, so its changes count until
     // a read shows what the cloud has.
     let pending = record.pending_update.clone() ?? PendingUpdate { depends_on: [], fields: [] }
-    let deletes = pending.deletes.clone()
-    if deletes.is_empty() {
-        deletes = deletion_loss(resource.kind, params) catch {
-            PlanError { message } => fail EngineError { message },
-        }
-    }
     before.pending_update = .Some(PendingUpdate {
         depends_on: united(pending.depends_on, resource.depends_on),
         fields: united(pending.fields, changed),
-        deletes,
+        deletes: pending_loss(record, params)?,
     })
     let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
     let output = saved(resource.kind, fields.params)
@@ -600,8 +694,10 @@ priv fn update(
         depends_on: .Some(resource.depends_on.clone()),
         last_operation: .Update,
         last_operation_at: now(),
+        pending_update: unsettled.clone(),
         needs_read: kind.reads,
         retired: record.retired.clone(),
+        extra: record.extra.clone(),
     }
     let i = record.instance()
     i.params = fields.params

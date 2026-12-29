@@ -38,6 +38,24 @@ blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.
 
 A failure prints the app, the change and what went wrong, with a command that replays it.
 
+After `pok build`, run `pok test compare` to compare the Blood and TypeScript engines on generated Blood and TypeScript apps. Both engines use the same fake services and SQLite records for each app.
+
+For Blood declarations, CI runs seeds 0 through 23 and the regression cases. Each seed runs twice, starting with opposite engines. The test compares plans before and after each change and before retrying a failed deploy. It checks the live instances, their links and their records independently of the plans.
+
+For a longer run, set `COMPARE_COUNT`. On failure the test prints a replay command and removes steps, resources and dependencies while the same check still fails. To replay a single history, set only `COMPARE_SEED`.
+
+```sh
+COMPARE_COUNT=1000 pnpm exec pok test compare
+COMPARE_SEED=835 pnpm exec pok test compare
+```
+
+For TypeScript apps, CI runs seeds 0 through 2. Each app runs through the CLI and uses custom classes, async params functions and KV. Even seeds start on Blood and odd seeds on TypeScript. The test switches engines for an unchanged deploy, edits the app and switches again. It compares both plans and checks the requests, live data and records. To replay or extend these cases, use the TypeScript seed and count. There is no automatic reduction for these apps.
+
+```sh
+TS_COMPARE_SEED=2 pnpm exec pok test compare
+TS_COMPARE_SEED=64 TS_COMPARE_COUNT=24 pnpm exec pok test compare
+```
+
 Then test the built programs as a user runs them:
 
 ```sh
@@ -151,6 +169,12 @@ counts for each seed. A job fails when a test fails, and also
 when no test that one of its `-t` filters matches passed, as Vitest skips the
 tests that `-t` does not match without failing.
 
+`upgrade/upgrade.test.ts` continues deploys that old releases started. A small
+part of it, `upgrade/resume.test.ts`, runs in `pok test run`. Run the slow test
+when you add, rename or move a step of a deploy, and record its journals again
+after each release (see
+[Upgrade Outcomes](docs/internals/durable-execution.md#upgrade-outcomes)).
+
 To run one slow file, pass the tag and its path to Vitest:
 
 ```
@@ -242,21 +266,63 @@ that is a lock another run holds.
 Delete a repository in the Cloudflare registry with
 `wrangler containers images delete`.
 
+### Blood CLI on Cloudflare and AWS
+
+After the build, use Node 26, Blood 0.0.23 and curl 8.3 or later. These
+tests have a separate Vitest configuration. Rehearse them before using an
+account. Both commands below use local fakes and workerd, even when the shell
+has provider credentials.
+
+```sh
+NOTATION_BLOOD_E2E=dry pnpm exec vitest run --config vitest.blood-live.config.ts
+NOTATION_BLOOD_E2E=dry pnpm exec vitest run --config vitest.blood-live.config.ts --tags-filter slow
+```
+
+The dry run prints creates and deletes with simulated IDs. The slow rehearsal
+repeats the cases with provider refusals, interrupted writes and failed test
+steps. Each repetition uses a new prefix. The normal Blood suite also runs
+the dry run.
+
+These commands build only the Blood CLI and the fixture app. A build uses all
+of your cores. Set `BLOOD_JOBS`, for example to `2`, to limit the number of
+compiler jobs.
+
+The following commands **use real accounts**. Run just a named test with
+`-t secrets`, `-t pipeline`, `-t SQS` or, on the slow command, `-t coordinator`.
+
+```sh
+NOTATION_BLOOD_E2E=live pnpm exec vitest run --config vitest.blood-live.config.ts
+NOTATION_BLOOD_E2E=live pnpm exec vitest run --config vitest.blood-live.config.ts --tags-filter slow
+```
+
+Use the provider variables above. Cloudflare needs Workers Scripts, D1,
+Queues and Workflows access and a workers.dev subdomain. AWS needs the SQS
+permissions in the test policy. The tests publish temporary Workers, replace
+an empty D1 database and replace a pair of SQS queues with FIFO queues. They
+send no messages and start no workflow instances. The coordinator test waits
+a minute for a lease to expire.
+
+Each test prints its prefix and project directory. It uses a separate Worker
+name for each coordinator and never runs concurrent installs. If cleanup
+fails, check `created.jsonl` in the retained project against the provider
+before deleting anything. A lost create response can leave a resource out of
+that file. Prefix matches alone do not establish ownership.
+
 ## Publishing Packages
 
-Create a changeset, when a change should result in a version bump:
+Record user-visible Blood changes in the [Blood release notes](blood/CHANGELOG.md). For user-visible npm changes, create a changeset with the following command.
 
 ```
 pok changeset
 ```
 
-From the main branch, consolidate changesets, bumping the versions of affected packages:
+Before a framework release, give the unreleased Blood notes the version in the release plan and commit them so they ship in the tag. On the main branch, consolidate changesets and bump the package versions.
 
 ```
 pok version
 ```
 
-The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the CLI version, the tags in the Blood docs and the example in `blood/install.sh`.
 
 Then publish every version that isn't on the NPM registry yet:
 

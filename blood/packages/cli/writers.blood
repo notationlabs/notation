@@ -1,0 +1,72 @@
+namespace notation.cli
+
+priv fn source_of(wanted: notation.Manifest, resource: notation.Resource) -> Source fails { EngineError } {
+    let kind = SourceKind.parse(resource.kind) ?? fail EngineError {
+        message: "Notation cannot read this source type. Use env, dotenv, 1Password or Infisical, or register a custom provider.",
+    }
+    let source = Source {
+        id: resource.id.clone(), kind, params: resource.params.clone(),
+        salt: track_salt(wanted.app, wanted.stage, resource.id),
+    }
+    if !resource.writer { return source }
+    let _ = source.params.remove("value")
+    let _ = source.params.remove("initialValue")
+    if source.kind == .OnePassword {
+        let vault = source.field("vault")
+        let title = source.field("title")
+        if vault.trim().is_empty() || title.trim().is_empty() || title.contains("/") || vault.contains("/") {
+            fail EngineError { message: "Resource '${resource.id}' cannot create the 1Password item '$title' in vault '$vault'. Provide a nonblank vault and title without slashes." }
+        }
+        let reference = "op://$vault/$title/credential"
+        let _ = op_reference(reference) catch {
+            EngineError { message, .. } => fail EngineError { message: "Resource '${source.id}' uses '$reference'. $message" },
+        }
+        source.params.clear()
+        source.params.insert("reference", notation.value(reference))
+    } else if source.kind == .Infisical {
+        let path = inf_path(source)
+        source.params.insert("path", notation.value(path))
+    }
+    source
+}
+
+priv fn read_only(source: Source) -> EngineError {
+    EngineError { message: "Resource '${source.id}' cannot write to '${source.kind.type_name()}'. Choose dotenv, 1Password or Infisical." }
+}
+
+priv fn destination(source: Source) -> str fails { EngineError } {
+    let kind = source.kind.type_name()
+    let names: Vec<str> = match source.kind {
+        .Dotenv => [kind, std.path.normalize(source.field("path")), source.field("key")],
+        .OnePassword => [kind, source.field("reference")],
+        .Infisical => [kind, source.field("projectId"), source.field("environment"), inf_path(source), source.field("key")],
+        .Env => fail read_only(source),
+    }
+    std.json.encode(names)
+}
+
+priv fn generate_secret(input: std.json.Value) -> notation.Secret needs { std.sys.Random } fails { EngineError } {
+    let size = notation.at(input, "$$random").as_u64() ?? 0
+    if size == 0 { fail EngineError { message: "The initial value has no valid size. Specify a positive number of random bytes." } }
+    let bytes = std.sys.Random.bytes(size) catch {
+        std.os.Errno { .. } => fail EngineError { message: "The system could not generate random bytes. Check the requested size and the OS random number generator before retrying." },
+    }
+    notation.Secret.new(std.enc.base64_str(bytes, .UrlNoPad))
+}
+
+priv fn writer_input(
+    input: std.json.Value, sources: Map<str, Source>, revisions: Map<str, str>, mut values: Map<str, notation.Secret>,
+) -> notation.Secret needs { Sources, std.sys.Random } fails { EngineError } {
+    let .Some(ref) = credential_of(input) else { return generate_secret(input)? }
+    if ref.name != "value" { fail EngineError { message: "The input '${ref.id}.${ref.name}' is invalid. Reference the value output of the credential source." } }
+    if values.get_cloned(ref.id) is .Some(value) { return value }
+    let source = sources.get_cloned(ref.id) ?? fail EngineError { message: "The input source '${ref.id}' is missing. Declare it in this app before referencing its value." }
+    let revision = if revisions.get_cloned(ref.id) is .Some(saved) {
+        saved.clone()
+    } else {
+        Sources.read(source, .None)?.text
+    }
+    let value = Sources.load(source, revision)?
+    values.insert(ref.id.clone(), value.clone())
+    value
+}

@@ -17,10 +17,13 @@ pub shareable service FrontEnd {
     /// Builds the code of the functions, and returns `wanted` with the params of
     /// the code.
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError }
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError }
+    /// `account` is the AWS account of the login that was checked, or empty text.
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError }
     fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError }
     /// Writes a generated file after the engine has decided to change it.
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError }
+    /// Whether `params` can read outputs of resources outside `depends_on` and `refs(false)`.
+    fn dynamic_refs(_resource: notation.Resource) -> bool { false }
     /// The params of a resource, with the outputs of the resources in `known`. A
     /// part that needs any other output is `{"$unknown": "after-apply"}`.
     fn params(
@@ -38,16 +41,15 @@ pub enum BuildMode {
 }
 
 /// An app in Blood. Its manifest has the params, with references to outputs.
-pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd needs {
-    Cloud, Progress, std.sys.Process, std.sys.Fs
+pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std.sys.EnvMap): FrontEnd, Provider needs {
+    Cloud, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {
         try {
             let wanted = built_manifest(stage, mode)?
             if mode != .Reuse {
-                notation.host.check_functions(wanted)?
+                notation.host.check_functions(wanted, mode != .Compile)?
             }
-            resolve_worker_bindings(mut wanted)?
             if wanted.state is .Some(state) {
                 if state.token is .Project {
                     fail EngineError { message: "Give SharedState a token source, such as .Env(\"STATE_TOKEN\")" }
@@ -79,10 +81,8 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
         }
     }
 
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
-        defer close_program(move program)
-        run_stateless(program, .Some(provider_graph(wanted)))?
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError } {
+        deploy_stateless(wanted, account, stage, mode, env)?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
@@ -104,12 +104,19 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode): FrontEnd nee
     }
 }
 
-const NOTATION_JS: str = "node_modules/.bin/notation"
+/// What the engine will ask the app for.
+@derive(Copy, Eq)
+pub enum AppSession {
+    /// The declarations, for a command that doesn't use provider classes.
+    Graph
+    Plan
+    Apply
+}
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, deploy)?
+pub layer FrontEnd.TypeScript(move cli: str, move stage: Option<str>, mode: BuildMode, move config: str, session: AppSession): FrontEnd, Provider needs { std.sys.Clock, std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<NodeProgram>> = open_program(cli, stage, mode, config, session)?
     defer close_program(move program)
 
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
@@ -117,14 +124,12 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
     }
 
     fn manifest() -> notation.Manifest fails { EngineError } {
-        let line = std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
-        let graph = std.json.Value.parse(line) catch {
-            std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
-        }
+        let graph = read_graph(program)?
         if graph.get_view("state").is_none() {
             fail EngineError { message: "The graph did not name a state store. Update the app's @notation/cli package." }
         }
-        std.json.decode<notation.Manifest>(line) catch {
+        check_classes(graph)?
+        std.json.decode<notation.Manifest>(graph.encode()) catch {
             std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
         }
     }
@@ -137,14 +142,16 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
         check_graph(program, resource, params, partial)?
     }
 
-    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {
-        run_stateless(program, .None)?
+    fn deploy_stateless(_wanted: notation.Manifest, account: str) fails { EngineError } {
+        run_stateless(.None, account) { question => ask_in_turn(program, question)? }?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
         let request = file_request(resource, params)?
         let _ = ask_program(program, notation.value(request))?
     }
+
+    fn dynamic_refs(_resource: notation.Resource) -> bool { true }
 
     fn params(
         resource: notation.Resource,
@@ -156,31 +163,39 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
 }
 
 priv fn exchange_provider(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { std.sys.Process, Progress } fails { EngineError } {
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>, request: std.json.Value,
+) -> std.json.Value needs { std.sys.Clock, std.sys.Process, Progress } fails { EngineError } {
     let envelope: Map<str, std.json.Value> = Map.new()
     envelope.insert("provider", request.clone())
-    ask_reporting(program, notation.value(envelope))?
+    ask_program(program, notation.value(envelope))?
 }
 
 priv fn check_graph(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
     resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool,
-) needs { std.sys.Process } fails { EngineError } {
+) needs { std.sys.Clock, std.sys.Process, Progress } fails { EngineError } {
     let request = Check { id: resource.id.clone(), check: params.clone(), partial }
     let _ = ask_program(program, notation.value(request))?
 }
 
 priv fn graph_inputs(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    program: std.sync.Shared<std.sync.Mutex<NodeProgram>>,
     resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
-) -> Inputs needs { std.sys.Process } fails { EngineError } {
+) -> Inputs needs { std.sys.Clock, std.sys.Process, Progress } fails { EngineError } {
     let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
     let params = answer.get_view("params") ?? fail EngineError {
         message: "$NOTATION_JS did not print the params of ${resource.id}",
     }
     if evaluation.apply && answer.get_view("config").is_none() {
         fail EngineError { message: "$NOTATION_JS did not return the config of ${resource.id}. Update @notation/cli." }
+    }
+    // A class in Node can tell an absent property from one set to undefined.
+    // Keep its values in the durable format all the way back to that class.
+    if kind_of(resource.kind, resource.params).is_none() && !builtin_source(resource.kind) {
+        return Inputs {
+            config: notation.members(notation.at(answer, "config")),
+            params: notation.members(params),
+        }
     }
     Inputs {
         config: notation.members(from_durable(notation.at(answer, "config"))),
@@ -190,7 +205,7 @@ priv fn graph_inputs(
 
 priv fn open_extensions(
     app: notation.Manifest, deploy: bool,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     start_program(app.typescript_cli, [
         "graph", "--blood-manifest", "--providers", if deploy { "apply" } else { "plan" },
     ])?
@@ -198,10 +213,10 @@ priv fn open_extensions(
 
 /// A Blood app can import resource types from installed packages. The
 /// provider owns their schema, derivations and contribution functions.
-pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy: bool): FrontEnd, Provider needs {
+pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy: bool): FrontEnd, Provider needs { std.sys.Clock,
     FrontEnd, std.sys.Process, Progress, std.sys.Fs
 } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_extensions(app, deploy)?
+    let program: std.sync.Shared<std.sync.Mutex<NodeProgram>> = open_extensions(app, deploy)?
     defer close_program(move program)
 
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
@@ -237,6 +252,10 @@ pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy:
         wanted.clone()
     }
 
+    fn dynamic_refs(resource: notation.Resource) -> bool {
+        !resource.provider.is_empty()
+    }
+
     fn params(
         resource: notation.Resource,
         known: Map<str, notation.Instance>,
@@ -260,8 +279,8 @@ pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy:
         FrontEnd.write_file(resource, params)?
     }
 
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        FrontEnd.deploy_stateless(wanted)?
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError } {
+        FrontEnd.deploy_stateless(wanted, account)?
     }
 }
 
@@ -290,12 +309,14 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 }
 
 priv fn open_program(
-    stage: Option<str>, mode: BuildMode, config: str, deploy: bool,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    let args = graph_args(stage, mode, config, deploy)
-    args.push("--providers")
-    args.push(if deploy { "apply" } else { "plan" })
-    start_program(NOTATION_JS, move args)?
+    cli: str, stage: Option<str>, mode: BuildMode, config: str, session: AppSession,
+) -> std.sync.Shared<std.sync.Mutex<NodeProgram>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let args = graph_args(stage, mode, config, session == .Apply)
+    if session != .Graph {
+        args.push("--providers")
+        args.push(if session == .Apply { "apply" } else { "plan" })
+    }
+    start_program(cli, move args)?
 }
 
 priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: bool) -> Vec<str> {
@@ -311,130 +332,4 @@ priv fn graph_args(stage: Option<str>, mode: BuildMode, config: str, deploy: boo
         args.push(name.clone())
     }
     args
-}
-
-/// Only stdout carries the protocol. Forward diagnostics as they happen,
-/// including while a provider is waiting for a network response.
-priv fn protocol_pipes() -> std.sys.SpawnOptions {
-    let pipes = std.sys.SpawnOptions.piped()
-    pipes.stderr = .Inherit
-    pipes
-}
-
-priv fn start_program(
-    executable: str,
-    move args: Vec<str>,
-) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    check_version(executable)?
-    let child = std.sys.spawn_io(std.sys.Command {
-        program: executable.clone(),
-        args: move args,
-        cwd: "",
-        stdout: .Capture,
-        stderr: .Inherit,
-        timeout_ns: 0,
-    }, protocol_pipes()) catch {
-        std.sys.IoError { .. } => fail EngineError {
-            message: "could not run $executable. Install the app's packages first",
-        },
-    }
-    std.sync.Shared.new_mutex(move child)
-}
-
-/// A vault may wait for approval. Forward notices while the request runs.
-/// One pipe read can deliver several notices and the final reply together.
-///
-/// Reads up to the reply even after a notice that it can't decode. The provider
-/// may already have made its change, and the next question would otherwise get
-/// this reply.
-priv fn ask_reporting(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>, request: std.json.Value,
-) -> std.json.Value needs { Progress, std.sys.Process } fails { EngineError } {
-    std.sync.Shared.with_mutex(program) { mut child =>
-        write_question(mut child, request)?
-        loop {
-            let lines = read_line(mut child)?
-            for line in lines.split("\n") {
-                if line.is_empty() {
-                    continue
-                }
-                let answer = reply(mut child, line)?
-                let .Some(notice) = answer.get_view("notice") else { return answer }
-                match try std.json.decode<Event>(notice.encode()) {
-                    .Ok(event) => Progress.event(event),
-                    .Err(_) => Progress.line(unknown_notice(notice)),
-                }
-            }
-        }
-    }
-}
-
-priv fn unknown_notice(notice: std.json.Value) -> str {
-    if notation.at(notice, "message").as_str() is .Some(message) {
-        return "! $message"
-    }
-    "! Notation sent a progress update that it can't show. This is a bug in Notation, and the command carries on. Please report it at https://github.com/notationlabs/notation/issues"
-}
-
-priv fn ask_program(
-    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
-    request: std.json.Value,
-) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
-    std.sync.Shared.with_mutex(program) { mut child =>
-        write_question(mut child, request)?
-        let line = read_line(mut child)?
-        reply(mut child, line)?
-    }
-}
-
-priv fn write_question(mut child: std.sys.IoChild, request: std.json.Value) fails { EngineError } {
-    let question = "${to_durable(request).encode()}\n"
-    child.write_all(std.bytes.of_str(question)) catch {
-        std.sys.IoError { .. } => fail EngineError { message: "$NOTATION_JS stopped" },
-    }
-}
-
-/// After a line that isn't JSON, the real reply may still come, and the next
-/// question would get it. So this closes the program's input, and every later
-/// question fails.
-priv fn reply(mut child: std.sys.IoChild, line: str) -> std.json.Value needs { std.sys.Process } fails { EngineError } {
-    let answer = std.json.Value.parse(line) catch {
-        std.json.Bad { .. } => {
-            child.close_stdin()
-            fail EngineError { message: "$NOTATION_JS gave an invalid answer" }
-        },
-    }
-    if notation.at(answer, "error").as_str() is .Some(message) {
-        fail EngineError { message }
-    }
-    answer
-}
-
-priv fn close_program(
-    move program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
-) needs { std.sys.Process, Progress } {
-    std.sync.Shared.release_mutex_with(move program) { move child =>
-        // The end of its input ends the program.
-        if (try (move child).close_exit()).is_err() {
-            Progress.line("Could not wait for the TypeScript process to exit")
-        }
-    }
-}
-
-priv fn read_line(mut child: std.sys.IoChild) -> str fails { EngineError } {
-    let line = std.bytes.Bytes.new()
-    let text = try {
-        while !is_line(line) && child.read_stdout_some(mut line)? > 0 {}
-        line.to_str()?
-    } catch {
-        std.sys.IoError { .. } | std.Malformed { .. } => fail EngineError { message: "could not read from $NOTATION_JS" },
-    }
-    if !is_line(line) {
-        fail EngineError { message: "$NOTATION_JS ended without a reply" }
-    }
-    text
-}
-
-priv fn is_line(bytes: std.bytes.Bytes) -> bool {
-    !bytes.is_empty() && bytes.view_of()[bytes.len() - 1] == '\n'
 }

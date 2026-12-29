@@ -133,7 +133,7 @@ Field rules and defaults:
 - **`changes`** – A nested field has a path with dots, such as `Environment.Variables.LOG_LEVEL`. `before` or `after` is absent if the field isn't set on that side. `beforeFrom` is `"cloud"` if the field drifted, and `before` is then the value at the provider.
 - **`diff`** – Normalises `undefined` leaf values to `null`; present on `update`, `replace`, `drift-update`, `drift-replace`, and credential source `update`, and omitted on cascade-only `replace`.
 - **`replaceFields`** – Omitted on cascade-only replacements. Parameter-triggered entries carry `{ name, known }`, and `--replace` entries carry `{ requested: true, known: true }`.
-- **`replaceOrder`** – Defaults to `"create-first"` when the resource has a `physicalName` param or `replaceCreatesFirst: true`, and `"delete-first"` otherwise or when forced by `replacedDependency`.
+- **`replaceOrder`** – `"create-first"` for a generated physical name or a parameter change that forces replacement on a class with `replaceCreatesFirst`. Otherwise `"delete-first"`. A cascade forces delete-first. See [Physical names](./physical-names.md).
 - **`retiredAt` and `retiredIndex`** – Present only on `delete-retired` nodes.
 - **`instanceHash`** – Absent on `"creating"` records, orphans, and retired instances.
 - **`params`** – Holds persisted parameters on `delete-orphan`, `keep-orphan`, and `delete-retired` nodes.
@@ -149,6 +149,7 @@ export type UnknownAfterApply = typeof UNKNOWN_AFTER_APPLY;
 
 These sources produce `{ "$unknown": "after-apply" }` during planning:
 
+- **Interrupted deletes** – Provider-assigned keys and computed outputs can change if deploy recreates the instance.
 - **Updated dependencies** – Outputs that an update can change. This includes parameters that the dependency's `read` returns, as the provider can return another value than the one sent. Outputs that only a replacement changes stay known.
 - **Uncreated or replaced dependencies** – `OutputRef` and `Derived` values pointing to a dependency being created, replaced, or lacking a required output in state.
 - **Generated physical names** – Every `physicalName` parameter on a resource being created or replaced.

@@ -1,0 +1,446 @@
+namespace bench
+
+// Repeatable measurement harness for the native Blood deploy engine on local
+// SQLite and a fake cloud. Measures plan, first deploy, no-op deploy and
+// destroy for apps of N resources (50, 200, 800).
+
+@derive(std.Json)
+priv struct Counts {
+    priv phase: str = ""
+    priv resources: u64 = 0
+    priv concurrency: u64 = 10
+    priv elapsed_ms: f64 = 0.0
+    priv state_records_calls: u64 = 0
+    priv records_loaded: u64 = 0
+    priv state_writes: u64 = 0
+    priv state_removes: u64 = 0
+    priv state_renews: u64 = 0
+    priv cloud_creates: u64 = 0
+    priv cloud_reads: u64 = 0
+    priv cloud_updates: u64 = 0
+    priv cloud_deletes: u64 = 0
+    priv cloud_finds: u64 = 0
+    priv main_heap_allocs: u64 = 0
+    priv main_heap_bytes: u64 = 0
+    priv main_buffer_copies: u64 = 0
+}
+
+priv fn new_counts() -> std.sync.Shared<std.sync.Mutex<Counts>> {
+    std.sync.Shared.new_mutex(Counts {})
+}
+
+priv fn drop_counts(move counts: std.sync.Shared<std.sync.Mutex<Counts>>) {
+    std.sync.Shared.release_mutex(move counts)
+}
+
+priv fn share_counts(counts: std.sync.Shared<std.sync.Mutex<Counts>>) -> std.sync.Shared<std.sync.Mutex<Counts>> {
+    counts.share()
+}
+
+priv layer CountingState(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notation.cli.State needs {
+    notation.cli.State
+} {
+    let shared: std.sync.Shared<std.sync.Mutex<Counts>> = share_counts(counts)
+    defer drop_counts(move shared)
+
+    fn records() -> Vec<notation.cli.Record> fails { notation.cli.EngineError } {
+        let out = notation.cli.State.records()?
+        let n = out.len()
+        std.sync.Shared.with_mutex(shared) { mut c =>
+            c.state_records_calls += 1
+            c.records_loaded += n
+        }
+        out
+    }
+
+    fn record(id: str) -> Option<notation.cli.Record> fails { notation.cli.EngineError } {
+        let out = notation.cli.State.records()?
+        let n = out.len()
+        std.sync.Shared.with_mutex(shared) { mut c =>
+            c.state_records_calls += 1
+            c.records_loaded += n
+        }
+        notation.cli.record_of(out, id)
+    }
+
+    fn write(record: notation.cli.Record) fails { notation.cli.EngineError } {
+        notation.cli.State.write(record)?
+        std.sync.Shared.with_mutex(shared) { mut c => c.state_writes += 1 }
+    }
+
+    fn remove(id: str) fails { notation.cli.EngineError } {
+        notation.cli.State.remove(id)?
+        std.sync.Shared.with_mutex(shared) { mut c => c.state_removes += 1 }
+    }
+
+    fn lock() -> Option<std.time.Duration> fails { notation.cli.EngineError } {
+        notation.cli.State.lock()?
+    }
+
+    fn renew() fails { notation.cli.EngineError } {
+        notation.cli.State.renew()?
+        std.sync.Shared.with_mutex(shared) { mut c => c.state_renews += 1 }
+    }
+
+    fn unlock() {
+        notation.cli.State.unlock()
+    }
+
+    ..
+}
+
+priv layer CountingCloud(counts: std.sync.Shared<std.sync.Mutex<Counts>>): notation.cli.Cloud needs {
+    notation.cli.Cloud
+} {
+    let shared: std.sync.Shared<std.sync.Mutex<Counts>> = share_counts(counts)
+    defer drop_counts(move shared)
+
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
+        notation.cli.Cloud.kind(kind, params)
+    }
+
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        notation.cli.Cloud.derive(i)?
+    }
+
+    fn create(i: notation.Instance) -> notation.cli.Created fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut c => c.cloud_creates += 1 }
+        notation.cli.Cloud.create(i)?
+    }
+
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
+        notation.cli.Cloud.rotate(i, name)?
+    }
+
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut c => c.cloud_finds += 1 }
+        notation.cli.Cloud.find(i)?
+    }
+
+    fn read(i: notation.Instance) -> notation.cli.Observation fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut c => c.cloud_reads += 1 }
+        notation.cli.Cloud.read(i)?
+    }
+
+    fn update(i: notation.Instance, changed: Vec<str>, previous: Map<str, std.json.Value>) fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut c => c.cloud_updates += 1 }
+        notation.cli.Cloud.update(i, changed, previous)?
+    }
+
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut c => c.cloud_deletes += 1 }
+        notation.cli.Cloud.delete(i, dependents, retired)?
+    }
+
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
+        notation.cli.Cloud.output(i, name)
+    }
+
+    ..
+}
+
+priv layer BenchFrontEnd(move manifest: notation.Manifest): notation.cli.FrontEnd needs {
+    notation.cli.Cloud, std.sys.Process
+} {
+    fn manifest() -> notation.Manifest fails { notation.cli.EngineError } { manifest.clone() }
+    fn build(wanted: notation.Manifest) -> notation.Manifest fails { notation.cli.EngineError } { wanted.clone() }
+    fn deploy_stateless(_wanted: notation.Manifest, _account: str) fails { notation.cli.EngineError } {}
+    fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { notation.cli.EngineError } {}
+    fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { notation.cli.EngineError } {}
+    fn params(
+        resource: notation.Resource,
+        known: Map<str, notation.Instance>,
+        evaluation: notation.cli.Evaluation,
+    ) -> notation.cli.Inputs fails { notation.cli.EngineError } {
+        notation.cli.resolve_params(resource, known, evaluation, .None, .Inspect)?
+    }
+}
+
+priv layer SilentProgress: notation.cli.Progress {
+    fn line(_text: str) {}
+    fn building(_id: str) {}
+    fn event(_change: notation.cli.Event) {}
+}
+
+priv fn obj(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let keys: Vec<str> = []
+    let values: Vec<std.json.Value> = []
+    for (k, v) in pairs {
+        keys.push(k.clone())
+        values.push(v.clone())
+    }
+    .Object { keys: keys.items, values: values.items }
+}
+
+priv fn output_ref(resource: str, name: str) -> std.json.Value {
+    obj([("$$output", obj([("resource", .Str(resource.clone())), ("name", .Str(name.clone()))]))])
+}
+
+/// Builds a realistic app of `count` resources in 5-resource modules:
+/// - sqs-queue:dlq-g (chained in runs of 10 for topological depth)
+/// - sqs-queue:jobs-g (depends on dlq-g via RedrivePolicy)
+/// - cf-queue:q-g
+/// - cf-queue-tags:q-g (depends on cf-queue:q-g, blocks queue, SettingChanges)
+/// - worker:w-g (depends on jobs-g and cf-queue:q-g, delete_takes_dependents)
+priv fn bench_manifest(count: u64) -> notation.Manifest {
+    let resources: Vec<notation.Resource> = []
+    let groups = count / 5
+    for g in 0..groups {
+        let dlq_id = "sqs-queue:dlq-$g"
+        let jobs_id = "sqs-queue:jobs-$g"
+        let cfq_id = "cf-queue:q-$g"
+        let tags_id = "cf-queue-tags:q-$g"
+        let worker_id = "worker:w-$g"
+
+        let dlq_params: Map<str, std.json.Value> = Map.new()
+        dlq_params.insert("VisibilityTimeout", std.json.Value.from_i64(30))
+        let dlq_deps: Vec<str> = if g % 10 != 0 { ["sqs-queue:dlq-${g - 1}"] } else { [] }
+        resources.push(notation.Resource {
+            id: dlq_id.clone(),
+            kind: "aws/sqs/Queue",
+            params: move dlq_params,
+            depends_on: move dlq_deps,
+        })
+
+        let jobs_params: Map<str, std.json.Value> = Map.new()
+        jobs_params.insert("VisibilityTimeout", std.json.Value.from_i64(45))
+        jobs_params.insert("RedrivePolicy", obj([
+            ("deadLetterTargetArn", output_ref(dlq_id, "QueueArn")),
+            ("maxReceiveCount", std.json.Value.from_i64(3)),
+        ]))
+        resources.push(notation.Resource {
+            id: jobs_id.clone(),
+            kind: "aws/sqs/Queue",
+            params: move jobs_params,
+            depends_on: [dlq_id.clone()],
+        })
+
+        let cfq_params: Map<str, std.json.Value> = Map.new()
+        cfq_params.insert("AccountId", .Str("bench-account"))
+        cfq_params.insert("QueueName", .Str("bench-q-$g"))
+        resources.push(notation.Resource {
+            id: cfq_id.clone(),
+            kind: "cloudflare/queues/Queue",
+            params: move cfq_params,
+            depends_on: [],
+        })
+
+        let tags_params: Map<str, std.json.Value> = Map.new()
+        tags_params.insert("AccountId", .Str("bench-account"))
+        tags_params.insert("QueueId", output_ref(cfq_id, "QueueId"))
+        tags_params.insert("Tags", obj([
+            ("team", .Str("bench")),
+            ("group", .Str("$g")),
+        ]))
+        resources.push(notation.Resource {
+            id: tags_id.clone(),
+            kind: "cloudflare/queues/QueueTags",
+            params: move tags_params,
+            depends_on: [cfq_id.clone()],
+        })
+
+        let bindings: Vec<std.json.Value> = [
+            obj([
+                ("type", .Str("plain_text")),
+                ("name", .Str("QUEUE_URL")),
+                ("text", output_ref(jobs_id, "QueueUrl")),
+            ]),
+            obj([
+                ("type", .Str("queue")),
+                ("name", .Str("JOBS")),
+                ("queue_name", output_ref(cfq_id, "QueueName")),
+            ]),
+        ]
+        let worker_params: Map<str, std.json.Value> = Map.new()
+        worker_params.insert("AccountId", .Str("bench-account"))
+        worker_params.insert("CompatibilityDate", .Str("2026-10-12"))
+        worker_params.insert("MainModule", .Str("index.mjs"))
+        worker_params.insert("CodeSha256", .Str("bench-sha-$g"))
+        worker_params.insert("Bindings", .List { items: bindings.items })
+        resources.push(notation.Resource {
+            id: worker_id.clone(),
+            kind: "cloudflare/workers/WorkerScript",
+            params: move worker_params,
+            depends_on: [jobs_id.clone(), cfq_id.clone()],
+        })
+    }
+    notation.Manifest {
+        app: "bench",
+        stage: "dev",
+        resources: move resources,
+    }
+}
+
+priv fn flag_value(args: Vec<str>, name: str) -> Option<str> {
+    let i: u64 = 0
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return .Some(args[i + 1].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn run_phase(
+    phase: str,
+    wanted: notation.Manifest,
+    db: str,
+    concurrency: u64,
+    counts: std.sync.Shared<std.sync.Mutex<Counts>>,
+) needs {
+    std.tasks.Tasks, notation.cli.Progress, notation.cli.Cloud, notation.cli.FrontEnd,
+    std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} fails { notation.cli.EngineError, notation.cli.PlanError } {
+    let run_id = "blood:${notation.cli.new_id()?}"
+    provide {
+        notation.cli.Sources.Live(std.sys.Env.snapshot()),
+        notation.cli.State.Sqlite(db.clone(), "bench:dev", move run_id),
+    } {
+        provide {
+            notation.cli.Credentials.Session([], true),
+            CountingState(counts),
+        } {
+            let options = notation.cli.DeployOptions {
+                detect_drift: true,
+                concurrency,
+            }
+            let t0 = std.perf.now_ns()
+            let a0 = std.perf.heap_allocs()
+            let b0 = std.perf.heap_bytes()
+            let c0 = std.perf.buffer_copies()
+            if phase == "plan" {
+                let records = notation.cli.State.records()?
+                let plan = notation.cli.make_plan(records, wanted, options, false)?
+                if plan.nodes.len() != wanted.resources.len() {
+                    fail notation.cli.EngineError {
+                        message: "expected ${wanted.resources.len()} plan nodes, got ${plan.nodes.len()}",
+                    }
+                }
+                for node in plan.nodes {
+                    if node.decision != .Noop {
+                        fail notation.cli.EngineError {
+                            message: "expected noop for ${node.id}",
+                        }
+                    }
+                }
+            } else if phase == "deploy1" || phase == "noop" {
+                notation.cli.deploy(wanted, options)?
+            } else if phase == "destroy" {
+                options.approval = "all"
+                notation.cli.destroy(wanted, concurrency, options)?
+            } else {
+                fail notation.cli.EngineError { message: "unknown phase: $phase" }
+            }
+            let elapsed_ns = std.perf.now_ns() - t0
+            let allocs = std.perf.heap_allocs() - a0
+            let bytes = std.perf.heap_bytes() - b0
+            let copies = std.perf.buffer_copies() - c0
+            std.sync.Shared.with_mutex(counts) { mut c =>
+                c.phase = phase.clone()
+                c.resources = wanted.resources.len()
+                c.concurrency = concurrency
+                c.elapsed_ms = elapsed_ns.to_f64() / 1_000_000.0
+                c.main_heap_allocs = allocs
+                c.main_heap_bytes = bytes
+                c.main_buffer_copies = copies
+            }
+        }
+    }
+}
+
+priv fn remove_if_present(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if std.sys.Fs.exists(path) ?? false {
+        std.sys.Fs.remove(path) catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("warning: could not remove $path"),
+        }
+    }
+}
+
+pub fn main() -> u8 needs {
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} {
+    let args = std.os.args()
+    let phase = flag_value(args, "--phase") ?? "deploy1"
+    let n = std.num.parse_u64(flag_value(args, "--n") ?? "50") ?? 50
+    let concurrency = std.num.parse_u64(flag_value(args, "--concurrency") ?? "10") ?? 10
+    let db = flag_value(args, "--db") ?? "/tmp/notation-bench.db"
+    let from_db = flag_value(args, "--from-db")
+
+    if args.contains("--fresh") {
+        remove_if_present(db)
+        remove_if_present("$db-wal")
+        remove_if_present("$db-shm")
+    }
+    if from_db is .Some(src) {
+        remove_if_present(db)
+        remove_if_present("$db-wal")
+        remove_if_present("$db-shm")
+        if (std.sys.Fs.exists(src) ?? false) {
+            let bytes = std.sys.Fs.read(src) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("could not read $src")
+                    return 1
+                },
+            }
+            std.sys.Fs.write(db, bytes) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("could not write $db")
+                    return 1
+                },
+            }
+        }
+    }
+
+    let wanted = bench_manifest(n)
+    if phase == "setup" {
+        return 0
+    }
+
+    let counts = new_counts()
+    defer drop_counts(move counts)
+
+    let failed = ""
+    provide {
+        std.tasks.PoolTasks,
+        SilentProgress,
+        notation.cli.Cloud.Fake,
+    } {
+        provide {
+            CountingCloud(counts),
+            BenchFrontEnd(wanted.clone()),
+        } {
+            try {
+                run_phase(phase, wanted, db, concurrency, counts)?
+            } catch {
+                notation.cli.EngineError { message, .. } => { failed = message.clone() },
+                notation.cli.PlanError { message } => { failed = message.clone() },
+            }
+        }
+    }
+
+    if !failed.is_empty() {
+        std.sys.Stdio.eprintln("bench failed: $failed")
+        return 1
+    }
+
+    let snapshot = std.sync.Shared.with_mutex(counts) { mut c => c.clone() }
+    if phase == "deploy1" && (snapshot.cloud_creates != n || snapshot.cloud_updates != 0 || snapshot.cloud_deletes != 0) {
+        std.sys.Stdio.eprintln("deploy1 invariant failed: creates=${snapshot.cloud_creates} updates=${snapshot.cloud_updates} deletes=${snapshot.cloud_deletes}")
+        return 1
+    }
+    if phase == "noop" && (snapshot.cloud_creates != 0 || snapshot.cloud_updates != 0 || snapshot.cloud_deletes != 0 || snapshot.state_writes != 0 || snapshot.state_removes != 0) {
+        std.sys.Stdio.eprintln("noop invariant failed: creates=${snapshot.cloud_creates} updates=${snapshot.cloud_updates} deletes=${snapshot.cloud_deletes} writes=${snapshot.state_writes} removes=${snapshot.state_removes}")
+        return 1
+    }
+    if phase == "destroy" && (snapshot.cloud_deletes != n || snapshot.state_removes != n) {
+        std.sys.Stdio.eprintln("destroy invariant failed: deletes=${snapshot.cloud_deletes} removes=${snapshot.state_removes}")
+        return 1
+    }
+
+    let line = "${std.json.encode(snapshot)}\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line)) catch {
+        std.sys.IoError { .. } => return 1,
+    }
+    0
+}

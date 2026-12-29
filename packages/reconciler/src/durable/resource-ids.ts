@@ -121,17 +121,40 @@ export class ResourceIdUpgrade {
     if (records.size) return rename(records);
   }
 
+  /** The ID in state by the new ID, or undefined once an upgrade has begun. */
+  async oldIds(): Promise<Map<string, string> | undefined> {
+    const status = await this.#status();
+    if (status.state) return;
+    const ids = new Map<string, string>();
+    for (const { state } of (await this.#legacy()).values()) {
+      if (state) ids.set(resourceIdFor(state, state.id), state.id);
+    }
+    return ids;
+  }
+
   async run(lease: DeploymentHoldLease, emit?: ReconcilerEventEmitter) {
-    const marker = this.#format;
     let status = await this.#status();
     if (status.state?.phase === "ready") return;
+    // v0.40 can have taken the hold before this version went on.
+    await lease.shutOutOldVersions();
+    // A shared store refuses a write that doesn't name the holder's execution.
+    const stepId = (part: string) => ({
+      executionId: lease.executionId,
+      stepKey: `notation:resource-ids:${part}`,
+    });
     const advance = async (phase: "copying" | "cleaning" | "ready") => {
       await lease.assertHeld();
-      const result = await marker.updateFrom(status, () => ({
-        id: "Notation state v2 (upgrade the CLI)",
-        format: 2,
-        phase,
-      }));
+      const result = await this.client.updateStoreFrom({
+        definition: idFormatStore,
+        id: this.#markerId,
+        snapshot: status,
+        updater: () => ({
+          id: "Notation state v2 (upgrade the CLI)" as const,
+          format: 2 as const,
+          phase,
+        }),
+        stepId: stepId(phase),
+      });
       if (!result.updated) {
         throw new Error("The resource ID format changed during upgrade.");
       }
@@ -161,7 +184,13 @@ export class ResourceIdUpgrade {
           );
         }
         await lease.assertHeld();
-        const result = await target.updateFrom(snapshot, () => copy.state);
+        const result = await this.client.updateStoreFrom({
+          definition: resourceStateStore,
+          id: this.prefix + id,
+          snapshot,
+          updater: () => copy.state,
+          stepId: stepId(`copy:${id}`),
+        });
         if (!result.updated) {
           throw new Error(`The record for ${id} changed during upgrade.`);
         }
@@ -170,9 +199,12 @@ export class ResourceIdUpgrade {
     }
     for (const [key, snapshot] of records) {
       await lease.assertHeld();
-      const result = await this.client
-        .store(legacyResourceStore, key)
-        .deleteFrom(snapshot);
+      const result = await this.client.deleteStoreFrom({
+        definition: legacyResourceStore,
+        id: key,
+        snapshot,
+        stepId: stepId(`remove:${key}`),
+      });
       if (!result.deleted) {
         throw new Error(`The record for ${key} changed during upgrade.`);
       }

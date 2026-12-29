@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, globSync } from "node:fs";
 import {
   copyFile,
   mkdir,
@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { inject } from "vitest";
 import { FakeCloud } from "./cloud";
+import { token, type Coordinator, type StateObject } from "./coordinator";
+import { StateProxy } from "./state-proxy";
 
 const bin = join(import.meta.dirname, "bin");
 const packages = join(import.meta.dirname, "../../../packages");
@@ -34,6 +36,7 @@ export type StateRecord = {
   dependsOn?: string[];
   lastOperation: string;
   needsRead?: boolean;
+  pendingDelete?: boolean;
   pendingUpdate?: unknown;
   retired?: unknown[];
 };
@@ -64,6 +67,11 @@ export type RunOptions = {
   app?: string;
   env?: Record<string, string | undefined>;
   cwd?: string;
+  input?: string;
+  /** The way to the coordinator, if not the project's own. */
+  proxy?: StateProxy;
+  /** A file with the time of the machine's clocks, which `setClock` writes. */
+  clock?: string;
 };
 
 export class Running {
@@ -72,19 +80,46 @@ export class Running {
   readonly exited: Promise<void>;
   #child: ChildProcess;
   stdout = "";
+  stderr = "";
 
   constructor(child: ChildProcess) {
     this.#child = child;
-    let stderr = "";
     child.stdout!.on("data", (chunk) => (this.stdout += chunk));
-    child.stderr!.on("data", (chunk) => (stderr += chunk));
+    child.stderr!.on("data", (chunk) => (this.stderr += chunk));
     this.exited = new Promise((resolve) => child.on("exit", () => resolve()));
     this.done = new Promise((resolve, reject) => {
       child.on("error", reject);
       child.on("close", (code) =>
-        resolve({ code, stdout: this.stdout, stderr }),
+        resolve({ code, stdout: this.stdout, stderr: this.stderr }),
       );
     });
+  }
+
+  /** Waits for a progress message, even if the process has already printed it. */
+  async waitForOutput(
+    text: string,
+    stream: "stdout" | "stderr" = "stdout",
+  ): Promise<void> {
+    const output = this.#child[stream]!;
+    const found = Promise.withResolvers<void>();
+    const check = () => {
+      const log = stream === "stdout" ? this.stdout : this.stderr;
+      if (log.includes(text)) found.resolve();
+    };
+    output.on("data", check);
+    try {
+      check();
+      await Promise.race([
+        found.promise,
+        this.done.then(({ code, stdout, stderr }) => {
+          throw new Error(
+            `Expected "${text}" before exit ${code}\n${stdout}\n${stderr}`,
+          );
+        }),
+      ]);
+    } finally {
+      output.off("data", check);
+    }
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -92,7 +127,7 @@ export class Running {
     await this.exited;
   }
 
-  /** Signals the CLI and every program it started, as a terminal does. */
+  /** Signals the CLI's process group. A curl in its own group can outlive it. */
   signal(signal: NodeJS.Signals): void {
     try {
       process.kill(-this.#child.pid!, signal);
@@ -102,36 +137,78 @@ export class Running {
   }
 }
 
-/** The inventory app in a directory of its own, with a cloud of its own. */
+/** The state of a project whose app has shared state. */
+type SharedState = {
+  coordinator: Coordinator;
+  object: StateObject;
+  proxy: StateProxy;
+};
+
+/**
+ * The inventory app in a directory of its own, with a cloud of its own. Its
+ * state is a local file, or an object of its own in a coordinator.
+ */
 export class Project {
   readonly cloud = new FakeCloud();
 
-  private constructor(readonly dir: string) {}
+  private constructor(
+    /** The temporary folder that has the project. */
+    readonly root: string,
+    readonly dir: string,
+    readonly shared: SharedState | undefined,
+  ) {}
 
-  static async create(): Promise<Project> {
-    const project = new Project(await mkdtemp(join(tmpdir(), "notation-")));
-    await project.cloud.start();
-    const build = join(project.dir, ".notation/build");
-    await mkdir(build, { recursive: true });
-    await writeFile(
-      join(project.dir, "package.blood"),
-      'Package { name: "inventory" }\n',
+  /** `app` is the path of the project in its workspace, if it has one. */
+  static async empty(coordinator?: Coordinator, app = "."): Promise<Project> {
+    const root = await mkdtemp(join(tmpdir(), "notation-"));
+    const dir = join(root, app);
+    await mkdir(dir, { recursive: true });
+    const object = await coordinator?.createObject();
+    const project = new Project(
+      root,
+      dir,
+      coordinator &&
+        object && {
+          coordinator,
+          object,
+          proxy: await StateProxy.start(object.url),
+        },
     );
-    await copyFile(join(bin, "inventory"), join(build, "infra.bin"));
-    // The TypeScript engine loads the provider packages from the app.
-    const modules = join(project.dir, "node_modules/@notation");
-    await mkdir(modules, { recursive: true });
-    for (const name of ["aws", "cloudflare", "std"]) {
-      await symlink(join(packages, name), join(modules, name));
-    }
+    await project.cloud.start();
     return project;
   }
 
-  /** A project with the same state, and a cloud with the same resources. */
+  static async create(coordinator?: Coordinator): Promise<Project> {
+    const project = await Project.empty(coordinator);
+    await prepareInventory(project.dir);
+    return project;
+  }
+
+  serveStore(name: string): void {
+    const cloud = this.cloud;
+    this.shared!.proxy.serving = () => {
+      const version = cloud.workers.get(name)!.version!;
+      return {
+        id: version.id,
+        token: cloud.workerSecrets.get(version.id)!.get("STATE_TOKEN")!,
+        old: version.modules[0].content_base64 === "b2xk",
+      };
+    };
+  }
+
+  /** A project with the same modules and state, and the same resources. */
   async clone(): Promise<Project> {
-    const project = await Project.create();
+    const project = await Project.create(this.shared?.coordinator);
     project.cloud.copy(this.cloud);
-    if (existsSync(this.database)) {
+    for (const file of globSync("*.mjs", { cwd: this.dir })) {
+      await copyFile(join(this.dir, file), join(project.dir, file));
+    }
+    if (project.shared) {
+      using db = new DatabaseSync(this.database, { readOnly: true });
+      const rows = db.prepare("SELECT * FROM stores").all();
+      // Miniflare can't send rows as they are, because they have no prototype.
+      await project.shared.object.seed(rows.map((row) => ({ ...row })));
+    } else if (existsSync(this.database)) {
       await copyFile(this.database, project.database);
     }
     return project;
@@ -139,7 +216,8 @@ export class Project {
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.cloud.stop();
-    await rm(this.dir, { recursive: true, force: true });
+    await this.shared?.proxy.stop();
+    await rm(this.root, { recursive: true, force: true });
   }
 
   /** The variables that every command gets. None is a real credential. */
@@ -151,9 +229,16 @@ export class Project {
       FAKE_CLOUD: this.cloud.url,
       REAL_CURL: inject("curl"),
       FIXTURE_PROGRAM: inject("fixture"),
+      // Each command still runs in a new process with its own credentials.
+      NODE_COMPILE_CACHE: join(dirname(inject("notation")), "node-cache"),
       NODE_OPTIONS: `--import=${join(import.meta.dirname, "loopback.mjs")}`,
       NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
-      INVENTORY: options.app ?? "",
+      ...(this.shared && {
+        STATE_TOKEN: token,
+        STATE_PROXY: (options.proxy ?? this.shared.proxy).url,
+      }),
+      CLOCK_FILE: options.clock,
+      INVENTORY: `${this.shared ? "shared " : ""}${options.app ?? ""}`,
       AWS_REGION: "eu-west-2",
       AWS_ACCESS_KEY_ID: "fake",
       AWS_SECRET_ACCESS_KEY: "fake",
@@ -165,14 +250,14 @@ export class Project {
   }
 
   start(args: string[], options: RunOptions = {}): Running {
-    return new Running(
-      spawn(inject("notation"), args, {
-        cwd: options.cwd ?? this.dir,
-        env: this.env(options) as NodeJS.ProcessEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: true,
-      }),
-    );
+    const child = spawn(inject(options.clock ? "clockCli" : "notation"), args, {
+      cwd: options.cwd ?? this.dir,
+      env: this.env(options) as NodeJS.ProcessEnv,
+      stdio: [options.input ? "pipe" : "ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    child.stdin?.end(options.input);
+    return new Running(child);
   }
 
   run(args: string[], options?: RunOptions): Promise<Result> {
@@ -208,13 +293,15 @@ export class Project {
   }
 
   get database(): string {
-    return join(this.dir, ".notation/workflows.db");
+    return (
+      this.shared?.object.database ?? join(this.dir, ".notation/workflows.db")
+    );
   }
 
   /** What the state says about each resource. */
-  records = (): StateRecord[] => {
+  records = (store = "notation/resource-state-v2"): StateRecord[] => {
     return this.query(
-      "SELECT state FROM stores WHERE store_name = 'notation/resource-state-v2' AND json_extract(state, '$.id') IS NOT NULL ORDER BY store_id",
+      `SELECT state FROM stores WHERE store_name = '${store}' AND json_extract(state, '$.id') IS NOT NULL ORDER BY store_id`,
     );
   };
 
@@ -246,6 +333,9 @@ export class Project {
 
   query<T = StateRecord>(sql: string): T[] {
     using db = new DatabaseSync(this.database, { timeout: 5000 });
+    const table = "SELECT 1 FROM sqlite_master WHERE name = 'stores'";
+    // A run that stops at the login check has made no tables.
+    if (!db.prepare(table).get()) return [];
     return db
       .prepare(sql)
       .all()
@@ -265,5 +355,21 @@ export class Project {
   async fakeState(): Promise<StateRecord[]> {
     const file = join(this.dir, ".notation/fake/inventory--dev.json");
     return JSON.parse(await readFile(file, "utf8")).resources;
+  }
+}
+
+export async function prepareInventory(dir: string) {
+  const build = join(dir, ".notation/build");
+  await mkdir(build, { recursive: true });
+  await writeFile(
+    join(dir, "package.blood"),
+    'Package { name: "inventory" }\n',
+  );
+  await copyFile(join(bin, "inventory"), join(build, "infra.bin"));
+  // The TypeScript engine loads the provider packages from the app.
+  const modules = join(dir, "node_modules/@notation");
+  await mkdir(modules, { recursive: true });
+  for (const name of ["aws", "cloudflare", "std", "1password", "infisical"]) {
+    await symlink(join(packages, name), join(modules, name));
   }
 }

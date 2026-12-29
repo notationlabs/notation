@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { connectRemoteRuntime } from "@notation/durable/remote";
 import { withRuntime } from "@notation/core";
 import {
+  deploymentHoldStore,
   DurableStateBackend,
   resourceStateStore,
 } from "@notation/reconciler/durable";
@@ -77,9 +78,18 @@ it("preserves remote state across workerd restarts and token rotation", async ()
 
       try {
         const state = new DurableStateBackend(runtime.stores, deployment);
-        await runtime.stores
-          .store(resourceStateStore, state.storeId("db"))
-          .update(() => ({
+        const stepId = { executionId: randomUUID(), stepKey: "seed" };
+        const { executionId } = stepId;
+        await runtime.stores.updateStore({
+          definition: deploymentHoldStore,
+          id: deployment,
+          updater: () => ({ holder: { executionId, expiresAt: 0 } }),
+          stepId,
+        });
+        await runtime.stores.updateStore({
+          definition: resourceStateStore,
+          id: state.storeId("db"),
+          updater: () => ({
             id: "db",
             type: "test/state",
             provider: "test",
@@ -89,7 +99,9 @@ it("preserves remote state across workerd restarts and token rotation", async ()
             output: { checkpoint: 42 },
             lastOperation: "create" as const,
             lastOperationAt: new Date().toISOString(),
-          }));
+          }),
+          stepId,
+        });
       } finally {
         runtime.close();
       }

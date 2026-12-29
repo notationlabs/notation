@@ -1,0 +1,62 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/track.ts and computeSourceCredentialVersion.
+
+priv fn track_revision(source: Source, key: notation.Secret, value: notation.Secret) -> str fails { EngineError } {
+    let track = source.field("track")
+    let salt = source.salt
+    if track == "hmac" {
+        if key.is_empty() {
+            fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
+        }
+        let data = std.bytes.Bytes.new()
+        data.push_str(salt)
+        data.push_byte(0)
+        data.push_str(value.expose())
+        let digest = std.crypto.hmac_sha256(std.bytes.of_str(key.expose()), data.view_of())
+        return "hmac:${std.enc.hex_str(digest)}"
+    }
+    if track != "scrypt" {
+        fail EngineError { message: "The tracking method is invalid. Choose hmac or scrypt." }
+    }
+    try {
+        let params = std.crypto.ScryptParams.new(17, 8, 1, 268435456)?
+        let digest = std.crypto.scrypt(std.bytes.of_str(value.expose()), std.bytes.of_str(salt), params, 32)?
+        "scrypt:${std.enc.hex_str(digest)}"
+    } catch {
+        _ => fail EngineError { message: "Notation could not compute the scrypt revision. Free at least 128 MiB of memory and retry." },
+    }
+}
+
+// Keep the 128 MiB scrypt working set out of concurrent jobs. A second
+// read at load time can reuse the digest only for exactly the same input.
+priv fn tracked(
+    hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, source: Source, key: notation.Secret, value: notation.Secret,
+) -> str fails { EngineError } {
+    if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
+    if source.field("track") != "scrypt" { return track_revision(source, key, value)? }
+    let input = "${source.salt}\0${value.expose()}"
+    let id = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
+    std.sync.Shared.with_mutex(hashes) { mut cache =>
+        if cache.get_cloned(id) is .Some(digest) { return digest }
+        let digest = track_revision(source, key, value)?
+        cache.insert(id.clone(), digest.clone())
+        digest
+    }
+}
+
+priv fn track_salt(app: str, stage: str, id: str) -> str {
+    let fields: Vec<str> = [app.clone(), stage.clone(), id.clone()]
+    std.json.encode(fields)
+}
+
+priv fn source_version(id: str, params: Map<str, std.json.Value>, revision: str) -> str {
+    let names = [name.clone() for name in params.keys_view()]
+    names.sort()
+    let sorted: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        sorted.insert(name.clone(), params.get_cloned(name) ?? .Null)
+    }
+    let fields: Vec<std.json.Value> = [notation.value(id), notation.value("value"), notation.value(sorted), notation.value(revision)]
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(fields))))
+}

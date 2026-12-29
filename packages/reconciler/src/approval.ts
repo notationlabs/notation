@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 import { durableValueCodec } from "@notation/durable/runtime";
-import { hasTag, type Schema } from "@notation/resource";
+import { hasTag, type BaseResource, type Schema } from "@notation/resource";
 import type { RetiredInstance, StateNode, StateBackend } from "@notation/state";
+import {
+  checkAwsStage,
+  type AwsSelection,
+  type SavedTargetBackend,
+} from "./aws-target";
 import { destruction } from "./destroy-plan";
 import type { DurableWorkflowOptions } from "./durable/types";
 import { instanceHash } from "./overrides";
 import { copyLoss, type Plan } from "./plan";
-import { createPlan, type CreatePlanOptions } from "./planner";
+import { planRecords, type CreatePlanOptions } from "./planner";
 import {
   resolveRecordClass,
   workflowRegistry,
@@ -25,12 +30,13 @@ type Workflow = "deploy" | "destroy";
 export class ApprovalRequiredError extends Error {
   readonly _tag = "ApprovalRequiredError";
   readonly changed = false;
-  constructor(stale: boolean) {
-    super(
-      stale
-        ? "The approved list of deletes has changed. Review it again."
-        : "This run would delete data. Review and approve the losses first.",
-    );
+  constructor(
+    stale: boolean,
+    message = stale
+      ? "The approved list of deletes has changed. Review it again."
+      : "This run would delete data. Review and approve the losses first.",
+  ) {
+    super(message);
     this.name = this._tag;
   }
   static is(error: unknown): error is ApprovalRequiredError {
@@ -85,7 +91,20 @@ function copyHash(
   ]);
 }
 
-type ReviewSnapshot = { records: StateNode[]; instances?: Map<string, string> };
+/** False when no class that the run knows can lose data. */
+export function mayLoseData(opts: {
+  resources: BaseResource[];
+  registry?: ResourceRegistry;
+}): boolean {
+  return [...workflowRegistry(opts).values()].some(
+    (Resource) => Resource.deletes !== false,
+  );
+}
+
+export type ReviewSnapshot = {
+  records: StateNode[];
+  instances?: Map<string, string>;
+};
 
 export function reviewedCopies(
   workflow: Workflow,
@@ -144,8 +163,11 @@ export function reviewedCopies(
 
 type ReviewOptions = Omit<CreatePlanOptions, "driftDetection"> & {
   deploymentId: string;
-  state: StateBackend & { reviewSnapshot?(): Promise<ReviewSnapshot> };
+  state: StateBackend &
+    SavedTargetBackend & { reviewSnapshot?(): Promise<ReviewSnapshot> };
   accounts?: ApprovalAccount[];
+  /** What the check of the AWS target returned, if the caller has made it. */
+  selection?: AwsSelection;
 };
 
 export async function reviewChanges(workflow: Workflow, opts: ReviewOptions) {
@@ -153,20 +175,15 @@ export async function reviewChanges(workflow: Workflow, opts: ReviewOptions) {
     ? await opts.state.reviewSnapshot()
     : { records: await opts.state.values() };
   const { records } = snapshot;
+  const { keep } =
+    opts.selection ?? (await checkAwsStage({ ...opts, records }, workflow));
   const registry = workflowRegistry(opts);
   const saved = opts.resources.map((resource) => resource.output);
   try {
     const plan =
       workflow === "destroy"
-        ? destruction(opts, records).plan
-        : await createPlan({
-            ...opts,
-            driftDetection: false,
-            state: {
-              values: async () => records,
-              get: async (id) => records.find((record) => record.id === id),
-            },
-          });
+        ? destruction(opts, records, keep).plan
+        : await planRecords({ ...opts, driftDetection: false }, records);
     return {
       plan,
       ...reviewedCopies(
@@ -224,7 +241,7 @@ export class ApprovedCopies {
   }
 }
 
-export function assertApproved(
+export async function assertApproved(
   opts: DurableWorkflowOptions,
   node: StateNode,
   {
@@ -238,11 +255,16 @@ export function assertApproved(
     workflow?: Workflow;
     consume?: boolean;
   } = {},
-) {
+): Promise<void> {
   if (opts.dryRun || opts.approval === "all") return;
   const registry = workflowRegistry(opts);
   const Resource = resolveRecordClass(registry, node);
   const deletes = copyLoss(Resource, node, retired);
+  if (opts.oldRun) {
+    // A replay also gets here for a copy that the old version has deleted.
+    if (deletes === false || !(await opts.oldRun.lists(node, retired))) return;
+    target = await opts.oldRun.renamed(target);
+  }
   if (deletes === false && !(opts.approval && workflow === "destroy")) return;
   const copy = copyHash(node, Resource?.schema ?? {}, deletes, retired);
   if (opts.approvedCopies?.allows(copy, consume)) return;
@@ -259,13 +281,13 @@ export function assertApproved(
 
 // A create-first replace moves the approved copy into the retired list.
 // Only that exact entry can spend the approval during cleanup.
-export function approveRetirement(
+export async function approveRetirement(
   opts: DurableWorkflowOptions,
   node: StateNode,
   retired: RetiredInstance,
-) {
+): Promise<void> {
   if (opts.dryRun || opts.approval === "all") return;
-  assertApproved(opts, node, { consume: true });
+  await assertApproved(opts, node, { consume: true });
   const Resource = resolveRecordClass(workflowRegistry(opts), node);
   const deletes = copyLoss(Resource, node, retired);
   if (deletes !== false) {

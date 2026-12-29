@@ -1,0 +1,118 @@
+{
+  "rows": [
+    {
+      "instance_id": "01a2bf74-e0fb-79bf-aab8-83089075be5e",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:file",
+      "version": 1,
+      "state": {
+        "config": {
+          "key": "TOKEN",
+          "path": ".env",
+          "track": "scrypt"
+        },
+        "dependsOn": [],
+        "group": null,
+        "id": "file",
+        "kind": "credential-source",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:37.755718151Z",
+        "needsRead": false,
+        "output": {
+          "key": "TOKEN",
+          "path": ".env",
+          "revision": "scrypt:096c7e262d28a946c95d863ebe71864abcb0a18074823f265e35a6747caed176",
+          "track": "scrypt",
+          "value": {
+            "$credential": {
+              "name": "value",
+              "resource": "file",
+              "version": "8c32edcfab130b46e873f8b9420b962d18c8b9fc77fbec95f1ecf16bc06e1c43"
+            }
+          }
+        },
+        "params": {
+          "key": "TOKEN",
+          "path": ".env",
+          "track": "scrypt"
+        },
+        "provider": "@notation/std/resources",
+        "type": "std/sources/Dotenv"
+      }
+    },
+    {
+      "instance_id": "01a2bf74-e108-7a23-9321-516614ac0db8",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:lazy",
+      "version": 1,
+      "state": {
+        "config": {
+          "key": "MISSING",
+          "version": "v1"
+        },
+        "dependsOn": [],
+        "group": null,
+        "id": "lazy",
+        "kind": "credential-source",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:37.756130781Z",
+        "needsRead": false,
+        "output": {
+          "key": "MISSING",
+          "revision": "v1",
+          "value": {
+            "$credential": {
+              "name": "value",
+              "resource": "lazy",
+              "version": "577ea37226b64898f1fc9eba7cea2b82e15667872f1959293a80060c22287811"
+            }
+          },
+          "version": "v1"
+        },
+        "params": {
+          "key": "MISSING",
+          "version": "v1"
+        },
+        "provider": "@notation/std/resources",
+        "type": "std/sources/Env"
+      }
+    },
+    {
+      "instance_id": "01a2bf74-e10c-7496-a59b-d2246261d1b7",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:payment",
+      "version": 1,
+      "state": {
+        "config": {
+          "key": "PAYMENT",
+          "track": "hmac"
+        },
+        "dependsOn": [],
+        "group": null,
+        "id": "payment",
+        "kind": "credential-source",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:37.757088712Z",
+        "needsRead": false,
+        "output": {
+          "key": "PAYMENT",
+          "revision": "hmac:17cec51a20cb1a82f983a6383bf5ed348389d402d0be08b166c811b1dc9140fa",
+          "track": "hmac",
+          "value": {
+            "$credential": {
+              "name": "value",
+              "resource": "payment",
+              "version": "8736ca25782d432d322f412c8e1a5807affb8831d931f580a2202233d08df8e5"
+            }
+          }
+        },
+        "params": {
+          "key": "PAYMENT",
+          "track": "hmac"
+        },
+        "provider": "@notation/std/resources",
+        "type": "std/sources/Env"
+      }
+    }
+  ]
+}

@@ -10,12 +10,14 @@ If [`notation deploy`](../cli/deploy.md) or [`notation destroy`](../cli/destroy.
 @pm.run("notation", "deploy --stage prod")
 ```
 
-The new run reads state, not the old run's checkpoints:
+The new run reads the saved resource records. You can also [switch engines](./moving-to-blood.md) if you keep the same store, app and stage.
 
 | What the old run left | What the new run does |
 | :--- | :--- |
 | Resources that finished | Reads their state records and skips them when they match the code |
 | A create that was in progress | Reads the saved physical name and takes over the live resource (see [Unfinished creates](#unfinished-creates)) |
+| An interrupted update | Rechecks the fields sent to the provider and keeps both possible sets of dependencies until the outcome is known |
+| An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
 | Credentials | Reloads credential sources, and rotates rotatable credentials if a consumer needs them, because plaintext secrets are only kept in memory |
 | The deployment hold | Takes it at once after Ctrl-C, or within 60 seconds after a crash (see [Deployment holds](#deployment-holds)) |
 
@@ -36,7 +38,7 @@ How deploy looks depends on where the resource's key comes from:
 | Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
 | Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken`, `AccessPolicy` |
 
-`D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title, the name, the queue's consumer or the pattern already exists. If the earlier create made it, delete it at Cloudflare and deploy again. `notation destroy` can't delete it, because its ID was never saved.
+`D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title, the name, the queue's consumer or the pattern already exists. Check the account and the resource first. Remove it at Cloudflare and deploy again only if you can confirm the interrupted run created it and it is safe to remove. `notation destroy` can't delete it, because its ID was never saved.
 
 **The other classes in the last row can leave a stray resource.** If the earlier create did make the resource, nothing records it, and deploy can't find it again. Deploy prints a warning when it creates such a resource again:
 
@@ -47,6 +49,14 @@ How deploy looks depends on where the resource's key comes from:
 The warning is also emitted as the event `reconciler.create.repeated`. Check the provider's console for a second resource of that type, and delete the one that state does not name.
 
 Any retired instances left behind by an interrupted create-first replacement appear as `delete-retired` in `plan` and retry automatically on the next `deploy`. If a resource was created without saving a required output, the next `deploy` backfills it via `read` (or prompts you to recreate it with `--replace` when `read` is unsupported).
+
+## Interrupted deletes
+
+A provider can delete an instance before Notation saves the result. **If you still want to remove it**, rerun the destroy or deploy with the declaration still removed. Use the same app, stage and store.
+
+**If you still declare it**, deploy checks the saved key when the provider supports reads, even with drift detection off. If the instance is gone, deploy creates it again. This can change its ID and cannot recover deleted data.
+
+A direct reference can use the new instance's outputs. A reference to the previous state (`~state`) sees no value for the missing instance during that deploy. If the read fails, Notation blocks the affected readers. Fix the read error and retry.
 
 ## Upgrading Notation after an interrupted run
 
@@ -73,15 +83,9 @@ The waiting run takes the hold when the holder clears it, or when the lease that
 
 ### A run that loses its hold
 
-A process can stop renewing without dying, for example when a laptop sleeps in the middle of a deploy. If its lease expires and another run takes the hold, the first run must not change resources that the second run has already deployed. So before each step inside the hold, the run checks its lease:
+If a laptop sleeps through a renewal, another run can take the lock after 60 seconds. Before a step or a provider write, Notation renews if the last confirmed renewal started at least 30 seconds ago. The run can continue if it still owns the lock. If another run took it, even briefly, the old run fails with `DeploymentHoldLostError`.
 
-1. If the lease it last wrote has not expired, the step runs.
-2. If the lease has expired but the hold record still names this execution, the run renews the lease and the step runs.
-3. Otherwise the run fails with `DeploymentHoldLostError`, and leaves the hold to the other execution.
-
-This also applies when the other run has already finished and cleared the hold: a run never takes back a hold that it lost, because it would apply the config it loaded before the other run's deploy. Run the command again to deploy from current state.
-
-A cloud call that was already in flight when the lease was lost still completes. The run fails before its next step.
+The shared coordinator also refuses record changes from the old run. A provider can still finish a request it already received. Check the resource and rerun the command with the current configuration.
 
 ## Forced replacements
 

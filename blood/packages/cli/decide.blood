@@ -1,0 +1,228 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/plan.ts
+
+/// What deploy has to do to a resource that is there.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Change {
+    pub ignored_drift: Vec<str> = []
+    pub decision: Decision
+    pub diff: Diff
+    /// The names of the params that differ.
+    pub names: Vec<str>
+    pub replace_fields: Vec<ReplaceField>
+    pub order: Option<ReplaceOrder>
+    pub observed: Map<str, std.json.Value> = Map.new()
+}
+
+/// Compares the params of a deployed resource with those that the code gives
+/// it. Plan and deploy both decide with this.
+pub fn compare(
+    kind: notation.Kind,
+    record: Record,
+    after: Map<str, std.json.Value>,
+    requested: bool,
+) -> Change {
+    let change = Change {
+        decision: .Noop,
+        diff: Diff {},
+        names: [],
+        replace_fields: [],
+        order: .None,
+    }
+    // TypeScript records a param that the app sets to undefined.
+    let before = notation.members(from_durable(notation.value(record.params)))
+    let pending = match record.pending_update {
+        .Some(update) => update.fields.clone(),
+        .None => [],
+    }
+    let names: Vec<str> = [name.clone() for name in after.keys_view()]
+    for name in before.keys_view() {
+        if !after.contains(name) {
+            names.push(name.clone())
+        }
+    }
+    for name in pending {
+        // A replacement whose reply was lost could have added a fixed field.
+        if !before.contains(name) && !after.contains(name) && (kind.updatable.contains(name) || kind.fixed.contains(name)) {
+            names.push(name.clone())
+        }
+    }
+    for name in names {
+        if !after.contains(name) && kind.names.any({ rule => rule.param == name }) {
+            // Deploy made this name, so it isn't in the code.
+            continue
+        }
+        if kind.hidden.contains(name) {
+            continue
+        }
+        let old: Option<std.json.Value> = if pending.contains(name) { .Some(unknown()) }
+            else if before.contains(name) { before.get_cloned(name) } else { kind.defaults.get_cloned(name) }
+        let new = if after.contains(name) { after.get_cloned(name) } else { kind.defaults.get_cloned(name) }
+        let uncertain = has_unknown(new.clone() ?? .Null)
+        if !uncertain && !pending.contains(name) && old is .Some(a) && new is .Some(b) && notation.same(a, b) {
+            continue
+        }
+        change.names.push(name.clone())
+        if kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name) || kind.updatable.is_empty() {
+            change.replace_fields.push(ReplaceField { name: name.clone(), known: !uncertain })
+        }
+        add_diff(mut change.diff, name, plain_value(old), plain_value(new))
+    }
+    if requested {
+        change.replace_fields.push(ReplaceField { requested: .Some(true), known: true })
+    }
+    if !change.replace_fields.is_empty() {
+        change.decision = .Replace
+        // With only `--replace`, the replacement of a `create_first` type has
+        // the same key, so it can't exist beside the old one.
+        let forced = change.replace_fields.any({ field => field.requested.is_none() })
+        change.order = .Some(if !kind.names.is_empty() || (kind.create_first && forced) { .CreateFirst } else { .DeleteFirst })
+    } else if !change.names.is_empty() {
+        change.decision = .Update
+    }
+    change
+}
+
+/// The value without the members that are `null`, at every depth. AWS gives a
+/// setting that isn't set as `null`.
+priv fn without_nulls(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [without_nulls(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let kept: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() {
+                if !values[i].is_null() {
+                    kept.insert(keys[i].clone(), without_nulls(values[i]))
+                }
+            }
+            notation.value(kept)
+        },
+        _ => value.clone(),
+    }
+}
+
+priv struct Comparison {
+    priv requested: bool
+    priv detect_drift: bool
+    priv placeholder: bool
+    priv override: bool
+    priv may_keep: bool = false
+    priv observed: Option<Observation> = .None
+}
+
+/// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
+/// reads an unchanged resource. Plan also reads one whose only changes may
+/// disappear when deploy learns the real values.
+priv fn decide(
+    kind: notation.Kind,
+    record: Record,
+    params: Map<str, std.json.Value>,
+    options: Comparison,
+) -> Change needs { Cloud, Progress, std.sys.Clock } fails { PlanError, EngineError } {
+    let requested = options.requested
+    let detect_drift = options.detect_drift
+    let placeholder = options.placeholder
+    if !requested && !kind.finds && record.last_operation != .Creating && !known_key(kind, record.instance()) {
+        fail PlanError { message: key_unknown(record) }
+    }
+    if !kind.provider.is_empty() {
+        let result = provider_check(ProviderChange {
+            previous: record.clone(), params: params.clone(), requested, override: options.override,
+            partial: placeholder, drift: detect_drift, may_keep: options.may_keep, observed: options.observed.clone(),
+        })?
+        return std.json.decode<Change>(result.encode()) ?? fail PlanError {
+            message: "Invalid change for ${record.id} from ${kind.provider}",
+        }
+    }
+    let change = compare(kind, record, params, requested)
+    if !change.decision.replaces() && record.kind == "aws/apiGateway/Stage" {
+        try { notation.aws.gateway.check_stage(record.params, params)? } catch {
+            fault => fail PlanError { message: "${record.id}: ${fault.message()}" },
+        }
+    }
+    // A provider without a read can only compare against the last write.
+    if !kind.reads || !detect_drift || (change.decision.replaces() && !placeholder) {
+        return change
+    }
+    let settled = params.clone()
+    let certain = false
+    if change.decision == .Update {
+        for name in change.names {
+            if record.params.get_cloned(name) is .Some(value) {
+                settled.insert(name.clone(), move value)
+            } else {
+                let _ = settled.remove(name)
+            }
+        }
+        certain = !may_disappear(change, params) || compare(kind, record, settled, false).decision != .Noop
+        if certain {
+            if !placeholder { return change }
+            settled = params.clone()
+        }
+    }
+    let live = match options.observed {
+        .Some(read) => read.output.clone(),
+        .None => match look(record.instance())? {
+            .Some(live) => live,
+            .None => {
+                change.decision = .DriftRecreate
+                return change
+            },
+        },
+    }
+    if change.decision.replaces() {
+        return change
+    }
+    // The provider need not return every param, and may return defaults
+    // that the schema doesn't declare. Compare only what both sides have.
+    let observed = record.clone()
+    observed.params = Map.new()
+    observed.pending_update = .None
+    let desired: Map<str, std.json.Value> = Map.new()
+    let read_at = now_millis()
+    for (name, actual) in entries(live) {
+        if !settled.contains(name) && !kind.defaults.contains(name) {
+            continue
+        }
+        let expected = settled.get_cloned(name) ?? kind.defaults.get_cloned(name) ?? .Null
+        if lagging(record, kind, name, actual, expected, read_at) {
+            change.ignored_drift.push(name.clone())
+            continue
+        }
+        observed.params.insert(name.clone(), without_nulls(actual))
+        desired.insert(name.clone(), without_nulls(expected))
+    }
+    let drift = compare(kind, observed, desired, false)
+    drift.observed = live.clone()
+    drift.ignored_drift = change.ignored_drift.clone()
+    if drift.decision == .Noop {
+        return change
+    }
+    drift.decision = if drift.decision == .Replace { .DriftReplace } else { .DriftUpdate }
+    if certain && drift.decision == .DriftUpdate {
+        // The update leaves the drift to the next deploy.
+        return change
+    }
+    if change.decision == .Update {
+        // The plan includes both changes. A real update skips the drift read.
+        for name in change.names {
+            if !drift.names.contains(name) {
+                drift.names.push(name.clone())
+            }
+        }
+        include_diff(mut drift.diff, change.diff)
+        drift.replace_fields = [ReplaceField { name: f.name.clone(), known: false } for f in drift.replace_fields]
+    }
+    drift
+}
+
+/// Whether every changed param is unknown until apply, so that deploy may find
+/// no change.
+priv fn may_disappear(change: Change, params: Map<str, std.json.Value>) -> bool {
+    !change.names.any({ name => !has_unknown(params.get_cloned(name) ?? .Null) })
+}

@@ -1,10 +1,15 @@
+import { isDeepStrictEqual } from "node:util";
 import { eventContext } from "../events";
 import {
+  containsUnknownAfterApply,
   deployLookup,
+  isCredentialMarker,
+  isCredentialRef,
+  isCredentialSource,
   resolveOutputRefs,
   validateParams,
-  validateValues,
   type BaseCredentialSource,
+  type BaseResource,
   type CredentialSourceContext,
   type DurableObject,
   type ResourceGroupRef,
@@ -15,23 +20,28 @@ import {
   getCredentialVersion,
   holdCredential,
   holdsCredential,
-  recordSecretStrings,
 } from "../credentials";
 import { emitErrorEvent, emitLifecycleEvent } from "../operations";
 import { getDependencyIds, hasSameEdges } from "../plan";
 import { assertSameType } from "../resource-type";
 import { canPrefetch, prefetchedFor } from "../prefetch";
-import { readAndDecideSource, sourceState } from "../sources";
+import {
+  dependsOnCreation,
+  loadSourceValue,
+  readAndDecideSource,
+  replacementSourceError,
+} from "../sources";
+import { mustPropagate } from "./graph";
 import { openStateSession, sameGroup } from "./reconcile";
 import { durableEmitter, type DurableStepRunner } from "./step";
-import type { DeployContext } from "./types";
+import type { CheckedSource, DeployContext } from "./types";
 
 async function sourceContext(
   opts: DeployContext,
   source: BaseCredentialSource,
 ): Promise<CredentialSourceContext> {
   return {
-    id: source.id,
+    id: source.qualifiedId,
     executionId: opts.executionId,
     app: opts.app,
     stage: opts.stage,
@@ -63,14 +73,18 @@ export async function* reconcileSource(
   await validateParams(source, params, "deploy");
   const dependsOn = getDependencyIds(source);
 
-  const { decision, output } = yield* readAndDecideSource(
-    step.scope("source-read"),
-    (scope) => durableEmitter(scope, opts.emit),
-    source,
-    params,
-    () => sourceContext(opts, source),
-    record,
-  );
+  const checked = opts.sources?.get(source.id);
+  const { decision, output } =
+    checked && isDeepStrictEqual(checked.params, params)
+      ? checked.change
+      : yield* readAndDecideSource(
+          step.scope("source-read"),
+          (scope) => durableEmitter(scope, opts.emit),
+          source,
+          params,
+          () => sourceContext(opts, source),
+          record,
+        );
   source.setOutput(output);
   yield* durableEmitter(
     step,
@@ -133,17 +147,11 @@ export async function* loadSourceCredential(
   yield* emitLifecycleEvent(event, "load", "start", { credential: name });
   try {
     if (!opts.applied && !holdsCredential(version)) {
-      const value = await source.loadCredential(
-        sourceState(source, source.output as Record<string, unknown>),
+      const value = await loadSourceValue(
+        source,
+        source.output as Record<string, unknown>,
         await sourceContext(opts, source),
       );
-      if (value === undefined) {
-        throw new Error(
-          `The load of ${source.id} (${source.type}) returned no value`,
-        );
-      }
-      recordSecretStrings(value);
-      await validateValues(source, { [name]: value }, "load");
       holdCredential(value, version);
     }
   } catch (error) {
@@ -152,4 +160,68 @@ export async function* loadSourceCredential(
     throw scrubbed;
   }
   yield* emitLifecycleEvent(event, "load", "success", { credential: name });
+}
+
+// The dependent's ordinary obtain step runs after the parent's delete.
+// Check its source now and keep only the revision in the journal.
+export async function* checkReplacementSources(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  consumers: BaseResource[],
+  recreated: ReadonlySet<string>,
+): AsyncGenerator<any, DeployContext["sources"], any> {
+  if (opts.dryRun) return;
+  const checked = new Map<string, CheckedSource>();
+  for (const consumer of consumers) {
+    for (const ref of consumer.getOutputRefs()) {
+      const source = ref.resource;
+      if (!isCredentialRef(ref) || !isCredentialSource(source)) continue;
+      if (checked.has(source.id) || dependsOnCreation(source, recreated)) {
+        continue;
+      }
+      const scope = step.scope(encodeURIComponent(source.id));
+      try {
+        const params = yield* scope.run(
+          "params",
+          async () =>
+            (await source.planParams({
+              recordedOutputs: opts.recordedOutputs,
+            })) as DurableObject,
+        );
+        if (containsUnknownAfterApply(params)) continue;
+        const record = yield* scope.run("record", () =>
+          opts.state.get(source.id),
+        );
+        const change = yield* readAndDecideSource(
+          scope,
+          (part) => durableEmitter(part, opts.emit),
+          source,
+          params,
+          () => sourceContext(opts, source),
+          record,
+        );
+        const { output } = change;
+        const marker = output.value;
+        if (!isCredentialMarker(marker) || !marker.$credential.version) {
+          throw new Error("Missing credential version");
+        }
+        const version = marker.$credential.version;
+        // After the apply graph has finished, a redelivery repeats the steps
+        // but needs no value.
+        if (!opts.applied && !holdsCredential(version)) {
+          const value = await loadSourceValue(
+            source,
+            output,
+            await sourceContext(opts, source),
+          );
+          holdCredential(value, version);
+        }
+        checked.set(source.id, { params, change });
+      } catch (error) {
+        if (mustPropagate(error)) throw error;
+        throw replacementSourceError(consumer.id, source.id, error);
+      }
+    }
+  }
+  return checked;
 }

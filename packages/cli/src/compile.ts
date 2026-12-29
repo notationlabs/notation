@@ -191,9 +191,13 @@ export async function compileInfra(
   const watcher = rolldownWatch({
     ...input,
     output,
-    // The infra entry plugin watches the base directory of each runtime
-    // glob, which can be the project root.
-    watch: { exclude: infraWatchExclude },
+    watch: {
+      exclude: infraWatchExclude,
+      // On Linux, Rolldown can scan a new directory before inotify starts
+      // watching it. Debounce the directory event so the scan also finds
+      // files written in that gap.
+      watcher: { useDebounce: true },
+    },
   });
   watcher.on("change", (file) => opts.onChange?.(file));
   const close = () => watcher.close();

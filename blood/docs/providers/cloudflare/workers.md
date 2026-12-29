@@ -41,7 +41,7 @@ pub fn orders(id: str) -> orders.OrderSummary
     let limits = notation.cloudflare.json<orders.Limits>("LIMITS")?
     let signing_key = notation.cloudflare.store_secret("WEBHOOK_SECRET")
     orders.OrderSummary {
-        order_id: id,
+        order_id: id.clone(),
         cached,
         has_receipt: receipt.is_some(),
         max_items: limits.max_items,
@@ -308,7 +308,13 @@ let _ = notation.cloudflare.worker("legacy-router", .File("external/router.mjs")
 
 ## Stateless Workers
 
-For [stateless deployments](../../core/project-config.md), set `identity: .Some(notation.Identity { name: "orders-api", owner: "orders" })` on `WorkerOptions`. Deploy checks the ownership tag before updating the script. Use `.InitialSecret(ref)` or `.GenerateSecret { destination, bytes }` bindings to initialize secrets only when taking initial ownership (see [Secrets](./secrets.md)).
+Set `stateless: true` on the app and supply `identity: .Some(notation.Identity { name: "orders-api", owner: "orders" })` on `WorkerOptions`. Use distinct names for distinct stages. The Blood engine checks ownership and compares the modules, settings, bindings and secret revisions with the newest upload serving all traffic.
+
+Finish or cancel a split rollout before deploying. If an upload stopped partway through, check which version serves traffic and retry with the same [secret destinations](./secrets.md#initialize-a-stateless-worker). The CLI waits at least 20 seconds before treating an existing Worker as empty. If the serving version already matches, it can finish the `workers.dev` route without publishing again.
+
+## If a deployment or version read fails
+
+Blood checks the serving version when it compares a Worker with your code. A missing deployment or version after a successful Worker lookup does not mean the Worker is gone. Check which version serves traffic in Cloudflare and retry after a recent upload has propagated. Blood reports a persistent read failure without recreating the Worker.
 
 ## Reference
 

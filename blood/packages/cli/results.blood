@@ -12,6 +12,8 @@ pub shareable service Execution {
     fn start()
     fn done(id: str, outcome: str, failure: str, blocked: Vec<str>)
     fn finish(failure: str, records: Vec<Record>)
+    /// Whether a change of a resource has started.
+    fn changed() -> bool
 }
 
 priv struct Entry {
@@ -20,6 +22,7 @@ priv struct Entry {
     priv start: Option<u64> = .None
     priv deleted: bool = false
     priv created: bool = false
+    priv retired_deleted: bool = false
     priv cause: str = ""
     priv advice: str = ""
     priv dependencies: Vec<str> = []
@@ -29,6 +32,7 @@ priv struct Results {
     priv started: u64
     priv entries: Map<str, Entry> = Map.new()
     priv copies: Map<str, u64> = Map.new()
+    priv changed: bool = false
 }
 
 priv fn grant_copy(mut results: Results, copy: str) {
@@ -89,7 +93,10 @@ priv fn track(mut entry: Entry, event: Event) needs { std.sys.Clock } {
             }
             entry.row.error = .Some(RunError { message: event.error_message.clone(), call: event.error_call.clone() })
         }
-        if event.reason == "retired" { return }
+        if event.reason == "retired" {
+            if event.operation == "delete" && event.status == "success" { entry.retired_deleted = true }
+            return
+        }
         if event.operation == "delete" {
             if entry.row.action.is_empty() { entry.row.action = "delete" }
             if event.status == "success" { entry.deleted = true }
@@ -127,6 +134,8 @@ priv fn publish(mut results: Results, id: str, outcome: str, failure: str, needs
             let kept = !entry.deleted && current is .Some(r) && (!r.retired.is_empty() || (!entry.created && !r.needs_read))
             row.old_copy = if kept { "kept" } else { "deleted" }
         }
+    } else if outcome == "kept" {
+        if entry.retired_deleted { row.old_copy = "deleted" }
     } else if outcome == "not-run" {
         if !needs.is_empty() { row.needs = .Some(needs.clone()) }
     } else if outcome.is_empty() {
@@ -228,12 +237,20 @@ pub layer Execution.Recording(
             summarize(mut results, if destroying { "destroy" } else { "deploy" }, failure, records)
         }
     }
+    fn changed() -> bool { std.sync.Shared.with_mutex(state) { mut results => results.changed } }
     fn line(text: str) { Progress.line(text) }
     fn building(id: str) { Progress.building(id) }
+    fn begin(id: str, workflow: str, again: str) { Progress.begin(id, workflow, again) }
+    fn tick() { Progress.tick() }
+    fn shown() -> bool { Progress.shown() }
+    fn close_view() { Progress.close_view() }
     fn event(change: Event) {
         let event = change.clone()
         event.at = now()
+        let op = event.operation.clone()
+        let changes = event.status == "start" && (op == "create" || op == "update" || op == "delete" || op == "rotate")
         std.sync.Shared.with_mutex(state) { mut results =>
+            results.changed = results.changed || changes
             if results.entries.get_cloned(event.resource_id) is .Some(entry) {
                 event.group = entry.row.group.clone()
                 track(mut entry, event)

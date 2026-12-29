@@ -58,9 +58,10 @@ priv fn drawn_app(mut t: std.Tape, most: u64) -> Vec<Part> {
     parts
 }
 
-/// The app with a token and workers, some of which take its value.
-priv fn with_token(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
-    let parts: Vec<Part> = [Part { id: "token", shape: .Token, path: 0, size: 0, uses: [] }]
+/// Workers can share either or both tokens.
+priv fn with_tokens(mut t: std.Tape, app: Vec<Part>, shared_pair: bool) -> Vec<Part> {
+    let parts: Vec<Part> = [part("token", .Token, [])]
+    if shared_pair { parts.push(part("second", .Token, [])) }
     for old in app {
         let part = old.clone()
         if t.pick(3) > 0 { part.shape = .Worker }
@@ -70,14 +71,17 @@ priv fn with_token(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
 }
 
 priv fn change_takers(mut t: std.Tape, app: Vec<Part>) -> Vec<Part> {
-    let has_token = app.any({ part => part.id == "token" })
+    let producers = [p.id.clone() for p in app if p.shape == .Token]
     let parts: Vec<Part> = []
     for old in app {
         let part = old.clone()
-        if part.shape == .Worker && t.pick(2) == 1 {
-            let took = part.uses.len()
-            part.uses = [u.clone() for u in old.uses if u.taken != .Secret]
-            if took == part.uses.len() && has_token { part.uses.push(Use { id: "token", taken: .Secret }) }
+        if part.shape == .Worker {
+            for id in producers {
+                if t.pick(2) == 0 { continue }
+                let took = part.uses.len()
+                part.uses = [u.clone() for u in part.uses if u.id != id]
+                if took == part.uses.len() { part.uses.push(Use { id: id.clone(), taken: .Secret }) }
+            }
         }
         parts.push(move part)
     }
@@ -136,7 +140,7 @@ priv fn code_of(app: Vec<Part>) -> notation.Manifest {
         }
         let secrets: Map<str, std.json.Value> = Map.new()
         for use in part.uses {
-            if use.taken == .Secret { secrets.insert("KEY", notation.value(notation.output(use.id, "Value"))) }
+            if use.taken == .Secret { secrets.insert(use.id.clone(), notation.value(notation.output(use.id, "Value"))) }
         }
         if !secrets.is_empty() { params.insert("Secrets", notation.value(secrets)) }
         resources.push(notation.Resource {
@@ -161,9 +165,7 @@ priv fn differences(world: World, app: Vec<Part>) -> Vec<str> {
         }
         let have = live[0].params.clone()
         if have.get_cloned("Path") != .Some(notation.value("/${part.path}")) { out.push("${part.id} has an old path") }
-        for version in revoked(world, have) { out.push("${part.id} has $version, which is revoked") }
-        let takes = part.uses.any({ u => u.taken == .Secret })
-        if notation.members(have.get_cloned("Secrets") ?? .Null).is_empty() == takes { out.push("${part.id} has the wrong secrets") }
+        let secrets = notation.members(have.get_cloned("Secrets") ?? .Null)
         let size = have.get_cloned("Size") ?? notation.value(1u64)
         if !notation.same(size, notation.value(if part.size == 0 { 1 } else { part.size })) { out.push("${part.id} has an old size") }
         let links: Vec<str> = []
@@ -172,10 +174,14 @@ priv fn differences(world: World, app: Vec<Part>) -> Vec<str> {
         let pinned: Vec<str> = []
         for use in part.uses {
             let peer = world.things.find({ thing => thing.owner == use.id }) ?? continue
+            if use.taken == .Secret && secrets.remove(use.id) != .Some(notation.value(value_of(peer))) {
+                out.push("${part.id} lacks the current value of ${use.id}")
+            }
             if use.taken == .Key { keys.push(peer.key.clone()) } else { links.push(peer.key.clone()) }
             if use.taken == .Revision { seen.push(revision_of(peer)) }
             if use.taken == .Serial { pinned.push(serial_of(peer)) }
         }
+        if !secrets.is_empty() { out.push("${part.id} has extra secrets") }
         for (field, expected) in [("Links", links), ("Keys", keys), ("Seen", seen), ("Pinned", pinned)] {
             let actual = [value.as_str() ?? "" for value in notation.items(have.get_cloned(field) ?? .Null)]
             if actual != expected {
@@ -193,14 +199,17 @@ priv fn untracked(world: World) -> Vec<str> {
     for thing in world.things {
         let tracked = false
         for record in world.records {
-            if record.kind != type_of(thing.shape) { continue }
+            if record.id != thing.owner || record.kind != type_of(thing.shape) { continue }
             let field = key_field(thing.shape)
             let key = std.Option.Some(notation.value(thing.key))
             if record.output.get_cloned(field) == key || record.retired.any({ old => old.output.get_cloned(field) == key }) {
                 tracked = true
             }
             // The next deploy looks for an unfinished create by its tag.
-            if record.last_operation == .Creating && thing.shape == .Found && record.id == thing.owner { tracked = true }
+            if record.last_operation == .Creating && thing.shape == .Found
+                && record.params.get_cloned("Tag") == thing.params.get_cloned("Tag") {
+                tracked = true
+            }
         }
         if !tracked { out.push("${thing.owner} ${thing.key}") }
     }
@@ -210,10 +219,29 @@ priv fn untracked(world: World) -> Vec<str> {
 /// Creates with a key that only a lost reply had. The CLI tells the user to
 /// check for these (see unknown_create), so they aren't a fault of the engine.
 priv fn forget_lost(mut world: World) {
-    let lost = [name.clone() for name in untracked(world)]
-    world.things = [
-        thing.clone() for thing in world.things if (thing.shape != .Opaque && thing.shape != .Token) || !lost.contains("${thing.owner} ${thing.key}")
-    ]
+    world.things = [thing.clone() for thing in world.things if !world.unsaved.contains(thing.key)]
+}
+
+/// A later destroy relies on the edges of the particular instance, even
+/// when a failed deploy left another generation under the same ID.
+priv fn missing_edges(world: World) -> Vec<str> {
+    let missing: Vec<str> = []
+    for thing in world.things {
+        let record = record_of(world.records, thing.owner) ?? continue
+        let field = key_field(thing.shape)
+        let key = std.Option.Some(notation.value(thing.key))
+        let edges = record.depends_on.clone() ?? []
+        if record.pending_update is .Some(update) { edges.append_cloned(update.depends_on) }
+        if record.retired.find({ old => old.output.get_cloned(field) == key }) is .Some(old) {
+            edges = old.depends_on.clone()
+        }
+        for used in uses_of(thing) {
+            if world.things.find({ other => other.key == used }) is .Some(target) && !edges.contains(target.owner) {
+                missing.push("${thing.owner} uses ${target.owner} without a recorded edge")
+            }
+        }
+    }
+    missing
 }
 
 priv fn drawn_text(app: Vec<Part>) -> str {
@@ -270,5 +298,6 @@ priv fn arm(trouble: Option<(u64, Trouble)>) needs { Lab } {
     world.stopped = false
     world.offline = false
     world.calls = []
+    world.warned = []
     Lab.put(world)
 }

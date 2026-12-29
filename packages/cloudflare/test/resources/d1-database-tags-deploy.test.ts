@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan, createResourceRegistry } from "@notation/reconciler";
@@ -18,7 +15,6 @@ const theirs = { theirs: "1" };
 
 type Tags = Record<string, string>;
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 /** The name of each database, by its ID. */
 let databases: Map<string, string>;
@@ -28,13 +24,12 @@ let nextId: number;
 let losePutReply: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-d1-tags-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   databases = new Map();
   tagsOf = new Map();
@@ -106,9 +101,8 @@ function answerTags(method: string, id: string, json: any) {
   });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

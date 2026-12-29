@@ -165,6 +165,12 @@ pub fn infra() needs { notation.aws.Infra } {
 }
 ```
 
+## If Notation cannot confirm a queue
+
+Before creating a queue, Notation looks up its URL by name. SQS can also report `QueueDoesNotExist` when the caller lacks access. **Check the queue name, AWS region and the deploying identity's `sqs:GetQueueUrl` permission** before retrying.
+
+A successful lookup without a `QueueUrl` leaves the outcome uncertain. Notation stops. Check the queue in SQS before retrying, especially if a previous deploy lost its reply.
+
 ## Reference
 
 ### Derive outputs

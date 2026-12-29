@@ -186,7 +186,7 @@ beforeEach(async () => {
   await writeBundle("web");
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   workers = new Map();
   log = [];

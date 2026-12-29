@@ -45,7 +45,7 @@ const REQUEST_TIMEOUT_MS = 120_000;
  * The request failed on the network or timed out. It may still have reached
  * Cloudflare.
  */
-class CloudflareApiNetworkError extends Error {
+export class CloudflareApiNetworkError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CloudflareApiNetworkError";
@@ -98,6 +98,13 @@ export function isRateLimited(errors: readonly CloudflareErrorItem[]): boolean {
         error.message,
       ),
   );
+}
+
+export function segment(value: string): string {
+  if (!value || value === "." || value === "..") {
+    throw new Error("Invalid Cloudflare path segment");
+  }
+  return encodeURIComponent(value);
 }
 
 type Method = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";
@@ -182,13 +189,11 @@ async function send(
         { cause: error },
       );
     }
-    if (error instanceof TypeError) {
-      throw new CloudflareApiNetworkError(
-        `Cloudflare API ${request} failed on the network: ${error.message}`,
-        { cause: error },
-      );
-    }
-    throw error;
+    const reason = error instanceof Error ? error.message : "no response";
+    throw new CloudflareApiNetworkError(
+      `Cloudflare API ${request} failed on the network: ${reason}`,
+      { cause: error },
+    );
   }
 }
 

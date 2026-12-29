@@ -76,19 +76,34 @@ priv fn display_diff(diff: Diff, fields: Map<str, Vec<str>>) -> Diff {
 priv fn branch(v: Option<std.json.Value>) -> bool {
     let .Some(value) = v else { return true }
     (value is .Object { .. } || value is .List { .. }) && value.get_view("$$unknown").is_none()
-        && value.get_view("$$credential").is_none() && tag_of(value).is_empty()
+        && value.get_view("$$credential").is_none() && (tag_of(value).is_empty() || tag_of(value) == "object")
+}
+
+priv fn defined_value(value: Option<std.json.Value>) -> Option<std.json.Value> {
+    if value is .Some(item) && tag_of(item) == "undefined" { return .None }
+    value.clone()
+}
+
+// The codec wraps objects with a literal $type key. The wrapper isn't a field in the app.
+priv fn change_fields(value: Option<std.json.Value>) -> Map<str, std.json.Value> {
+    let .Some(item) = value else { return Map.new() }
+    if tag_of(item) == "object" { return notation.members(notation.at(item, "value")) }
+    indexed(item)
 }
 
 priv fn change_at(
-    mut out: Vec<ParamChange>, field: str, origin: str, before: Option<std.json.Value>, after: Option<std.json.Value>,
+    mut out: Vec<ParamChange>, field: str, origin: str, previous: Option<std.json.Value>, desired: Option<std.json.Value>,
     path: Option<Vec<str>>,
 ) {
+    let before = defined_value(previous)
+    let after = defined_value(desired)
+    if before.is_none() && after.is_none() { return }
     if before is .Some(a) && after is .Some(b) && notation.same(a, b) && !has_unknown(b) { return }
     let hidden = path is .Some(keys) && keys.is_empty()
     if !hidden && branch(before) && branch(after) && (before.is_none() || after.is_none()
         || (before is .Some(.List { .. })) == (after is .Some(.List { .. }))) {
-        let a = indexed(before.clone() ?? .Null)
-        let b = indexed(after.clone() ?? .Null)
+        let a = change_fields(before)
+        let b = change_fields(after)
         let names = united([key.clone() for key in a.keys_view()], [key.clone() for key in b.keys_view()])
         if !names.is_empty() {
             for key in names {
@@ -99,8 +114,8 @@ priv fn change_at(
     }
     out.push(ParamChange {
         field: field.clone(), before_from: origin.clone(),
-        before: before.clone().map({ move v => masked(plain(v), path) }),
-        after: after.clone().map({ move v => masked(plain(v), path) }),
+        before: before.clone().map({ move v => masked(convert(v, .Display), path) }),
+        after: after.clone().map({ move v => masked(convert(v, .Display), path) }),
     })
 }
 
@@ -117,7 +132,10 @@ priv fn changes_of(resource: notation.Resource, wanted: notation.Manifest, recor
     }
     for name in names {
         let actual = change.observed.get_cloned(name)
-        let old = record.params.get_cloned(name)
+        // The interrupted request may already have changed the remote value.
+        let old: Option<std.json.Value> = if record.pending_update is .Some(update) && update.fields.contains(name) {
+            .Some(unknown())
+        } else { record.params.get_cloned(name) }
         let new = params.get_cloned(name)
         let drift = (change.decision == .DriftUpdate || change.decision == .DriftReplace)
             && actual.is_some() && (old == new || !has_unknown(new.clone() ?? .Null))

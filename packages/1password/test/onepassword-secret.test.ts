@@ -17,6 +17,7 @@ import {
   collectResourceGraph,
   isResourceClass,
   resource,
+  setBeforeChange,
   type BaseCredentialSource,
   type BaseResource,
 } from "@notation/resource";
@@ -348,6 +349,20 @@ describe("stateless API credentials", () => {
       SENTINEL,
     );
   }
+
+  it("does not start op item create if the lock check fails", async () => {
+    setBeforeChange(async () => {
+      throw new Error("lost the deployment lock");
+    });
+    try {
+      await expect(deploy(() => SENTINEL)).rejects.toThrow(
+        "lost the deployment lock",
+      );
+      expect((await calls()).map((call) => call.args[1])).toEqual(["get"]);
+    } finally {
+      setBeforeChange(async () => {});
+    }
+  });
 
   it("creates over stdin, reuses the item and reads it from a new run", async () => {
     const generate = vi.fn(() => SENTINEL);

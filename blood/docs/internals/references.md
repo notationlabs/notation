@@ -22,7 +22,7 @@ Every reference and deferred value serializes to a single-key JSON object:
 
 ## Resolution flow
 
-`resolve()` in `blood/packages/cli/plan.blood` evaluates each marker against known instances, the prior-state snapshot, and the compiled declaration binary:
+`resolve()` in `blood/packages/cli/params.blood` evaluates each marker against known instances, the prior-state snapshot, and the compiled declaration binary:
 
 ```mermaid [Reference resolution flow]
 sequenceDiagram
@@ -50,7 +50,7 @@ When `resolve()` encounters `$output` or `$credential`, it checks three cases in
 2. If the target exists in `known`, call `Cloud.output(instance, name)`. When absent and `optional` is `true`, return `.Null` while evaluating inside `$derived` or omit the field otherwise.
 3. Otherwise return `{"$unknown":"after-apply"}`.
 
-During planning, `planning_instance()` in `blood/packages/cli/plan.blood` keeps keys and stable fields on a record whose `needs_read` flag is set, while inserting `$unknown` for missing `updatable`, `fixed`, `changing`, and non-key `stable` fields. Unknown inputs therefore propagate only to the paths that read them.
+During planning, `planning_instance()` in `blood/packages/cli/plan.blood` keeps keys and stable fields on a record whose `needs_read` flag is set, while inserting `$unknown` for missing `updatable`, `fixed`, `changing`, and non-key `stable` fields. After an interrupted delete, `pending_delete` takes precedence. The planner treats even the provider-assigned key as unknown because deploy may have to recreate the instance.
 
 For native `cloudflare/r2/R2EventNotification`, `resolve_params()` sets `AccountId`, `BucketName`, and `Jurisdiction` to `$unknown` while `QueueId` is unknown. For `cloudflare/workers/WorkerScript`, it marks `MainModule` unknown during plan when `CodeFilePath` is unknown.
 
@@ -76,7 +76,7 @@ For TypeScript providers, `packages/cli/src/blood.ts` reconstructs the same `all
 | :--- | :--- |
 | No record or `last_operation == .Creating` | `null` |
 | Completed read | `{"outputs": { ... }}` |
-| `needs_read` is `true` | `{"unread": "<reason>"}` |
+| `needs_read` or `pending_delete` is `true` | `{"unread": "<reason>"}` |
 
 A target can depend on its reader, so `deploy_locked()` calls `finish_state_reads()` before walking the graph. A failed read leaves the entry `unread` and blocks only consumers of that entry; an error with `stop: true` aborts the deployment because access to the state store was lost.
 
@@ -86,12 +86,14 @@ A target can depend on its reader, so `deploy_locked()` calls `finish_state_read
 
 A self-reference to a resource's own generated name resolves to `{"~physicalName": field}` rather than introducing a cycle. After `assign_names()` selects concrete names, `fill_names()` in `blood/packages/cli/recorded.blood` replaces every `~physicalName` marker recursively across objects and lists, substituting `$unknown` if the field is still absent.
 
-Values crossing SQLite or the TypeScript graph boundary pass through `blood/packages/cli/durable.blood`:
+Blood keeps the tagged params and outputs of custom TypeScript providers between calls. A class can distinguish an absent property from a property set to `undefined`. Built-in providers treat undefined optional settings as absent.
+
+The helpers in `blood/packages/cli/durable.blood` convert values at each boundary.
 
 | Helper | Transformation |
 | :--- | :--- |
 | `literal()` | Wraps objects containing literal `$type` as `{"$type":"object","value":...}` |
-| `plain()` | Unwraps literal `$type` envelopes before calling native providers |
+| `plain()` | Unwraps literal `$type` objects, omits undefined properties and writes undefined array entries as `null` for native providers and plan JSON |
 | `from_durable()` | Drops members tagged with `{"$type":"undefined"}` |
 | `to_durable()` | Sorts object keys recursively for canonical SQLite storage |
 

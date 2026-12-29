@@ -10,8 +10,8 @@ pub struct App {
     pub stateless: bool = false
     /// A stateful app uses local SQLite unless it names a shared store.
     pub state: Option<SharedState> = .None
-    /// The client for the dashboard and shared state. It can live outside
-    /// the Blood package.
+    /// The TypeScript CLI for bundles, provider classes and the dashboard.
+    /// It can live outside the Blood package.
     pub typescript_cli: str = "node_modules/.bin/notation"
 }
 

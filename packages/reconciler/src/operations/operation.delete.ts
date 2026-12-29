@@ -1,4 +1,7 @@
-import { ResourceNotFoundError } from "@notation/resource";
+import {
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import {
   type DeleteResourceParams,
   type StepRunner,
@@ -8,7 +11,11 @@ import {
 import { runPendingOperation, reportWait } from "./operation.pending";
 import { findResourceKey } from "./operation.read";
 import { getOperationState } from "../credentials";
+import { mustPropagate } from "../durable/graph";
 
+/**
+ * Deletes the resource, and then removes its record with `remove`.
+ */
 export async function* deleteResourceOperation(
   step: StepRunner,
   params: DeleteResourceParams,
@@ -21,12 +28,8 @@ export async function* deleteResourceOperation(
   }
 
   try {
-    if (params.creatingParams) {
-      const skip = yield* findCreatedResource(
-        step,
-        params,
-        params.creatingParams,
-      );
+    if (params.creating) {
+      const skip = yield* findCreatedResource(step, params);
       if (skip) {
         yield* emitLifecycleEvent(params, "delete", "skip", { reason: skip });
         yield* params.remove();
@@ -53,7 +56,18 @@ export async function* deleteResourceOperation(
       // Absence is delete's goal state, so a delete that finds the resource
       // already gone — a crash-window replay, or an out-of-band removal —
       // has succeeded.
-      if (!ResourceNotFoundError.is(error)) throw error;
+      if (!ResourceNotFoundError.is(error)) {
+        // A stale 404 can orphan a live instance. A positive read cannot
+        // rule out a delete that the provider will finish later.
+        if (
+          params.keep &&
+          ResourceDeletionRefusedError.is(error) &&
+          (yield* stillPresent(step, params))
+        ) {
+          yield* params.keep();
+        }
+        throw error;
+      }
     }
 
     yield* params.remove();
@@ -62,6 +76,32 @@ export async function* deleteResourceOperation(
   } catch (err) {
     yield* emitErrorEvent(params, "delete", err);
     throw err;
+  }
+}
+
+async function* stillPresent(
+  step: StepRunner,
+  {
+    resource,
+    recordedParams,
+    maxOperationAttempts,
+    creating,
+  }: DeleteResourceParams,
+): AsyncGenerator<unknown, boolean, unknown> {
+  if (!resource.read || creating) return false;
+  try {
+    yield* runPendingOperation(
+      step,
+      "delete:read",
+      async (context) => {
+        await resource.read!(resource.key, context, recordedParams);
+      },
+      maxOperationAttempts,
+    );
+    return true;
+  } catch (error) {
+    if (mustPropagate(error)) throw error;
+    return false;
   }
 }
 
@@ -74,13 +114,11 @@ export async function* deleteResourceOperation(
  */
 async function* findCreatedResource(
   step: StepRunner,
-  params: DeleteResourceParams,
-  creatingParams: Record<string, unknown>,
+  { resource, recordedParams }: DeleteResourceParams,
 ): AsyncGenerator<unknown, "not-created" | "key-unknown" | undefined, unknown> {
-  const { resource } = params;
   if (resource.find) {
     const key = yield* step.run("delete:find", () =>
-      findResourceKey(resource, creatingParams),
+      findResourceKey(resource, recordedParams),
     );
     if (!key) return "not-created";
     resource.setOutput({ ...resource.output, ...key });

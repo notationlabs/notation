@@ -150,6 +150,47 @@ describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
     );
   });
 
+  test("taking back a retired KV key never deletes the new value", async () => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    const app = "without=jobs without=mail without=audit without=photos";
+    const flags = using(engine);
+    await project.deploy(app, ...flags);
+    const keys = [...cloud.namespaces.values()][0]!.keys;
+    const entry = () =>
+      project.records().find(({ id }) => id.endsWith(":greeting"));
+    const deploy = (...args: string[]) =>
+      project.run(["deploy", "--live", "--no-compile", ...flags], {
+        app: [app, ...args].join(" "),
+      });
+
+    cloud.refuse = ({ name }) =>
+      name.startsWith("DELETE ") && name.endsWith("/values/greeting")
+        ? {
+            status: 403,
+            body: '{"success":false,"errors":[{"code":10000,"message":"in use"}]}',
+          }
+        : undefined;
+    expect((await deploy("key=welcome")).code).toBe(1);
+    cloud.refuse = undefined;
+    const before = entry();
+    expect(before?.params.Key).toBe("welcome");
+    expect(before?.retired).toHaveLength(1);
+    expect(keys.has("greeting")).toBe(true);
+
+    expect((await deploy()).code).toBe(1);
+    expect(entry()).toEqual(before);
+    keys.delete("greeting");
+    const restored = app + " greeting=back";
+    expect(changes(await project.plan(restored, ...flags))).toEqual([
+      "replace cloudflare:kv-value:greeting",
+    ]);
+    await project.deploy(restored, ...flags);
+    expect(keys.get("greeting")).toBe("back");
+    expect(keys.has("welcome")).toBe(false);
+    await expectSettled(project, restored);
+  });
+
   test("a deploy repairs what someone changed or deleted in the cloud", async () => {
     await using project = await Project.create();
     const { cloud } = project;
@@ -217,6 +258,10 @@ describe.concurrent.each(engines)("with the %s engine", (engine: Engine) => {
     expect(replaced.stderr).not.toContain("failed");
     expect(replaced.code).toBe(0);
     expect([...cloud.queues.keys()]).not.toEqual(before);
+    cloud.resetRequests();
+    const stale = await replace(`mail@${hash}`, ...override);
+    expect(stale.code).toBe(2);
+    expect(cloud.writes).toEqual([]);
     await expectSettled(project);
   });
 });
@@ -301,4 +346,13 @@ describe.concurrent("stages and directories", () => {
       2,
     );
   });
+});
+
+test("nested map callbacks receive the outputs of qualified resources", async () => {
+  await using project = await Project.create();
+  const app = "mapped without=jobs without=audit without=mail without=photos";
+  await project.deploy(app);
+  const namespace = project.cloud.namespaces.get("ns-1")!;
+  expect(namespace.keys.get("label")).toBe('"using namespace ns-1"');
+  expect(changes(await project.plan(app))).toEqual([]);
 });

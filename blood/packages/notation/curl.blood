@@ -6,7 +6,31 @@ pub fn run_curl(
     input: str,
     move env: Option<Vec<str>> = .None,
 ) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
-    piped("curl", move args, input, move env)?
+    let output = piped("curl", move args, input, move env)?
+    // An older curl rejects these options before sending the request.
+    // Retrying a state write with the same executable cannot help.
+    if output.status is .Code(2) && (output.stderr.contains("--variable") || output.stderr.contains("--expand-")
+        || output.stderr.contains("--aws-sigv4") || output.stderr.contains("--json")) {
+        fail .Refused("This curl rejected a required option. Install curl 8.3.0 or newer with HTTPS support and put it first on PATH.")
+    }
+    output
+}
+
+/// Sends the token in the authorization header. `curl` gets it from its
+/// environment, so it isn't in the list of processes.
+pub fn add_bearer(mut args: Vec<str>, mut env: Vec<str>, token: Secret) {
+    env = [entry.clone() for entry in env if !entry.starts_with("NOTATION_BEARER=")]
+    env.push("NOTATION_BEARER=${token.expose()}")
+    args.push("--variable")
+    args.push("%NOTATION_BEARER")
+    args.push("--expand-header")
+    args.push("authorization: Bearer {{NOTATION_BEARER}}")
+}
+
+/// The body, and the line that `curl --write-out` adds after it.
+pub fn split_last_line(text: str) -> (str, str) {
+    let end = text.rfind("\n") ?? 0
+    (text[0..end].clone(), text[end..text.len()].trim())
 }
 
 /// Pass a request or a registry password outside the argument list.
@@ -25,12 +49,17 @@ pub fn piped(
     }, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => fail .Refused("could not run $program"),
     }
-    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
-    if !written {
+    let written = (try child.write_all(input)).is_ok()
+    if !written && program != "curl" {
         std.sys.IoChild.abort(move child)
         fail .Refused("could not give the request to $program")
     }
-    std.sys.IoChild.close(move child) catch {
+    // curl can reject an option and exit before we finish writing stdin.
+    let output = std.sys.IoChild.close(move child) catch {
         std.sys.IoError { .. } => fail .Unknown("$program stopped before the server answered"),
     }
+    if !written && !(output.status is .Code(2)) {
+        fail .Refused("could not give the request to $program")
+    }
+    output
 }

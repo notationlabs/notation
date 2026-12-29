@@ -1,0 +1,160 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/durable/resource-ids.ts
+
+const LEGACY: str = "notation/resource-state"
+const RECORDS: str = "notation/resource-state-v2"
+const MARKER: str = ":notation:resource-ids"
+const READY: str = r#"{"format":2,"id":"Notation state v2 (upgrade the CLI)","phase":"ready"}"#
+
+/// A record as Durable keeps it. The key starts with the deployment.
+@derive(Eq)
+priv struct Row {
+    priv store: str
+    priv key: str
+    priv state: str
+    priv version: u64
+    priv instance_id: str
+}
+
+/// The records of a deployment, and how far the upgrade of their IDs is.
+/// Records with old IDs are here with the new ones.
+priv struct Projection {
+    priv phase: str
+    priv records: Vec<Row>
+}
+
+priv fn project(rows: Vec<Row>, deployment: str) -> Projection fails { EngineError } {
+    let phase = ""
+    let marker = store_id(deployment, MARKER)
+    let legacy: Vec<Row> = []
+    let current: Vec<Row> = []
+    for row in rows {
+        if row.state == "null" { continue }
+        if row.store == RECORDS {
+            current.push(row.clone())
+        } else if row.key == marker {
+            let value = std.json.Value.parse(row.state) ?? .Null
+            phase = notation.at(value, "phase").as_str() ?? ""
+            if notation.at(value, "format").encode() != "2"
+                || notation.at(value, "id").as_str() != .Some("Notation state v2 (upgrade the CLI)")
+                || (phase != "copying" && phase != "cleaning" && phase != "ready") {
+                fail EngineError { stop: true, message: "Unsupported resource ID format. Upgrade the CLI before continuing." }
+            }
+        } else {
+            legacy.push(row.clone())
+        }
+    }
+    if phase == "ready" || phase == "cleaning" || legacy.is_empty() {
+        return Projection { phase, records: move current }
+    }
+    let ids: Map<str, str> = Map.new()
+    let sources: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for row in legacy {
+        let record = read_record(row.state)?
+        if row.key != store_id(deployment, record.id) {
+            fail EngineError { stop: true, message: "The resource ID in state does not match ${row.key}." }
+        }
+        let id = qualified_id(record.provider, record.kind, record.id)
+        if seen.contains(id) {
+            fail EngineError { stop: true, message: "Multiple records would have the ID $id. Stopped before renaming them." }
+        }
+        seen.insert(id.clone())
+        ids.insert(record.id.clone(), move id)
+        if record.category == "credential-source" { sources.push(record.id.clone()) }
+    }
+    for row in mut legacy {
+        let raw = unquoted(std.json.Value.parse(row.state) ?? .Null)
+        let fields = notation.members(renamed_refs(raw, ids, sources, .Stored))
+        let id = mapped(ids, notation.at(raw, "id").as_str() ?? "")
+        fields.insert("id", notation.value(id))
+        rename_edges(mut fields, ids)
+        if fields.get_cloned("pendingUpdate") is .Some(pending) {
+            let update = notation.members(pending)
+            rename_edges(mut update, ids)
+            fields.insert("pendingUpdate", notation.value(update))
+        }
+        if fields.get_cloned("retired") is .Some(old) && old.is_array() {
+            let copies: Vec<std.json.Value> = []
+            for item in notation.items(old) {
+                let copy = notation.members(unquoted(item))
+                rename_edges(mut copy, ids)
+                copies.push(literal_object(notation.value(copy)))
+            }
+            fields.insert("retired", notation.value(copies))
+        }
+        row.key = store_id(deployment, id)
+        row.state = to_durable(literal_object(notation.value(fields))).encode()
+    }
+    Projection { phase, records: move legacy }
+}
+
+/// Durable quotes an object that has a member named `$type`.
+priv fn unquoted(value: std.json.Value) -> std.json.Value {
+    if tag_of(value) == "object" { notation.at(value, "value") } else { value.clone() }
+}
+
+priv fn rename_edges(mut fields: Map<str, std.json.Value>, ids: Map<str, str>) {
+    let .Some(edges) = fields.get_cloned("dependsOn") else { return }
+    // An undefined list uses the dependencies in the code. An empty list overrides them.
+    if !edges.is_array() { return }
+    fields.insert("dependsOn", notation.value([mapped(ids, v.as_str() ?? "") for v in notation.items(edges)]))
+}
+
+priv fn projected_records(rows: Vec<Row>, deployment: str) -> Vec<Record> fails { EngineError } {
+    let out: Vec<Record> = []
+    for row in project(rows, deployment)?.records {
+        let record = read_record(row.state)?
+        record.version = .Some(row.version)
+        record.instance_id = row.instance_id.clone()
+        out.push(move record)
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+    out
+}
+
+/// The writes that give the records their new IDs.
+priv struct Renaming {
+    priv done: bool = false
+    priv count: u64 = 0
+    /// The version is that of the row that the copy replaces, or 0.
+    priv copies: Vec<Row> = []
+}
+
+/// A run in TypeScript can have stopped anywhere in the three phases.
+priv fn renaming(rows: Vec<Row>, deployment: str) -> Renaming fails { EngineError } {
+    let data = project(rows, deployment)?
+    let out = Renaming { done: data.phase == "ready" }
+    if out.done { return out }
+    for row in data.records {
+        if row.store != LEGACY { continue }
+        out.count += 1
+        let copy = row.clone()
+        copy.store = RECORDS.clone()
+        copy.version = 0
+        if rows.find({ r => r.store == RECORDS && r.key == row.key }) is .Some(previous) {
+            if previous.state != "null" {
+                if to_durable(std.json.Value.parse(previous.state) ?? .Null).encode() != row.state {
+                    fail EngineError { stop: true, message: "The destination record for ${row.key} differs from the original." }
+                }
+                continue
+            }
+            copy.version = previous.version
+        }
+        out.copies.push(move copy)
+    }
+    out
+}
+
+priv fn report_renaming(count: u64) needs { Progress, std.sys.Clock } {
+    if count > 0 {
+        Progress.event(Event { event: "reconciler.state.renaming", at: now(), count: .Some(count) })
+    }
+}
+
+/// The ID of a record's row. TypeScript encodes the deployment's ID as a part of
+/// a URL, which changes only the colon, because of what a name can contain.
+priv fn store_id(deployment: str, record: str) -> str {
+    "${deployment.replace(":", "%3A")}:$record"
+}

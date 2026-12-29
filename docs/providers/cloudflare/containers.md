@@ -162,6 +162,10 @@ privateRunnerApp.dependOn(registry);
 
 Provision the referenced Secrets Store secret separately with `"containers"` scope (see [Secrets](./secrets.md)).
 
+## Recovering an interrupted application create
+
+When a create loses its reply, Notation looks for an application with both the exact name and the Durable Object namespace of the declared class. If a conflict persists, check both in Cloudflare before removing an application. A similar name alone does not identify the instance.
+
 ## Reference
 
 ### `DurableObjectContainerConfig`

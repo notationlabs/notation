@@ -144,6 +144,8 @@ priv fn notice(s: Screen, e: Event) -> Vec<str> {
             let n = e.count ?? 0
             return ["Renaming the IDs of $n ${plural(n)} in the state"]
         },
+        "reconciler.operation.lifecycle" if e.status == "skip" && e.reason == "key-unknown" =>
+            "Notation doesn't know the ID that the provider gave this ${noun(e.resource_type)}, so it didn't delete it. Look for it at the provider, and delete it.",
         "reconciler.source.notice" => return wrapped(e.message, s.columns),
         _ => if e.level == "warn" { e.message.clone() } else { return [] },
     }
@@ -197,7 +199,7 @@ priv fn result_rows(view: RunView, e: Event) -> Vec<str> {
         rows.append_move(failure_lines(s, e))
         return rows
     }
-    if e.outcome == "kept" && !view.warned.contains(id) { return ["${s.mark("kept")} ${s.bold(id)}  left in place"] }
+    if e.outcome == "kept" && !view.warned.contains(id) { return ["${s.mark("kept")} ${s.bold(id)}  left in place${if e.old_copy == "deleted" { ", and its old copy deleted" } else { "" }}"] }
     if e.outcome == "unchanged" && view.verbose { return ["${s.dim("·")} ${s.bold(id)}  ${s.dim("unchanged")}"] }
     if !acted(e) || e.outcome == "needs-approval" { return [] }
     let title = s.row(action, id, "", if time == "0.0" { "" } else { time.clone() })

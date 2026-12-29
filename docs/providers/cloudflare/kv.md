@@ -291,6 +291,12 @@ Cloudflare Workers KV propagates writes asynchronously across edge locations:
 
 Cloudflare also caps KV values at 25 MiB. Because Notation stores KV values in state, use [R2](./r2.md) for large blobs or multi-megabyte payloads.
 
+## Replacing a managed key
+
+In a stateful deployment, changing the key creates the new value before deleting the old key. Forcing a replacement at the same key with `--replace` leaves a gap while that key is absent. Edit the value in place if you only need to change its contents.
+
+If Cloudflare rate limits a create, Notation checks the key again before retrying. If another writer claimed it, inspect the value and confirm who owns the key before removing it.
+
 ## Reference
 
 ### `kvJson`
@@ -358,7 +364,7 @@ Returns `Promise<StandardSchemaV1.InferOutput<S> | undefined>`. Pass Cloudflare 
 
 `Title` must be `1` to `512` Unicode code points (`😀` counts as 1) and unique within the Cloudflare account, in any jurisdiction; titles that differ only by case are different titles. Updates rename in place. `Jurisdiction` accepts `"eu"`, `"fedramp"`, or `"us"`. Reference `NamespaceId` via `.outputRef("NamespaceId")`.
 
-Creation checks whether a namespace with `Title` already exists and fails rather than adopting unmanaged namespaces. If a deploy stops while it creates the namespace, the next deploy can fail this way too, and `notation destroy` doesn't delete that namespace. Delete it at Cloudflare, then deploy again. Changing `AccountId` or `Jurisdiction` is blocked to avoid deleting stored keys; forced `--replace` requires `--override-loss-protection <id>` (see [`notation destroy`](../../cli/destroy.md)).
+In a stateful deployment, creation checks whether a namespace with `Title` already exists and fails rather than adopting unmanaged namespaces. If a deploy stops while it creates the namespace, the next deploy can fail this way too, and `notation destroy` doesn't delete that namespace. Delete it at Cloudflare, then deploy again. Changing `AccountId` or `Jurisdiction` is blocked to avoid deleting stored keys; forced `--replace` requires `--override-loss-protection <id>` (see [`notation destroy`](../../cli/destroy.md)).
 
 ### `KVValue`
 

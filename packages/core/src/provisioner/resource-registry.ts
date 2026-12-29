@@ -7,6 +7,7 @@ import {
   createResourceRegistryFromResources,
   mergeResourceRegistries,
   resolveResourceClass,
+  type AwsSession,
   type ProviderLoadFailedEvent,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
@@ -103,6 +104,45 @@ export function projectProvider(name: string) {
   return providerLoader(projectRoot())(name);
 }
 
+/**
+ * The account and region that the project's AWS package calls. Core doesn't
+ * depend on that package, so it is loaded only for a stage with AWS.
+ */
+export async function projectAwsSession(): Promise<AwsSession> {
+  const { region, getAwsAccountId } = await projectProvider(
+    "@notation/aws/resources",
+  );
+  if (!region || !getAwsAccountId) {
+    throw new Error(
+      "This version of @notation/aws can't tell which AWS account and region it uses. Update @notation/aws to the version of the CLI.",
+    );
+  }
+  return { region, accountId: getAwsAccountId };
+}
+
+/**
+ * Makes the project's AWS package refuse every account except the one that
+ * Blood checked. The classes look up the credentials again in this process,
+ * and a profile can give them another account by then. A Blood app can use AWS
+ * without this package.
+ */
+export async function expectProjectAwsAccount(accountId: string) {
+  let aws;
+  try {
+    aws = await projectProvider("@notation/aws/resources");
+  } catch (error) {
+    if (error instanceof Error && isNotFound(error.cause)) return;
+    throw error;
+  }
+  const { expectAwsAccount } = aws;
+  if (!expectAwsAccount) {
+    throw new Error(
+      "This version of @notation/aws can't stay in the AWS account that was checked. Update @notation/aws to the version of the CLI.",
+    );
+  }
+  expectAwsAccount(accountId);
+}
+
 function providerLoader(root: string) {
   const require = createRequire(path.join(root, "package.json"));
   const dirs = cachedDependencyDirs(root);
@@ -118,6 +158,7 @@ function providerLoader(root: string) {
       throw new Error(
         `Could not resolve ${name} from ${root} or its dependencies: ` +
           errorMessage(error),
+        { cause: error },
       );
     }
     if (!path.isAbsolute(entry)) {
@@ -191,7 +232,7 @@ function cachedDependencyDirs(root: string): () => Iterable<string> {
 }
 
 function isNotFound(error: unknown): boolean {
-  return (error as { code?: string }).code === "MODULE_NOT_FOUND";
+  return (error as { code?: string } | undefined)?.code === "MODULE_NOT_FOUND";
 }
 
 // Real paths are used because pnpm puts a package's dependencies next to its

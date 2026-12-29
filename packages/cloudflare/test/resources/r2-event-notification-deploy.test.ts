@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -34,7 +31,6 @@ const ours = [
   { actions: ["DeleteObject"], prefix: "", suffix: ".png" },
 ];
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let bucketExists: boolean;
 let rules: Record<string, (ApiRule & { ruleId: string })[]>;
@@ -43,13 +39,12 @@ let losePutReply: boolean;
 let failPut: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-notification-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   bucketExists = false;
   rules = {};
@@ -147,9 +142,8 @@ function answerRules(method: string, queue: string, body?: string) {
   return ok({ queueId: queue, queueName: "jobs", rules: rules[queue] });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

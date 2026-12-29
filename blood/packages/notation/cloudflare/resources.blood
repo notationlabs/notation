@@ -102,7 +102,7 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } f
 }
 
 /// The resource's params and outputs in Cloudflare.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { Client, std.tasks.Tasks } fails { notation.Fault } {
     match i.kind {
         "cloudflare/artifacts/ArtifactsNamespace" => artifacts_namespace.read(i)?,
         "cloudflare/artifacts/ArtifactsRepository" => artifacts_repository.read(i)?,

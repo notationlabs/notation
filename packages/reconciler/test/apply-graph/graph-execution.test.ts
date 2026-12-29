@@ -3,6 +3,7 @@ import { REDELIVERY_DELAY_BASE } from "@notation/durable/runtime";
 import {
   resource,
   ResourceAlreadyExistsError,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
@@ -231,86 +232,104 @@ describe("apply graph", () => {
     runtime.close();
   });
 
-  it("creates a resource that a cascade deleted when its dependency is still as it was", async () => {
-    const live = new Map<string, any>();
-    const calls: string[] = [];
-    const blocksType = "test/durable/graph-exception-bus" as ResourceType;
-    const schema = {
-      name: {
-        presence: "required",
-        propertyType: "param",
-        primaryKey: true,
-        value: v.string(),
-      },
-      path: {
-        presence: "required",
-        propertyType: "param",
-        immutable: true,
-        value: v.string(),
-      },
-      parent: {
-        presence: "optional",
-        propertyType: "param",
-        value: v.string(),
-      },
-    } as any;
-    let failDelete = false;
-    const ops = {
-      create: async (params: any) => {
-        live.set(params.name, params);
-        calls.push(`create ${params.name}`);
-      },
-      delete: async (key: any) => {
-        if (failDelete && key.name === "bus") {
-          throw new Error("delete bus refused");
-        }
-        live.delete(key.name);
-        calls.push(`delete ${key.name}`);
-      },
-    };
-    const Bus = resource({ type: blocksType, deletes: false, provider: "test" })
-      .defineSchema(schema)
-      .defineOperations(ops as any);
-    const Rule = resource({
-      type: "test/durable/graph-exception-rule" as ResourceType,
-      deletes: false,
-      provider: "test",
-      blocksDeleteOf: [blocksType],
-    })
-      .defineSchema(schema)
-      .defineOperations(ops as any);
-    const declare = (path: string) => {
-      const bus: BaseResource = new Bus("bus", {
-        config: { name: "bus", path } as any,
-      });
-      const rule: BaseResource = new Rule("rule", {
-        config: {
-          name: "rule",
-          path: "/",
-          parent: bus.outputRef("name"),
-        } as any,
-      });
-      rule.dependOn(bus);
-      return [bus, rule];
-    };
-    const resources = declare("/");
-    const runtime = createRuntime(resources, "graph-exception");
-    await runtime.run("deploy-1");
-    calls.length = 0;
+  it.each([false, true])(
+    "restores the rule only after a confirmed refusal (lost reply: %s)",
+    async (gone) => {
+      const live = new Map<string, any>();
+      const calls: string[] = [];
+      const blocksType = "test/durable/graph-exception-bus" as ResourceType;
+      const schema = {
+        name: {
+          presence: "required",
+          propertyType: "param",
+          primaryKey: true,
+          value: v.string(),
+        },
+        path: {
+          presence: "required",
+          propertyType: "param",
+          immutable: true,
+          value: v.string(),
+        },
+        parent: {
+          presence: "optional",
+          propertyType: "param",
+          value: v.string(),
+        },
+      } as any;
+      let failDelete = false;
+      const ops = {
+        read: async (key: any) => {
+          const current = live.get(key.name);
+          if (!current) throw new ResourceNotFoundError(key.name);
+          return current;
+        },
+        create: async (params: any) => {
+          live.set(params.name, params);
+          calls.push(`create ${params.name}`);
+        },
+        delete: async (key: any) => {
+          if (failDelete && key.name === "bus") {
+            if (gone) {
+              live.delete(key.name);
+              throw new Error("delete bus failed");
+            }
+            throw new ResourceDeletionRefusedError("delete bus failed");
+          }
+          live.delete(key.name);
+          calls.push(`delete ${key.name}`);
+        },
+      };
+      const Bus = resource({
+        type: blocksType,
+        deletes: false,
+        provider: "test",
+      })
+        .defineSchema(schema)
+        .defineOperations(ops as any);
+      const Rule = resource({
+        type: "test/durable/graph-exception-rule" as ResourceType,
+        deletes: false,
+        provider: "test",
+        blocksDeleteOf: [blocksType],
+      })
+        .defineSchema(schema)
+        .defineOperations(ops as any);
+      const declare = (path: string) => {
+        const bus: BaseResource = new Bus("bus", {
+          config: { name: "bus", path } as any,
+        });
+        const rule: BaseResource = new Rule("rule", {
+          config: {
+            name: "rule",
+            path: "/",
+            parent: bus.outputRef("name"),
+          } as any,
+        });
+        rule.dependOn(bus);
+        return [bus, rule];
+      };
+      const resources = declare("/");
+      const runtime = createRuntime(resources, "graph-exception");
+      await runtime.run("deploy-1");
+      calls.length = 0;
 
-    // The bus is replaced delete-first, so the rule is deleted first. Then
-    // the delete of the bus fails, so the bus keeps its record, and the rule
-    // is created again on it.
-    resources.splice(0, 2, ...declare("/new/"));
-    failDelete = true;
-    await expect(runtime.run("deploy-2")).rejects.toThrow("delete bus refused");
-
-    expect(calls).toEqual(["delete rule", "create rule"]);
-    expect(await runtime.state.get("rule")).toMatchObject({
-      params: { parent: "bus" },
-    });
-    runtime.close();
-  });
+      resources.splice(0, 2, ...declare("/new/"));
+      failDelete = true;
+      const second = runtime.run("deploy-2");
+      await expect(second).rejects.toThrow("delete bus failed");
+      expect(calls).toEqual(
+        gone ? ["delete rule"] : ["delete rule", "create rule"],
+      );
+      expect(live.has("rule")).toBe(!gone);
+      expect(Boolean(await runtime.state.get("rule"))).toBe(!gone);
+      expect(live.get("bus")?.path).toBe(gone ? undefined : "/");
+      expect(Boolean((await runtime.state.get("bus"))?.pendingDelete)).toBe(
+        gone,
+      );
+      runtime.close();
+    },
+  );
 
   it("creates a resource that a cascade deleted against the record of a dependency that did not run, after a redelivery", async () => {
     const calls: string[] = [];

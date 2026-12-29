@@ -62,9 +62,9 @@ import {
   toPersistedState,
   updateResourceOperation,
   type CreateResourceParams,
-  type PersistedResourceState,
   type PersistStage,
   type PersistState,
+  type PersistedResourceState,
   type RemoveState,
 } from "../operations";
 import {
@@ -72,7 +72,8 @@ import {
   assertOrphanDeleteAllowed,
   decideAction,
   decideDriftAction,
-  deletionLoss,
+  pendingLoss,
+  retiredLoss,
   getDependencyIds,
   hasSameEdges,
   keepsResource,
@@ -109,11 +110,7 @@ import { DeploymentHoldLostError } from "./deployment-hold";
 import { finishRead } from "./unfinished-read";
 import { reconcileSource } from "./source";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
-import {
-  resourceStateStore,
-  toStateNode,
-  type ResourceSnapshot,
-} from "./stores";
+import { toStateNode, recordForWrite, type ResourceSnapshot } from "./stores";
 import type { DeployContext, DurableWorkflowOptions } from "./types";
 import {
   InfrastructureError,
@@ -126,9 +123,18 @@ import {
  * conditional on that exact read. `remove` exists only alongside a `node`:
  * a record that was never read cannot be removed safely.
  */
-export type ResourceStateSession =
+export type ResourceStateSession = {
+  /**
+   * False when a version up to 0.40 read the record, and this version
+   * continues its execution. That version can have finished the delete that
+   * follows, without the steps that guard a delete now. A step that runs late
+   * would then act on a record that has moved on.
+   */
+  guardsDeletes: boolean;
+} & (
   | { node: undefined; persist: PersistState; remove?: never }
-  | { node: StateNode; persist: PersistState; remove: RemoveState };
+  | { node: StateNode; persist: PersistState; remove: RemoveState }
+);
 
 type SnapshotRef = { current: ResourceSnapshot };
 
@@ -269,10 +275,11 @@ export async function* decideResource(
     // The outputs in a record that was not read back are incomplete. In a
     // refresh or a repair, other resources can read the outputs that the
     // resource has, so it keeps those until the read is finished.
-    if (!session.node.needsRead || !options.pinned) {
+    const unread = session.node.needsRead || session.node.pendingDelete;
+    if (!unread || !options.pinned) {
       setRecordedOutput(resource, session.node.output);
     }
-    if (session.node.needsRead) {
+    if (unread) {
       const { node, driftRead } = yield* finishRead(
         step.scope("unfinished"),
         opts,
@@ -340,14 +347,7 @@ export async function* decideResource(
   // The params that an update compares credentials with: it receives the
   // value of each credential whose version they do not hold. Read before
   // `mintNeededCredentials`, which records the versions that it makes.
-  // An unrecorded update may have sent any version of the credentials in its
-  // fields, so the update that follows it receives their values again.
-  const unsure = new Set(session.node?.pendingUpdate?.fields);
-  const recordedParams =
-    session.node &&
-    Object.fromEntries(
-      Object.entries(session.node.params).filter(([name]) => !unsure.has(name)),
-    );
+  const recordedParams = session.node && settledParams(session.node);
   let action = decideAction({
     resource,
     stateNode: session.node,
@@ -533,10 +533,10 @@ export async function* decideResource(
         resource.schema,
       );
     }
-    assertApproved(opts, session.node);
+    await assertApproved(opts, session.node);
     if (deletesFirst(decided)) {
       for (const retired of session.node.retired ?? []) {
-        assertApproved(opts, session.node, { retired });
+        await assertApproved(opts, session.node, { retired });
       }
     }
   }
@@ -751,6 +751,109 @@ export async function* refreshResource(
 }
 
 /**
+ * Gives a resource that this deploy did not finish the credentials in
+ * `versions`, by `credentialKey`, as a rotation revoked the values that it
+ * has. Everything else stays as its record says, because deploy did not get
+ * as far as the new code.
+ *
+ * `step` must already be scoped to this update of the resource.
+ */
+export async function* renewCredentials(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  resource: BaseResource,
+  versions: Record<string, string>,
+): AsyncGenerator<any, void, any> {
+  const session = yield* openStateSession(step, opts, resource);
+  const { node, persist } = session;
+  if (!node || node.type !== resource.type || isCreatingRecord(node)) return;
+  const params = withCredentialVersions(node.params, versions);
+  if (!getChangedCredentials(params, node.params).length) return;
+  if (node.needsRead || node.pendingDelete) {
+    throw new Error("The last read or delete has no confirmed outcome.");
+  }
+  // Only the credential changes belong in this patch. Keep any other
+  // unfinished fields for the next deploy.
+  const { pendingUpdate, ...recorded } = node;
+  setRecordedOutput(resource, node.output);
+  const hidden = yield* step.run("hidden-params", () =>
+    getHiddenParams(resource, opts),
+  );
+  const resourceParams = { ...params, ...hidden };
+  await validateParams(resource, resourceParams, "deploy");
+  const action = decideAction({
+    resource,
+    stateNode: recorded,
+    params: resourceParams,
+  });
+  if (action.decision !== "update") {
+    throw new Error("The credential cannot be changed in place.");
+  }
+  const fields = Object.keys(action.patch);
+  const remaining = pendingUpdate?.fields.filter(
+    (field) => !fields.includes(field),
+  );
+  const recordedParams = settledParams(node);
+  const received = getChangedCredentials(params, recordedParams);
+  if (yield* obtainCredentials(step, opts, resource, received, false)) {
+    throw new Error(
+      `Updating ${resource.id} needs a credential value that this deploy does not have. A rotation now would revoke the value that other resources use.`,
+    );
+  }
+  const dependsOn = node.dependsOn ?? getDependencyIds(resource);
+  yield* markUpdating(
+    opts,
+    session as RecordedSession,
+    resourceParams,
+    dependsOn,
+    fields,
+  );
+  yield* updateResourceOperation(step, {
+    resource,
+    resourceParams,
+    patch: action.patch,
+    recordedParams,
+    persistedOutput: node.output,
+    config: withCredentialVersions(node.config, versions),
+    dependsOn,
+    emit: durableEmitter(step, opts.emit),
+    maxOperationAttempts: opts.maxOperationAttempts,
+    // This update settles only the fields that it sends.
+    persist: (next, stage) =>
+      persist(
+        next && {
+          ...next,
+          group: (node.group ?? null) as ResourceGroupRef | null,
+          ...(pendingUpdate &&
+            remaining?.length && {
+              pendingUpdate: { ...pendingUpdate, fields: remaining },
+            }),
+        },
+        stage,
+      ),
+  });
+}
+
+/** The params that state leaves out, such as the path to a Worker's code. */
+async function getHiddenParams(
+  resource: BaseResource,
+  opts: DeployContext,
+): Promise<DurableObject> {
+  const names = Object.entries(resource.schema)
+    .filter(([, item]) => item.propertyType === "param" && item.hidden)
+    .map(([name]) => name);
+  if (names.length === 0) return {};
+  const params: Record<string, unknown> = await resource.getParams({
+    recordedOutputs: opts.recordedOutputs,
+  });
+  return Object.fromEntries(
+    names
+      .filter((name) => params[name] !== undefined)
+      .map((name) => [name, params[name]]),
+  ) as DurableObject;
+}
+
+/**
  * Throws when a refresh or a repair must not replace `resource`, as
  * resources that deploy has already applied would go on using what the
  * replace deletes. The next deploy replaces it in its decide node, before
@@ -847,33 +950,12 @@ async function* applyAction(
       // resource can depend on two others in both versions of the code, and
       // an update can point it from one to the other.
       if (!opts.dryRun && session.node) {
-        const prior = session.node;
-        const deletes =
-          prior.pendingUpdate?.deletes ??
-          deletionLoss(
-            resolveRecordClass(workflowRegistry(opts), prior),
-            shared.resourceParams,
-          );
-        yield* session.persist(
-          {
-            ...toPersistedState(prior, prior.dependsOn ?? []),
-            pendingUpdate: {
-              dependsOn: [
-                ...new Set([
-                  ...(prior.pendingUpdate?.dependsOn ?? []),
-                  ...dependsOn,
-                ]),
-              ].sort(),
-              fields: [
-                ...new Set([
-                  ...(prior.pendingUpdate?.fields ?? []),
-                  ...Object.keys(action.patch),
-                ]),
-              ],
-              ...(deletes ? { deletes } : {}),
-            },
-          },
-          "updating",
+        yield* markUpdating(
+          opts,
+          session as RecordedSession,
+          shared.resourceParams,
+          dependsOn,
+          Object.keys(action.patch),
         );
       }
       yield* updateResourceOperation(step, {
@@ -922,6 +1004,45 @@ async function* applyAction(
       }
       return;
   }
+}
+
+/**
+ * The recorded params without the fields of an update that has no recorded
+ * outcome. That update may have sent any version of the credentials in its
+ * fields, so the update that follows it receives their values again.
+ */
+function settledParams(node: StateNode): Record<string, unknown> {
+  const unsure = new Set(node.pendingUpdate?.fields);
+  return Object.fromEntries(
+    Object.entries(node.params).filter(([name]) => !unsure.has(name)),
+  );
+}
+
+/** Records what an update may change, together with earlier such updates. */
+async function* markUpdating(
+  opts: DeployContext,
+  session: RecordedSession,
+  params: Record<string, unknown>,
+  dependsOn: string[],
+  fields: string[],
+): AsyncGenerator<any, void, any> {
+  const prior = session.node;
+  const Resource = resolveRecordClass(workflowRegistry(opts), prior);
+  yield* session.persist(
+    {
+      ...toPersistedState(prior, prior.dependsOn ?? []),
+      pendingUpdate: {
+        dependsOn: [
+          ...new Set([...(prior.pendingUpdate?.dependsOn ?? []), ...dependsOn]),
+        ].sort(),
+        fields: [
+          ...new Set([...(prior.pendingUpdate?.fields ?? []), ...fields]),
+        ],
+        ...pendingLoss(Resource, prior, params),
+      },
+    },
+    "updating",
+  );
 }
 
 /**
@@ -1143,7 +1264,7 @@ async function* replaceCreateFirst(
     // lists the instance with the same time.
     yield* createStep.run("retired-at", async () => new Date().toISOString()),
   );
-  approveRetirement(opts, session.node, retired);
+  await approveRetirement(opts, session.node, retired);
   const { tookOver } = yield* createResourceOperation(createStep, {
     ...created,
     emit,
@@ -1177,9 +1298,7 @@ function retiredInstance(
     // A record written before edges were recorded takes the edges in code.
     dependsOn: node.dependsOn ? possibleEdges(node) : dependsOn,
     retiredAt,
-    ...(node.pendingUpdate?.deletes
-      ? { mayLose: node.pendingUpdate.deletes }
-      : {}),
+    ...retiredLoss(node),
   };
 }
 
@@ -1202,8 +1321,33 @@ function uncertainUpdate(
   return {
     dependsOn: instance.dependsOn,
     fields,
-    ...(instance.mayLose ? { deletes: instance.mayLose } : {}),
+    ...(instance.mayLose === undefined ? {} : { deletes: instance.mayLose }),
   };
+}
+
+/**
+ * If the process stops after the delete, the next deploy can still find
+ * the record. An edit would normally update without reading. Make it check
+ * whether the instance exists, even with drift detection off.
+ */
+async function* markDeleting(
+  session: RecordedSession,
+  resource: BaseResource,
+  deleting = true,
+) {
+  const { node, guardsDeletes } = session;
+  if (!guardsDeletes || !resource.read) return;
+  // A refusal of this attempt cannot settle an earlier delete.
+  if (node.pendingDelete || isCreatingRecord(node)) return;
+  yield* session.persist(
+    {
+      ...toPersistedState(node, node.dependsOn ?? []),
+      // Keep the list left by deleteRetiredInstances.
+      retired: undefined,
+      pendingDelete: deleting || undefined,
+    },
+    deleting ? "deleting" : "not-deleted",
+  );
 }
 
 /**
@@ -1217,7 +1361,7 @@ async function* deleteForReplace(
   session: RecordedSession,
   shared: SharedParams,
 ): AsyncGenerator<any, void, any> {
-  assertApproved(opts, session.node, { consume: true });
+  await assertApproved(opts, session.node, { consume: true });
   const deleteStep = step.scope("replace:delete");
   // A class lists retired instances only while it has a `physicalName`
   // param. One that has lost it deletes them with the record.
@@ -1228,6 +1372,7 @@ async function* deleteForReplace(
     resolveResourceClass(workflowRegistry(opts), shared.resource.type)!,
     "deploy",
   );
+  if (!shared.dryRun) yield* markDeleting(session, shared.resource);
   yield* deleteResourceOperation(deleteStep, {
     resource: shared.resource,
     deletion: yield* readDeletion(deleteStep, opts, shared.resource),
@@ -1235,6 +1380,8 @@ async function* deleteForReplace(
     emit: durableEmitter(deleteStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
     remove: session.remove,
+    keep: () => markDeleting(session, shared.resource, false),
+    recordedParams: session.node.params,
   });
 }
 
@@ -1468,9 +1615,9 @@ async function* assertCascadeAllowed(
     opts.resources.map((desired) => [desired.id, desired]),
   );
   for (const record of cascade) {
-    assertApproved(opts, record, { target });
+    await assertApproved(opts, record, { target });
     for (const retired of record.retired ?? []) {
-      assertApproved(opts, record, { retired, target });
+      await assertApproved(opts, record, { retired, target });
     }
     const id = record.id;
     const declared = resourceById.get(id);
@@ -1531,7 +1678,7 @@ export async function* deleteResource(
 ): AsyncGenerator<any, boolean, any> {
   const session = yield* openStateSession(step, opts, declared);
   if (!session.node) return false;
-  assertApproved(opts, session.node, { workflow, consume: true });
+  await assertApproved(opts, session.node, { workflow, consume: true });
   // The classes in code win in the registry, so a record of the declared
   // type resolves to the declared class.
   const Resource = resolveRecordClass(workflowRegistry(opts), session.node);
@@ -1563,6 +1710,7 @@ export async function* deleteResource(
   // destroy make progress. The oldest retired instance that is left becomes
   // the record's current instance.
   const [promoted, ...rest] = refused?.remaining ?? [];
+  if (!opts.dryRun) yield* markDeleting(session, resource);
   let writing = false;
   try {
     yield* deleteResourceOperation(step, {
@@ -1582,6 +1730,7 @@ export async function* deleteResource(
                     pendingUpdate: uncertainUpdate(resource, promoted),
                     recentUpdates: undefined,
                     needsRead: undefined,
+                    pendingDelete: undefined,
                     lastOperation: "create",
                     config: promoted.config,
                     params: promoted.params,
@@ -1595,7 +1744,13 @@ export async function* deleteResource(
             );
           }
         : session.remove,
-      creatingParams: isCreatingRecord(node) ? node.params : undefined,
+      keep: async function* () {
+        writing = true;
+        yield* markDeleting(session, resource, false);
+        writing = false;
+      },
+      recordedParams: node.params,
+      creating: isCreatingRecord(node),
     });
   } catch (error) {
     if (!refused || writing || mustPropagate(error)) throw error;
@@ -1715,6 +1870,7 @@ async function* deleteRetiredInstances(
   session: Extract<ResourceStateSession, { node: StateNode }>,
   Resource: ResourceClass<any, any, any>,
   workflow: "deploy" | "destroy",
+  indexes?: number[],
 ): AsyncGenerator<
   any,
   { error: Error; remaining: RetiredInstance[] } | undefined,
@@ -1725,7 +1881,15 @@ async function* deleteRetiredInstances(
   const kept: RetiredInstance[] = [];
   const refusals: unknown[] = [];
   for (const [index, instance] of instances.entries()) {
-    assertApproved(opts, node, { retired: instance, workflow, consume: true });
+    if (indexes && !indexes.includes(index)) {
+      kept.push(instance);
+      continue;
+    }
+    await assertApproved(opts, node, {
+      retired: instance,
+      workflow,
+      consume: true,
+    });
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
     const emit = durableEmitter(scoped, opts.emit);
@@ -1755,6 +1919,7 @@ async function* deleteRetiredInstances(
             `retired:${index}`,
           );
         },
+        recordedParams: instance.params,
       });
     } catch (error) {
       // Only the provider's refusal is explained. A failed state write, such
@@ -1844,10 +2009,20 @@ export async function* deleteRetiredOf(
   opts: DurableWorkflowOptions,
   resource: BaseResource,
   Resource: ResourceClass<any, any, any>,
+  indexes?: number[],
 ): AsyncGenerator<any, void, any> {
   const session = yield* openStateSession(step, opts, resource);
   if (!session.node) return;
-  yield* deleteRetiredInstances(step, opts, session, Resource, "deploy");
+  const refused = yield* deleteRetiredInstances(
+    step,
+    opts,
+    session,
+    Resource,
+    indexes ? "destroy" : "deploy",
+    indexes,
+  );
+  // A partial destroy stops here. The current instance is in another region.
+  if (refused) throw refused.error;
 }
 
 export async function* warnUnregistered(
@@ -1905,17 +2080,21 @@ export async function* openStateSession(
   opts: DurableWorkflowOptions,
   resource: BaseResource,
 ): AsyncGenerator<any, ResourceStateSession, any> {
-  const snapshot = yield* step.run("persisted-record", () =>
-    opts.state.snapshot(resource.id),
-  );
+  const recorded: ResourceSnapshot & { guardsDeletes?: boolean } =
+    yield* step.run("persisted-record", async () => ({
+      ...(await opts.state.snapshot(resource.id)),
+      guardsDeletes: true,
+    }));
+  const { guardsDeletes = false, ...snapshot } = recorded;
   // Each write is made against `ref.current`, and moves it to the record
   // that the write left.
   const ref: SnapshotRef = { current: snapshot };
   const persist = persistResourceState(step, opts, resource, ref);
   const node = toStateNode(snapshot);
-  if (!node) return { node: undefined, persist };
+  if (!node) return { guardsDeletes, node: undefined, persist };
 
   return {
+    guardsDeletes,
     node,
     persist,
     remove: removeResourceState(step, opts, resource, ref),
@@ -1963,27 +2142,23 @@ function persistResourceState(
   ref: SnapshotRef,
 ): PersistState {
   return async function* (next, stage) {
-    const store = step.store(resourceStateStore, {
+    const store = step.store(opts.state.recordStore, {
       id: opts.state.storeId(resource.id),
     });
     const { current } = ref;
     if (next === null) assertNoRetired(resource, current);
-    const record =
-      next === null || next.retired !== undefined
-        ? next
-        : { ...next, retired: current.state?.retired };
     const result = yield* store.updateFrom(
       stateKey(step, "persist", resource, stage),
       current,
       // Does not run for a write that an earlier delivery made.
       () => {
         if (opts.lease.lost) throw holdLost(opts);
-        const saved = withoutEmptyRetired(record);
+        const saved = next && recordForWrite(current.state, next);
         if (!saved) return null;
+        // A write of only the edges can carry the addresses of an old record.
+        const { urls: _, ...record } = saved;
         const urls = urlsFor(resource, saved);
-        if (urls.length) return { ...saved, urls };
-        const { urls: _, ...rest } = saved;
-        return rest;
+        return urls.length ? { ...record, urls } : record;
       },
     );
     if (!result.updated) {
@@ -2025,7 +2200,7 @@ function removeResourceState(
   ref: SnapshotRef,
 ): RemoveState {
   return async function* () {
-    const store = step.store(resourceStateStore, {
+    const store = step.store(opts.state.recordStore, {
       id: opts.state.storeId(resource.id),
     });
     const { current } = ref;
@@ -2066,14 +2241,4 @@ function assertNoRetired(resource: BaseResource, snapshot: ResourceSnapshot) {
   throw new Error(
     `Cannot remove the state record of ${resource.id}: it lists retired instances that deploy has not deleted yet`,
   );
-}
-
-// An empty list is left out, so that a record with no retired instances is
-// written as before they existed.
-function withoutEmptyRetired(
-  record: PersistedResourceState | null,
-): PersistedResourceState | null {
-  if (!record || record.retired?.length) return record;
-  const { retired: _, ...rest } = record;
-  return rest as PersistedResourceState;
 }
