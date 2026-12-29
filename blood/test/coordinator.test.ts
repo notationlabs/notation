@@ -37,7 +37,7 @@ test("an unsupported curl option stops the state request without retrying", asyn
   await using project = await Project.create(coordinator);
   await project.write(
     "curl",
-    '#!/bin/sh\necho "curl: option --variable: is unknown" >&2\nexit 2\n',
+    '#!/bin/sh\nexec 0<&-\necho "curl: option --variable: is unknown" >&2\nexit 2\n',
   );
   await chmod(join(project.dir, "curl"), 0o700);
   const result = await project.run(["deploy", "--live", "--no-compile"], {

@@ -39,11 +39,16 @@ pub fn piped(
         std.sys.IoError { .. } => fail .Refused("could not run $program"),
     }
     let written = (try child.write_all(input)).is_ok()
-    if !written {
+    if !written && program != "curl" {
         std.sys.IoChild.abort(move child)
         fail .Refused("could not give the request to $program")
     }
-    std.sys.IoChild.close(move child) catch {
+    // curl can reject an option and exit before we finish writing stdin.
+    let output = std.sys.IoChild.close(move child) catch {
         std.sys.IoError { .. } => fail .Unknown("$program stopped before the server answered"),
     }
+    if !written && !(output.status is .Code(2)) {
+        fail .Refused("could not give the request to $program")
+    }
+    output
 }
