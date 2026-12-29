@@ -44,6 +44,12 @@ priv fn steps(wanted: notation.Manifest, records: Vec<Record>) -> Vec<Step> need
 
 `replan_index()` triggers a placeholder's `full: true` step only when the placeholder decided `Noop` or `Update` and another member of the cycle produced a non-`Noop` decision.
 
+## Parallel reads
+
+For a live plan with native providers and static references, `batch_end()` groups up to ten consecutive independent steps. A cycle runs one step at a time. A dependency or direct output reference to a member of the current batch starts a new batch.
+
+Each `read_step()` sees the results of earlier batches. Once all reads finish, `check_batch()` reports failures in step order. If they all succeed, `finish_step()` updates the graph in that same order. The plan that runs under the deployment lock before writes is sequential.
+
 ## Parameter resolution and comparison
 
 Before stepping through units, `make_plan()` populates `known` with `planning_instance()` for every record whose `last_operation` is not `Creating`. When `needs_read` is true, `planning_instance()` sets non-key stable outputs, changing outputs, and absent updatable or fixed params to `{"$$unknown": "after-apply"}`.
