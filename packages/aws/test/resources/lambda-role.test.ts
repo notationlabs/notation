@@ -18,6 +18,7 @@ import { MemoryStateBackend } from "@notation/state";
 import { iamClient } from "src/resources/utils/aws-clients";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
+import { awsSession } from "../aws-session";
 
 const boundaryArn = "arn:aws:iam::123456789012:policy/boundary";
 
@@ -70,6 +71,7 @@ async function planUnchangedRole(config: DurableObject) {
   const role = new LambdaIamRole("role", { config: config as any });
   const params = { ...(await role.getParams()), RoleName: "app-role" };
   const plan = await createPlan({
+    ...awsSession,
     app: "app",
     stage: "test",
     resources: [role],
@@ -182,6 +184,7 @@ describe("LambdaIamRole config change", () => {
       ...previous,
     };
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [role],

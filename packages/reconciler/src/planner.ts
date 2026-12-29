@@ -20,6 +20,11 @@ import {
   type StateNode,
 } from "@notation/state";
 import { buildApplyGraph, placeholderUseError } from "./apply-graph";
+import {
+  checkAwsStage,
+  type AwsSession,
+  type SavedTargetBackend,
+} from "./aws-target";
 import { assertDependenciesPresent } from "./dependency-graph";
 import {
   assertCycleDeployable,
@@ -116,7 +121,11 @@ export function assertOutputsRecoverable(
 
 export type CreatePlanOptions = {
   resources: BaseResource[];
-  state: StateBackend;
+  state: StateBackend & SavedTargetBackend;
+  /** Required for a stage with AWS resources. */
+  aws?: () => Promise<AwsSession>;
+  /** What the user passed as `--confirm-target`. */
+  confirmTarget?: string;
   driftDetection?: boolean;
   emit?: ReconcilerEventEmitter;
   maxOperationAttempts?: number;
@@ -141,6 +150,8 @@ export type CreatePlanOptions = {
 export async function createPlan({
   resources,
   state,
+  aws,
+  confirmTarget,
   driftDetection,
   emit,
   maxOperationAttempts,
@@ -159,6 +170,17 @@ export async function createPlan({
   assertDependenciesPresent(resources);
 
   const stateNodes = await state.values();
+  await checkAwsStage(
+    {
+      deploymentId: deploymentId ?? `${app}:${stage}`,
+      resources,
+      records: stateNodes,
+      state,
+      aws,
+      confirmTarget,
+    },
+    "plan",
+  );
   if (overrides) {
     if (deploymentId === undefined) {
       throw new Error("createPlan needs deploymentId to plan --replace.");

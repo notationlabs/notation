@@ -36,9 +36,33 @@ export AWS_PROFILE=dev
 
 If you authenticate with static or temporary keys instead of a profile, export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN` in the same shell session.
 
-**Keep the same account and region for the lifetime of a stage.** Changing `AWS_REGION` does not move resources. A live plan in a different region can report a missing resource and propose recreating it. Deploy can then create a second copy and leave the original outside state. Destroy can forget a resource it cannot find in the selected region.
+## Account and region of a stage
 
-If the plan proposes an unexpected recreation, stop. Check the account and `AWS_REGION` against the original deployment, then run `notation plan --live` again. If you already deployed in the wrong region, inspect both regions and preserve your state before changing anything else.
+Deploy the built-in AWS resources of a stage to the same account and region. IAM resources can use any region in the same AWS partition and account. Notation saves the account and region in [state](../../core/state.md) on the first deploy. `plan`, `deploy` and `destroy` compare them with `AWS_REGION` and your credentials, and stop before they read or change a resource if they differ:
+
+```text
+shop:dev is deployed to AWS account 123456789012 in eu-west-2, but AWS_REGION is us-east-1.
+```
+
+Set `AWS_REGION`, or the credentials, back to the values in the message and run the command again. To move a stage, destroy it in the old region and deploy it in the new one, or deploy a second stage there. A stage can move freely while it has no AWS resources in its state.
+
+Notation calls AWS STS (`GetCallerIdentity`) to verify the credentials before deployment and when the signing keys change. An unchanged plan of an existing AWS stage also needs STS. No IAM permission is needed for this call. A stage without AWS resources skips it.
+
+### State without a region
+
+A stage from an earlier release gets its account and region from the ARNs in its state. Some records have no ARN, for example the record of a create that was interrupted. If the state doesn't say where such a resource is, the command names it and asks you to confirm the current account and region. Check in the AWS console that the resource is there, then type the value at the prompt or pass it:
+
+```sh [Terminal]
+notation deploy --live --confirm-target 123456789012/eu-west-2
+```
+
+Check every resource named in the message. A wrong confirmation can leave a resource behind. A retired instance is the old copy of a resource that a deploy replaced. If the message names a retired instance, check where the old copy lives.
+
+During cleanup, `destroy` can delete the resources it can locate and keep an unfinished create whose location is unknown. Check where that create ran, then run `destroy` there and confirm the target.
+
+### Stage in several regions
+
+An earlier release could deploy the same stage in a second region. `plan` and `deploy` then stop with a list of the resources in each place. To clean up, run `destroy` in each listed account and region. If a replacement spans regions, start where the retired instance lives. Each run keeps records for the other locations and exits with `1` while resources remain elsewhere. After removing regional resources, finish any remaining IAM roles in their own accounts.
 
 ## AWS permissions
 

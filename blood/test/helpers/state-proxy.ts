@@ -81,7 +81,9 @@ class SocketWrite implements StateWrite {
       ? `${nextState ? "write" : "remove"} ${decodeURIComponent(id)}`
       : this.takesLock
         ? "lock"
-        : "unlock";
+        : definition.name === "notation/deployment-target"
+          ? "target"
+          : "unlock";
   }
 
   async send(): Promise<void> {
@@ -142,6 +144,8 @@ export class StateProxy {
   route: Route = deliver;
   /** Answers as a coordinator that doesn't check the lock. */
   old = false;
+  /** Answers as a coordinator that doesn't return the AWS target. */
+  omitsTarget = false;
   /** The fake Cloudflare account supplies the binding values of the serving version. */
   serving?: () => { id: string; token: string; old?: boolean };
   afterRecords?: () => void;
@@ -307,7 +311,10 @@ export class StateProxy {
         headers: { authorization },
         body: body || undefined,
       });
-      return { status: reply.status, body: await reply.text() };
+      const text = await reply.text();
+      if (!this.omitsTarget) return { status: reply.status, body: text };
+      const { target: _, ...older } = JSON.parse(text);
+      return { status: reply.status, body: JSON.stringify(older) };
     };
     const respond = (reply: Reply) =>
       response.writeHead(reply.status).end(reply.body);

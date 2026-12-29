@@ -1,0 +1,173 @@
+namespace notation.cli
+
+const WEST: str = "111111111111/eu-west-2"
+
+priv fn target_of(place: str) -> AwsTarget {
+    let parts = place.split("/")
+    AwsTarget { account_id: parts[0].clone(), home: parts[1].clone() }
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct TargetRecord {
+    @std.Json(rename: "type")
+    priv kind: str
+    priv output: Map<str, std.json.Value> = Map.new()
+    priv retired: Vec<str> = []
+    priv last_operation: Operation = .Create
+    priv needs_read: bool = false
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct TargetState {
+    priv last_operation: Operation = .Create
+    priv needs_read: bool = false
+    priv pending_update: Option<PendingUpdate> = .None
+    priv retired: bool = false
+}
+
+@derive(std.Json)
+priv struct TargetCase {
+    priv name: str
+    priv records: Vec<str> = []
+    priv declared: str = ""
+    priv skip: bool = false
+    priv each: str = ""
+    priv unrelated: bool = false
+    priv operations: Vec<str> = ["plan", "deploy", "destroy"]
+    priv current: str = WEST
+    priv confirmed: str = ""
+    priv saved: str = ""
+    priv local: str = ""
+    priv error: str = ""
+    priv confirm: bool = false
+    priv keep: Map<str, Vec<u64>> = Map.new()
+    priv save: bool = false
+}
+
+@derive(std.Json)
+priv struct TargetTable {
+    priv records: Map<str, TargetRecord>
+    priv groups: Map<str, Vec<str>>
+    priv states: Vec<TargetState>
+    priv unrelated: Map<str, std.json.Value>
+    priv cases: Vec<TargetCase>
+}
+
+priv fn TargetTable.record(table: TargetTable, id: str, unrelated: bool = false, state: TargetState = TargetState {}) -> Record fails { NotFound } {
+    let data = table.records.get(id)?
+    let record = test_record(id, 1)
+    record.kind = data.kind.clone()
+    record.output = if unrelated { table.unrelated.clone() } else { data.output.clone() }
+    record.last_operation = if state.last_operation == .Create { data.last_operation } else { state.last_operation }
+    record.needs_read = data.needs_read || state.needs_read
+    record.pending_update = state.pending_update.clone()
+    let old: Vec<Map<str, std.json.Value>> = []
+    if state.retired { old.push(record.output.clone()) }
+    for name in data.retired { old.push(table.records.get(name)?.output.clone()) }
+    for output in old {
+        record.retired.push(Retired { config: Map.new(), params: Map.new(), output: output.clone(), depends_on: [], retired_at: "" })
+    }
+    record
+}
+
+priv layer Cloud.Regional(move target: AwsTarget, move local: bool): Cloud needs { Cloud } {
+    fn aws_region() -> Option<str> { .Some(target.home.clone()) }
+    fn aws_account() -> str fails { notation.Fault } {
+        if local { fail .Refused("unexpected account lookup") }
+        target.account_id.clone()
+    }
+    ..
+}
+
+priv layer State.Target(move saved: str): State needs { State } {
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        if saved.is_empty() { .None } else { .Some(target_of(saved)) }
+    }
+    ..
+}
+
+// A local refusal has to precede the account lookup. On success each
+// kept ID lists the retired indexes that destroy may still remove.
+priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, std.test.Asserts } fails { EngineError } {
+    let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+    if !row.declared.is_empty() {
+        wanted.resources.push(notation.Resource { id: "declared", kind: row.declared.clone(), params: Map.new() })
+    }
+    let message = if row.local.is_empty() { row.error.clone() } else { row.local.clone() }
+    let expected = if row.confirm { row.current.clone() } else { "" }
+    let save: Option<AwsTarget> = if row.save { .Some(target_of(row.current)) } else { .None }
+    for name in row.operations {
+        let operation: AwsOperation = match name {
+            "plan" => .Plan, "deploy" => .Deploy, "destroy" => .Destroy, _ => fail EngineError { message: name.clone() },
+        }
+        let context = "${row.name} ($name) ${std.json.encode(records)}"
+        let stage = check_aws_stage(records, wanted, operation, row.confirmed) catch {
+            TargetError { message: actual, confirm } => {
+                if confirm != expected || !actual.contains(message) || (message.is_empty() && !row.confirm) {
+                    std.test.fail_msg("$context: $actual")
+                }
+                continue
+            },
+            _ => ?,
+        }
+        if !message.is_empty() || row.confirm { std.test.fail_msg("$context: accepted") }
+        if stage.keep != row.keep { std.test.fail_msg("$context: kept ${std.json.encode(stage.keep)}") }
+        if stage.save != save { std.test.fail_msg("$context: saved ${std.json.encode(stage.save)}") }
+    }
+}
+
+test "AWS targets agree with TypeScript" {
+    provide { std.sys.Host, SilentProgress, State.File("/unused"), Cloud.Fake } {
+        let file = "blood/packages/cli/aws-target.json"
+        for up in ["", "../", "../../", "../../../"] {
+            if !std.sys.Fs.exists("$up$file")? { continue }
+            let table = std.json.decode<TargetTable>(std.sys.Fs.read_text("$up$file")?)?
+            assert !table.cases.is_empty()
+            for row in table.cases {
+                provide { State.Target(row.saved.clone()), Cloud.Regional(target_of(row.current), row.skip || !row.local.is_empty()) } {
+                    if row.each.is_empty() {
+                        check_case(row, [table.record(id)? for id in row.records])?
+                    } else {
+                        for id in table.groups.get(row.each)? {
+                            let kind = table.records.get(id)?.kind
+                            assert is_aws(kind) && kind_of(kind, Map.new()).is_some()
+                            for state in table.states {
+                                check_case(row, [table.record(id, row.unrelated, state)?])?
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        std.test.fail_msg("Missing $file")
+    }
+}
+
+test "the target survives in the database that TypeScript shares" {
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live, SilentProgress, State.Sqlite(STORE.clone(), "app:dev", "run")
+    } {
+        let _ = State.lock()?
+        assert State.aws_target()? == .None
+        State.save_aws_target(target_of(WEST))?
+        assert State.aws_target()? == .Some(target_of(WEST))
+    }
+    assert read_target("{\"aws\":null}")? == .None
+    assert target_state(target_of(WEST)) == "{\"aws\":{\"accountId\":\"111111111111\",\"region\":\"eu-west-2\"}}"
+}
+
+priv layer Provider.Silent: Provider {
+    fn exchange(_request: std.json.Value) -> std.json.Value fails { EngineError } { .Null }
+}
+
+test "an app with provider classes is checked too" {
+    provide {
+        std.sys.MemFs, SilentProgress, State.File("/state.json"), Provider.Silent, Cloud.Fake, Cloud.Regional(target_of(WEST), false),
+        Cloud.Providers(true)
+    } {
+        assert Cloud.aws_region() == .Some("eu-west-2")
+    }
+}

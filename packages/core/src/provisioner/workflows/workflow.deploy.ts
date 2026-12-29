@@ -57,6 +57,7 @@ export async function deployApp({
   driftDetection,
   maxOperationAttempts,
   concurrency,
+  confirmTarget,
   overrides,
 }: DeployAppOptions): Promise<void> {
   if (deployment.state === false) {
@@ -75,6 +76,7 @@ export async function deployApp({
     driftDetection,
     maxOperationAttempts,
     concurrency,
+    confirmTarget,
     overrides,
   };
   await runHoldingDeployment({

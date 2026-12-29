@@ -21,6 +21,8 @@ priv layer State.LostAfter(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): Sta
     fn records() -> Vec<Record> fails { EngineError } { [] }
     fn write(_record: Record) fails { EngineError } {}
     fn remove(_id: str) fails { EngineError } {}
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
     fn lock() -> Option<std.time.Duration> fails { EngineError } { .None }
     fn renew() fails { EngineError } {}
     fn confirm() fails { EngineError } {

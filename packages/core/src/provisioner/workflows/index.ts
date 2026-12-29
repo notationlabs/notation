@@ -1,4 +1,5 @@
 export {
+  AwsTargetError,
   createLoggerReconcilerSubscriber,
   createNdjsonEventEmitter,
   UnobtainableCredentialError,

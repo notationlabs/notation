@@ -64,7 +64,8 @@ describe.concurrent("two runs at once", () => {
 
   test("the native engine is refused while the TypeScript engine deploys", async () => {
     await using project = await Project.create();
-    const pause = project.cloud.stall(0);
+    // TypeScript checks the AWS account before taking the lock.
+    const pause = project.cloud.stall(1);
     await using first = project.start([...deploy, ...using("typescript")]);
     await during(first, pause.reached);
     const second = await project.run(deploy);

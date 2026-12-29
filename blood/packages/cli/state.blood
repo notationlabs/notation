@@ -110,6 +110,9 @@ pub shareable service State {
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
+    /// The saved location for AWS instances without an ARN or queue URL.
+    fn aws_target() -> Option<AwsTarget> fails { EngineError }
+    fn save_aws_target(target: AwsTarget) fails { EngineError }
     /// Stops other deploys of the same deployment until `unlock`.
     /// A lease with a renewal interval needs a timer until the last write.
     fn lock() -> Option<std.time.Duration> fails { EngineError }

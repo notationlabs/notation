@@ -87,8 +87,9 @@ priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<Asked>>) needs {
 /// CLI looked at the state, and before this took the lock.
 priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
-} fails { CliError } {
+} fails { CliError, TargetError } {
     let failure = ""
+    let confirm = ""
     let unloaded = false
     Interrupts.hold()
     defer Interrupts.release()
@@ -96,17 +97,26 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
         with_lock() {
             provide { State.Cached } {
                 provide { State.UntilSignal } {
-                    if can_load && needs_packages(State.records()?) {
+                    let records = State.records()?
+                    if can_load && needs_packages(records) {
                         unloaded = true
                         return
                     }
+                    // Refuse a local copy before asking for an AWS target or saving it in the empty store.
                     if request.live && wanted.state.is_some() {
                         check_local_copy("${wanted.app}:${wanted.stage}", local_database())?
                     }
+                    let operation: AwsOperation = if request.command is .Destroy { .Destroy } else { .Deploy }
+                    let stage = check_aws_stage(records, wanted, operation, request.options.confirm_target)?
+                    if stage.save is .Some(target) { State.save_aws_target(target)? }
                     if request.command is .Destroy {
-                        destroy_locked(wanted, request.options.concurrency)?
+                        destroy_locked(wanted, request.options.concurrency, records, stage.keep)?
+                        if !stage.keep.is_empty() {
+                            let kept = [record.clone() for record in State.records()? if stage.keep.contains(record.id)]
+                            fail kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?)
+                        }
                     } else {
-                        deploy_locked(wanted, request.options)?
+                        deploy_locked(wanted, request.options, records)?
                         if request.live && request.pretty {
                             show_worker_urls(wanted)?
                         }
@@ -116,15 +126,48 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
         }?
     } catch {
         PlanError { message } | EngineError { message, .. } => { failure = message.clone() },
+        TargetError { message, confirm: target } => {
+            failure = message.clone()
+            confirm = target.clone()
+        },
     }
     let status = Interrupts.status()
     if status != 0 {
         fail .Interrupted { status, message: failure }
     }
+    if !confirm.is_empty() {
+        fail TargetError { message: failure, confirm }
+    }
     if !failure.is_empty() {
         fail .Failed(failure)
     }
     unloaded
+}
+
+/// Calls `run_locked`, and once more with the target that the user types if
+/// state doesn't say where the AWS resources are. The question comes after the
+/// first call released the lock, and the second call checks everything again.
+/// TypeScript: packages/cli/src/confirm-target.ts
+priv fn run_confirmed(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
+} fails { CliError } {
+    run_locked(request, wanted, can_load) catch {
+        TargetError { message, confirm } => {
+            if request.command is .Watch || !can_ask() { fail .Failed(message) }
+            std.sys.Stdio.eprintln(message)
+            let answer = ask("To confirm it now, type $confirm: ") catch {
+                std.sys.IoError { .. } => fail .Failed("Notation could not read the confirmation. Pass --confirm-target $confirm instead."),
+            }
+            if answer != confirm { fail .Failed("The target was not confirmed. Nothing has changed.") }
+            let again = request.clone()
+            again.options.confirm_target = move answer
+            run_locked(again, wanted, can_load) catch {
+                TargetError { message, .. } => fail .Failed(message),
+                _ => ?,
+            }
+        },
+        _ => ?,
+    }
 }
 
 /// Refuses each step that comes before a new cloud call once a signal has
@@ -154,6 +197,10 @@ priv layer State.UntilSignal: State needs { State, Interrupts } {
     }
 
     fn remove(id: str) fails { EngineError } { State.remove(id)? }
+
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
 

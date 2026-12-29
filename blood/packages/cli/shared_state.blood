@@ -20,6 +20,8 @@ priv struct StoreRequest {
 priv struct StoreReply {
     priv lock: str = ""
     priv records: Vec<Row> = []
+    /// The row of the AWS target, or `null`. An older store leaves it out.
+    priv target: Option<str> = .None
     /// Why the store refused the operation.
     priv refused: str = ""
 }
@@ -51,6 +53,8 @@ priv struct Session {
     priv renewed: Moment = Moment { wall: 0, uptime: 0 }
     /// Only this run writes while it has the lock, so it reads them once.
     priv rows: Map<str, Row> = Map.new()
+    /// The AWS target from the reply that had the records.
+    priv target: Option<str> = .None
 }
 
 /// The wall clock can be set back, and the uptime can stand still while the
@@ -87,7 +91,11 @@ pub layer State.Shared(move store: Store): State needs {
         let known: Option<Map<str, Row>> = std.sync.Shared.with_mutex(session) { mut now =>
             if now.lock.is_empty() { Option<Map<str, Row>>.None } else { .Some(now.rows.clone()) }
         }
-        let rows = known ?? by_id(ask_store(store, session, StoreRequest { op: "records" })?.records)
+        let rows = known ?? {
+            let reply = ask_store(store, session, StoreRequest { op: "records" })?
+            std.sync.Shared.with_mutex(session) { mut now => now.target = reply.target.clone() }
+            by_id(reply.records)
+        }
         let ids = [id.clone() for id in rows.keys_view()]
         ids.sort()
         let out: Vec<Record> = []
@@ -107,11 +115,26 @@ pub layer State.Shared(move store: Store): State needs {
         put(store, session, "remove", id, "null")?
     }
 
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        let known = std.sync.Shared.with_mutex(session) { mut now => now.target.clone() }
+        let state = known ?? ask_store(store, session, StoreRequest { op: "records" })?.target ?? fail EngineError {
+            stop: true, message: store.too_old(),
+        }
+        read_target(state)?
+    }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } {
+        let lock = std.sync.Shared.with_mutex(session) { mut now => now.lock.clone() }
+        let state = target_state(target)
+        let _ = ask_store(store, session, StoreRequest { op: "target", lock, state: state.clone() })?
+        std.sync.Shared.with_mutex(session) { mut now => now.target = .Some(state) }
+    }
+
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         let sent = moment()
         let reply = ask_store(store, session, StoreRequest { op: "lock", run: new_id()? })?
         std.sync.Shared.with_mutex(session) { mut now =>
-            now = Session { lock: reply.lock, renewed: sent, rows: by_id(reply.records) }
+            now = Session { lock: reply.lock, renewed: sent, rows: by_id(reply.records), target: reply.target }
         }
         .Some(std.time.millis(RENEW_MILLIS))
     }
@@ -255,15 +278,17 @@ priv fn post(store: Store, body: str) -> StoreAnswer needs { std.sys.Process } f
         "--request", "POST", "--header", "content-type: application/json", "--data-binary", "@-",
         "--write-out", "\n%{http_code}",
     ], body)?
-    if answer.status == 426 {
-        let upgrade = if store.managed {
-            "Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI."
-        } else {
-            "Ask the store operator to upgrade the coordinator after active deploys in all stages finish."
-        }
-        answer.problem = "The state store is too old for this version of Notation. $upgrade"
-    }
+    if answer.status == 426 { answer.problem = store.too_old() }
     answer
+}
+
+priv fn Store.too_old(store: Store) -> str {
+    let upgrade = if store.managed {
+        "Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI."
+    } else {
+        "Ask the store operator to upgrade the coordinator after active deploys in all stages finish."
+    }
+    "The state store is too old for this version of Notation. $upgrade"
 }
 
 /// `options` has to print the HTTP status on the last line. `curl` gets the

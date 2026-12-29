@@ -25,6 +25,8 @@ export type CommandTarget = {
 export type PlanCommandOptions = CommandTarget & {
   output?: OutputMode;
   logger?: Logger;
+  /** From `--confirm-target`. */
+  confirmTarget?: string;
   /** The replaces and credentials to plan, from `--replace` and `--credential`. */
   overrides?: Overrides;
 };
@@ -55,34 +57,33 @@ export async function plan(
   opts: PlanCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  // The events are progress, so they stay pretty. In JSON output they go to
-  // stderr, and stdout carries only the plan.
-  if (opts.output === "json") {
-    const emit = createPrettyRenderer(logger, process.stderr);
-    let result: Plan;
-    const { restore } = redirectStdoutToStderr();
-    try {
-      if (!deployment.declare) {
-        await compile(deployment, { logger });
-      }
-      result = await withDeployCommands(deployment, opts, () =>
-        planApp({ deployment, emit, overrides: opts.overrides }),
-      );
-    } finally {
-      restore();
+  const json = opts.output === "json";
+  const emit = createPrettyRenderer(
+    logger,
+    json ? process.stderr : process.stdout,
+  );
+  const redirect = json ? redirectStdoutToStderr() : undefined;
+  let result: Plan;
+  try {
+    if (!deployment.declare) {
+      await compile(deployment, { logger });
     }
+    if (!json) logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
+    result = await withDeployCommands(deployment, opts, () =>
+      planApp({
+        deployment,
+        emit,
+        overrides: opts.overrides,
+        confirmTarget: opts.confirmTarget,
+      }),
+    );
+  } finally {
+    redirect?.restore();
+  }
+  if (json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
-
-  const emit = createPrettyRenderer(logger);
-  if (!deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
-  const result = await withDeployCommands(deployment, opts, () =>
-    planApp({ deployment, emit, overrides: opts.overrides }),
-  );
   printPlanSummary(result, logger, opts.overrides);
   if (opts.overrides) {
     logger.info(

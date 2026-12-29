@@ -1,3 +1,4 @@
+export * from "./aws-target";
 export * from "./resource-registry";
 export * from "./operations";
 export * from "./dependency-graph";

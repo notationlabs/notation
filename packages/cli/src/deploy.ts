@@ -15,6 +15,7 @@ import { runInterruptibly } from "./interrupt";
 import { createEventRenderer, type OutputMode } from "./output";
 import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
 import { deployStateStore } from "./state";
+import { withConfirmedTarget } from "./confirm-target";
 
 export type DeployCommandOptions = CommandTarget & {
   output?: OutputMode;
@@ -23,6 +24,8 @@ export type DeployCommandOptions = CommandTarget & {
   driftDetection?: boolean;
   /** How many resources deploy may change at once. */
   concurrency?: number;
+  /** From `--confirm-target`. */
+  confirmTarget?: string;
   logger?: Logger;
   /**
    * The overrides from `--replace`, `--override-loss-protection` and
@@ -43,10 +46,11 @@ export async function deploy(
     deployment.state === false &&
     (opts.overrides ||
       opts.driftDetection === false ||
+      opts.confirmTarget !== undefined ||
       opts.concurrency !== undefined)
   ) {
     throw new Error(
-      "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --no-drift-detection or --concurrency.",
+      "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --confirm-target, --no-drift-detection or --concurrency.",
     );
   }
   assertHashesGiven(deployment, opts);
@@ -59,9 +63,6 @@ export async function deploy(
   if (deployment.state === false) {
     return deployStatelessApp({ deployment, emit });
   }
-  const executionId = randomUUID();
-  logger.info(`Execution ID ${executionId}`);
-
   const { state } = deployment;
   const store =
     typeof state === "object" && "declare" in state && !state.url
@@ -70,18 +71,23 @@ export async function deploy(
 
   try {
     await withDeployCommands(deployment, opts, () =>
-      runInterruptibly((signal) =>
-        deployApp({
-          deployment,
-          runtime: store?.runtime,
-          emit,
-          executionId,
-          signal,
-          driftDetection: opts.driftDetection,
-          concurrency: opts.concurrency,
-          overrides: opts.overrides,
-        }),
-      ),
+      withConfirmedTarget(opts.confirmTarget, (confirmTarget) => {
+        const executionId = randomUUID();
+        logger.info(`Execution ID ${executionId}`);
+        return runInterruptibly((signal) =>
+          deployApp({
+            deployment,
+            runtime: store?.runtime,
+            emit,
+            executionId,
+            signal,
+            driftDetection: opts.driftDetection,
+            concurrency: opts.concurrency,
+            confirmTarget,
+            overrides: opts.overrides,
+          }),
+        );
+      }),
     );
   } finally {
     store?.runtime.close();

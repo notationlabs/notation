@@ -46,10 +46,13 @@ Command-specific flags control compilation, drift checks, replacements, and cred
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |
 | `--concurrency <count>` | Sets how many resources deploy or destroy changes at once |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 `--no-compile` and `--no-drift-detection` work only on `deploy`; `--no-drift-detection` still runs new resources, parameter updates, and credential sources.
 
 `--concurrency` works on `deploy` and `destroy`, takes a whole number of at least `1`, and defaults to `10`. `--concurrency 1` changes one resource at a time.
+
+`--confirm-target` works on `plan`, `deploy` and `destroy`. It must name the current account and region, and it never overrides an ARN in the state.
 
 `--replace` is repeatable on `deploy` (`<id>@<hash>`) and `plan` (`<id>[@<hash>]`). It fails if `<id>` is missing from code or state, has an unfinished `"creating"` record, or is a credential source.
 

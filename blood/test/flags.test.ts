@@ -38,6 +38,9 @@ describe.concurrent("flags", () => {
       ["state deploy", /state deploy needs --live/],
       ["plan --config", /--config needs a path/],
       ["deploy --credential token.value@01234567=X", /--credential needs/],
+      ["deploy --live --confirm-target", /needs one AWS account and region/],
+      ["deploy --confirm-target 123456789012/eu-west-2", /with --live/],
+      ["watch --live --confirm-target=1/eu", /needs plan, deploy or destroy/],
     ];
     await Promise.all(
       mistakes.map(async ([line, message]) => {
@@ -103,6 +106,8 @@ async function expectMessage(
   expect(project.cloud.writes).toEqual([]);
 }
 
+const withoutAws = "without=jobs without=audit";
+
 describe.concurrent("an app that can't be deployed", () => {
   test.each([
     ["two resources with one ID", "twice", /audit/],
@@ -121,12 +126,6 @@ describe.concurrent("an app that can't be deployed", () => {
       expect(stderr, stage).toContain("not name-safe");
     }
     expect(project.cloud.requests).toEqual([]);
-  });
-
-  test("a live plan identifies the region of the stage", async () => {
-    await using project = await Project.create();
-    const plan = await project.ok(["plan", "--live", "--pretty"]);
-    expect(plan.stderr).toContain("AWS_REGION is eu-west-2 for inventory:dev.");
   });
 
   test("an unknown replacement names the ID and stage", async () => {
@@ -151,6 +150,7 @@ describe.concurrent("an app that can't be deployed", () => {
   test("an unreachable Cloudflare endpoint names the host and next step", async () => {
     await using project = await Project.create();
     const offline = await project.run(live[1]!, {
+      app: withoutAws,
       env: { FAKE_CLOUD: "http://127.0.0.1:1" },
     });
     expect(offline.code).toBe(1);
@@ -178,7 +178,7 @@ describe.concurrent("an app that can't be deployed", () => {
       await using project = await Project.create();
       project.cloud.refuse = () =>
         cloudflareError(status, 10000, "Authentication error");
-      const result = await project.run(live[1]!);
+      const result = await project.run(live[1]!, { app: withoutAws });
       expect(result.code).toBe(1);
       expect(result.stderr).toContain("Cloudflare refused GET /accounts/");
       expect(result.stderr).toContain(`HTTP ${status}`);

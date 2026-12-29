@@ -91,7 +91,9 @@ test("finish a v0.40.0 TypeScript create without creating the bus again", async 
   const [bus] = project.records();
   expect(bus?.needsRead).toBe(true);
   project.cloud.buses.add("inventory--dev--audit-21ef4ff0");
-  await project.deploy(app, ...using("blood"));
+  // The record has only the name of the bus.
+  const target = ["--confirm-target", "123456789012/eu-west-2"];
+  await project.deploy(app, ...using("blood"), ...target);
   expect(project.cloud.writes).toEqual([]);
   await expectSettled(project, app, ["typescript"]);
 });

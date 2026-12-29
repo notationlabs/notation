@@ -125,6 +125,8 @@ priv layer FlakyState(store: std.sync.Shared<std.sync.Mutex<FlakyStore>>): State
             fail EngineError { message: "lost reply after remove" }
         }
     }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
 
     fn lock() -> Option<std.time.Duration> fails { EngineError } { .None }
     fn renew() fails { EngineError } {}

@@ -141,6 +141,15 @@ export const appliedStore = defineStore(
   { initial: () => ({ executionId: null, rotations: {} }) },
 );
 
+/** The saved location for AWS instances without an ARN or queue URL. */
+export const deploymentTargetStore = defineStore(
+  "notation/deployment-target",
+  v.object({
+    aws: v.nullable(v.object({ accountId: v.string(), region: v.string() })),
+  }),
+  { initial: () => ({ aws: null }) },
+);
+
 // The schema validates exactly the record operations persist; drift between
 // the two is a type error here. `dependsOn` is optional in the schema only,
 // because a record written before edges were recorded has none.

@@ -209,6 +209,12 @@ Every write to the record is conditional, so two runs never both take the hold:
 
 The host uses `runtime.clock` to compare lease times. The shared coordinator sets the expiry itself. For acquisition, renewal and release on failure, see [Durable execution](./durable-execution.md#deployment-hold).
 
+### `notation/deployment-target`
+
+`deploymentTargetStore` keeps the AWS account and region of a deployment as `{ aws: { accountId, region } }`. `checkAwsStage()` (`packages/reconciler/src/aws-target.ts`) has the whole rule, and `blood/packages/cli/aws_target.blood` is its twin in Blood. The row counts only while the deployment has a record of an AWS resource, and an ARN in a record comes before it.
+
+The planner calls `checkAwsStage()` before it reads a resource. `deploy` also checks before waiting for the hold. Under the hold, `holdAwsTarget()` checks the latest records and saves the row before either `deploy` or `destroy` changes a resource. The rule compares the region first, so a wrong region needs no request to AWS.
+
 ### Lock check
 
 `guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. AWS clients check before mutating methods and, with the Smithy Node transport hook, before each non-GET, non-HEAD attempt. When the hook is unavailable they pass an abort signal instead. Docker commands other than `info` and 1Password item creation call the same hook. Outside a guarded operation, including ordinary stateless deploys, the hook does nothing. If the check throws `DeploymentHoldLostError`, the client skips the request.

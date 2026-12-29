@@ -146,6 +146,10 @@ pub layer State.Cached: State needs { State } {
         std.sync.Shared.with_mutex(cache) { mut now => now.forget(id) }
     }
 
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
+
     fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
 
     fn renew() fails { EngineError } { State.renew()? }

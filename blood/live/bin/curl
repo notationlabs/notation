@@ -17,7 +17,9 @@ const method = args.includes("--request")
   : "GET";
 const url = new URL(args.find((arg) => arg.startsWith("https://")));
 const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
-const request = body.length ? JSON.parse(body.toString()) : {};
+// STS takes a form.
+const isJson = body.length > 0 && !url.host.startsWith("sts.");
+const request = isJson ? JSON.parse(body.toString()) : {};
 // Even when destroy recovers an interrupted create by name, require a
 // receipt from this run before sending the delete.
 if (

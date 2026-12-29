@@ -1,3 +1,4 @@
+import { keptElsewhere } from "../aws-target";
 import { orderDestroyUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
@@ -9,9 +10,11 @@ import {
   retiredEdges,
 } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
+import { holdAwsTarget } from "./aws-target";
 import { withDeploymentHold } from "./deployment-hold";
 import {
   deleteResource,
+  deleteRetiredOf,
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
@@ -59,6 +62,9 @@ import type { DurableStep } from "./sdk";
  * A delete that fails blocks the deletes of the records it depends on. Every
  * other delete runs, and destroy then throws for every failure and every
  * blocked record.
+ *
+ * When the AWS records are in several places, destroy deletes only those at
+ * the current target, and then throws with the places that are left.
  */
 export async function* destroy(
   step: DurableStep,
@@ -67,6 +73,10 @@ export async function* destroy(
   yield* withDeploymentHold(step, opts, async function* (step) {
     const scope = scopeStep(step, "notation:orphans");
     const persisted = yield* scope.run("list", () => opts.state.values());
+    const { keep: elsewhere } = yield* holdAwsTarget(step, opts, {
+      operation: "destroy",
+      records: persisted,
+    });
     const registry = workflowRegistry(opts);
     const resourceById = new Map(
       opts.resources.map((resource) => [resource.id, resource]),
@@ -86,7 +96,7 @@ export async function* destroy(
       ]);
     }
 
-    const kept = new Set<string>();
+    const kept = new Set(Object.keys(elsewhere));
     for (const node of persisted) {
       const resource = resourceById.get(node.id);
       if (!resource || resource.type === node.type) continue;
@@ -180,5 +190,27 @@ export async function* destroy(
       "destroy",
       "a resource that depends on them was not deleted",
     );
+    for (const [id, indexes] of Object.entries(elsewhere)) {
+      if (!indexes.length) continue;
+      const node = recordById.get(id)!;
+      const Resource = resolveRecordClass(registry, node);
+      if (!Resource) throw new Error(`No provider for ${node.type} of ${id}`);
+      yield* deleteRetiredOf(
+        scopeStep(step, `notation:retired:${encodeURIComponent(id)}`),
+        opts,
+        instantiateRecord(Resource, node),
+        Resource,
+        indexes,
+      );
+    }
+    if (Object.keys(elsewhere).length) {
+      throw keptElsewhere(
+        opts.state.deploymentId,
+        (await opts.state.values()).filter(({ id }) =>
+          Object.hasOwn(elsewhere, id),
+        ),
+        await opts.state.awsTarget(),
+      );
+    }
   });
 }

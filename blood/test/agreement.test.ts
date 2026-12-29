@@ -143,7 +143,7 @@ test.each(engines)(
       cloud.onQueueLookup = undefined;
     };
     cloud.intercept({
-      at: 0,
+      at: 1,
       effect: "kept",
       then: () => running.signal("SIGKILL"),
     });
@@ -152,7 +152,10 @@ test.each(engines)(
       { app: "without=audit without=settings without=mail without=photos" },
     );
     expect((await running.done).code).toBeNull();
-    expect(cloud.requests[0]?.name).toBe("sqs GetQueueUrl");
+    expect(cloud.requests.map(({ name }) => name)).toEqual([
+      "sts GetCallerIdentity",
+      "sqs GetQueueUrl",
+    ]);
     expect(cloud.sqs.size).toBe(1);
     const interrupted = project.records();
     project.expireLease();
@@ -193,6 +196,7 @@ test.each(engines)(
         );
       }
       expect(cloud.requests.map(({ name }) => name)).toEqual([
+        "sts GetCallerIdentity",
         "sqs GetQueueUrl",
       ]);
       expect(project.records()).toEqual([]);

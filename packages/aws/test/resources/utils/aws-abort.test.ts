@@ -51,6 +51,13 @@ it.each([
   const lease = new AbortController();
   const server = createServer((request, response) => {
     request.resume();
+    // STS verifies the signer before the service request under test.
+    if (request.headers.authorization?.includes("/sts/aws4_request")) {
+      response.end(
+        "<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>",
+      );
+      return;
+    }
     if (++requests === 2) {
       lease.abort();
       response.writeHead(500);

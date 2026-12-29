@@ -9,6 +9,7 @@ import {
   type PolicyStatement,
 } from "src/resources/lambda/lambda-role-policy";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
+import { awsSession } from "../aws-session";
 
 const orders: PolicyStatement = {
   Effect: "Allow",
@@ -113,6 +114,7 @@ describe("LambdaRolePolicy drift detection", () => {
     policy.contribute({ PolicyDocument: { Statement: [orders] } });
     const params = await policy.getParams();
     const plan = await createPlan({
+      ...awsSession,
       emit,
       app: "app",
       stage: "test",

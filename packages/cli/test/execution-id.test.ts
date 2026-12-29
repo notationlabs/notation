@@ -18,6 +18,7 @@ const { deployApp, destroyApp } = vi.hoisted(() => ({
 vi.mock("@notation/core", async (importOriginal) => {
   const core = await importOriginal<typeof import("@notation/core")>();
   return {
+    AwsTargetError: core.AwsTargetError,
     createLoggerReconcilerSubscriber: () => () => undefined,
     createNdjsonEventEmitter: () => () => undefined,
     deployApp,

@@ -257,6 +257,7 @@ After the graph, `throwIfFailed` reports the outcomes. If a single delete failed
 
 - **`notation/resource-state`** – `resourceStateStore`, initialised to `null` per `${encodeURIComponent(deploymentId)}:${resourceId}`. Both the record and `retired[]` entries use `v.objectWithRest` so driver fields survive reads and writes.
 - **`notation/deployment-hold`** – `deploymentHoldStore`, initialised to `{ holder: null }` per `deploymentId`. `holder` is `{ executionId, expiresAt }`, or a string written before leases.
+- **`notation/deployment-target`** – `deploymentTargetStore`, initialised to `{ aws: null }` per `deploymentId`. `aws` is `{ accountId, region }`.
 
 ### Conditional State Sessions
 

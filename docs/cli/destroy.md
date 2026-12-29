@@ -54,6 +54,7 @@ Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles firs
 | `--json` | Emits versioned NDJSON events on `stdout` |
 | `--pretty` | Forces readable terminal lines |
 | `--concurrency <count>` | Sets how many resources destroy deletes at once (default `10`) |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 If neither `--stage` nor `defaultStage` is set, the command exits with an error before compiling or acquiring a stage hold.
 

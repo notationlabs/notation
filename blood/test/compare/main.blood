@@ -75,6 +75,8 @@ priv layer State: notation.cli.State needs { Wire } {
     fn remove(id: str) fails { notation.cli.EngineError } {
         let _ = Wire.ask(std.json.encode(Store { op: "remove", id: id.clone() }))?
     }
+    fn aws_target() -> Option<notation.cli.AwsTarget> fails { notation.cli.EngineError } { .None }
+    fn save_aws_target(_target: notation.cli.AwsTarget) fails { notation.cli.EngineError } {}
     fn lock() -> Option<std.time.Duration> fails { notation.cli.EngineError } { .None }
     fn renew() fails { notation.cli.EngineError } {}
     fn confirm() fails { notation.cli.EngineError } {}

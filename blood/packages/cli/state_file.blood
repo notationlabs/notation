@@ -45,6 +45,11 @@ pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
         }
     }
 
+    // The fake cloud has no AWS account.
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
+
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         try {
             std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?

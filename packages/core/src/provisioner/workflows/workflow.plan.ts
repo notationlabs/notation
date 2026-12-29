@@ -11,6 +11,7 @@ import { getResourceGraph } from "src/orchestrator/graph";
 import {
   loadPlanProviderRegistry,
   mergeResourceRegistries,
+  projectAwsSession,
 } from "../resource-registry";
 import { withRuntime, type NodeDurableRuntime } from "../durable-runtime";
 
@@ -26,6 +27,8 @@ export type PlanAppOptions = {
   emit?: ReconcilerEventEmitter;
   /** The replaces and credentials to plan, as deploy would make them. */
   overrides?: Overrides;
+  /** The AWS account and region that the user confirmed for the stage. */
+  confirmTarget?: string;
 };
 
 export async function planApp({
@@ -38,6 +41,7 @@ export async function planApp({
   databasePath,
   emit = createLoggerReconcilerSubscriber(),
   overrides,
+  confirmTarget,
 }: PlanAppOptions): Promise<Plan> {
   if (deployment.state === false) {
     throw new Error("Plan is unavailable with state: false.");
@@ -59,6 +63,8 @@ export async function planApp({
       return createPlan({
         resources: graph.resources,
         state: runtime.state,
+        aws: projectAwsSession,
+        confirmTarget,
         driftDetection,
         emit,
         maxOperationAttempts,
