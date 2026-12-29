@@ -51,9 +51,32 @@ function guardFetch() {
         init?.redirect ??
         (input instanceof Request ? input.redirect : "follow");
       if (checks.getStore() && redirect === "follow") {
-        return send(input, { ...init, redirect: "error" });
+        return await sendOnce(send, input, init);
       }
     }
     return send(input, init);
   };
+}
+
+/**
+ * Sends a request, and fails like a lost connection when the answer is a
+ * redirect. The provider may have made the change, so the outcome is unknown.
+ */
+async function sendOnce(
+  send: typeof fetch,
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+): Promise<Response> {
+  // Not `redirect: "error"`, because Cloudflare Workers refuse it.
+  const response = await send(input, { ...init, redirect: "manual" });
+  const redirected =
+    response.type === "opaqueredirect" ||
+    [301, 302, 303, 307, 308].includes(response.status);
+  if (!redirected) return response;
+  await response.body?.cancel();
+  throw new TypeError("fetch failed", {
+    cause: new Error(
+      `The provider answered with a redirect (status ${response.status}), which deploy doesn't follow for a change.`,
+    ),
+  });
 }
