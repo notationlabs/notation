@@ -43,20 +43,42 @@ type Runs = {
  * app wants. Deploy can't tell it from one that a killed deploy made, so it
  * refuses, and the docs ask the user to delete it.
  */
-function deleteStrays({ cloud, records }: Project): void {
+function deleteStrays({ cloud, records }: Project, message: string): void {
   const known = recordedInventory(
     records().filter((record) => record.lastOperation !== "creating"),
   );
-  const strays = cloud
-    .inventory()
-    .filter((item) => /^(namespace|queue) /.test(item) && !known.includes(item))
-    .map((item) => item.split(" ")[1]!);
-  expect(strays, "what the user has to delete").not.toEqual([]);
-  for (const id of strays) {
+  const removed = [];
+  for (const [id, { title }] of cloud.namespaces) {
+    if (known.includes(`namespace ${id}`)) continue;
+    if (!message.includes(`KV namespace titled ${JSON.stringify(title)}.`)) {
+      continue;
+    }
     cloud.namespaces.delete(id);
-    cloud.queues.delete(id);
+    removed.push(title);
   }
+  for (const [id, { queue_name }] of cloud.queues) {
+    if (known.includes(`queue ${id}`)) continue;
+    if (!message.includes(`queue named ${queue_name}.`)) continue;
+    cloud.queues.delete(id);
+    removed.push(queue_name);
+  }
+  expect(removed, message).not.toEqual([]);
 }
+
+test("manual cleanup leaves an unreported resource visible", async () => {
+  await using project = await deployed("");
+  project.cloud.queues.set("extra", { queue_name: "unreported", settings: {} });
+  project.cloud.namespaces.set("collision", {
+    title: "taken",
+    keys: new Map(),
+  });
+  deleteStrays(
+    project,
+    'The account already has a KV namespace titled "taken".',
+  );
+  expect(project.cloud.namespaces.has("collision")).toBe(false);
+  expect(project.cloud.queues.has("extra")).toBe(true);
+});
 
 async function killAndRunAgain(
   before: Project,
@@ -86,7 +108,7 @@ async function killAndRunAgain(
   ) {
     // The TypeScript engine can make several resources before it records one.
     if (first === "blood") expect(cut.effect).toBe("kept");
-    deleteStrays(project);
+    deleteStrays(project, result.stderr + result.stdout);
     result = await again();
   }
   expect(result.code, result.stderr + result.stdout).toBe(0);
