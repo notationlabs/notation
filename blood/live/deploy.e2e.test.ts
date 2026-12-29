@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, inject, test } from "vitest";
 import { prepareInventory } from "../test/helpers/project";
@@ -20,9 +21,12 @@ async function live(scenario: Scenario) {
   const dir = await mkdtemp(join(root, prefix + "-"));
   console.log(`${scenario} ${prefix} in ${dir}`);
   await prepareInventory(dir);
+  // Blood keeps its cache in HOME and refuses a cache inside the project.
+  const home = await mkdtemp(join(tmpdir(), prefix + "-"));
   const env: NodeJS.ProcessEnv = {
-    HOME: dir,
+    HOME: home,
     PATH: process.env.PATH,
+    BLOOD_JOBS: process.env.BLOOD_JOBS,
     FIXTURE_PROGRAM: inject("fixture"),
     CURL_BIN: inject("curl"),
     NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
@@ -46,7 +50,11 @@ async function live(scenario: Scenario) {
     if (scenario === "coordinator") env.STATE_TOKEN = randomUUID();
   }
   const run = new Run(scenario, prefix, dir, env);
-  await run.test(cases[scenario]);
+  try {
+    await run.test(cases[scenario]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
   await rm(dir, { recursive: true });
 }
 
