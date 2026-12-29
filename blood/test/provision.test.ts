@@ -132,7 +132,25 @@ test("a new project needs Git before saving its first state token", async () => 
   expect(first.stderr).not.toContain("restore its token");
   expect(project.cloud.workers.get(name)?.version).toBeUndefined();
   execFileSync("git", ["init", "-q"], { cwd: project.dir });
-  const retry = await project.ok(state, options);
+  // Git refused the first token after the Worker was created. Run every
+  // visibility check for that empty Worker without sleeping between reads.
+  await project.write("clock", "0 0");
+  await project.write("clock.skip-sleeps", "");
+  project.cloud.resetRequests();
+  const retry = await project.ok(state, {
+    ...options,
+    clock: join(project.dir, "clock"),
+  });
+  const upload = project.cloud.requests.findIndex(
+    ({ writes, name }) => writes && name.endsWith("/versions"),
+  );
+  expect(upload, "missing coordinator upload").toBeGreaterThan(0);
+  const reads = project.cloud.requests.slice(0, upload);
+  // One initial read and 20 retries, before the final ownership checks.
+  for (const list of ["deployments", "versions"]) {
+    const probes = reads.filter(({ name }) => name.endsWith("/" + list));
+    expect(probes.length, list).toBeGreaterThanOrEqual(21);
+  }
   expect(JSON.parse(retry.stdout)).toEqual({ url });
 });
 

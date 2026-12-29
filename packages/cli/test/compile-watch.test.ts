@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ModuleAnalyses } from "@notation/build";
 import { setConfigFile } from "@notation/core";
 import { compile, compileInfra, type DeclarationModule } from "../src/compile";
@@ -22,16 +22,16 @@ const logger = { info: () => {}, error: () => {} } as unknown as Logger;
 
 let root: string;
 
-beforeAll(() => {
+beforeEach(() => {
   mkdirSync(tmpDir, { recursive: true });
   root = realpathSync(mkdtempSync(path.join(tmpDir, "notation-watch-")));
   writeFileSync(path.join(root, "notation.config.ts"), "export default {}");
   setConfigFile(path.join(root, "notation.config.ts"));
-});
-
-afterAll(async () => {
-  setConfigFile(undefined);
-  rmSync(root, { recursive: true, force: true });
+  // Close each watcher before removing the files its globs can see.
+  onTestFinished(() => {
+    setConfigFile(undefined);
+    rmSync(root, { recursive: true, force: true });
+  });
 });
 
 const build = (entry: string, runtime: string[] = []) => ({
@@ -368,8 +368,6 @@ it("fails each build that includes a broken shared module, and writes no bundle"
   expect(readFileSync(bundle("jobs"), "utf8")).toBe(before.jobs);
 }, 15000);
 
-// Last, because the default globs read runtime/ at the root, which the
-// other tests don't use.
 it("bundles a file that is added under runtime/ with the default globs", async () => {
   write("watch-h/main.ts", `console.log("no imports");\n`);
   const bundle = path.join(root, "dist/runtime/added/index.mjs");

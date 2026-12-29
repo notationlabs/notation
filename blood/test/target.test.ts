@@ -66,6 +66,22 @@ function forgetArn(project: Project) {
   });
 }
 
+test("Blood refuses a local copy before checking or saving the AWS target", async () => {
+  await using coordinator = await Coordinator.start();
+  await using project = await Project.create(coordinator);
+  await project.ok(["deploy", "--live", "--no-compile"], {
+    env: { INVENTORY: bus },
+  });
+  project.cloud.resetRequests();
+
+  const result = await run(project, "deploy", using("blood"));
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("The shared store has no records");
+  expect(requests(project)).toEqual([]);
+  expect(savedTarget(project)).toBeUndefined();
+  expect(project.holder()).toBeNull();
+});
+
 describe.each(engines)("%s", (engine) => {
   const flags = using(engine);
   const other = using(engine === "blood" ? "typescript" : "blood");

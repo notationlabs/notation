@@ -383,13 +383,22 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.c
         .Ok(value) => value,
         .Err(fault) => fail fault,
     }
+    // Only the settings request can establish that the Worker is gone.
     let id = match rollout {
         .Ok(list) => serving(list),
+        .Err(.NotFound(reason)) => fail .Refused(reason.clone()),
         .Err(fault) => fail fault,
     }
     // A create that failed halfway leaves a Worker with no version. Its date is
     // `null`, which isn't what the code has, so a deploy updates it.
-    let version = if id.is_empty() { std.json.Value.Null } else { version(i, id)? }
+    let version = if id.is_empty() {
+        std.json.Value.Null
+    } else {
+        version(i, id) catch {
+            notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+            _ => ?,
+        }
+    }
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
     if !id.is_empty() {
         out.insert("VersionId", notation.value(id))

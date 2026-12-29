@@ -16,6 +16,7 @@ import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
 import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
+import { during } from "./helpers/sleep";
 
 const deploy = ["deploy", "--live", "--no-compile"];
 
@@ -330,11 +331,19 @@ test("a slow 1Password item doesn't hold up the others", async () => {
       fields: [{ id: "credential", value: env.OP_SAMPLE }],
     }),
   );
-  await project.ok(deploy, { app: "op-late", env });
-  const times = await readFile(join(project.dir, "times"), "utf8");
-  // The first call can show a prompt, so no other one runs until it has ended.
-  expect(times).toMatch(/^start\nend\n/);
-  expect(times).toContain("start\nstart\n");
+  await using run = project.start(deploy, { app: "op-late", env });
+  const times = () => readFile(join(project.dir, "times"), "utf8");
+  try {
+    await during(
+      run,
+      expect.poll(times, { timeout: 20_000 }).toContain("start\nstart\n"),
+    );
+  } finally {
+    await project.write("release", "");
+  }
+  const result = await run.done;
+  expect(result.code, result.stderr).toBe(0);
+  expect(await times()).toMatch(/^start\nend\nstart\nstart\n/);
 });
 
 test("1Password errors omit command output", async () => {
@@ -578,3 +587,47 @@ test("local preview names the credential source and suggests a live plan", async
   );
   expect(project.cloud.requests).toEqual([]);
 });
+
+test.each(engines)(
+  "an unavailable token stops %s before deleting a catalog on replacement",
+  async (engine) => {
+    await using project = await Project.create();
+    let present = false;
+    project.cloud.refuse = ({ name }) => {
+      if (!name.includes("/basin-catalog/")) return;
+      if (name.endsWith("/enable")) present = true;
+      if (name.endsWith("/delete")) present = false;
+      if (!present && name.startsWith("GET")) {
+        return cloudflareError(404, 40401, "Warehouse not found");
+      }
+      const result = {
+        name: "photos",
+        catalog_uri: "https://example.test",
+        status: "active",
+        credential_status: "present",
+      };
+      return { status: 200, body: JSON.stringify({ success: true, result }) };
+    };
+    const app = "catalog";
+    const env = { NOTATION_TRACK_KEY: "test-key", PAYMENT: "synthetic" };
+    const other = engine === "blood" ? "typescript" : "blood";
+    await project.ok([...deploy, ...using(other)], { app, env });
+    expect(present).toBe(true);
+    const plan = await project.ok(
+      ["plan", "--live", "--json", "--replace", app, ...using(engine)],
+      { app, env },
+    );
+    const { nodes } = JSON.parse(plan.stdout);
+    const { instanceHash } = nodes.find(({ id }: { id: string }) => id === app);
+    project.cloud.resetRequests();
+    const result = await project.run(
+      [...deploy, "--replace", app + "@" + instanceHash, ...using(engine)],
+      { app, env: { ...env, PAYMENT: undefined } },
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/payment/i);
+    expect(project.cloud.writes).toEqual([]);
+    expect(present).toBe(true);
+    expect(project.records().map((record) => record.id)).toContain(app);
+  },
+);

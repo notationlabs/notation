@@ -274,7 +274,7 @@ export function keepDeploymentHold(params: {
 
 type DeploymentHoldOptions = {
   /** Deployment identity comes from the state backend. */
-  state: Pick<DurableStateBackend, "deploymentId">;
+  state: Pick<DurableStateBackend, "deploymentId" | "checkLocalCopy">;
   executionId: string;
   lease: DeploymentHoldLease;
   emit?: ReconcilerEventEmitter;
@@ -385,7 +385,15 @@ export async function* withDeploymentHold(
   }
   const hold = yield* acquireDeploymentHold(step, opts);
   try {
-    yield* body(guardStep(step, lease));
+    const guarded = guardStep(step, lease);
+    // The previous holder may have removed the last shared record.
+    if (opts.state.checkLocalCopy) {
+      yield* guarded.run(
+        "notation:check-local-copy",
+        opts.state.checkLocalCopy,
+      );
+    }
+    yield* body(guarded);
   } catch (caught) {
     const error = InfrastructureError.is(caught)
       ? ((await lostHold(lease)) ?? caught)
@@ -466,13 +474,17 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
       lookup: async (effectId) => {
         try {
           await lease.assertHeld();
+          return await guardChanges(
+            lease.assertHeld,
+            () => descriptor.lookup(effectId),
+            lease.changeSignal,
+          );
         } catch (error) {
           if (!DeploymentHoldLostError.is(error)) throw error;
           // Returned, because durable looks the effect up again later when
           // the lookup throws, and the execution would not stop.
           return { status: "failed", error };
         }
-        return descriptor.lookup(effectId);
       },
     });
 

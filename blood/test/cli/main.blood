@@ -17,6 +17,12 @@ priv layer MovedClock(move file: str): std.sys.Clock needs { std.sys.Clock, std.
         std.time.Timestamp { ns: std.sys.Clock.wall().ns + nanoseconds(file, 1) }
     }
 
+    fn sleep(d: std.time.Duration) {
+        if !(std.sys.Fs.exists("$file.skip-sleeps") ?? false) {
+            std.sys.Clock.sleep(d)
+        }
+    }
+
     ..
 }
 

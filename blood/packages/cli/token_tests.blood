@@ -162,3 +162,30 @@ test "an unavailable value stops a replacement before it deletes the consumer" {
         }
     }
 }
+
+test "a refresh cannot silently revoke a second token" {
+    provide { Simulation } {
+        let world = World {}
+        let kind = test_kind(.Worker)
+        kind.updatable = ["Size", "Links", "Secrets"]
+        kind.fixed.push("Seen")
+        world.kinds.insert(type_of(.Worker), move kind)
+        Lab.put(world)
+        let app = token_and(["a", "b"])
+        app.push(part("second", .Token, []))
+        let secret = Use { id: "second", taken: .Secret }
+        app.push(part("early", .Worker, [secret.clone()]))
+        app.push(part("reader", .Worker, [secret.clone(), Use { id: "a", taken: .Revision }]))
+        app.push(part("leaf", .Given, [link("reader")]))
+        assert settle(app) == ""
+        let drift = Lab.world()
+        drift.things = [thing.clone() for thing in drift.things if thing.owner != "b"]
+        Lab.put(drift)
+        let failure = run_deploy(app)
+        assert Lab.world().calls.contains("rotate token")
+        assert !Lab.world().calls.contains("rotate second")
+        assert failure.contains("second.Value")
+        assert failure.contains("leaf blocked by reader")
+        assert settle(app) == ""
+    }
+}

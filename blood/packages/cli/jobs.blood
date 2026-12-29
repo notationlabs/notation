@@ -176,7 +176,7 @@ priv fn apply_unit(
         if placeholder {
             resource.depends_on = first_edges(resource, unit.members)
         }
-        if apply(resource, wanted, options, first, false, false)? && placeholder {
+        if apply(resource, wanted, options, first)? && placeholder {
             created.insert(id.clone())
         }
         if rotate.get_cloned(id) is .Some(names) {
@@ -187,12 +187,12 @@ priv fn apply_unit(
     }
     first.exclude = []
     for id in unit.placeholders {
-        let _ = apply(declaration(wanted, id)?, wanted, options, first, true, created.contains(id))?
+        let _ = apply(declaration(wanted, id)?, wanted, options, first, .Full(created.contains(id)))?
     }
 }
 
 /// Whether other resources can use the resource as its record describes it. The
-/// record isn't enough, because a delete whose reply was lost leaves it as it was.
+/// record isn't enough, because a delete can succeed while state still has the old outputs.
 priv fn is_usable(record: Record) -> bool needs { Cloud, Progress } {
     if record.last_operation == .Creating || record.pending_update.is_some() || record.needs_read { return false }
     if record.category == "credential-source" { return true }
@@ -221,7 +221,7 @@ priv fn restore_deleted(work: Work, i: u64, started: u64) -> Vec<str> needs { To
             ready = ready && record_of(records, parent) is .Some(record) && is_usable(record)
         }
         if !ready { continue }
-        let _ = apply(resource, wanted, options, current, false, false)?
+        let _ = apply(resource, wanted, options, current)?
         restored.push(id.clone())
     }
     restored

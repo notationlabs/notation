@@ -54,6 +54,7 @@ export async function planApp({
   return withRuntime(
     { deployment, runtime: suppliedRuntime, databasePath },
     async (runtime) => {
+      await runtime.checkLocalCopy();
       const providerRegistry = await loadPlanProviderRegistry(
         runtime.state,
         graph.resources,

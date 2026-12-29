@@ -23,7 +23,11 @@ export class DurableStateBackend {
   readonly #client: StoreClient;
   readonly #prefix: string;
 
-  constructor(client: StoreClient, deploymentId: string) {
+  constructor(
+    client: StoreClient,
+    deploymentId: string,
+    readonly checkLocalCopy?: () => Promise<void>,
+  ) {
     this.deploymentId = deploymentId;
     this.#client = client;
     // Keep deployment prefixes disjoint so orphan cleanup cannot delete

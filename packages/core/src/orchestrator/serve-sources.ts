@@ -103,17 +103,23 @@ export function sourceSession(
         throw new Error(`Missing marker for ${id}`);
       }
       const key = JSON.stringify([id, "value", value.$credential.version]);
-      let loaded: unknown;
-      loaders.set(key, async () => {
-        if (loaded !== undefined) return loaded;
+      const load = async () => {
         const credential = await source.loadCredential(
           sourceState(source, change.output),
           context,
         );
         recordSecretStrings(credential);
         await validateValues(source, { value: credential }, "load");
-        loaded = credential;
         return credential;
+      };
+      // Operations that run at the same time can need the same credential.
+      let loading: Promise<unknown> | undefined;
+      loaders.set(key, () => {
+        loading ??= load().catch((error) => {
+          loading = undefined;
+          throw error;
+        });
+        return loading;
       });
     }
     return { ...change, warnings };

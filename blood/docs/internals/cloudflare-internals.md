@@ -19,13 +19,15 @@ Cloudflare can report failure inside an HTTP 200 JSON body using `success: false
 | Missing resource status and code | Returns `.NotFound` |
 | Vectorize deleted index | Returns `.NotFound` |
 | Workers route forbidden | Returns `.Refused` with zone token hint |
-| Rate limit response | Retries up to 30 tries |
+| Rate limit response | Tries up to 30 times, then returns `.Refused` even for HTTP 500 |
 | Recently deleted R2 bucket | Retries while the deleted name cools down |
 | Artifacts namespace activating | Retries while activating |
 | Transient server error on read | Retries up to 30 tries |
 | Any other server error | Returns `.Unknown` |
 
-The client maps HTTP 404 with a known `is_missing` code, plus HTTP 410 with code `3005` on `/vectorize/v2/indexes/`, to `.NotFound`. HTTP 403 on `/zones/.../workers/routes` fails with a zone token hint. Retryable conditions include HTTP 429, error code `971`, rate-limit messages, HTTP 409 with code `10073` during R2's 60-second name reservation, Artifacts namespace codes `10302`, `10305`, and `10306`, and HTTP 503 on `GET`. Retries honor the `retry-after` header, defaulting to 5 seconds and capping each wait at 60 seconds. Error code `12130` expands `error_chain` entries into the message. Requiring an explicit `is_missing` code on 404 prevents a missing dependency, such as a tail Worker, from looking like the target resource itself was deleted.
+The client maps HTTP 404 with a missing-resource code for the requested endpoint, plus HTTP 410 with code `3005` on `/vectorize/v2/indexes/`, to `.NotFound`. HTTP 403 on `/zones/.../workers/routes` fails with a zone token hint. Retryable conditions include HTTP 429, error code `971`, rate-limit messages, HTTP 409 with code `10073` during R2's 60-second name reservation, Artifacts namespace codes `10302`, `10305`, and `10306`, and HTTP 503 on `GET`. Retries honor the `retry-after` header, defaulting to 5 seconds and capping each wait at 60 seconds. Error code `12130` expands `error_chain` entries into the message. Requiring an explicit `is_missing` code on 404 prevents a missing dependency, such as a tail Worker, from looking like the target resource itself was deleted.
+
+The client checks every error in a failed response for a rate limit. A throttle means the call made no change. If a previous call already created a Worker, failure to upload its version still leaves the create unfinished. When a PUT depends on a read, `once()` lets the caller repeat that read before trying again. This protects KV keys, R2 lock rules and lifecycle changes made by other writers during the wait.
 
 ## Safe named creation
 
@@ -33,7 +35,7 @@ Queues and KV namespaces receive provider-assigned IDs on creation. `create_name
 
 1. Calls `find()` before `POST` and fails with the conflict fault if any resource already uses that name.
 2. Sends the create request and returns the assigned ID immediately on success.
-3. On an `.Unknown` failure or missing ID in a 200 reply, polls `find()` up to 5 times with a 1-second delay. A match received in that window proves this call created the resource.
+3. On an `.Unknown` failure or missing ID in a 200 reply, polls `find()` up to 5 times with a 1-second delay. It accepts a match during that window. Queue consumers must also match the requested type and Worker script. A concurrent writer that creates an identical resource during that window is indistinguishable.
 
 A later deploy never calls `find()` for these types because it cannot tell whether an existing name belonged to the lost request or another team. For general lost-create reconciliation semantics, see [Recovery](./recovery.md).
 

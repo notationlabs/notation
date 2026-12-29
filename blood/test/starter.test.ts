@@ -1,15 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
-import {
-  cp,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { changes } from "./helpers/checks";
 import { nativePath } from "./helpers/native";
 import type { Result } from "./helpers/project";
@@ -20,62 +13,40 @@ let app: string;
 let created: Result;
 let env: NodeJS.ProcessEnv;
 
-function run(program: string, args: string[], cwd = app): Promise<Result> {
+function run(
+  program: string,
+  args: string[],
+  cwd = app,
+  environment = env,
+): Promise<Result> {
   return new Promise((resolve) => {
-    execFile(program, args, { cwd, env }, (error, stdout, stderr) =>
-      resolve({
-        code: error ? ((error.code as unknown as number) ?? null) : 0,
-        stdout,
-        stderr,
-      }),
+    execFile(
+      program,
+      args,
+      { cwd, env: environment },
+      (error, stdout, stderr) =>
+        resolve({
+          code: error ? ((error.code as unknown as number) ?? null) : 0,
+          stdout,
+          stderr,
+        }),
     );
   });
-}
-
-/** Commits the Blood files of this checkout, edits included, to a repository of their own. */
-async function repository(): Promise<string> {
-  const repo = join(dir, "repo");
-  for (const path of ["workspace.blood", "package.lock", "blood"]) {
-    await cp(join(root, path), join(repo, path), {
-      recursive: true,
-      filter: (file) =>
-        !["docs", "test"].includes(basename(file)) &&
-        !/^\.(blood|notation|out)$/.test(basename(file)),
-    });
-  }
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: repo, stdio: "ignore" });
-  git("init", "--initial-branch=main");
-  git("add", ".");
-  git(
-    ...["-c", "user.name=test", "-c", "user.email=test@example.com"],
-    ...["-c", "commit.gpgsign=false", "commit", "--message", "Test"],
-  );
-  git("tag", "v0.0.1");
-  return `file://${repo}`;
 }
 
 beforeAll(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), "notation-starter-")));
   app = join(dir, "todos");
-  const home = join(dir, "home");
+  const bin = dirname(inject("notation"));
   // No command here needs a credential.
   env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) => !/^(AWS|CLOUDFLARE|NOTATION)_/.test(name),
     ),
   );
-  env.NOTATION_HOME = home;
-  env.NOTATION_REPO = await repository();
   env.BLOOD_PKG_ALLOW_LOCAL = "1";
-  env.PATH = `${join(home, "bin")}:${process.env.PATH}`;
-  const installed = await run("sh", [join(root, "blood/install.sh")], dir);
-  expect(installed.code, installed.stderr).toBe(0);
-  expect(installed.stdout).toMatch(
-    /Building notation from v0.0.1[\s\S]*Building sim from v0.0.1/,
-  );
-  env.PATH = `${join(home, "bin")}:${await nativePath(dir)}`;
-  expect(await readFile(join(home, "bin/notation-coordinator.mjs"))).toEqual(
+  env.PATH = `${bin}:${await nativePath(dir)}`;
+  expect(await readFile(join(bin, "notation-coordinator.mjs"))).toEqual(
     await readFile(join(root, "blood/notation-coordinator.mjs")),
   );
   created = await run("notation", ["new", "todos"], dir);
@@ -171,8 +142,8 @@ test("the Cloudflare quickstart replaces the starter and plans without Node", as
   )) {
     await writeFile(join(orders, file!), code!);
   }
-  env.CLOUDFLARE_ACCOUNT_ID = "test";
-  const plan = await run("notation", ["plan", "--json"], orders);
+  const account = { ...env, CLOUDFLARE_ACCOUNT_ID: "test" };
+  const plan = await run("notation", ["plan", "--json"], orders, account);
   expect(plan.code, plan.stderr).toBe(0);
   expect(changes(JSON.parse(plan.stdout).nodes)).toEqual([
     "create orders-cache",
@@ -181,7 +152,7 @@ test("the Cloudflare quickstart replaces the starter and plans without Node", as
     "create worker:status:code",
     "create worker:status:subdomain",
   ]);
-  const sim = await run("sim", ["GET", "status?id=1042"], orders);
+  const sim = await run("sim", ["GET", "status?id=1042"], orders, account);
   expect(sim.code).toBe(1);
   expect(sim.stderr).toContain("sim cannot run r2-get on RECEIPTS");
   expect(sim.stderr).not.toContain("blood trap");

@@ -93,3 +93,22 @@ test "recovering missing edges and moving a group only rewrites metadata" {
         assert Lab.world().effects == 0
     }
 }
+
+test "a state reference cannot use the output of an interrupted delete" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert run_deploy(app) == ""
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy([]).is_empty()
+        assert Lab.world().records[0].pending_delete
+        arm(.None)
+        app.push(part("reader", .Given, []))
+        let wanted = code_of(app)
+        wanted.resources[1].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
+        let plan = make_plan(State.records()?, wanted, DeployOptions { detect_drift: false }, false)?
+        assert has_unknown(notation.value(plan.nodes[1].params))
+        assert deploy_code(wanted, DeployOptions { detect_drift: false }) == ""
+        let reader = record_of(Lab.world().records, "reader") ?? fail EngineError { message: "missing reader" }
+        assert !reader.params.contains("Seen")
+    }
+}

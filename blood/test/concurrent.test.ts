@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   changes,
   expectSettled,
@@ -7,6 +7,7 @@ import {
   using,
 } from "./helpers/checks";
 import { Project } from "./helpers/project";
+import { during } from "./helpers/sleep";
 
 const deploy = ["deploy", "--live", "--no-compile"];
 const running = /[Aa]nother deploy|is running|holds/;
@@ -16,10 +17,9 @@ describe.concurrent("two runs at once", () => {
     "a %s is refused while a deploy runs, and changes nothing",
     async (command) => {
       await using project = await Project.create();
-      const { cloud } = project;
-      cloud.delay = 300;
-      const first = project.start(deploy);
-      await cloud.received(1);
+      const pause = project.cloud.stall(0);
+      await using first = project.start(deploy);
+      await during(first, pause.reached);
 
       const args = command === "deploy" ? deploy : ["destroy", "--live"];
       const second = await project.run(args);
@@ -29,8 +29,9 @@ describe.concurrent("two runs at once", () => {
       );
       expect(second.stdout).toBe("");
 
-      expect((await first.done).code).toBe(0);
-      cloud.delay = 0;
+      pause.resume();
+      const result = await first.done;
+      expect(result.code, result.stderr).toBe(0);
       await expectSettled(project);
     },
   );
@@ -52,52 +53,65 @@ describe.concurrent("two runs at once", () => {
 
   test("a plan can run during a deploy", async () => {
     await using project = await Project.create();
-    project.cloud.delay = 100;
-    const first = project.start(deploy);
-    await project.cloud.received(5);
+    const pause = project.cloud.stall(4);
+    await using first = project.start(deploy);
+    await during(first, pause.reached);
     await project.plan();
-    expect((await first.done).code).toBe(0);
+    pause.resume();
+    const result = await first.done;
+    expect(result.code, result.stderr).toBe(0);
   });
 
   test("the native engine is refused while the TypeScript engine deploys", async () => {
     await using project = await Project.create();
-    project.cloud.delay = 300;
-    const first = project.start([...deploy, ...using("typescript")]);
-    // It asks for the AWS account before it takes the lock.
-    await project.cloud.received(2);
+    // TypeScript checks the AWS account before taking the lock.
+    const pause = project.cloud.stall(1);
+    await using first = project.start([...deploy, ...using("typescript")]);
+    await during(first, pause.reached);
     const second = await project.run(deploy);
     expect(second.code).toBe(1);
     expect(second.stderr).toMatch(running);
-    expect((await first.done).code).toBe(0);
-    project.cloud.delay = 0;
+    pause.resume();
+    const result = await first.done;
+    expect(result.code, result.stderr).toBe(0);
     await expectSettled(project);
   });
 
-  test("the TypeScript engine doesn't deploy while the native engine does", async () => {
+  test("the TypeScript engine waits for the native engine to finish", async () => {
     await using project = await Project.create();
-    project.cloud.delay = 200;
-    const first = project.start(deploy);
-    await project.cloud.received(1);
-    const second = await project.run([...deploy, ...using("typescript")]);
-    expect((await first.done).code).toBe(0);
-    if (second.code !== 0) expect(second.stderr).toMatch(running);
-    project.cloud.delay = 0;
+    const pause = project.cloud.stall(0);
+    await using first = project.start(deploy);
+    await during(first, pause.reached);
+    const holder = project.holder()!.executionId;
+    await using second = project.start([
+      ...deploy,
+      ...using("typescript"),
+      "--json",
+    ]);
+    await second.waitForOutput("reconciler.hold.waiting");
+    expect(project.holder()!.executionId).toBe(holder);
+    pause.resume();
+    for (const result of await Promise.all([first.done, second.done])) {
+      expect(result.code, result.stderr + result.stdout).toBe(0);
+    }
     await expectSettled(project);
   });
 
   test("different stages deploy at the same time", async () => {
     await using project = await Project.create();
     const prod = "title=prod mail=prod photos=prod-photos";
-    project.cloud.delay = 20;
-    const results = await Promise.all([
-      project.run(deploy),
-      project.run([...deploy, "--stage", "prod"], { app: prod }),
-    ]);
+    const pause = project.cloud.stall(0);
+    await using first = project.start(deploy);
+    await during(first, pause.reached);
+    const second = await project.run([...deploy, "--stage", "prod"], {
+      app: prod,
+    });
+    pause.resume();
+    const results = [await first.done, second];
     expect(results.map(({ code, stderr }) => [code, stderr])).toEqual([
       [0, expect.any(String)],
       [0, expect.any(String)],
     ]);
-    project.cloud.delay = 0;
     await project.destroy(prod, "--stage", "prod");
     await expectSettled(project);
   });
@@ -124,18 +138,19 @@ describe.concurrent("the lease of a killed deploy", () => {
       effect: "lost",
       then: () => first.signal("SIGKILL"),
     });
-    const first = project.start(deploy);
+    const started = Date.now();
+    await using first = project.start(deploy);
     await first.done;
 
-    const left = project.holder()!.expiresAt - Date.now();
-    expect(left).toBeGreaterThan(30_000);
-    expect(left).toBeLessThanOrEqual(60_000);
+    const { expiresAt } = project.holder()!;
+    expect(expiresAt).toBeGreaterThanOrEqual(started + 60_000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
     const blocked = await project.run(deploy);
     expect(blocked.code).toBe(1);
     expect(blocked.stderr).toContain(
       "Another deploy of inventory:dev is running",
     );
-    expect(project.holder()!.expiresAt - Date.now()).toBeLessThanOrEqual(left);
+    expect(project.holder()!.expiresAt).toBe(expiresAt);
 
     project.expireLease();
     expect((await project.run(deploy)).code).toBe(0);
@@ -144,14 +159,15 @@ describe.concurrent("the lease of a killed deploy", () => {
   test("a deploy that lost its lease makes no more changes", async () => {
     await using project = await Project.create();
     const { cloud } = project;
-    cloud.delay = 300;
-    const first = project.start([...deploy, "--concurrency", "1"]);
-    await cloud.received(2);
+    const pause = project.cloud.stall(1);
+    await using first = project.start([...deploy, "--concurrency", "1"]);
+    await during(first, pause.reached);
     // As if the laptop slept for a minute, and another machine deployed.
     project.setState("notation/deployment-hold", "inventory:dev", {
       holder: { executionId: "another", expiresAt: Date.now() + 60_000 },
     });
     const writes = cloud.writes.length;
+    pause.resume();
     const stopped = await first.done;
     expect(stopped.code).toBe(1);
     expect(stopped.stderr).toMatch(running);
@@ -170,10 +186,15 @@ describe.concurrent("Ctrl-C", () => {
     async (signal, status) => {
       await using project = await Project.create();
       const { cloud } = project;
-      cloud.delay = 500;
-      const first = project.start(deploy);
-      await vi.waitUntil(() => cloud.writes.length >= 2, { timeout: 20_000 });
+      const pause = cloud.stall((request) => request.writes, 2);
+      await using first = project.start(deploy);
+      await during(first, pause.reached);
       first.signal(signal);
+      await first.waitForOutput(
+        "Stopping when the running cloud calls finish",
+        "stderr",
+      );
+      pause.resume();
       const { code, stderr } = await first.done;
       expect(code, stderr).toBe(status);
       expect(stderr).toContain("Stopping when the running cloud calls finish");
@@ -185,7 +206,6 @@ describe.concurrent("Ctrl-C", () => {
       await setTimeout(700);
       expect(cloud.requests).toHaveLength(length);
 
-      cloud.delay = 0;
       await project.ok(deploy);
       await expectSettled(project);
     },
@@ -196,31 +216,47 @@ describe.concurrent("Ctrl-C", () => {
     const { cloud } = project;
     await project.deploy();
     cloud.resetRequests();
-    cloud.delay = 500;
-    const first = project.start(["destroy", "--live", "--concurrency", "2"]);
-    await cloud.received(1);
+    const pause = project.cloud.stall(0);
+    await using first = project.start([
+      "destroy",
+      "--live",
+      "--concurrency",
+      "2",
+    ]);
+    await during(first, pause.reached);
     first.signal("SIGINT");
+    await first.waitForOutput(
+      "Stopping when the running cloud calls finish",
+      "stderr",
+    );
+    pause.resume();
     expect((await first.done).code).toBe(130);
     expect(project.holder()).toBeNull();
     expect(recordedInventory(project.records())).toEqual(cloud.inventory());
     expect(cloud.inventory()).not.toEqual([]);
-    cloud.delay = 0;
     await project.destroy();
     expect(cloud.inventory()).toEqual([]);
   });
 
   test("a second one exits at once, and the lease has to run out", async () => {
     await using project = await Project.create();
-    const { cloud } = project;
-    cloud.delay = 10_000;
-    const first = project.start(deploy);
-    await cloud.received(1);
+    const pause = project.cloud.stall(0);
+    await using first = project.start(deploy);
+    await during(first, pause.reached);
     first.signal("SIGINT");
-    await setTimeout(1500);
-    const pressed = Date.now();
+    await first.waitForOutput(
+      "Stopping when the running cloud calls finish",
+      "stderr",
+    );
+    // The CLI treats signals within a second as the same Ctrl-C forwarded by a parent.
+    await setTimeout(1001);
+    const pressed = performance.now();
     first.signal("SIGINT");
     await first.exited;
-    expect(Date.now() - pressed).toBeLessThan(2000);
+    // The second signal must end the CLI while the cloud still owes a reply.
+    pause.resume();
+    expect(performance.now() - pressed).toBeLessThan(2000);
+    expect((await first.done).code).toBe(130);
     expect(project.holder()).not.toBeNull();
   });
 });

@@ -134,7 +134,7 @@ priv fn run_jobs(
     }
     let result = std.sync.Mutex.into_inner(move schedule)
     if result.stopped.is_none() {
-        refresh_consumers(work, mut result)?
+        refresh_consumers(work, jobs, mut result)?
     }
     report_jobs(jobs, result)?
 }

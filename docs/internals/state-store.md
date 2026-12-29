@@ -157,6 +157,7 @@ const resourceRecordSchema = v.objectWithRest(
         fields: v.array(v.string()),
       }),
     ),
+    pendingDelete: v.optional(v.boolean()),
     needsRead: v.optional(v.boolean()),
     lastOperation: v.picklist(["creating", "create", "update"]),
     lastOperationAt: v.string(),
@@ -165,6 +166,8 @@ const resourceRecordSchema = v.objectWithRest(
   durableValue,
 );
 ```
+
+[`pendingDelete`](./recovery.md#interrupted-deletes) marks a current instance whose delete may have succeeded.
 
 `pendingUpdate` is set before an update and removed when its outcome is recorded. It is also set when destroy makes a retired instance the current one, as entries in `retired` do not record an interrupted update. `needsRead` means that a create or update succeeded and the read after it has not, so `output` has only the key, the sent params, credential markers and the outputs that the update could not change. See [Recovery](./recovery.md#unknown-update-outcomes).
 

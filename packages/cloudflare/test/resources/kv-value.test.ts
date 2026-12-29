@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
@@ -164,6 +161,19 @@ describe("KVValue", () => {
     const error = await kvValue.create(params).catch((e) => e);
     expect(error).not.toBeInstanceOf(ResourceCreationUnknownError);
     expect(calls).toHaveLength(1);
+  });
+
+  it("lists the key again after a throttled PUT", async () => {
+    const limited = fail(429, 971);
+    limited.headers.set("retry-after", "0");
+    const replies = [keyList([]), limited, keyList(["config"])];
+    mockFetch(() => replies.shift()!);
+
+    await expect(kvValue.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+    await expect(kvValue.create(params)).rejects.toThrow("already");
+    expect(calls.map(({ method }) => method)).toEqual(["GET", "PUT", "GET"]);
   });
 
   it("retries a check that is rate limited", async () => {
@@ -365,7 +375,6 @@ describe("KVValue", () => {
 });
 
 describe("KVValue in a deploy", () => {
-  let directory: string;
   let runtime: NodeDurableRuntime;
   let values: Map<string, string>;
 
@@ -428,20 +437,18 @@ describe("KVValue in a deploy", () => {
     });
   }
 
-  beforeEach(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), "notation-cf-kv-"));
+  beforeEach(() => {
     runtime = new NodeDurableRuntime({
       deployment: { app: "shop", stage: "dev" },
-      databasePath: path.join(directory, "workflows.db"),
+      databasePath: ":memory:",
     });
     values = new Map();
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
     fakeKV();
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtime.close();
-    await rm(directory, { recursive: true, force: true });
   });
 
   it("writes the new key before it deletes the old one when the key changes", async () => {

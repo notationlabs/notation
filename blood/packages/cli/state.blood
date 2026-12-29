@@ -43,6 +43,11 @@ pub struct Record {
     pub extra: Map<str, std.json.Value> = Map.new()
 }
 
+/// An interrupted delete can leave the outputs of a missing instance.
+pub fn Record.awaiting_read(record: Record) -> bool {
+    record.needs_read || record.pending_delete
+}
+
 @derive(std.Json, Copy, Eq)
 @std.Json(rename_all: "kebab-case")
 pub enum Operation {
@@ -120,6 +125,7 @@ pub shareable service State {
 }
 
 pub struct EngineError {
+    /// Empty if the TypeScript CLI ended the command and has printed why.
     pub message: str
     /// Losing the state store stops every branch of a deployment.
     pub stop: bool = false

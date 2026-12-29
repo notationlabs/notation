@@ -321,6 +321,10 @@ priv enum StepResult {
     Failed(EngineError)
 }
 
+priv fn StepResult.is_failure(result: StepResult) -> bool {
+    result is .Invalid(_) || result is .Failed(_)
+}
+
 /// Reads only the outputs of completed steps. Changes to the graph and the
 /// choice of which replacement removed a dependent wait until the batch ends.
 priv fn read_step(
@@ -620,6 +624,7 @@ pub fn make_plan(
     let deployment = "${wanted.app}:${wanted.stage}"
     Cloud.prepare(records)?
     check_records(records)?
+    check_record_classes(records, wanted)?
     let evaluation = snapshot(wanted, records, false)?
     check_overrides(options, deployment, records, wanted, applying)?
     if !applying {
@@ -643,7 +648,7 @@ pub fn make_plan(
     }
     let ordered = steps(wanted, records)?
     let parallel = !applying && options.detect_drift && options.concurrency > 1
-        && !Cloud.from_graph() && !wanted.resources.any({ r => FrontEnd.dynamic_refs(r) })
+    let dynamic = wanted.resources.any({ r => FrontEnd.dynamic_refs(r) })
     let start: u64 = 0
     while start < ordered.len() {
         let end = if parallel { batch_end(ordered, start, options.concurrency, state.decls_by_id) } else { start + 1 }
@@ -652,14 +657,27 @@ pub fn make_plan(
             finish_step(mut state, ordered[start], result, options, applying)?
         } else {
             let results = std.tasks.for_n_bounded(end - start, options.concurrency) { offset =>
-                read_step(state, ordered[start + offset], wanted, options, deployment, evaluation, applying) catch {
+                let at_once = evaluation.clone()
+                if dynamic {
+                    at_once.unfinished = [step.id.clone() for step in ordered[start..start + offset]]
+                }
+                read_step(state, ordered[start + offset], wanted, options, deployment, at_once, applying) catch {
                     PlanError { message } => StepResult.Invalid(PlanError { message }),
                     EngineError { message, stop } => StepResult.Failed(EngineError { message, stop }),
                 }
             }
-            check_batch(results)?
+            if !dynamic {
+                check_batch(results)?
+            }
             for offset in 0..results.len() {
-                finish_step(mut state, ordered[start + offset], results[offset], options, applying)?
+                let step = ordered[start + offset]
+                if dynamic && results[offset].is_failure() {
+                    // The params may read an output that is known only now.
+                    let again = read_step(state, step, wanted, options, deployment, evaluation, applying)?
+                    finish_step(mut state, step, again, options, applying)?
+                } else {
+                    finish_step(mut state, step, results[offset], options, applying)?
+                }
             }
         }
         start = end

@@ -165,3 +165,35 @@ test.each(engines)(
     expect(interrupted).toEqual([]);
   },
 );
+
+test.each(engines)(
+  "%s stops before creating a queue when the lookup is inconclusive",
+  async (engine) => {
+    const app = "without=audit without=settings without=mail without=photos";
+    for (const reply of [
+      { status: 200, body: "{}" },
+      {
+        status: 400,
+        body: JSON.stringify({
+          __type: "com.amazonaws.sqs#QueueDoesNotExist",
+          message:
+            "The specified queue does not exist or you do not have access to it.",
+        }),
+      },
+    ]) {
+      await using project = await Project.create();
+      const { cloud } = project;
+      cloud.refuse = ({ name }) =>
+        name === "sqs GetQueueUrl" ? reply : undefined;
+      const failed = await project.run(
+        ["deploy", "--live", "--no-compile", ...using(engine)],
+        { app },
+      );
+      expect(failed.code, reply.body).toBe(1);
+      expect(cloud.requests.map(({ name }) => name)).toEqual([
+        "sqs GetQueueUrl",
+      ]);
+      expect(project.records()).toEqual([]);
+    }
+  },
+);

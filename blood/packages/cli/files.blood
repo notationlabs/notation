@@ -13,7 +13,7 @@ priv fn generated_file(kind: str) -> bool {
     is_bundle(kind) || kind == "std/fs/Zip"
 }
 
-priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+priv fn build_inputs(mut wanted: notation.Manifest) needs { std.sys.Clock, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let build = false
     for resource in mut wanted.resources {
         let zip = resource.kind == "std/fs/Zip"
@@ -91,7 +91,7 @@ priv fn file_request(
 priv fn write_blood_file(
     resource: notation.Resource,
     params: Map<str, std.json.Value>,
-) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+) needs { std.sys.Clock, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
     let request = file_request(resource, params)?
     if resource.build is .Some(file) {
         let program = start_program(file.client, ["graph", "--files"])?

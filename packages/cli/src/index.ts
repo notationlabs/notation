@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { InvalidArgumentError, Option, program } from "commander";
+import { awsCredentials } from "./aws-credentials";
 import { compile } from "./compile";
 import { bloodState } from "./blood-state";
 import { bloodDeployment } from "./blood";
@@ -91,6 +92,8 @@ program
     const project = await load(options);
     await compile(resolveBuild(project));
   });
+
+program.command("aws-credentials", { hidden: true }).action(awsCredentials);
 
 program
   .command("dashboard")

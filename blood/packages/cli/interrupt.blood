@@ -86,7 +86,7 @@ priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<Asked>>) needs {
 /// that aren't loaded. Another command can have added such a resource after the
 /// CLI looked at the state, and before this took the lock.
 priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, Interrupts
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
 } fails { CliError, TargetError } {
     let failure = ""
     let confirm = ""
@@ -101,6 +101,10 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
                     if can_load && needs_packages(records) {
                         unloaded = true
                         return
+                    }
+                    // Refuse a local copy before asking for an AWS target or saving it in the empty store.
+                    if request.live && wanted.state.is_some() {
+                        check_local_copy("${wanted.app}:${wanted.stage}", local_database())?
                     }
                     let operation: AwsOperation = if request.command is .Destroy { .Destroy } else { .Deploy }
                     let stage = check_aws_stage(records, wanted, operation, request.options.confirm_target)?
@@ -145,7 +149,7 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
 /// first call released the lock, and the second call checks everything again.
 /// TypeScript: packages/cli/src/confirm-target.ts
 priv fn run_confirmed(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, Interrupts, std.sys.Env, std.sys.Stdio
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
 } fails { CliError } {
     run_locked(request, wanted, can_load) catch {
         TargetError { message, confirm } => {

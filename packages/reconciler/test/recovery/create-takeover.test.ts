@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import {
+  changeSignal,
   resource,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -26,6 +27,7 @@ describe("recoverable creates", () => {
     const remote = new Map<string, NamedRemote>();
     const calls: string[] = [];
     const control: {
+      onRead?: () => void;
       hiddenReads?: number;
       /** Create makes nothing, and throws this. */
       failCreate?: Error;
@@ -70,6 +72,7 @@ describe("recoverable creates", () => {
           }
         },
         read: async (key: any) => {
+          control.onRead?.();
           const found = remote.get(key.name);
           if (control.hiddenReads) {
             control.hiddenReads -= 1;
@@ -252,6 +255,26 @@ describe("recoverable creates", () => {
       });
     return { Refused, read };
   }
+
+  it("guards provider requests during lookup after a lost create reply", async () => {
+    const { Named, control } = defineNamed("test/durable/lookup-hold");
+    const runtime = createRuntime(
+      [new Named("role", { config: { name: "app", path: "/" } as any })],
+      "lookup-hold",
+    );
+    try {
+      control.loseReply = true;
+      expect((await runtime.run("first")).status).toBe("suspended");
+      const guarded: boolean[] = [];
+      control.onRead = () => guarded.push(changeSignal() !== undefined);
+      runtime.advance(1_000);
+      await runtime.run("first");
+      expect(guarded.length).toBeGreaterThan(0);
+      expect(guarded).not.toContain(false);
+    } finally {
+      runtime.close();
+    }
+  });
 
   it("takes over a resource that an abandoned execution's create made", async () => {
     const { Named, remote, calls } = defineNamed("test/durable/takeover-noop");

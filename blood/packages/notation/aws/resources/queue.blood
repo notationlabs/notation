@@ -50,8 +50,9 @@ priv fn attribute(value: std.json.Value) -> std.json.Value {
 
 pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let url = notation.at(sqs("GetQueueUrl", notation.pick(i.params, ["QueueName"]))?, "QueueUrl")
-    if url.is_null() {
-        fail .NotFound("No SQS queue named ${i.text("QueueName")}")
+    // A successful but incomplete lookup cannot establish that the name is free.
+    if (url.as_str() ?? "").is_empty() {
+        fail .Refused("SQS returned no QueueUrl for ${i.text("QueueName")}")
     }
     let out: Map<str, std.json.Value> = Map.new()
     out.insert("QueueUrl", url)

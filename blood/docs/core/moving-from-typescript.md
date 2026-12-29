@@ -15,6 +15,10 @@ The first command runs the TypeScript CLI. The second runs the native Blood CLI,
 
 You can [keep both languages in the same project](./project-config.md#keep-both-languages-in-the-same-project). For SQLite deployments where the two projects live in different directories, export `NOTATION_DATABASE_PATH` to the absolute path of the original database before running either CLI. For shared state, keep the same pinned HTTPS `url` and token source. Stop any running watch process before switching writers.
 
+### Classes that change a built-in type
+
+The Blood engine has its own version of each `aws/`, `cloudflare/`, `std/` and `build/` type. It runs the operations of your own [resource classes](../../../docs/authoring/resources.md), but never those of a class that extends a built-in one. It would skip the `rejectChange` of your subclass of `queues.Queue`, for example. So `plan`, `deploy` and `destroy` stop before they read or change a resource, and name the class and the members that it changes. Add `--engine typescript` to the command to keep the class, or remove the change. A subclass can still set its config in the constructor, add members or use `deriveParams`, because the app evaluates those for both engines.
+
 ## Keep resource identities stable
 
 Match the app name, stage, API IDs, route keys, function IDs, and storage IDs between TypeScript and Blood.

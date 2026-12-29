@@ -125,6 +125,7 @@ priv fn destroy_locked(
 priv fn destroy_records(records: Vec<Record>, wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
     Cloud.prepare(records)?
     check_records(records)?
+    check_record_classes(records, wanted)?
     cleanup(records, wanted, true, limit)?
 }
 
@@ -179,7 +180,7 @@ priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails
     let before = Before {}
     if State.record(resource.id)? is .Some(found) {
         let record = found.clone()
-        if record.needs_read || record.pending_delete {
+        if record.awaiting_read() {
             let (read, observation) = finish_read(record, true, record.pending_delete)?
             before.observed = move observation
             record = move read
@@ -216,15 +217,24 @@ priv fn referenced(resource: notation.Resource) -> Vec<Record> needs { FrontEnd,
     out
 }
 
+@derive(Copy)
+priv enum ApplyPass {
+    First
+    Full(bool)
+    Repair
+}
+
 /// Returns true if the step made a new instance.
 priv fn apply(
     resource: notation.Resource,
     wanted: notation.Manifest,
     options: DeployOptions,
     evaluation: Evaluation,
-    full: bool,
-    just_created: bool,
+    pass: ApplyPass = .First,
 ) -> bool needs { Tools } fails { EngineError, PlanError } {
+    let full = pass is .Full(_)
+    let just_created = pass is .Full(true)
+    let repair = pass is .Repair
     let placeholder = !evaluation.exclude.is_empty()
     let before = read_before(resource)?
     let previous = before.record
@@ -256,6 +266,9 @@ priv fn apply(
     FrontEnd.check(resource, params, placeholder)?
     let took_over = false
     if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
+        }
         let retired = match previous {
             .Some(prior) => prior.retired,
             .None => [],
@@ -268,11 +281,11 @@ priv fn apply(
         let record = current.clone()
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
-            detect_drift: !took_over && !just_created && !record.needs_read && !record.pending_delete && options.detect_drift,
+            detect_drift: !took_over && !just_created && !record.awaiting_read() && options.detect_drift,
             observed: before.observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
-        if record.needs_read || record.pending_delete {
+        if record.awaiting_read() {
             // A resumed read left this flag set because the resource was absent.
             change.decision = .DriftRecreate
             change.replace_fields.clear()
@@ -323,6 +336,9 @@ priv fn apply(
             return took_over
         }
         if change.decision.updates() {
+            if repair {
+                check_repair_values(resource.id, params, before_write(record, change))?
+            }
             if update(resource, record, config, params, change)? {
                 return took_over
             }
@@ -334,6 +350,9 @@ priv fn apply(
             }
             change.decision = .DriftRecreate
             decision(resource, .DriftRecreate, [], .None, placeholder)
+        }
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
         }
         if change.decision == .DriftRecreate {
             previous = create(resource, config, params, record.retired, .Some(record.clone()))?
@@ -365,8 +384,11 @@ priv fn replace(
         })
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
-    // A credential that can't be obtained must fail this before the delete.
-    let _ = obtain_credentials(resource.kind, config, params, Map.new())?
+    // A source can supply its revision even when it can't supply the value.
+    let fields = obtain_credentials(resource.kind, config, params, Map.new())?
+    let next = record.instance()
+    next.params = fields.params
+    let _ = for_write(next, Map.new())?
     let in_code = declared_edges(wanted)
     delete_blockers(record, wanted, in_code, options, evaluation, late)?
     delete_record(record, in_code, .Replace)?
@@ -380,7 +402,7 @@ priv fn provider_of(kind: str) -> str needs { Cloud } {
     if Cloud.kind(kind, Map.new()) is .Some(info) && !info.provider.is_empty() {
         return info.provider.clone()
     }
-    "@notation/${kind.split("/")[0]}/resources"
+    builtin_package(kind)
 }
 
 /// The params that a record keeps.

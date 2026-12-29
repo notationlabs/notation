@@ -10,6 +10,7 @@ priv struct Route {
     priv route: str
     priv status: u64 = 200
     priv body: str
+    priv sent: Option<str> = .None
 }
 
 priv fn ok(route: str, result: str) -> Route {
@@ -45,6 +46,7 @@ priv enum Break {
 }
 
 priv struct Fake {
+    priv script: Vec<Route>
     priv before: Vec<Route>
     priv after: Vec<Route>
     /// The number of the call that breaks, from 0.
@@ -63,8 +65,16 @@ priv fn route_of(call: Call) -> str {
 priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault> {
     let route = route_of(call)
     let n = fake.calls.len()
-    fake.calls.push(route.clone())
+    fake.calls.push(if fake.script.is_empty() { route.clone() } else { "${call.method} ${call.path}" })
     let write = call.method != "GET"
+    if !fake.script.is_empty() {
+        let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
+        if reply.sent is .Some(body) && !notation.same(notation.value(fields(call.body)), notation.value(fields(body))) {
+            return .Err(.Refused("unexpected request body at $route"))
+        }
+        if reply.status == 0 { return .Err(.Unknown("lost reply")) }
+        return .Ok(Answer { status: reply.status, body: reply.body.clone() })
+    }
     if n == fake.at {
         fake.wrote = fake.wrote || write
         return match fake.how {
@@ -100,6 +110,7 @@ priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Cl
 @derive(Copy, Eq)
 priv enum Op {
     Create
+    Find
     Read
     Update
     Delete
@@ -139,6 +150,7 @@ priv fn perform(
     try {
         match op {
             .Create => create(i)?,
+            .Find => find(i)?,
             .Read => provide { std.tasks.Tasks.Deterministic } { read(i)? },
             .Update => {
                 let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
@@ -153,16 +165,16 @@ priv fn perform(
     }
 }
 
-priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer) -> Run needs { std.sys.Fs } {
+priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, script: Vec<Route> = []) -> Run needs { std.sys.Fs } {
     // A create starts from an empty account, and a write shows what is there.
     let before = if op == .Create { s.empty.clone() } else { s.there.clone() }
-    let shared = std.sync.Shared.new_mutex(Fake { before, after: s.there.clone(), at, how })
+    let shared = std.sync.Shared.new_mutex(Fake { script: script.clone(), before, after: s.there.clone(), at, how })
     std.sys.write_text("worker.js", CODE) catch {
         std.sys.IoError { .. } => assert false,
     }
     let ran = Run { result: "ok", calls: [], unknown: [] }
     provide { Client.Scripted(std.sync.Shared.share(shared)) } {
-        match perform(op, resource(s, op != .Create)) {
+        match perform(op, resource(s, op != .Create && op != .Find)) {
             .Ok(output) => ran.output = output.clone(),
             .Err(fault) => {
                 ran.result = fault_name(fault)
@@ -328,17 +340,18 @@ priv fn scenarios() -> Vec<Scenario> {
         there: [ok("GET $A/storage/kv/namespaces/n1", r#"{"id":"n1","title":"t","supports_url_encoding":true}"#)],
     })
     let kv_keys = "GET $A/storage/kv/namespaces/n1/keys"
+    let no_keys = raw(kv_keys, r#"{"success":true,"result":[],"result_info":{}}"#)
     let kv_get = "GET $A/storage/kv/namespaces/n1/values/k"
     out.push(Scenario {
         name: "KV value", kind: "kv/KVValue",
         params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":"hello"}"#,
-        empty: [ok(kv_keys, "[]")],
+        empty: [no_keys.clone()],
         there: [raw(kv_get, "hello"), ok(kv_keys, r#"[{"name":"k"}]"#)],
     })
     out.push(Scenario {
         name: "KV JSON value", kind: "kv/KVJsonValue",
         params: r#"{"AccountId":"a","NamespaceId":"n1","Key":"k","Value":{"b":[2,1],"a":null}}"#,
-        empty: [ok(kv_keys, "[]")],
+        empty: [no_keys.clone()],
         there: [raw(kv_get, r#"{"a":null,"b":[2,1]}"#), ok(kv_keys, r#"[{"name":"k"}]"#)],
     })
     out.push(Scenario {
@@ -570,47 +583,48 @@ test "an update or delete that gets no answer says neither gone nor done" {
     }
 }
 
-test "D1 recovers only its own create and never adopts an existing name" {
-    provide { std.sys.MemFs } {
-        let db = scenario("D1 database")
-        let orders = ok("GET $A/d1/database/orders", r#"{"uuid":"db1","name":"orders"}"#)
-        db.there = [orders.clone()]
-        let recovered = run(db, .Create, 1)
-        assert recovered.result == "ok" && chosen(db, recovered.output)
-        assert recovered.calls == ["GET $A/d1/database/orders", "POST $A/d1/database", "GET $A/d1/database/orders"]
-        db.empty = [orders]
-        assert run(db, .Create).result == "Refused"
-        db.empty = [refused("GET $A/d1/database/orders", 404, 7404), refused("POST $A/d1/database", 409, 7502)]
-        assert run(db, .Create).result == "Refused"
-        db.empty = [ok("GET $A/d1/database/orders", r#"{"name":"other","uuid":"orders"}"#), ok("POST $A/d1/database", r#"{"uuid":"db1"}"#)]
-        assert run(db, .Create).result == "ok"
-        db.there = [refused("GET $A/d1/database/db1", 404, 7003)]
-        assert run(db, .Read).result == "Refused"
-        db.there = [refused("GET $A/d1/database/db1", 404, 7404), refused("DELETE $A/d1/database/db1", 404, 7404)]
-        assert run(db, .Read).result == "NotFound"
-        assert run(db, .Delete).result == "ok"
-    }
+test "D1 database answers" {
+    let get = "GET $A/d1/database/orders"
+    let post = "POST $A/d1/database"
+    let absent = refused(get, 404, 7404)
+    let orders = ok(get, r#"{"uuid":"db1","name":"orders"}"#)
+    let other = ok(get, r#"{"name":"other","uuid":"orders"}"#)
+    check_cases("D1 database", [
+        Case { op: .Create, replies: [orders.clone()], result: "Refused" },
+        Case { op: .Create, replies: [absent.clone(), refused(post, 409, 7502)], result: "Refused" },
+        Case { op: .Create, replies: [other, ok(post, r#"{"uuid":"db1"}"#)], result: "ok" },
+        Case { op: .Create, replies: [absent.clone(), lost(post), absent, refused(get, 502, 0), orders], result: "ok" },
+        Case { op: .Create, replies: [refused(get, 404, 10013)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/d1/database/db1", 404, 7003)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/d1/database/db1", 404, 7404)], result: "NotFound" },
+        Case { op: .Delete, replies: [refused("DELETE $A/d1/database/db1", 404, 7404)], result: "ok" },
+    ])
 }
 
-test "a queue consumer recovers a lost POST but refuses an occupied queue" {
-    provide { std.sys.MemFs } {
-        let s = scenario("queue consumer")
-        let path = "$A/queues/q1/consumers"
-        let existing = ok("GET $path", r#"[{"consumer_id":"c1"}]"#)
-        s.there = [existing.clone()]
-        let recovered = run(s, .Create, 1)
-        assert recovered.result == "ok" && chosen(s, recovered.output)
-        assert recovered.calls == ["GET $path", "POST $path", "GET $path"]
-        s.empty = [existing]
-        assert run(s, .Create).result == "Refused"
-        s.empty = [ok("GET $path", "[]"), refused("POST $path", 400, 11004)]
-        assert run(s, .Create).result == "Refused"
-        for code in [11000u64, 11006u64] {
-            s.there = [refused("GET $path/c1", 404, code), refused("DELETE $path/c1", 404, code)]
-            assert run(s, .Read).result == "NotFound"
-            assert run(s, .Delete).result == "ok"
-        }
+test "Queue consumer answers" {
+    let path = "$A/queues/q1/consumers"
+    let get = "GET $path"
+    let post = "POST $path"
+    let free = ok(get, "[]")
+    let worker = r#"{"consumer_id":"c1","type":"worker","script":"w"}"#
+    let pull = r#"{"consumer_id":"c2","type":"http_pull"}"#
+    let existing = ok(get, "[$worker]")
+    let cases: Vec<Case> = [
+        Case { op: .Create, replies: [free.clone(), lost(post), free.clone(), existing.clone()], result: "ok" },
+        Case { op: .Create, replies: [existing], result: "Refused" },
+        Case { op: .Create, replies: [ok(get, "[$pull]")], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(post, 400, 11004)], result: "Refused" },
+    ]
+    for other in ["[$pull]", "[$worker,$pull]", r#"[{"consumer_id":"c3","type":"worker","script":"other"}]"#] {
+        let replies: Vec<Route> = [free.clone(), lost(post)]
+        for _ in 0..5 { replies.push(ok(get, other)) }
+        cases.push(Case { op: .Create, replies, result: "Unknown" })
     }
+    for code in [11000u64, 11006u64] {
+        cases.push(Case { op: .Read, replies: [refused("$get/c1", 404, code)], result: "NotFound" })
+        cases.push(Case { op: .Delete, replies: [refused("DELETE $path/c1", 404, code)], result: "ok" })
+    }
+    check_cases("queue consumer", cases)
 }
 
 test "Worker reads only the serving version and reports a failed read" {
@@ -627,4 +641,179 @@ test "Worker reads only the serving version and reports a failed read" {
         assert broken.result == "Unknown"
         assert broken.message == "no answer"
     }
+}
+
+priv struct Case {
+    priv op: Op
+    priv replies: Vec<Route>
+    priv result: str
+}
+
+priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
+    let s = scenario(name)
+    provide { std.sys.MemFs } {
+        for c in cases {
+            let ran = run(s, c.op, std.u64.MAX, .NoAnswer, c.replies)
+            let expected = std.text.join([r.route.clone() for r in c.replies], ", ")
+            let label = "$name $expected (${c.result})"
+            std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
+            std.test.assert_eq("$label ${ran.message}", ran.result, c.result)
+            if (c.op == .Create || c.op == .Find) && c.result == "ok" { assert chosen(s, ran.output) }
+        }
+    }
+}
+
+test "KV key answers" {
+    let keys = "GET $A/storage/kv/namespaces/n1/keys?prefix=k"
+    let value = "$A/storage/kv/namespaces/n1/values/k"
+    let first = raw(keys, r#"{"success":true,"result":[],"result_info":{"cursor":"next"}}"#)
+    let taken = ok("$keys&cursor=next", r#"[{"name":"k"}]"#)
+    let free = raw(keys, r#"{"success":true,"result":[{"name":"k-old"}],"result_info":{"cursor":""}}"#)
+    for name in ["KV value", "KV JSON value"] {
+        check_cases(name, [
+            Case { op: .Create, replies: [ok(keys, "null")], result: "Refused" },
+            Case { op: .Create, replies: [ok(keys, "[]")], result: "Refused" },
+            Case { op: .Create, replies: [free.clone(), refused("PUT $value", 429, 971), ok(keys, r#"[{"name":"k"}]"#)], result: "Refused" },
+            Case { op: .Create, replies: [first.clone(), taken.clone()], result: "Refused" },
+            Case { op: .Create, replies: [free.clone(), ok("PUT $value", "{}"), refused("GET $value", 404, 10009),
+                raw("GET $value", "old"), scenario(name).there[0].clone()], result: "ok" },
+        ])
+    }
+}
+
+test "R2 lifecycle rule answers" {
+    let get = "GET $B/lifecycle"
+    let put = "PUT $B/lifecycle"
+    let empty = ok(get, r#"{"rules":[]}"#)
+    let mine = scenario("R2 lifecycle rule").there[0].clone()
+    let lag = refused(put, 404, 10006)
+    let other = r#"{"id":"other","enabled":false,"conditions":{}}"#
+    let changed = ok(get, "{\"rules\":[$other]}")
+    let rule = r#"{"id":"mine","enabled":true,"conditions":{},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}"#
+    let save = ok(put, "{}")
+    save.sent = .Some("{\"rules\":[$other,$rule]}")
+    check_cases("R2 lifecycle rule", [
+        Case { op: .Create, replies: [ok(get, "{}")], result: "Refused" },
+        Case { op: .Update, replies: [ok(get, r#"{"rules":null}"#)], result: "Refused" },
+        Case { op: .Create, replies: [empty.clone(), lag.clone(), mine.clone()], result: "Refused" },
+        Case { op: .Update, replies: [empty, lag.clone(), changed, save], result: "ok" },
+        Case { op: .Delete, replies: [mine.clone(), refused(put, 429, 971), ok(get, r#"{"rules":[]}"#)], result: "ok" },
+        Case { op: .Delete, replies: [mine, lag], result: "NotFound" },
+    ])
+}
+
+priv fn lost(route: str) -> Route {
+    Route { route: route.clone(), status: 0, body: "" }
+}
+
+test "Worker answers" {
+    let calls = scenario("Worker").there
+    let settings = calls[0].clone()
+    let deployed = calls[1].clone()
+    let version = calls[2].clone()
+    let namespaces = ok("GET $A/workers/durable_objects/namespaces?page=1&per_page=1000", "[]")
+    let create = ok("POST $A/workers/workers", "{}")
+    let upload = "POST $A/workers/workers/w/versions?deploy=true"
+    let throttled = raw(upload, r#"{"success":false,"errors":[{"code":10068,"message":"no"},{"code":971,"message":"Please wait"}]}"#)
+    check_cases("Worker", [
+        Case {
+            op: .Create,
+            replies: [namespaces.clone(), create.clone(), throttled.clone(), ok(upload, r#"{"id":"v1"}"#), settings.clone(), deployed.clone(), version.clone()],
+            result: "ok",
+        },
+        Case { op: .Create, replies: [namespaces, create, throttled, refused(upload, 400, 10068)], result: "Unknown" },
+        Case { op: .Read, replies: [settings.clone(), refused(deployed.route, 404, 10007)], result: "Refused" },
+        Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10007)], result: "Refused" },
+        Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10071), version.clone()], result: "ok" },
+        Case { op: .Read, replies: [refused(settings.route, 404, 10007), deployed.clone()], result: "NotFound" },
+        Case { op: .Delete, replies: [refused("DELETE $A/workers/workers/w", 404, 10071)], result: "Refused" },
+    ])
+}
+
+test "R2 bucket answers" {
+    let post = "POST $A/r2/buckets"
+    let absent = refused("GET $B", 404, 10006)
+    let exhausted: Vec<Route> = [absent.clone()]
+    for _ in 0..TRIES { exhausted.push(refused(post, 500, 971)) }
+    check_cases("R2 bucket", [
+        Case { op: .Create, replies: exhausted, result: "Refused" },
+        Case { op: .Create, replies: [ok("GET $B", r#"{"name":"b"}"#)], result: "Refused" },
+        Case { op: .Create, replies: [refused("GET $B", 404, 10053)], result: "Refused" },
+        Case { op: .Create, replies: [absent.clone(), refused(post, 409, 10004)], result: "Refused" },
+        Case { op: .Create, replies: [absent, lost(post)], result: "Unknown" },
+        Case { op: .Delete, replies: [refused("DELETE $B", 409, 10008)], result: "Refused" },
+    ])
+}
+
+test "Vectorize index answers" {
+    let path = "$A/vectorize/v2/indexes"
+    let get = "GET $path/v"
+    check_cases("vectorize index", [
+        Case { op: .Read, replies: [refused(get, 410, 3005)], result: "NotFound" },
+        Case { op: .Read, replies: [refused(get, 404, 7404)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 404, 3000), refused("POST $path", 409, 3002)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 502, 10001)], result: "Refused" },
+        Case { op: .Create, replies: [refused(get, 410, 3005), refused("POST $path", 500, 10001)], result: "Unknown" },
+    ])
+}
+
+test "Cloudflare queue answers" {
+    let list = "GET $A/queues?name=q"
+    let post = "POST $A/queues"
+    let found = ok(list, r#"[{"queue_name":"q","queue_id":"q1"}]"#)
+    check_cases("queue", [
+        Case { op: .Create, replies: [found.clone()], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), refused(post, 409, 11009)], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), lost(post), ok(list, "[]"), found], result: "ok" },
+        Case { op: .Delete, replies: [refused("DELETE $A/queues/q1", 400, 11005)], result: "Refused" },
+        Case { op: .Read, replies: [refused("GET $A/queues/q1", 404, 11006)], result: "Refused" },
+    ])
+}
+
+test "KV namespace answers" {
+    let path = "$A/storage/kv/namespaces"
+    let list = "GET $path?page=1&per_page=1000&order=id&direction=asc"
+    let found = ok(list, r#"[{"title":"t","id":"n1"}]"#)
+    check_cases("KV namespace", [
+        Case { op: .Create, replies: [found.clone()], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), refused("POST $path", 400, 10014)], result: "Refused" },
+        Case { op: .Create, replies: [ok(list, "[]"), lost("POST $path"), lost(list), ok(list, "[]"), found], result: "ok" },
+        Case { op: .Delete, replies: [refused("DELETE $path/n1", 404, 10009)], result: "Refused" },
+    ])
+}
+
+test "Container application answers" {
+    let ns = "GET $A/workers/durable_objects/namespaces"
+    let preview = ok("$ns?page=1&per_page=1000", r#"[{"id":"p","script":"w","class":"C","preview":{}}]"#)
+    let live = r#"[{"id":"n","script":"w","class":"C"}]"#
+    let first = ok("$ns?page=1&per_page=1000", live)
+    let second = ok("$ns?page=2&per_page=1000", live)
+    let path = "$A/containers/applications"
+    let list = "GET $path?name=app"
+    let post = "POST $path"
+    let stale = r#"{"id":"stale","name":"other","durable_objects":{"namespace_id":"n"}}"#
+    let other = r#"{"id":"other","name":"app","durable_objects":{"namespace_id":"p"}}"#
+    let app = r#"{"id":"c1","name":"app","durable_objects":{"namespace_id":"n"}}"#
+    check_cases("container application", [
+        Case { op: .Find, replies: [preview, second, ok(list, "[$stale,$other,$app]")], result: "ok" },
+        Case { op: .Find, replies: [first.clone(), ok(list, "[$other,$stale]")], result: "NotFound" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1608)], result: "Refused" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1602)], result: "Refused" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1606), ok(post, app)], result: "ok" },
+        Case { op: .Create, replies: [first, refused(post, 500, 1000)], result: "Unknown" },
+        Case { op: .Delete, replies: [refused("DELETE $path/c1", 404, 1609)], result: "ok" },
+    ])
+}
+
+test "R2 bucket lock answers" {
+    let get = "GET $B/lock"
+    let put = "PUT $B/lock"
+    let free = ok(get, r#"{"rules":[]}"#)
+    let locked = scenario("R2 bucket lock").there[0].clone()
+    check_cases("R2 bucket lock", [
+        Case { op: .Create, replies: [free.clone(), refused(put, 429, 971), locked.clone()], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 404, 10006), locked], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 500, 10001)], result: "Unknown" },
+        Case { op: .Create, replies: [free.clone(), refused(put, 200, 971), free, ok(put, "{}")], result: "ok" },
+    ])
 }

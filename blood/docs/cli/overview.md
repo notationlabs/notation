@@ -135,7 +135,7 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |
 | Dashboard | Serves the local inspection UI |
 
-The CLI looks for `node_modules/.bin/notation` in the folder of `package.blood`. If the packages are somewhere else, set `typescript_cli` in `notation.App`.
+The CLI looks for `node_modules/.bin/notation` in the folder of `package.blood` or `notation.config.ts`, and then in the folders above it. If the packages are somewhere else, set `typescript_cli` in `notation.App`.
 
 ## Output formatting
 

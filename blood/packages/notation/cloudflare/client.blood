@@ -129,45 +129,58 @@ pub struct Failure {
     pub code: str
 }
 
-/// The codes, with the status 404, that mean the resource isn't there. Other
-/// codes with this status mean that something else is missing, such as a tail
-/// Worker.
-priv fn is_missing(code: str) -> bool {
-    let codes: Vec<str> = [
-        // A KV key and a KV namespace.
-        "10009", "10013",
-        // A queue, a consumer or a D1 database.
-        "11000", "11006", "7404",
-        // A DNS record, an Artifacts namespace or repository, and a Vectorize index.
-        "81044", "10200", "3000",
-        // An R2 bucket and a custom domain.
-        "10006", "10053",
-        // A Worker and a version.
-        "10007", "10071",
-        // A Secrets Store, or a secret in it.
-        "1001",
-        // An API token.
-        "1003",
-        // A container application or private registry.
-        "1609", "1701",
-    ]
-    codes.contains(code)
+/// Cloudflare reuses error codes. A missing child (a KV key, for example)
+/// says nothing about whether its parent still exists.
+priv fn is_missing(path: str, code: str) -> bool {
+    let parts = path.split("/")
+    // /accounts/{id}/... or /zones/{id}/...
+    if parts.len() < 5 { return false }
+    let api = parts[3]
+    let resource = parts[4]
+    match code {
+        "10009" => api == "storage" && resource == "kv" && parts.len() == 9 && parts[7] == "values",
+        "10013" => api == "storage" && resource == "kv" && parts.len() >= 7 && parts[5] == "namespaces",
+        "11000" => api == "queues",
+        "11006" => api == "queues" && parts.len() == 7 && parts[5] == "consumers",
+        "7404" => api == "d1" && resource == "database" && parts.len() == 6,
+        "81044" => api == "dns_records",
+        "10200" => api == "workflows" || (api == "artifacts" && resource == "namespaces"),
+        "3000" => api == "vectorize" && resource == "v2" && parts.len() >= 7 && parts[5] == "indexes",
+        "10006" => api == "r2" && resource == "buckets" && parts.len() >= 6,
+        "10053" => api == "r2" && resource == "buckets" && parts.len() == 9 && parts[7] == "custom",
+        "10007" => api == "workers" && (resource == "workers" || resource == "scripts"),
+        "10071" => api == "workers" && parts.len() == 8 && parts[6] == "versions",
+        "1001" => api == "secrets_store" && resource == "stores",
+        "1003" => api == "tokens",
+        "1609" => api == "containers" && resource == "applications",
+        "1701" => api == "containers" && resource == "registries",
+        _ => false,
+    }
 }
 
-/// Whether the same call can succeed later. Cloudflare can report a rate limit
-/// with any status, even 200.
-priv fn can_try_later(call: Call, status: u64, code: str, message: str) -> bool {
-    let text = std.text.lower(message)
-    let limited = status == 429
-        || code == "971"
-        || text.contains("rate limit")
-        || text.contains("ratelimit")
-        || text.contains("throttling your request")
-        || text.contains("throttled your request")
+/// Any error in a failed response can report a throttle, even on HTTP 200.
+priv fn rate_limit(json: std.json.Value) -> Option<str> {
+    for error in notation.items(notation.at(json, "errors")) {
+        let code = error_code(error)
+        let message = notation.at(error, "message").as_str() ?? ""
+        let text = std.text.lower(message)
+        if code == "971"
+            || text.contains("rate limit")
+            || text.contains("ratelimit")
+            || text.contains("throttling your request")
+            || text.contains("throttled your request") {
+            if message.is_empty() { return .Some("Cloudflare error $code") }
+            return .Some(if code.is_empty() { message } else { "$message ($code)" })
+        }
+    }
+    .None
+}
+
+priv fn can_try_later(call: Call, status: u64, code: str) -> bool {
     // R2 blocks the name of a deleted bucket for 60 seconds.
     let blocked = status == 409 && code == "10073"
     let activating = call.path.contains("/artifacts/namespaces") && (code == "10302" || code == "10305" || code == "10306")
-    limited || blocked || activating || (status == 503 && call.method == "GET")
+    blocked || activating || (status == 503 && call.method == "GET")
 }
 
 const TRIES: u64 = 30
@@ -179,48 +192,65 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
     let tries: u64 = 0
     while true {
         tries += 1
-        let answer = Client.send(call) catch {
-            fault => fail Failure { fault, code: "" },
-        }
-        let good = answer.status >= 200 && answer.status < 300
-        if good && call.raw {
-            return .Str(answer.body.clone())
-        }
-        let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
-        if good && notation.at(json, "success").as_bool() != .Some(false) {
-            return json
-        }
-        let (code, reason) = error_of(json, answer.status)
-        if can_try_later(call, answer.status, code, reason) && tries < TRIES {
-            let seconds = answer.retry_after ?? 5
-            Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
-            continue
-        }
-        if answer.status == 403 && call.path.starts_with("/zones/") && call.path.contains("/workers/routes") {
-            fail Failure { code, fault: .Refused("Cloudflare refused access to the Workers routes. Check the zone ID and give CLOUDFLARE_API_TOKEN Workers Routes: Edit for that zone.") }
-        }
-        let place = call.path.split("?")[0].clone()
-        let end = if code.is_empty() { "" } else { " ($code)" }
-        if answer.status == 401 || answer.status == 403 {
-            let detail = if code.is_empty() { "" } else { ", code $code" }
-            let said = if code.is_empty() { "" } else { " and said \"$reason\"" }
-            fail Failure {
-                code,
-                fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail)$said. Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
-            }
-        }
-        let message = "${call.method} $place: $reason$end"
-        let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
-        let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(code)) {
-            .NotFound(message)
-        } else if answer.status >= 500 {
-            .Unknown(message)
-        } else {
-            .Refused(message)
-        }
-        fail Failure { fault, code }
+        if once(call, tries < TRIES)? is .Some(page) { return page }
     }
     .Null
+}
+
+/// Returns None after waiting for a retry. A caller whose write depends on a
+/// previous read must repeat the read before sending another write.
+pub fn once(call: Call, retry: bool) -> Option<std.json.Value> needs { Client } fails { Failure } {
+    let answer = Client.send(call) catch {
+        fault => fail Failure { fault, code: "" },
+    }
+    let good = answer.status >= 200 && answer.status < 300
+    if good && call.raw {
+        return .Some(.Str(answer.body.clone()))
+    }
+    let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
+    if good && notation.at(json, "success").as_bool() != .Some(false) {
+        return .Some(json)
+    }
+    let (code, reason) = error_of(json, answer.status)
+    let limit = rate_limit(json)
+    let limited = answer.status == 429 || limit.is_some()
+    if retry && (limited || can_try_later(call, answer.status, code)) {
+        let seconds = answer.retry_after ?? 5
+        Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
+        return .None
+    }
+    if limited {
+        let detail = limit ?? "HTTP 429"
+        fail Failure { code: "", fault: .Refused("Cloudflare rate limited ${call.method} ${call.path.split("?")[0]}: $detail") }
+    }
+    if answer.status == 403 && call.path.starts_with("/zones/") && call.path.contains("/workers/routes") {
+        fail Failure { code, fault: .Refused("Cloudflare refused access to the Workers routes. Check the zone ID and give CLOUDFLARE_API_TOKEN Workers Routes: Edit for that zone.") }
+    }
+    let place = call.path.split("?")[0].clone()
+    let end = if code.is_empty() { "" } else { " ($code)" }
+    if answer.status == 401 || answer.status == 403 {
+        let detail = if code.is_empty() { "" } else { ", code $code" }
+        let said = if code.is_empty() { "" } else { " and said \"$reason\"" }
+        fail Failure {
+            code,
+            fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail)$said. Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
+        }
+    }
+    let message = "${call.method} $place: $reason$end"
+    let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
+    let fault: notation.Fault = if gone || (answer.status == 404 && is_missing(place, code)) {
+        .NotFound(message)
+    } else if answer.status >= 500 {
+        .Unknown(message)
+    } else {
+        .Refused(message)
+    }
+    fail Failure { fault, code }
+}
+
+priv fn error_code(error: std.json.Value) -> str {
+    let code = notation.at(error, "code")
+    if code.is_null() { "" } else { code.as_str() ?? code.encode() }
 }
 
 /// The code and the message of the first error in an answer.
@@ -229,8 +259,7 @@ priv fn error_of(json: std.json.Value, status: u64) -> (str, str) {
     if errors.is_empty() {
         return ("", "HTTP $status")
     }
-    let code = notation.at(errors[0], "code")
-    let text = if code.is_null() { "" } else { code.as_str() ?? code.encode() }
+    let text = error_code(errors[0])
     let message = notation.at(errors[0], "message").as_str() ?? "HTTP $status"
     if text == "12130" {
         let reasons: Vec<str> = []

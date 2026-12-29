@@ -1,5 +1,9 @@
 namespace notation.cli
 
+priv fn local_database() -> str needs { std.sys.Env } {
+    std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
+}
+
 /// Stops a command whose shared store has no records of the deployment while
 /// the database of this machine has some. A deploy would create every resource
 /// again, and a destroy would leave them all behind. If both have records, one
@@ -17,13 +21,14 @@ priv fn check_local_copy(deployment: str, database: str) needs {
         std.sys.Stdio.eprintln("Warning: $deployment has records in the shared store, and $resources in the local database $database. This command uses only the shared store.")
         return
     }
+    let stage = deployment.split(":")[1]
     fail EngineError {
         message: """
 The shared store has no records of $deployment, but the local database $database has $resources. A deploy to the shared store would create them again, and a destroy would leave them behind.
 Notation can't move records to a shared store yet. You can do one of these:
 - To keep the resources, remove the shared store from the config of the app and go on with the local database.
-- To start again in the shared store, remove it from the config, run notation destroy --live, add it again and deploy. This deletes the resources and their data.
-- If the resources no longer exist, move the database file to another folder. It can have records of other stages too.
+- To start again in the shared store, remove it from the config, run notation destroy --live --stage $stage, add it again and deploy. This deletes the resources and their data.
+- Only move the database file aside if none of its stages still manage live resources.
 """.trim(),
     }
 }

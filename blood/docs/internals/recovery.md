@@ -1,6 +1,6 @@
 # Recovery
 
-Notation Deploy recovers interrupted deployments from persisted `Record` fields rather than a separate workflow journal. Before repeating any mutation, the engine inspects `lastOperation`, recorded keys, `params`, `pendingUpdate`, `needsRead`, and `retired` across `blood/packages/cli/create.blood`, `delete.blood`, `engine.blood`, and `sweep.blood`.
+Notation Deploy recovers interrupted deployments from persisted `Record` fields rather than a separate workflow journal. Before repeating any mutation, the engine inspects `lastOperation`, recorded keys, `params`, `pendingUpdate`, `pendingDelete`, `needsRead`, and `retired` across `blood/packages/cli/create.blood`, `delete.blood`, `engine.blood`, and `sweep.blood`.
 
 ```mermaid [create recovery flow]
 sequenceDiagram
@@ -67,6 +67,12 @@ Graph providers delegate observation to `op: "observe"`, returning observed `par
 - **Retired deduplication** – Drops any `retired` entry whose key matches the recovered output via `Retired.has_key()`.
 
 On a hard refusal (`Fault.Refused` or a failed `FrontEnd.write_file()`), `restore()` writes back `prior` or removes the record when none existed. On `Fault.Unknown` or post-create validation failures, the record stays in state with its key intact.
+
+## Interrupted deletes
+
+Before deleting a current instance that the provider can read, the engine saves `pendingDelete: true`. The process can stop after the provider deletes the instance and before the engine removes the record.
+
+If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
 
 ## Pending updates and unfinished reads
 

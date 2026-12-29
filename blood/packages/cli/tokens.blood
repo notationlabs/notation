@@ -338,11 +338,25 @@ priv fn plan_rotations(
     }
 }
 
+/// A rotation here would invalidate consumers that already had their turn.
+priv fn check_repair_values(
+    id: str, params: Map<str, std.json.Value>, previous: Map<str, std.json.Value>,
+) needs { State, Credentials } fails { EngineError } {
+    for ref in tokens_needed(params, previous) {
+        let producer = State.record(ref.id)? ?? fail EngineError { message: "No credential producer ${ref.id}" }
+        if producer.category != "credential-source" && !Credentials.held(producer.output.get_cloned(ref.name) ?? .Null) {
+            fail EngineError {
+                message: "Cannot refresh $id. Rotating ${ref.id}.${ref.name} now could revoke a value already in use. Deploy again.",
+            }
+        }
+    }
+}
+
 /// A later drift read can make a token roll after an earlier consumer
 /// has finished. Bring those consumers up to date even when the write
-/// that needed the rotation failed. That can change their outputs, or delete
-/// what blocks a replacement, so everything that depends on them follows.
-priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fails { EngineError } {
+/// that needed the rotation failed. Refreshes can change outputs, so their
+/// readers follow in the same dependency order as the original jobs.
+priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) needs { Tools } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
     let versions: Map<str, std.json.Value> = Map.new()
@@ -359,8 +373,15 @@ priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fail
         return
     }
     let refreshed: Set<str> = Set.new()
+    let failed: Set<u64> = Set.new()
     for i in 0..units.len() {
         if !(result.results[i] is .Done) && !(result.results[i] is .Restored(_)) {
+            continue
+        }
+        let blocked = [jobs[n].id.clone() for n in jobs[i].required if failed.contains(n)]
+        if !blocked.is_empty() {
+            result.results[i] = .Blocked(std.text.join(blocked, ", "))
+            let _ = failed.insert(i)
             continue
         }
         for id in units[i].members {
@@ -370,12 +391,16 @@ priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fail
                 if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
                     continue
                 }
+                let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, .Repair)?
                 let _ = refreshed.insert(id.clone())
-                let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, false, false)?
             } catch {
                 PlanError { message } => result.results[i] = .Failed(message),
                 EngineError { message, stop: false } => result.results[i] = .Failed(message),
                 _ => ?,
+            }
+            if result.results[i] is .Failed(_) {
+                let _ = failed.insert(i)
+                break
             }
         }
     }

@@ -1,9 +1,9 @@
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout } from "node:timers/promises";
 import { describe, expect, inject, test, vi } from "vitest";
 import { expectSettled, recordedInventory } from "./helpers/checks";
 import { Project } from "./helpers/project";
+import { during } from "./helpers/sleep";
 
 /** Starts watch on an app whose code is the file `app.txt`. */
 async function watching(project: Project) {
@@ -56,7 +56,7 @@ describe.concurrent("watch", () => {
     await using watch = await watching(project);
     await deployed(project, 30);
     await project.write("app.txt", "twice");
-    await setTimeout(1500);
+    await watch.waitForOutput("Fix the error and save a change to retry");
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
@@ -70,10 +70,12 @@ describe.concurrent("watch", () => {
   test("Ctrl-C in a deploy records the running calls and ends the watch", async () => {
     await using project = await Project.create();
     const { cloud } = project;
-    cloud.delay = 500;
+    const pause = cloud.stall((request) => request.writes, 2);
     await using watch = await watching(project);
-    await vi.waitUntil(() => cloud.writes.length >= 2, { timeout: 20_000 });
+    await during(watch, pause.reached);
     watch.signal("SIGINT");
+    await watch.waitForOutput("Stopping when the running cloud calls finish");
+    pause.resume();
     expect((await watch.done).code).toBe(130);
     expect(project.holder()).toBeNull();
     expect(recordedInventory(project.records())).toEqual(cloud.inventory());

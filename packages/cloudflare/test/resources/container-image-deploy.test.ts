@@ -190,7 +190,7 @@ beforeEach(() => {
   writeFileSync(path.join(root, "sandbox/server.js"), "console.log(1)\n");
   runtime = new NodeDurableRuntime({
     deployment: { app: "shop", stage: "dev" },
-    databasePath: path.join(root, "workflows.db"),
+    databasePath: ":memory:",
   });
   pushed = new Map();
   application = undefined;

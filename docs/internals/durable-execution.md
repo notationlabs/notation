@@ -13,7 +13,7 @@ Before acquiring the deployment hold, `deploy` runs two checks:
 - **Dependency presence** – `assertDependenciesPresent(opts.resources)` verifies that every dependency is in the deployment or already has an output.
 - **Cached validation** – `step.run("notation:validate", ...)` runs `checkOverrides` and `validateKnownParams` once. Later deliveries of the execution replay the step, so they skip re-running `deriveParams`, re-checking `rejectChange` or `assertOrphanDeleteAllowed`, and re-collecting `UnobtainableCredentialError`.
 
-Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It finishes the reads of `~state` targets whose record has `needsRead` (see [Recovery](./recovery.md#unfinished-reads)). It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), runs the [apply graph](#apply-graph), and finishes with the [cleanup graph](#cleanup-graph). A failure in the apply graph throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
+Inside `withDeploymentHold`, `deploy` re-checks `opts.overrides` under `notation:overrides` against any prior holder's state. It finishes the reads of `~state` targets whose record has `needsRead` or `pendingDelete` (see [Recovery](./recovery.md#unfinished-reads)). It snapshots `~state` targets once under `notation:recorded-outputs` via `readRecordedOutputs`, calls `prefetchSources` with those outputs in the `notation:prefetch` step until that step has once succeeded, or at the first source `read` or `loadCredential` that runs in a delivery that replays the step (see [Secrets Engine](./secrets-engine.md#source-prefetching)), runs the [apply graph](#apply-graph), and finishes with the [cleanup graph](#cleanup-graph). A failure in the apply graph throws before the cleanup graph, so orphans and retired instances stay until a deploy succeeds. A dependent that the failed deploy did not move then keeps working against the retired instance that it still uses.
 
 ### Apply Graph
 
@@ -194,7 +194,7 @@ Plan follows the same nodes. When it plans a consumer again for a late rotation,
 | :--- | :--- |
 | An update, or a create after a replace, is running | The outputs from before it |
 | The operation or its read fails | The outputs from before it. The record gets the incomplete outputs, with `needsRead` |
-| A refresh or a repair finds a record with `needsRead`, from an earlier delivery | The outputs from before it, until `finishRead` has every output |
+| A refresh or a repair finds a record with `needsRead` or `pendingDelete`, from an earlier delivery | The outputs from before it, until `finishRead` has every output |
 | A refresh or a repair takes over a resource, and the read lacks a required output | The outputs from before it. The node fails, and the next deploy reads or updates the resource. In an `apply` node, deploy goes on with the takeover, as no other resource reads the outputs yet |
 | The first node of a placeholder keeps it, and its record lacks a required output | The outputs of a new read (`recoverOutputs`), as the other members read them before the second node runs |
 
@@ -361,7 +361,7 @@ Top-level workflow steps use the `notation:` prefix:
 | `notation:providers:<package>:emit` | Provider package load failure warning |
 | `notation:validate` | Pre-hold overrides and known-param check |
 | `notation:overrides` | Post-hold override re-validation |
-| `notation:unfinished-reads` | Which `~state` targets have a record with `needsRead` |
+| `notation:unfinished-reads` | Which `~state` targets have a record with `needsRead` or `pendingDelete` |
 | `notation:unfinished:<id>:*` | The read of such a target |
 | `notation:recorded-outputs` | Initial `~state` reference snapshot |
 | `notation:hold:inspect:<n>` | Read of the hold record in acquire attempt `<n>` |
@@ -438,6 +438,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>` | Conditional create or update |
 | `state:persist:<id>:creating` | Pre-create `"creating"` record write |
 | `state:persist:<id>:created` | Key and sent params of a create that the provider answered, with `needsRead`, before the read |
+| `state:persist:<id>:deleting` | `pendingDelete` before deleting a readable current instance |
 | `state:persist:<id>:updating` | `pendingUpdate`, before an update |
 | `state:persist:<id>:observed` | Outputs of a read that an earlier deploy did not finish |
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |

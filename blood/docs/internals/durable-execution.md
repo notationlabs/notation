@@ -73,7 +73,7 @@ When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared
 
 Provider errors and `PlanError` return `Failed`, allowing independent branches to finish. State-store failures and lost leases set `EngineError.stop` to true, returning `Stopped` so Deploy stops issuing cloud mutations it cannot record.
 
-After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
+After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. A failed refresh blocks its readers. A repair that would rotate another credential stops and asks for another deploy. When a replacement deletes a blocking dependent, its turn in the repair pass recreates it. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
 
 ## State snapshots and single-resource apply
 
@@ -89,6 +89,6 @@ Each call to `apply()` in `engine.blood` reconciles one resource through a loop:
 | Placeholder guard | Returns early on `Noop` or `Update` during pass one; rejects replace or recreate on pass two |
 | Metadata sync | Backfills missing outputs on `Noop` and writes the record if `depends_on`, `provider`, or `group` changed |
 
-On a `DeleteFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
+On a `CreateFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
 
 When `cleanup()` runs at the end of `deploy_locked()` or `destroy_locked()`, it filters out kept unregistered orphans, logs `reconciler.orphan-deletion.skipped` with their kept dependencies, builds `delete_jobs()`, and executes them through the same `run_jobs()` scheduler.

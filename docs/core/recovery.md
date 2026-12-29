@@ -23,6 +23,7 @@ The new run reads state, not the old run's checkpoints:
 | :--- | :--- |
 | Resources that finished | Reads their state records and skips them when they match the code |
 | A create that was in progress | Reads the saved physical name and takes over the live resource (see [Unfinished creates](#unfinished-creates)) |
+| An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
 | Credentials | Reloads credential sources, and rotates rotatable credentials if a consumer needs them, because plaintext secrets are only kept in memory |
 | The deployment hold | Takes it at once after Ctrl-C, or within 60 seconds after a crash (see [Deployment holds](#deployment-holds)) |
 

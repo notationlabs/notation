@@ -109,6 +109,30 @@ describe("R2BucketLockConfiguration", () => {
     expect(jurisdictions).toEqual(["eu", "eu"]);
   });
 
+  it("checks again after a throttled PUT before replacing lock rules", async () => {
+    const limited = fail(429, 971);
+    limited.headers.set("retry-after", "0");
+    mockResponses([noRules(), limited, ok({ rules: apiRules })]);
+
+    await expect(lock.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+    await expect(lock.create(params)).rejects.toThrow("already has lock rules");
+    expect(methods()).toEqual(["GET", "PUT", "GET"]);
+  });
+
+  it("leaves the outcome unknown after losing the PUT reply", async () => {
+    mockFetch(({ method }) => {
+      if (method === "GET") return noRules();
+      throw new Error("connection closed");
+    });
+
+    await expect(lock.create(params)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+    expect(methods()).toEqual(["GET", "PUT"]);
+  });
+
   it("doesn't replace rules that exist", async () => {
     mockResponses([ok({ rules: apiRules })]);
 
