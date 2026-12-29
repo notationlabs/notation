@@ -36,7 +36,8 @@ pub struct Store {
     priv url: str
     priv managed: bool
     priv deployment: str
-    /// The environment of `curl`, with the token.
+    priv token: notation.Secret
+    /// The environment of `curl`.
     priv env: Vec<str>
 }
 
@@ -149,19 +150,17 @@ priv fn close_session(move session: std.sync.Shared<std.sync.Mutex<Session>>) {
 }
 
 priv fn open_store(access: StateAccess, deployment: str, managed: bool) -> Store needs { std.sys.Env } {
-    let env: Vec<str> = []
-    for (name, value) in std.sys.Env.vars() {
-        if name != TOKEN_VARIABLE {
-            env.push("$name=$value")
-        }
-    }
-    env.push("$TOKEN_VARIABLE=${access.token.expose()}")
     Store {
         url: "${access.url}/${notation.cloudflare.percent(deployment)}",
         managed,
         deployment: deployment.clone(),
-        env,
+        token: access.token.clone(),
+        env: curl_environment(),
     }
+}
+
+priv fn curl_environment() -> Vec<str> needs { std.sys.Env } {
+    ["$name=$value" for (name, value) in std.sys.Env.vars()]
 }
 
 priv fn by_id(rows: Vec<Row>) -> Map<str, Row> {
@@ -244,7 +243,6 @@ priv fn refusal(deployment: str, id: str, reason: str) -> str {
 }
 
 priv struct StoreAnswer {
-    priv version: str = ""
     priv status: u64 = 0
     priv body: str = ""
     priv problem: str = ""
@@ -252,32 +250,40 @@ priv struct StoreAnswer {
     priv again: bool = false
 }
 
-const TOKEN_VARIABLE: str = "NOTATION_STATE_TOKEN"
-
-/// `curl` gets the token from its environment and the body from its input, so
-/// neither is in the list of processes. It doesn't follow a redirect.
 priv fn post(store: Store, body: str) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
-    store_request(store, .Some(body.clone()))?
+    let answer = call_store(store.url, store.token, store.env, [
+        "--request", "POST", "--header", "content-type: application/json", "--data-binary", "@-",
+        "--write-out", "\n%{http_code}",
+    ], body)?
+    if answer.status == 426 {
+        let upgrade = if store.managed {
+            "Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI."
+        } else {
+            "Ask the store operator to upgrade the coordinator after active deploys in all stages finish."
+        }
+        answer.problem = "The state store is too old for this version of Notation. $upgrade"
+    }
+    answer
 }
 
-priv fn store_request(store: Store, data: Option<str>) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
+/// `options` has to print the HTTP status on the last line. `curl` gets the
+/// token from its environment and the body from its input, so neither is in the
+/// list of processes. It doesn't follow a redirect.
+priv fn call_store(
+    url: str, token: notation.Secret, env: Vec<str>, options: Vec<str>, body: str,
+) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
     let args: Vec<str> = [
         // Leaves out `~/.curlrc`, which could print the token.
         "--disable",
         "--silent", "--show-error",
         "--connect-timeout", "5",
         "--max-time", "${ATTEMPT_MILLIS / 1000}",
-        "--variable", "%$TOKEN_VARIABLE",
-        "--expand-header", "authorization: Bearer {{$TOKEN_VARIABLE}}",
     ]
-    let body = data ?? ""
-    if data.is_some() {
-        args.append_move(["--request", "POST", "--header", "content-type: application/json", "--data-binary", "@-"])
-    }
-    args.push("--write-out")
-    args.push(if data.is_some() { "\n%{http_code}" } else { "\n%header{x-state-version}\n%{http_code}" })
-    args.push(store.url.clone())
-    let output = notation.run_curl(move args, body, .Some(store.env.clone())) catch {
+    let vars = env.clone()
+    notation.add_bearer(mut args, mut vars, token)
+    args.append_move(options.clone())
+    args.push(url.clone())
+    let output = notation.run_curl(move args, body, .Some(move vars)) catch {
         notation.Fault.Unknown(message) => return StoreAnswer { problem: message, again: true },
         fault => fail EngineError { stop: true, message: fault.message() },
     }
@@ -286,15 +292,11 @@ priv fn store_request(store: Store, data: Option<str>) -> StoreAnswer needs { st
     }
     let (text, last) = notation.split_last_line(output.stdout)
     let status = std.num.parse_u64(last) ?? 0
-    let (_, version) = notation.split_last_line(text)
     StoreAnswer {
         status,
-        version: if data.is_none() { version } else { "" },
         body: text,
         problem: match status {
             401 => "The state store refused the token. Check the URL and the token.",
-            426 if store.managed => "The state store is too old for this version of Notation. Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI.",
-            426 => "The state store is too old for this version of Notation. Ask the store operator to upgrade the coordinator after active deploys in all stages finish.",
             _ => "The state store answered with HTTP $status",
         },
         again: status >= 500 || status == 429,
