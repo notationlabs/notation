@@ -158,7 +158,10 @@ priv fn check_aws_stage(
     let keep = check_aws_target(check)?
     let target = AwsTarget { account_id: check.current.account_id.clone(), home: check.current.home.clone() }
     let is_saved = check.saved == .Some(target.clone())
-    AwsStage { save: if is_saved || !keep.is_empty() { .None } else { .Some(target) }, keep }
+    // After a partial destroy, only foreign ARNs may remain beside a
+    // confirmed record. Remember its location before removing any evidence.
+    let bind = keep.is_empty() || (check.saved.is_none() && !confirmed.is_empty())
+    AwsStage { save: if bind && !is_saved { .Some(target) } else { .None }, keep }
 }
 
 /// The error of a destroy that deleted one place of a split stage.

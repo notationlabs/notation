@@ -177,7 +177,10 @@ export async function checkAwsStage(
   const current = { accountId: await session.accountId(), region };
   const { keep } = checkAwsTarget({ ...check, current });
   const isSaved = saved && format(saved) === format(current);
-  return { keep, save: isSaved || keep.length > 0 ? null : current };
+  // A failed partial destroy can leave a confirmed record beside only
+  // foreign ARNs. Remember its location before removing any evidence.
+  const bind = !keep.length || (!saved && confirmed);
+  return { keep, save: bind && !isSaved ? current : null };
 }
 
 /** The error of a destroy that deleted one place of a split stage. */

@@ -129,6 +129,54 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.records()).toEqual([]);
   });
 
+  test("keeps a confirmed location if destroy fails after removing the local ARN", async () => {
+    await using project = await Project.create();
+    const clouds = addClouds(project);
+    await project.deploy(busAndQueues, ...flags);
+    forgetTarget(project);
+    for (const record of project.records()) {
+      if (record.type === "aws/eventBridge/EventBus") {
+        record.output = { Name: record.output.Name };
+      } else if (record.id.endsWith(":jobs")) {
+        const url = String(record.output.QueueUrl);
+        clouds.east.sqs.set(
+          url.replace("eu-west-2", "us-east-1"),
+          project.cloud.sqs.get(url)!,
+        );
+        project.cloud.sqs.delete(url);
+        record.output = JSON.parse(
+          JSON.stringify(record.output).replaceAll("eu-west-2", "us-east-1"),
+        );
+      }
+      project.setState(
+        "notation/resource-state",
+        `inventory%3Adev:${record.id}`,
+        record,
+      );
+    }
+    project.cloud.refuse = ({ name }) =>
+      name === "events DeleteEventBus"
+        ? { status: 403, body: "{}" }
+        : undefined;
+    const first = await run(project, "destroy", [
+      ...flags,
+      "--confirm-target",
+      west,
+    ]);
+    expect(first.code).toBe(1);
+    expect(project.records().map(({ id }) => id)).toEqual([
+      "eventbridge-bus:audit",
+      "sqs-queue:jobs",
+    ]);
+    project.cloud.refuse = undefined;
+    await run(project, "destroy", other, { env: inEast });
+    expect(project.records().map(({ id }) => id)).toEqual([
+      "eventbridge-bus:audit",
+    ]);
+    await project.destroy(bus, ...flags);
+    expect(project.cloud.buses.size).toBe(0);
+  });
+
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);
