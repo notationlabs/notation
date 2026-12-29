@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { PlanNode } from "@notation/core";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -58,6 +59,11 @@ export type Project = {
     command: "deploy" | "destroy" | string[],
     options?: { input?: string; env?: Record<string, string>; config?: string },
   ): Promise<string>;
+  /** The resources of the JSON plan, for `plan` with the given options. */
+  plan(
+    args?: string[],
+    options?: { env?: Record<string, string>; config?: string },
+  ): Promise<{ nodes: PlanNode[] }>;
   /** The names of the account's Workers that deploy created. */
   workerNames(): Promise<string[]>;
   /** The workers.dev URL of the Worker named `name`. */
@@ -103,7 +109,10 @@ export function useProject({
     },
     read: (file) => readFileSync(path.join(project.root, file), "utf8"),
     notation: async (command, options) => {
-      const args = typeof command === "string" ? [command] : command;
+      const args = typeof command === "string" ? [command] : [...command];
+      if (args[0] === "destroy" || (args[0] === "deploy" && state)) {
+        args.push("--yes");
+      }
       try {
         const run = promisify(execFile)(
           process.execPath,
@@ -133,6 +142,19 @@ export function useProject({
           },
         );
       }
+    },
+    plan: async (args = [], options) => {
+      const output = await project.notation(
+        ["plan", "--json", ...args],
+        options,
+      );
+      const events = output
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      return {
+        nodes: events.filter(({ event }) => event === "plan.resource"),
+      };
     },
     workerNames: () => scriptsWithPrefix(scope),
     url: (name) => `https://${name}.${project.subdomain}.workers.dev`,

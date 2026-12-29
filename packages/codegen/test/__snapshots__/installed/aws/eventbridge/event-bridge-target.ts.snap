@@ -123,6 +123,8 @@ export type EventBridgeTargetSchema = {
 const eventBridgeTarget = resource<EventBridgeTargetSchema>({
   type: "aws/eventbridge/EventBridgeTarget",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const eventBridgeTargetItems = {

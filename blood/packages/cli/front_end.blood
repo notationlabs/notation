@@ -220,7 +220,7 @@ pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy:
         request.insert("manifest", notation.value(graph))
         let answer = ask_program(program, notation.value(request))?
         let loaded = std.json.decode<Graph>(answer.encode()) ?? fail EngineError { message: "Expected a provider graph from ${app.typescript_cli}" }
-        let wanted = app.clone()
+        let wanted = qualify(app)
         if declared {
             for resource in mut wanted.resources {
                 let id = resource.id.clone()

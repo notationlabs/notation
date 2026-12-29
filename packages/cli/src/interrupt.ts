@@ -9,6 +9,8 @@ export const REPEATED_SIGNAL_WINDOW = 1_000;
 export type InterruptOptions = {
   proc?: Pick<NodeJS.Process, "on" | "off" | "kill" | "pid">;
   now?: () => number;
+  /** Runs before the process exits because of a signal. */
+  beforeExit?: () => void;
 };
 
 /** The abort reason of the signal that `runInterruptibly` passes to `fn`. */
@@ -38,7 +40,7 @@ export class InterruptedError extends Error {
  */
 export async function runInterruptibly<T>(
   fn: (signal: AbortSignal) => Promise<T>,
-  { proc = process, now = Date.now }: InterruptOptions = {},
+  { proc = process, now = Date.now, beforeExit }: InterruptOptions = {},
 ): Promise<T> {
   const controller = new AbortController();
   let first: { signal: NodeJS.Signals; at: number } | undefined;
@@ -51,6 +53,7 @@ export async function runInterruptibly<T>(
     if (exited) return;
     exited = true;
     stopHandling();
+    beforeExit?.();
     proc.kill(proc.pid, signal);
   };
   function onSignal(signal: NodeJS.Signals) {

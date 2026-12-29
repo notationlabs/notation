@@ -10,7 +10,7 @@ import {
   resource,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";
@@ -41,6 +41,7 @@ function createWorld({ rotates = true } = {}) {
   const define = (type: string, canUpdate: boolean) =>
     resource({
       type: `test/promotion/${type}`,
+      deletes: false,
       provider: "test",
       replaceCreatesFirst: true,
       blocksDeleteOf: ["test/promotion/item"],
@@ -97,7 +98,11 @@ function createWorld({ rotates = true } = {}) {
   const Item = define("item", true);
   const Fixed = define("fixed", false);
 
-  const Token = resource({ type: "test/promotion/token", provider: "test" })
+  const Token = resource({
+    type: "test/promotion/token",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({
       id: {
         propertyType: "computed",

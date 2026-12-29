@@ -29,6 +29,8 @@ export type GraphManifest = {
   resources: {
     id: string;
     type: string;
+    provider?: string;
+    declaredAt?: string;
     group: ResourceGroupRef | null;
     /** Empty. An engine asks for the params when it knows the outputs. */
     params: {};
@@ -115,6 +117,11 @@ export async function graphSession(
     resources: resources.map((resource) => ({
       id: resource.id,
       type: resource.type,
+      ...(resource.provider !==
+        `@notation/${resource.type.split("/")[0]}/resources` && {
+        provider: resource.provider,
+      }),
+      ...(resource.declaredAt && { declaredAt: resource.declaredAt }),
       group: resource.group ?? null,
       params: {},
       stateTarget: resource.isStateRefTarget(),

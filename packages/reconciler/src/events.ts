@@ -1,5 +1,18 @@
 import type { ErrorMetadata } from "@notation/blueprints-core";
-import type { ReplaceField, ResourceType } from "@notation/resource";
+import type {
+  ReplaceField,
+  ResourceType,
+  ResourceGroupId,
+} from "@notation/resource";
+
+export function eventContext(group?: ResourceGroupId | null) {
+  return {
+    at: new Date().toISOString(),
+    ...(group ? { group: { type: group.type, id: group.id } } : {}),
+  };
+}
+
+type EventContext = { at?: string; group?: ResourceGroupId };
 
 /** `load` is a source's `loadCredential`. */
 export type OperationName =
@@ -99,8 +112,23 @@ export type CreateRepeatedEvent = {
   resourceType: ResourceType;
 };
 
+export type OperationWaitingEvent = EventContext & {
+  level: "info";
+  event: "reconciler.operation.waiting";
+  resourceId: string;
+  resourceType: ResourceType;
+  operation: OperationName;
+  attempt: number;
+  message: string;
+  cause?: string;
+  advice?: string;
+};
+
 export type OperationEvent =
-  OperationLifecycleEvent | ReadInvalidValueEvent | CreateRepeatedEvent;
+  | OperationLifecycleEvent
+  | OperationWaitingEvent
+  | ReadInvalidValueEvent
+  | CreateRepeatedEvent;
 
 export type DeployDecisionEvent = {
   level: "info";
@@ -116,6 +144,7 @@ export type DeployDecisionEvent = {
     | "drift-recreate"
     | "noop";
   replaceFields?: ReplaceField[];
+  ignoredDrift?: string[];
   /** Set with the decisions `replace` and `drift-replace`. */
   replaceOrder?: ReplaceOrder;
   /**
@@ -187,17 +216,92 @@ export type ProviderLoadFailedEvent = {
   errorMessage: string;
 };
 
-export type ReconcilerEvent =
-  | OperationLifecycleEvent
-  | ReadInvalidValueEvent
-  | CreateRepeatedEvent
-  | DeployDecisionEvent
-  | DriftDetectedEvent
-  | HoldWaitingEvent
-  | OrphanDeletionSkippedEvent
-  | ProviderLoadFailedEvent
-  | SourceNoticeEvent
-  | SourceWarningEvent;
+export type ResourceIdsRenamingEvent = {
+  level: "info";
+  event: "reconciler.state.renaming";
+  count: number;
+};
+
+export type RunStartedEvent = {
+  level: "info";
+  event: "reconciler.run.started";
+  workflow: "deploy" | "destroy";
+  total: number;
+};
+
+export type ResourceOutcome =
+  | "created"
+  | "updated"
+  | "replaced"
+  | "deleted"
+  | "unchanged"
+  | "kept"
+  | "failed"
+  | "needs-approval"
+  | "not-run";
+export type ResourceResult = {
+  id: string;
+  resourceType: ResourceType;
+  group?: ResourceGroupId;
+  durationMs: number;
+  action?: "create" | "update" | "replace" | "delete";
+  outcome: ResourceOutcome;
+  /** Fields that still read as their value before a recent update. */
+  ignoredDrift?: string[];
+  /** For needs-approval, what would be lost and the exact --replace target. */
+  deletes?: string;
+  replace?: string;
+  error?: {
+    message: string;
+    call?: ErrorMetadata;
+    cause?: string;
+    advice?: string;
+  };
+  declaredAt?: string;
+  exists?: boolean;
+  oldCopy?: "kept" | "deleted";
+  needs?: string[];
+};
+
+export type ResourceFinishedEvent = Omit<ResourceResult, "id"> & {
+  level: "info" | "error";
+  event: "reconciler.resource.finished";
+  resourceId: string;
+};
+
+export type RunResult = Record<ResourceOutcome, number> & {
+  workflow: "deploy" | "destroy";
+  status: "ok" | "failed";
+  durationMs: number;
+  resources: ResourceResult[];
+  /** A failure outside a resource, such as opening the state store. */
+  error?: { message: string };
+  urls: Record<string, string[]>;
+};
+
+export type RunFinishedEvent = RunResult & {
+  level: "info" | "error";
+  event: "reconciler.run.finished";
+};
+
+export type ReconcilerEvent = EventContext &
+  (
+    | RunStartedEvent
+    | RunFinishedEvent
+    | ResourceFinishedEvent
+    | OperationWaitingEvent
+    | ResourceIdsRenamingEvent
+    | OperationLifecycleEvent
+    | ReadInvalidValueEvent
+    | CreateRepeatedEvent
+    | DeployDecisionEvent
+    | DriftDetectedEvent
+    | HoldWaitingEvent
+    | OrphanDeletionSkippedEvent
+    | ProviderLoadFailedEvent
+    | SourceNoticeEvent
+    | SourceWarningEvent
+  );
 
 export type ReconcilerEventEmitter = (
   event: ReconcilerEvent,

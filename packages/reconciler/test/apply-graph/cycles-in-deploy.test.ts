@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   type ResourceDeletion,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";
@@ -59,6 +59,7 @@ describe("dependency cycles", () => {
     const type = "test/durable/cycle-worker" as const;
     const Worker = resource({
       type,
+      deletes: false,
       provider: "test",
       deleteTakesDependents: true,
       ...(opts.blocksDelete ? { blocksDeleteOf: [type] } : {}),
@@ -888,7 +889,7 @@ describe("dependency cycles", () => {
     const remote = new Map<string, { path: string; bindings: string[] }>();
     const calls: string[] = [];
     const type = "test/durable/cycle-takeover" as const;
-    const Bound = resource({ type, provider: "test" })
+    const Bound = resource({ type, deletes: false, provider: "test" })
       .defineSchema({
         name: {
           propertyType: "param",

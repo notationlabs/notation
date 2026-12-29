@@ -40,6 +40,7 @@ export type D1DatabaseSchema = {
 const d1Database = resource<D1DatabaseSchema>({
   type: "cloudflare/d1/D1Database",
   provider: "@notation/cloudflare/resources",
+  deletes: "tables and data",
 });
 
 const d1DatabaseSchema = d1Database.defineSchema({

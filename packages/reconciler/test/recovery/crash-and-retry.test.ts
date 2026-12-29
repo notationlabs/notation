@@ -4,7 +4,7 @@ import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
@@ -17,9 +17,11 @@ import {
 
 describe("durable execution and replay", () => {
   it("waits durably for a retryable provider and persists after success", async () => {
+    const events: ReconcilerEvent[] = [];
     let attempts = 0;
     const PendingResource = resource({
       type: "test/durable/pending",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -40,7 +42,12 @@ describe("durable execution and replay", () => {
     const runtime = createRuntime(
       [new PendingResource("pending")],
       "durable-wait",
-      { maxOperationAttempts: 3 },
+      {
+        maxOperationAttempts: 3,
+        emit: (event) => {
+          events.push(event);
+        },
+      },
     );
 
     await expect(runtime.run("wait-execution")).resolves.toMatchObject({
@@ -52,6 +59,16 @@ describe("durable execution and replay", () => {
     await sleep(PAST_RETRY_MS);
     await runtime.run("wait-execution");
     expect(attempts).toBe(2);
+    expect(
+      events.filter((event) => event.event === "reconciler.operation.waiting"),
+    ).toMatchObject([
+      {
+        attempt: 1,
+        resourceId: "pending",
+        operation: "create",
+        message: "provider is not ready",
+      },
+    ]);
     expect(await runtime.state.get("pending")).toMatchObject({
       id: "pending",
       lastOperation: "create",
@@ -64,6 +81,7 @@ describe("durable execution and replay", () => {
     const create = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/resume",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -93,6 +111,7 @@ describe("durable execution and replay", () => {
     const read = vi.fn(async () => ({ name: "app" }));
     const TestResource = resource({
       type: "test/durable/effect-read",
+      deletes: false,
       provider: "test",
     })
       // Cast: a resource declared without API types constrains every schema
@@ -139,6 +158,7 @@ describe("durable execution and replay", () => {
     const create = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/effect-no-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -161,6 +181,7 @@ describe("durable execution and replay", () => {
     expect(events.filter(repeated)).toEqual([
       {
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.create.repeated",
         resourceId: "no-read",
         resourceType: "test/durable/effect-no-read",
@@ -181,6 +202,7 @@ describe("durable execution and replay", () => {
       const create = vi.fn(async () => ({ remoteId: `remote-${++made}` }));
       const TestResource = resource({
         type: "test/durable/assigned-key",
+        deletes: false,
         provider: "test",
       })
         .defineSchema({
@@ -237,6 +259,7 @@ describe("durable execution and replay", () => {
       .mockResolvedValue({ remoteId: "remote-1" });
     const TestResource = resource({
       type: "test/durable/effect-find",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -291,6 +314,7 @@ describe("durable execution and replay", () => {
       .mockResolvedValue({ name: "app" });
     const TestResource = resource({
       type: "test/durable/effect-throttled-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -337,6 +361,7 @@ describe("durable execution and replay", () => {
     });
     const TestResource = resource({
       type: "test/durable/effect-unfindable",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -370,6 +395,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new Error("access denied"));
     const TestResource = resource({
       type: "test/durable/effect-unknown",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -411,6 +437,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new Error("access denied"));
     const TestResource = resource({
       type: "test/durable/effect-capped",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -450,6 +477,7 @@ describe("durable execution and replay", () => {
       .mockRejectedValue(new ResourceNotFoundError("not found"));
     const TestResource = resource({
       type: "test/durable/effect-unknown-create",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -486,6 +514,7 @@ describe("durable execution and replay", () => {
     const remove = vi.fn(async () => undefined);
     const TestResource = resource({
       type: "test/durable/destroy-resume",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -513,6 +542,7 @@ describe("durable execution and replay", () => {
     let attempts = 0;
     const PendingDelete = resource({
       type: "test/durable/pending-delete",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -548,6 +578,7 @@ describe("durable execution and replay", () => {
   it("marks the error of a failed operation as reported", async () => {
     const FailingDelete = resource({
       type: "test/durable/failing-delete",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -579,6 +610,7 @@ describe("durable execution and replay", () => {
     let reads = 0;
     const EventuallyReadable = resource({
       type: "test/durable/eventually-readable",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -624,6 +656,7 @@ describe("durable execution and replay", () => {
   it("does not infer that not-found after a write is pending", async () => {
     const MissingAfterCreate = resource({
       type: "test/durable/missing-after-create",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

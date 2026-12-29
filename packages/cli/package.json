@@ -26,7 +26,7 @@
     "@notation/resource": "workspace:*",
     "@notation/std": "workspace:*",
     "chokidar": "^4.0.3",
-    "commander": "^13.1.0",
+    "commander": "^14.0.3",
     "rolldown": "^1.3.0"
   },
   "devDependencies": {

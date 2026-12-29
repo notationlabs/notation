@@ -338,7 +338,7 @@ describe("a requested replace", () => {
 
   it("fails, and names the flag that allows it", async () => {
     await expect(plan()).rejects.toThrow(
-      "queue:jobs: Replacing this queue would delete it and its messages. To replace it, pass --override-loss-protection queue:jobs with --replace.",
+      "cloudflare:queue:queue:jobs: Replacing this queue would delete it and its messages. To replace it, pass --override-loss-protection cloudflare:queue:queue:jobs with --replace.",
     );
   });
 

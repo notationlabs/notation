@@ -31,7 +31,7 @@ describe("CLI error handling", () => {
     );
   });
 
-  it("prints the message and the project's frames of any other error", async () => {
+  it("prints the message of any other error and where it came from", async () => {
     const error = new Error("deploy failed");
     error.stack = ["Error: deploy failed", reconcilerFrame, infraFrame].join(
       "\n",
@@ -47,7 +47,7 @@ describe("CLI error handling", () => {
 
     expect(exitCode).toBe(1);
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
-      `Error: deploy failed\n${infraFrame}`,
+      "✗ Error: deploy failed\n  Source: infra.ts:4:3",
     );
   });
 

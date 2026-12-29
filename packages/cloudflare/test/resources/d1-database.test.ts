@@ -320,7 +320,7 @@ describe("a requested replace", () => {
 
   it("fails, and names the flag that allows it", async () => {
     await expect(plan()).rejects.toThrow(
-      "database:orders: Replacing this D1 database would delete it and its data. To replace it, pass --override-loss-protection database:orders with --replace.",
+      "cloudflare:d1-database:database:orders: Replacing this D1 database would delete it and its data. To replace it, pass --override-loss-protection cloudflare:d1-database:database:orders with --replace.",
     );
   });
 

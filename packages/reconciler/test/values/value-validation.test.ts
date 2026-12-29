@@ -4,7 +4,7 @@ import {
   SchemaStructureError,
   ValueValidationError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -33,6 +33,7 @@ describe("value validation at deploy", () => {
   ) {
     return resource<RoleApi>({
       type: "test/durable/validated-role",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -71,6 +72,7 @@ describe("value validation at deploy", () => {
   ) {
     return resource<FnApi>({
       type: "test/durable/validated-fn",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -111,7 +113,11 @@ describe("value validation at deploy", () => {
       CreateParams: { name: string; memory: number };
       UpdateParams: { memory: number };
       ReadResult: { arn: string };
-    }>({ type: "test/durable/validated-updated", provider: "test" })
+    }>({
+      type: "test/durable/validated-updated",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           propertyType: "param",
@@ -171,6 +177,7 @@ describe("value validation at deploy", () => {
     const Role = defineRole({ create: createRole });
     const Fn = resource<FnApi>({
       type: "test/durable/validated-fn",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -285,6 +292,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual({
       level: "warn",
+      at: expect.any(String),
       event: "reconciler.read.invalid-value",
       resourceId: "fn",
       resourceType: Fn.type,
@@ -323,6 +331,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual(
       expect.objectContaining({
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "role",
         field: "boundary",
@@ -358,6 +367,7 @@ describe("value validation at deploy", () => {
 
     expect(events).toContainEqual(
       expect.objectContaining({
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         field: "memory",
@@ -480,7 +490,11 @@ describe("value validation at deploy", () => {
       CreateParams: { name: string };
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/durable/validated-queue", provider: "test" })
+    }>({
+      type: "test/durable/validated-queue",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         id: {
           propertyType: "computed",
@@ -599,6 +613,7 @@ describe("value validation at deploy", () => {
       ReadResult: {};
     }>({
       type: "test/durable/validated-role",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -709,6 +724,7 @@ describe("value validation at deploy", () => {
       ReadResult: { arn: string };
     }>({
       type: "test/durable/unread-policy",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Role.type],
     })
@@ -773,6 +789,7 @@ describe("value validation at deploy", () => {
       ReadResult: { arn: string };
     }>({
       type: "test/durable/unread-attachment",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -954,7 +971,11 @@ describe("value validation at deploy", () => {
       CreateParams: { name: string };
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/durable/validated-orphan", provider: "test" })
+    }>({
+      type: "test/durable/validated-orphan",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           propertyType: "param",

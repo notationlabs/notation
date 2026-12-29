@@ -41,6 +41,8 @@ export type AccessApplicationCaSchema = {
 const accessApplicationCa = resource<AccessApplicationCaSchema>({
   type: "cloudflare/access/AccessApplicationCa",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const accessApplicationCaItems = {

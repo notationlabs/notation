@@ -71,17 +71,18 @@ describeE2e("KVValue", () => {
   });
 
   it("writes the value again with --replace", async () => {
-    const plan = JSON.parse(
-      await project.notation(["plan", "--replace", "config:routes"]),
-    );
+    const plan = await project.plan([
+      "--replace",
+      "cloudflare:kv-value:config:routes",
+    ]);
     const node = plan.nodes.find(
-      ({ id }: { id: string }) => id === "config:routes",
-    );
+      ({ id }: { id: string }) => id === "cloudflare:kv-value:config:routes",
+    )!;
     expect(node).toMatchObject({ replaceOrder: "delete-first" });
     await project.notation([
       "deploy",
       "--replace",
-      `config:routes@${node.instanceHash}`,
+      `cloudflare:kv-value:config:routes@${node.instanceHash}`,
     ]);
 
     await expect

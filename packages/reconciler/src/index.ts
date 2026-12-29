@@ -1,3 +1,10 @@
+export {
+  ApprovalRequiredError,
+  reviewChanges,
+  type Approval,
+  type RunApproval,
+  type ApprovalAccount,
+} from "./approval";
 export * from "./resource-registry";
 export * from "./operations";
 export * from "./dependency-graph";
@@ -35,3 +42,4 @@ export {
   omitCredentials,
   recordSecretStrings,
 } from "./credentials";
+export * from "./run";

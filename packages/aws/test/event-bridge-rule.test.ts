@@ -81,7 +81,7 @@ test("eventBus() declares a bus keyed by the id", async () => {
   });
 
   expect(orders.bus).toBeInstanceOf(iac.EventBus);
-  expect(orders.bus.id).toBe("eventbridge-bus:orders");
+  expect(orders.bus.id).toBe("aws:eventbridge-bus:orders");
 });
 
 test("a bus's grant allows the actions on the bus's ARN", () => {
@@ -140,7 +140,7 @@ test("rule() sends the events of a pattern on a bus to a declaration with eventB
   const fn = lambdaGroup(graph, "fulfil");
   const placed = ruleGroup(graph, "order-placed");
 
-  expect(placed.rule.id).toBe("eventbridge-pattern-rule:order-placed");
+  expect(placed.rule.id).toBe("aws:eventbridge-pattern-rule:order-placed");
   expect(placed.rule.config).toMatchObject({
     EventBusName: orders.name,
     EventPattern: JSON.stringify(pattern),

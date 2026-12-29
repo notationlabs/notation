@@ -102,6 +102,19 @@ it("checks and deploys the packaged runtime and inherits its token across upgrad
   expect(await cloud.accepts(cloud.rotate.candidate)).toBe(false);
 });
 
+it("finds no store for a plan, creates none, and fails if the lookup fails", async () => {
+  const cloud = fakeWorkers();
+  const token = declareDetached(candidate).credentials.value;
+  const store = stateStore({ name, token });
+  const find = () =>
+    NodeDurableRuntime.findStore({ app, stage: "prod" }, store);
+
+  expect(await find()).toBeUndefined();
+  cloud.worker = { name, tags: ["notation:owner:shop"] };
+  await expect(find()).rejects.toThrow("no deployment");
+  expect(writes()).toEqual([]);
+});
+
 it("rejects a different workers.dev origin before writing", async () => {
   const cloud = fakeWorkers();
   await install(cloud.install.candidate);

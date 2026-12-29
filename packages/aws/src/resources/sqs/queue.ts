@@ -110,6 +110,9 @@ const ATTRIBUTE_NAMES = Object.keys(
 const queue = resource<QueueSchema>({
   type: "aws/sqs/Queue",
   provider: "@notation/aws/resources",
+  deletes: "messages",
+  // SetQueueAttributes allows up to 15 minutes for a retention change.
+  readLag: (field) => (field === "MessageRetentionPeriod" ? 900 : 60),
 });
 
 const seconds = (max: number) =>

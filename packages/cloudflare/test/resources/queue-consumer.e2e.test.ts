@@ -69,10 +69,12 @@ describeE2e("QueueConsumer", () => {
   }
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes
-        .filter(({ id }: { id: string }) => id.startsWith("consumer:"))
+        .filter(({ id }: { id: string }) =>
+          id.startsWith("cloudflare:queue-consumer:consumer:"),
+        )
         .map(({ id, decision }: { id: string; decision: string }) => [
           id,
           decision,
@@ -80,7 +82,10 @@ describeE2e("QueueConsumer", () => {
     );
   }
 
-  const unchanged = { "consumer:jobs": "noop", "consumer:failed": "noop" };
+  const unchanged = {
+    "cloudflare:queue-consumer:consumer:jobs": "noop",
+    "cloudflare:queue-consumer:consumer:failed": "noop",
+  };
 
   async function call<T>(...request: Parameters<typeof api>): Promise<T> {
     const { errors, result } = await api<T>(...request);
@@ -216,8 +221,8 @@ describeE2e("QueueConsumer", () => {
     const pullConsumer = (await consumerOf("failed"))!.consumer_id;
     await call("DELETE", `/queues/${failed}/consumers/${pullConsumer}`);
     expect(await decisions()).toEqual({
-      "consumer:jobs": "drift-update",
-      "consumer:failed": "drift-recreate",
+      "cloudflare:queue-consumer:consumer:jobs": "drift-update",
+      "cloudflare:queue-consumer:consumer:failed": "drift-recreate",
     });
 
     await project.notation("deploy");
@@ -286,20 +291,22 @@ describeE2e("QueueConsumer", () => {
       errors: [{ code: 11005 }],
     });
 
-    const override = ["--override-loss-protection", "queue:failed"];
-    const { nodes } = JSON.parse(
-      await project.notation([
-        "plan",
-        "--replace",
-        "queue:failed",
-        ...override,
-      ]),
-    ) as { nodes: { id: string; instanceHash: string }[] };
-    const { instanceHash } = nodes.find(({ id }) => id === "queue:failed")!;
+    const override = [
+      "--override-loss-protection",
+      "cloudflare:queue:queue:failed",
+    ];
+    const { nodes } = (await project.plan([
+      "--replace",
+      "cloudflare:queue:queue:failed",
+      ...override,
+    ])) as { nodes: { id: string; instanceHash: string }[] };
+    const { instanceHash } = nodes.find(
+      ({ id }) => id === "cloudflare:queue:queue:failed",
+    )!;
     await project.notation([
       "deploy",
       "--replace",
-      `queue:failed@${instanceHash}`,
+      `cloudflare:queue:queue:failed@${instanceHash}`,
       ...override,
     ]);
 

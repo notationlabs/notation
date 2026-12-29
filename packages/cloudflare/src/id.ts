@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   GENERATED_INSTANCE_LENGTH,
   generatedNameBody,
+  resourceName,
   getActiveResourceCollection,
   type PhysicalNameRule,
 } from "@notation/resource";
@@ -23,11 +24,11 @@ const WORKER_ID_RULE = `1 to ${WORKER_ID_MAX_LENGTH} lowercase letters, digits o
 /** The rule of a Worker's generated name, `<app>--<stage>--<id>-<instance>`. */
 export const workerNameRule: PhysicalNameRule = {
   maxLength: WORKER_NAME_MAX_LENGTH,
-  base: (resourceId) => resourceId.replace(/^worker:/, ""),
+  base: resourceName,
 };
 
-/** The id of a Worker's script resource, such as `worker:orders`. */
-export const workerResourceId = (id: string) => `worker:${id}`;
+/** The id of a Worker's script resource, such as `cloudflare:worker:orders`. */
+export const workerResourceId = (id: string) => `cloudflare:worker:${id}`;
 
 /** Throws if a Worker's `id` is not valid. */
 export function assertWorkerId(

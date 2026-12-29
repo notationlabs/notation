@@ -89,6 +89,7 @@ export class FakeCloud {
   readonly queueTags = new Map<string, Record<string, string>>();
   readonly queues = new Map<string, Queue>();
   readonly buckets = new Map<string, { storage_class: string }>();
+  readonly logins: string[] = [];
   readonly requests: CloudRequest[] = [];
   /** Requests that this fake has no answer for. A test must have none. */
   readonly unknown: string[] = [];
@@ -99,6 +100,7 @@ export class FakeCloud {
 
   #server: Server;
   #ids = 0;
+  #paused: Promise<void> | undefined;
   #cut: Interception | undefined;
   #waiting: { count: number; resolve: () => void }[] = [];
 
@@ -108,6 +110,31 @@ export class FakeCloud {
       try {
         body = await read(incoming);
       } catch {
+        return;
+      }
+      const host = String(incoming.headers["x-fake-host"]);
+      if (
+        host.startsWith("sts.") &&
+        new URLSearchParams(body.toString()).get("Action") ===
+          "GetCallerIdentity"
+      ) {
+        this.logins.push("sts GetCallerIdentity");
+        outgoing.writeHead(200, { "content-type": "text/xml" });
+        outgoing.end(
+          '<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">' +
+            "<GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn>" +
+            "<UserId>test</UserId><Account>123456789012</Account></GetCallerIdentityResult>" +
+            "</GetCallerIdentityResponse>",
+        );
+        return;
+      }
+      if (
+        host === "api.cloudflare.com" &&
+        incoming.url?.endsWith("/tokens/verify")
+      ) {
+        this.logins.push("Cloudflare verify");
+        outgoing.writeHead(200, { "content-type": "application/json" });
+        outgoing.end(result({ id: "test", status: "active" }).body);
         return;
       }
       const { request, run: answer } = this.#route(incoming, body);
@@ -134,6 +161,11 @@ export class FakeCloud {
         return;
       }
       const reply = this.refuse?.(request) ?? run();
+      if (this.#paused) {
+        const paused = this.#paused;
+        this.#paused = undefined;
+        await paused;
+      }
       if (this.delay) {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
       }
@@ -197,8 +229,16 @@ export class FakeCloud {
     this.#ids = other.#ids;
   }
 
+  /** Keeps a deploy running until a second CLI has finished logging in. */
+  pauseNextReply(): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#paused = promise;
+    return resolve;
+  }
+
   /** Forgets the requests so far, so that `intercept` counts from 0. */
   resetRequests(): void {
+    this.logins.length = 0;
     this.requests.length = 0;
     this.#cut = undefined;
   }

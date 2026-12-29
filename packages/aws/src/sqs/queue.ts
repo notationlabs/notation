@@ -137,7 +137,12 @@ export class QueueGroup<
    */
   "~subscribe"(lambdaGroup: LambdaGroup, options: SqsOptions = {}): void {
     const id = resourceId("sqs-mapping", this.id, lambdaGroup.id);
-    if (this.resources.some((resource) => resource.id === id)) {
+    if (
+      this.resources.some(
+        (resource) =>
+          resource.id === aws.lambda.LambdaEventSourceMapping.resourceId(id),
+      )
+    ) {
       throw new Error(`Queue ${this.id} already feeds ${lambdaGroup.id}`);
     }
     assertBatchOptions(this.id, lambdaGroup.id, this.config.fifo, options);

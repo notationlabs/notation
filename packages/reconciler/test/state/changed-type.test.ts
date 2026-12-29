@@ -2,7 +2,7 @@ import {
   resource,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -11,7 +11,11 @@ import { createRuntime } from "../helpers/deployment-runtime";
 
 describe("a resource whose state record has another type", () => {
   function defineTyped(type: string, calls: string[]) {
-    return resource({ type: type as ResourceType, provider: "test" })
+    return resource({
+      type: type as ResourceType,
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => void calls.push(`create ${type}`),

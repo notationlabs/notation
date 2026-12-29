@@ -1,0 +1,142 @@
+namespace notation.cli
+
+priv fn retry_command(request: Request, stage: str) -> str {
+    let out = "notation ${workflow_name(request.command)} --stage ${quoted(stage)}"
+    if !request.config_path.is_empty() { out.push(" --config ${quoted(request.config_path)}") }
+    if request.live { out.push(" --live") }
+    if request.typescript.is_some() { out.push(" --engine typescript") }
+    out
+}
+
+priv fn same_command(request: Request, stage: str) -> str fails { EngineError } {
+    let out = retry_command(request, stage)
+    if request.command is .Deploy | .Watch {
+        for target in request.options.replace {
+            let suffix = hash_flag(.None, target.id, target.hash)?
+            out.push(" --replace ${quoted("${target.id}$suffix")}")
+        }
+        for id in request.options.override_loss_protection {
+            out.push(" --override-loss-protection ${quoted(id)}")
+        }
+        for target in request.options.credentials {
+            let suffix = hash_flag(.None, target.id, target.instance_hash)?
+            out.push(" --credential ${quoted("${target.id}.${target.name}$suffix=${target.variable}")}")
+        }
+        if request.reuse { out.push(" --no-compile") }
+        if request.live && !request.options.detect_drift { out.push(" --no-drift-detection") }
+    }
+    if request.concurrent { out.push(" --concurrency ${request.options.concurrency}") }
+    out
+}
+
+priv fn choice(s: Screen, yes: bool) -> str {
+    let left = if yes { "${s.paint("32", "●")} ${s.bold("Yes")}" } else { s.dim("○ Yes") }
+    let right = if yes { s.dim("○ No") } else { "${s.paint("32", "●")} ${s.bold("No")}" }
+    "  $left ${s.dim("/")} $right"
+}
+
+priv fn confirm(s: Screen, question: str) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Tty, std.sys.Fs } {
+    // Switching to raw mode flushes input typed before the question.
+    let tty = std.sys.Fs.open("/dev/tty", .Read) ?? return false
+    defer { let _ = try std.sys.Fs.close(move tty) }
+    std.time.sleep(std.time.millis(50))
+    let old = std.sys.Tty.raw_mode(tty) ?? return false
+    defer {
+        if (try std.sys.Tty.restore(tty, old)).is_err() {
+            std.sys.Stdio.eprintln("Could not restore the terminal. Run stty sane.")
+        }
+    }
+    let yes = false
+    let escape: u64 = 0
+    try {
+        std.sys.Stdio.write_out("${s.paint("36", "?")} ${s.bold(question)}\r\n${choice(s, false)}")?
+        while true {
+            let input = std.bytes.Bytes.new()
+            if std.sys.Stdio.read_in(mut input)? == 0 { return false }
+            for key in input.view_of() {
+                if key == 3 || key == 4 || key == 13 || key == 10 {
+                    if key == 3 || key == 4 { yes = false }
+                    if yes {
+                        let rows = (width(question) + 1 + s.columns) / s.columns
+                        std.sys.Stdio.write_out("\x1b[${rows}A\r${s.paint("32", "✓")} ${s.bold(question)}\r\n")?
+                    }
+                    std.sys.Stdio.write_out("\r\x1b[2K${choice(s, yes)}\r\n\r\n")?
+                    return yes
+                }
+                if key == 27 { escape = 1; continue }
+                if escape == 1 && (key == 91 || key == 79) { escape = 2; continue }
+                if key == 9 || (escape == 2 && key >= 65 && key <= 68) { yes = !yes }
+                else if key == 121 || key == 89 { yes = true }
+                else if key == 110 || key == 78 { yes = false }
+                else { escape = 0; continue }
+                escape = 0
+                std.sys.Stdio.write_out("\r\x1b[2K${choice(s, yes)}")?
+            }
+        }
+    } catch { std.sys.IoError { .. } => return false }
+    false
+}
+
+priv fn question(destroying: bool, id: str, losses: Vec<PlanNode>) -> str {
+    let start = if destroying { "Destroy $id" } else { "Deploy $id" }
+    if losses.is_empty() { return "$start?" }
+    let may = if losses.any({ node => !possible(node) }) { "" } else { "maybe " }
+    if losses.len() == 1 { return "$start and ${may}delete the ${loss(losses[0])} in ${losses[0].id}?" }
+    "$start and ${may}delete the data in ${losses.len()} resources?"
+}
+
+priv fn approval_event(request: Request, id: str, result: Review, command: str) -> std.json.Value {
+    let fields = event_object("approval.required")
+    fields.insert("workflow", notation.value(workflow_name(request.command)))
+    fields.insert("deploymentId", notation.value(id))
+    fields.insert("code", notation.value(result.code))
+    fields.insert("command", notation.value(command))
+    let deletes: Vec<std.json.Value> = []
+    for node in result.plan.nodes {
+        if node.decision == .KeepOrphan || (!(request.command is .Destroy) && loss(node).is_empty()) { continue }
+        let item: Map<str, std.json.Value> = Map.new()
+        item.insert("id", notation.value(node.id))
+        item.insert("type", notation.value(node.kind))
+        item.insert("decision", notation.value(node.decision))
+        item.insert("data", node.deletes.clone() ?? notation.value(false))
+        deletes.push(notation.value(item))
+    }
+    fields.insert("deletes", notation.value(deletes))
+    notation.value(fields)
+}
+
+priv fn ask_approval(request: Request, stage: str, id: str, result: Review) -> str needs {
+    std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Tty
+} fails { CliError, EngineError } {
+    let destroying = request.command is .Destroy
+    let workflow = workflow_name(request.command)
+    let losses = [node.clone() for node in result.plan.nodes if !loss(node).is_empty()]
+    if !destroying && losses.is_empty() { return "" }
+    if !result.plan.nodes.any({ node => node.decision != .Noop && node.decision != .KeepOrphan })
+        || (!result.code.is_empty() && request.approve == .Some(result.code.clone())) {
+        return result.approval.clone()
+    }
+    let s = request.screen
+    if request.command is .Watch {
+        let items: Vec<(str, str)> = [(node.id.clone(), loss(node)) for node in losses]
+        watch_refusal(request, stage, items)
+        fail .Interrupted { status: 3, message: "" }
+    }
+    let command = "${same_command(request, stage)?} --approve ${result.code}"
+    if request.json { print_json(approval_event(request, id, result, command), request.pretty) }
+    else {
+        print_line("${std.text.join(plan_rows(s, result.plan, []), "\n")}\n")
+        if s.interactive && request.approve.is_none() && !(request.command is .Watch) {
+            if confirm(s, question(destroying, id, losses)) { return result.approval.clone() }
+            fail .Interrupted { status: 3, message: "✗ Stopped\n  Nothing was changed" }
+        }
+    }
+    let title = if request.approve is .Some(code) { "The changes are not the ones that $code approved" }
+        else { "This $workflow needs approval" }
+    let details = "✗ $title\n  Nothing was changed"
+    if request.json {
+        for node in losses { details.push("\n  Deletes ${node.id} and its ${loss(node)}") }
+    }
+    let what = if losses.is_empty() { workflow.clone() } else { "data loss" }
+    fail .Interrupted { status: 3, message: "$details\n\nTo approve the $what, run:\n  $command" }
+}

@@ -101,7 +101,7 @@ describeWithZone("R2CustomDomain", () => {
   }, 600_000);
 
   it("plans no change after the deploy, so the read matches the config", async () => {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     const decisions = Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -109,8 +109,8 @@ describeWithZone("R2CustomDomain", () => {
       ]),
     );
     expect(decisions).toEqual({
-      "bucket:assets": "noop",
-      "bucket:assets:cdn": "noop",
+      "cloudflare:r2-bucket:bucket:assets": "noop",
+      "cloudflare:r2-custom-domain:bucket:assets:cdn": "noop",
     });
   });
 

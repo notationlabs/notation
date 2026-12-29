@@ -1,3 +1,4 @@
+import { eventContext } from "../events";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -42,6 +43,7 @@ import {
   markSentVersions,
   retryPending,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import {
   findResourceKey,
@@ -185,6 +187,7 @@ export async function* createResourceOperation(
         (attempt, context) => createAttempt(step, params, attempt, context),
         params.maxOperationAttempts,
         versions.pending,
+        reportWait(params, "create"),
       );
       created = { ...created, sent: versions.sent(created.sent) };
       if (created.repeated) yield* emitCreateRepeated(params);
@@ -396,6 +399,8 @@ async function* existsAtParamsKey(
       }
     },
     params.maxOperationAttempts,
+    undefined,
+    reportWait(params, "read"),
   );
   return Boolean(found?.exists);
 }
@@ -885,6 +890,7 @@ async function* emitCreateRepeated(
   yield* params.emit({
     level: "warn",
     event: "reconciler.create.repeated",
+    ...eventContext(params.resource.group),
     resourceId: params.resource.id,
     resourceType: params.resource.type,
   });

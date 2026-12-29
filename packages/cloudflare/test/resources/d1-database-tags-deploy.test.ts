@@ -164,7 +164,11 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...common, workflowId });
+    await runHoldingDeployment({
+      ...common,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
   // Deploy needs the instance hash that a plan of the replace prints.
@@ -177,6 +181,7 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             replace: [{ id: replace, instanceHash }],
             overrideLossProtection: [replace],
@@ -202,7 +207,10 @@ const tagsOfDatabase = () => tagsOf.get(databaseId());
 it("plans the tags of a database that doesn't exist yet, and then sets them once", async () => {
   expect(
     (await planOf()).map(({ id, decision }) => `${decision} ${id}`).sort(),
-  ).toEqual(["create database:orders", "create database:orders:tags"]);
+  ).toEqual([
+    "create cloudflare:d1-database-tags:database:orders:tags",
+    "create cloudflare:d1-database:database:orders",
+  ]);
 
   await run("deploy");
   await run("deploy");
@@ -288,7 +296,7 @@ it("deletes the tags before it replaces or destroys the database", async () => {
   await run("deploy");
   calls.length = 0;
 
-  await run("deploy", { replace: "database:orders" });
+  await run("deploy", { replace: "cloudflare:d1-database:database:orders" });
   expect(writes()).toEqual([
     "DELETE tags",
     "DELETE database",

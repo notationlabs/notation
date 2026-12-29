@@ -1,17 +1,21 @@
-import { resource, UNKNOWN_AFTER_APPLY } from "@notation/resource";
+import {
+  resource,
+  ResourceOperationPendingError,
+  UNKNOWN_AFTER_APPLY,
+} from "@notation/resource";
 import {
   providerSession,
   type ProviderRequest,
 } from "src/orchestrator/serve-providers";
 import * as v from "valibot";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const Host = resource<{
   Key: { Name: string };
   CreateParams: { Name: string; Rooms?: string[]; Floors?: number };
   UpdateParams: { Rooms?: string[]; Floors?: number };
   ReadResult: { Name: string; Rooms?: string[]; Floors?: number };
-}>({ type: "test/host/Host", provider: "test" })
+}>({ deletes: false, type: "test/host/Host", provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",
@@ -28,6 +32,7 @@ const Host = resource<{
     Floors: { propertyType: "param", presence: "optional", value: v.number() },
   })
   .defineOperations({
+    publicUrls: ({ output }) => [`https://${output.Name}.example.org`],
     create: async () => {},
     update: async () => {},
     delete: async () => {},
@@ -40,7 +45,7 @@ const host = new Host("host", { config: { Name: "host" } });
 const change = {
   op: "change",
   previous: {
-    id: "host",
+    id: host.id,
     type: "test/host/Host",
     provider: "test",
     group: null,
@@ -59,6 +64,60 @@ const change = {
 };
 const session = () =>
   providerSession([host as never], { app: "shop", stage: "prod" }, "plan");
+
+it("forwards a wait from a TypeScript provider before retrying", async () => {
+  const pending = new Host("pending", { config: { Name: "pending" } });
+  const create = vi.spyOn(pending, "create").mockRejectedValueOnce(
+    new ResourceOperationPendingError("Waiting for the host", {
+      retryAfterMs: 1,
+      cause: new Error("no capacity"),
+      advice: "Check the quota.",
+    }),
+  );
+  const notices: unknown[] = [];
+  const ask = providerSession(
+    [pending as never],
+    { app: "shop", stage: "prod" },
+    "apply",
+    (line) => {
+      notices.push(JSON.parse(line).notice);
+    },
+  );
+  const params = { Name: "pending" };
+  await ask({
+    op: "create",
+    instance: {
+      id: pending.id,
+      type: pending.type,
+      config: params,
+      params,
+      outputs: {},
+    },
+  });
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(notices).toEqual([
+    expect.objectContaining({
+      event: "reconciler.operation.waiting",
+      resourceId: pending.id,
+      operation: "create",
+      message: "Waiting for the host",
+      cause: "no capacity",
+      advice: "Check the quota.",
+      attempt: 1,
+    }),
+  ]);
+});
+
+it("reports a provider's deletion loss and public URLs to the Blood engine", async () => {
+  const ask = session();
+  const params = { Name: "host" };
+  await expect(ask({ op: "loss", type: host.type, params })).resolves.toEqual({
+    deletes: false,
+  });
+  await expect(
+    ask({ op: "urls", id: host.id, params, output: { Name: "saved" } }),
+  ).resolves.toEqual({ urls: ["https://saved.example.org"] });
+});
 
 it("checks a change of a cycle's placeholder in a plan, which has all its params", async () => {
   await expect(

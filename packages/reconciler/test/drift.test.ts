@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource } from "@notation/resource";
+import { resource } from "./helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import type { ReconcilerEvent } from "../src/events";
 import { createRuntime } from "./helpers/deployment-runtime";
@@ -12,6 +12,7 @@ describe("drift detection and repair", () => {
     });
     const DriftResource = resource({
       type: "test/durable/drift",
+      deletes: false,
       provider: "test",
     })
       // Cast: a resource declared without API types constrains every schema
@@ -57,6 +58,7 @@ describe("drift detection and repair", () => {
   it("trusts a noop for a resource with no read instead of reading during drift detection", async () => {
     const ReadlessResource = resource({
       type: "test/durable/readless",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -96,6 +98,7 @@ describe("drift detection and repair", () => {
     const read = vi.fn(async () => remote);
     const DryRunDriftResource = resource({
       type: "test/durable/dry-run-drift",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({

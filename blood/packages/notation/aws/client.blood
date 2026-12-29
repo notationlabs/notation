@@ -174,6 +174,12 @@ priv fn is_not_ready(message: str) -> bool {
     starts.any({ start => message.starts_with(start) })
 }
 
+pub fn role_problem(call: Call, answer: Answer) -> str {
+    if call.service != "lambda" || answer.status < 400 { return "" }
+    let (name, text) = error_of(answer)
+    if name == "InvalidParameterValueException" && is_not_ready(text) { text } else { "" }
+}
+
 // packages/resource/src/standard-errors.ts
 pub const RETRY_AFTER_MS: u64 = 10_000
 

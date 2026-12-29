@@ -11,14 +11,13 @@ const live = [
 ];
 
 describe.concurrent("flags", () => {
-  test("a mistake prints the reason and the usage, and does nothing", async () => {
+  test("a mistake prints the reason, and does nothing", async () => {
     await using project = await Project.create();
     const mistakes: [string, RegExp][] = [
-      ["", /^notation new/],
-      ["deplyo", /unknown command: deplyo/],
-      ["deploy extra", /unknown command: deploy extra/],
-      ["destroy --yes", /unknown option --yes/],
-      ["deploy -x", /unknown option -x/],
+      ["deplyo", /no command .*deplyo.*[\s\S]*Did you mean:[\s\S]*deploy/],
+      ["deploy extra", /no command .*deploy extra/],
+      ["plan --yes", /--yes and --approve need/],
+      ["deploy -x", /unknown option '-x'/],
       ["deploy --stage", /--stage needs a name/],
       ["plan --stage --json", /--stage needs a name/],
       ["destroy --stage dev --stage prod", /--stage is both dev and prod/],
@@ -26,7 +25,6 @@ describe.concurrent("flags", () => {
       ["deploy --concurrency -1", /--concurrency needs a whole number/],
       ["deploy --concurrency=two", /--concurrency needs a whole number/],
       ["plan --concurrency 2", /--concurrency needs deploy or destroy/],
-      ["plan --json --pretty", /choose one of --pretty and --json/],
       ["viz --json", /--json and --pretty need/],
       ["deploy --engine rust --live", /choose one engine/],
       ["deploy --engine typescript", /needs .* with --live/],
@@ -45,22 +43,62 @@ describe.concurrent("flags", () => {
         expect(code, line).toBe(2);
         expect(stdout, line).toBe("");
         expect(stderr, line).toMatch(message);
-        expect(stderr, line).toContain("notation deploy    create, update");
+        expect(stderr, line).not.toContain("Usage:");
       }),
     );
     expect(project.cloud.requests).toEqual([]);
     expect(existsSync(join(project.dir, ".notation/fake"))).toBe(false);
   });
 
-  test.each(["--help", "-h", "help", "deploy --help"])(
+  test.each(["", "--help", "-h", "help", "deploy --help"])(
     "%s prints the usage to stdout",
     async (line) => {
       await using project = await Project.create();
-      const { stdout, stderr } = await project.ok(line.split(" "));
-      expect(stdout).toContain("notation deploy    create, update");
+      const { stdout, stderr } = await project.ok(
+        line.split(" ").filter(Boolean),
+      );
+      expect(stdout).toContain("Usage:");
       expect(stderr).toBe("");
     },
   );
+
+  test("a TypeScript command keeps its exit code and target", async () => {
+    await using project = await Project.create();
+    const bin = join(project.dir, "node_modules/.bin");
+    await mkdir(bin, { recursive: true });
+    await project.write("notation.config.ts", "");
+    await writeFile(
+      join(bin, "notation"),
+      '#!/bin/sh\nprintf "%s\\n" "$@"\nif [ "$1" = watch ]; then exit 1; fi\nexit 3\n',
+      { mode: 0o755 },
+    );
+    const destroy = await project.run([
+      "destroy",
+      "--live",
+      "--engine",
+      "typescript",
+      "--config",
+      "notation.config.ts",
+      "--stage",
+      "prod",
+      "--json",
+    ]);
+    expect(destroy.code).toBe(3);
+    expect(destroy.stdout.trim().split("\n")).toEqual([
+      "destroy",
+      "--config",
+      "notation.config.ts",
+      "--stage",
+      "prod",
+      "--json",
+      "--via-blood",
+    ]);
+    expect(destroy.stderr).toBe("");
+    const watch = await project.run(["watch", "--live"]);
+    expect(watch.code).toBe(1);
+    expect(watch.stdout).toContain("--blood-cli");
+    expect(watch.stderr).toBe("");
+  });
 
   test("--stage=name is the same as --stage name", async () => {
     await using project = await Project.create();
@@ -81,7 +119,7 @@ async function expectMessage(
       const name = `${engine} ${command[0]}`;
       const args = [...command, ...using(engine)];
       const { code, stderr } = await project.run(args, options);
-      expect(code, name).toBe(1);
+      expect(code, name).toBe(2);
       expect(stderr, name).toMatch(message);
       expect(stderr, name).not.toMatch(/panic|trap|\bat file:/);
     }
@@ -103,7 +141,7 @@ describe.concurrent("an app that can't be deployed", () => {
     await using project = await Project.create();
     for (const stage of ["a/b", "../up", "a b", "ünï"]) {
       const { code, stderr } = await project.run(["deploy", "--stage", stage]);
-      expect(code, stage).toBe(1);
+      expect(code, stage).toBe(2);
       expect(stderr, stage).toContain("not name-safe");
     }
     expect(project.cloud.requests).toEqual([]);
@@ -112,7 +150,7 @@ describe.concurrent("an app that can't be deployed", () => {
   test("no Cloudflare account", async () => {
     await using project = await Project.create();
     for (const id of [undefined, ""]) {
-      await expectMessage(project, /Set CLOUDFLARE_ACCOUNT_ID to the ID/, {
+      await expectMessage(project, /CLOUDFLARE_ACCOUNT_ID/, {
         env: { CLOUDFLARE_ACCOUNT_ID: id },
       });
     }
@@ -123,7 +161,7 @@ describe.concurrent("an app that can't be deployed", () => {
     const token = await project.run(live[1]!, {
       env: { CLOUDFLARE_API_TOKEN: undefined },
     });
-    expect(token.code).toBe(1);
+    expect(token.code).toBe(2);
     expect(token.stderr).toContain("CLOUDFLARE_API_TOKEN");
     expect(token.stderr).not.toContain("fake-account");
   });
@@ -132,7 +170,7 @@ describe.concurrent("an app that can't be deployed", () => {
     await using project = await Project.create();
     const config = "nowhere/package.blood";
     const { code, stderr } = await project.run(["plan", "--config", config]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(stderr).toContain("nowhere");
   });
 
@@ -148,7 +186,8 @@ describe.concurrent("an app that can't be deployed", () => {
     );
     const PATH = `${bin}:${process.env.PATH}`;
     const { code, stderr } = await project.run(["plan"], { env: { PATH } });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
+    expect(stderr).toContain("The build failed");
     expect(stderr).toContain(error);
   });
 });

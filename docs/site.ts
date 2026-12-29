@@ -80,6 +80,7 @@ export const deploy = {
           links: [
             { label: "notation deploy", slug: "cli/deploy" },
             { label: "notation plan", slug: "cli/plan" },
+            { label: "notation status", slug: "cli/status" },
             { label: "notation state deploy", slug: "cli/state-deploy" },
             { label: "notation destroy", slug: "cli/destroy" },
           ],

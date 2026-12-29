@@ -17,6 +17,7 @@ export type WorkersRouteSchema = {
 const workersRoute = resource<WorkersRouteSchema>({
   type: "cloudflare/workers-routing/WorkersRoute",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare deletes a Worker's routes with the Worker.
   blocksDeleteOf: [WorkerScript.type],
 });

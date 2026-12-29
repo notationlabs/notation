@@ -66,14 +66,14 @@ When rendered to Mermaid, each construct group becomes a subgraph with directed 
 ```mermaid [Infrastructure graph]
 flowchart TD
   subgraph g0["aws/sqs/queue orders-dlq"]
-    r0("aws/sqs/Queue sqs-queue:orders-dlq")
+    r0("aws/sqs/Queue aws:sqs-queue:orders-dlq")
   end
   subgraph g1["aws/sqs/queue orders"]
-    r1("aws/sqs/Queue sqs-queue:orders")
+    r1("aws/sqs/Queue aws:sqs-queue:orders")
   end
   subgraph g2["API Gateway orders-api"]
-    r2("aws/apiGateway/Api api:orders-api")
-    r3("aws/apiGateway/Stage api:orders-api:stage")
+    r2("aws/apiGateway/Api aws:api:orders-api")
+    r3("aws/apiGateway/Stage aws:api:orders-api:stage")
   end
   r1 --> r0
   r3 --> r2

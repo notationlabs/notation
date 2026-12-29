@@ -337,7 +337,7 @@ priv fn plan_rotations(
 /// has finished. Bring those consumers up to date even when the write
 /// that needed the rotation failed. That can change their outputs, or delete
 /// what blocks a replacement, so everything that depends on them follows.
-priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools } fails { EngineError } {
+priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools, Execution } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
     let versions: Map<str, std.json.Value> = Map.new()

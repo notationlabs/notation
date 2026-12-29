@@ -1,17 +1,18 @@
 import {
   createLoggerReconcilerSubscriber,
+  reportRun,
   deployStateless,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
-import { getResourceGraph } from "src/orchestrator/graph";
+import { prepareApp, type PreparedApp } from "../prepare-app";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import { resolveDeployRunOptions, type DeployRunOptions } from "../router";
 import { runHoldingDeployment } from "./hold-deployment";
 
 export type DeployAppOptions = DeployRunOptions & {
-  deployment: Deployment;
+  deployment: Deployment | PreparedApp;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -27,66 +28,69 @@ export type DeployAppOptions = DeployRunOptions & {
 };
 
 export async function deployStatelessApp({
-  deployment,
+  deployment: input,
   emit = createLoggerReconcilerSubscriber(),
 }: Pick<DeployAppOptions, "deployment" | "emit">) {
-  if (deployment.state !== false) {
-    throw new Error(
-      "Stateless deploy requires state: false in the project config.",
-    );
-  }
+  return reportRun("deploy", emit, async (reporter) => {
+    if (("resources" in input ? input.deployment : input).state !== false) {
+      throw new Error(
+        "Stateless deploy requires state: false in the project config.",
+      );
+    }
 
-  const { app, stage, entryPoint } = deployment;
-  const graph = await getResourceGraph(
-    deployment.declare ?? entryPoint,
-    { app, stage },
-    { mode: "stateless" },
-  );
-  await deployStateless(graph.resources, { app, stage }, emit);
+    const {
+      deployment: { app, stage },
+      resources,
+    } = await prepareApp(input, "deploy");
+    await reporter.start(resources);
+    await deployStateless(resources, { app, stage }, reporter.emit, reporter);
+  });
 }
 
 export async function deployApp({
-  deployment,
+  deployment: input,
   registry,
   runtime,
   executionId,
   databasePath,
   signal,
   emit = createLoggerReconcilerSubscriber(),
+  approval,
   dryRun,
   driftDetection,
   maxOperationAttempts,
   concurrency,
   overrides,
-}: DeployAppOptions): Promise<void> {
-  if (deployment.state === false) {
-    throw new Error("Use deployStatelessApp when state: false.");
-  }
-  // Code that runs while infra is evaluated, such as `workerNames` in
-  // @notation/cloudflare, reads the collection's scope, which must be the
-  // scope deploy generates names in.
-  const nameScope = { app: deployment.app, stage: deployment.stage };
-  const graph = await getResourceGraph(
-    deployment.declare ?? deployment.entryPoint,
-    nameScope,
-  );
-  const options: DeployRunOptions = {
-    dryRun,
-    driftDetection,
-    maxOperationAttempts,
-    concurrency,
-    overrides,
-  };
-  await runHoldingDeployment({
-    deployment,
-    runtime,
-    databasePath,
-    executionId,
-    signal,
-    resources: graph.resources,
-    registry,
-    emit,
-    workflowId: "deploy",
-    params: resolveDeployRunOptions(options),
+}: DeployAppOptions) {
+  return reportRun("deploy", emit, async (reporter) => {
+    const { deployment, resources, accounts } = await prepareApp(
+      input,
+      "deploy",
+    );
+    if (deployment.state === false) {
+      throw new Error("Use deployStatelessApp when state: false.");
+    }
+    const options: DeployRunOptions = {
+      approval,
+      dryRun,
+      driftDetection,
+      maxOperationAttempts,
+      concurrency,
+      overrides,
+    };
+    await runHoldingDeployment({
+      deployment,
+      runtime,
+      databasePath,
+      executionId,
+      signal,
+      resources,
+      accounts,
+      registry,
+      emit: reporter.emit,
+      reporter,
+      workflowId: "deploy",
+      params: resolveDeployRunOptions(options),
+    });
   });
 }

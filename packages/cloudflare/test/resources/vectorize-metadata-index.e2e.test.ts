@@ -117,7 +117,7 @@ describeE2e("VectorizeMetadataIndex", () => {
   );
 
   it("changes nothing on the next deploy", async () => {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     expect(
       plan.nodes.map((node: { decision: string }) => node.decision),
     ).toEqual(plan.nodes.map(() => "noop"));
@@ -201,19 +201,18 @@ describeE2e("VectorizeMetadataIndex", () => {
         },
         articlesDimensions: 64,
       });
-      const replaced = ["metadata:category", "index:articles"];
+      const replaced = [
+        "cloudflare:vectorize-metadata-index:metadata:category",
+        "cloudflare:vectorize-index:index:articles",
+      ];
       const allowed = replaced.flatMap((id) => [
         "--override-loss-protection",
         id,
       ]);
-      const { nodes } = JSON.parse(
-        await project.notation([
-          "plan",
-          "--json",
-          ...replaced.flatMap((id) => ["--replace", id]),
-          ...allowed,
-        ]),
-      ) as { nodes: { id: string; instanceHash: string }[] };
+      const { nodes } = await project.plan([
+        ...replaced.flatMap((id) => ["--replace", id]),
+        ...allowed,
+      ]);
       await project.notation([
         "deploy",
         ...replaced.flatMap((id) => [

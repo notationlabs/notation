@@ -74,6 +74,30 @@ describe("serveState", () => {
     return { first, second };
   }
 
+  it("reviews the same store identity under the lease before upgrading", async () => {
+    const { first, second } = await twoMachines();
+    const record = bus("aws:eventbridge-bus:orders", "orders");
+    await first.ask({ op: "lock" });
+    expect(await first.ask({ op: "write", record })).toMatchObject({
+      error: expect.any(String),
+    });
+    expect(await first.ask({ op: "upgrade" })).toEqual({ count: 0 });
+    expect(await first.ask({ op: "write", record })).toEqual({});
+    await first.ask({ op: "unlock" });
+    const snapshot = await second.ask({ op: "records" });
+    expect(snapshot).toMatchObject({
+      records: [
+        {
+          ...record,
+          version: expect.any(Number),
+          instanceId: expect.any(String),
+        },
+      ],
+    });
+    await second.ask({ op: "lock" });
+    expect(await second.ask({ op: "records" })).toEqual(snapshot);
+  });
+
   it("refuses a second lock while the first one is held", async () => {
     const { first, second } = await twoMachines();
     expect(await first.ask({ op: "lock" })).toEqual({});

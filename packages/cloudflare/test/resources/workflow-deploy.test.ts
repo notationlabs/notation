@@ -151,7 +151,11 @@ async function run(workflowId: "deploy" | "destroy", executionId: string) {
   };
   await (workflowId === "deploy"
     ? runHoldingDeployment({ ...options, workflowId })
-    : runHoldingDeployment({ ...options, workflowId }));
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 async function plan(overrides?: Overrides) {
@@ -164,7 +168,7 @@ async function plan(overrides?: Overrides) {
     overrides,
     ...scope,
   });
-  return nodes.find((node) => node.id === "workflow:orders");
+  return nodes.find((node) => node.id === "cloudflare:workflow:orders");
 }
 
 const decision = async () => (await plan())?.decision;
@@ -222,8 +226,8 @@ describe("a deploy of a Workflow", () => {
     await run("deploy", "first");
     const { resourceStateStore } = await import("@notation/reconciler/durable");
     for (const [id, field] of [
-      ["worker:api", "VersionId"],
-      ["workflow:orders", "ScriptVersionId"],
+      ["cloudflare:worker:api", "VersionId"],
+      ["cloudflare:workflow:orders", "ScriptVersionId"],
     ] as const) {
       await runtime.storeClient.updateStore({
         definition: resourceStateStore,
@@ -298,8 +302,8 @@ describe("a deploy of a Workflow", () => {
 
 describe("a change that replaces a Workflow", () => {
   const replace = {
-    replace: [{ id: "workflow:orders" }],
-    overrideLossProtection: ["workflow:orders"],
+    replace: [{ id: "cloudflare:workflow:orders" }],
+    overrideLossProtection: ["cloudflare:workflow:orders"],
   };
 
   beforeEach(() => run("deploy", "first"));
@@ -312,7 +316,7 @@ describe("a change that replaces a Workflow", () => {
     log = [];
 
     const message =
-      "workflow:orders: Cloudflare can't change the name or the jurisdiction of a workflow, so a replace deletes the workflow with its instances";
+      "cloudflare:workflow:orders: Cloudflare can't change the name or the jurisdiction of a workflow, so a replace deletes the workflow with its instances";
     await expect(plan()).rejects.toThrow(message);
     await expect(run("deploy", "second")).rejects.toThrow(
       "a replace deletes the workflow with its instances",

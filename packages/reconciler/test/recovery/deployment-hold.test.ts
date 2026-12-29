@@ -3,7 +3,7 @@ import {
   resource,
   ResourceOperationPendingError,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import * as durable from "../../src/durable";
@@ -31,6 +31,7 @@ describe("deployment hold", () => {
     });
     const TestResource = resource({
       type: "test/durable/concurrent",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -59,6 +60,7 @@ describe("deployment hold", () => {
     });
     const Resource = resource({
       type: "test/durable/hold-release",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -85,6 +87,7 @@ describe("deployment hold", () => {
     const holders: Array<string | null> = [];
     const Resource = resource({
       type: "test/durable/hold-replay",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -124,6 +127,7 @@ describe("deployment hold", () => {
     });
     const TestResource = resource({
       type: "test/durable/hold",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -163,7 +167,11 @@ describe("deployment hold lease", () => {
   const LEASE = 10 * REDELIVERY_DELAY_BASE;
 
   function defineCounted(type: string, create = vi.fn(async () => {})) {
-    const Resource = resource({ type: type as ResourceType, provider: "test" })
+    const Resource = resource({
+      type: type as ResourceType,
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({ create, delete: async () => undefined });
     return { Resource, create };
@@ -440,6 +448,7 @@ describe("deployment hold lease", () => {
     });
     const Resource = resource({
       type: "test/durable/lease-destroy",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -468,6 +477,7 @@ describe("deployment hold lease", () => {
     const define = (id: string, remove: () => Promise<void>) =>
       resource({
         type: `test/durable/lease-destroy-${id}` as ResourceType,
+        deletes: false,
         provider: "test",
       })
         .defineSchema({})
@@ -544,6 +554,7 @@ describe("deployment hold lease", () => {
     let attempts = 0;
     const Pending = resource({
       type: "test/durable/lease-delay",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -567,7 +578,9 @@ describe("deployment hold lease", () => {
       status: "suspended",
     });
     const expiresAt = async () => {
-      const { holder } = (await holdOf(runtime, "lease-delay").get()).state;
+      const holder = durable.deploymentHolder(
+        (await holdOf(runtime, "lease-delay").get()).state,
+      );
       return (holder as { expiresAt: number }).expiresAt;
     };
     const before = await expiresAt();

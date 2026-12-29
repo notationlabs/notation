@@ -134,7 +134,7 @@ describe("bundle()", () => {
       platform: "workerd",
       entry: path.join(root, "src/worker.ts"),
     });
-    expect(resource.id).toBe("bundle:router");
+    expect(resource.id).toBe("build:bundle:router");
     expect(resource.config).toEqual({
       Id: "router",
       Entry: "src/worker.ts",
@@ -617,7 +617,7 @@ describe("Bundle", () => {
       `import { region } from "../infra/region";\nexport default { fetch() { return region.name; } };`,
     );
     await expect(worker().deriveParams()).rejects.toThrow(
-      'infra/region.ts, an infra module (files.infra: "infra/**", the default), can\'t be used in bundle:router, because an infra module only runs at deploy. The code uses region at src/worker.ts:2:35, and imports infra/region.ts through src/worker.ts → infra/region.ts.',
+      'infra/region.ts, an infra module (files.infra: "infra/**", the default), can\'t be used in build:bundle:router, because an infra module only runs at deploy. The code uses region at src/worker.ts:2:35, and imports infra/region.ts through src/worker.ts → infra/region.ts.',
     );
   });
 
@@ -639,7 +639,7 @@ describe("Bundle", () => {
       `import { queue } from "infra-lib";\nexport default { fetch() { return queue("q"); } };`,
     );
     await expect(worker().deriveParams()).rejects.toThrow(
-      "queue from infra-lib/index.js can't be used in bundle:router, because queue() declares infrastructure",
+      "queue from infra-lib/index.js can't be used in build:bundle:router, because queue() declares infrastructure",
     );
   });
 
@@ -656,7 +656,7 @@ describe("Bundle", () => {
       `import { text } from "@notation/resource";\nexport default { fetch(request) { return text\`\${request.url}/x\`; } };`,
     );
     await expect(worker().deriveParams()).rejects.toThrow(
-      "text from @notation/resource/dist/index.js can't be used in bundle:router, because text() declares infrastructure",
+      "text from @notation/resource/dist/index.js can't be used in build:bundle:router, because text() declares infrastructure",
     );
   });
 
@@ -674,7 +674,7 @@ describe("Bundle", () => {
       `import { $fn } from "fn-lib";\nconst fn = $fn({ id: "x" });\nexport default { fetch() { return fn.id; } };`,
     );
     await expect(worker().deriveParams()).rejects.toThrow(
-      "$fn from fn-lib/index.js can't be used in bundle:router, because $fn() declares infrastructure",
+      "$fn from fn-lib/index.js can't be used in build:bundle:router, because $fn() declares infrastructure",
     );
   });
 
@@ -684,7 +684,7 @@ describe("Bundle", () => {
     const params = { ...resource.config, ...(await resource.deriveParams()) };
     write("src/worker.ts", `export default { fetch() { return 2; } };`);
     await expect(resource.create(params)).rejects.toThrow(
-      `bundle:router built to SHA-256 `,
+      `build:bundle:router built to SHA-256 `,
     );
     await expect(resource.create(params)).rejects.toThrow(
       `but the plan expects ${params.FileSha256}. An input of the bundle changed after the plan, or its build is not deterministic. Start a new deploy.`,

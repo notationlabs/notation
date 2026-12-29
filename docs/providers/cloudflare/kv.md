@@ -295,7 +295,7 @@ Cloudflare also caps KV values at 25 MiB. Because Notation stores KV values in s
 
 ### `kvJson`
 
-`kvJson(config)` from `@notation/cloudflare/kv` returns a `KVJsonGroup` wrapping a `KVJsonValue` resource (`kv-json:<id>`).
+`kvJson(config)` from `@notation/cloudflare/kv` returns a `KVJsonGroup` wrapping a `KVJsonValue` resource (`cloudflare:kv-json:<id>`).
 
 `KVJsonConfig<S>` accepts five parameters:
 

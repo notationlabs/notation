@@ -207,17 +207,17 @@ describe("LambdaFunctionConcurrency", () => {
         stage: "test",
         resources: [lambda, resource],
         state: new MemoryStateBackend({
-          "lambda:orders": record(
-            "lambda:orders",
+          "aws:lambda:orders": record(
+            "aws:lambda:orders",
             LambdaFunction.type,
             lambdaParams,
             [],
           ),
-          "lambda:orders:concurrency": record(
-            "lambda:orders:concurrency",
+          "aws:lambda:orders:concurrency": record(
+            "aws:lambda:orders:concurrency",
             LambdaFunctionConcurrency.type,
             concurrencyParams,
-            ["lambda:orders"],
+            ["aws:lambda:orders"],
           ),
         }),
         driftDetection: false,
@@ -227,13 +227,13 @@ describe("LambdaFunctionConcurrency", () => {
       // reservation is replaced when deploy reaches it, as its key changes.
       expect(plan.nodes).toMatchObject([
         {
-          id: "lambda:orders",
+          id: "aws:lambda:orders",
           decision: "replace",
           replaceFields: [{ name: "PackageType" }],
           replaceOrder: "create-first",
         },
         {
-          id: "lambda:orders:concurrency",
+          id: "aws:lambda:orders:concurrency",
           decision: "replace",
           replaceFields: [{ name: "FunctionName", known: false }],
           replaceOrder: "delete-first",

@@ -84,6 +84,7 @@ export const testOperations = {
 };
 
 export const TestResourceSchema = resource<TestSchema>({
+  deletes: false,
   type: "provider/service/resource",
   provider: "test",
 }).defineSchema(testSchema);
@@ -91,6 +92,7 @@ export const TestResourceSchema = resource<TestSchema>({
 export const TestResource = TestResourceSchema.defineOperations(testOperations);
 
 export const TestResource2 = resource<TestSchema>({
+  deletes: false,
   type: "provider/service/resource-2",
   provider: "test",
 })

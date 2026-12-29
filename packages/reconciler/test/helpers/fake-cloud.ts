@@ -12,12 +12,13 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "./resources";
 import { expect } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "./in-memory-runtime";
 
 export type TypeInfo = {
+  deletes?: string;
   /** The types whose delete this type blocks. */
   blocks: string[];
   /**
@@ -181,6 +182,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       if (info.source) {
         const Source = (credentialSourceResource as any)({
           type: typeOf(name),
+          deletes: false,
           provider: "test",
         })
           .defineSchema({
@@ -212,6 +214,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       }
       const Class = resource({
         type: typeOf(name),
+        deletes: info.deletes ?? false,
         provider: "test",
         blocksDeleteOf: info.blocks
           .filter((other) => !isSource(other))

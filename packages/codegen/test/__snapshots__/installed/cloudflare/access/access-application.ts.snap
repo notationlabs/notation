@@ -156,6 +156,8 @@ export type AccessApplicationDependencies = {
 const accessApplication = resource<AccessApplicationSchema>({
   type: "cloudflare/access/AccessApplication",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const accessApplicationItems = {

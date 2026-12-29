@@ -1,3 +1,4 @@
+import { resourceName } from "./resource-id";
 import { isPlainObject } from "./output-ref";
 
 /** The part of a deployment's identity that scopes physical names. */
@@ -17,7 +18,7 @@ export type PhysicalNameRule = {
   ending?: (params: Record<string, unknown>) => string;
   /**
    * Maps the resource ID to the base of a generated name. Without it, the
-   * base is the whole resource ID.
+   * base omits the provider and product.
    */
   base?: (resourceId: string) => string;
   /**
@@ -99,7 +100,7 @@ export function generatedPhysicalName(
 /**
  * Makes the part of a generated physical name before `-<instance>`:
  * `<app>--<stage>--<base>` after `rule.prefix`. The base is the result of
- * `rule.base` for the resource ID, or the resource ID without `rule.base`.
+ * `rule.base` for the resource ID, or the ID without its provider and product.
  * It is put in lower case, with each run of characters other than `a-z` and
  * `0-9` replaced by one `-`. So the base holds no `--`, and the name is valid
  * where only lower-case letters, digits and hyphens are allowed, if the
@@ -115,7 +116,7 @@ export function generatedNameBody(
   rule: PhysicalNameRule,
   suffixLength: number,
 ): string {
-  const base = (rule.base ? rule.base(resourceId) : resourceId)
+  const base = (rule.base ? rule.base(resourceId) : resourceName(resourceId))
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");

@@ -111,6 +111,7 @@ export function useProject({ stage = "e2e" } = {}): Project {
           [
             cli,
             command,
+            "--yes",
             "--config",
             path.join(project.root, "notation.config.ts"),
           ],

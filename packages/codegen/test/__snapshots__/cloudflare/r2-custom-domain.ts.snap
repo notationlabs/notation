@@ -60,6 +60,8 @@ export type R2CustomDomainDependencies = {
 const r2CustomDomain = resource<R2CustomDomainSchema>({
   type: "cloudflare/r2/R2CustomDomain",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
   // The bucket can be deleted while custom domains are attached. The delete
   // detaches them, and the domain can be attached to another bucket at once.
   blocksDeleteOf: [R2Bucket.type],

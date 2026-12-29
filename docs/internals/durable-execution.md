@@ -317,32 +317,32 @@ Each history is a minimised sequence of code, failures and deploys whose outcome
 
 Types: `create` has a key that deploy chooses, `assigned-find` a key that the provider assigns and a `find`, `assigned-nofind` such a key and no `find`. `replace` replaces a resource create-first, leaving a retired instance. `rotate` rotates a producer's credential for a new consumer.
 
-The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 (`d9eb85f2`), in which each consumer of a credential takes a turn of its own, to the checkout, in which the consumers share a batch. A first deploy creates `p` and its consumer `c`, and the next adds the consumers `d` and `e`, so deploy rotates the key of `p`. The batch's `obtain` node has other step keys than the turns of v0.34.0, so the checkout rotates `p` again after a kill that follows the rotation. It then updates the consumers that v0.34.0 already updated or created, and creates the others once.
+The `batch` cases run `chain->new` in place of `old->new`. They go from v0.34.0 (`d9eb85f2`), in which each consumer of a credential takes a turn of its own, to the checkout, in which the consumers share a batch. A first deploy creates `p` and its consumer `c`, and the next adds the consumers `d` and `e`, so deploy rotates the key of `p`.
 
 | Case | chain->new resume | chain->new fresh / stale | new->new resume | new->new fresh / stale |
 | :--- | :--- | :--- | :--- | :--- |
-| batch, after the rotate, rotate recorded | completed | completed / failed | completed | completed / failed |
+| batch, after the rotate, rotate recorded | failed, explicit | completed / failed | completed | completed / failed |
 | batch, new consumer created | failed, explicit | completed / failed | completed | completed / failed |
 
 | Case | old->new resume | old->new fresh / stale | new->new resume | new->new fresh / stale |
 | :--- | :--- | :--- | :--- | :--- |
-| create, all six kill points but the last two | completed | completed / failed | completed | completed / failed |
+| create, all six kill points but the last two | failed, explicit | completed / failed | completed | completed / failed |
 | create, final record or before the result | failed, explicit | completed / failed | completed | completed / failed, or completed before the result |
 | assigned-find, the same | as create | as create | as create | as create |
-| assigned-nofind, creating recorded | completed | completed / failed | completed | completed / failed |
-| assigned-nofind, accepted but not recorded | **duplicate, first one lost** | **duplicate, first one lost** / failed | **duplicate, first one lost** | **duplicate, first one lost** / failed |
-| assigned-nofind, effect recorded | completed | **duplicate, first one lost** / failed | completed | **duplicate, first one lost** / failed |
-| assigned-nofind, during the read | completed | **duplicate, first one lost** / failed | completed | completed / failed |
+| assigned-nofind, creating recorded | failed, explicit | completed / failed | completed | completed / failed |
+| assigned-nofind, accepted but not recorded | failed, explicit; **duplicate on the next deploy** | **duplicate, first one lost** / failed | **duplicate, first one lost** | **duplicate, first one lost** / failed |
+| assigned-nofind, effect recorded | failed, explicit; **duplicate on the next deploy** | **duplicate, first one lost** / failed | completed | **duplicate, first one lost** / failed |
+| assigned-nofind, during the read | failed, explicit; **duplicate on the next deploy** | **duplicate, first one lost** / failed | completed | completed / failed |
 | assigned-nofind, final record or before the result | failed, explicit | completed / failed | completed | completed / failed, or completed |
-| replace, accepted but not recorded, or effect recorded | completed | completed / failed | completed | completed / failed |
+| replace, accepted but not recorded, or effect recorded | failed, explicit | completed / failed | completed | completed / failed |
 | replace, final record, around the retired delete, before the result | failed, explicit | completed / failed | completed | completed / failed, or completed before the result |
-| rotate, before or after the rotate, rotate recorded, around the consumer's update | completed | completed / failed | completed | completed / failed |
+| rotate, before or after the rotate, rotate recorded, around the consumer's update | failed, explicit | completed / failed | completed | completed / failed |
 | rotate, new consumer created | failed, explicit | completed / failed | completed | completed / failed |
 | rotate, before the result | failed, explicit | completed / failed | completed | completed / failed |
 
-"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or a divergence, when the build does not repeat the steps that the old build recorded. None of them changes the cloud, with one exception: in `old->new` rotate, new consumer created, resume rotates the producer again, as the old build recorded its rotation under a step key that this build doesn't replay, and then fails on the consumer's record, which the old execution advanced. That consumer keeps the revoked value until the next deploy. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError` or a divergence, as the fresh execution took the hold.
+"failed, explicit" is one of: `VersionConflict` on a record that the execution's own earlier write already advanced, `DeploymentHoldLostError` after the old execution released its hold, or a divergence, when the build does not repeat the steps that the old build recorded. None of them changes the cloud. A resume of an older version's execution always fails like this, as step keys contain resource IDs, and those releases had IDs without the provider and type. In every case the next deploy finishes the work. A failed stale redelivery is `DeploymentHoldLostError` or a divergence, as the fresh execution took the hold.
 
-No case leaves a revoked secret, a record whose resource is gone, or a key that two records own. Every duplicate is of a type with a provider-assigned key and no `find`. Only the `during the read` duplicate depends on the upgrade: the old build recorded the key after the read, and this build records it before.
+No case leaves a revoked secret, a record whose resource is gone, or a key that two records own. Every duplicate is of a type with a provider-assigned key and no `find`. Two of the duplicates depend on the upgrade. The old build recorded the key only after the read, and this build can't replay the old journal, which is the only place that has the key until then.
 
 Each duplicate now comes with the warning `reconciler.create.repeated` (see the row "A create that deploy can't look up" in [Known Limits](#known-limits)).
 

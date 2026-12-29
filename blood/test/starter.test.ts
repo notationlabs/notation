@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { changes } from "./helpers/checks";
-import type { Result } from "./helpers/project";
+import { planNodes, type Result } from "./helpers/project";
 
 const root = join(import.meta.dirname, "../..");
 let dir: string;
@@ -108,13 +108,13 @@ describe("a new app", () => {
         "--json",
       ]);
       expect(code, stderr).toBe(0);
-      return changes(JSON.parse(stdout).nodes);
+      return changes(planNodes(stdout));
     };
     expect((await plan()).length).toBeGreaterThan(5);
     const deployed = await run("notation", ["deploy"]);
     expect(deployed.code, deployed.stderr).toBe(0);
     expect(await plan()).toEqual([]);
-    const destroyed = await run("notation", ["destroy"]);
+    const destroyed = await run("notation", ["destroy", "--yes"]);
     expect(destroyed.code, destroyed.stderr).toBe(0);
     expect((await plan()).length).toBeGreaterThan(5);
   });
@@ -125,7 +125,7 @@ describe("a new app", () => {
     await writeFile(file, code.replace('"/todos"', "42"));
     const plan = await run("notation", ["plan"]);
     await writeFile(file, code);
-    expect(plan.code).toBe(1);
+    expect(plan.code).toBe(2);
     expect(plan.stderr).toMatch(/infra\/api\.blood:\d+/);
   });
 });

@@ -1,12 +1,15 @@
 import { createWorkflowRouter, workflow } from "@notation/durable";
 import {
   DEFAULT_MAX_OPERATION_ATTEMPTS,
+  type RunApproval,
   type Overrides,
+  type RunReporter,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import * as durable from "@notation/reconciler/durable";
 import type { BaseResource } from "@notation/resource";
+import { checkStateAccounts, type ProviderAccount } from "./prepare-app";
 import { parseDeploymentId } from "src/config/deployment";
 import {
   loadStateProviderRegistry,
@@ -22,6 +25,7 @@ import {
  */
 export type NotationRouterOptions = {
   resources: BaseResource[];
+  accounts?: ProviderAccount[];
   state: durable.DurableStateBackend;
   /**
    * The lease on the deployment hold that this process keeps for the
@@ -33,6 +37,7 @@ export type NotationRouterOptions = {
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   emit?: ReconcilerEventEmitter;
+  reporter?: RunReporter;
 };
 
 /**
@@ -41,6 +46,8 @@ export type NotationRouterOptions = {
  * gets its value from `RUN_OPTION_DEFAULTS`.
  */
 export type NotationRunOptions = {
+  /** Omit to refuse any loss. "all" approves every loss, including drift. */
+  approval?: RunApproval;
   dryRun?: boolean;
   maxOperationAttempts?: number;
   /** How many resources the run may change at once. */
@@ -65,11 +72,15 @@ const RUN_OPTION_DEFAULTS = {
   concurrency: durable.DEFAULT_CONCURRENCY,
 };
 
+type ResolvedRunOptions = Required<Omit<NotationRunOptions, "approval">> &
+  Pick<NotationRunOptions, "approval">;
+
 /** Fills in the run options that are not set with their default values. */
 export function resolveRunOptions(
   options: NotationRunOptions,
-): Required<NotationRunOptions> {
+): ResolvedRunOptions {
   return {
+    ...(options.approval !== undefined ? { approval: options.approval } : {}),
     dryRun: options.dryRun ?? RUN_OPTION_DEFAULTS.dryRun,
     maxOperationAttempts:
       options.maxOperationAttempts ?? RUN_OPTION_DEFAULTS.maxOperationAttempts,
@@ -77,7 +88,7 @@ export function resolveRunOptions(
   };
 }
 
-export type ResolvedDeployRunOptions = Required<NotationRunOptions> & {
+export type ResolvedDeployRunOptions = ResolvedRunOptions & {
   driftDetection: boolean;
   overrides?: Overrides;
 };
@@ -108,10 +119,12 @@ type WithDeploymentId<Params> = Params & { deploymentId: string };
  */
 export function createNotationRouter({
   resources,
+  accounts,
   state,
   lease,
   registry,
   emit = () => {},
+  reporter,
 }: NotationRouterOptions) {
   const deployment = parseDeploymentId(state.deploymentId);
   if (!deployment) {
@@ -126,6 +139,9 @@ export function createNotationRouter({
       resources,
       emit,
     );
+    if (accounts) {
+      await checkStateAccounts(accounts, resources, providerRegistry);
+    }
     return mergeResourceRegistries(providerRegistry, registry);
   }
 
@@ -146,6 +162,8 @@ export function createNotationRouter({
         lease,
         registry: fullRegistry,
         emit,
+        reporter,
+        accounts,
         ...options,
         app: deployment.app,
         stage: deployment.stage,
@@ -165,6 +183,8 @@ export function createNotationRouter({
         lease,
         registry: fullRegistry,
         emit,
+        reporter,
+        accounts,
         ...options,
       });
     }),

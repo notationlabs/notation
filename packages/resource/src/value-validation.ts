@@ -287,7 +287,7 @@ function assertValid(
   if (issues.length === 0) return;
   const item = subject.schema[field];
   const sensitive =
-    item?.sensitive === true || item?.propertyType === "credential";
+    Boolean(item?.sensitive) || item?.propertyType === "credential";
   throw new ValueValidationError({
     resourceId: subject.id,
     resourceType: subject.type,

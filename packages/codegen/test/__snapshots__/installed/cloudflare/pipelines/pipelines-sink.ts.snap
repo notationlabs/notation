@@ -64,6 +64,8 @@ export type PipelinesSinkDependencies = {
 const pipelinesSink = resource<PipelinesSinkSchema>({
   type: "cloudflare/pipelines/PipelinesSink",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const pipelinesSinkItems = {

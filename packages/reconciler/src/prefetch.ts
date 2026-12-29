@@ -6,9 +6,11 @@ import {
   type PrefetchedSource,
   type RecordedOutputs,
   type ResourceType,
+  type Schema,
   validateParams,
 } from "@notation/resource";
-import { scrubError, scrubSecretValues } from "@notation/utils";
+import { scrubError } from "@notation/utils";
+import { messageScrubber, scrubFailure } from "./sensitive";
 import type { ReconcilerEventEmitter } from "./events";
 import { getDependencyIds } from "./plan";
 
@@ -115,7 +117,7 @@ export async function prefetchSources({
   const prefetched = new Map<PrefetchFunction, unknown>();
   const groups = new Map<
     PrefetchFunction,
-    { type: ResourceType; sources: PrefetchedSource[] }
+    { type: ResourceType; schema: Schema; sources: PrefetchedSource[] }
   >();
   for (const resource of resources.filter(canPrefetch)) {
     // A `~state` ref resolves through `recordedOutputs`, and is unknown when
@@ -125,6 +127,7 @@ export async function prefetchSources({
     await validateParams(resource, params, point);
     const group = groups.get(resource.prefetch) ?? {
       type: resource.type,
+      schema: resource.schema,
       sources: [],
     };
     group.sources.push({ id: resource.id, params });
@@ -133,6 +136,10 @@ export async function prefetchSources({
 
   const failed: FailedSource[] = [];
   for (const [prefetch, group] of groups) {
+    const scrub = messageScrubber(
+      group.schema,
+      ...group.sources.map(({ params }) => params),
+    );
     let result;
     try {
       result = await prefetch(group.sources, {
@@ -147,27 +154,26 @@ export async function prefetchSources({
               emit?.({
                 level: "info",
                 event: "reconciler.source.notice",
+                at: new Date().toISOString(),
                 resourceType: group.type,
-                message,
+                message: scrub(message),
               }),
             ).catch(() => {});
           } catch {}
         },
       });
     } catch (error) {
-      throw scrubError(error);
+      throw scrubFailure(scrubError(error), scrub);
     }
     prefetched.set(prefetch, result.prefetched);
     for (const { id, error } of result.failed) {
-      failed.push({ id, type: group.type, message: scrubbedMessage(error) });
+      failed.push({
+        id,
+        type: group.type,
+        message: scrub(error instanceof Error ? error.message : String(error)),
+      });
     }
   }
   if (failed.length > 0) throw new SourcePrefetchError(failed);
   return prefetched;
-}
-
-function scrubbedMessage(error: unknown): string {
-  return scrubSecretValues(
-    error instanceof Error ? error.message : String(error),
-  );
 }

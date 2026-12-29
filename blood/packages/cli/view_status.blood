@@ -1,0 +1,79 @@
+namespace notation.cli
+
+priv fn workflow_name(command: Command) -> str {
+    match command { .Plan => "plan", .Destroy => "destroy", _ => "deploy" }
+}
+
+priv fn show_header(request: Request, deployment: str) needs { std.sys.Stdio } {
+    let title = match request.command { .Plan => "Planning", .Destroy => "Destroying", _ => "Deploying" }
+    print_line(request.screen.bold("$title $deployment"))
+    for account in request.options.accounts {
+        let location = [account.account.clone(), account.r#region.clone()]
+        print_line("${account.name} ${std.text.join([part.clone() for part in location if !part.is_empty()], ", ")}")
+    }
+    print_line("")
+}
+
+priv fn problem(message: str, fix: str, command: str) -> str {
+    let out = message.clone()
+    if !fix.is_empty() { out.push("\n\n$fix") }
+    if !command.is_empty() { out.push("\n  $command") }
+    out
+}
+
+priv fn print_problem(message: str) needs { std.sys.Stdio, std.sys.Env } {
+    if message.is_empty() { return }
+    let s = Screen { colour: std.sys.Stdio.is_tty(2) && std.sys.Env.var("NO_COLOR").is_none() }
+    let parts = std.text.splitn(message, "\n", 2)
+    let out = "${s.mark("failed")} ${s.bold(parts[0])}"
+    if parts.len() == 2 { out.push("\n${parts[1]}") }
+    std.sys.Stdio.eprintln(out)
+}
+
+priv fn unfinished(record: Record) -> str {
+    if record.last_operation == .Creating { return "create didn't finish, and the next deploy continues it" }
+    if record.pending_update.is_some() { return "update didn't finish, and the next deploy continues it" }
+    let n = record.retired.len()
+    if n == 1 { return "1 old copy not deleted yet, and the next deploy deletes it" }
+    if n > 1 { return "$n old copies not deleted yet, and the next deploy deletes them" }
+    ""
+}
+
+priv fn show_status(request: Request, id: str, records: Vec<Record>) needs { std.sys.Stdio } {
+    let s = request.screen
+    let n = records.len()
+    if request.json {
+        for record in records {
+            let fields = event_object("status.resource")
+            fields.insert("id", notation.value(record.id))
+            fields.insert("type", notation.value(record.kind))
+            if record.group is .Some(group) { fields.insert("group", notation.value(group)) }
+            fields.insert("status", notation.value(if unfinished(record).is_empty() { "deployed" } else { "unfinished" }))
+            fields.insert("lastOperation", notation.value(record.last_operation))
+            fields.insert("lastOperationAt", notation.value(record.last_operation_at))
+            if !record.urls.is_empty() { fields.insert("urls", notation.value(record.urls)) }
+            fields.insert("dependsOn", notation.value(record.depends_on.clone() ?? []))
+            print_json(notation.value(fields), request.pretty)
+        }
+        let fields = event_object("status.finished")
+        fields.insert("status", notation.value("ok"))
+        fields.insert("deploymentId", notation.value(id))
+        fields.insert("resources", notation.value(n))
+        print_json(notation.value(fields), request.pretty)
+        return
+    }
+    let sorted = records.clone()
+    sorted.sort_by { a, b => std.Ord.cmp(a.id, b.id) }
+    print_line("${s.bold(id)}\nFrom the saved state\n")
+    let urls: Vec<str> = []
+    for record in sorted {
+        let reason = unfinished(record)
+        let name = s.bold(record.id)
+        if reason.is_empty() { print_line("${s.dim("·")} $name") }
+        else { print_line("${s.mark("kept")} $name\n  $reason") }
+        for url in record.urls { urls.push("${record.id}: ${s.paint("36", url)}") }
+    }
+    if n == 0 { print_line(s.bold("Nothing is deployed")); return }
+    print_line("\n${s.bold(if n == 1 { "1 resource" } else { "$n resources" })}")
+    if !urls.is_empty() { print_line("\n${std.text.join(urls, "\n")}") }
+}

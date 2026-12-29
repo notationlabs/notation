@@ -160,7 +160,7 @@ Open the local dashboard to inspect the generated script name:
 notation dashboard --live
 ```
 
-Select `worker:status` at `http://localhost:6682` and copy its **Script name**. Press `Ctrl+C` when finished, then send a request with your `workers.dev` subdomain:
+Select `cloudflare:worker:status` at `http://localhost:6682` and copy its **Script name**. Press `Ctrl+C` when finished, then send a request with your `workers.dev` subdomain:
 
 ```sh [Terminal]
 curl "https://<script-name>.<your-subdomain>.workers.dev/?id=1042"

@@ -4,7 +4,7 @@ The `Bundle` resource (`build/bundle/Bundle`) compiles standalone Node or Cloudf
 
 ## The Bundle resource
 
-`bundle(options)` (`@notation/build/resources`) constructs a `Bundle` resource (`type: "build/bundle/Bundle"`, provider `"@notation/build/resources"`) keyed as `bundle:<id>`. Consumers such as `lambda()` and `worker()` validate inputs with `isBundle(value)`. It checks `value?.type === "build/bundle/Bundle"` against `BundleLike` rather than `instanceof`, keeping bundles compatible across multiple workspace copies.
+`bundle(options)` (`@notation/build/resources`) constructs a `Bundle` resource (`type: "build/bundle/Bundle"`, provider `"@notation/build/resources"`) keyed as `build:bundle:<id>`. Consumers such as `lambda()` and `worker()` validate inputs with `isBundle(value)`. It checks `value?.type === "build/bundle/Bundle"` against `BundleLike` rather than `instanceof`, keeping bundles compatible across multiple workspace copies.
 
 ### Construction validation
 

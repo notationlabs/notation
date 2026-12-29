@@ -19,6 +19,10 @@ afterEach(() => {
 });
 
 describe("KVJsonValue", () => {
+  it("reports no data loss because the app can restore the JSON value", () => {
+    expect(KVJsonValue.deletes).toBe(false);
+  });
+
   const kvJsonValue = new KVJsonValue("kv-json:flags", {
     config: { Key: "flags", Value: { b: [1, { d: 2, c: 3 }], a: null } },
     dependencies: {} as any,

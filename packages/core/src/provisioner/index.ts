@@ -11,3 +11,4 @@ export {
   type NotationRunOptions,
   type ResolvedDeployRunOptions,
 } from "./router";
+export * from "./prepare-app";

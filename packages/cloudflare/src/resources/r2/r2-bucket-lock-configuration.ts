@@ -120,6 +120,7 @@ export type R2BucketLockConfigurationDependencies = {
 const r2BucketLockConfiguration = resource<R2BucketLockConfigurationSchema>({
   type: "cloudflare/r2/R2BucketLockConfiguration",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has no lock rules.
   blocksDeleteOf: [R2Bucket.type],
 });

@@ -50,6 +50,7 @@ it("deploys compiled infra from fresh processes using only the provider's data",
       globalThis.fetch = async (url, {method="GET",body}={}) => {
         const path = new URL(url).pathname;
         if (method !== "GET") appendFileSync("writes", method + " ");
+        if (path.endsWith("/user/tokens/verify")) return ok({status:"active"});
         if (path.endsWith("/namespaces")) return ok([namespace]);
         if (path.endsWith("/assigned")) return ok(namespace);
         if (path.endsWith("/assigned/keys")) return Response.json({success:true,errors:[],result:[{name:"theme"}],result_info:{cursor:"",count:1}});
@@ -83,9 +84,13 @@ it("deploys compiled infra from fresh processes using only the provider's data",
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      expect(events.map((e) => [e.resourceId, e.decision])).toEqual([
-        ["config", "noop"],
-        ["theme", decision],
+      expect(
+        events
+          .filter((e) => e.event === "reconciler.deploy.decision")
+          .map((e) => [e.resourceId, e.decision]),
+      ).toEqual([
+        ["cloudflare:kv-namespace:config", "noop"],
+        ["cloudflare:kv-value:theme", decision],
       ]);
       expect(existsSync(join(cwd, ".notation/workflows.db"))).toBe(false);
     }
@@ -109,12 +114,19 @@ it("deploys compiled infra from fresh processes using only the provider's data",
     writeFileSync(join(cwd, "infra/main.ts"), "export {};");
     const empty = run("deploy", "--json");
     expect(empty.status, empty.stderr).toBe(0);
-    expect(empty.stdout).toBe("");
+    const events = empty.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events).toMatchObject([
+      { event: "reconciler.run.started", total: 0 },
+      { event: "reconciler.run.finished", status: "ok", resources: [] },
+    ]);
     writeFileSync(join(cwd, "infra/main.ts"), "invalid syntax");
 
     for (const command of ["destroy", "plan", "dashboard"]) {
       const result = run(command);
-      expect(result.status, result.stderr).toBe(1);
+      expect(result.status, result.stderr).toBe(2);
       expect(result.stderr).toContain("state: false");
     }
 

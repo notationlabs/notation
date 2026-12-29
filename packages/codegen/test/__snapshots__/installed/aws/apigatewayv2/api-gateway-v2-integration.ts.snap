@@ -88,6 +88,8 @@ export type APIGatewayV2IntegrationSchema = {
 const apiGatewayV2Integration = resource<APIGatewayV2IntegrationSchema>({
   type: "aws/apigatewayv2/APIGatewayV2Integration",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const apiGatewayV2IntegrationItems = {

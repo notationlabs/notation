@@ -1,0 +1,23 @@
+[
+  {
+    "instance_id": "01a2be62-47d9-76df-803d-23df2413c69e",
+    "store_name": "notation/resource-state",
+    "store_id": "shop%3Aprod:api:key",
+    "version": 1,
+    "state": "{\"config\":{\"key\":\"EXAMPLE_KEY\",\"version\":\"one\"},\"dependsOn\":[],\"group\":null,\"id\":\"api:key\",\"kind\":\"credential-source\",\"lastOperation\":\"create\",\"lastOperationAt\":\"2026-12-28T20:40:41.706Z\",\"output\":{\"key\":\"EXAMPLE_KEY\",\"revision\":\"one\",\"value\":{\"$credential\":{\"name\":\"value\",\"resource\":\"api:key\",\"version\":\"3e2ec6c1ae64006b279ff48e332232dde8b9086c32c3de1b4d4bc610aad721c7\"}},\"version\":\"one\"},\"params\":{\"key\":\"EXAMPLE_KEY\",\"version\":\"one\"},\"provider\":\"@notation/std/resources\",\"type\":\"std/sources/Env\"}"
+  },
+  {
+    "instance_id": "01a2be62-47e2-73ca-ac66-72703fc9d4b5",
+    "store_name": "notation/deployment-hold",
+    "store_id": "shop:prod",
+    "version": 3,
+    "state": "{\"holder\":null}"
+  },
+  {
+    "instance_id": "01a2be62-47e4-70af-aee0-a07b0ff0efeb",
+    "store_name": "notation/deployment-applied",
+    "store_id": "shop:prod",
+    "version": 1,
+    "state": "{\"executionId\":\"before\",\"rotations\":{}}"
+  }
+]

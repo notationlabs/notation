@@ -113,6 +113,8 @@ The local simulator resolves `.Text(...)` bindings and stops when a handler read
 
 Every Lambda receives an execution role trusting `lambda.amazonaws.com`, a CloudWatch Logs group with 30-day retention, and an inline role policy allowing `logs:CreateLogStream` and `logs:PutLogEvents` on that log group. Deploy creates the log group and inline policy before the function, and destroys the function before the log group and policy.
 
+The plan lists each resource separately. For a function named `notify`, the log group has the ID `aws:lambda:notify:log-group`. Deleting the group loses its logs, so deploy asks for approval first.
+
 Services like `notation.aws.Queue` and `notation.aws.EventBus` supply their own least-privilege grants when a function needs them. Add extra statements with `policy` on `lambda_with()` or `notation.aws.lambda()`, or by calling `add_policy()` on a function handle:
 
 ```blood [infra/notify.blood]

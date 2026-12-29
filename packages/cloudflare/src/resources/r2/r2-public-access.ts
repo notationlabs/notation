@@ -29,6 +29,7 @@ export type R2PublicAccessDependencies = {
 const r2PublicAccess = resource<R2PublicAccessSchema>({
   type: "cloudflare/r2/R2PublicAccess",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has public access off and a
   // new r2.dev domain.
   blocksDeleteOf: [R2Bucket.type],
@@ -100,6 +101,7 @@ const outputs = (domain: string) => ({
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({
+    publicUrls: ({ output }) => (output.Url ? [output.Url] : []),
     // Check first, so access turned on elsewhere isn't taken as this
     // create's. Delete would turn it off. The check's errors go to
     // `mapToStandardError`, not the create's mapper: if the check throws,

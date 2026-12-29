@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import {
   ResourceCycleError,
@@ -30,12 +30,17 @@ const operations = {
   delete: async () => undefined,
 };
 
-const Worker = resource({ type: "test/cycles/worker", provider: "test" })
+const Worker = resource({
+  type: "test/cycles/worker",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema(bindingsSchema as any)
   .defineOperations(operations);
 
 const RequiredBindings = resource({
   type: "test/cycles/required",
+  deletes: false,
   provider: "test",
 })
   .defineSchema({
@@ -44,7 +49,11 @@ const RequiredBindings = resource({
   } as any)
   .defineOperations(operations);
 
-const RequiredTags = resource({ type: "test/cycles/tags", provider: "test" })
+const RequiredTags = resource({
+  type: "test/cycles/tags",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema({
     ...bindingsSchema,
     tags: {
@@ -56,7 +65,11 @@ const RequiredTags = resource({ type: "test/cycles/tags", provider: "test" })
   } as any)
   .defineOperations(operations);
 
-const NoUpdate = resource({ type: "test/cycles/no-update", provider: "test" })
+const NoUpdate = resource({
+  type: "test/cycles/no-update",
+  deletes: false,
+  provider: "test",
+})
   .defineSchema(bindingsSchema as any)
   .defineOperations({
     create: async () => undefined,

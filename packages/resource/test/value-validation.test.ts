@@ -30,6 +30,7 @@ const operations = {
 
 const Role = resource<RoleApi>({
   type: "test/validation/role",
+  deletes: false,
   provider: "test",
 })
   .defineSchema({
@@ -53,6 +54,7 @@ describe("schema item types", () => {
   it("rejects a validator whose output is not the API's type", () => {
     resource<RoleApi>({
       type: "test/validation/wrong",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -82,6 +84,7 @@ describe("schema item types", () => {
     };
     resource<RoleApi>({
       type: "test/validation/transform",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -104,6 +107,7 @@ describe("schema item types", () => {
   it("requires a validator on every item", () => {
     resource<RoleApi>({
       type: "test/validation/missing",
+      deletes: false,
       provider: "test",
     }).defineSchema({
       RoleName: {
@@ -122,6 +126,7 @@ describe("schema item types", () => {
   it("types a field by a narrower validator's output", () => {
     const Narrow = resource<RoleApi>({
       type: "test/validation/narrow",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -157,6 +162,7 @@ describe("schema item types", () => {
 
 const AsyncRole = resource<RoleApi>({
   type: "test/validation/async",
+  deletes: false,
   provider: "test",
 })
   .defineSchema({
@@ -187,7 +193,7 @@ describe("validation at declaration", () => {
 
     expect(ValueValidationError.is(error)).toBe(true);
     expect(error).toMatchObject({
-      resourceId: "orders-role",
+      resourceId: "test:role:orders-role",
       resourceType: "test/validation/role",
       field: "MaxSessionDuration",
       point: "declaration",
@@ -197,7 +203,7 @@ describe("validation at declaration", () => {
       /^packages\/resource\/test\/value-validation\.test\.ts:\d+$/,
     );
     expect(error.message).toMatch(
-      /^Invalid MaxSessionDuration for orders-role \(test\/validation\/role\) when declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: Expected a number$/,
+      /^Invalid MaxSessionDuration for test:role:orders-role \(test\/validation\/role\) when declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: Expected a number$/,
     );
   });
 
@@ -226,7 +232,7 @@ describe("validation at declaration", () => {
     );
     expect(SchemaStructureError.is(error)).toBe(true);
     expect(error.message).toMatch(
-      /^orders-role \(test\/validation\/role\), declared at .*: these fields are not params in its schema: Arn$/,
+      /^test:role:orders-role \(test\/validation\/role\), declared at .*: these fields are not params in its schema: Arn$/,
     );
   });
 
@@ -322,7 +328,7 @@ const PolicyHolder = resource<{
   CreateParams: { Name: string; Policy?: Policy };
   UpdateParams: { Policy?: Policy };
   ReadResult: {};
-}>({ type: "test/validation/policy-holder", provider: "test" })
+}>({ type: "test/validation/policy-holder", deletes: false, provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",
@@ -398,7 +404,7 @@ describe("values that hold unknowns", () => {
       CreateParams: { RoleName: string };
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/validation/throwing", provider: "test" })
+    }>({ type: "test/validation/throwing", deletes: false, provider: "test" })
       .defineSchema({
         RoleName: {
           propertyType: "param",
@@ -452,7 +458,7 @@ const Document = resource<{
   CreateParams: { Key: string; Value: Record<string, unknown> };
   UpdateParams: { Value: Record<string, unknown> };
   ReadResult: {};
-}>({ type: "test/validation/document", provider: "test" })
+}>({ type: "test/validation/document", deletes: false, provider: "test" })
   .defineSchema({
     Key: {
       propertyType: "param",
@@ -519,7 +525,7 @@ describe("checks", () => {
       issues: ["features.invoices: Expected a boolean", "Invalid document"],
     });
     expect(atPlan.message).toMatch(
-      /^Invalid Value for doc \(test\/validation\/document\) at plan, declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: features\.invoices: Expected a boolean; Invalid document$/,
+      /^Invalid Value for test:document:doc \(test\/validation\/document\) at plan, declared at packages\/resource\/test\/value-validation\.test\.ts:\d+: features\.invoices: Expected a boolean; Invalid document$/,
     );
     await expect(
       validateParams(doc, await doc.getParams(), "deploy"),
@@ -645,7 +651,7 @@ describe("validation helpers", () => {
       },
     };
     expect(() => validateValues(nested, { RoleName: {} }, "read")).toThrow(
-      "The read of role (test/validation/role) returned an invalid RoleName, declared at",
+      "The read of test:role:role (test/validation/role) returned an invalid RoleName, declared at",
     );
     expect(
       catchError(() => validateValues(nested, { RoleName: {} }, "read")).issues,

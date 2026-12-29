@@ -1,4 +1,8 @@
-import type { DurableObject, DurableValue } from "@notation/resource";
+import type {
+  DurableObject,
+  DurableValue,
+  ResourceGroupRef,
+} from "@notation/resource";
 
 export type StateNode = {
   /**
@@ -9,6 +13,8 @@ export type StateNode = {
   id: string;
   type: string;
   provider: string;
+  group?: ResourceGroupRef | null;
+  urls?: string[];
   /**
    * `credential-source` marks the record of a source. Deploy and destroy
    * delete such a record without its class. Absent on the record of any
@@ -23,8 +29,15 @@ export type StateNode = {
    * written before edges were recorded.
    */
   dependsOn?: string[];
+  /** Previous non-sensitive values by field, with the update time in Unix milliseconds. */
+  recentUpdates?: Record<string, { at: number; previous: DurableValue }>;
   /** An unacknowledged update may have changed these fields and dependencies. */
-  pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  pendingUpdate?: {
+    dependsOn: string[];
+    fields: string[];
+    /** The data that the resource has if the update arrived. */
+    deletes?: string;
+  };
   /**
    * The mutation succeeded, and its read-back failed or did not finish. Only
    * the key and sent values are known.
@@ -57,6 +70,8 @@ export type RetiredInstance = {
   dependsOn: string[];
   /** When the replace that retired the instance started. */
   retiredAt: string;
+  /** The `pendingUpdate.deletes` of the record when it was retired. */
+  mayLose?: string;
 };
 
 // The predicate names the "creating" operation, so that a false result
@@ -116,4 +131,10 @@ function cloneAsPersistedState(
   state: Record<string, StateNode>,
 ): Record<string, StateNode> {
   return structuredClone(state);
+}
+
+export function publicUrlsById(records: StateNode[]): Record<string, string[]> {
+  return Object.fromEntries(
+    records.flatMap(({ id, urls }) => (urls?.length ? [[id, urls]] : [])),
+  );
 }

@@ -64,6 +64,7 @@ type Params = ContainerImageSchema["CreateParams"];
 const containerImage = resource<ContainerImageSchema>({
   type: "cloudflare/containers/ContainerImage",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const containerImageSchema = containerImage.defineSchema({
@@ -117,6 +118,8 @@ const containerImageSchema = containerImage.defineSchema({
     presence: "optional",
     immutable: true,
     hidden: true,
+    // A build arg can be a token, such as one for a private registry.
+    sensitive: { path: ["*"] },
     value: v.record(v.string(), v.string()),
   },
   Image: {

@@ -16,7 +16,7 @@ import {
   ResourceNotFoundError,
   resource,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { clearSecretValues } from "@notation/utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
@@ -119,13 +119,18 @@ function createWorld() {
     const { update, ...rest } = operations(name, keys);
     return resource<any>({
       type: `test/late/${name}`,
+      deletes: false,
       provider: "test",
       ...meta,
     } as any)
       .defineSchema({ Id: param({ presence: "required" }), ...schema } as any)
       .defineOperations((fixed ? rest : { ...rest, update }) as any);
   };
-  const Token = resource<any>({ type: "test/late/Token", provider: "test" })
+  const Token = resource<any>({
+    type: "test/late/Token",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({
       TokenId: computed({ primaryKey: true }),
       Value: { propertyType: "credential", value: v.string() },
@@ -763,7 +768,7 @@ describe("a resource that deploy decides again after a rotation changed what it 
       }
       // The changes of the first decision are still in the diff.
       if (name === "update" || name === "drift-update") {
-        expect(node.diff!.updated).toHaveProperty("Value", node.params.Value);
+        expect(node.diff!.updated).toHaveProperty("Value", node.params!.Value);
       }
       expect(world.of("reader")).toHaveLength(1);
       expect(world.of("reader")[0]!.params[field]).toBe(world.fn().revision);

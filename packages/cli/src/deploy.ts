@@ -4,16 +4,15 @@ import {
   formatOverrides,
   parseCredentialTarget,
   parseReplaceTarget,
-  resolveDeploymentId,
   type Deployment,
   type Overrides,
 } from "@notation/core";
-import { randomUUID } from "node:crypto";
-import { compile } from "./compile";
+import { getApproval, withApprovalProblems } from "./approval";
+import { CliError, withoutChanges } from "./cli-error";
 import { defaultLogger, type Logger } from "./logger";
-import { runInterruptibly } from "./interrupt";
-import { createEventRenderer, type OutputMode } from "./output";
+import type { OutputMode } from "./output";
 import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
+import { showRun, startRun } from "./run";
 import { deployStateStore } from "./state";
 
 export type DeployCommandOptions = CommandTarget & {
@@ -24,6 +23,12 @@ export type DeployCommandOptions = CommandTarget & {
   /** How many resources deploy may change at once. */
   concurrency?: number;
   logger?: Logger;
+  /** Loses data without asking. */
+  yes?: boolean;
+  /** Approves the losses that an earlier deploy listed under this code. */
+  approve?: string;
+  /** Also prints the resources that don't change. */
+  verbose?: boolean;
   /**
    * The overrides from `--replace`, `--override-loss-protection` and
    * `--credential`.
@@ -36,8 +41,7 @@ export async function deploy(
   opts: DeployCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  const output = opts.output ?? "pretty";
-  const emit = createEventRenderer(output, logger);
+  const output = opts.output ?? "text";
 
   if (
     deployment.state === false &&
@@ -45,47 +49,86 @@ export async function deploy(
       opts.driftDetection === false ||
       opts.concurrency !== undefined)
   ) {
-    throw new Error(
+    throw new CliError(
       "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --no-drift-detection or --concurrency.",
     );
   }
-  assertHashesGiven(deployment, opts);
+  await withoutChanges(() => assertHashesGiven(deployment, opts));
 
-  if (opts.compile !== false && !deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
-
-  if (deployment.state === false) {
-    return deployStatelessApp({ deployment, emit });
-  }
-  const executionId = randomUUID();
-  logger.info(`Execution ID ${executionId}`);
+  const compiled = opts.compile === false;
+  const app = await startRun(deployment, "deploy", output, {
+    logger,
+    compiled,
+  });
 
   const { state } = deployment;
   const store =
     typeof state === "object" && "declare" in state && !state.url
-      ? await deployStateStore(deployment, state, "deploy", output === "pretty")
+      ? await deployStateStore(deployment, state, "deploy", output === "text")
       : undefined;
 
+  const again = `notation deploy ${targetFlags(deployment, opts)}`;
   try {
-    await withDeployCommands(deployment, opts, () =>
-      runInterruptibly((signal) =>
-        deployApp({
-          deployment,
-          runtime: store?.runtime,
-          emit,
-          executionId,
-          signal,
-          driftDetection: opts.driftDetection,
-          concurrency: opts.concurrency,
-          overrides: opts.overrides,
+    // A stateless deploy never deletes a resource.
+    const approval =
+      state === false
+        ? undefined
+        : await withDeployCommands(deployment, opts, () =>
+            getApproval({
+              app,
+              workflow: "deploy",
+              output,
+              yes: opts.yes,
+              approve: opts.approve,
+              command: [again, ...sameFlags(opts)].join(" "),
+              overrides: opts.overrides,
+              runtime: store?.runtime,
+            }),
+          );
+    await showRun(
+      {
+        app,
+        workflow: "deploy",
+        output,
+        again,
+        verbose: opts.verbose,
+      },
+      ({ emit, executionId, signal }) =>
+        withDeployCommands(deployment, opts, async () => {
+          if (state === false) {
+            await deployStatelessApp({ deployment: app, emit });
+            return;
+          }
+          await withApprovalProblems(again, () =>
+            deployApp({
+              deployment: app,
+              runtime: store?.runtime,
+              emit,
+              executionId,
+              signal,
+              driftDetection: opts.driftDetection,
+              concurrency: opts.concurrency,
+              overrides: opts.overrides,
+              approval,
+            }),
+          );
         }),
-      ),
     );
   } finally {
     store?.runtime.close();
   }
+}
+
+/** The user's flags that change what deploy does. */
+function sameFlags(opts: DeployCommandOptions): string[] {
+  return [
+    ...(opts.overrides ? [formatOverrides(opts.overrides)] : []),
+    ...(opts.compile === false ? ["--no-compile"] : []),
+    ...(opts.driftDetection === false ? ["--no-drift-detection"] : []),
+    ...(opts.concurrency === undefined
+      ? []
+      : [`--concurrency ${opts.concurrency}`]),
+  ];
 }
 
 /**

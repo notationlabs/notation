@@ -105,6 +105,7 @@ export type LambdaDependencies = {
 const lambdaFunction = resource<LambdaFunctionSchema>({
   type: "aws/lambda/LambdaFunction",
   provider: "@notation/aws/resources",
+  deletes: false,
 });
 
 const lambdaFunctionSchema = lambdaFunction.defineSchema({
@@ -155,6 +156,7 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Environment: {
     propertyType: "param",
     presence: "optional",
+    sensitive: { path: ["Variables", "*"] },
     value: v.object({
       Variables: v.optional(v.record(v.string(), v.string())),
     }),

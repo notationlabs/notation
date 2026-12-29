@@ -21,7 +21,7 @@ A reference to another resource creates an edge even when its value is unknown. 
 For a stateful app, send a line of JSON with a resource ID and a map of known outputs. This example asks for the queue named `orders`.
 
 ```sh [Terminal]
-echo '{"id":"sqs-queue:orders","outputs":{}}' | pnpm exec notation graph
+echo '{"id":"aws:sqs-queue:orders","outputs":{}}' | pnpm exec notation graph
 ```
 
 After the graph, the command writes one reply per request. Each reply holds `params` or an `error`. Supply outputs under the IDs of the resources that produced them. Leave out absent optional fields. Use `{"$unknown":"after-apply"}` for a field a pending write might change. The app can return the same marker in an unresolved parameter.

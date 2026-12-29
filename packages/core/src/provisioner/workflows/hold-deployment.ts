@@ -63,6 +63,7 @@ export async function runHoldingDeployment(
   return new Promise<unknown>((resolve, reject) => {
     const running = withRuntime(opts, async (runtime) => {
       signal?.throwIfAborted();
+      await opts.reporter?.start(resources, runtime.state);
       const lease = keepDeploymentHold({
         storeClient: runtime.storeClient,
         clock: runtime.clock,
@@ -80,8 +81,16 @@ export async function runHoldingDeployment(
           lease,
           registry,
           emit,
+          reporter: opts.reporter,
+          accounts: opts.accounts,
         });
-        return await runtime.run(router, { workflowId, executionId, params });
+        try {
+          return await runtime.run(router, { workflowId, executionId, params });
+        } finally {
+          if (opts.reporter) {
+            opts.reporter.setRecords(await runtime.state.values());
+          }
+        }
       } finally {
         signal?.removeEventListener("abort", onAbort);
         await lease.stop();

@@ -1,0 +1,159 @@
+namespace notation.cli
+
+@derive(Copy)
+pub struct Screen {
+    priv true_colour: bool = false
+    priv colour: bool = false
+    priv columns: u64 = 1000000
+    priv rows: u64 = 0
+    priv interactive: bool = false
+}
+
+priv fn interactive() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return false }
+    for key in ["CI", "AI_AGENT", "CLAUDECODE", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI", "OPENCODE"] {
+        let value = std.sys.Env.var(key) ?? ""
+        if !value.is_empty() && value != "false" && value != "0" { return false }
+    }
+    true
+}
+
+priv fn screen() -> Screen needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Tty } {
+    if !std.sys.Stdio.is_tty(1) { return Screen {} }
+    let result = Screen {
+        true_colour: std.sys.Env.var("COLORTERM") is .Some("truecolor") | .Some("24bit"),
+        colour: std.sys.Env.var("NO_COLOR").is_none() && std.sys.Env.var("TERM") != .Some("dumb"),
+        interactive: interactive(),
+    }
+    let fd = std.sys.Fs.open("/dev/tty", .Read) ?? return result
+    defer { let _ = try std.sys.Fs.close(move fd) }
+    if (try std.sys.Tty.winsize(fd)) is .Ok(size) && size.cols > 0 && size.rows > 0 {
+        result.columns = size.cols.to_u64()
+        result.rows = size.rows.to_u64()
+    }
+    result
+}
+
+pub fn Screen.paint(s: Screen, code: str, text: str) -> str {
+    if s.colour { "\x1b[${code}m${text}\x1b[0m" } else { text.clone() }
+}
+
+pub fn Screen.bold(s: Screen, text: str) -> str { s.paint("1", text) }
+pub fn Screen.dim(s: Screen, text: str) -> str { s.paint("2", text) }
+
+priv fn ink(action: str) -> str {
+    match action {
+        "create" => "32",
+        "delete" | "failed" => "31",
+        "unchanged" | "not-run" => "2",
+        _ => "33",
+    }
+}
+
+pub fn Screen.mark(s: Screen, action: str) -> str {
+    s.paint(ink(action), match action {
+        "create" => "+",
+        "update" => "~",
+        "replace" => "±",
+        "delete" => "-",
+        "unchanged" => "·",
+        "running" => "○",
+        "not-run" => "–",
+        "failed" => "✗",
+        _ => "!",
+    })
+}
+
+pub fn Screen.row(s: Screen, action: str, id: str, status: str = "", seconds: str = "") -> str {
+    let symbol = s.mark(if status.is_empty() { action.clone() } else { status.clone() })
+    let notes: Vec<str> = []
+    if status == "running" || status == "waiting" {
+        notes.push(match action {
+            "update" => "updating",
+            "replace" => "replacing",
+            "delete" => "deleting",
+            _ => "creating",
+        })
+    } else if status == "failed" {
+        notes.push("$action failed")
+    } else if status == "stopped" {
+        notes.push("$action started, and may still finish")
+    }
+    if !seconds.is_empty() { notes.push("${seconds}s") }
+    let out = "$symbol ${s.paint("${ink(action)};1", id)}"
+    if !notes.is_empty() { out.push("  ${s.dim(std.text.join(notes, ", "))}") }
+    out
+}
+
+priv fn width(text: str) -> u64 {
+    let n: u64 = 0
+    let escape = false
+    for c in text.chars() {
+        if c == 27 { escape = true }
+        if !escape { n += 1 }
+        if c == 'm' { escape = false }
+    }
+    n
+}
+
+priv fn cut(text: str, limit: u64) -> str {
+    if width(text) <= limit { return text.clone() }
+    let out = ""
+    let n: u64 = 0
+    let escape = false
+    for c in text.chars() {
+        if c == 27 { escape = true }
+        if !escape {
+            n += 1
+            if n >= limit { break }
+        }
+        std.text.push_char(mut out, c)
+        if c == 'm' { escape = false }
+    }
+    out.push("…")
+    if out.contains("\x1b") { out.push("\x1b[0m") }
+    out
+}
+
+priv fn wrapped(text: str, columns: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in text.split("\n") {
+        let current = ""
+        for word in line.split(" ") {
+            if !current.is_empty() {
+                if current.len() + word.len() + 1 > columns {
+                    lines.push(move current)
+                    current = ""
+                } else { current.push(" ") }
+            }
+            current.push(word)
+        }
+        lines.push(move current)
+    }
+    lines
+}
+
+priv fn provider_label(id: str) -> str {
+    if id.starts_with("aws:") { "AWS" }
+    else if id.starts_with("cloudflare:") { "Cloudflare" }
+    else { "The provider" }
+}
+
+priv fn lag_line(s: Screen, id: str, fields: Vec<str>) -> str {
+    let verb = if fields.len() == 1 { "was" } else { "were" }
+    let what = if fields.len() == 1 { "value" } else { "values" }
+    let note = "${std.text.join(fields, ", ")} $verb updated just now, and ${provider_label(id)} still returns the old $what"
+    "${id}: ${s.dim(note)}"
+}
+
+priv fn print_json(value: std.json.Value, pretty: bool) needs { std.sys.Stdio } {
+    let text = std.json.encode(value)
+    print_line(if pretty { std.json.format_pretty(text) ?? text.clone() } else { text.clone() })
+}
+
+priv fn event_object(name: str) -> Map<str, std.json.Value> {
+    let fields: Map<str, std.json.Value> = Map.new()
+    fields.insert("version", notation.value(1u64))
+    fields.insert("event", notation.value(name))
+    fields
+}

@@ -276,7 +276,7 @@ priv fn check_cascade(
 priv fn delete_blockers(
     root: Record, wanted: notation.Manifest, in_code: Map<str, Vec<str>>,
     options: DeployOptions, evaluation: Evaluation, late: bool,
-) needs { Tools } fails { EngineError, PlanError } {
+) needs { Tools, Execution } fails { EngineError, PlanError } {
     let records = State.records()?
     let graph = uses(records, in_code)
     let cascade = blockers(graph, root.id)?
@@ -295,8 +295,9 @@ priv fn delete_blockers(
     }
     let preview = Evaluation { apply: false, recorded_outputs: evaluation.recorded_outputs.clone() }
     for blocker in cascade {
-        if blocker.retired_only { continue }
         let record = record_of(records, blocker.id) ?? fail PlanError { message: "Missing state for ${blocker.id}" }
+        approve_removal(record, root, blocker.retired_only, false)?
+        if blocker.retired_only { continue }
         let kind = kind_for(record.id, record.kind, record.params)?
         if !in_code.contains(record.id) {
             if !kind.provider.is_empty() {

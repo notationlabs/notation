@@ -103,9 +103,9 @@ test "generated names fit the limit and never end in a hyphen" {
     verify.property(seed: 5, trials: 400) { mut t =>
         let rule = NameRule {
             param: "Name", max: t.uint_span(40, 80), prefix: ["", "/aws/lambda/"][t.pick(2)].clone(),
-            ending: ["", ".fifo"][t.pick(2)].clone(), whole_id: t.bool(),
+            ending: ["", ".fifo"][t.pick(2)].clone(),
         }
-        let body = name_body(rule, "app", "dev", "sqs-queue:${t.utf8(60)}")
+        let body = name_body(rule, "app", "dev", "aws:sqs-queue:${t.utf8(60)}")
         body.len() + 9 + rule.ending.len() <= rule.max && !body.ends_with("-") && body.starts_with(rule.prefix)
     }
 }

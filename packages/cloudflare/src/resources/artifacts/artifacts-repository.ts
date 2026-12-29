@@ -42,6 +42,7 @@ export type ArtifactsRepositoryDependencies = {
 const artifactsRepository = resource<ArtifactsRepositorySchema>({
   type: "cloudflare/artifacts/ArtifactsRepository",
   provider: "@notation/cloudflare/resources",
+  deletes: "commits and branches",
   // Cloudflare refuses to delete a namespace that has repositories.
   blocksDeleteOf: [ArtifactsNamespace.type],
 });

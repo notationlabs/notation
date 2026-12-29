@@ -24,6 +24,7 @@ export type QueueTagsSchema = {
 const queueTags = resource<QueueTagsSchema>({
   type: "cloudflare/queues/QueueTags",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare keeps the tags of a deleted queue.
   blocksDeleteOf: [Queue.type],
 });

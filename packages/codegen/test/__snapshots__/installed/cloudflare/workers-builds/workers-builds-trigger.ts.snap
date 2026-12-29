@@ -81,6 +81,8 @@ export type WorkersBuildsTriggerSchema = {
 const workersBuildsTrigger = resource<WorkersBuildsTriggerSchema>({
   type: "cloudflare/workers-builds/WorkersBuildsTrigger",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const workersBuildsTriggerItems = {

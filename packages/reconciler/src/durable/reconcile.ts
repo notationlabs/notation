@@ -7,6 +7,7 @@ import {
   SchemaStructureError,
   assertRequiredOutputs,
   declareDetached,
+  displayParams,
   fillPhysicalNames,
   findCredentialMarkers,
   forEachOutputRef,
@@ -36,9 +37,14 @@ import {
   remainingDependencies,
   type DeployUnit,
 } from "../cycles";
+import { assertApproved, approveRetirement } from "../approval";
 import { collectDependents } from "../dependency-graph";
 import { createBlocksDelete } from "../delete-cascade";
-import type { EmitStep, OperationLifecycleEvent } from "../events";
+import {
+  eventContext,
+  type EmitStep,
+  type OperationLifecycleEvent,
+} from "../events";
 import {
   resolveRecordClass,
   resolveResourceClass,
@@ -66,6 +72,7 @@ import {
   assertOrphanDeleteAllowed,
   decideAction,
   decideDriftAction,
+  deletionLoss,
   getDependencyIds,
   hasSameEdges,
   keepsResource,
@@ -352,6 +359,7 @@ export async function* decideResource(
   // Its own scope: when the gate fires, the operation that follows the drift
   // read reads the remote again, and the two reads must not share step keys.
   const driftStep = step.scope("drift-read");
+  const recentUpdates = session.node?.recentUpdates;
   if (placeholder && session.node && !creating) {
     // The members after the placeholder refer to it, so deploy must know
     // whether it still exists before it reaches them. A param that a
@@ -372,7 +380,12 @@ export async function* decideResource(
     if (driftRead?.kind === "absent") {
       action = { decision: "drift-recreate" };
     } else if (driftRead && action.decision !== "replace") {
-      const drift = decideDriftAction({ resource, params, driftRead });
+      const drift = decideDriftAction({
+        resource,
+        params,
+        driftRead,
+        recentUpdates,
+      });
       if (drift.decision === "drift-replace") action = drift;
     }
     if (keepsResource(action.decision)) {
@@ -395,7 +408,12 @@ export async function* decideResource(
       action = { decision: "drift-recreate" };
     } else if (driftRead) {
       if (action.decision === "noop") {
-        action = decideDriftAction({ resource, params, driftRead });
+        action = decideDriftAction({
+          resource,
+          params,
+          driftRead,
+          recentUpdates,
+        });
       }
     } else if (!replaceOverride) {
       action = yield* applyDriftDetection(driftStep, {
@@ -404,6 +422,7 @@ export async function* decideResource(
         resource,
         resourceParams: params,
         persistedOutput: session.node?.output,
+        recentUpdates,
         // No dryRun: a dry run suppresses mutations, not reads, and reading
         // is how a dry run reports drift at all.
         emit: durableEmitter(driftStep, opts.emit),
@@ -419,9 +438,10 @@ export async function* decideResource(
     yield* emit({
       level: "info",
       event: "reconciler.drift.detected",
+      ...eventContext(resource.group),
       resourceId: resource.id,
       resourceType: resource.type,
-      diff: action.patch,
+      diff: displayParams(resource.schema, action.patch),
     });
   }
 
@@ -498,6 +518,28 @@ export async function* decideResource(
       outputsInUse: Boolean(options.pinned),
     },
   };
+  if (
+    session.node &&
+    (action.decision === "replace" || action.decision === "drift-replace")
+  ) {
+    if (action.decision === "drift-replace") {
+      assertChangeAllowed(
+        resource.id,
+        resource.rejectChange,
+        session.node.params,
+        params,
+        { replace: true },
+        undefined,
+        resource.schema,
+      );
+    }
+    assertApproved(opts, session.node);
+    if (deletesFirst(decided)) {
+      for (const retired of session.node.retired ?? []) {
+        assertApproved(opts, session.node, { retired });
+      }
+    }
+  }
   // Wrapped, as other nodes may have changed resources by now, unlike when
   // the graph refuses the whole deploy with the same class. The class alone
   // does not say that nothing changed: a placeholder's second phase and the
@@ -512,6 +554,7 @@ export async function* decideResource(
       step.scope("replace:dependents"),
       opts,
       options.cascade,
+      session.node!,
     );
   }
   return decided;
@@ -758,9 +801,11 @@ async function* emitDecision(
   yield* emit({
     level: "info",
     event: "reconciler.deploy.decision",
+    ...eventContext(resource.group),
     resourceId: resource.id,
     resourceType: resource.type,
     decision: action.decision,
+    ...(action.ignoredDrift ? { ignoredDrift: action.ignoredDrift } : {}),
     ...("replaceFields" in action
       ? {
           replaceFields: action.replaceFields,
@@ -803,6 +848,12 @@ async function* applyAction(
       // an update can point it from one to the other.
       if (!opts.dryRun && session.node) {
         const prior = session.node;
+        const deletes =
+          prior.pendingUpdate?.deletes ??
+          deletionLoss(
+            resolveRecordClass(workflowRegistry(opts), prior),
+            shared.resourceParams,
+          );
         yield* session.persist(
           {
             ...toPersistedState(prior, prior.dependsOn ?? []),
@@ -819,6 +870,7 @@ async function* applyAction(
                   ...Object.keys(action.patch),
                 ]),
               ],
+              ...(deletes ? { deletes } : {}),
             },
           },
           "updating",
@@ -862,6 +914,8 @@ async function* applyAction(
         !opts.dryRun &&
         (!hasSameEdges(session.node, dependsOn) ||
           recorded.provider !== resource.provider ||
+          JSON.stringify(recorded.urls ?? []) !==
+            JSON.stringify(urlsFor(resource, recorded)) ||
           !sameGroup(recorded.group, resource.group))
       ) {
         yield* rewriteRecord(session, resource, dependsOn);
@@ -1082,24 +1136,21 @@ async function* replaceCreateFirst(
     ...shared,
     resourceParams: fillPhysicalNames(shared.unnamedParams, names),
   };
+  const retired = retiredInstance(
+    session.node,
+    shared.dependsOn,
+    // A step, so that each write of the create, also after a replay,
+    // lists the instance with the same time.
+    yield* createStep.run("retired-at", async () => new Date().toISOString()),
+  );
+  approveRetirement(opts, session.node, retired);
   const { tookOver } = yield* createResourceOperation(createStep, {
     ...created,
     emit,
     // The persisted output describes the resource that is replaced.
     persistedOutput: undefined,
     prior: session.node,
-    retired: [
-      ...(session.node.retired ?? []),
-      retiredInstance(
-        session.node,
-        shared.dependsOn,
-        // A step, so that each write of the create, also after a replay,
-        // lists the instance with the same time.
-        yield* createStep.run("retired-at", async () =>
-          new Date().toISOString(),
-        ),
-      ),
-    ],
+    retired: [...(session.node.retired ?? []), retired],
     persist: session.persist,
   });
   if (opts.dryRun) {
@@ -1126,6 +1177,9 @@ function retiredInstance(
     // A record written before edges were recorded takes the edges in code.
     dependsOn: node.dependsOn ? possibleEdges(node) : dependsOn,
     retiredAt,
+    ...(node.pendingUpdate?.deletes
+      ? { mayLose: node.pendingUpdate.deletes }
+      : {}),
   };
 }
 
@@ -1145,7 +1199,11 @@ function uncertainUpdate(
 ): StateNode["pendingUpdate"] {
   const fields = updatableParams(resource);
   if (fields.length === 0) return undefined;
-  return { dependsOn: instance.dependsOn, fields };
+  return {
+    dependsOn: instance.dependsOn,
+    fields,
+    ...(instance.mayLose ? { deletes: instance.mayLose } : {}),
+  };
 }
 
 /**
@@ -1159,6 +1217,7 @@ async function* deleteForReplace(
   session: RecordedSession,
   shared: SharedParams,
 ): AsyncGenerator<any, void, any> {
+  assertApproved(opts, session.node, { consume: true });
   const deleteStep = step.scope("replace:delete");
   // A class lists retired instances only while it has a `physicalName`
   // param. One that has lost it deletes them with the record.
@@ -1402,12 +1461,17 @@ async function* assertCascadeAllowed(
   step: DurableStepRunner,
   opts: DeployContext,
   cascade: readonly StateNode[],
+  target: StateNode,
 ): AsyncGenerator<any, void, any> {
   const registry = workflowRegistry(opts);
   const resourceById = new Map(
     opts.resources.map((desired) => [desired.id, desired]),
   );
   for (const record of cascade) {
+    assertApproved(opts, record, { target });
+    for (const retired of record.retired ?? []) {
+      assertApproved(opts, record, { retired, target });
+    }
     const id = record.id;
     const declared = resourceById.get(id);
     if (!declared) {
@@ -1433,9 +1497,17 @@ async function* assertCascadeAllowed(
         ) as DurableObject;
       },
     );
-    assertChangeAllowed(id, declared.rejectChange, record.params, params, {
-      replace: true,
-    });
+    assertChangeAllowed(
+      id,
+      declared.rejectChange,
+      record.params,
+      params,
+      {
+        replace: true,
+      },
+      undefined,
+      declared.schema,
+    );
   }
 }
 
@@ -1459,6 +1531,7 @@ export async function* deleteResource(
 ): AsyncGenerator<any, boolean, any> {
   const session = yield* openStateSession(step, opts, declared);
   if (!session.node) return false;
+  assertApproved(opts, session.node, { workflow, consume: true });
   // The classes in code win in the registry, so a record of the declared
   // type resolves to the declared class.
   const Resource = resolveRecordClass(workflowRegistry(opts), session.node);
@@ -1507,6 +1580,7 @@ export async function* deleteResource(
                   {
                     ...node,
                     pendingUpdate: uncertainUpdate(resource, promoted),
+                    recentUpdates: undefined,
                     needsRead: undefined,
                     lastOperation: "create",
                     config: promoted.config,
@@ -1651,6 +1725,7 @@ async function* deleteRetiredInstances(
   const kept: RetiredInstance[] = [];
   const refusals: unknown[] = [];
   for (const [index, instance] of instances.entries()) {
+    assertApproved(opts, node, { retired: instance, workflow, consume: true });
     const scoped = step.scope(`retired:${index}`);
     const retired = instantiateRecord(Resource, { ...node, ...instance });
     const emit = durableEmitter(scoped, opts.emit);
@@ -1661,7 +1736,12 @@ async function* deleteRetiredInstances(
         resource: retired,
         deletion,
         dryRun: opts.dryRun,
-        emit: (event) => emit({ ...event, reason: "retired" }),
+        emit: (event) =>
+          emit(
+            event.event === "reconciler.operation.lifecycle"
+              ? { ...event, reason: "retired" }
+              : event,
+          ),
         maxOperationAttempts: opts.maxOperationAttempts,
         remove: () => {
           writing = true;
@@ -1784,6 +1864,7 @@ export async function* warnUnregistered(
   yield* emit({
     level: "warn",
     event: "reconciler.orphan-deletion.skipped",
+    ...eventContext(node.group),
     reason: "resource-type-not-registered",
     workflow,
     resourceId: node.id,
@@ -1806,6 +1887,8 @@ export function instantiateRecord(
   const resource = declareDetached(
     () => new Resource(node.id, { config: node.config }) as BaseResource,
   );
+  resource.id = node.id;
+  resource.group = node.group ?? null;
   resource.setOutput(node.output);
   return resource;
 }
@@ -1848,6 +1931,17 @@ function stateKey(
   return `state:${name}:${resource.id}${stage ? `:${stage}` : ""}${step.stateKey ? `:${step.stateKey}` : ""}`;
 }
 
+function urlsFor(
+  resource: BaseResource,
+  record: PersistedResourceState,
+): string[] {
+  if (record.lastOperation === "creating" || record.needsRead) return [];
+  return (
+    resource.publicUrls?.({ params: record.params, output: record.output }) ??
+    []
+  );
+}
+
 /**
  * State writes go through the workflow store, never through the state backend:
  * the store stamps the write with the step that made it, so the applied-step
@@ -1884,7 +1978,12 @@ function persistResourceState(
       // Does not run for a write that an earlier delivery made.
       () => {
         if (opts.lease.lost) throw holdLost(opts);
-        return withoutEmptyRetired(record);
+        const saved = withoutEmptyRetired(record);
+        if (!saved) return null;
+        const urls = urlsFor(resource, saved);
+        if (urls.length) return { ...saved, urls };
+        const { urls: _, ...rest } = saved;
+        return rest;
       },
     );
     if (!result.updated) {

@@ -216,7 +216,7 @@ Notation also updates the workflow in place when any parameter changes except `W
 If you don't need the instances, replace the workflow. Plan the replace first:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --replace workflow:order-report --override-loss-protection workflow:order-report")
+@pm.run("notation", "plan --replace cloudflare:workflow:order-report --override-loss-protection cloudflare:workflow:order-report")
 ```
 
 The plan ends with the [`notation deploy`](../../cli/deploy.md) command that replaces the workflow.
@@ -229,7 +229,7 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 
 ### `$workflow`
 
-`$workflow` from `@notation/cloudflare/workers` creates a [`Workflow`](#workflow) with the ID `workflow:<id>` for the Worker that runs it. It accepts these options:
+`$workflow` from `@notation/cloudflare/workers` creates a [`Workflow`](#workflow) with the ID `cloudflare:workflow:<id>` for the Worker that runs it. It accepts these options:
 
 | Option | Description |
 | :--- | :--- |

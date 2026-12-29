@@ -1,3 +1,5 @@
+import type { RunApproval, ApprovalAccount, ApprovedCopies } from "../approval";
+import type { RunReporter } from "../run";
 import type { BaseResource, RecordedOutputs } from "@notation/resource";
 import type { ReconcilerEventEmitter } from "../events";
 import type { Overrides } from "../overrides";
@@ -7,6 +9,10 @@ import type { DeploymentHoldLease } from "./deployment-hold";
 import type { DurableStateBackend } from "./state-backend";
 
 export type DurableWorkflowOptions = {
+  approval?: RunApproval;
+  accounts?: ApprovalAccount[];
+  /** Populated from the review under the deployment hold. */
+  approvedCopies?: ApprovedCopies;
   executionId: string;
   resources: BaseResource[];
   state: DurableStateBackend;
@@ -18,6 +24,7 @@ export type DurableWorkflowOptions = {
   registry?: ResourceRegistry;
   dryRun?: boolean;
   emit?: ReconcilerEventEmitter;
+  reporter?: RunReporter;
   maxOperationAttempts?: number;
   /**
    * How many nodes of a graph may have a provider call or a state write in

@@ -1,4 +1,4 @@
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import {
   assertDependenciesPresent,
@@ -73,7 +73,11 @@ describe("buildDepthLevels", () => {
 });
 
 describe("assertDependenciesPresent", () => {
-  const Node = resource({ type: "test/graph/node", provider: "test" })
+  const Node = resource({
+    type: "test/graph/node",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({})
     .defineOperations({
       create: async () => undefined,

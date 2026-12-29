@@ -54,7 +54,7 @@ it("Env can report a declared revision without loading its value", async () => {
     await deployStateless(resources, scope);
     expect(resources[0].output).toMatchObject({
       revision: "v2",
-      value: { $credential: { resource: "value" } },
+      value: { $credential: { resource: "std:env:value" } },
     });
   } finally {
     vi.unstubAllEnvs();

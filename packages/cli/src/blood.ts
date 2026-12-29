@@ -17,6 +17,7 @@ import {
   isCredentialRef,
   isDerived,
   isOutputRef,
+  resourceIdFor,
   StatelessSecret,
   text,
   type BaseResource,
@@ -232,8 +233,18 @@ function collect<T extends Owner>(
     }
     visiting.add(id);
     const resource = make(node, lookup);
-    if (resource.id !== id) {
-      throw new Error(`Expected ${id}, got ${resource.id}`);
+    const expected = manifest.stateless
+      ? id
+      : resourceIdFor(
+          {
+            type: node.type,
+            provider:
+              node.provider ?? `@notation/${node.type.split("/")[0]}/resources`,
+          },
+          id,
+        );
+    if (resource.id !== expected) {
+      throw new Error(`Expected ${expected}, got ${resource.id}`);
     }
     visiting.delete(id);
     declared.set(id, resource);

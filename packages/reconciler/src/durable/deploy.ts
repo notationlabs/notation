@@ -5,6 +5,12 @@ import {
   type BaseResource,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  ApprovalRequiredError,
+  ApprovedCopies,
+  checkApproval,
+  reviewChanges,
+} from "../approval";
 import { findCredentialConsumers } from "../credentials";
 import { assertCycleDeployable, orderDeployUnits } from "../cycles";
 import { assertDependenciesPresent } from "../dependency-graph";
@@ -27,7 +33,7 @@ import {
   throwIfUnobtainable,
   type UnobtainableCredential,
 } from "../unobtainable-credential";
-import { withDeploymentHold } from "./deployment-hold";
+import { withDeploymentHold, upgradeResourceIds } from "./deployment-hold";
 import { cleanup } from "./cleanup";
 import { apply } from "./apply";
 import { finishStateReads } from "./unfinished-read";
@@ -59,6 +65,23 @@ export async function* deploy(
         return null;
       });
     }
+    const check =
+      !opts.dryRun &&
+      opts.approval !== "all" &&
+      (opts.approval !== undefined ||
+        [...workflowRegistry(opts).values()].some(
+          (Resource) => Resource.deletes !== false,
+        ));
+    const approved = check
+      ? yield* step.run("notation:approval", async () => {
+          const review = await reviewChanges("deploy", {
+            ...opts,
+            deploymentId: opts.state.deploymentId,
+          });
+          return checkApproval(opts, review);
+        })
+      : [];
+    yield* upgradeResourceIds(step, opts);
     const finished = yield* finishStateReads(step, opts);
     // Read once, inside the hold, so that every `~state` ref reads the
     // records as they were at the start of the deploy, and a redelivery
@@ -91,6 +114,7 @@ export async function* deploy(
     });
     const deployOpts: DeployContext = {
       ...opts,
+      approvedCopies: new ApprovedCopies(approved),
       recordedOutputs,
       getPrefetched,
       // Not a step: a replay must see what an earlier delivery finished.
@@ -112,6 +136,10 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
     records: await opts.state.values(),
     deploymentId: opts.state.deploymentId,
     point: "deploy",
+    staleReplacement:
+      opts.approval && opts.approval !== "all"
+        ? new ApprovalRequiredError(true)
+        : undefined,
   });
 }
 
@@ -141,10 +169,10 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * node checks it again with the values that the read returns.
  */
 async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
-  const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
-  const records = new Map(
-    (await opts.state.values()).map((node) => [node.id, node]),
-  );
+  const nodes = await opts.state.values();
+  const records = new Map(nodes.map((node) => [node.id, node]));
+  const state = { get: async (id: string) => records.get(id) };
+  const recordedOutputs = await readRecordedOutputs(opts.resources, state);
   // The credentials that get a new value before deploy reaches the resources
   // that take them, by the ID of their resource.
   const renewed = new Map<string, readonly string[]>();
@@ -153,12 +181,12 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const recreated = new Set<string>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
-    const members = await loadUnit(unit, opts.state);
+    const members = await loadUnit(unit, state);
     await assertCycleDeployable(unit, recordedOutputs);
     for (const resource of members) {
       const { stateNode, params } = await planKnownParams(
         resource,
-        opts.state,
+        state,
         "deploy",
         recordedOutputs,
       );
@@ -215,7 +243,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   throwIfUnobtainable(unobtainable, opts.overrides);
   const registry = workflowRegistry(opts);
   for (const stateNode of orphansDeployDeletes(
-    await opts.state.values(),
+    nodes,
     new Set(opts.resources.map((resource) => resource.id)),
     registry,
   )) {

@@ -55,6 +55,8 @@ export type D1DatabaseSchema = {
 const d1Database = resource<D1DatabaseSchema>({
   type: "cloudflare/d1/D1Database",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const d1DatabaseItems = {

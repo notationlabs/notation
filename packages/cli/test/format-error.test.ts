@@ -13,7 +13,7 @@ const withStack = (error: Error, frames: string[]) => {
 };
 
 describe("formatError", () => {
-  it("keeps the frames of project files outside node_modules", () => {
+  it("names the first frame in a project file outside node_modules", () => {
     const error = withStack(new Error("deploy failed"), [
       "    at plan (file:///home/me/my%20app/node_modules/@notation/reconciler/dist/plan.js:12:1)",
       "    at defineBucket (file:///home/me/my%20app/infra.ts:4:3)",
@@ -24,11 +24,7 @@ describe("formatError", () => {
     ]);
 
     expect(formatError(error, root)).toBe(
-      [
-        "Error: deploy failed",
-        "    at defineBucket (file:///home/me/my%20app/infra.ts:4:3)",
-        "    at /home/me/my app/stacks/api.ts:9:7",
-      ].join("\n"),
+      ["Error: deploy failed", "  Source: infra.ts:4:3"].join("\n"),
     );
   });
 
@@ -52,11 +48,11 @@ describe("formatError", () => {
     expect(formatError(error, root)).toBe(
       [
         "Error: deploy failed",
-        frame,
-        "Caused by: AggregateError: plan failed",
-        "  TypeError: bad name",
-        `  ${frame}`,
-        "  'not an error'",
+        "  Source: infra.ts:4:3",
+        "  Caused by: AggregateError: plan failed",
+        "    TypeError: bad name",
+        "    Source: infra.ts:4:3",
+        "    'not an error'",
       ].join("\n"),
     );
   });
@@ -81,7 +77,7 @@ describe("formatError", () => {
     );
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-    it("keeps the frame of the project file", async () => {
+    it("names the project file", async () => {
       const { deploy } = await import(pathToFileURL(infraFile).href);
       let error: unknown;
       try {
@@ -93,9 +89,7 @@ describe("formatError", () => {
       const lines = formatError(error, dir).split("\n");
 
       expect(lines[0]).toBe("Error: bucket failed");
-      expect(lines.slice(1)).toEqual([
-        expect.stringMatching(/^\s+at deploy \(.*infra\.js:2:9\)$/),
-      ]);
+      expect(lines.slice(1)).toEqual(["  Source: infra.js:2:9"]);
     });
   });
 });

@@ -65,6 +65,16 @@ export function formatPrettyEvent(
   const style: LineStyle = (format, text) =>
     eventStyle(format, text, event.level);
   switch (event.event) {
+    case "reconciler.state.renaming":
+      return event.count === 1
+        ? "Renaming the ID of 1 resource in the state"
+        : `Renaming the IDs of ${event.count} resources in the state`;
+    case "reconciler.run.started":
+    case "reconciler.run.finished":
+    case "reconciler.resource.finished":
+      return undefined;
+    case "reconciler.operation.waiting":
+      return `${event.resourceId} waiting for ${event.message}`;
     case "reconciler.operation.lifecycle":
       return formatLifecycleEvent(event, style);
     case "reconciler.deploy.decision": {

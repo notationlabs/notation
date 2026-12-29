@@ -193,7 +193,7 @@ it("throws when a resource made with no collection active is added to two groups
   expect(() =>
     new TestResourceGroup("test-group", "group-b").add(resource),
   ).toThrow(
-    'Resource provider/service/resource "shared" has already been registered in group test-group "group-a".',
+    'Resource provider/service/resource "test:resource:shared" has already been registered in group test-group "group-a".',
   );
 });
 
@@ -207,12 +207,14 @@ it("adds a resource once per id", () => {
   expect(resourceGroup.resources).toEqual([first]);
 });
 
-it("throws when an id is reused for a different resource type", () => {
+it("lets different products use the same declaration ID", () => {
   const resourceGroup = new TestResourceGroup("test-group", "group-a");
   const opts = { config: testResourceConfig };
   resourceGroup.addOnce(TestResource, "binding", opts);
 
-  expect(() => resourceGroup.addOnce(TestResource2, "binding", opts)).toThrow();
+  const second = resourceGroup.addOnce(TestResource2, "binding", opts);
+  expect(second.id).toBe("test:resource-2:binding");
+  expect(resourceGroup.resources).toHaveLength(2);
 });
 
 it("adds a group to a group", async () => {

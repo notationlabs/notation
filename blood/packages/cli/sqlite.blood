@@ -4,7 +4,10 @@ namespace notation.cli
 // tables are those of @notation/durable, which keeps each record as a row of
 // `stores`.
 
-const RECORDS: str = "notation/resource-state"
+const LEGACY: str = "notation/resource-state"
+const RECORDS: str = "notation/resource-state-v2"
+const MARKER: str = ":notation:resource-ids"
+const READY: str = r#"{"format":2,"id":"Notation state v2 (upgrade the CLI)","phase":"ready"}"#
 
 const HOLDS: str = "notation/deployment-hold"
 
@@ -18,7 +21,8 @@ const BUSY_NANOS: u64 = 5_000_000_000
 /// Who is deploying. TypeScript reads and writes the same row.
 @derive(std.Json)
 priv struct Hold {
-    priv holder: Option<Holder>
+    priv version: u64 = 2
+    priv lease: Option<Holder>
 }
 
 @derive(std.Json)
@@ -42,15 +46,27 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
     defer close_gate(move access)
 
+    fn upgrade() fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            upgrade_sqlite(file, id, execution)?
+        }
+    }
+
+    fn missing_store() -> str { "" }
+
     fn records() -> Vec<Record> fails { EngineError } {
         std.sync.Shared.with_mutex(access) { mut _guard =>
             if !(std.sys.Fs.exists(file) ?? true) {
                 return []
             }
-            let states = with_database(file) { db => try record_states(mut db, id) }?
+            let rows = with_database(file) { db => try record_states(mut db, id) }?
+            let data = project(rows, id)?
             let out: Vec<Record> = []
-            for state in states {
-                out.push(read_record(state)?)
+            for row in data.records {
+                let record = read_record(row.state)?
+                record.version = .Some(row.version)
+                record.instance_id = row.instance_id.clone()
+                out.push(move record)
             }
             out
         }
@@ -58,7 +74,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
 
     fn write(record: Record) fails { EngineError } {
         std.sync.Shared.with_mutex(access) { mut _guard =>
-            let state = to_durable(notation.value(record)).encode()
+            let state = to_durable(notation.value(persisted(record))).encode()
             commit(file, id, execution, UPSERT, [
                 text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
             ])?
@@ -94,7 +110,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     fn unlock() {
         try {
             commit(file, id, execution, UPSERT, [
-                text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
+                text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { lease: .None })),
             ])?
         } catch {
             EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
@@ -177,24 +193,164 @@ priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
     out
 }
 
+@derive(Eq)
+priv struct Row {
+    priv store: str
+    priv key: str
+    priv state: str
+    priv version: u64
+    priv instance_id: str
+}
+
 priv fn record_states(
     mut db: bsqlite.Database,
     deployment: str,
-) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    // Another deploy can be about to add the table, or was killed before it did.
+) -> Vec<Row> needs { std.sys.Fs } fails { bsqlite.Error } {
     if texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty() {
         return []
     }
-    // A semicolon comes after a colon, so this finds the IDs that start with the
-    // deployment and a colon.
     let first = store_id(deployment, "")
     let end = "${first[0..first.len() - 1]};"
-    let states = texts(db.query_params(
-        "SELECT state FROM stores WHERE store_name = ? AND store_id >= ? AND store_id < ? ORDER BY store_id",
-        [text(RECORDS), text(first), text(end)],
-    )?)
-    // TypeScript adds a row when it looks for a resource that has no record.
-    [state.clone() for state in states if state != "null"]
+    let rows = db.query_params(
+        "SELECT store_name, store_id, state, CAST(version AS TEXT), instance_id FROM stores WHERE store_name IN (?, ?) AND store_id >= ? AND store_id < ? ORDER BY store_name, store_id",
+        [text(LEGACY), text(RECORDS), text(first), text(end)],
+    )?
+    let result: Vec<Row> = []
+    for i in 0..rows.rows.len() {
+        let fields: Vec<str> = []
+        for j in 0..5 {
+            let .Some(.Text(bytes)) = rows.cell(i, j) else { fail .Corrupt }
+            fields.push(std.text.from_utf8_slice(bytes) ?? fail .Corrupt)
+        }
+        result.push(Row {
+            store: fields[0].clone(), key: fields[1].clone(), state: fields[2].clone(),
+            version: std.num.parse_u64(fields[3]) ?? fail .Corrupt, instance_id: fields[4].clone(),
+        })
+    }
+    result
+}
+
+priv struct Projection {
+    priv phase: str
+    priv records: Vec<Row>
+}
+
+priv fn project(rows: Vec<Row>, deployment: str) -> Projection fails { EngineError } {
+    let phase = ""
+    let marker = store_id(deployment, MARKER)
+    let legacy: Vec<Row> = []
+    let current: Vec<Row> = []
+    for row in rows {
+        if row.state == "null" { continue }
+        if row.store == RECORDS {
+            current.push(row.clone())
+        } else if row.key == marker {
+            let value = std.json.Value.parse(row.state) ?? .Null
+            phase = notation.at(value, "phase").as_str() ?? ""
+            if notation.at(value, "format").encode() != "2"
+                || notation.at(value, "id").as_str() != .Some("Notation state v2 (upgrade the CLI)")
+                || (phase != "copying" && phase != "cleaning" && phase != "ready") {
+                fail EngineError { stop: true, message: "Unsupported resource ID format. Upgrade the CLI before continuing." }
+            }
+        } else {
+            legacy.push(row.clone())
+        }
+    }
+    if phase == "ready" || phase == "cleaning" || legacy.is_empty() {
+        return Projection { phase, records: move current }
+    }
+    let ids: Map<str, str> = Map.new()
+    let sources: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for row in legacy {
+        let record = read_record(row.state)?
+        if row.key != store_id(deployment, record.id) {
+            fail EngineError { stop: true, message: "The resource ID in state does not match ${row.key}." }
+        }
+        let id = qualified_id(record.provider, record.kind, record.id)
+        if seen.contains(id) {
+            fail EngineError { stop: true, message: "Multiple records would have the ID $id. Stopped before renaming them." }
+        }
+        seen.insert(id.clone())
+        ids.insert(record.id.clone(), move id)
+        if record.category == "credential-source" { sources.push(record.id.clone()) }
+    }
+    for row in mut legacy {
+        let raw = std.json.Value.parse(row.state) ?? .Null
+        let fields = notation.members(renamed_refs(raw, ids, sources, false))
+        let id = mapped(ids, notation.at(raw, "id").as_str() ?? "")
+        fields.insert("id", notation.value(id))
+        rename_edges(mut fields, ids)
+        if fields.get_cloned("pendingUpdate") is .Some(pending) {
+            let update = notation.members(pending)
+            rename_edges(mut update, ids)
+            fields.insert("pendingUpdate", notation.value(update))
+        }
+        if fields.get_cloned("retired") is .Some(old) {
+            let copies: Vec<std.json.Value> = []
+            for item in notation.items(old) {
+                let copy = notation.members(item)
+                rename_edges(mut copy, ids)
+                copies.push(notation.value(copy))
+            }
+            fields.insert("retired", notation.value(copies))
+        }
+        row.key = store_id(deployment, id)
+        row.state = to_durable(notation.value(fields)).encode()
+    }
+    Projection { phase, records: move legacy }
+}
+
+priv fn rename_edges(mut fields: Map<str, std.json.Value>, ids: Map<str, str>) {
+    let .Some(edges) = fields.get_cloned("dependsOn") else { return }
+    fields.insert("dependsOn", notation.value([mapped(ids, v.as_str() ?? "") for v in notation.items(edges)]))
+}
+
+/// SQLite can copy, switch readers and clean up in one transaction. A previous
+/// run in TypeScript may have stopped anywhere in the three phases.
+priv fn upgrade_sqlite(file: str, id: str, execution: str) needs {
+    std.sys.Clock, std.sys.Random, std.sys.Fs, Progress
+} fails { EngineError } {
+    let rows = with_database(file) { db => try record_states(mut db, id) }?
+    let data = project(rows, id)?
+    if data.phase == "ready" { return }
+    let copies: Vec<Row> = []
+    let count: u64 = 0
+    for row in data.records {
+        if row.store != LEGACY { continue }
+        count += 1
+        if rows.find({ r => r.store == RECORDS && r.key == row.key && r.state != "null" }) is .Some(previous) {
+            if to_durable(std.json.Value.parse(previous.state) ?? .Null).encode() != row.state {
+                fail EngineError { stop: true, message: "The destination record for ${row.key} differs from the original." }
+            }
+            continue
+        }
+        let copy = row.clone()
+        copy.instance_id = new_id()?
+        copies.push(move copy)
+    }
+    if count > 0 {
+        Progress.event(Event { event: "reconciler.state.renaming", at: now(), count: .Some(count) })
+    }
+    let marker = store_id(id, MARKER)
+    let key = new_id()?
+    let held = with_database(file) { db =>
+        try { db.transaction_immediate() { db =>
+            let .Some(holder) = read_hold(mut db, id)? else { return false }
+            if holder.execution_id != execution || record_states(mut db, id)? != rows { return false }
+            for row in copies {
+                let _ = db.exec_params(UPSERT, [text(row.instance_id), text(RECORDS), text(row.key), text(row.state)])?
+            }
+            for row in rows {
+                if row.store == LEGACY && row.key != marker {
+                    let _ = db.exec_params("DELETE FROM stores WHERE store_name = ? AND store_id = ?", [text(LEGACY), text(row.key)])?
+                }
+            }
+            let _ = db.exec_params(UPSERT, [text(key), text(LEGACY), text(marker), text(READY)])?
+            true
+        }? }
+    }?
+    if !held { fail EngineError { stop: true, message: "The state of $id changed during upgrade." } }
 }
 
 priv fn read_record(state: str) -> Record fails { EngineError } {
@@ -272,9 +428,11 @@ priv fn read_hold(
         return .None
     }
     let value = std.json.Value.parse(rows[0]) catch { std.json.Bad { .. } => fail .Corrupt }
-    let holder = value.get_view("holder") ?? fail .Corrupt
+    let modern = value.get_view("version").is_some()
+    if modern && notation.at(value, "version").encode() != "2" { fail .Corrupt }
+    let holder = value.get_view(if modern { "lease" } else { "holder" }) ?? fail .Corrupt
     // Before leases, the holder was text. TypeScript reads that as expired too.
-    if holder.is_null() || holder.as_str().is_some() {
+    if holder.is_null() || (!modern && holder.as_str().is_some()) {
         return .None
     }
     let held = std.json.decode<Holder>(holder.encode()) catch { std.json.Bad { .. } => fail .Corrupt }
@@ -288,7 +446,7 @@ priv fn write_hold(
     execution: str,
 ) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let hold = Hold {
-        holder: .Some(Holder { execution_id: execution.clone(), expires_at: now_millis() + LEASE_MILLIS }),
+        lease: .Some(Holder { execution_id: execution.clone(), expires_at: now_millis() + LEASE_MILLIS }),
     }
     let _ = db.exec_params(UPSERT, [
         text(row), text(HOLDS), text(deployment), text(std.json.encode(hold)),

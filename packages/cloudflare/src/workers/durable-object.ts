@@ -70,8 +70,7 @@ export type DurableObjectContainerConfig = {
   /** The disk size in MB. Set it only with `vcpu` and `memoryMib`. */
   diskMb?: number;
   /**
-   * Don't put secrets here. The values are stored as plain text in state and
-   * shown in plan output.
+   * Don't put secrets here. Notation stores the values as plain text in state.
    *
    * A function is called once every infra module has loaded, so it can name
    * a Worker that is declared later, such as the Worker that hosts the

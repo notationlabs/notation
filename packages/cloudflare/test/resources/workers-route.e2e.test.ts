@@ -150,8 +150,11 @@ describeWithZone("WorkersRoute", () => {
   it("changes nothing on the next deploy", async () => {
     const before = await routes();
 
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
-    for (const id of ["route:api", "route:quiet"]) {
+    const plan = await project.plan();
+    for (const id of [
+      "cloudflare:workers-route:route:api",
+      "cloudflare:workers-route:route:quiet",
+    ]) {
       expect(plan.nodes).toContainEqual(
         expect.objectContaining({ id, decision: "noop" }),
       );
