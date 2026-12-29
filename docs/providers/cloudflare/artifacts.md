@@ -133,7 +133,7 @@ Deploy deletes a resource that you remove from your code, and `notation destroy`
 | Parameter | Description |
 | :--- | :--- |
 | `RepositoryName` | Required name, unique in the namespace ignoring case. 1 to 256 letters, digits, `.`, `_` and `-`. It starts with a letter or a digit, and has no `..` |
-| `Description` | Optional description of at most 1,024 characters |
+| `Description` | Optional description of at most 1,024 characters. It can't have an unpaired surrogate, such as half of an emoji |
 | `DefaultBranch` | Optional branch that Git checks out when it clones the repository. The default is `"main"`. 1 to 256 letters, digits, `.`, `_`, `-` and `/`, in a form that Git accepts as a branch name |
 | `ReadOnly` | Optional mark that the repository is read-only. The default is `false` |
 
