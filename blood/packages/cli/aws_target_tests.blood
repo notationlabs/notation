@@ -145,3 +145,21 @@ test "the target survives in the database that TypeScript shares" {
     assert read_target("{\"aws\":null}")? == .None
     assert target_state(target_of(WEST)) == "{\"aws\":{\"accountId\":\"111111111111\",\"region\":\"eu-west-2\"}}"
 }
+
+priv layer Cloud.Regional: Cloud needs { Cloud } {
+    fn aws_region() -> Option<str> { .Some("eu-west-2") }
+    ..
+}
+
+priv layer Provider.Silent: Provider {
+    fn exchange(_request: std.json.Value) -> std.json.Value fails { EngineError } { .Null }
+}
+
+test "an app with provider classes is checked too" {
+    provide {
+        std.sys.MemFs, SilentProgress, State.File("/state.json"), Provider.Silent, Cloud.Fake, Cloud.Regional,
+        Cloud.Providers(true)
+    } {
+        assert Cloud.aws_region() == .Some("eu-west-2")
+    }
+}
