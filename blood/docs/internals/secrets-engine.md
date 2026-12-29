@@ -39,7 +39,7 @@ For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an 
 | `bind` | Passes a native token value to a graph provider before writing a consumer |
 | `reveal` | Reads a held graph-provider credential value when a native resource binds it |
 
-The CLI creates a fresh execution ID for each session. In `source_change.blood`, a deploy registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. Plans cannot register loaders. The TypeScript provider session keeps its own loaders for source classes.
+The CLI creates a fresh execution ID for each session. In `source_change.blood`, a deploy registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. If several resources need the same source at the same time, one load runs and all of them get its result. Loads of different sources run at the same time. Plans cannot register loaders. The TypeScript provider session keeps its own loaders for source classes.
 
 `apply_source()` renews the lease before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
 
@@ -83,6 +83,30 @@ During apply, `obtain_token()` returns the existing marker when `Credentials.hel
 
 A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, finds completed units whose `record.params` differ after `set_versions()`, and re-applies those units with `detect_drift: false` – even when the job that triggered the rotation failed.
 
+## The type of a credential value
+
+`notation.Secret` in `blood/packages/notation/secret.blood` wraps the text of a credential. The type has no text form and no JSON form, and its field is private to the SDK. The compiler therefore refuses to put a secret in a message, a log line, a state record or the arguments of a program. A struct that contains a secret can't be printed or encoded either.
+
+`Secret.expose()` returns the text. The CLI and the SDK call it only where the value has to leave the process or go into a digest:
+
+| Destination | Where |
+| :--- | :--- |
+| Params in the request to a provider | `plain_credential()` in `credentials.blood` |
+| Binding of a Worker | `secret()` in `worker_publication.blood` |
+| Input of the TypeScript process | `Bind` in `tokens.blood` and `read_stateless()` in `stateless_driver.blood` |
+| Input of `op`, `curl` or `docker` | `one_password.blood`, `infisical.blood` and `container_image.blood` |
+| Environment of `curl` | `add_bearer()` in `curl.blood` |
+| Private file that replaces a dotenv file | `write_dotenv()` in `dotenv_file.blood` |
+| Digests | `track.blood` |
+
+`blood/test/secrets.test.ts` counts the calls in each file, so a new one fails the test until someone has reviewed it. The same test checks that the compiler refuses each way to print or encode a secret.
+
+The type covers values that Blood loads, generates or receives, the token of the state store and the Infisical login. It doesn't cover these values:
+
+- The credentials of AWS and Cloudflare stay in the environment, and `curl` reads them from there.
+- After `for_write()`, the copy of the params has plain text, because the provider sends it as JSON.
+- The answers of `op`, Infisical and the providers are plain JSON until the code has taken the value out.
+
 ## Provider boundary and error scrubbing
 
 `for_write()` in `credentials.blood` clones the `Instance` before calling `Cloud.create()` or `Cloud.update()`, injecting plaintext values only into the copy sent to the provider:
@@ -94,8 +118,6 @@ A late drift read can trigger a rotation after an earlier consumer job has alrea
 | `cloudflare/secrets-store/SecretsStoreSecret` | Injects the loaded string into `Value` |
 | `cloudflare/r2/R2Catalog` | Injects the loaded string when `Token` is non-null and changed, otherwise drops `Token` |
 
-`Credentials.Session` remembers every value that the run loads, issues, or reveals. `Credentials.scrub()` replaces the raw string, its JSON-escaped form, and its Base64 form with `[redacted]`. `Progress.Redacted` applies it to every event and line, and `run_with_credentials()` applies it to the final error. This also covers a provider that repeats a value in a later read.
+A provider can repeat a value that was sent to it on purpose, also in a later call. `Credentials.Session` therefore remembers every value that the run loads, writes, issues or reveals, until the deployment ends. Each watch pass starts with an empty list. `Credentials.scrub()` replaces the raw string, its JSON-escaped form, and its Base64 form with `[redacted]`. `Progress.Redacted` applies it to every event and line, and `run_with_credentials()` applies it to the final error.
 
 `inherit_environment()` gets the unchanged secrets of a Lambda function from AWS, inside one update. The session never sees them, so `hide_inherited()` in `cloud.blood` removes them from the error of that update.
-
-A later provider call can repeat an earlier secret even when the new request contains no credentials. `Credentials.Session` remembers the raw, JSON-escaped and base64 forms of loaded credentials and issued tokens until the deployment ends. `Progress.Redacted` filters log lines and diagnostic messages before printing. `run_with_credentials` filters the final error before closing the session. Each watch pass starts with an empty list.
