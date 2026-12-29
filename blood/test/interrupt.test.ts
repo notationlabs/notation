@@ -10,7 +10,7 @@ import {
 import type { CloudCut, CloudRequest } from "./helpers/cloud";
 import { Coordinator } from "./helpers/coordinator";
 import { deliver, StateProxy } from "./helpers/state-proxy";
-import { Project } from "./helpers/project";
+import { Project, type Result } from "./helpers/project";
 
 type Scenario = {
   name: string;
@@ -46,7 +46,17 @@ type Runs = {
  * app wants. Deploy can't tell it from one that a killed deploy made, so it
  * refuses, and the docs ask the user to delete it.
  */
-function deleteStrays({ cloud, records }: Project, message: string): void {
+function deleteStrays(
+  { cloud, records }: Project,
+  { stdout, stderr }: Pick<Result, "stdout" | "stderr">,
+): void {
+  // TypeScript quotes the namespace title inside a JSON event.
+  const errors = stdout
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line).errorMessage);
+  const message = [stderr, ...errors].join("\n");
   const known = recordedInventory(
     records().filter((record) => record.lastOperation !== "creating"),
   );
@@ -68,17 +78,18 @@ function deleteStrays({ cloud, records }: Project, message: string): void {
   expect(removed, message).not.toEqual([]);
 }
 
-test("manual cleanup leaves an unreported resource visible", async () => {
+const conflict = 'The account already has a KV namespace titled "taken".';
+test.each([
+  { stderr: conflict, stdout: "" },
+  { stderr: "", stdout: JSON.stringify({ errorMessage: conflict }) },
+])("manual cleanup leaves an unreported resource visible", async (result) => {
   await using project = await deployed("");
   project.cloud.queues.set("extra", { queue_name: "unreported", settings: {} });
   project.cloud.namespaces.set("collision", {
     title: "taken",
     keys: new Map(),
   });
-  deleteStrays(
-    project,
-    'The account already has a KV namespace titled "taken".',
-  );
+  deleteStrays(project, result);
   expect(project.cloud.namespaces.has("collision")).toBe(false);
   expect(project.cloud.queues.has("extra")).toBe(true);
 });
@@ -182,7 +193,7 @@ async function killAndRunAgain(
         expect(cut.effect).toBe("kept");
       }
       snapshot("before manual cleanup");
-      deleteStrays(project, result.stderr + result.stdout);
+      deleteStrays(project, result);
       snapshot("after manual cleanup");
       result = await again();
     }
@@ -267,13 +278,15 @@ describe("killed at a call to the cloud, then run again", () => {
   test("the native engine finishes what the TypeScript engine started", () =>
     killAtCalls(change, toBlood, afterWrites));
 
-  test.each(engines)(
-    "the first parallel %s deploy, around every cloud write and reply",
+  test.each(
+    engines.flatMap((first) => engines.map((second) => ({ first, second }))),
+  )(
+    "the first parallel $first deploy, around every cloud write and reply, retry with $second",
     slow,
-    (first) =>
+    ({ first, second }) =>
       killAtCalls(
         create,
-        { ...parallel, first },
+        { ...parallel, first, second },
         atWrites("lost", "kept", "answered"),
       ),
   );
