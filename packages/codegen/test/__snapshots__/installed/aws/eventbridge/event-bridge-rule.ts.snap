@@ -130,10 +130,21 @@ const eventBridgeRuleItems = {
     presence: "optional",
     value: v.string(),
   },
-  // TODO: check: 0 to 256 characters. A `rate(...)` or `cron(...)` expression.
+  // TODO: check: 0 to 256 characters. A `cron(...)` expression, or `rate(value
+  //   unit)` with a positive whole number as the value and the unit `minute`,
+  //   `hour` or `day` for 1, or `minutes`, `hours` or `days` above 1.
   // TODO: AWS refuses in every call that sets it with ValidationException
-  //   invalid input: a string that isn't a valid rate or cron expression, such as
-  //   `rate(1 minutes)` or `every day`.
+  //   invalid input: a string that isn't a rate or cron expression, such as
+  //   `every day`.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a `rate()` with a singular unit and a value above 1, such as
+  //   `rate(5 minute)`, or a plural unit and the value 1, such as `rate(1
+  //   minutes)`.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a `rate()` of 0 or a negative value, with either unit.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a `rate()` of a fraction or a number with a decimal point,
+  //   such as `rate(1.5 minutes)` or `rate(2.0 minutes)`.
   // TODO: AWS refuses when EventBusName is unset in every call that sets it
   //   with ValidationException invalid input: any expression, when the rule's bus
   //   is a custom bus, by its name or its ARN, also with an EventPattern. The
@@ -143,7 +154,7 @@ const eventBridgeRuleItems = {
   /**
    * The schedule on which the rule sends an event to its targets, such as `rate(5 minutes)` or `cron(0 20 * * ? *)`.
    *
-   * Constraint: 0 to 256 characters. A `rate(...)` or `cron(...)` expression.
+   * Constraint: 0 to 256 characters. A `cron(...)` expression, or `rate(value unit)` with a positive whole number as the value and the unit `minute`, `hour` or `day` for 1, or `minutes`, `hours` or `days` above 1.
    *
    * Default: the read leaves it out.
    */
@@ -298,7 +309,7 @@ const readParams = (output: DescribeRuleOutput) => ({
  * on the default bus, fires on a schedule, and sends them to the rule's
  * targets.
  *
- * Follows the blueprint `aws/eventbridge/rule` at version 2.4.1.
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.5.0.
  */
 export const EventBridgeRule = eventBridgeRule
   .defineSchema(eventBridgeRuleItems)

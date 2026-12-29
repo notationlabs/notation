@@ -85,6 +85,7 @@ const workersWorker = resource<WorkersWorkerSchema>({
   provider: "@notation/cloudflare/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  readLag: 4,
 });
 
 const workersWorkerItems = {
@@ -116,6 +117,9 @@ const workersWorkerItems = {
   //   /accounts/{account_id}/workers/workers/{worker_id}, PUT
   //   /accounts/{account_id}/workers/workers/{worker_id} with 10040 already
   //   exists: the name of another Worker of the account.
+  // TODO: An assets upload session for a name that no Worker has, which
+  //   `cloudflare/workers/version` lists, creates a Worker of that name. A later
+  //   `createWorker` with the name is refused with 10040.
   /**
    * The name of the Worker. The `/workers/scripts` calls address the Worker by this name.
    *
@@ -650,7 +654,7 @@ const readParams = (output: GetWorkerOutput) => ({
  * deployments, which holds the settings that apply to every version, such as
  * its workers.dev subdomain, logs and tail consumers.
  *
- * Follows the blueprint `cloudflare/workers/worker` at version 1.8.1.
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.11.0.
  */
 export const WorkersWorker = workersWorker
   .defineSchema(workersWorkerItems)
@@ -691,6 +695,9 @@ export const WorkersWorker = workersWorker
     // TODO: after PATCH /accounts/{account_id}/workers/workers/{worker_id},
     //   make PUT /accounts/{account_id}/workers/scripts/{script_name}/schedules
     //   when schedules change.
+    // TODO: Allow the same few seconds for the other reads after an update.
+    //   `getWorker` may still return the old settings or answer to the old name,
+    //   and `getSchedules` may return the old schedules.
     // TODO: Deploying a version preserved `subdomain.enabled`, `logpush`,
     //   `observability.enabled` and the configured tail consumer in the test. The
     //   test did not check tags. The script settings API can also change Worker
@@ -703,11 +710,14 @@ export const WorkersWorker = workersWorker
       }
     },
 
+    // TODO: the read can show the old state for 4 seconds after the delete.
     // TODO: Deleting a Worker destroys its Durable Object namespaces and their
     //   objects. Deletion fails if another Worker uses a service binding (10142),
     //   binds a hosted Durable Object (10064) or lists this Worker in
     //   `tail_consumers` (100109). `force=true` bypasses these checks and removes
-    //   the deleted Worker from producers’ `tail_consumers` lists.
+    //   the deleted Worker from producers’ `tail_consumers` lists. Deletion also
+    //   fails while the Worker consumes a queue (10064, with another message),
+    //   and `force=true` doesn't bypass that.
     // TODO: the request of DELETE
     //   /accounts/{account_id}/workers/workers/{worker_id} leaves out force,
     //   which no field maps. Deletes the Worker even when other Workers still

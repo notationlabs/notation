@@ -114,8 +114,9 @@ const dnsRecordItems = {
   //   name with a label of more than 63 characters, or with a space.
   // TODO: Cloudflare appends the zone name if missing, even for a name in
   //   another zone. For example, `a.example.com` becomes `a.example.com.{zone}`.
-  //   For lookups, use the stored name in lowercase Punycode without a trailing
-  //   dot.
+  //   The exception is `@`, which stands for the zone's apex. For lookups, use
+  //   the stored name in lowercase Punycode without a trailing dot, and the
+  //   zone's name for `@`.
   /**
    * The whole name, with the zone.
    *
@@ -741,7 +742,7 @@ const readParams = (output: GetRecordOutput) => ({
  * A DNS record of a Cloudflare zone, which Cloudflare answers with its content
  * or, when proxied, with its own addresses.
  *
- * Follows the blueprint `cloudflare/dns/record` at version 1.1.2.
+ * Follows the blueprint `cloudflare/dns/record` at version 1.2.0.
  */
 export const DNSRecord = dnsRecord
   .defineSchema(dnsRecordItems)
@@ -770,6 +771,9 @@ export const DNSRecord = dnsRecord
       }
     },
 
+    // TODO: In an unknown zone, a GET fails with HTTP 403 and code 10000, not
+    //   404 and code 81044. A record of a zone that is gone therefore may not
+    //   read as missing.
     // TODO: the request of GET /zones/{zone_id}/dns_records/{dns_record_id}
     //   leaves out include_shadow_metadata, which no field maps. Whether `meta`
     //   says which NS records hide a record.
@@ -792,6 +796,9 @@ export const DNSRecord = dnsRecord
     // TODO: PUT /zones/{zone_id}/dns_records/{dns_record_id} or POST
     //   /zones/{zone_id}/dns_records/batch can make the step instead of PATCH
     //   /zones/{zone_id}/dns_records/{dns_record_id}.
+    // TODO: In an unknown zone, a PATCH, PUT or batch fails with HTTP 403 and
+    //   code 10000, not 404 and code 81044. Don't treat it as a missing record
+    //   and create it again.
     update: async (key, _patch, params) => {
       try {
         await dns.updateRecord(updateRequest(key, params));
@@ -802,6 +809,9 @@ export const DNSRecord = dnsRecord
 
     // TODO: POST /zones/{zone_id}/dns_records/batch can make the step instead
     //   of DELETE /zones/{zone_id}/dns_records/{dns_record_id}.
+    // TODO: In an unknown zone, a DELETE or batch fails with HTTP 403 and code
+    //   10000, not 404 and code 81044. Don't count on a 404 to treat the record
+    //   as already deleted.
     delete: async (key) => {
       try {
         await dns.deleteRecord(keyRequest(key));

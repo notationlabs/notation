@@ -311,7 +311,7 @@ const readParams = (output: GetPolicyOutput) => ({
  * alias, that lets a principal, such as another account or an AWS service, call
  * the function.
  *
- * Follows the blueprint `aws/lambda/permission` at version 2.1.0.
+ * Follows the blueprint `aws/lambda/permission` at version 2.1.3.
  */
 export const LambdaPermission = lambdaPermission
   .defineSchema(lambdaPermissionItems)

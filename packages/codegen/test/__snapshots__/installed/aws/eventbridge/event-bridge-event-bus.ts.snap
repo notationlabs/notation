@@ -59,7 +59,8 @@ export type EventBridgeEventBusSchema = {
 // TODO: A name is unique within one account and Region. Names are distinguished
 //   by case: a bus whose name differs only in case is another bus, with its own
 //   ARN.
-// TODO: Policy is not a param, since CreateEventBus doesn't send it.
+// TODO: Policy is not a param, since CreateEventBus doesn't send it. It is set
+//   by PutPermission, PutPermission, RemovePermission.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
 const eventBridgeEventBus = resource<EventBridgeEventBusSchema>({
@@ -319,11 +320,15 @@ const readParams = (output: DescribeEventBusOutput) => ({
  * A bus that receives events and sends each one to the targets of the bus's
  * rules that match it.
  *
- * Follows the blueprint `aws/eventbridge/event-bus` at version 2.3.1.
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.4.0.
  */
 export const EventBridgeEventBus = eventBridgeEventBus
   .defineSchema(eventBridgeEventBusItems)
   .defineOperations({
+    // TODO: after CreateEventBus, make PutPermission when Policy is set.
+    // TODO: make the calls after CreateEventBus in a try whose catch ends with
+    //   throw mapToCreatedError(error). The resource exists by then, so deploy
+    //   reads it and updates it to match the config.
     // TODO: when the resource exists, AWS answers a create with the same input
     //   with "refused" and one with other input with "refused", with
     //   ResourceAlreadyExistsException already exists.
@@ -362,6 +367,9 @@ export const EventBridgeEventBus = eventBridgeEventBus
     // TODO: after UpdateEventBus, make TagResource when tags are added or their
     //   values change.
     // TODO: after UpdateEventBus, make UntagResource when tags are removed.
+    // TODO: after UpdateEventBus, make PutPermission when Policy is added or
+    //   changes.
+    // TODO: after UpdateEventBus, make RemovePermission when Policy is removed.
     update: async (key, _patch, params) => {
       const eventBridge = eventBridgeClient();
       try {
@@ -372,8 +380,8 @@ export const EventBridgeEventBus = eventBridgeEventBus
     },
 
     // TODO: A program first deletes the bus's rules (aws/eventbridge/rule). Its
-    //   tags, description, key, dead-letter queue and log config don't need to be
-    //   removed first.
+    //   tags, description, key, dead-letter queue, log config and policy don't
+    //   need to be removed first.
     // TODO: DeleteEventBus can't delete the account's default bus. The docs
     //   give no error code or message for this refusal.
     delete: async (key) => {

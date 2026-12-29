@@ -62,15 +62,29 @@ const queuesQueueTagsItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: Keys contain 1 to 256 Unicode letters, digits, underscores,
-  //   periods or hyphens. Values have at most 1,024 characters.
+  // TODO: check: At most 25 pairs. Keys: 1 to 256 letters or decimal digits of
+  //   any script, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters.
+  //   The lengths count code points.
   // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1014
-  //   invalid input: an empty key, or a key with a space or `:`.
+  //   invalid input: an empty key, or a key with any other character, such as a
+  //   space, `:`, `/`, a line break, a combining mark, an emoji or a number that
+  //   isn't a decimal digit.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1002
+  //   invalid input: a value that is not a string or `null`, or a key or value
+  //   with an unpaired surrogate.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1032
+  //   invalid input: a value with U+0000.
+  // TODO: Cloudflare refuses in PUT /accounts/{account_id}/tags with 1023
+  //   quota: more than 25 pairs.
   // TODO: a change removes the entries that it leaves out.
+  // TODO: The letters and digits of a key are those of Unicode 15.0. Later ones
+  //   are refused.
+  // TODO: Keys and values of many scripts are returned as sent.
+  // TODO: A `null` value is stored as an empty string.
   /**
    * The tag key-value pairs for the queue.
    *
-   * Constraint: Keys contain 1 to 256 Unicode letters, digits, underscores, periods or hyphens. Values have at most 1,024 characters.
+   * Constraint: At most 25 pairs. Keys: 1 to 256 letters or decimal digits of any script, `_`, `.` or `-`, case-sensitive. Values: 0 to 1024 characters. The lengths count code points.
    *
    * Default: `{}`.
    */
@@ -137,7 +151,7 @@ const readParams = (output: GetQueueTagsOutput) => ({
 /**
  * The tag set stored separately for a queue.
  *
- * Follows the blueprint `cloudflare/queues/queue-tags` at version 1.0.0.
+ * Follows the blueprint `cloudflare/queues/queue-tags` at version 1.1.0.
  */
 export const QueuesQueueTags = queuesQueueTags
   .defineSchema(queuesQueueTagsItems)

@@ -66,6 +66,11 @@ export type WorkflowsWorkflowSchema = {
   ReadResult: WorkflowsWorkflowReadResult;
 };
 
+// TODO: No call renames a workflow. A PUT of the same Worker and class under
+//   another name creates a second workflow, and the first one stays, with its
+//   schedules and instances, until it is deleted. To rename, a caller has to
+//   create the new workflow and then delete the old one, which also deletes the
+//   old one's instances.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
 //   package yet.
 // TODO: depend on cloudflare/workflows/version, which has no resource in the
@@ -454,13 +459,17 @@ const readParams = (output: GetWorkflowOutput) => ({
  * A named Worker entrypoint that runs durable instances with versioned limits,
  * retention and schedules.
  *
- * Follows the blueprint `cloudflare/workflows/workflow` at version 1.2.2.
+ * Follows the blueprint `cloudflare/workflows/workflow` at version 1.4.0.
  */
 export const WorkflowsWorkflow = workflowsWorkflow
   .defineSchema(workflowsWorkflowItems)
   .defineOperations({
     // TODO: when the resource exists, Cloudflare answers a create with the same
     //   input with "kept" and one with other input with "changed".
+    // TODO: A Worker version can bind a Workflow before it exists, also in a
+    //   deployed version. The deploy doesn't create the Workflow, and the binding
+    //   reaches it once it has been put. So a Worker can be deployed with the
+    //   binding first, and the Workflow put afterwards.
     create: async (params) => {
       try {
         await workflows.putWorkflow(createRequest(params));
@@ -500,6 +509,13 @@ export const WorkflowsWorkflow = workflowsWorkflow
     // TODO: Workflow deletion can precede removal of child state. Immediately
     //   after deletion, the old version was still listed and the previous
     //   instance was still readable.
+    // TODO: A step that is running when its Workflow is deleted keeps running
+    //   for a while and is then cut off: in the test, its last write came 25
+    //   seconds after the delete. An instance that was sleeping or waiting for an
+    //   event doesn't run its next step. The instances are then gone, and
+    //   creating a Workflow with the same name doesn't bring them back. A program
+    //   that needs the work to stop should terminate the instances before it
+    //   deletes the Workflow.
     delete: async (key) => {
       try {
         await workflows.deleteWorkflow(keyRequest(key));
