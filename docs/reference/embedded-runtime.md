@@ -34,6 +34,7 @@ export type StateNode = {
   output: DurableObject;
   dependsOn?: string[];
   pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  pendingDelete?: boolean;
   needsRead?: boolean;
   lastOperation: "creating" | "create" | "update";
   lastOperationAt: string;

@@ -104,13 +104,19 @@ When `createResourceOperation` returns `{ tookOver: true }`, `applyAction` calls
 - **Fresh state session** – Opens a new `openStateSession` under scope `taken-over` with `stateKey` `:after-takeover`. This prevents collisions with `state:persist:<id>:taken-over`.
 - **No repeat drift read** – Runs `decideAction` directly against the newly read record and emits `reconciler.deploy.decision`. It then invokes `applyAction` inline with `executionId: "${shared.executionId}/taken-over"`, so a delete-first replace that it decides fails if a record blocks the delete (see [Delete-First Replacement](#delete-first-replacement)).
 
+## Interrupted deletes
+
+Before deleting a current instance that the provider can read, the engine saves `pendingDelete: true`. The process can stop after the provider deletes the instance and before the engine removes the record.
+
+If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
+
 ## Unknown Update Outcomes
 
 An update can change the resource without its outcome being recorded, for example when the reply is lost or the process stops. So before each update, `applyAction` writes `pendingUpdate` to the record under `state:persist:<id>:updating`. It has the dependencies in the code of that update, and the names of the fields that the update sends. The record's `params` and `dependsOn` stay as they were. The write that records a successful update removes `pendingUpdate`.
 
 - **Every update writes it** – This includes an update that leaves the dependencies as they are. A resource can depend on two others in both versions of the code, and an update can change which of them a field names.
 - **Failed updates** – An update that fails leaves `pendingUpdate` in the record, as the provider may have applied it. If several updates fail, `pendingUpdate` collects the dependencies and fields of all of them.
-- **A lost hold** – If the execution knows that it lost the deployment hold when the provider returns, it does not write the result. A create leaves the `"creating"` record if the hold was lost during the create, and the record with `needsRead` if it was lost during the read that follows. An update leaves `pendingUpdate`, a read leaves `needsRead`, and a delete leaves the record as it was. See [Durable Execution](./durable-execution.md#conditional-state-sessions).
+- **A lost hold** – If the execution knows that it lost the deployment hold when the provider returns, it does not write the result. A create leaves the `"creating"` record if the hold was lost during the create, and the record with `needsRead` if it was lost during the read that follows. An update leaves `pendingUpdate`, a read leaves `needsRead`, and a [delete of a readable current instance](#interrupted-deletes) leaves `pendingDelete`. See [Durable Execution](./durable-execution.md#conditional-state-sessions).
 - **Possible edges** – `possibleEdges(node)` returns the dependencies of the record and of `pendingUpdate` together. Deletes, cascades and placeholder checks use it, so no delete removes a resource that either version may use. `retiredInstance` also records these edges, as a replace does not show which version was live.
 - **The next deploy** – `decideAction` treats each field in `pendingUpdate.fields` as changed, also when the code has gone back to the value in the record. The update also receives the values of credentials in those fields.
 

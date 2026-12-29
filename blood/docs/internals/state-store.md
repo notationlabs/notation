@@ -45,6 +45,7 @@ During deploy and destroy, `State.Cached` in `state_cache.blood` loads records u
 | `output` | Outputs and credential markers returned by the provider |
 | `dependsOn` | Optional dependency list distinguishing legacy omission from an explicit empty array |
 | `pendingUpdate` | Active update's target `dependsOn` list and modified `fields` |
+| `pendingDelete` | The current instance may have been deleted. Check before reusing its outputs |
 | `needsRead` | True after a create or update until a read completes |
 | `lastOperation` | `creating`, `create`, or `update` marker |
 | `lastOperationAt` | RFC 3339 timestamp of the last recorded operation |
