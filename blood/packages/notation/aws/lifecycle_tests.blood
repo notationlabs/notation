@@ -520,3 +520,32 @@ test "API Gateway stage answers" {
         Case { op: .Create, replies: [conflict("POST /v2/apis/a1/stages", "Stage already exists")], result: "Exists" },
     ])
 }
+
+test "Lambda function answers" {
+    let replies = lambda_scenario().there
+    let active = replies[0].clone()
+    let signing = replies[1].clone()
+    let create = "POST /2015-03-31/functions"
+    let busy = error("ResourceConflictException", "The operation cannot be performed at this time. An update is in progress for resource: arn")
+    check_cases("function", [
+        Case { op: .Create, replies: [Route { route: create.clone(), status: 409, body: error("ResourceConflictException", "Function already exist: f") }], result: "Exists" },
+        Case { op: .Create, replies: [Route { route: create.clone(), status: 409, body: busy }, ok(create, "{}")], result: "ok" },
+        Case { op: .Read, replies: [Route { route: active.route.clone(), status: 404, error: "ResourceNotFoundException", body: "{}" }], result: "NotFound" },
+        Case { op: .Read, replies: [active.clone(), Route { route: signing.route.clone(), status: 404, error: "ResourceNotFoundException", body: "{}" }], result: "Refused" },
+        Case { op: .Read, replies: [ok(active.route, active.body.replace("Successful", "Failed"))], result: "Refused" },
+        Case { op: .Read, replies: [ok(active.route, active.body.replace("Successful", "InProgress")), active, signing], result: "ok" },
+    ])
+}
+
+test "CloudWatch log group answers" {
+    let made = ok("CreateLogGroup", "{}")
+    let throttle = missing("PutRetentionPolicy", "ThrottlingException")
+    let exhausted: Vec<Route> = [made.clone()]
+    for _ in 0..notation.MAX_OPERATION_ATTEMPTS { exhausted.push(throttle.clone()) }
+    check_cases("log group", [
+        Case { op: .Create, replies: [missing("CreateLogGroup", "ResourceAlreadyExistsException")], result: "Exists" },
+        Case { op: .Create, replies: [made.clone(), throttle, ok("PutRetentionPolicy", "{}")], result: "ok" },
+        Case { op: .Create, replies: [made.clone(), missing("PutRetentionPolicy", "AccessDeniedException")], result: "Unknown" },
+        Case { op: .Create, replies: exhausted, result: "Unknown" },
+    ])
+}
