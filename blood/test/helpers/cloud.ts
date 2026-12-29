@@ -12,13 +12,14 @@ export type CloudRequest = {
 
 type Reply = { status: number; body: string };
 
-type Interception = {
+export type CloudCut = {
   /** The position of the request, from 0. */
   at: number;
-  /** Whether the cloud makes the change before the reply is lost. */
-  effect: "lost" | "kept";
-  then: () => void;
+  writesOnly?: boolean;
+  effect: "lost" | "kept" | "answered";
 };
+
+type Interception = CloudCut & { then: () => void };
 
 /** A request whose reply waits, as when the machine sleeps. */
 type Stall = { at: number; reached: () => void; resumed: Promise<void> };
@@ -133,6 +134,8 @@ export class FakeCloud {
   /** Set to refuse a call. */
   refuse: ((request: CloudRequest) => Reply | undefined) | undefined;
 
+  trace?: (index: number, event: string) => void;
+
   #server: Server;
   #ids = 0;
   #cut: Interception | undefined;
@@ -158,19 +161,23 @@ export class FakeCloud {
         }
       };
       const index = this.requests.push(request) - 1;
+      this.trace?.(index, `received ${body.length} bytes`);
       this.#waiting = this.#waiting.filter(({ count, resolve }) => {
         if (this.requests.length < count) return true;
         resolve();
         return false;
       });
-      if (this.#cut?.at === index) {
-        const { effect, then } = this.#cut;
-        if (effect === "kept") run();
+      const cut = this.#interception(index, request);
+      if (cut && cut.effect !== "answered") {
+        const { effect, then } = cut;
+        const reply = effect === "kept" ? run() : undefined;
+        this.trace?.(index, `cut ${effect} ${reply?.status ?? ""}`);
         then();
         incoming.socket.destroy();
         return;
       }
       const reply = this.refuse?.(request) ?? run();
+      this.trace?.(index, `processed ${reply.status}`);
       if (this.#stall?.at === index) {
         this.#stall.reached();
         await this.#stall.resumed;
@@ -179,7 +186,10 @@ export class FakeCloud {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
       }
       outgoing.writeHead(reply.status, { "content-type": "application/json" });
-      outgoing.end(reply.body);
+      outgoing.end(reply.body, () => {
+        this.trace?.(index, cut ? "cut after reply" : "answered");
+        cut?.then();
+      });
     });
   }
 
@@ -252,7 +262,15 @@ export class FakeCloud {
     this.#cut = undefined;
   }
 
-  /** Loses the reply to one request, and runs `then` at that moment. */
+  #interception(index: number, request: CloudRequest) {
+    if (this.#cut?.writesOnly) {
+      if (!request.writes) return;
+      index = this.writes.length - 1;
+    }
+    return this.#cut?.at === index ? this.#cut : undefined;
+  }
+
+  /** Runs `then` before the change, after it, or once the reply is sent. */
   intercept(cut: Interception): void {
     this.#cut = cut;
   }
