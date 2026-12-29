@@ -285,7 +285,7 @@ priv fn delete_blockers(
     let applied = members.slice(0, members.find_index({ id => id == root.id }) ?? 0)
     check_applied(graph, root.id, cascade, applied)?
     if late {
-        fail EngineError { message: "Cannot replace ${root.id} after its dependents ran. They block deletion. Deploy again." }
+        fail EngineError { message: "Cannot replace ${root.id} after takeover. Its dependents block deletion." }
     }
     let known: Map<str, notation.Instance> = Map.new()
     for record in records {

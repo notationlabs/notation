@@ -204,6 +204,7 @@ priv fn referenced(resource: notation.Resource) -> Vec<Record> needs { FrontEnd,
     out
 }
 
+@derive(Copy)
 priv enum ApplyPass {
     First
     Full(bool)
@@ -252,6 +253,9 @@ priv fn apply(
     FrontEnd.check(resource, params, placeholder)?
     let took_over = false
     if previous.is_none() || (previous is .Some(prior) && prior.last_operation == .Creating) {
+        if repair {
+            check_repair_values(resource.id, params, Map.new())?
+        }
         let retired = match previous {
             .Some(prior) => prior.retired,
             .None => [],
@@ -344,7 +348,7 @@ priv fn apply(
                 assign_names(kind, wanted, resource.id, Map.new(), raw, mut params)?
                 FrontEnd.check(resource, params, placeholder)?
             }
-            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over || repair, options, evaluation)?
+            previous = replace(resource, wanted, record, config, params, change.order ?? .DeleteFirst, took_over, options, evaluation)?
         }
         took_over = true
     }
