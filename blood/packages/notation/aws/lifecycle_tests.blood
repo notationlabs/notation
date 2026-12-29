@@ -10,6 +10,7 @@ priv struct Route {
     priv route: str
     priv status: u64 = 200
     priv body: str
+    priv error: str = ""
 }
 
 priv fn ok(route: str, body: str) -> Route {
@@ -78,7 +79,7 @@ priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault
     if !fake.script.is_empty() {
         let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
         if reply.status == 0 { return .Err(.Unknown("lost reply")) }
-        return .Ok(Answer { status: reply.status, error: "", body: reply.body.clone() })
+        return .Ok(Answer { status: reply.status, error: reply.error.clone(), body: reply.body.clone() })
     }
     if n == fake.at {
         return match fake.how {
@@ -485,5 +486,37 @@ test "SQS queue answers" {
         Case { op: .Create, replies: [ok("GetQueueUrl", url)], result: "Exists" },
         Case { op: .Create, replies: [absent.clone(), missing("CreateQueue", "QueueNameExists")], result: "Exists" },
         Case { op: .Create, replies: [absent, missing("CreateQueue", "QueueDeletedRecently"), ok("CreateQueue", url)], result: "ok" },
+    ])
+}
+
+priv fn conflict(route: str, message: str, status: u64 = 409) -> Route {
+    Route { route: route.clone(), status, error: "ConflictException", body: "{\"message\":\"$message\"}" }
+}
+
+test "API Gateway authorizer answers" {
+    let post = "POST /v2/apis/a1/authorizers"
+    check_cases("authorizer", [
+        Case { op: .Create, replies: [conflict(post, "Maximum number of Authorizers for this API has been reached. Please contact AWS if you need additional Authorizers.", 429)], result: "Refused" },
+        Case { op: .Create, replies: [conflict(post, "Unable to complete operation due to concurrent modification. Please try again later.")], result: "Refused" },
+        Case { op: .Delete, replies: [conflict("DELETE /v2/apis/a1/authorizers/z1", "Cannot delete authorizer 'jwt', is referenced in route: GET /a")], result: "Refused" },
+    ])
+}
+
+test "API Gateway integration answers" {
+    let remove = "DELETE /v2/apis/a1/integrations/i1"
+    check_cases("integration", [
+        Case { op: .Delete, replies: [conflict(remove, "Cannot delete Integration because it is referenced by the following Routes with Ids: [r1]")], result: "Refused" },
+    ])
+}
+
+test "API Gateway route answers" {
+    check_cases("route", [
+        Case { op: .Create, replies: [conflict("POST /v2/apis/a1/routes", "Route with key GET /a already exists for this API")], result: "Exists" },
+    ])
+}
+
+test "API Gateway stage answers" {
+    check_cases("stage", [
+        Case { op: .Create, replies: [conflict("POST /v2/apis/a1/stages", "Stage already exists")], result: "Exists" },
     ])
 }

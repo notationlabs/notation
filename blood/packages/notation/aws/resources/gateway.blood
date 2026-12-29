@@ -39,13 +39,7 @@ priv fn call(
     path: str,
     params: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
-    let found = notation.aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false)) catch {
-        fault => if fault.message().starts_with("ConflictException") {
-            fail .Exists(fault.message())
-        } else {
-            fail fault
-        },
-    }
+    let found = notation.aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false))?
     renamed(notation.members(found), true)
 }
 

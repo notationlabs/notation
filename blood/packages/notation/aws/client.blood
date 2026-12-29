@@ -132,7 +132,13 @@ priv fn is_not_found(call: Call, status: u64, name: str, text: str) -> bool {
     names.contains(name)
 }
 
-priv fn is_there_already(call: Call, name: str, text: str) -> bool {
+priv fn is_there_already(call: Call, status: u64, name: str, text: str) -> bool {
+    // API Gateway also reports conflicts for quotas and resources still in use.
+    if call.service == "apigateway" && name == "ConflictException" {
+        if call.method != "POST" || status != 409 { return false }
+        if call.path.ends_with("/stages") { return text == "Stage already exists" }
+        return call.path.ends_with("/routes") && text.starts_with("Route with key ") && text.ends_with(" already exists for this API")
+    }
     if name == "ResourceConflictException" && call.service == "lambda" {
         // A busy Lambda has the same error code as an existing function,
         // mapping or permission.
@@ -197,7 +203,7 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         if is_not_found(call, answer.status, name, text) {
             fail .NotFound(message)
         }
-        if is_there_already(call, name, text) {
+        if is_there_already(call, answer.status, name, text) {
             fail .Exists(message)
         }
         if answer.status >= 500 && !call.query && call.method != "GET" {
