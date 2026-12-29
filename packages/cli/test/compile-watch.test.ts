@@ -161,10 +161,14 @@ it("bundles a runtime file that is created during watch", async () => {
       logger,
     }),
   );
-  await waitFor(() => expect(existsSync(bundle("todos"))).toBe(true));
+  expect(existsSync(bundle("todos"))).toBe(true);
 
-  write("watch-e/runtime/jobs/nightly.ts", runtimeModule("nightly"));
-  await waitFor(() => expect(existsSync(bundle("jobs/nightly"))).toBe(true));
+  // Create each directory and file together. A later edit could hide a
+  // missed event by triggering a scan that picks up both files.
+  for (const name of ["jobs/nightly", "tasks/weekly"]) {
+    write(`watch-e/runtime/${name}.ts`, runtimeModule(name));
+    await waitFor(() => expect(existsSync(bundle(name))).toBe(true));
+  }
 });
 
 it("doesn't rebuild on build output, packages or deploy state when a glob covers the project root", async () => {
