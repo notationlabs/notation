@@ -363,23 +363,27 @@ priv layer CountingCfClient(counter: std.sync.Shared<std.sync.Mutex<SubdomainCou
     }
 }
 
-test "CachedSubdomain coalesces successful subdomain lookups and skips caching errors" {
+test "only successful account lookups are shared within a command" {
     let counter = std.sync.Shared.new_mutex(SubdomainCounter {})
     defer drop_sub_counter(move counter)
-    provide { CountingCfClient(counter) } {
+    let call = notation.cloudflare.Call { path: "/accounts/a/workers/subdomain" }
+    provide { CountingCfClient(counter), std.tasks.Tasks.Deterministic } {
         provide { CachedSubdomain } {
-            let call = notation.cloudflare.Call { path: "/accounts/a/workers/subdomain" }
-            // First call fails with 403 and must not be cached.
             assert notation.cloudflare.Client.send(call)?.status == 403
-            // Second call succeeds with 200 and is cached for later calls.
+            let (a, b) = all { notation.cloudflare.Client.send(call)?, notation.cloudflare.Client.send(call)? }
+            assert a.status == 200 && b.status == 200
             assert notation.cloudflare.Client.send(call)?.status == 200
-            assert notation.cloudflare.Client.send(call)?.status == 200
-            assert notation.cloudflare.Client.send(call)?.status == 200
-            // Other paths are never cached.
-            let other = notation.cloudflare.Call { path: "/accounts/a/queues" }
+            assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 2
+            let other = notation.cloudflare.Call { path: "/accounts/b/workers/subdomain" }
             let _ = notation.cloudflare.Client.send(other)?
-            let _ = notation.cloudflare.Client.send(other)?
+            // A script named "workers" gives the same path suffix.
+            let script = notation.cloudflare.Call { path: "/accounts/a/workers/scripts/workers/subdomain" }
+            let _ = notation.cloudflare.Client.send(script)?
+            let _ = notation.cloudflare.Client.send(script)?
+        }
+        provide { CachedSubdomain } {
+            let _ = notation.cloudflare.Client.send(call)?
         }
     }
-    assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 4
+    assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 6
 }
