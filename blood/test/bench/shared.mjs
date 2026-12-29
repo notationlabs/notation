@@ -259,6 +259,12 @@ function parseArgs(argv) {
     else if (argv[i] === "--runs") out.runs = Number(argv[++i]);
     else if (argv[i] === "--json") out.json = true;
     else if (argv[i] === "--breakdown") out.breakdown = true;
+    else throw new Error(`Unknown option ${argv[i]}`);
+  }
+  for (const key of ["runs", "delay", "concurrency"]) {
+    if (!Number.isSafeInteger(out[key]) || out[key] < (key === "delay" ? 0 : 1)) {
+      throw new Error(`Invalid --${key}`);
+    }
   }
   return out;
 }
@@ -267,6 +273,24 @@ function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+// Parallel operations can interleave. Each resource must still have a
+// readable sequence of lifecycle events.
+function checkEvents(stdout) {
+  const active = new Set();
+  for (const line of stdout.trim().split("\n")) {
+    const { event, resourceId, operation, status } = JSON.parse(line);
+    if (event !== "reconciler.operation.lifecycle" || status === "skip") continue;
+    const key = `${operation} ${resourceId}`;
+    if (status === "start") {
+      if (active.has(key)) throw new Error(`Repeated start for ${key}`);
+      active.add(key);
+    } else if (status !== "success" || !active.delete(key)) {
+      throw new Error(`Unexpected ${status} for ${key}`);
+    }
+  }
+  if (active.size) throw new Error(`Unfinished operations: ${[...active]}`);
 }
 
 async function runOnce(opts, appDir, baseEnv) {
@@ -287,6 +311,12 @@ async function runOnce(opts, appDir, baseEnv) {
     for (const phase of phases) {
       state.resetCounts();
       cloud.resetRequests();
+      let active = 0;
+      let peak = 0;
+      cloud.trace = (_, event) => {
+        if (event.startsWith("received ")) peak = Math.max(peak, ++active);
+        if (event === "answered") active--;
+      };
       const res = await runCommand(opts.bin, phase.args, appDir, { ...env, ...phase.env });
       if (res.code !== 0) {
         throw new Error(`${phase.name} failed (${res.code}):\n${res.stderr}\n${res.stdout.slice(0, 1000)}`);
@@ -303,12 +333,16 @@ async function runOnce(opts, appDir, baseEnv) {
         if (nonNoop.length > 0) {
           throw new Error(`plan expected all noop, got ${nonNoop.length}: ${nonNoop[0].id}=${nonNoop[0].decision}`);
         }
-      } else if (state.recordCount !== 200) {
+      } else {
+        checkEvents(res.stdout);
+      }
+      if (state.recordCount !== 200) {
         throw new Error(`${phase.name}: expected 200 state records, got ${state.recordCount}`);
       }
       const cloudSummary = summarizeCloud(cloud.requests);
-      if (phase.name === "noop" && (cloudSummary.writes !== 0 || (state.ops.write ?? 0) !== 0)) {
-        throw new Error(`noop made unexpected writes: cloud=${cloudSummary.writes} state=${state.ops.write ?? 0}`);
+      const mutations = (state.ops.write ?? 0) + (state.ops.remove ?? 0);
+      if (["plan", "noop"].includes(phase.name) && (cloudSummary.writes || mutations)) {
+        throw new Error(`${phase.name} wrote to cloud ${cloudSummary.writes} times and state ${mutations} times`);
       }
       if (phase.name === "change1" && cloudSummary.writes !== 1) {
         throw new Error(`change1 expected 1 cloud write, got ${cloudSummary.writes}`);
@@ -316,7 +350,9 @@ async function runOnce(opts, appDir, baseEnv) {
       results.push({
         phase: phase.name,
         delay_ms: opts.delay,
-        concurrency: opts.concurrency,
+        // The plan command does not accept --concurrency.
+        concurrency: phase.name === "plan" ? "default" : opts.concurrency,
+        cloud_max_inflight: peak,
         elapsed_ms: Math.round(res.elapsedMs),
         state_requests: state.total,
         state_ops: { ...state.ops },
@@ -383,6 +419,7 @@ async function main() {
         ...first,
         elapsed_ms: median(trials.map((t) => t[i].elapsed_ms)),
         samples_ms: trials.map((t) => t[i].elapsed_ms),
+        cloud_max_inflight: Math.max(...trials.map((t) => t[i].cloud_max_inflight)),
       }));
 
     if (opts.pair) {
