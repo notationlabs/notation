@@ -1,6 +1,22 @@
 import { expect, test } from "vitest";
 import { Project } from "./helpers/project";
 
+test.each(["/r2/buckets", "/queues", "/storage/kv/namespaces"])(
+  "a killed writer cannot create an unnamed resource at %s",
+  async (path) => {
+    await using project = await Project.create();
+    for (const body of ["", "{", "{}", "null"]) {
+      const response = await fetch(project.cloud.url + path, {
+        method: "POST",
+        headers: { "x-fake-host": "api.cloudflare.com" },
+        body,
+      });
+      expect(project.cloud.inventory(), JSON.stringify(body)).toEqual([]);
+      expect(response.status).toBe(400);
+    }
+  },
+);
+
 test("SQS accepts a repeated create only with matching attributes", async () => {
   await using project = await Project.create();
   const create = (timeout: string) =>

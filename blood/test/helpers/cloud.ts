@@ -921,7 +921,10 @@ export class FakeCloud {
       list().some((item) => item.title === title && item.id !== id);
     if (!id) {
       if (method === "GET") return result(list());
-      const { title } = JSON.parse(body.toString());
+      const title = JSON.parse(body.toString())?.title;
+      if (typeof title !== "string" || !title.trim()) {
+        return cloudflareError(400, 10000, "Missing namespace title");
+      }
       if (taken(title)) {
         return cloudflareError(
           400,
@@ -1066,6 +1069,11 @@ export class FakeCloud {
         ...settings,
       },
     });
+    if (!id && method === "POST") {
+      if (typeof input?.queue_name !== "string" || !input.queue_name.trim()) {
+        return cloudflareError(400, 10000, "Missing queue name");
+      }
+    }
     const taken = [...this.queues].some(
       ([other, { queue_name }]) =>
         other !== id && queue_name === input.queue_name,
@@ -1127,6 +1135,9 @@ export class FakeCloud {
     input: any,
   ): Reply | undefined {
     if (!name) {
+      if (typeof input?.name !== "string" || !input.name.trim()) {
+        return cloudflareError(400, 10000, "Missing bucket name");
+      }
       if (this.buckets.has(input.name)) {
         return cloudflareError(
           409,
