@@ -622,8 +622,8 @@ test "Worker reads only the serving version and reports a failed read" {
         assert live.calls.len() == 3 && live.unknown.is_empty()
         assert live.output.get_cloned("VersionId") == .Some(notation.value("v1"))
         worker.ids = r#"{"VersionId":"v1"}"#
-        let at = live.calls.find_index({ call => call.ends_with("/versions/v1") })?
-        let broken = run(worker, .Read, at, .NoAnswer)
+        assert live.calls[2].ends_with("/versions/v1")
+        let broken = run(worker, .Read, 2, .NoAnswer)
         assert broken.result == "Unknown"
         assert broken.message == "no answer"
     }
