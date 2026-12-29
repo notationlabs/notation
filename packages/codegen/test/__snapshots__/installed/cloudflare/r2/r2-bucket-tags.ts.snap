@@ -111,8 +111,6 @@ const r2BucketTagsItems = {
   //   /accounts/{account_id}/tags.
   // TODO: The ETag of an untagged bucket also works as `If-Match`, so a first
   //   write can require that the bucket has no tags.
-  // TODO: Of several PUTs that are sent at the same time with the same
-  //   `If-Match`, two can succeed.
   /** A hash of the tags, for conditional writes. */
   Etag: {
     propertyType: "computed",
@@ -164,7 +162,7 @@ const readParams = (output: GetBucketTagsOutput) => ({
  * The resource tags of an R2 bucket, held by Resource Tagging separately from
  * the bucket.
  *
- * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.1.0.
+ * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.2.0.
  */
 export const R2BucketTags = r2BucketTags
   .defineSchema(r2BucketTagsItems)

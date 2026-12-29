@@ -32,6 +32,7 @@ export type D1DatabaseUpdateParams = {
 };
 
 export type D1DatabaseReadResult = {
+  RunningInRegion?: string;
   CreatedAt?: string;
   Version?: (typeof values)["version"][number];
   NumTables?: number;
@@ -76,11 +77,16 @@ const d1DatabaseItems = {
     primaryKey: true,
     value: v.string(),
   },
-  // TODO: check: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$.
+  // TODO: check: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$. At most 255 characters.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 7400
+  //   invalid input: a name of more than 255 characters.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 7400
+  //   invalid input: a name with a character other than a letter, digit, hyphen
+  //   or underscore, such as a dot.
   /**
    * The database name. Recovery can use new_name to restore under a different name.
    *
-   * Constraint: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$.
+   * Constraint: Matches ^[a-zA-Z0-9][a-zA-Z0-9_-]*$. At most 255 characters.
    */
   DatabaseName: {
     propertyType: "param",
@@ -95,6 +101,10 @@ const d1DatabaseItems = {
     immutable: true,
     value: v.picklist(values.jurisdiction),
   },
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 7400
+  //   invalid input: apac-ne.
+  // TODO: Cloudflare refuses in at least one of the calls that set it with 7400
+  //   invalid input: apac-se.
   // TODO: GET /accounts/{account_id}/d1/database/{database_id} doesn't return
   //   it.
   /** Best-effort primary placement preference. If omitted, Cloudflare places the primary as close to the caller as possible. */
@@ -104,9 +114,19 @@ const d1DatabaseItems = {
     immutable: true,
     value: v.picklist(values.primary_location_hint),
   },
+  /** The region where the database runs, as an upper-case location code such as WEUR. The create response names it created_in_region. */
+  RunningInRegion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
   // TODO: required, since PUT /accounts/{account_id}/d1/database/{database_id}
   //   refuses a request without it, though POST
   //   /accounts/{account_id}/d1/database accepts one.
+  // TODO: read_replication.mode: Cloudflare refuses in every call that sets it
+  //   with 7400 invalid input: a string other than auto and disabled.
+  // TODO: read_replication.mode: Cloudflare refuses in every call that sets it
+  //   with 7400 invalid input: a number.
   /** Read replica configuration. */
   ReadReplication: {
     propertyType: "param",
@@ -181,6 +201,7 @@ const keyRequest = (key: D1DatabaseKey) => ({
 const readParams = (output: GetDatabaseOutput) => ({
   DatabaseName: output.name,
   Jurisdiction: output.jurisdiction,
+  RunningInRegion: output.running_in_region,
   ReadReplication: output.read_replication,
   CreatedAt: output.created_at,
   Version: output.version,
@@ -191,7 +212,7 @@ const readParams = (output: GetDatabaseOutput) => ({
 /**
  * A managed SQLite database with read replication, undelete and Insights.
  *
- * Follows the blueprint `cloudflare/d1/database` at version 1.0.0.
+ * Follows the blueprint `cloudflare/d1/database` at version 1.2.0.
  */
 export const D1Database = d1Database
   .defineSchema(d1DatabaseItems)

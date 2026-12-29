@@ -190,19 +190,20 @@ const lambdaFunctionItems = {
   //   the update doesn't make.
   // TODO: check: 0 to 10000 characters. Matches
   //   `^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`.
-  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
-  //   invalid input: a role whose trust policy doesn't let `lambda.amazonaws.com`
-  //   assume it.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   InvalidParameterValueException invalid input: a role whose trust policy
+  //   doesn't let `lambda.amazonaws.com` assume it.
   // TODO: AWS refuses in CreateFunction with ValidationException invalid input:
   //   a string that isn't the ARN of a role, such as `not-an-arn` or
   //   `arn:aws:iam::123:role/x`.
   // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
   //   InvalidParameterValueException invalid input.
   // TODO: For some seconds after a role is created, Lambda can't assume it, and
-  //   CreateFunction is refused with `InvalidParameterValueException` and the
-  //   same message as for a role that doesn't exist or doesn't trust Lambda. A
-  //   program that has just created the role retries; the message alone doesn't
-  //   tell the cases apart.
+  //   CreateFunction and UpdateFunctionConfiguration are refused with
+  //   `InvalidParameterValueException` and the same message as for a role that
+  //   doesn't exist or doesn't trust Lambda. A refused update leaves the
+  //   function's role as it was. A program that has just created the role
+  //   retries; the message alone doesn't tell the cases apart.
   /**
    * The function's execution role.
    *
@@ -343,8 +344,7 @@ const lambdaFunctionItems = {
   //   ValidationException invalid input: 0.
   // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
   //   ValidationException invalid input: more than 1800.
-  // TODO: The docs' function configuration page gave 900 seconds as the most;
-  //   901 and 1800 are accepted.
+  // TODO: The docs give 1,800 seconds as the most. 901 and 1800 are accepted.
   // TODO: A function created with a DurableConfig and no Timeout gets the
   //   DurableConfig's ExecutionTimeout as its Timeout, up to 900. A Timeout in
   //   the request is kept.
@@ -515,8 +515,8 @@ const lambdaFunctionItems = {
   //   such as `A`, `a-b`, `1AB` or `_AB`.
   // TODO: Environment.Variables: a change removes the entries that it leaves
   //   out.
-  // TODO: Environment.Variables: The docs say only that a key starts with a
-  //   letter. A key of one letter is refused.
+  // TODO: Environment.Variables: The docs require a key that starts with a
+  //   letter and has at least two characters. A key of one letter is refused.
   // TODO: Environment.Error: an output inside an input value, left out.
   /**
    * The function's environment variables.
@@ -566,6 +566,8 @@ const lambdaFunctionItems = {
   },
   // TODO: immutable, since it is changed by UpdateFunctionConfiguration, which
   //   the update doesn't make.
+  // TODO: `TracingConfig: {}` changes nothing, as leaving `TracingConfig` out
+  //   does.
   // TODO: TracingConfig.Mode: `Active` is accepted for a role without X-Ray
   //   permissions.
   /** The function's X-Ray tracing configuration. */
@@ -623,6 +625,11 @@ const lambdaFunctionItems = {
   //   the update doesn't make.
   // TODO: A function with a file system needs a `VpcConfig` in the access
   //   point's VPC.
+  // TODO: UpdateFunctionConfiguration refuses to remove the `VpcConfig` while
+  //   the function has a file system, with `InvalidParameterValueException` and
+  //   the message `Function VPC configuration cannot be removed with access point
+  //   {arn} referenced.` One request can remove both, with `FileSystemConfigs:
+  //   []` and an empty `VpcConfig`.
   // TODO: FileSystemConfigs[].Arn: check: 0 to 256 characters. Matches
   //   `^arn:aws[a-zA-Z-]*:elasticfilesystem:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:access-point/fsap-[a-f0-9]{17}$|^arn:aws[-a-z]*:s3files:[0-9a-z-:]+:file-system/fs-[0-9a-f]{17,40}/access-point/fsap-[0-9a-f]{17,40}$`.
   // TODO: FileSystemConfigs[].Arn: AWS refuses in CreateFunction with
@@ -702,6 +709,9 @@ const lambdaFunctionItems = {
   //   the answers of CreateFunction, GetFunction, GetFunctionConfiguration,
   //   UpdateFunctionConfiguration, UpdateFunctionCode and ListFunctions leave out
   //   for a Zip function.
+  // TODO: UpdateFunctionConfiguration replaces the whole `ImageConfig`. Empty
+  //   lists and an empty `WorkingDirectory` don't remove it: the reads return
+  //   them.
   // TODO: ImageConfig.EntryPoint: check: 0 to 1500 entries.
   // TODO: ImageConfig.Command: check: 0 to 1500 entries.
   // TODO: ImageConfig.WorkingDirectory: check: 0 to 1000 characters.
@@ -788,6 +798,7 @@ const lambdaFunctionItems = {
   //   ListFunctions once it is Active. An Image function that no caller has given
   //   SnapStart reads `ApplyOn` `None` and `OptimizationStatus` `Off`, as a Zip
   //   function does.
+  // TODO: `SnapStart: {}` changes nothing, as leaving `SnapStart` out does.
   // TODO: SnapStart.ApplyOn: AWS refuses in CreateFunction,
   //   UpdateFunctionConfiguration with InvalidParameterValueException invalid
   //   input: `PublishedVersions` for a runtime without SnapStart, such as
@@ -821,7 +832,8 @@ const lambdaFunctionItems = {
   //   member that the request leaves out goes back to its default. Without
   //   LogFormat the function is `Text`, without levels, and LogGroup goes back to
   //   `/aws/lambda/{FunctionName}`. With LogFormat `JSON`, a level that the
-  //   request leaves out is `INFO`.
+  //   request leaves out is `INFO`. So `LoggingConfig: {}` puts every member back
+  //   to its default, unlike `TracingConfig: {}` and `SnapStart: {}`.
   // TODO: A function created with a DurableConfig gets LogFormat `JSON` with
   //   both levels `INFO`.
   // TODO: Each read of a Zip function answers `LoggingConfig`, from
@@ -1398,7 +1410,7 @@ const readParams = (output: GetFunctionOutput) => ({
  * A function that Lambda runs in response to events, with its code, its runtime
  * settings and its execution role.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.3.1.
+ * Follows the blueprint `aws/lambda/function` at version 2.5.0.
  */
 export const LambdaFunction = lambdaFunction
   .defineSchema(lambdaFunctionItems)

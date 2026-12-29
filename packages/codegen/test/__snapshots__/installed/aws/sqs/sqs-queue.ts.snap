@@ -92,6 +92,7 @@ const sqsQueue = resource<SQSQueueSchema>({
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  readLag: 60,
 });
 
 const sqsQueueItems = {
@@ -197,7 +198,7 @@ const sqsQueueItems = {
   //   read back as `7`.
   // TODO: A change can take up to 15 minutes to apply to the messages in the
   //   queue, and a shorter period can delete messages that are older than it.
-  //   GetQueueAttributes shows the new value at once.
+  //   GetQueueAttributes can show the new value before then.
   /**
    * The number of seconds for which SQS keeps a message.
    *
@@ -249,27 +250,33 @@ const sqsQueueItems = {
     value: v.string(),
   },
   // TODO: check: A valid IAM policy document, as JSON.
-  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
-  //   invalid input: text that isn't JSON, JSON that isn't a policy such as `{}`
-  //   or `[]`, a statement without `Effect`, an unknown `Version`, or a principal
-  //   of an account that doesn't exist.
-  // TODO: AWS refuses in every call that sets it with InvalidAttributeValue
-  //   invalid input: a statement without `Resource`.
-  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
-  //   invalid input: a statement with more than one `Resource`.
-  // TODO: AWS refuses in every call that sets it with InvalidParameterValue
-  //   invalid input: an `Action` that isn't an SQS action, such as
-  //   `s3:GetObject`.
+  // TODO: AWS refuses in CreateQueue, SetQueueAttributes with
+  //   InvalidAttributeValue invalid input: text that isn't JSON, JSON that isn't
+  //   a policy such as `{}` or `[]`, a statement without `Effect`, an unknown
+  //   `Version`, or a principal of an account that doesn't exist.
+  // TODO: AWS refuses in CreateQueue, SetQueueAttributes with
+  //   InvalidAttributeValue invalid input: a statement without `Resource`.
+  // TODO: AWS refuses in CreateQueue, SetQueueAttributes with
+  //   InvalidParameterValue invalid input: a statement with more than one
+  //   `Resource`.
+  // TODO: AWS refuses in CreateQueue, SetQueueAttributes with
+  //   InvalidParameterValue invalid input: an `Action` that isn't an SQS action,
+  //   such as `s3:GetObject`.
   // TODO: The read returns the policy as compact JSON with its keys in a fixed
   //   order: `Version`, `Id`, `Statement`, and in each statement `Sid`, `Effect`,
-  //   `Principal`, `Action`, `Resource`. The entries of a list keep their order.
-  //   A policy without `Version` reads back with `"Version":"2008-10-17"`, a
-  //   principal given as an account ID reads back as
-  //   `arn:aws:iam::{account}:root`, and a `Statement` given as one object reads
-  //   back as a list of one. A program that compares the policy it sent with the
-  //   one it read must normalise both.
+  //   `Principal`, `Action`, `Resource`. A list of actions keeps its order. A
+  //   list of principals doesn't: SQS returns it in an order of its own, the same
+  //   whatever order was sent, so compare principals as a set. A policy without
+  //   `Version` reads back with `"Version":"2008-10-17"`, a principal given as an
+  //   account ID reads back as `arn:aws:iam::{account}:root`, and a `Statement`
+  //   given as one object reads back as a list of one. A program that compares
+  //   the policy it sent with the one it read must normalise both.
   // TODO: A policy may name another account's principal, a service principal,
   //   `*` or another queue's ARN as the `Resource`, or have no `Principal`.
+  // TODO: AddPermission and RemovePermission edit the same policy, one
+  //   statement at a time. Removing the last statement removes the `Policy`. A
+  //   `Policy` sent with SetQueueAttributes replaces it all, including the
+  //   statements that AddPermission added.
   /**
    * The queue's access policy, an IAM policy document as JSON.
    *
@@ -648,7 +655,7 @@ const readParams = (output: GetQueueAttributesOutput) => ({
  * delivery, retention, dead-letter, access and encryption settings that apply
  * to its messages.
  *
- * Follows the blueprint `aws/sqs/queue` at version 1.4.0.
+ * Follows the blueprint `aws/sqs/queue` at version 1.7.0.
  */
 export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
   // TODO: when the resource exists, AWS answers a create with the same input
@@ -709,6 +716,10 @@ export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
   // TODO: after SetQueueAttributes, make TagQueue when tags are added or
   //   their values change.
   // TODO: after SetQueueAttributes, make UntagQueue when tags are removed.
+  // TODO: Reads can go back to the old value: after GetQueueAttributes has
+  //   returned the new value of a change, a later call can return the old one
+  //   again. A program that waits for a change can't stop at the first read
+  //   that shows it.
   update: async (key, _patch, params) => {
     const sqs = sqsClient();
     try {
@@ -720,6 +731,11 @@ export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
 
   // TODO: before DeleteQueue, make GetQueueUrl when the queue's URL isn't
   //   known.
+  // TODO: the read can show the old state for 60 seconds after the delete.
+  // TODO: After GetQueueAttributes has answered QueueDoesNotExist for a
+  //   deleted queue, a later call can return the queue's attributes again. One
+  //   QueueDoesNotExist doesn't show that every later read will answer the
+  //   same.
   delete: async (key) => {
     const sqs = sqsClient();
     try {

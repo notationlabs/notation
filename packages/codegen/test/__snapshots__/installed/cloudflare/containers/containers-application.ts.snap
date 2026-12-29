@@ -37,6 +37,7 @@ export type ContainersApplicationCreateParams = {
 };
 
 export type ContainersApplicationUpdateParams = {
+  Instances: number;
   MaxInstances?: number;
   RolloutActiveGracePeriod?: number;
   Observability?: v.InferOutput<
@@ -149,17 +150,48 @@ const containersApplicationItems = {
     immutable: true,
     value: v.picklist(values.scheduling_policy),
   },
-  /** The initial number of instances, as the API model describes it. `max_instances` limits how many run. */
+  // TODO: check: 0 or more. A PATCH refuses more than `max_instances`.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/containers/applications/{application_id} with 1602
+  //   invalid input: a number above `max_instances`, on an application without
+  //   `durable_objects`.
+  // TODO: Cloudflare refuses in PATCH
+  //   /accounts/{account_id}/containers/applications/{application_id} with 1602
+  //   invalid input: a negative number.
+  // TODO: The API model doesn't list `instances` in the PATCH body, but a PATCH
+  //   applies it. On an application without `durable_objects`, it starts or stops
+  //   instances with no rollout and no new `version`.
+  // TODO: Only the PATCH checks `instances` against `max_instances`. A POST
+  //   takes more `instances` than `max_instances`, and stores both as sent.
+  // TODO: With `durable_objects`, `instances` reads as `max_instances`, so a
+  //   caller that compares it with the value that it sent sees a difference. The
+  //   POST and the PATCH accept `instances` and ignore it, even above
+  //   `max_instances`. A PATCH that raises `max_instances` answers the earlier
+  //   `instances`, and the GET gives the new value some seconds later.
+  // TODO: With `durable_objects`, a PATCH that raises `max_instances` right
+  //   after one that lowered it to 0 can leave `instances` at 0 while the
+  //   instances run. Seen in two test runs, for 3 minutes each. The test now
+  //   waits 30 seconds between PATCHes and asserts only that case, so how close
+  //   the two PATCHes must be is unknown.
+  // TODO: A rollout doesn't change `instances`: it accepts it beside
+  //   `target_configuration` and inside it, and ignores it.
+  /**
+   * The number of instances that the scheduler keeps, on an application without `durable_objects`: a PATCH changes it without a rollout. With `durable_objects`, it follows `max_instances`, and the value that a caller sends has no effect.
+   *
+   * Constraint: 0 or more. A PATCH refuses more than `max_instances`.
+   */
   Instances: {
     propertyType: "param",
     presence: "required",
-    immutable: true,
     value: v.pipe(v.number(), v.integer()),
   },
   // TODO: check: 0 or more.
   // TODO: Cloudflare refuses in PATCH
   //   /accounts/{account_id}/containers/applications/{application_id} with 1602
   //   invalid input: a negative number.
+  // TODO: A PATCH that lowers `max_instances` below `instances` lowers
+  //   `instances` to it, and raising `max_instances` again doesn't restore it, on
+  //   an application without `durable_objects`.
   /**
    * The largest number of instances that the application runs.
    *
@@ -370,6 +402,36 @@ const containersApplicationItems = {
   //   null.
   // TODO: configuration.network: A rollout replaces `network` as a whole: a
   //   target with `network: {}` sets the defaults.
+  // TODO: configuration.network: A rollout can't give an application of mode
+  //   `private` an IPv4 or IPv6 address: `assign_ipv4` and `assign_ipv6` stay
+  //   `none`. A target that sets one to `predefined` or `account` without `mode`
+  //   asks for mode `public`, and is refused as a change of mode. One with `mode`
+  //   `private` is refused because a private network can't have an address.
+  // TODO: configuration.network: A PATCH accepts `configuration.network`, which
+  //   the API model doesn't list for it, and ignores it.
+  // TODO: configuration.network: A POST that sets `assign_ipv4` or
+  //   `assign_ipv6` to `predefined` or `account` without `mode` asks for mode
+  //   `public`. The test account isn't allowed that mode, and is refused with 400
+  //   1602 `public is not allowed for this account`.
+  // TODO: configuration.network: Whether a rollout of an application of mode
+  //   `public` applies a new `assign_ipv4` or `assign_ipv6`, refuses it or
+  //   ignores it.
+  // TODO: configuration.network.assign_ipv4: Cloudflare refuses when
+  //   configuration.network.mode is private in POST
+  //   /accounts/{account_id}/containers/applications, POST
+  //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
+  //   with 1602 invalid input: `predefined` or `account`, when `mode` is
+  //   `private`.
+  // TODO: configuration.network.assign_ipv4: The values are `none`,
+  //   `predefined` and `account`.
+  // TODO: configuration.network.assign_ipv6: Cloudflare refuses when
+  //   configuration.network.mode is private in POST
+  //   /accounts/{account_id}/containers/applications, POST
+  //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
+  //   with 1602 invalid input: `predefined` or `account`, when `mode` is
+  //   `private`.
+  // TODO: configuration.network.assign_ipv6: The values are `none`,
+  //   `predefined` and `account`.
   // TODO: configuration.network.mode: Cloudflare refuses in POST
   //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
   //   with 1602 invalid input: a mode other than the application's.
@@ -583,6 +645,7 @@ const updateRequest = (
 ): ModifyApplicationInput => ({
   account_id: key.AccountId,
   application_id: key.ApplicationId,
+  instances: params.Instances,
   max_instances: params.MaxInstances,
   rollout_active_grace_period: params.RolloutActiveGracePeriod,
   observability: params.Observability,
@@ -613,7 +676,7 @@ const readParams = (output: GetApplicationOutput) => ({
  * Runs container instances for the objects of a Durable Object namespace, from
  * an image, with a configuration that rollouts change.
  *
- * Follows the blueprint `cloudflare/containers/application` at version 1.7.0.
+ * Follows the blueprint `cloudflare/containers/application` at version 1.9.0.
  */
 export const ContainersApplication = containersApplication
   .defineSchema(containersApplicationItems)
@@ -671,14 +734,21 @@ export const ContainersApplication = containersApplication
 
     // TODO: make PATCH
     //   /accounts/{account_id}/containers/applications/{application_id} only when
-    //   max_instances, rollout_active_grace_period, observability, constraints,
-    //   configuration.authorized_keys or configuration.wrangler_ssh change.
+    //   instances, max_instances, rollout_active_grace_period, observability,
+    //   constraints, configuration.authorized_keys or configuration.wrangler_ssh
+    //   change.
     // TODO: after PATCH
     //   /accounts/{account_id}/containers/applications/{application_id}, make
     //   POST
     //   /accounts/{account_id}/containers/applications/{application_id}/rollouts
     //   when configuration changes, other than configuration.authorized_keys and
     //   configuration.wrangler_ssh.
+    // TODO: after PATCH
+    //   /accounts/{account_id}/containers/applications/{application_id}, make
+    //   POST
+    //   /accounts/{account_id}/containers/applications/{application_id}/rollouts/{rollout_id}
+    //   when a `full_manual` rollout has a step to start, a `new_instances`
+    //   rollout has to move to another share, or the caller abandons the rollout.
     // TODO: after PATCH
     //   /accounts/{account_id}/containers/applications/{application_id}, make GET
     //   /accounts/{account_id}/containers/applications/{application_id}/rollouts/{rollout_id}
@@ -705,6 +775,16 @@ export const ContainersApplication = containersApplication
     //   ratio: 0.75) with version 2. Count of target instances queried = 1. Count
     //   of healthy target instances observed = 0.` So a caller that waits for
     //   `active_rollout_id` to go needs a time limit.
+    // TODO: A reverted rollout leaves the application's configuration and
+    //   version as they were, and its GET then leaves out `active_rollout_id`, as
+    //   it does for a completed one. So a caller has to read `version` or the
+    //   configuration to tell whether the change applied. The next rollout's
+    //   `target_version` skips the version of the reverted one.
+    // TODO: As a reverted rollout finishes, the application's GET can answer
+    //   404 1609 for some seconds, although the application exists. The list
+    //   still returns it, and the GET then answers it again. So a caller that has
+    //   reverted a rollout shouldn't take that 404 to mean that the application
+    //   was deleted.
     // TODO: the request of PATCH
     //   /accounts/{account_id}/containers/applications/{application_id} leaves
     //   out configuration.authorized_keys, since the param is immutable.

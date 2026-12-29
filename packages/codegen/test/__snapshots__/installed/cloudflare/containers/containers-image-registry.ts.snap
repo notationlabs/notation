@@ -146,10 +146,11 @@ const readParams = (output: ListImageRegistriesOutput[number]) => ({
 /**
  * The credentials with which Containers pulls images from a private external
  * registry: Docker Hub, AWS ECR or Google Artifact Registry. Its
- * `nonLifecycleCalls` make short-lived credentials for the account's own
- * registry, `registry.cloudflare.com`, and read the account's namespace in it.
+ * `nonLifecycleCalls` serve the account's own registry,
+ * `registry.cloudflare.com`: they make short-lived credentials for it, read the
+ * account's namespace in it and prepare its images to run.
  *
- * Follows the blueprint `cloudflare/containers/registry` at version 1.6.1.
+ * Follows the blueprint `cloudflare/containers/registry` at version 1.7.0.
  */
 export const ContainersImageRegistry = containersImageRegistry
   .defineSchema(containersImageRegistryItems)

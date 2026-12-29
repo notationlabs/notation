@@ -10,6 +10,8 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
 import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
 import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
+import type { ArtifactsNamespaceInstance } from "src/resources/artifacts/artifacts-namespace";
+import type { D1DatabaseInstance } from "src/resources/d1/d1-database";
 
 export type WorkersVersionKey = {
   AccountId: string;
@@ -25,7 +27,7 @@ export type WorkersVersionCreateParams = {
   >;
   CompatibilityDate?: string;
   CompatibilityFlags?: Array<string>;
-  MainModule: string;
+  MainModule?: string;
   Modules?: v.InferOutput<(typeof workersVersionItems)["Modules"]["value"]>;
   Bindings?: v.InferOutput<(typeof workersVersionItems)["Bindings"]["value"]>;
   Exports?: v.InferOutput<(typeof workersVersionItems)["Exports"]["value"]>;
@@ -70,6 +72,8 @@ export type WorkersVersionSchema = {
 export type WorkersVersionDependencies = {
   bucket: R2BucketInstance;
   index: VectorizeIndexInstance;
+  namespace: ArtifactsNamespaceInstance;
+  database: D1DatabaseInstance;
 };
 
 // TODO: write find, which returns the key of the resource that a create with
@@ -81,6 +85,10 @@ export type WorkersVersionDependencies = {
 // TODO: depend on cloudflare/pipelines/stream, which has no resource in the
 //   package yet.
 // TODO: depend on cloudflare/hyperdrive/config, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/queues/queue, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/workflows/workflow, which has no resource in the
 //   package yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
@@ -181,10 +189,15 @@ const workersVersionItems = {
   },
   // TODO: Cloudflare refuses in at least one of the calls that set it with
   //   10021 invalid input: a name that isn't one of the version's modules.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: The name of a module that isn't an ES module, such as a text
+  //   or CommonJS module or a service-worker script.
+  // TODO: required when assets.jwt is unset, which the schema may not check.
   /** Name of the entry module in `modules`. */
   MainModule: {
     propertyType: "param",
-    presence: "required",
+    presence: "optional",
     immutable: true,
     value: v.string(),
   },
@@ -195,8 +208,16 @@ const workersVersionItems = {
   //   handler (such as `fetch` or `scheduled`), such as a `WorkerEntrypoint`
   //   class with only RPC methods, and that has no named export that is a
   //   function or a class.
+  // TODO: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A JavaScript module that doesn't parse, a WebAssembly module
+  //   that doesn't compile, or a source map that isn't version 3, also when
+  //   nothing imports the module.
   // TODO: `getVersion` and `getLatestVersion` return `modules` only with
-  //   `include=modules`, with the content as sent.
+  //   `include=modules`, with the content as sent, sorted by `name`.
+  //   `include=modules` leaves out source maps. `include=modules,sourcemaps` adds
+  //   them, written again with the members that they left out, such as
+  //   `sourcesContent` and `names`.
   // TODO: To upload a `WorkerEntrypoint` class with only RPC methods as the
   //   default export, also export it by name (`export { Github as default, Github
   //   }`), or give it a handler such as `fetch`. A named export that is a
@@ -205,6 +226,54 @@ const workersVersionItems = {
   //   (from 2023-01-01 to 2026-12-01) and `nodejs_compat` make no difference. The
   //   scripts API's `PUT /accounts/{account_id}/workers/scripts/{script_name}`
   //   refuses and accepts the same modules.
+  // TODO: A patch of the latest version that doesn't send `modules` keeps the
+  //   modules and source maps.
+  // TODO: A module imports another by its `name`, relative to the importer.
+  //   With the legacy module registry (compatibility dates before 2026-11-17), a
+  //   leading `/` names a module from the root. With the new registry, the
+  //   specifier is a URL under `file:///bundle/`, so `/top.js` doesn't name a
+  //   module and the import is refused. Neither registry adds an extension. A
+  //   version create refuses a static import of a module that it doesn't have
+  //   (10021), and accepts such a dynamic import.
+  // TODO: Python modules need the `python_workers` compatibility flag. A Python
+  //   Worker's main module imports another by its name without the extension.
+  // TODO: A source map is linked to a module by the map's `file` member, which
+  //   must be the module's `name` exactly. The map module's own name and the
+  //   code's `sourceMappingURL` comment make no difference. Without a match, the
+  //   stack traces in Tail Worker events aren't remapped.
+  // TODO: Cloudflare keeps the source map of a module's code. A later upload of
+  //   the same code with another map, to the same Worker or another one, is still
+  //   remapped with the first map. An upload of the code without a map isn't
+  //   remapped. A program that changes a map without changing the code gets the
+  //   old positions.
+  // TODO: modules[].content_base64: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: Content that isn't base64.
+  // TODO: modules[].content_base64: A module without content is stored empty.
+  // TODO: modules[].content_type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10162
+  //   invalid input: A content type that isn't listed in the note above, such as
+  //   `application/json`, `text/html`, `text/css`,
+  //   `application/javascript+commonjs` or `TEXT/PLAIN`.
+  // TODO: modules[].content_type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: `text/x-python-requirement`.
+  // TODO: modules[].content_type: The content type says what an importer gets:
+  //   `application/javascript+module` or `text/javascript+module` an ES module,
+  //   `application/javascript` a CommonJS module, `text/plain` a string,
+  //   `application/octet-stream` an ArrayBuffer and `application/wasm` a
+  //   `WebAssembly.Module`. `application/source-map` is a source map, which can't
+  //   be imported. `text/x-python` is a Python module. `text/javascript+module`
+  //   reads back as `application/javascript+module`, and Cloudflare drops a
+  //   parameter such as `charset`.
+  // TODO: modules[].name: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A name that starts with `/` or `../`.
+  // TODO: modules[].name: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A name that another module has, with or without a leading
+  //   `./`.
+  // TODO: modules[].name: A module without a name is left out of the version.
   // TODO: GET
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
   //   doesn't return it.
@@ -222,7 +291,7 @@ const workersVersionItems = {
         /** The base64-encoded module content. */
         content_base64: v.optional(v.string()),
         /** The content type of the module. */
-        content_type: v.optional(v.string()),
+        content_type: v.string(),
         /** The name of the module. */
         name: v.optional(v.string()),
       }),
@@ -257,35 +326,79 @@ const workersVersionItems = {
   //   `bindings`, with the same result. A request with both is refused with error
   //   10021.
   // TODO: Cloudflare rejected a missing KV namespace with 10041 and a malformed
-  //   namespace ID with 10042. A missing Secrets Store caused 10182. A service
-  //   binding accepted an entrypoint the Worker did not export.
-  // TODO: A missing secret in an existing store may also cause 10182. The error
-  //   message names both the store and the secret, but the test used an unknown
-  //   store ID.
+  //   namespace ID with 10042. A missing Secrets Store, and a missing secret in
+  //   an existing store, caused 10182. A service binding accepted an entrypoint
+  //   the Worker did not export.
   // TODO: A version that isn't deployed can bind only a class whose namespace
   //   exists. With `deploy=true`, the first version of a Worker can declare a
   //   class in `exports`, or in a tagged migration, and bind it.
+  // TODO: A version accepts `ai`, `analytics_engine`, `artifacts`, `browser`,
+  //   `images`, `media`, `oidc_token`, `ratelimit`, `send_email` and
+  //   `version_metadata` bindings, which name no resource that must exist, and
+  //   each gives the Worker its value at runtime. A read adds `project` to an
+  //   `ai` binding and `version` to a `browser` binding.
+  // TODO: A `d1`, `queue`, `vectorize`, `ai_search`, `ai_search_namespace`,
+  //   `mtls_certificate`, `vpc_service` or `vpc_network` binding of an existing
+  //   resource gives the Worker that resource.
+  // TODO: A Worker needs no deploy before a version of it binds a target. The
+  //   targets that can refer back to the Worker are a Workflow and a queue. A
+  //   version can bind a Workflow before it exists, and the Workflow can be put
+  //   once a version that exports its class is deployed. A queue takes the Worker
+  //   as its consumer once it has an uploaded version with a queue handler, as
+  //   `cloudflare/queues/queue-consumer` records.
+  // TODO: `dispatch_namespace`, `messaging`, `k2` with a stream, and
+  //   `vpc_network` with an `identity` need features that the test account
+  //   doesn't have. Their other members, what they do at runtime and what happens
+  //   when their target doesn't exist aren't recorded.
+  // TODO: bindings[].type: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10305
+  //   invalid input: `assets`, in a version without assets.
   // TODO: bindings[].name: Cloudflare refuses in at least one of the calls that
   //   set it with 10052 invalid input: an empty name.
   // TODO: bindings[].name: The model describes the name as a JavaScript
   //   variable name, but names that aren't identifiers, such as `1a`, `a b` and
   //   `a-b`, are accepted and read back as sent.
+  // TODO: bindings[].instance_name: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10360
+  //   invalid input: A name that no instance of the namespace has.
   // TODO: bindings[].instance_name: required when bindings[].type is ai_search,
   //   which the schema may not check.
   // TODO: bindings[].instance_name: accepted only when bindings[].type is
   //   ai_search.
+  // TODO: bindings[].namespace: Cloudflare refuses when bindings[].type is
+  //   ai_search or ai_search_namespace in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10359
+  //   invalid input: A name that no AI Search namespace has.
+  // TODO: bindings[].namespace: Cloudflare refuses when bindings[].type is
+  //   artifacts in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10374
+  //   invalid input: An invalid Artifacts namespace name.
   // TODO: bindings[].namespace: required when bindings[].type is
   //   ai_search_namespace or messaging or artifacts or dispatch_namespace, which
   //   the schema may not check.
   // TODO: bindings[].namespace: accepted only when bindings[].type is ai_search
   //   or ai_search_namespace or messaging or artifacts or dispatch_namespace.
-  // TODO: bindings[].dataset: required when bindings[].type is
-  //   analytics_engine, which the schema may not check.
+  // TODO: bindings[].namespace: when the cloudflare/artifacts/namespace doesn't
+  //   exist, Cloudflare accepts the call.
+  // TODO: bindings[].namespace: An `ai_search` binding without `namespace`
+  //   looks for its instance in the namespace `default`.
+  // TODO: bindings[].dataset: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 100144
+  //   invalid input: A name with a character other than a letter, a number, `-`
+  //   or `_`.
   // TODO: bindings[].dataset: accepted only when bindings[].type is
   //   analytics_engine.
-  // TODO: bindings[].database_id: required when bindings[].type is d1, which
-  //   the schema may not check.
+  // TODO: bindings[].dataset: Without `dataset`, an `analytics_engine` binding
+  //   takes the binding's `name` as its dataset.
+  // TODO: bindings[].database_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A value that isn't a UUID.
   // TODO: bindings[].database_id: accepted only when bindings[].type is d1.
+  // TODO: bindings[].database_id: when the cloudflare/d1/database doesn't
+  //   exist, Cloudflare refuses the call with 10181 invalid input.
+  // TODO: bindings[].database_id: A `d1` binding takes `database_id` or `id`.
+  //   With both, `database_id` wins, and `id` can be any value. A read returns
+  //   both, equal. A binding with neither is refused with error 10021.
   // TODO: bindings[].id: required when bindings[].type is hyperdrive, which the
   //   schema may not check.
   // TODO: bindings[].id: accepted only when bindings[].type is d1 or
@@ -296,6 +409,11 @@ const workersVersionItems = {
   //   permission: a token with only Workers Scripts Write uploaded a version that
   //   bound one that it couldn't read. Anyone who can upload a Worker to the
   //   account can bind a configuration and query its database.
+  // TODO: bindings[].part: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: Any value, in a version with `main_module`. Versions take
+  //   only ES module Workers, so they can't have `data_blob`, `text_blob` or
+  //   `wasm_module` bindings.
   // TODO: bindings[].part: required when bindings[].type is data_blob or
   //   text_blob or wasm_module, which the schema may not check.
   // TODO: bindings[].part: accepted only when bindings[].type is data_blob or
@@ -318,10 +436,16 @@ const workersVersionItems = {
   //   exist, Cloudflare refuses the call with 10061 invalid input.
   // TODO: bindings[].old_name: accepted only when bindings[].type is inherit.
   // TODO: bindings[].version_id: accepted only when bindings[].type is inherit.
+  // TODO: bindings[].certificate_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A value that isn't a certificate id.
   // TODO: bindings[].certificate_id: required when bindings[].type is
   //   mtls_certificate, which the schema may not check.
   // TODO: bindings[].certificate_id: accepted only when bindings[].type is
   //   mtls_certificate.
+  // TODO: bindings[].certificate_id: A version that isn't deployed takes an id
+  //   that no certificate has. A deployment of it, and a create with
+  //   `deploy=true`, are refused with error 100143.
   // TODO: bindings[].text: required when bindings[].type is plain_text or
   //   secret_text, which the schema may not check.
   // TODO: bindings[].text: accepted only when bindings[].type is plain_text or
@@ -338,6 +462,8 @@ const workersVersionItems = {
   // TODO: bindings[].queue_name: required when bindings[].type is queue, which
   //   the schema may not check.
   // TODO: bindings[].queue_name: accepted only when bindings[].type is queue.
+  // TODO: bindings[].queue_name: when the cloudflare/queues/queue doesn't
+  //   exist, Cloudflare refuses the call with 11000 not found.
   // TODO: bindings[].simple: required when bindings[].type is ratelimit, which
   //   the schema may not check.
   // TODO: bindings[].simple: accepted only when bindings[].type is ratelimit.
@@ -355,8 +481,14 @@ const workersVersionItems = {
   //   bindings[].type is send_email.
   // TODO: bindings[].allowed_sender_addresses: accepted only when
   //   bindings[].type is send_email.
+  // TODO: bindings[].destination_address: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A value together with `allowed_destination_addresses`.
   // TODO: bindings[].destination_address: accepted only when bindings[].type is
   //   send_email.
+  // TODO: bindings[].destination_address: `type` and `name` are enough for a
+  //   `send_email` binding. A create and a deploy accept a destination address
+  //   that nobody verified.
   // TODO: bindings[].entrypoint: accepted only when bindings[].type is service.
   // TODO: bindings[].service: required when bindings[].type is service, which
   //   the schema may not check.
@@ -369,10 +501,20 @@ const workersVersionItems = {
   //   which the schema may not check.
   // TODO: bindings[].index_name: accepted only when bindings[].type is
   //   vectorize.
+  // TODO: bindings[].index_name: when the cloudflare/vectorize/index doesn't
+  //   exist, Cloudflare refuses the call with 10159 invalid input.
+  // TODO: bindings[].secret_name: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions, PATCH
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/latest with
+  //   10021 refused: the name of a secret without the `workers` scope.
   // TODO: bindings[].secret_name: required when bindings[].type is
   //   secrets_store_secret, which the schema may not check.
   // TODO: bindings[].secret_name: accepted only when bindings[].type is
   //   secrets_store_secret.
+  // TODO: bindings[].secret_name: The `workers` scope is checked when a request
+  //   names the secret, not when a binding is carried over: after the secret
+  //   loses the scope, an empty PATCH, a version that binds the name with
+  //   `inherit`, and a deployment of an earlier version are all accepted.
   // TODO: bindings[].store_id: required when bindings[].type is
   //   secrets_store_secret, which the schema may not check.
   // TODO: bindings[].store_id: accepted only when bindings[].type is
@@ -414,20 +556,54 @@ const workersVersionItems = {
   // TODO: bindings[].usages: required when bindings[].type is secret_key, which
   //   the schema may not check.
   // TODO: bindings[].usages: accepted only when bindings[].type is secret_key.
-  // TODO: bindings[].workflow_name: required when bindings[].type is workflow,
-  //   which the schema may not check.
   // TODO: bindings[].workflow_name: accepted only when bindings[].type is
   //   workflow.
+  // TODO: bindings[].workflow_name: when the cloudflare/workflows/workflow
+  //   doesn't exist, Cloudflare accepts the call.
+  // TODO: bindings[].workflow_name: `type` and `name` are enough for a
+  //   `workflow` binding. It reaches the Workflow that `workflow_name` names, and
+  //   ignores `class_name` and `script_name`: they can name a class or a Worker
+  //   that doesn't exist. Without `workflow_name` it reads back `""`.
+  // TODO: bindings[].service_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10180
+  //   invalid input: An id that no VPC service has.
   // TODO: bindings[].service_id: required when bindings[].type is vpc_service,
   //   which the schema may not check.
   // TODO: bindings[].service_id: accepted only when bindings[].type is
   //   vpc_service.
   // TODO: bindings[].identity: accepted only when bindings[].type is
   //   vpc_network.
+  // TODO: bindings[].network_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10199
+  //   invalid input: A value other than `cf1:network` or `cf1:vnet:<UUID>`.
+  // TODO: bindings[].network_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10186
+  //   invalid input: `cf1:vnet:` with an id that no virtual network has.
   // TODO: bindings[].network_id: accepted only when bindings[].type is
   //   vpc_network.
+  // TODO: bindings[].network_id: A `vpc_network` binding needs `tunnel_id` or
+  //   `network_id`, and not both.
+  // TODO: bindings[].tunnel_id: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10184
+  //   invalid input: An id that no tunnel has.
   // TODO: bindings[].tunnel_id: accepted only when bindings[].type is
   //   vpc_network.
+  // TODO: bindings[].audience: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10077
+  //   invalid input: A value with whitespace.
+  // TODO: bindings[].audience: required when bindings[].type is oidc_token,
+  //   which the schema may not check.
+  // TODO: bindings[].audience: accepted only when bindings[].type is
+  //   oidc_token.
+  // TODO: bindings[].alg: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10077
+  //   invalid input: A value other than `ES256` or `RS256`.
+  // TODO: bindings[].alg: accepted only when bindings[].type is oidc_token.
+  // TODO: bindings[].typ: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10077
+  //   invalid input: A value other than `JWT` or `oauth-wag+jwt`.
+  // TODO: bindings[].typ: accepted only when bindings[].type is oidc_token.
+  // TODO: bindings[].typ: A binding takes `alg` and `typ` and reads them back.
   // TODO: GET
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
   //   doesn't return it.
@@ -476,7 +652,7 @@ const workersVersionItems = {
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
           /** The name of the dataset to bind to. */
-          dataset: v.string(),
+          dataset: v.optional(v.string()),
         }),
         v.object({
           /** The kind of resource that the binding provides. */
@@ -504,7 +680,7 @@ const workersVersionItems = {
           /** The name of the binding, which is a property of the Worker's `env`. */
           name: v.string(),
           /** Identifier of the D1 database to bind to. */
-          database_id: v.string(),
+          database_id: v.optional(v.string()),
           /** Identifier of the D1 database or Hyperdrive configuration to bind to. */
           id: v.optional(v.string()),
         }),
@@ -622,6 +798,18 @@ const workersVersionItems = {
           name: v.string(),
           /** Identifier of the certificate to bind to. */
           certificate_id: v.string(),
+        }),
+        v.object({
+          /** The kind of resource that the binding provides. */
+          type: v.literal("oidc_token"),
+          /** The name of the binding, which is a property of the Worker's `env`. */
+          name: v.string(),
+          /** The `aud` claim of each token that an `oidc_token` binding issues. */
+          audience: v.string(),
+          /** The algorithm that signs the tokens of an `oidc_token` binding. `ES256` when unset. */
+          alg: v.optional(v.picklist(values["bindings[].alg"])),
+          /** The `typ` header of the tokens of an `oidc_token` binding. `JWT` when unset. */
+          typ: v.optional(v.picklist(values["bindings[].typ"])),
         }),
         v.object({
           /** The kind of resource that the binding provides. */
@@ -782,7 +970,7 @@ const workersVersionItems = {
           /** The script where the Durable Object is defined, if it is external to this Worker. */
           script_name: v.optional(v.string()),
           /** Name of the Workflow to bind to. */
-          workflow_name: v.string(),
+          workflow_name: v.optional(v.string()),
         }),
         v.object({
           /** The kind of resource that the binding provides. */
@@ -1002,11 +1190,57 @@ const workersVersionItems = {
       ),
     }),
   },
+  // TODO: A create without `assets` gives the version no assets, whatever the
+  //   version before it had. A patch of the latest version keeps them, also from
+  //   a version that isn't deployed, and `assets: null` removes them.
+  // TODO: A create ignores `keep_assets`, which the script upload APIs
+  //   document, so a patch of the latest version is the only way to keep assets
+  //   without a token.
+  // TODO: Modules named `_headers` and `_redirects`, of type `text/plain`, set
+  //   the headers and redirects of the assets.
+  // TODO: assets.config: A read returns the defaults of the members that
+  //   weren't set: `html_handling: auto-trailing-slash`, `not_found_handling:
+  //   none`, `run_worker_first: false` and `base_path: /`. It doesn't return
+  //   `jwt`.
+  // TODO: assets.config: A patch with only `assets.config` changes the config
+  //   and keeps the files. A create without `assets.jwt` ignores `assets.config`,
+  //   and the version has no assets.
   // TODO: assets.config.run_worker_first: Cloudflare refuses in POST
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
   //   invalid input: a value that is neither a boolean nor a list of strings.
   // TODO: assets.config.run_worker_first: The value is a boolean or a list of
   //   strings, and the read gives it back as sent.
+  // TODO: assets.jwt: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions, PATCH
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/latest with
+  //   100312 invalid input: A completion token that has made a version.
+  // TODO: assets.jwt: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A completion token that is more than an hour old.
+  // TODO: assets.jwt: Cloudflare refuses in POST
+  //   /accounts/{account_id}/workers/workers/{worker_id}/versions with 10021
+  //   invalid input: A session's upload token, or a value that isn't a token.
+  // TODO: assets.jwt: The token comes from an upload session, which `POST
+  //   /accounts/{account_id}/workers/scripts/{script_name}/assets-upload-session`
+  //   starts with a manifest of the files. The answer's `buckets` lists the
+  //   hashes to upload with `POST /accounts/{account_id}/workers/assets/upload`,
+  //   under the session's token. The last upload answers 201 with the completion
+  //   token, and the ones before it 202. Cloudflare asks for no file whose hash a
+  //   session of the same Worker name has already uploaded. When it asks for
+  //   none, the session's token is the completion token. A session for a name
+  //   that no Worker has creates a Worker of that name, without a version.
+  // TODO: assets.jwt: Cloudflare stores each file under the hash that the
+  //   manifest gave, and doesn't check the hash against the content. A file with
+  //   changed content needs a new hash.
+  // TODO: assets.jwt: A completion token can be used for only one version. A
+  //   refused create doesn't use the token.
+  // TODO: assets.jwt: The completion token of one Worker's session also works
+  //   for another Worker, if that Worker has had an upload session. If it has had
+  //   none, the create answers 500 with code 10013, and the token stays unused.
+  // TODO: assets.jwt: The session's token and the completion token last an
+  //   hour. After that, a create refuses the completion token with error 10021,
+  //   and the upload answers 401 to the session's token. A new session gives new
+  //   tokens.
   // TODO: GET
   //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
   //   doesn't return it.
@@ -1212,7 +1446,7 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.7.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.9.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)

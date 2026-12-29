@@ -140,10 +140,13 @@ const workersDeploymentItems = {
   // TODO: A `workers/message` longer than 1,000 bytes is cut at a character
   //   boundary and ends with `...`, so that it fits in 1,000 bytes. A message of
   //   1,000 bytes is kept whole.
-  // TODO: A request that sends `workers/triggered_by` is refused with error
-  //   10210. Cloudflare sets it: `deployment` for a deployment made by this call
-  //   or by a version created with `deploy=true`, `secret` for one made by
-  //   putting a secret.
+  // TODO: Cloudflare sets `workers/triggered_by`: `deployment` for a deployment
+  //   made by this call or by a version created with `deploy=true`, `secret` for
+  //   one made by putting a secret. A request can send it, as a string or null.
+  //   The value is ignored.
+  // TODO: A request takes no annotation other than `workers/message` and
+  //   `workers/triggered_by`: another, such as `workers/tag`, is refused with
+  //   10210, as is a `workers/triggered_by` that isn't a string.
   // TODO: annotations.workers/triggered_by: an output inside an input value,
   //   left out.
   /** Metadata attached to the deployment. */
@@ -229,7 +232,7 @@ const readParams = (output: GetDeploymentOutput) => ({
  * The split of a Worker's traffic between one or two of its versions. The
  * latest deployment serves the Worker's traffic.
  *
- * Follows the blueprint `cloudflare/workers/deployment` at version 1.4.0.
+ * Follows the blueprint `cloudflare/workers/deployment` at version 1.6.0.
  */
 export const WorkersDeployment = workersDeployment
   .defineSchema(workersDeploymentItems)
