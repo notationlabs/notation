@@ -178,7 +178,9 @@ The doc comment above an exported resource names the version of the blueprint th
    - **The facts moved to another blueprint.** Follow that one, and name it in the doc comment.
    - **It doesn't affect the resource.** Most new facts confirm what the resource does already. Leave the code as it is.
 3. Update the version in the doc comment, also when nothing else changed.
-4. Run the unit tests and the e2e tests of all the resources that you updated. A fact that the blueprint still lacks is a gap, as step 4 of "Implementing a blueprint" describes.
+4. Run the unit tests and the e2e tests of all the resources that you updated.
+
+An update applies what the new version knows. If you find a question that the blueprint still doesn't answer, report it as an open question, with the code that depends on the answer, and leave that code as it is. Only prove a fact when a change that you make for a changed fact relies on it. Don't measure how often or how long a provider's reads lag, because that takes hundreds of calls and belongs in the blueprints repository.
 
 Don't add features that the resource lacks. Report the ones that the new version makes possible.
 
