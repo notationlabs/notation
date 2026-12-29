@@ -34,9 +34,31 @@ export AWS_PROFILE=dev
 
 If you authenticate with static or temporary keys instead of a profile, export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN` in the same shell session.
 
-**Keep the same account and region for the lifetime of a stage.** Changing `AWS_REGION` does not move resources. A live plan in a different region can report a missing resource and propose recreating it. Deploy can then create a second copy and leave the original outside state. Destroy can forget a resource it cannot find in the selected region.
+## Account and region of a stage
 
-If the plan proposes an unexpected recreation, stop. Check the account and `AWS_REGION` against the original deployment, then run `notation plan --live` again. If you already deployed in the wrong region, inspect both regions and preserve your state before changing anything else.
+Every AWS resource of a stage belongs to the same account and region. Notation saves both in the [state](../../core/state.md) at the first deploy. `plan`, `deploy` and `destroy` compare them with `AWS_REGION` and your credentials, and stop before they read or change a resource if they differ:
+
+```text
+shop:dev is deployed to AWS account 123456789012 in eu-west-2, but AWS_REGION is us-east-1.
+```
+
+Set `AWS_REGION`, or the credentials, back to the values in the message and run the command again. To move a stage, destroy it in the old region and deploy it in the new one, or deploy a second stage there. A stage can move freely while it has no AWS resources in its state.
+
+The check needs one request to AWS STS (`GetCallerIdentity`) in each run. No IAM permission is needed for it. A stage without AWS resources skips the request.
+
+### State without a region
+
+A stage from an earlier release gets its account and region from the ARNs in its state. Some records have no ARN, for example the record of a create that was interrupted. If the state doesn't say where such a resource is, the command names it and asks you to confirm the current account and region. Check in the AWS console that the resource is there, then type the value at the prompt or pass it:
+
+```sh [Terminal]
+notation deploy --live --confirm-target 123456789012/eu-west-2
+```
+
+A wrong confirmation leaves the resource behind, so don't confirm a place that you haven't checked.
+
+### Stage in several regions
+
+An earlier release could deploy the same stage in a second region. `plan` and `deploy` then stop with a list of the resources in each place. To clean up, run `destroy` with each region in turn. A run deletes the resources of its own account and region, keeps the others in the state, and exits with `1` until none are left elsewhere. The last run also deletes resources without a region, such as IAM roles.
 
 ## AWS permissions
 

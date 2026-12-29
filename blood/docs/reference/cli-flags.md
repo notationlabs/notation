@@ -55,6 +55,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 | `--override-loss-protection <id>` | Bypasses loss-protection guards for an explicitly replaced resource |
 | `--credential <target>` | Supplies a non-rotatable credential from an environment variable |
 | `--concurrency <count>` | Sets the maximum simultaneous resource operations |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 `--no-compile` works on `graph` and `deploy --live`.
 

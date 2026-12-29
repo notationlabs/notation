@@ -56,6 +56,7 @@ For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds 
 | `--override-loss-protection <id>` | Allows data loss for an explicitly requested replacement |
 | `--credential <id>.<name>@<hash>=<var>` | Supplies a non-rotatable credential from an environment variable |
 | `--concurrency <count>` | Sets the maximum number of concurrent resource changes |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 `--concurrency` defaults to `10` and must be a whole number of at least `1`. `--engine` defaults to `blood`. Value flags accept either a space or `=` separator.
 

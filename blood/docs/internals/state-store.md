@@ -65,6 +65,7 @@ An absent `dependsOn` field in an older record tells `Record.current_edges()` to
 | :--- | :--- |
 | `notation/resource-state` | `shop%3Adev:lambda:checkout` |
 | `notation/deployment-hold` | `shop:dev` |
+| `notation/deployment-target` | `shop:dev` |
 
 Only the colon inside the deployment prefix of a resource row is URL-encoded; the resource ID retains its colons. `record_states()` scans rows using a half-open range from `<prefix>:` to `<prefix>;` because `;` immediately follows `:` in ASCII, and ignores rows whose JSON state is `"null"`, which TypeScript inserts when reading an absent resource.
 
@@ -102,6 +103,7 @@ Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The toke
 | `lock` | `run` | Gives the lock a new ID, and returns the ID and the records |
 | `write`, `remove` | `lock`, `id`, `expected`, `state` | Checks the lock and the expected version, changes the record, and renews the lease |
 | `renew` | `lock` | Checks the lock and renews the lease |
+| `target` | `lock`, `state` | Checks the lock, saves the AWS account and region of the stage, and renews the lease |
 | `unlock` | `lock` | Checks the lock and releases it |
 
 The coordinator in `packages/cloudflare/src/services/state.mjs` checks the ID of the lock and changes the record in the same transaction, with its own clock. Each lock has a new ID, so a write or a lock request that arrives late can't let an earlier run back in. A refusal is a `409` with `busy`, `lost`, `changed`, or `unknown`. The coordinator gives the same answer to a request that it has already carried out, so Blood repeats a request that had no answer.
@@ -111,6 +113,12 @@ A lease that ended doesn't stop a run when no other run took the lock. The next 
 A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
 
 `State.File` in `state_file.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
+
+## AWS target
+
+`check_aws_stage()` in `blood/packages/cli/aws_target.blood` compares the AWS account and region of the records with the current ones. `packages/reconciler/src/aws-target.ts` is its twin in TypeScript. `State.aws_target()` reads the saved row and `State.save_aws_target()` writes it under the lock, before the first change.
+
+The coordinator returns `target` with the records, both for `records` and for `lock`. If the field is missing, the coordinator is too old, and a stage with AWS resources asks for an upgrade.
 
 ## Shipping the coordinator
 

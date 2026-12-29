@@ -49,6 +49,7 @@ Before modifying stateful app resources, `deploy` acquires an exclusive hold on 
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <id>.<credential>@<hash>=<var>` | Supplies a non-rotatable credential from an environment variable |
 | `--concurrency <count>` | Sets how many resources deploy changes at once (default `10`) |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 ## Skipping compilation
 

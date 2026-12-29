@@ -33,6 +33,7 @@ Without `--live`, Blood apps preview against local records in `.notation/fake/<a
 | `--replace <id>` | Previews replacing a recorded resource with unchanged parameters |
 | `--override-loss-protection <id>` | Allows data loss for an explicitly requested replacement |
 | `--credential <id>.<name>=<var>` | Previews supplying a non-rotatable credential from `<var>` |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 Unlike `deploy`, `@<hash>` is optional on `--replace` and `--credential` during `plan`. Value flags accept either a space or `=` separator.
 

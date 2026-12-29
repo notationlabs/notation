@@ -204,6 +204,12 @@ Every write to the record is conditional, so two runs never both take the hold:
 
 `keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. `runHoldingDeployment` passes `clock: runtime.clock` to `keepDeploymentHold` so lease expiry uses the store's clock; with a remote coordinator, a host whose local clock trails the remote store by more than the 60 s lease duration would otherwise write already-expired leases. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
 
+### `notation/deployment-target`
+
+`deploymentTargetStore` keeps the AWS account and region of a deployment as `{ aws: { accountId, region } }`. `checkAwsStage()` (`packages/reconciler/src/aws-target.ts`) has the whole rule, and `blood/packages/cli/aws_target.blood` is its twin in Blood. The row counts only while the deployment has a record of an AWS resource, and an ARN in a record comes before it.
+
+The planner calls `checkAwsStage()` before it reads a resource. `deploy` and `destroy` call it before they wait for the hold, and `holdAwsTarget()` calls it again under the hold and saves the row before the first change. The rule compares the region first, so a wrong region needs no request to AWS.
+
 ### Lock check
 
 `guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. The AWS clients call it before each method that doesn't read. It throws `DeploymentHoldLostError` when another execution has the hold, so the request isn't sent.

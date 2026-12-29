@@ -310,12 +310,13 @@ pub struct Retired {
 
 ### SQLite stores and holds
 
-`State.Sqlite` opens `NOTATION_DATABASE_PATH` or `.notation/workflows.db` with a `5000` ms busy timeout and uses two logical store names inside the `stores` table:
+`State.Sqlite` opens `NOTATION_DATABASE_PATH` or `.notation/workflows.db` with a `5000` ms busy timeout and uses three logical store names inside the `stores` table:
 
 | Store name | Key format |
 | :--- | :--- |
 | `notation/resource-state` | `<app>%3A<stage>:<resourceId>` |
 | `notation/deployment-hold` | `<app>:<stage>` |
+| `notation/deployment-target` | `<app>:<stage>` |
 
 Each Blood deploy identifies itself with `blood:<uuidv7>` in the hold row's `holder.executionId`. Leases last `60_000` ms and renew every `15_000` ms in a background task while cloud calls run. Every state write and removal re-checks the hold inside an immediate SQLite transaction before mutating rows.
 

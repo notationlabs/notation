@@ -28,6 +28,7 @@ During a run, `plan` compiles your project into `dist/`, evaluates the resource 
 | `--replace <id>[@<hash>]` | Previews replacing a recorded resource with unchanged parameters |
 | `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
 | `--credential <id>.<credential>[@<hash>]=<var>` | Previews a manual credential update using `<var>` |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
 Unlike `deploy`, `@<hash>` is optional on `--replace` and `--credential` during `plan`.
 
