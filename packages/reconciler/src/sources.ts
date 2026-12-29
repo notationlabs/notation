@@ -10,7 +10,7 @@ import {
   type ParamsDiffDisplay,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
-import { scrubError } from "@notation/utils";
+import { scrubError, scrubSecretValues } from "@notation/utils";
 import { computeSourceCredentialVersion, omitCredentials } from "./credentials";
 import type { EmitStep } from "./events";
 import {
@@ -61,7 +61,8 @@ export async function readSource(
       `The read of ${source.id} (${source.type}) returned no revision`,
     );
   }
-  return { result, warnings };
+  // Durable journals the warnings with the read, before the CLI prints them.
+  return { result, warnings: warnings.map(scrubSecretValues) };
 }
 
 /**
