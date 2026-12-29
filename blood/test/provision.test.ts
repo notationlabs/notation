@@ -121,6 +121,21 @@ test("upgrade a store that refuses deploy without losing records or the token", 
   expect(cloud.requests.every((r) => !r.name.includes("/workers/"))).toBe(true);
 });
 
+test("a new project needs Git before saving its first state token", async () => {
+  await using project = await projectWithStore();
+  await project.write(".gitignore", ".env\n");
+  const options = { app: app + " state-token=generate", env };
+  const first = await project.run(state, options);
+  expect(first.code).toBe(1);
+  expect(first.stderr).toContain("git check-ignore -- '.env'");
+  expect(first.stderr).toContain("git init");
+  expect(first.stderr).not.toContain("restore its token");
+  expect(project.cloud.workers.get(name)?.version).toBeUndefined();
+  execFileSync("git", ["init", "-q"], { cwd: project.dir });
+  const retry = await project.ok(state, options);
+  expect(JSON.parse(retry.stdout)).toEqual({ url });
+});
+
 test("generate once and never replace a missing or rejected token", async () => {
   await using project = await projectWithStore();
   execFileSync("git", ["init", "-q"], { cwd: project.dir });
