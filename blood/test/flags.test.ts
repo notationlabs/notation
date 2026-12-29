@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { cloudflareError } from "./helpers/cloud";
 import { changes, engines, using } from "./helpers/checks";
 import { Project, type RunOptions } from "./helpers/project";
 
@@ -137,9 +138,25 @@ describe.concurrent("an app that can't be deployed", () => {
       env: { CLOUDFLARE_API_TOKEN: undefined },
     });
     expect(token.code).toBe(1);
-    expect(token.stderr).toContain("CLOUDFLARE_API_TOKEN");
+    expect(token.stderr).toContain(
+      "CLOUDFLARE_API_TOKEN is missing or empty. Export an API token",
+    );
     expect(token.stderr).not.toContain("fake-account");
   });
+
+  test.each([401, 403])(
+    "Cloudflare refused access with HTTP %i",
+    async (status) => {
+      await using project = await Project.create();
+      project.cloud.refuse = () =>
+        cloudflareError(status, 10000, "Authentication error");
+      const result = await project.run(live[1]!);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Cloudflare refused GET /accounts/");
+      expect(result.stderr).toContain(`HTTP ${status}`);
+      expect(result.stderr).toContain("Check that CLOUDFLARE_API_TOKEN");
+    },
+  );
 
   test("a config that doesn't exist", async () => {
     await using project = await Project.create();
