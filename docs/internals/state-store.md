@@ -208,7 +208,7 @@ Every write to the record is conditional, so two runs never both take the hold:
 
 `deploymentTargetStore` keeps the AWS account and region of a deployment as `{ aws: { accountId, region } }`. `checkAwsStage()` (`packages/reconciler/src/aws-target.ts`) has the whole rule, and `blood/packages/cli/aws_target.blood` is its twin in Blood. The row counts only while the deployment has a record of an AWS resource, and an ARN in a record comes before it.
 
-The planner calls `checkAwsStage()` before it reads a resource. `deploy` and `destroy` call it before they wait for the hold, and `holdAwsTarget()` calls it again under the hold and saves the row before the first change. The rule compares the region first, so a wrong region needs no request to AWS.
+The planner calls `checkAwsStage()` before it reads a resource. `deploy` also checks before waiting for the hold. Under the hold, `holdAwsTarget()` checks the latest records and saves the row before either `deploy` or `destroy` changes a resource. The rule compares the region first, so a wrong region needs no request to AWS.
 
 ### Lock check
 
