@@ -25,7 +25,9 @@ Deploy fails when the account already has a queue with the same name. `queue` re
 
 This Worker accepts a job ID from the query string, queues a JSON message, and records completion in KV. It has two entry points. Cloudflare calls `submit` for an HTTP request and `process_jobs` for a batch of messages.
 
-```blood [main.blood]
+In the [Cloudflare quickstart](./overview.md#quickstart) app, save this as `infra/jobs.blood`. In `main.blood`, call `jobs_infra()` immediately after `infra()` inside the existing `provide` block. Keep the original `infra()` so the status Worker and its stores stay in the deployment.
+
+```blood [infra/jobs.blood]
 namespace orders
 
 @derive(std.Json)
@@ -46,7 +48,7 @@ pub fn process_jobs(batch: notation.cloudflare.QueueBatch<Job>) needs { notation
     }
 }
 
-pub fn infra() needs { notation.cloudflare.Infra } {
+pub fn jobs_infra() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let jobs = notation.cloudflare.queue(id: "queue:jobs", name: "$prefix--jobs")
     let status = notation.cloudflare.kv_namespace(id: "status", title: "$prefix--status")
@@ -59,13 +61,30 @@ pub fn infra() needs { notation.cloudflare.Infra } {
 }
 ```
 
-Call `infra()` from your app's infrastructure declarations. The `.Queue(jobs)` binding gives the Worker permission to send. The consumer connects the queue to the Worker's `queue` handler. A separate consumer Worker can use `notation.cloudflare.worker("processor", .Entrypoint, ...)` with `methods: [process_jobs.queue()]` and no fetch handler.
+The `.Queue(jobs)` binding gives the Worker permission to send. The consumer connects the queue to the Worker's `queue` handler. A separate consumer Worker can use `notation.cloudflare.worker("processor", .Entrypoint, ...)` with `methods: [process_jobs.queue()]` and no fetch handler.
 
 `queue_send(name, body, delay_seconds)` accepts any JSON-encodable body. Omit the delay to use the queue's default or pass `.Some(0)` for immediate delivery. A failed send raises `QueueSendError { name, message }`.
 
 `QueueBatch<T>` contains the queue name in `queue` and a vector of `messages`. Each message has an `id`, an ISO timestamp string in `timestamp`, an attempt count in `attempts` starting at one, and a `body` decoded as `T`. A successful return acknowledges the batch. A decoding or handler failure retries the entire batch up to the consumer's retry limit. Make repeated processing safe, as the example does by writing the same status to the same key.
 
 Run `sim GET 'submit?id=42'` to follow the send through the handler to KV. [The simulator](../../cli/sim.md) delivers one message at a time. To test a larger batch, supply the batch directly to `sim queue:submit`.
+
+### Add a database and a secret
+
+To give the same Worker a [D1 database](./d1.md) and a [tracked secret](../../core/secrets.md#change-tracking), add these declarations before `let api = submit.worker(...)` in `jobs_infra()`.
+
+```blood [infra/jobs.blood]
+let db = notation.cloudflare.d1_database(id: "database:orders", name: "$prefix--orders")
+let payment = notation.dotenv(id: "payment", path: ".env", key: "PAYMENT", track: .Some(.Hmac))
+```
+
+Keep the two existing bindings and add the new ones in the same list.
+
+```blood [infra/jobs.blood]
+bindings: [("JOBS", .Queue(jobs)), ("STATUS", .Kv(status)), ("DB", .D1(db)), ("PAYMENT", .Secret(payment))],
+```
+
+Give the Cloudflare token **D1: Edit**. Put `PAYMENT` in the ignored `.env` file and export the same private `NOTATION_TRACK_KEY` in each deployer's shell. Run `notation plan --live` and review the changes before `notation deploy --live`. This provisions an empty database and binds the secret. The example handler still writes to KV.
 
 ## Configure the consumer
 
