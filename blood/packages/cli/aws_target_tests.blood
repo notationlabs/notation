@@ -220,3 +220,25 @@ test "each AWS type with an ARN identifies the destination after a read" {
         assert outcome(check_of(.Deploy, [record.clone()], OTHER)).contains("account 111111111111")
     }
 }
+
+test "an HTTP API ARN computed by an older release uses the partition of its region" {
+    for home in ["us-gov-west-1", "cn-north-1"] {
+        let api = aws_record("api", "aws/apiGateway/Api", "ExecuteApiSourceArn", "arn:aws:execute-api:$home:111111111111:id/*/*")
+        for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+            assert outcome(check_of(operation, [api.clone()], "111111111111/$home")) == ""
+            assert outcome(check_of(operation, [api.clone()], "222222222222/$home")).contains("account 111111111111")
+            assert outcome(check_of(operation, [api.clone()], WEST)) != ""
+        }
+    }
+}
+
+test "malformed addresses and ARNs from other services supply no evidence" {
+    for record in [
+        aws_record("id", "aws/eventBridge/EventBus", "Arn", "arn:aws:events:eu-west-2:111111111111"),
+        aws_record("id", "aws/eventBridge/EventBus", "Arn", "arn:aws:sqs:eu-west-2:111111111111:jobs"),
+        aws_record("id", "aws/sqs/Queue", "QueueUrl", "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs/extra"),
+        aws_record("id", "aws/sqs/Queue", "QueueUrl", "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs?query"),
+    ] {
+        check_unlocated(record)
+    }
+}

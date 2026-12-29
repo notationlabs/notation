@@ -374,3 +374,48 @@ describe("upgrading every built-in AWS type", () => {
     }
   });
 });
+
+it.each(["us-gov-west-1", "cn-north-1"])(
+  "recognizes the HTTP API ARN older releases computed in %s",
+  (region) => {
+    const current = { ...west, region };
+    const api = record("api", "aws/apiGateway/Api", {
+      ExecuteApiSourceArn: `arn:aws:execute-api:${region}:${west.accountId}:id/*/*`,
+    });
+    for (const operation of ["plan", "deploy", "destroy"] as const) {
+      expect(check(operation, { records: [api], current })).toEqual({
+        keep: [],
+      });
+      expect(
+        refusal(operation, {
+          records: [api],
+          current: { ...current, accountId: other.accountId },
+        }).message,
+      ).toContain(west.accountId);
+      expect(
+        refusal(operation, { records: [api], current: west }),
+      ).toBeInstanceOf(AwsTargetError);
+    }
+  },
+);
+
+it("ignores malformed addresses and ARNs from other services", () => {
+  for (const node of [
+    record("id", "aws/eventBridge/EventBus", {
+      Arn: "arn:aws:events:eu-west-2:111111111111",
+    }),
+    record("id", "aws/eventBridge/EventBus", {
+      Arn: "arn:aws:sqs:eu-west-2:111111111111:jobs",
+    }),
+    record("id", "aws/sqs/Queue", {
+      QueueUrl: "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs/extra",
+    }),
+    record("id", "aws/sqs/Queue", {
+      QueueUrl: "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs?query",
+    }),
+  ]) {
+    expect(refusal("destroy", { records: [node] }).confirm).toBe(
+      "111111111111/eu-west-2",
+    );
+  }
+});

@@ -333,7 +333,12 @@ function parseArn(
     return;
   }
   if (global) return { accountId, partition: scope };
-  return region ? { accountId, region, partition: scope } : undefined;
+  if (!region) return;
+  // Notation constructs ExecuteApiSourceArn. Older releases always put
+  // "aws" there, even for an API whose region is in another partition.
+  const partition =
+    service === "execute-api" && scope === "aws" ? awsPartition(region) : scope;
+  return { accountId, region, partition };
 }
 
 function parseQueueUrl(value: unknown): Place | undefined {

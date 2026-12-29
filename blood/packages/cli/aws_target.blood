@@ -268,7 +268,12 @@ priv fn arn_place(arn: str, known: AwsType) -> Option<Place> {
     if parts.len() < 6 || parts[0] != "arn" || parts[1].is_empty() || parts[5].is_empty()
         || parts[2] != known.service || global != parts[3].is_empty() || !is_account_id(parts[4]) { return .None }
     if global { return .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: "" }) }
-    .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: parts[3].clone() })
+    // Notation constructs ExecuteApiSourceArn. Older releases always put
+    // "aws" there, even for an API whose region is in another partition.
+    let scope = if known.service == "execute-api" && parts[1] == "aws" {
+        notation.aws.partition(parts[3])
+    } else { parts[1].clone() }
+    .Some(Place { partition: scope, account_id: parts[4].clone(), home: parts[3].clone() })
 }
 
 /// Reads `https://sqs.<region>.amazonaws.com/<account>/<name>`.
