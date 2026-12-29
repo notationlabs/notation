@@ -180,14 +180,14 @@ Workspace { members: [".", ".notation/*"] }
 
 ::
 
-| File                  | What it does                                                                        |
-| :-------------------- | :---------------------------------------------------------------------------------- |
-| `main.blood`          | Names the app and chooses its cloud provider                                        |
-| `infra/api.blood`     | Declares the API and connects the route to the function                             |
-| `runtime/todos.blood` | The Lambda function                                                                 |
-| `shared/todos.blood`  | The service `Todos`. `Todos.Live` runs on AWS and `Todos.Sim` runs in the simulator |
-| `todos_tests.blood`   | Tests the function and the route                                                    |
-| `workspace.blood`     | Lets Blood build the programs that `notation` writes to `.notation/`                |
+| File | What it does |
+| :--- | :--- |
+| `main.blood` | Names the app and chooses its cloud provider |
+| `infra/api.blood` | Declares the API and connects the route to the function |
+| `runtime/todos.blood` | The Lambda function |
+| `shared/todos.blood` | The service `Todos`. `Todos.Live` runs on AWS and `Todos.Sim` runs in the simulator |
+| `todos_tests.blood` | Tests the function and the route |
+| `workspace.blood` | Lets Blood build the programs that `notation` writes to `.notation/` |
 
 ## Deploy to AWS
 
