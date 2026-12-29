@@ -153,7 +153,7 @@ export class NodeDurableRuntime {
       if (command === "deploy") {
         const accepted = await token();
         const runtime = await this.connect(opts, current, accepted);
-        return { url: current, token: accepted, runtime };
+        return { url: current, runtime, getToken: () => accepted };
       }
       // Check the token before the upgrade. The store can be an older one.
       const runtime = await this.connect(opts, current, await token(), {
@@ -184,7 +184,7 @@ export class NodeDurableRuntime {
     const runtime = await this.connect(opts, url, accepted, {
       phase: "after deploy",
     });
-    return { url, token: accepted, runtime };
+    return { url, runtime, getToken: () => accepted };
   }
 
   private static async connect(

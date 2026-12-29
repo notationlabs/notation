@@ -136,7 +136,7 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
           "./local.mjs",
           cli,
           ...args,
-          ...(args[0] === "watch" ? [] : ["--json"]),
+          ...(args[0] === "watch" || args[1] === "access" ? [] : ["--json"]),
         ],
         {
           cwd: root,
@@ -212,6 +212,24 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(writes()).toEqual([]);
     calls.length = 0;
     writeFileSync(file, saved, { mode: 0o600 });
+    const access = await run(
+      [
+        "state",
+        "access",
+        "--app",
+        "shop",
+        "--stage",
+        "prod",
+        "--store",
+        name,
+        "--deploy",
+      ],
+      true,
+    );
+    expect(JSON.parse(access.stdout)).toEqual({ url: origin, token });
+    expect(access.stderr).not.toContain(token);
+    expect(writes()).toEqual([]);
+    calls.length = 0;
     writeFileSync(config, pin(custom));
     writeFileSync(join(root, ".private"), `STORE=${token}`);
     await run(["deploy"]);
