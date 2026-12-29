@@ -253,6 +253,7 @@ test("show the verified URL to pin and require it for a live plan", async () => 
     app,
     env,
   });
+  expect(result.stdout).toContain(`Checking state Worker '${name}'`);
   expect(result.stdout).toContain('Add url: "' + url + '"');
   expect(result.stdout).not.toContain(token);
 });

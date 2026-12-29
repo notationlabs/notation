@@ -15,6 +15,9 @@ priv fn provision(
         fail .Usage("App '${wanted.app}' has no managed Worker name. Set SharedState.name to the Worker you want to deploy.")
     }
     if pretty && state.url.is_empty() { confirm_store(state.name, true)? }
+    if pretty {
+        Progress.line("Checking state Worker '${state.name}' in Cloudflare. After an interrupted setup, allow time for an earlier upload to appear.")
+    }
     let access = managed_store(wanted, state, true)?
     if !pretty {
         Progress.line(notation.cloudflare.object([("url", notation.value(access.url))]).encode())
