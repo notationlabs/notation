@@ -697,6 +697,20 @@ priv fn lost(route: str) -> Route {
     Route { route: route.clone(), status: 0, body: "" }
 }
 
+test "Worker answers" {
+    let calls = scenario("Worker").there
+    let settings = calls[0].clone()
+    let deployed = calls[1].clone()
+    let version = calls[2].clone()
+    check_cases("Worker", [
+        Case { op: .Read, replies: [settings.clone(), refused(deployed.route, 404, 10007)], result: "Refused" },
+        Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10007)], result: "Refused" },
+        Case { op: .Read, replies: [settings.clone(), deployed.clone(), refused(version.route, 404, 10071), version.clone()], result: "ok" },
+        Case { op: .Read, replies: [refused(settings.route, 404, 10007), deployed.clone()], result: "NotFound" },
+        Case { op: .Delete, replies: [refused("DELETE $A/workers/workers/w", 404, 10071)], result: "Refused" },
+    ])
+}
+
 test "R2 bucket answers" {
     let post = "POST $A/r2/buckets"
     let absent = refused("GET $B", 404, 10006)
