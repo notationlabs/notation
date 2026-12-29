@@ -558,6 +558,8 @@ priv layer SimulatedState: State needs { Lab } {
     }
     fn write(record: Record) fails { EngineError } { Lab.store(record.id, .Some(record.clone()))? }
     fn remove(id: str) fails { EngineError } { Lab.store(id, .None)? }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         if Lab.world().leased { .Some(std.time.millis(RENEW_MILLIS)) } else { .None }
     }

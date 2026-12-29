@@ -299,6 +299,16 @@ pub fn form_call(
     })?
 }
 
+/// The account that the credentials belong to.
+pub fn account_id() -> str needs { Client } fails { notation.Fault } {
+    let xml = form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
+    let account = between(xml, "<Account>", "</Account>")
+    if account.is_empty() {
+        fail .Unknown("AWS did not say which account the credentials belong to")
+    }
+    account
+}
+
 priv fn parsed(body: str) -> std.json.Value {
     (try std.json.Value.parse(body)).ok() ?? .Null
 }

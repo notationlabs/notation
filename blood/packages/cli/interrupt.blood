@@ -152,6 +152,10 @@ priv layer State.UntilSignal: State needs { State, Interrupts } {
 
     fn remove(id: str) fails { EngineError } { State.remove(id)? }
 
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
+
     fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
 
     fn renew() fails { EngineError } { State.renew()? }

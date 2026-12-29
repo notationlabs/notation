@@ -8,6 +8,8 @@ const RECORDS: str = "notation/resource-state"
 
 const HOLDS: str = "notation/deployment-hold"
 
+const TARGETS: str = "notation/deployment-target"
+
 /// The same lease and renewal interval as deployment-hold.ts.
 const LEASE_MILLIS: i64 = 60_000
 const RENEW_MILLIS: i64 = 15_000
@@ -71,6 +73,22 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         std.sync.Shared.with_mutex(pool) { mut held =>
             commit(mut held, file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
                 text(RECORDS), text(store_id(id, record)),
+            ])?
+        }
+    }
+
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        std.sync.Shared.with_mutex(pool) { mut _held =>
+            let fresh = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move fresh) { move db => db.close() }
+            read_target(with_database(mut fresh, file) { db => try row_state(mut db, TARGETS, id) }? ?? "null")?
+        }
+    }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } {
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, UPSERT, [
+                text(new_id()?), text(TARGETS), text(id), text(target_state(target)),
             ])?
         }
     }
@@ -313,18 +331,38 @@ priv fn take_hold(
     }?
 }
 
+priv fn row_state(mut db: bsqlite.Database, store: str, id: str) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = texts(db.query_params(
+        "SELECT state FROM stores WHERE store_name = ? AND store_id = ?", [text(store), text(id)],
+    )?)
+    rows.get_cloned(0)
+}
+
+/// The row of `notation/deployment-target`, as TypeScript keeps it.
+@derive(std.Json)
+priv struct SavedTarget {
+    priv aws: Option<AwsTarget> = .None
+}
+
+priv fn target_state(target: AwsTarget) -> str {
+    std.json.encode(SavedTarget { aws: .Some(target.clone()) })
+}
+
+/// `null` is for a deployment that has no row.
+priv fn read_target(state: str) -> Option<AwsTarget> fails { EngineError } {
+    if state == "null" { return .None }
+    let saved = std.json.decode<SavedTarget>(state) catch {
+        std.json.Bad { .. } => fail EngineError { stop: true, message: "Notation can't read the AWS target in the state" },
+    }
+    saved.aws
+}
+
 priv fn read_hold(
     mut db: bsqlite.Database,
     deployment: str,
 ) -> Option<Holder> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = texts(db.query_params(
-        "SELECT state FROM stores WHERE store_name = ? AND store_id = ?",
-        [text(HOLDS), text(deployment)],
-    )?)
-    if rows.is_empty() {
-        return .None
-    }
-    let value = std.json.Value.parse(rows[0]) catch { std.json.Bad { .. } => fail .Corrupt }
+    let .Some(state) = row_state(mut db, HOLDS, deployment)? else { return .None }
+    let value = std.json.Value.parse(state) catch { std.json.Bad { .. } => fail .Corrupt }
     let holder = value.get_view("holder") ?? fail .Corrupt
     // Before leases, the holder was text. TypeScript reads that as expired too.
     if holder.is_null() || holder.as_str().is_some() {

@@ -42,6 +42,10 @@ pub shareable service Cloud {
     /// Changes the params in `changed` to what `i` has.
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault }
     fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault }
+    /// The region that AWS calls go to. The fake cloud has none.
+    fn aws_region() -> Option<str> { .None }
+    /// The account that the AWS credentials belong to.
+    fn aws_account() -> str fails { notation.Fault } { fail .Refused("There is no AWS client") }
     /// An output that other resources refer to.
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
 }
@@ -174,6 +178,10 @@ pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths
             notation.aws.delete(provider_input(i))?
         }
     }
+
+    fn aws_region() -> Option<str> { .Some(notation.aws.Client.aws_region()) }
+
+    fn aws_account() -> str fails { notation.Fault } { notation.aws.account_id()? }
 
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value> {
         notation.aws.output(i, name)

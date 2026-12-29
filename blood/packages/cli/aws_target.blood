@@ -1,0 +1,302 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/aws-target.ts
+
+/// The account and the region that a stage deploys its AWS resources to.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct AwsTarget {
+    pub account_id: str
+    @std.Json(rename: "region")
+    pub home: str
+}
+
+/// A command would work on AWS resources in the wrong place.
+pub struct TargetError {
+    pub message: str
+    /// The target that the user can confirm, such as `123456789012/eu-west-2`.
+    /// Set only when state doesn't say where the resources are.
+    pub confirm: str = ""
+}
+
+@derive(Copy, Eq)
+priv enum AwsOperation {
+    Plan
+    Deploy
+    Destroy
+}
+
+/// Where a resource is. A global one, such as a role, has an account and no
+/// region.
+@derive(Eq)
+priv struct Place {
+    priv account_id: str
+    /// The region, or empty text.
+    priv home: str
+}
+
+priv struct AwsCheck {
+    priv deployment: str
+    priv operation: AwsOperation
+    /// The records of the stage. Those of other providers are ignored.
+    priv records: Vec<Record>
+    /// What an earlier deploy saved. It counts only for the AWS records.
+    priv saved: Option<AwsTarget> = .None
+    /// The account is empty until AWS has been asked for it.
+    priv current: Place
+    /// What the user passed as `--confirm-target`.
+    priv confirmed: str = ""
+}
+
+priv struct Located {
+    priv id: str
+    priv global: bool
+    /// Empty when neither the record nor the saved target says it.
+    priv places: Vec<Place>
+}
+
+priv struct AwsType {
+    /// The output that holds the resource's own ARN. An ARN of another
+    /// resource, such as the target of a rule, proves nothing.
+    priv arn: str = ""
+    priv global: bool = false
+}
+
+priv fn aws_type(kind: str) -> Option<AwsType> {
+    match kind {
+        "aws/apiGateway/Api" => .Some(AwsType { arn: "ExecuteApiSourceArn" }),
+        "aws/eventBridge/DefaultEventBus" | "aws/eventBridge/EventBus" | "aws/eventBridge/rule" => .Some(AwsType { arn: "Arn" }),
+        "aws/lambda/LambdaEventSourceMapping" => .Some(AwsType { arn: "EventSourceMappingArn" }),
+        "aws/lambda/LambdaFunction" => .Some(AwsType { arn: "FunctionArn" }),
+        "aws/lambda/LambdaIamRole" => .Some(AwsType { arn: "Arn", global: true }),
+        "aws/lambda/LambdaRolePolicy" | "aws/lambda/LambdaRolePolicyAttachment" => .Some(AwsType { global: true }),
+        "aws/sqs/Queue" => .Some(AwsType { arn: "QueueArn" }),
+        "aws/apiGateway/Authorizer" | "aws/apiGateway/LambdaIntegration" | "aws/apiGateway/Route" | "aws/apiGateway/Stage"
+            | "aws/lambda/LambdaFunctionConcurrency" | "aws/lambda/LambdaLogGroup" | "aws/lambda/LambdaPermission" => .Some(AwsType {}),
+        _ => .None,
+    }
+}
+
+priv fn is_aws(kind: str) -> bool { aws_type(kind).is_some() }
+
+/// Fails unless the AWS records of a stage are at the current target.
+///
+/// A record is where its own ARN or queue URL says, and otherwise at the saved
+/// target. When a record has neither, the other records of the stage say where
+/// it is. When they can't either, the user has to confirm the target.
+///
+/// A stage whose records are in several places can only be destroyed, one place
+/// at a time. The result has the IDs of the records that destroy must then
+/// keep.
+priv fn check_aws_target(check: AwsCheck) -> Set<str> fails { TargetError } {
+    let current = check.current.clone()
+    if !current.account_id.is_empty() { check_confirmed(check)? }
+
+    let located = locate(check.records, check.saved)
+    let places: Vec<Place> = []
+    for record in located { places.append_cloned(record.places) }
+    let regions = distinct([place.text() for place in places if !place.home.is_empty()])
+    let accounts = distinct([place.account_id.clone() for place in places])
+    let split = regions.len() > 1 || accounts.len() > 1
+
+    let elsewhere = [place.clone() for place in places if !place.is_at(current)]
+    if !elsewhere.is_empty() && !split {
+        let regional = elsewhere.find({ place => !place.home.is_empty() })
+        fail wrong_target(check, regional ?? elsewhere[0].clone())
+    }
+    let here = [record.id.clone() for record in located if record.is_here(current)]
+    if split && (check.operation != .Destroy || here.is_empty()) {
+        fail split_stage(check, located)
+    }
+
+    let unknown = [
+        record.id.clone() for record in located
+        if record.places.is_empty()
+            && (if record.global { accounts.is_empty() } else { split || regions.is_empty() })
+    ]
+    if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
+        fail unknown_target(check, unknown)
+    }
+    let keep: Set<str> = Set.new()
+    if split {
+        for record in check.records {
+            if !here.contains(record.id) && !unknown.contains(record.id) { keep.insert(record.id.clone()) }
+        }
+    }
+    keep
+}
+
+/// What a check of a stage found out.
+priv struct AwsStage {
+    /// The records in another place, which destroy must keep.
+    priv keep: Set<str> = Set.new()
+    /// The target to save before a change, if it isn't saved yet.
+    priv save: Option<AwsTarget> = .None
+}
+
+/// Checks a stage with `check_aws_target` against the current region, and then
+/// against the current account, which takes a request to AWS. A stage without
+/// AWS needs neither. The fake cloud has no region to check.
+priv fn check_aws_stage(
+    records: Vec<Record>, wanted: notation.Manifest, operation: AwsOperation, confirmed: str,
+) -> AwsStage needs { Cloud, State } fails { EngineError, TargetError } {
+    let recorded = records.any({ record => is_aws(record.kind) })
+    let declared = wanted.resources.any({ resource => is_aws(resource.kind) })
+    if !recorded && !(declared && operation == .Deploy) { return AwsStage {} }
+    let .Some(home) = Cloud.aws_region() else { return AwsStage {} }
+    let check = AwsCheck {
+        deployment: "${wanted.app}:${wanted.stage}", operation, records: records.clone(),
+        // Without a record, no resource depends on the saved target. The first
+        // deploy can have failed in the wrong region.
+        saved: if recorded { State.aws_target()? } else { .None },
+        current: Place { account_id: "", home }, confirmed: confirmed.clone(),
+    }
+    if !check.current.home.is_empty() { let _ = check_aws_target(check)? }
+    check.current.account_id = Cloud.aws_account() catch {
+        fault => fail EngineError { message: "Notation could not ask AWS which account the credentials belong to. ${fault.message()}" },
+    }
+    let keep = check_aws_target(check)?
+    let target = AwsTarget { account_id: check.current.account_id.clone(), home: check.current.home.clone() }
+    let is_saved = check.saved == .Some(target.clone())
+    AwsStage { save: if is_saved || !keep.is_empty() { .None } else { .Some(target) }, keep }
+}
+
+/// The error of a destroy that deleted one place of a split stage.
+priv fn kept_elsewhere(deployment: str, kept: Vec<Record>, saved: Option<AwsTarget>) -> TargetError {
+    TargetError {
+        message: "Notation deleted the resources of $deployment that are in the current AWS account and region. The stage still has resources in another place.\n${list_places(locate(kept, saved))}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.",
+    }
+}
+
+priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> {
+    let out: Vec<Located> = []
+    for record in records {
+        let .Some(known) = aws_type(record.kind) else { continue }
+        let places: Vec<Place> = []
+        if own_place(record.kind, known, record.output) is .Some(place) { places.push(place) }
+        for old in record.retired {
+            if own_place(record.kind, known, old.output) is .Some(place) { places.push(place) }
+        }
+        if places.is_empty() && saved is .Some(target) {
+            places.push(Place {
+                account_id: target.account_id.clone(), home: if known.global { "" } else { target.home.clone() },
+            })
+        }
+        out.push(Located { id: record.id.clone(), global: known.global, places: move places })
+    }
+    out
+}
+
+priv fn own_place(kind: str, known: AwsType, output: Map<str, std.json.Value>) -> Option<Place> {
+    let arn = (output.get_cloned(known.arn) ?? .Null).as_str() ?? ""
+    if arn_place(arn, known.global) is .Some(place) { return .Some(place) }
+    if kind != "aws/sqs/Queue" { return .None }
+    queue_url_place((output.get_cloned("QueueUrl") ?? .Null).as_str() ?? "")
+}
+
+priv fn arn_place(arn: str, global: bool) -> Option<Place> {
+    let parts = arn.split(":")
+    if parts.len() < 6 || parts[0] != "arn" || !is_account_id(parts[4]) { return .None }
+    if global { return .Some(Place { account_id: parts[4].clone(), home: "" }) }
+    if parts[3].is_empty() { return .None }
+    .Some(Place { account_id: parts[4].clone(), home: parts[3].clone() })
+}
+
+/// Reads `https://sqs.<region>.amazonaws.com/<account>/<name>`.
+priv fn queue_url_place(url: str) -> Option<Place> {
+    let parts = url.split("/")
+    if parts.len() != 5 || parts[0] != "https:" || !is_account_id(parts[3]) { return .None }
+    let host = parts[2].split(".")
+    let known = parts[2].ends_with(".amazonaws.com") || parts[2].ends_with(".amazonaws.com.cn")
+    if !known || host[0] != "sqs" || (host.len() != 4 && host.len() != 5) || host[2] != "amazonaws" { return .None }
+    .Some(Place { account_id: parts[3].clone(), home: host[1].clone() })
+}
+
+priv fn is_account_id(text: str) -> bool {
+    if text.len() != 12 { return false }
+    for c in text.chars() {
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+priv fn Place.is_at(place: Place, current: Place) -> bool {
+    (place.home.is_empty() || place.home == current.home)
+        && (current.account_id.is_empty() || place.account_id == current.account_id)
+}
+
+priv fn Place.text(place: Place) -> str {
+    if place.account_id.is_empty() { return place.home.clone() }
+    if place.home.is_empty() { place.account_id.clone() } else { "${place.account_id}/${place.home}" }
+}
+
+/// Whether destroy can delete every instance of the record from here.
+priv fn Located.is_here(record: Located, current: Place) -> bool {
+    !record.places.is_empty()
+        && !record.places.any({ place => place.home.is_empty() || !place.is_at(current) })
+}
+
+priv fn distinct(names: Vec<str>) -> Vec<str> {
+    let found: Set<str> = Set.new()
+    for name in names { found.insert(name.clone()) }
+    let out = [name.clone() for name in found.items_view()]
+    out.sort()
+    out
+}
+
+priv fn check_confirmed(check: AwsCheck) fails { TargetError } {
+    let target = check.current.text()
+    if !check.confirmed.is_empty() && check.confirmed != target {
+        fail TargetError {
+            message: "--confirm-target is ${check.confirmed}, but the current AWS target is $target. Notation has changed nothing.",
+        }
+    }
+}
+
+priv fn wrong_target(check: AwsCheck, place: Place) -> TargetError {
+    let at = if place.home.is_empty() { "" } else { " in ${place.home}" }
+    let deployed = "${check.deployment} is deployed to AWS account ${place.account_id}$at"
+    let current = check.current.clone()
+    let message = if !place.home.is_empty() && place.home != current.home {
+        "$deployed, but AWS_REGION is ${current.home}. Notation has changed nothing. Set AWS_REGION to ${place.home} and run the command again."
+    } else {
+        "$deployed, but the current AWS credentials belong to account ${current.account_id}. Notation has changed nothing. Use credentials for account ${place.account_id} and run the command again."
+    }
+    TargetError { message }
+}
+
+priv fn split_stage(check: AwsCheck, located: Vec<Located>) -> TargetError {
+    let problem = match check.operation {
+        .Destroy => "None of them can be deleted from ${check.current.text()}. Run notation destroy once in each place that has a region.",
+        operation => "Notation can't ${if operation == .Plan { "plan" } else { "deploy" }} it. Run notation destroy once in each place that has a region, and then deploy again.",
+    }
+    TargetError {
+        message: "${check.deployment} has AWS resources in more than one place.\n${list_places(located)}\n$problem Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.",
+    }
+}
+
+priv fn unknown_target(check: AwsCheck, ids: Vec<str>) -> TargetError {
+    let target = check.current.text()
+    TargetError {
+        message: "Notation can't tell which AWS account and region these resources of ${check.deployment} are in: ${std.text.join(ids, ", ")}.\nThe current target is $target. If they are in another place, a deploy or destroy from here leaves them behind.\nIf all of them are there, run the command again with --confirm-target $target.",
+        confirm: target,
+    }
+}
+
+priv fn list_places(located: Vec<Located>) -> str {
+    let ids: Map<str, Vec<str>> = Map.new()
+    for record in located {
+        let names = distinct([place.text() for place in record.places])
+        if names.is_empty() { names.push("unknown") }
+        for name in names {
+            let there = ids.get_cloned(name) ?? []
+            there.push(record.id.clone())
+            ids.insert(name.clone(), move there)
+        }
+    }
+    let lines: Vec<str> = []
+    for name in distinct([name.clone() for name in ids.keys_view()]) {
+        lines.push("  $name: ${std.text.join(distinct(ids.get_cloned(name) ?? []), ", ")}")
+    }
+    std.text.join(lines, "\n")
+}

@@ -469,6 +469,8 @@ priv layer LateOrphan: State needs { State, Lab } {
     fn records() -> Vec<Record> fails { EngineError } { State.records()? }
     fn write(record: Record) fails { EngineError } { State.write(record)? }
     fn remove(id: str) fails { EngineError } { State.remove(id)? }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
+    fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         if !Lab.world().joined {
             State.write(custom_record())?

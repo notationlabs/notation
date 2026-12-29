@@ -1,0 +1,147 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/test/aws-target.test.ts has the same cases.
+
+const WEST: str = "111111111111/eu-west-2"
+const EAST: str = "111111111111/us-east-1"
+const OTHER: str = "222222222222/eu-west-2"
+
+priv fn target_of(place: str) -> AwsTarget {
+    let parts = place.split("/")
+    AwsTarget { account_id: parts[0].clone(), home: parts[1].clone() }
+}
+
+priv fn aws_record(id: str, kind: str, name: str, value: str) -> Record {
+    let record = test_record(id, 1)
+    record.kind = kind.clone()
+    if !name.is_empty() { record.output.insert(name.clone(), notation.value(value)) }
+    record
+}
+
+priv fn bus_at(place: str) -> Record {
+    let at = target_of(place)
+    aws_record("bus", "aws/eventBridge/EventBus", "Arn", "arn:aws:events:${at.home}:${at.account_id}:event-bus/audit")
+}
+
+priv fn queue_at(place: str) -> Record {
+    let at = target_of(place)
+    aws_record("queue", "aws/sqs/Queue", "QueueUrl", "https://sqs.${at.home}.amazonaws.com/${at.account_id}/jobs")
+}
+
+priv fn role_at(place: str) -> Record {
+    aws_record("role", "aws/lambda/LambdaIamRole", "Arn", "arn:aws:iam::${target_of(place).account_id}:role/app")
+}
+
+priv fn logs() -> Record { aws_record("logs", "aws/lambda/LambdaLogGroup", "", "") }
+
+priv fn policy() -> Record { aws_record("policy", "aws/lambda/LambdaRolePolicy", "", "") }
+
+priv fn worker() -> Record { aws_record("worker", "cloudflare/workers/WorkerScript", "", "") }
+
+priv fn check_of(operation: AwsOperation, records: Vec<Record>, current: str, saved: str = "", confirmed: str = "") -> AwsCheck {
+    let at = target_of(current)
+    AwsCheck {
+        deployment: "shop:dev", operation, records: records.clone(),
+        saved: if saved.is_empty() { .None } else { .Some(target_of(saved)) },
+        current: Place { account_id: at.account_id, home: at.home }, confirmed: confirmed.clone(),
+    }
+}
+
+/// The IDs that destroy keeps, or the error.
+priv fn outcome(check: AwsCheck) -> str {
+    try { std.text.join(distinct([id.clone() for id in check_aws_target(check)?.items_view()]), " ") } catch {
+        TargetError { message, .. } => message,
+    }
+}
+
+test "every command accepts a stage at the current target" {
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        assert outcome(check_of(operation, [], WEST)) == ""
+        assert outcome(check_of(operation, [worker()], WEST)) == ""
+        assert outcome(check_of(operation, [bus_at(WEST), logs(), policy(), worker()], WEST)) == ""
+        assert outcome(check_of(operation, [queue_at(WEST)], WEST)) == ""
+        assert outcome(check_of(operation, [role_at(WEST)], EAST)) == ""
+        assert outcome(check_of(operation, [logs(), policy()], WEST, WEST, "")) == ""
+        assert outcome(check_of(operation, [bus_at(WEST)], WEST, EAST, "")) == ""
+        assert outcome(check_of(operation, [logs()], WEST, "", WEST)) == ""
+    }
+}
+
+test "every command refuses another region or account" {
+    let wrong_home = "shop:dev is deployed to AWS account 111111111111 in eu-west-2, but AWS_REGION is us-east-1. Notation has changed nothing. Set AWS_REGION to eu-west-2 and run the command again."
+    let wrong_account = "shop:dev is deployed to AWS account 111111111111 in eu-west-2, but the current AWS credentials belong to account 222222222222. Notation has changed nothing. Use credentials for account 111111111111 and run the command again."
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        assert outcome(check_of(operation, [bus_at(WEST), logs()], EAST)) == wrong_home
+        assert outcome(check_of(operation, [queue_at(WEST)], EAST)) == wrong_home
+        assert outcome(check_of(operation, [logs()], EAST, WEST, "")) == wrong_home
+        assert outcome(check_of(operation, [role_at(WEST), bus_at(WEST)], EAST)) == wrong_home
+        let early = check_of(operation, [bus_at(WEST)], EAST)
+        early.current.account_id = ""
+        assert outcome(early) == wrong_home
+        assert outcome(check_of(operation, [role_at(WEST), bus_at(WEST)], OTHER)) == wrong_account
+        assert outcome(check_of(operation, [role_at(WEST)], OTHER)).contains("account 111111111111, but")
+        // A confirmation doesn't override an ARN.
+        assert outcome(check_of(operation, [bus_at(WEST)], EAST, "", EAST)) == wrong_home
+    }
+}
+
+test "every command asks when no record says where it is" {
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        let check = check_of(operation, [logs(), worker()], WEST)
+        let confirm = try { let _ = check_aws_target(check)?; "" } catch { TargetError { confirm, .. } => confirm }
+        assert confirm == WEST
+        assert outcome(check).contains("shop:dev are in: logs.")
+        // A role gives the account, but not the region of the log group.
+        assert outcome(check_of(operation, [role_at(WEST), logs()], WEST)).contains("are in: logs.")
+        check.current.account_id = ""
+        assert outcome(check) == ""
+        assert outcome(check_of(operation, [bus_at(WEST)], WEST, "", EAST)).contains(
+            "--confirm-target is $EAST, but the current AWS target is $WEST.")
+    }
+}
+
+test "a retired instance counts" {
+    let record = bus_at(WEST)
+    record.retired = [Retired { config: Map.new(), params: Map.new(), output: bus_at(EAST).output, depends_on: [], retired_at: "" }]
+    for operation in [AwsOperation.Plan, .Deploy, .Destroy] {
+        assert outcome(check_of(operation, [record.clone()], WEST)).contains("in more than one place")
+    }
+}
+
+test "a stage in two places can only be destroyed one place at a time" {
+    let records: Vec<Record> = [bus_at(EAST), queue_at(WEST), role_at(WEST), worker()]
+    assert outcome(check_of(.Deploy, records, WEST)) == "shop:dev has AWS resources in more than one place.\n  111111111111: role\n  111111111111/eu-west-2: queue\n  111111111111/us-east-1: bus\nNotation can't deploy it. Run notation destroy once in each place that has a region, and then deploy again. Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there."
+    assert outcome(check_of(.Plan, records, WEST)).contains("Notation can't plan it.")
+    assert outcome(check_of(.Destroy, records, WEST)) == "bus role worker"
+    assert outcome(check_of(.Destroy, records, EAST)) == "queue role worker"
+    assert outcome(check_of(.Destroy, records[1..].to_vec(), WEST)) == ""
+    assert outcome(check_of(.Destroy, records, "111111111111/eu-north-1")).contains("None of them can be deleted from 111111111111/eu-north-1.")
+    records.push(logs())
+    assert outcome(check_of(.Destroy, records, WEST)).contains("are in: logs.")
+    assert outcome(check_of(.Destroy, records, WEST, "", WEST)) == "bus role worker"
+    assert outcome(check_of(.Destroy, records, WEST, EAST, "")) == "bus logs role worker"
+}
+
+test "the check knows the same AWS types as the provider" {
+    for kind in [
+        "apiGateway/Api", "apiGateway/Authorizer", "apiGateway/LambdaIntegration", "apiGateway/Route", "apiGateway/Stage",
+        "eventBridge/DefaultEventBus", "eventBridge/EventBus", "eventBridge/rule", "lambda/LambdaEventSourceMapping",
+        "lambda/LambdaFunction", "lambda/LambdaFunctionConcurrency", "lambda/LambdaIamRole", "lambda/LambdaLogGroup",
+        "lambda/LambdaPermission", "lambda/LambdaRolePolicy", "lambda/LambdaRolePolicyAttachment", "sqs/Queue",
+    ] {
+        assert is_aws("aws/$kind") && kind_of("aws/$kind", Map.new()).is_some()
+    }
+}
+
+test "the target survives in the database that TypeScript shares" {
+    provide {
+        std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live, SilentProgress, State.Sqlite(STORE.clone(), "app:dev", "run")
+    } {
+        let _ = State.lock()?
+        assert State.aws_target()? == .None
+        State.save_aws_target(target_of(WEST))?
+        assert State.aws_target()? == .Some(target_of(WEST))
+    }
+    assert read_target("{\"aws\":null}")? == .None
+    assert target_state(target_of(WEST)) == "{\"aws\":{\"accountId\":\"111111111111\",\"region\":\"eu-west-2\"}}"
+}
