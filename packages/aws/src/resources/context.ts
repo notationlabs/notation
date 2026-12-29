@@ -33,7 +33,12 @@ async function resolveSession(): Promise<Session> {
       throw new Error("AWS STS did not return a valid account ID.");
     }
     const caller = Arn?.split(":");
-    if (caller?.[1] !== awsPartition(home) || caller[4] !== accountId) {
+    if (
+      caller?.[0] !== "arn" ||
+      !caller[5] ||
+      caller[1] !== awsPartition(home) ||
+      caller[4] !== accountId
+    ) {
       throw new Error(`AWS STS returned an inconsistent identity for ${home}.`);
     }
     if (verified && verified.accountId !== accountId) {

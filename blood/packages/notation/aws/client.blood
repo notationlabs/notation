@@ -332,7 +332,8 @@ priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
     }
     let caller = between(xml, "<Arn>", "</Arn>").split(":")
     let home = Client.aws_region()
-    if caller.len() < 6 || caller[1] != partition(home) || caller[4] != account {
+    if caller.len() < 6 || caller[0] != "arn" || caller[5].is_empty()
+        || caller[1] != partition(home) || caller[4] != account {
         fail .Unknown("AWS STS returned an inconsistent identity for $home.")
     }
     account

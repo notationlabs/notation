@@ -129,6 +129,28 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.records()).toEqual([]);
   });
 
+  test.each([
+    "arn:aws:iam::123456789012",
+    "arn:aws:iam::123456789012:",
+    "invalid:aws:iam::123456789012:user/test",
+    "arn:aws-us-gov:sts::123456789012:assumed-role/dev/cli",
+    "arn:aws:iam::999999999999:user/test",
+  ])("rejects an inconsistent STS caller %s", async (arn) => {
+    await using project = await Project.create();
+    project.cloud.refuse = ({ name }) =>
+      name.startsWith("sts ")
+        ? {
+            status: 200,
+            body: `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>${arn}</Arn><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+          }
+        : undefined;
+    const result = await run(project, "deploy", flags);
+    expect(result.code).toBe(1);
+    expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
+    expect(savedTarget(project)).toBeUndefined();
+    expect(project.records()).toEqual([]);
+  });
+
   test("keeps a confirmed location if destroy fails after removing the local ARN", async () => {
     await using project = await Project.create();
     const clouds = addClouds(project);
