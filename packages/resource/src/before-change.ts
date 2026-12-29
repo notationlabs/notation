@@ -1,13 +1,18 @@
-let currentSignal: (() => AbortSignal | undefined) | undefined;
-let check: () => Promise<void> = async () => {};
+// A provider can load its own copy of @notation/resource without loading
+// the reconciler that installed the check.
+const key = Symbol.for("@notation/resource/before-change");
+type Guard = {
+  check: () => Promise<void>;
+  signal?: () => AbortSignal | undefined;
+};
+const shared = globalThis as { [key]?: Guard };
 
 /** Sets what {@link beforeChange} waits for. For the engine that runs the operations. */
 export function setBeforeChange(
   next: () => Promise<void>,
   signal?: () => AbortSignal | undefined,
 ): void {
-  check = next;
-  currentSignal = signal;
+  shared[key] = { check: next, signal };
 }
 
 /**
@@ -19,7 +24,7 @@ export function setBeforeChange(
  * before each of those, other than a GET or a HEAD.
  */
 export function beforeChange(): Promise<void> {
-  return check();
+  return shared[key]?.check() ?? Promise.resolve();
 }
 
 /**
@@ -28,5 +33,5 @@ export function beforeChange(): Promise<void> {
  * or the confirmation goes stale. Outside a deployment there is no signal.
  */
 export function changeSignal(): AbortSignal | undefined {
-  return currentSignal?.();
+  return shared[key]?.signal?.();
 }
