@@ -105,6 +105,9 @@ function expectWorkflow(project: Project, host: "api" | "web", cls = "Report") {
     );
   }
   expect(project.cloud.workflows.get(flow)).toEqual({
+    // The cloud makes these.
+    id: expect.any(String),
+    versions: expect.any(Array),
     script_name: owner.name,
     class_name: cls,
     scriptVersion: owner.version!.id,
