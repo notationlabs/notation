@@ -4,7 +4,7 @@ Notation Deploy runs `notation watch` in two modes depending on the project fron
 
 ```mermaid [native watch loop]
 flowchart TD
-  PATHS["watch_paths() via blood pkg info"] --> OPEN["Watch.open (coalesce 200ms)"]
+  PATHS["watch_paths() via blood pkg info"] --> OPEN["Watch.open (coalesce 50ms)"]
   OPEN --> RUN["once(request, wanted)"]
   RUN --> WAIT["next_batch(1000ms) + take_overflow()"]
   WAIT --> EMPTY{"Events or overflow?"}
@@ -49,7 +49,7 @@ Because non-workspace packages and unrelated workspace apps are never added to t
 | Setting | Value |
 | :--- | :--- |
 | `ignore` | `.*`, `node_modules`, `dist`, and `*.zip` |
-| `coalesce_ms` | `200` ms event coalescing window |
+| `coalesce_ms` | `50` ms event coalescing window |
 | `gitignore` | `true` to honor repository ignore rules |
 
 Dot-path exclusion covers `.notation`, preventing state-database writes and compiled artifacts from feeding back into another deploy. Between deploys, the loop polls `next_batch()` with a 1,000 ms timeout and checks `take_overflow()`.

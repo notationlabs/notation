@@ -51,7 +51,7 @@ For a Blood project, `watch` tracks the app directory and every workspace depend
 
 ### Coalesced edits
 
-File changes are coalesced over a 200 ms window. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
+File changes are coalesced over a 50 ms window. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
 
 ## Package and config changes
 
