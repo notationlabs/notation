@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
@@ -222,9 +222,23 @@ For a while after a write, Cloudflare's reads can show the state before it, also
 - **Update:** A read can return the old settings, so the class sets `readLag` to `30`.
 - **Delete:** The list can still have the deleted consumer when a replace creates the new one. So `create` doesn't fail when the list has a consumer. It sends the POST, which Cloudflare accepts right after a delete.
 
-Cloudflare can also answer that a new queue doesn't exist (`11000`) for several seconds after it creates the queue. A deploy often creates the consumer right after its queue, so `create` throws a `ResourceOperationPendingError` for this error, and deploy tries again every 2 seconds. When the queue really doesn't exist, deploy gives up after about a minute.
+Cloudflare can also answer that a new queue doesn't exist (`11000`) for several seconds after it creates the queue. A deploy often creates the consumer right after its queue, so `create` throws a `ResourceOperationPendingError` for this error (`missingQueueError` in `packages/cloudflare/src/resources/queues/missing-queue.ts`), and deploy tries again every 2 seconds. When the queue really doesn't exist, deploy gives up after about a minute.
 
 `delete` succeeds when the consumer is gone (`11006`) and when its queue is (`11000`).
+
+### Event subscriptions
+
+`QueuesEventSubscription` (`packages/cloudflare/src/resources/queues/queues-event-subscription.ts`) follows `QueueConsumer` for a subscription that exists. Cloudflare refuses a second subscription for the same workflow, or for the builds of the same Worker, with the status `405` and no error code. `create` turns it into a plain error, and the class has no `find`. When the outcome of the create call is unknown, `create` looks for the subscription with `findCreated`. It accepts only one that has the requested queue, name and source, and that `listEventSubscriptions` didn't return just before the call.
+
+When two creates for the same source arrive at the same moment, Cloudflare can answer one of them with a `500` instead of the `405`. That `create` could then find the other one's subscription and record it. So creates for the same source run in a queue (`inChangeQueue`), and the second one gets the `405`.
+
+`Source` is immutable, because the request of Cloudflare's PATCH has no field for it. `read` leaves the source out, because Cloudflare returns it with a `name` that the config doesn't have.
+
+The PATCH keeps each field that the request leaves out, so `update` sends all of them. When the config doesn't set `Enabled`, it sends `true`.
+
+Cloudflare answers `11000` when the queue doesn't exist. `create` and `update` handle `11000` as `QueueConsumer` does, as a precaution. In 48 tries, Cloudflare found a new queue at once.
+
+`blocksDeleteOf` lists `Workflow.type` and `WorkerScript.type`. Cloudflare keeps the subscription of a deleted workflow, and it also blocks a new subscription for a workflow that is created again with the name. No test shows whether the old subscription gets the events of the new workflow. The list doesn't have `Queue.type`, because `update` can move a subscription from a deleted queue to the new one.
 
 ### Tags of a queue
 

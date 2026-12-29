@@ -1,6 +1,6 @@
 # Queues
 
-A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and its consumer, and manages their settings and the queue's tags.
+A Cloudflare queue stores messages until a consumer processes them. A producer, such as an R2 bucket or a Worker, sends the messages. Notation creates the queue and its consumer, subscribes the queue to events of Cloudflare services, and manages their settings and the queue's tags.
 
 Deploying a queue requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **Queues: Edit** permission (see [Cloudflare Overview](./overview.md)).
 
@@ -135,6 +135,44 @@ new r2.R2EventNotification("uploads:notify", {
 
 Deploy creates the queue before it adds the bucket's rules, and `notation destroy` deletes the rules before the queue.
 
+## Send events of Cloudflare services to a queue
+
+Some Cloudflare services report what happens in them as events, such as the start of a workflow's instance or a failed build of a Worker. An event subscription sends the events that you choose to a queue. This one sends an event each time that an instance of the `orderReport` workflow from [Workflows](./workflows.md#declare-a-workflow-for-a-workerscript) completes or fails with an error:
+
+```ts [infra/orders.ts]
+import { queues } from "@notation/cloudflare/resources";
+
+const reportEvents = new queues.Queue("queue:report-events", {
+  config: { QueueName: `${app}--${stage}--report-events` },
+});
+
+new queues.QueuesEventSubscription("events:order-report", {
+  config: {
+    SubscriptionName: `${app}--${stage}--order-report`,
+    QueueId: reportEvents.outputRef("QueueId"),
+    Source: {
+      Type: "workflows.workflow",
+      WorkflowName: orderReport.outputRef("WorkflowName"), // ← deploy creates the workflow first
+    },
+    Events: ["instance.completed", "instance.errored"],
+  },
+});
+```
+
+To get the build events of a Worker instead, use its `scriptName` in the source:
+
+```ts
+Source: { Type: "workersBuilds.worker", WorkerName: api.scriptName },
+Events: ["build.failed"],
+```
+
+- Each event is a message in the queue, so process it with a [consumer](#process-messages-with-a-worker).
+- `Events` takes short names, such as `instance.errored`. Cloudflare's documentation lists the [events of each source](https://developers.cloudflare.com/queues/event-subscriptions/events-schemas/) with their full names, such as `cf.workflows.workflow.instance.errored`. Deploy fails when the source doesn't have an event.
+- Take the name of a Worker from its declaration. Cloudflare doesn't check `WorkerName`, so a subscription with a wrong name is created too.
+- Put all events of a workflow, or of a Worker's builds, in one subscription. Cloudflare refuses a second subscription for the same one, also for another queue.
+
+To stop the events for a while, set `Enabled` to `false`.
+
 ## Pause delivery
 
 Set `DeliveryPaused` to stop delivery to consumers, for example while you fix a consumer that fails:
@@ -190,6 +228,14 @@ Deploy changes the dead-letter queue and the settings in place, and sets a setti
 
 Deploy fails when the queue already has a consumer that Notation didn't create. It also fails when you change the ID of the `QueueConsumer`. In that case, deploy without the consumer first, then add it with the new ID and deploy again.
 
+## Change or delete an event subscription
+
+Deploy changes the name, the queue, the events and `Enabled` in place. Cloudflare can't change the source, so Notation deletes the subscription and creates another one. Events that happen between the two can be lost. Events that are already in the queue stay there.
+
+Deploy fails when the source already has a subscription that Notation didn't create. It also fails when you change the ID of the `QueuesEventSubscription`. In that case, deploy without the subscription first, then add it with the new ID and deploy again.
+
+Cloudflare keeps a subscription when its queue, workflow or Worker is deleted. `notation destroy` deletes the subscription first. A replace of the workflow with `--replace` also deletes the subscription, and creates it again for the new workflow.
+
 ## Reference
 
 ### `Queue`
@@ -234,6 +280,34 @@ The output `ConsumerId` is the ID that Cloudflare gives the consumer.
 If Notation loses the reply while creating a consumer, it looks for a single consumer of the requested type that wasn't listed before the request. For a Worker consumer the script name must also match. If another writer creates an identical consumer during the request, Notation cannot tell them apart.
 
 If the process stopped before saving the ID, the next deploy can report an existing consumer. Check the queue, consumer type and attached Worker in Cloudflare. Remove the consumer and retry only if you can confirm the interrupted deploy created it. Leave another application's consumer in place.
+
+### `QueuesEventSubscription`
+
+`queues.QueuesEventSubscription` (`cloudflare/queues/QueuesEventSubscription`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SubscriptionName` | Required name of up to 256 characters. It doesn't have to be unique |
+| `QueueId` | Required ID of the queue that gets the events, such as the `QueueId` output of a `Queue`: 32 hexadecimal digits in lower case. The queue's name isn't accepted |
+| `Source` | Required immutable source of the events, as an object with a `Type` and the parameter that the type needs |
+| `Events` | Required list of at least one event, by its short name, such as `instance.started`. Cloudflare keeps the order, so a new order is a change |
+| `Enabled` | Optional. `false` stops new events. `true` by default |
+
+`Source` has one of these forms:
+
+| `Type` | Parameter |
+| :--- | :--- |
+| `workflows.workflow` | `WorkflowName`: the name of a workflow, which must exist |
+| `workersBuilds.worker` | `WorkerName`: the name of the Worker whose builds send events |
+| `workers.script` | `ScriptTag`: the tag of a Worker's script |
+| `workersAi.model` | `ModelName`: the name of a Workers AI model |
+| `browserRun`, `images`, `kv`, `r2`, `superSlurper`, `vectorize` | None |
+
+Notation's tests cover only `workflows.workflow` and `workersBuilds.worker`. The other forms follow Cloudflare's API reference.
+
+The output `SubscriptionId` is the ID that Cloudflare gives the subscription.
+
+`notation plan` finds a subscription that was deleted outside Notation, and each parameter that was changed there. If a deploy stops while it creates the subscription, the next deploy can fail because the source already has one. Delete that subscription at Cloudflare if you can confirm that the interrupted deploy created it, then deploy again.
 
 ### `QueueTags`
 
