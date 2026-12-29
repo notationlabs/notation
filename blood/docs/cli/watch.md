@@ -51,13 +51,13 @@ For a Blood project, `watch` tracks the app directory and every workspace depend
 
 ### Coalesced edits
 
-File changes are coalesced over a 50 ms window. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
+For a Blood project, the watcher groups edits over 50 ms. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
 
 ## Package and config changes
 
 `watch` does not hot-reload package definitions or top-level deployment settings. If `package.blood` changes, `watch` prints `package.blood changed. Restart watch to use the new package.` and exits with code 1. If the app name, stage, state store, or stateless mode changes, `watch` prints `The app, stage or state store changed. Restart watch to deploy the new config.` and exits with code 1.
 
-Stateful watch deploys skip drift reads for unchanged resources. Run [`notation plan --live`](./plan.md) to check for drift. Stateless watch deploys inspect the destinations again on each pass.
+Stateful watch deploys skip routine drift checks. They still finish pending reads and check [interrupted deletes](../core/recovery.md#interrupted-deletes). Run [`notation plan --live`](./plan.md) to check for drift. Stateless watch deploys inspect the destinations again on each pass.
 
 ## Live stages and TypeScript projects
 
@@ -67,4 +67,4 @@ Start a live watcher after provisioning an uninitialized [shared store](./state-
 notation watch --stage dev --live
 ```
 
-When `--config` points to a TypeScript config file such as `notation.config.ts`, `notation watch` delegates file watching to `@notation/cli` so the TypeScript compiler tracks bundle inputs and runs the Blood CLI after each successful build. Stop the watcher before switching engines or starting another build in the same workspace.
+When `--config` points to a TypeScript config file such as `notation.config.ts`, `notation watch` delegates file watching to `@notation/cli` to track bundle inputs and files matching `files.runtime`. On Linux, the watcher now picks up matching files created along with their directory. With the default engine the watcher runs Blood after a successful build. With `--engine typescript` the TypeScript CLI also deploys the app. Stop the watcher before switching engines or starting another build in the same workspace.

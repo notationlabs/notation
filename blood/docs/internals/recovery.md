@@ -95,7 +95,7 @@ After either `Cloud.create()` or `Cloud.update()` succeeds, `needs_read` stays t
 
 Create-first replacement appends the previous instance to `retired` with `retired_at` and `current_edges()` before creating the replacement. During cleanup, `delete_retired()` in `blood/packages/cli/delete.blood` skips any retired entry whose key matches the live `output` or `params` via `Retired.has_key()`. After each successful delete or skip, `delete_retired()` writes the remaining `retired` slice back to state so partial progress survives interruptions.
 
-Delete-first replacement calls `delete_blockers()` before deleting the old instance. It reads fresh state, collects all blocking dependents via `blockers()`, validates each non-retired dependent with `check_cascade()`, and deletes them in order. Delete-first replacement after a takeover passes `late: true` and fails instead of cascading deletes against unexpected dependents.
+Delete-first replacement calls `delete_blockers()` before deleting the old instance. It reads fresh state, collects all blocking dependents via `blockers()`, checks the guards and available credential values of the dependents it must recreate, then deletes blockers in order. Delete-first replacement after a takeover passes `late: true` and fails instead of cascading deletes against unexpected dependents.
 
 When deleting an unfinished `Creating` record, `delete_instance()` uses `Cloud.find()` if available and returns `Skipped("not-created")` or `Skipped("key-unknown")` when the resource cannot be identified. Provider refusals stay isolated as `Deletion.Refused` so sweeps continue to unrelated instances, while state-store failures raise `EngineError` and stop the run.
 

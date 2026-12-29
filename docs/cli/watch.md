@@ -33,7 +33,7 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 ### Watched files
 
-`watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
+`watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). On Linux, creating a directory and a matching runtime file together triggers a rebuild without a second save. `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
 
 ### Removed resources
 
@@ -44,7 +44,7 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 ### Coalesced redeploys
 
-Rapid edits are debounced into a single deploy. Edits saved during an active deploy queue one follow-up deploy instead of interrupting the running deployment.
+Watch waits 500 ms after the last build or bundle change before starting a deploy. Edits saved during an active deploy queue one follow-up deploy instead of interrupting the running deployment.
 
 ## Config file changes
 
@@ -57,7 +57,7 @@ Each rebuild runs a fresh deploy with a new execution ID and differs from [`nota
 | Aspect | Behaviour |
 | :--- | :--- |
 | Compilation | Reuses the `dist/` build maintained by `watch` without rebuilding |
-| Drift detection | Skips live `read` checks for stateful projects to keep local redeploys fast, and keeps provider reads enabled for stateless deployments |
+| Drift detection | Skips routine drift checks for stateful projects. Recovery reads still run after an interrupted write or delete. Stateless drivers inspect their destinations on each pass |
 | Output formatting | Streams `pretty` events to the terminal with non-interactive `stdin` |
 | Signal handling | Forwards `SIGINT` and `SIGTERM` to an active deploy, and exits once the deploy has exited |
 

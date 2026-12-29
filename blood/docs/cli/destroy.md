@@ -104,7 +104,7 @@ If `destroy` stops partway through, run the same command again:
 notation destroy --stage dev --live
 ```
 
-The new run deletes the resources whose state records remain. After Ctrl-C or `SIGTERM`, the process releases the hold on exit so a re-run starts immediately. After a crash, wait up to 60 seconds for the hold lease to expire.
+The new run deletes the resources whose state records remain. Press Ctrl-C once to stop new work. Blood lets running requests finish, saves their results and releases the hold. Pressing Ctrl-C again more than a second later forces an exit and can leave the hold until its lease expires. After a crash, wait up to 60 seconds for the hold lease to expire.
 
 If a retired instance refuses deletion during `destroy`, Deploy still deletes the current instance, promotes the oldest surviving retired instance to current with a pending update for its updatable fields, and exits with code `1` so the next `destroy` can retry. See [Recovery](../core/recovery.md) for details.
 

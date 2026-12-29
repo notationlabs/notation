@@ -13,6 +13,8 @@ notation plan --stage prod --live
 
 A live plan compiles the artifacts, evaluates the graph and checks credential revisions. It checks unchanged resources for drift when the provider supports reads. If a previous deploy stopped before it could read back a change, outputs that depend on that read remain unknown until [deploy](./deploy.md) completes it.
 
+The Blood engine reads up to ten independent steps at a time for both Blood and TypeScript apps. Results appear in dependency order. The deploy concurrency flag does not apply to plan.
+
 When using a [managed shared state store](../core/state.md#managed-cloudflare-store), `plan --live` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) before planning a new app. `plan` rejects `stateless: true`.
 
 Without `--live`, Blood apps preview against local records in `.notation/fake/<app>--<stage>.json` with no cloud calls. Plans that include credential sources or installed provider classes require `--live`.
@@ -90,6 +92,8 @@ notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
 ```
 
 See [Plan schema](../reference/plan-schema.md) for every field in the JSON output.
+
+In TypeScript apps, the provider can distinguish an explicit `undefined` property from an absent property. JSON omits both. Undefined array entries appear as `null`, and literal objects keep their `$type` fields.
 
 ## Reading plan output
 

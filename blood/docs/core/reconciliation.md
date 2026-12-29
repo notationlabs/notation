@@ -89,11 +89,13 @@ Deploy chooses create-first or delete-first based on whether the replacement can
 | :----- | :--------------------------------------------------------------------------- |
 | `+`    | Create a new resource                                                        |
 | `~`    | Update an existing resource in place                                         |
-| `+/-`  | Replace create-first under a new physical name, then delete the old instance |
+| `+/-`  | Create at a new key or generated name, then delete the old instance |
 | `-/+`  | Delete blocking dependents and the old resource, then create the replacement |
 | `±`    | Recreate a resource that was deleted outside Deploy                          |
 | `-`    | Delete an orphan or a retired instance                                       |
 | `!`    | Leave an orphan in place because its provider is unavailable                 |
+
+For a KV value, changing the key allows creation first. Forcing a replacement at the same key deletes the value first. Check [replacement credentials](./secrets.md#credentials-for-replacements) for any dependents that must be recreated.
 
 If a delete-first replacement fails after Deploy deleted the dependents that blocked it, Deploy creates those dependents again in the same run, as long as every resource they use still exists. Other resources that depend on the failed replacement stay as they are until the next deploy.
 

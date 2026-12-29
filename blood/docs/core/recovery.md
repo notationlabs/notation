@@ -1,6 +1,6 @@
 # Recovery
 
-When a live deploy or destroy stops partway, run the same command again. Notation Deploy records every in-progress create, update, and retired instance in the [configured store](./state.md), so the next run skips finished resources, takes over unfinished creates, and cleans up leftover instances.
+After an interruption, keep the [same store](./state.md), app and stage. Check any create whose outcome is uncertain before retrying. Both engines plan the next run from the saved resource records.
 
 ## Re-running an interrupted run
 

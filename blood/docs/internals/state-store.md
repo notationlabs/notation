@@ -56,8 +56,8 @@ An absent `dependsOn` field in an older record tells `Record.current_edges()` to
 `blood/packages/cli/durable.blood` implements the value codec shared with `@notation/durable`. Four `Conversion` modes handle JSON values crossing the boundary between SQLite and native providers:
 
 - **`Literal`** – Wraps user objects containing a `$type` key inside `{"$type": "object", "value": ...}` so tagged codecs do not mistake them for durable dates or `undefined`.
-- **`Plain`** – Unwraps quoted `object` wrappers before passing inputs to native providers.
-- **`Read`** – Drops object members whose value is `{"$type": "undefined"}` in graph and provider messages. Stored provider data keeps its tags.
+- **`Plain`** – Unwraps literal objects for native providers and JSON plans. It omits undefined properties and writes undefined array entries as `null`.
+- **`Read`** – Drops undefined object properties for built-in types. Custom TypeScript provider params and outputs keep their tags across calls and in storage.
 - **`Sort`** – Sorts all object keys canonically before encoding writes to SQLite.
 
 `provider_output()` preserves raw tagged dates returned by AWS IAM roles (`CreateDate`, `RoleLastUsed`) and API Gateway APIs (`CreatedDate`).

@@ -17,12 +17,13 @@ The execution ID names the run in log lines and in the deployment hold. You don'
 @pm.run("notation", "deploy --stage prod")
 ```
 
-The new run reads state, not the old run's checkpoints:
+The new run reads the saved resource records. You can also [switch engines](./moving-to-blood.md) if you keep the same store, app and stage.
 
 | What the old run left | What the new run does |
 | :--- | :--- |
 | Resources that finished | Reads their state records and skips them when they match the code |
 | A create that was in progress | Reads the saved physical name and takes over the live resource (see [Unfinished creates](#unfinished-creates)) |
+| An interrupted update | Rechecks the fields sent to the provider and keeps both possible sets of dependencies until the outcome is known |
 | An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
 | Credentials | Reloads credential sources, and rotates rotatable credentials if a consumer needs them, because plaintext secrets are only kept in memory |
 | The deployment hold | Takes it at once after Ctrl-C, or within 60 seconds after a crash (see [Deployment holds](#deployment-holds)) |

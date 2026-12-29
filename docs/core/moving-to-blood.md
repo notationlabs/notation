@@ -8,7 +8,7 @@ You can [keep both languages in the same project](../../blood/docs/core/project-
 
 ## Try the other engine
 
-[Install the native CLI](../../blood/docs/cli/overview.md#install) at the same version as your TypeScript packages. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
+[Install the native CLI](../../blood/docs/cli/overview.md#install) at the same version as your TypeScript packages. Keep Node.js and the matching TypeScript CLI installed. Blood looks in the app and then in parent directories, so a workspace root install works. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
 
 If you use shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before either plan. From a TypeScript project, save two plans for the same stage.
 
@@ -20,6 +20,14 @@ notation plan --config notation.config.ts --stage dev --live --json > blood-plan
 The native CLI asks the installed TypeScript CLI for the [graph](../cli/graph.md). Your TypeScript code still computes the parameters, including mapped outputs, and the same credential sources supply the secrets. The native CLI reconciles the graph. A plan can read the deployment and the providers. It does not update them.
 
 Compare resource IDs, types, dependencies and decisions. A value known only after a build can make the preview conditional. Check each proposed replacement before deploying.
+
+### Check your providers
+
+Node.js still evaluates your declarations, builds JavaScript bundles and runs your custom resource types. Blood runs its own implementations of built-in types. If you override an operation or a rule such as `rejectChange`, Blood stops and identifies the class. Use `--engine typescript` to keep the override. [Constructor settings and derived parameters](../../blood/docs/core/moving-from-typescript.md#classes-that-change-a-built-in-type) work with both engines.
+
+Blood can use the app's AWS SDK credentials, including container roles. Keep the same AWS profile or exported keys when comparing plans.
+
+Independent operations can overlap in Node.js. Keep request-specific data local to each call. The engines preserve custom provider fields and explicit `undefined` values in records. When comparing plan JSON, expect undefined object properties to be omitted and undefined array entries to appear as `null`.
 
 ## Move a declaration
 

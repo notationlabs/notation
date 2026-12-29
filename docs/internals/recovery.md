@@ -217,7 +217,7 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 | Failed read after the create | Writes the `"create"` record with `needsRead` (see [Unfinished Reads](#unfinished-reads)) |
 | Pending after the last attempt, which carried a `callbackContext` | Unknown outcome: keeps the `"creating"` record |
 | Pending after the last attempt, which carried no `callbackContext` | Restores `params.prior` or clears the `"creating"` record to `null` |
-| Replacement takeover guard failure | Restores `params.replaces ?? params.prior` so the next deploy replaces |
+| Replacement takeover guard failure | Restores the original record. If a lost reply leaves both instances possible at that key, `pendingUpdate` keeps the changed fields and the new dependencies alongside the old ones |
 | Other create failure | Restores `params.prior` or clears the `"creating"` record to `null` |
 
 `restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`). A provider sets `callbackContext` on a create's pending error only once its call has applied, as `R2CustomDomain` does after the attach and `WorkerScript` after the deploy, so `appliedPendingError` turns the `PendingAttemptsExhaustedError` of such a create into `ResourceCreationUnknownError`. Its message says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy then reads the key (`create:creating-read`) or runs `find`, and takes the resource over.
