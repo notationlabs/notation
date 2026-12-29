@@ -213,6 +213,8 @@ export class Project {
       FAKE_CLOUD: this.cloud.url,
       REAL_CURL: inject("curl"),
       FIXTURE_PROGRAM: inject("fixture"),
+      // Each command still runs in a new process with its own credentials.
+      NODE_COMPILE_CACHE: join(dirname(inject("fixture")), "node-cache"),
       NODE_OPTIONS: `--import=${join(import.meta.dirname, "loopback.mjs")}`,
       NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
       ...(this.shared && {
