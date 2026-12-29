@@ -271,7 +271,12 @@ export class StateProxy {
     response: ServerResponse,
   ): Promise<void> {
     let body = "";
-    for await (const part of request) body += part;
+    try {
+      for await (const part of request) body += part;
+    } catch {
+      // `drop` cut the connection before the CLI had sent everything.
+      return;
+    }
     let { authorization = "" } = request.headers;
     const serving = this.serving?.();
     if (serving) {

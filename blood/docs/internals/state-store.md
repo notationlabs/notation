@@ -110,6 +110,8 @@ A lease that ended doesn't stop a run when no other run took the lock. The next 
 
 A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
 
+`State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
+
 ## Shipping the coordinator
 
 After changing the coordinator or its dependencies, run `pnpm --filter @notation/cloudflare generate:coordinator` and commit `blood/notation-coordinator.mjs` and `blood/packages/cli/coordinator_bundle.blood` together. The Cloudflare package build compares the file byte for byte with `dist/services/runtime.mjs` and verifies the digest in the Blood source. Both engines compare those bytes with the modules of the serving Worker.
@@ -123,5 +125,3 @@ A run can fall asleep and wake up after another run took the lock. So both engin
 - **TypeScript providers with the Blood engine** – The provider process asks with `{ "confirm": "<id>" }`, and Blood answers with a `resume` request. The answer can wait in the pipe behind another operation, so the process asks again if it arrives more than 15 seconds after the question.
 
 A request that is already on its way can't be stopped. The next deploy reads the resource and repairs it.
-
-`State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
