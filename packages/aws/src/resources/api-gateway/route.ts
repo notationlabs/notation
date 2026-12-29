@@ -15,6 +15,7 @@ import {
 } from "src/resources/utils/errors";
 import { findOnlyInPages } from "src/resources/utils/paginate";
 import { AwsSchema } from "src/resources/utils/types";
+import { listInApi } from "./list";
 import { Api, type ApiInstance } from "./api";
 import { RouteAuth, type AuthInstance } from "./auth";
 import { removedKeys, withRemovedEntries } from "./changes";
@@ -146,31 +147,13 @@ export const Route = routeSchema
       }
       return { RouteId };
     },
-    // A route key is unique within an API, so `find` matches on it.
     find: async (params) => {
-      const apiGatewayV2 = apiGatewayV2Client();
-      let route;
-      try {
-        route = await findOnlyInPages(
-          (NextToken) =>
-            apiGatewayV2.getRoutes({ ApiId: params.ApiId, NextToken }),
-          (item) => item.RouteKey === params.RouteKey,
-          `API Gateway route ${params.RouteKey} in API ${params.ApiId}`,
-          (item) => item.RouteId,
-        );
-      } catch (error) {
-        if (ResourceNotFoundError.is(error)) throw error;
-        const known = matchError(error, apiGatewayV2.getRoutes);
-        // GetRoutes answers this when the API does not exist, and then the
-        // route does not exist either.
-        if (known?.kind === "not found") {
-          throw new ResourceNotFoundError(
-            "The API of the API Gateway route was not found",
-            { cause: error },
-          );
-        }
-        throw mapToStandardError(error, { known });
-      }
+      const route = await findOnlyInPages(
+        listInApi(apiGatewayV2Client().getRoutes, params.ApiId),
+        (item) => item.RouteKey === params.RouteKey,
+        `API Gateway route ${params.RouteKey} in API ${params.ApiId}`,
+        (item) => item.RouteId,
+      );
       return { RouteId: route.RouteId };
     },
     read: async (key) => {

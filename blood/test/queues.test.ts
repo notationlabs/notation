@@ -118,7 +118,7 @@ test("deploy refuses existing consumers and tags, including concurrent tags", as
   });
   cloud.resetRequests();
   await expect(project.deploy("queues without=tags")).rejects.toThrow(
-    /already has a consumer/,
+    /already has a consumer[\s\S]*by a deploy that failed partway, delete it and deploy again/,
   );
   expect(cloud.writes).toEqual([]);
   cloud.queueTags.set(queue!, { team: "external" });

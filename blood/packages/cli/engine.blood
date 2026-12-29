@@ -89,6 +89,9 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
     let evaluation = snapshot(wanted, records, true)?
     finish_state_reads(records, mut evaluation)?
     prefetch_sources(wanted, evaluation)?
+    let (replaced, recreated) = replacement_ids(plan.nodes)
+    evaluation.deferred_sources = deferred_sources(wanted, recreated)
+    check_replacement_sources(wanted, records, evaluation, replaced, recreated)?
     let blocked = cascades(records, wanted)
     let units = ordered_units(wanted, blocked)?
     let jobs = apply_jobs(units, wanted, records, blocked)?

@@ -33,7 +33,7 @@ test "untracked env uses one execution ID and explicit versions need no value" {
     } }
 }
 
-test "plans never register a loader and deploys accept only the current marker" {
+test "plan and deploy load only the current marker and reuse its value" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("marker")?
         defer (move temp).close_quiet()
@@ -51,7 +51,7 @@ test "plans never register a loader and deploys accept only the current marker" 
         defer drop_loads(move loads)
         provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
             let marker = source_change(request, .Dotenv, loaders)?.output.get_cloned("value") ?? .Null
-            assert (try load_marker(loaders, loads, marker)).is_err()
+            assert load_marker(loaders, loads, marker)?.expose() == "sample"
             request.plan = false
             let _ = source_change(request, .Dotenv, loaders)?
             let stale = token_marker("src", "value", .Some("old"))
@@ -158,4 +158,37 @@ test "a slow source is loaded once and doesn't hold up the others" {
     } }
     let seen = std.sync.Shared.with_mutex(events) { mut all => all.clone() }
     assert seen == ["start slow", "start fast", "end fast", "end slow"]
+}
+
+test "a late cascade defers a source that needs a different new resource" {
+    provide { Simulation } {
+        assert run_deploy([part("parent", .Given, []), part("child", .Route, [link("parent")])]) == ""
+        let wanted = code_of([
+            part("parent", .Given, []),
+            part("child", .Route, [link("parent")]),
+            part("new", .Given, []),
+            part("other", .Given, [link("new")]),
+        ])
+        wanted.resources.push(notation.Resource {
+            id: "source", kind: SourceKind.Env.type_name(), params: Map.new(), depends_on: ["other"],
+        })
+        wanted.resources[1].depends_on.push("source")
+        let parent = record_of(State.records()?, "parent") ?? fail EngineError { message: "missing parent" }
+        let edges = declared_edges(wanted)
+        let options = DeployOptions {}
+        let evaluation = Evaluation { apply: true }
+        // The simulation refuses any source read.
+        let failure = try {
+            delete_blockers(parent, wanted, edges, options, evaluation, false)?
+            ""
+        } catch {
+            EngineError { message, .. } => message,
+            _ => ?
+        }
+        assert failure.contains("Cannot recreate child. Could not read source")
+        assert State.record("child")?.is_some()
+        evaluation.deferred_sources = deferred_sources(wanted, ["new"])
+        delete_blockers(parent, wanted, edges, options, evaluation, false)?
+        assert State.record("child")?.is_none()
+    }
 }

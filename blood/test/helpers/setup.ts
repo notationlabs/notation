@@ -139,15 +139,19 @@ export default function setup(project: TestProject): void {
   mkdirSync(out, { recursive: true });
   execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
   const sdk = "blood/packages/notation/**/*.blood";
+  project.provide("typescriptCli", typescriptCli);
+  project.provide(
+    "curl",
+    execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim(),
+  );
   if (project.vite.config.mode === "compare") {
-    project.provide(
-      "compare",
-      build("compare.main", "compare", [
-        sdk,
-        "blood/packages/cli/**/*.blood",
-        "blood/test/compare/**/*.blood",
-      ]),
-    );
+    const compare = build("compare.main", "compare", [
+      sdk,
+      "blood/packages/cli/**/*.blood",
+      "blood/test/compare/**/*.blood",
+    ]);
+    project.provide("compare", compare);
+    project.provide("notation", compare);
     return;
   }
   const notation = install();
@@ -168,10 +172,5 @@ export default function setup(project: TestProject): void {
   project.provide(
     "fixture",
     build("inventory.main", "inventory", [sdk, "blood/test/app/**/*.blood"]),
-  );
-  project.provide("typescriptCli", typescriptCli);
-  project.provide(
-    "curl",
-    execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim(),
   );
 }

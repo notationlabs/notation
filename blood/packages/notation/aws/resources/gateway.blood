@@ -102,8 +102,9 @@ priv fn find(
     let match_id: Option<std.json.Value> = .None
     while true {
         let query = if next.is_empty() { "" } else { "?nextToken=${notation.aws.percent(next)}" }
-        // A failed page leaves the number of matches unknown.
+        // Only the first page inside an API can tell us the parent is gone.
         let page = call("GET", "$path$query", Map.new()) catch {
+            notation.Fault.NotFound(reason) if !path.is_empty() && next.is_empty() => fail .NotFound(reason.clone()),
             notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
             _ => ?,
         }

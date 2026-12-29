@@ -688,6 +688,19 @@ pub fn make_plan(
         }
         start = end
     }
+    if !applying {
+        let (replaced, recreated) = replacement_ids(state.nodes)
+        let deferred = deferred_sources(wanted, recreated)
+        for node in state.nodes {
+            if !replaced.contains(node.id) { continue }
+            for ref in tokens_needed(node.params, Map.new()) {
+                if state.known.get_view(ref.id) is .Some(source) && is_source(source.kind)
+                    && !deferred.contains(ref.id) {
+                    check_binding(node.id, ref, source)?
+                }
+            }
+        }
+    }
     let nodes = display_order(wanted, records, state.nodes)?
     plan_rotations(mut nodes, records, state.rotate)?
     let pending = sweep(records, state.in_code, false, wanted)?

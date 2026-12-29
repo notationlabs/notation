@@ -81,3 +81,45 @@ export const Subscription = defineResource({
     accountId: deps.account.output.id,
     planId: deps.plan.output.id,
   }));
+
+// The service uses JSON. Record which values the class actually received
+// before JSON can drop an undefined member or turn it into null.
+function rateBody({ name, price, links, detail, note }) {
+  return {
+    name,
+    price,
+    links,
+    note: note ?? null,
+    detail: JSON.stringify(detail, (_, value) =>
+      value === undefined ? "unset" : value,
+    ),
+  };
+}
+
+export const Rate = defineResource({ type: "acme/billing/Rate", provider })
+  .defineSchema({
+    id,
+    name: param(v.string(), { immutable: true }),
+    price: param(v.number()),
+    links: param(v.array(v.string())),
+    detail: param(v.unknown()),
+    note: param(v.string(), { presence: "optional" }),
+    summary: {
+      propertyType: "computed",
+      presence: "required",
+      value: v.unknown(),
+    },
+  })
+  .defineOperations({
+    ...operations("rates"),
+    create: async (params) => {
+      const { id } = await call("POST", "rates", rateBody(params));
+      return { id };
+    },
+    update: ({ id }, _patch, params) =>
+      call("PUT", `rates/${id}`, rateBody(params)),
+    read: async ({ id }) => {
+      const { name, price, links } = await call("GET", `rates/${id}`);
+      return { id, name, price, links, summary: { price, missing: undefined } };
+    },
+  });

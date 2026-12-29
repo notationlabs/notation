@@ -42,6 +42,8 @@ priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -
         },
         .Object { keys, values } => {
             let wrapped = !quoted && tag_of(value) == "object"
+            // JSON.stringify omits undefined members and writes null in arrays.
+            if mode == .Plain && !quoted && tag_of(value) == "undefined" { return .Null }
             if mode == .Plain && wrapped {
                 return convert(notation.at(value, "value"), .Plain, true)
             }
@@ -55,7 +57,7 @@ priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -
             } else {
                 for i in 0..keys.len() {
                     let payload = wrapped && keys[i] == "value"
-                    if mode == .Read && !payload && tag_of(values[i]) == "undefined" {
+                    if (mode == .Read || mode == .Plain) && !payload && tag_of(values[i]) == "undefined" {
                         continue
                     }
                     fields.insert(keys[i].clone(), convert(values[i], mode, payload))
@@ -88,7 +90,7 @@ priv fn plain_fields(fields: Map<str, std.json.Value>) -> Map<str, std.json.Valu
     let raw: Map<str, std.json.Value> = Map.new()
     for name in fields.keys_view() {
         if fields.get_view(name) is .Some(value) {
-            raw.insert(name.clone(), plain(value))
+            if tag_of(value) != "undefined" { raw.insert(name.clone(), plain(value)) }
         }
     }
     raw

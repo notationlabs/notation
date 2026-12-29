@@ -188,6 +188,14 @@ priv fn graph_inputs(
     if evaluation.apply && answer.get_view("config").is_none() {
         fail EngineError { message: "$NOTATION_JS did not return the config of ${resource.id}. Update @notation/cli." }
     }
+    // A class in Node can tell an absent property from one set to undefined.
+    // Keep its values in the durable format all the way back to that class.
+    if kind_of(resource.kind, resource.params).is_none() && !builtin_source(resource.kind) {
+        return Inputs {
+            config: notation.members(notation.at(answer, "config")),
+            params: notation.members(params),
+        }
+    }
     Inputs {
         config: notation.members(from_durable(notation.at(answer, "config"))),
         params: notation.members(from_durable(params)),

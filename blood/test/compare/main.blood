@@ -131,8 +131,11 @@ priv fn serve() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs, s
     }
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 needs { std.os.Libc } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
+        // TypeScript apps use the CLI, including the real graph process.
+        let args = std.os.args()
+        if !args.is_empty() { return notation.cli.run_test(args) }
         serve() catch {
             notation.cli.EngineError { message, .. } => {
                 std.sys.Stdio.eprintln(message)
