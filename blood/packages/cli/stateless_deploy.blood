@@ -99,7 +99,7 @@ priv fn action(exists: bool, changed: bool) -> Decision {
 
 priv fn deploy_script(
     wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
-) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
     let identity = resource.identity ?? fail .Refused("The Worker identity is missing. Supply a name and owner.")
     i.params.insert("ScriptName", notation.value(identity.name))
     let versions: Map<str, str> = Map.new()
@@ -128,7 +128,7 @@ priv fn deploy_script(
 
 priv fn deploy_native_resource(
     wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
-) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
     if i.kind == SCRIPT { return deploy_script(wanted, resource, mut i, mut run)? }
     if i.kind == SUBDOMAIN {
         let script = wanted.resources.find({ r => r.kind == SCRIPT && resource.depends_on.contains(r.id) })
