@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { receipts, target } from "../targets.ts";
+
+const args = process.argv.slice(2);
+const body = readFileSync(0);
+const method = args.includes("--request")
+  ? args[args.indexOf("--request") + 1]
+  : "GET";
+const url = new URL(args.find((arg) => arg.startsWith("https://")));
+const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
+const request = body.length ? JSON.parse(body.toString()) : {};
+// Even when destroy recovers an interrupted create by name, require a
+// receipt from this run before sending the delete.
+if (
+  method === "DELETE" ||
+  args.some((arg) => arg.endsWith("AmazonSQS.DeleteQueue"))
+) {
+  const key = method === "DELETE" ? path : request.QueueUrl;
+  const created = receipts(".", process.env.RUN_PREFIX);
+  if (!created.some((item) => target(item) === key) || url.search) {
+    console.error("No matching create for delete of", key);
+    process.exit(2);
+  }
+}
+const pause = process.env.PAUSE_WRITE && request.op === "write";
+if (pause) {
+  writeFileSync("paused", "");
+  const end = Date.now() + 180_000;
+  while (!existsSync("resume")) {
+    if (Date.now() > end) process.exit(2);
+    await sleep(50);
+  }
+}
+
+const reply = spawnSync(process.env.CURL_BIN, args, {
+  input: body,
+  stdio: ["pipe", "pipe", "inherit"],
+  maxBuffer: 16 * 1024 * 1024,
+});
+if (reply.status !== 0) process.exit(reply.status ?? 2);
+const text = reply.stdout.toString();
+const end = text.lastIndexOf("\n");
+const status = parseInt(text.slice(end + 1));
+if (pause) writeFileSync("late-status", String(status));
+
+const sqsChange = args.some((arg) =>
+  /AmazonSQS\.(CreateQueue|SetQueueAttributes|DeleteQueue)$/.test(arg),
+);
+if (
+  status >= 200 &&
+  status < 300 &&
+  method !== "GET" &&
+  (url.host === "api.cloudflare.com" || sqsChange)
+) {
+  const json = end > 0 ? JSON.parse(text.slice(0, end)) : {};
+  const value = json.result;
+  // Keep only the identifiers returned by a successful create, even if
+  // the CLI never gets to write them to the deployment's state.
+  function record(kind, name, id, parent) {
+    appendFileSync(
+      "created.jsonl",
+      JSON.stringify({ kind, name, id, parent }) + "\n",
+    );
+  }
+  if (json.success) {
+    if (method === "POST") {
+      if (path === "/workers/workers") record("worker", value.name, value.id);
+      if (path === "/d1/database") record("database", value.name, value.uuid);
+      if (path === "/queues") record("queue", value.queue_name, value.queue_id);
+      if (path.endsWith("/consumers")) {
+        record(
+          "consumer",
+          request.script_name,
+          value.consumer_id,
+          path.split("/")[2],
+        );
+      }
+    }
+    if (method === "PUT" && path.startsWith("/workflows/")) {
+      record("workflow", value.name, value.id, request.script_name);
+    }
+  }
+  if (
+    args.some((arg) => arg.endsWith("AmazonSQS.CreateQueue")) &&
+    json.QueueUrl
+  ) {
+    record("sqs", request.QueueName, json.QueueUrl);
+  }
+  if (process.env.COUNT_WRITES) {
+    appendFileSync("writes", ".");
+    if (readFileSync("writes").length === Number(process.env.FAIL_WRITE)) {
+      writeFileSync("failed", "");
+      process.exit(2);
+    }
+  }
+  if (json.success && path.endsWith("/versions") && process.env.DROP_UPLOAD) {
+    writeFileSync("lost-upload", value.id, { flag: "wx" });
+    process.exit(52);
+  }
+}
+process.stdout.write(reply.stdout);

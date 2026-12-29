@@ -242,6 +242,44 @@ that is a lock another run holds.
 Delete a repository in the Cloudflare registry with
 `wrangler containers images delete`.
 
+### Blood CLI on Cloudflare and AWS
+
+After the build, use Node 26, Blood 0.0.23 and curl 8.3 or later. These
+tests have a separate Vitest configuration. Rehearse them before using an
+account. Both commands below use local fakes and workerd, even when the shell
+has provider credentials.
+
+```sh
+NOTATION_BLOOD_E2E=dry pnpm exec vitest run --config vitest.blood-live.config.ts
+NOTATION_BLOOD_E2E=dry pnpm exec vitest run --config vitest.blood-live.config.ts --tags-filter slow
+```
+
+The dry run prints creates and deletes with simulated IDs. The slow rehearsal
+repeats the cases with provider refusals, interrupted writes and failed test
+steps. Each repetition uses a new prefix. The normal Blood suite also runs
+the dry run.
+
+The following commands **use real accounts**. Run just a named test with
+`-t secrets`, `-t pipeline`, `-t SQS` or, on the slow command, `-t coordinator`.
+
+```sh
+NOTATION_BLOOD_E2E=live pnpm exec vitest run --config vitest.blood-live.config.ts
+NOTATION_BLOOD_E2E=live pnpm exec vitest run --config vitest.blood-live.config.ts --tags-filter slow
+```
+
+Use the provider variables above. Cloudflare needs Workers Scripts, D1,
+Queues and Workflows access and a workers.dev subdomain. AWS needs the SQS
+permissions in the test policy. The tests publish temporary Workers, replace
+an empty D1 database and replace a pair of SQS queues with FIFO queues. They
+send no messages and start no workflow instances. The coordinator test waits
+a minute for a lease to expire.
+
+Each test prints its prefix and project directory. It uses a separate Worker
+name for each coordinator and never runs concurrent installs. If cleanup
+fails, check `created.jsonl` in the retained project against the provider
+before deleting anything. A lost create response can leave a resource out of
+that file. Prefix matches alone do not establish ownership.
+
 ## Publishing Packages
 
 Create a changeset, when a change should result in a version bump:

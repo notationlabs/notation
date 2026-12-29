@@ -20,7 +20,7 @@ export type StateObject = {
   /** Moves the clock of the object forward. */
   advance(milliseconds: number): Promise<void>;
   /** Adds rows from the `stores` table of another object. */
-  seed(rows: unknown[]): Promise<void>;
+  seed(rows: unknown[], deployment?: string): Promise<void>;
 };
 
 /** Notation's state coordinator in a local workerd. */
@@ -67,14 +67,14 @@ export class Coordinator {
     await rm(this.#directory, { recursive: true, force: true });
   }
 
-  async createObject(): Promise<StateObject> {
+  async createObject(deployment = "inventory:dev"): Promise<StateObject> {
     const name = `project-${++this.#objects}`;
     const namespace = await this.#worker.getDurableObjectNamespace("STATE_DO");
     const id = namespace.idFromName(name);
     const object = namespace.get(id) as unknown as StateObject;
     const { host } = await this.#worker.ready;
     // The first call makes the database.
-    await object.seed([]);
+    await object.seed([], deployment);
     const [file] = globSync(`**/${id}.sqlite`, { cwd: this.#directory });
     return {
       url: `ws://${host}/${name}`,

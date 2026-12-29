@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 
 export type CloudRequest = {
   /** The call, such as `sqs CreateQueue` or `POST /queues`. */
@@ -34,12 +35,15 @@ type Version = {
     name: string;
     service?: string;
     queue_name?: string;
+    namespace_id?: string;
+    class_name?: string;
     text?: string;
   }[];
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
 };
 type Worker = {
+  id: string;
   name: string;
   logpush: boolean;
   version?: Version;
@@ -47,6 +51,8 @@ type Worker = {
   subdomain?: { enabled: boolean; previews_enabled: boolean };
 };
 type Workflow = {
+  id: string;
+  versions: { id: string }[];
   script_name: string;
   class_name: string;
   schedules?: { cron: string }[];
@@ -64,9 +70,10 @@ type Consumer = {
 type Token = { name: string; policies: unknown[]; value: string };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
 
-function publicVersion(version: Version) {
+function publicVersion(version: Version, includeModules = false) {
   return result({
     ...version,
+    modules: includeModules ? version.modules : undefined,
     bindings: version.bindings.map((binding) =>
       binding.type === "secret_text"
         ? { name: binding.name, type: binding.type }
@@ -97,8 +104,10 @@ const awsError = (type: string, message: string) =>
  */
 export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
+  readonly deletedQueueUrls: string[] = [];
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
+  readonly versions = new Map<string, Version[]>();
   readonly workerSecrets = new Map<string, Map<string, string>>();
   readonly workflows = new Map<string, Workflow>();
   readonly indexes = new Map<string, { name: string }>();
@@ -196,6 +205,8 @@ export class FakeCloud {
       sqs: other.sqs,
       buses: other.buses,
       workers: other.workers,
+      versions: other.versions,
+      workerSecrets: other.workerSecrets,
       workflows: other.workflows,
       indexes: other.indexes,
       artifacts: other.artifacts,
@@ -211,6 +222,10 @@ export class FakeCloud {
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
     for (const name of from.buses) this.buses.add(name);
     for (const [id, item] of from.workers) this.workers.set(id, item);
+    for (const [id, item] of from.versions) this.versions.set(id, item);
+    for (const [id, item] of from.workerSecrets) {
+      this.workerSecrets.set(id, item);
+    }
     for (const [id, item] of from.workflows) this.workflows.set(id, item);
     for (const [id, item] of from.indexes) this.indexes.set(id, item);
     for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
@@ -325,9 +340,25 @@ export class FakeCloud {
       );
     const address = (name: string) =>
       `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
+    if (target === "ListQueues") {
+      return json({
+        QueueUrls: [...this.sqs.keys()].filter((url) =>
+          url
+            .split("/")
+            .at(-1)!
+            .startsWith(input.QueueNamePrefix ?? ""),
+        ),
+      });
+    }
     if (target === "CreateQueue") {
       const url = address(input.QueueName);
-      if (this.sqs.has(url)) {
+      const existing = this.sqs.get(url);
+      if (existing) {
+        // SQS returns the existing URL on an identical create. Both engines
+        // must check GetQueueUrl before claiming it.
+        if (isDeepStrictEqual(existing, input.Attributes ?? {})) {
+          return json({ QueueUrl: url });
+        }
         return awsError(
           "com.amazonaws.sqs#QueueNameExists",
           "A queue already exists with the same name and a different value.",
@@ -359,6 +390,7 @@ export class FakeCloud {
         Object.assign(attributes, input.Attributes);
         return json({});
       case "DeleteQueue":
+        this.deletedQueueUrls.push(input.QueueUrl);
         this.sqs.delete(input.QueueUrl);
         return json({});
     }
@@ -409,6 +441,9 @@ export class FakeCloud {
     if (parts[0] === "workers") {
       return this.#workerCall(method, parts.slice(1), query, input);
     }
+    if (path === "/workflows" && method === "GET") {
+      return result([...this.workflows.keys()].map((name) => ({ name })));
+    }
     if (parts[0] === "workflows" && parts[1]) {
       const name = parts[1];
       if (method === "PUT") {
@@ -421,9 +456,21 @@ export class FakeCloud {
           );
         }
         // The workflow keeps running this version until the next PUT.
-        this.workflows.set(name, { ...input, scriptVersion: version.id });
+        const old = this.workflows.get(name);
+        const id = old?.id ?? `flow-${++this.#ids}`;
+        const versions = [
+          { id: `revision-${++this.#ids}` },
+          ...(old?.versions ?? []),
+        ];
+        this.workflows.set(name, {
+          ...input,
+          id,
+          versions,
+          scriptVersion: version.id,
+        });
         return result({
           name,
+          id,
           script_name: input.script_name,
           class_name: input.class_name,
         });
@@ -441,9 +488,11 @@ export class FakeCloud {
         return result({ status: "ok", success: true });
       }
       if (method === "GET") {
+        if (parts[2] === "versions") return result(flow.versions);
         const { script_name, class_name, schedules } = flow;
         return result({
           name,
+          id: flow.id,
           script_name,
           class_name,
           schedules: schedules?.length
@@ -504,6 +553,13 @@ export class FakeCloud {
     if (parts[0] === "tokens") {
       return this.#tokenCall(method, parts.slice(1), input);
     }
+    if (path === "/d1/database" && method === "GET") {
+      return result(
+        [...this.databases.values()].filter((db) =>
+          db.name.includes(query.get("name") ?? ""),
+        ),
+      );
+    }
     if (path.startsWith("/d1/database")) {
       return this.#databaseCall(method, parts[2], input);
     }
@@ -553,6 +609,26 @@ export class FakeCloud {
     query: URLSearchParams,
     input: any,
   ): Reply | undefined {
+    if (api === "scripts" && !name && method === "GET") {
+      return result([...this.workers.keys()].map((id) => ({ id })));
+    }
+    if (
+      api === "durable_objects" &&
+      name === "namespaces" &&
+      method === "GET"
+    ) {
+      return result(
+        [...this.workers.values()].flatMap((worker) =>
+          (worker.version?.bindings ?? [])
+            .filter((b) => b.type === "durable_object_namespace")
+            .map((b) => ({
+              id: b.namespace_id,
+              script: worker.name,
+              class: b.class_name,
+            })),
+        ),
+      );
+    }
     if (api === "subdomain" && method === "GET") {
       return result({ subdomain: "team" });
     }
@@ -567,11 +643,13 @@ export class FakeCloud {
           `A Worker with the name '${input.name}' already exists. Choose a different name.`,
         );
       }
+      const id = `worker-${++this.#ids}`;
       this.workers.set(input.name, {
+        id,
         subdomain: { enabled: false, previews_enabled: true },
         ...input,
       });
-      return result(input);
+      return result({ ...input, id });
     }
     if (!name) return undefined;
     const worker = this.workers.get(name);
@@ -591,11 +669,20 @@ export class FakeCloud {
       });
     }
     if (api === "workers" && part === "versions") {
+      // A new deployment leaves the older versions addressable. Code is
+      // returned only when the caller asks for the modules.
+      const history = this.versions.get(name) ?? [];
       if (method === "GET" && !id) {
-        return result(version ? [{ id: version.id }] : []);
+        return result(history.map(({ id }) => ({ id })));
       }
-      if (method === "GET" && id && id === version?.id) {
-        return publicVersion(version);
+      if (method === "GET" && id) {
+        const found = history.find((item) => item.id === id);
+        return found
+          ? publicVersion(
+              found,
+              query.get("include")?.split(",").includes("modules"),
+            )
+          : cloudflareError(404, 10071, "Version not found");
       }
       if (method === "POST" && !id && query.get("deploy") === "true") {
         for (const binding of input.bindings) {
@@ -644,6 +731,7 @@ export class FakeCloud {
           delete binding.version_id;
         }
         worker.version = { ...input, id: `version-${++this.#ids}` };
+        this.versions.set(name, [worker.version!, ...history]);
         this.workerSecrets.set(worker.version!.id, secrets);
         return publicVersion(worker.version!);
       }
@@ -683,6 +771,10 @@ export class FakeCloud {
           `Cannot delete service '${name}' because it is still referenced by service bindings in Workers '${incoming.map((w) => w.service).join(", ")}'. Please remove bindings pointing to it and try again.`,
         );
       }
+      for (const item of this.versions.get(name) ?? []) {
+        this.workerSecrets.delete(item.id);
+      }
+      this.versions.delete(name);
       this.workers.delete(name);
       return json({ success: true });
     }
@@ -906,7 +998,10 @@ export class FakeCloud {
       },
     };
     this.consumers.set(queueId, consumer);
-    return result(consumer);
+    // Blueprint observations T5 and T6 distinguish the write response
+    // from GET. PUT echoes even a script change that did not take effect.
+    const { script, ...stored } = consumer;
+    return result({ ...stored, script_name: input.script_name });
   }
 
   #queueCall(
@@ -933,7 +1028,11 @@ export class FakeCloud {
       if (method === "GET") {
         return result(
           [...this.queues]
-            .filter(([, q]) => q.queue_name === query.get("name"))
+            .filter(
+              ([, q]) =>
+                !query.has("name") ||
+                query.getAll("name").includes(q.queue_name),
+            )
             .map(([id, q]) => show(id, q)),
         );
       }

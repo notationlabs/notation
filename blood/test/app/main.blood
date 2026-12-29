@@ -11,7 +11,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.N
         typescript_cli: std.sys.Env.var("NOTATION_TYPESCRIPT_CLI") ?? "",
         state: if edits.contains("managed") {
             .Some(notation.SharedState {
-                name: "inventory-state", url: setting(edits, "url") ?? "", token: state_token(edits),
+                name: setting(edits, "store") ?? "inventory-state", url: setting(edits, "url") ?? "", token: state_token(edits),
             })
         } else if edits.contains("shared") {
             .Some(notation.SharedState { url: "https://state.fake", token: state_token(edits) })
@@ -55,6 +55,26 @@ priv fn has(edits: Vec<str>, part: str) -> bool {
 
 priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.Infra } {
     if edits.contains("only-store") { return }
+    if edits.contains("checkpoint") {
+        notation.file("checkpoint", "checkpoint.txt")
+        return
+    }
+    if edits.contains("pipeline") {
+        let db = notation.cloudflare.d1_database(
+            id: "database:orders", name: setting(edits, "database") ?? "inventory-orders",
+            read_replication_mode: if edits.contains("replicas") { .Some(.Auto) } else { .None },
+        )
+        let jobs = notation.cloudflare.queue(id: "queue:jobs", name: setting(edits, "name") ?? "inventory-jobs")
+        let report = notation.cloudflare.workflow(id: "report", class_name: "Report")
+        let processor = notation.cloudflare.worker("processor", .File("processor.mjs"), .{
+            compatibility_date: std.time.Date { year: 2026, month: 10, day: 12 },
+            url: false, bindings: [("ORDERS", .D1(db)), ("REPORT", .Workflow(report))],
+        })
+        let _ = jobs.consumer("consumer:jobs", .{
+            target: .Worker(processor.script_name()), batch_size: .Some(number(edits, "batch", 5)),
+        })
+        return
+    }
     if edits.contains("bound") {
         let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
         let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
