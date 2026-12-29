@@ -154,6 +154,56 @@ priv fn entries(map: Map<str, std.json.Value>) -> Vec<(str, std.json.Value)> {
     out
 }
 
+/// What a job knows when it starts.
+priv struct Before {
+    priv record: Option<Record> = .None
+    /// What the cloud returned, if an earlier deploy had left a read to finish.
+    priv observed: Option<Observation> = .None
+    /// The instances that the params can refer to.
+    priv known: Map<str, notation.Instance> = Map.new()
+}
+
+priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails { EngineError } {
+    let before = Before {}
+    if State.record(resource.id)? is .Some(found) {
+        let record = found.clone()
+        if record.needs_read {
+            let (read, observation) = finish_read(record, true)?
+            before.observed = move observation
+            record = move read
+        }
+        before.known.insert(resource.id.clone(), record.instance())
+        before.record = .Some(move record)
+    }
+    for record in referenced(resource)? {
+        if record.id != resource.id {
+            before.known.insert(record.id.clone(), record.instance())
+        }
+    }
+    before
+}
+
+/// The records that the params of a resource can refer to.
+priv fn referenced(resource: notation.Resource) -> Vec<Record> needs { FrontEnd, State } fails { EngineError } {
+    if FrontEnd.dynamic_refs(resource) {
+        return State.records()?
+    }
+    let ids: Set<str> = Set.new()
+    for id in resource.depends_on {
+        let _ = ids.insert(id.clone())
+    }
+    for ref in resource.refs(false) {
+        let _ = ids.insert(ref.resource.clone())
+    }
+    let out: Vec<Record> = []
+    for id in ids.items_view() {
+        if State.record(id)? is .Some(record) {
+            out.push(move record)
+        }
+    }
+    out
+}
+
 /// Returns true if the step made a new instance.
 priv fn apply(
     resource: notation.Resource,
@@ -164,46 +214,9 @@ priv fn apply(
     just_created: bool,
 ) -> bool needs { Tools } fails { EngineError, PlanError } {
     let placeholder = !evaluation.exclude.is_empty()
-    let known: Map<str, notation.Instance> = Map.new()
-    let previous: Option<Record> = .None
-    let observed: Option<Observation> = .None
-    if FrontEnd.dynamic_refs(resource) {
-        let records = State.records()?
-        previous = record_of(records, resource.id)
-        for record in records {
-            if record.id == resource.id && record.needs_read {
-                let (read, observation) = finish_read(record, true)?
-                observed = move observation
-                known.insert(record.id.clone(), read.instance())
-                previous = .Some(move read)
-            } else {
-                known.insert(record.id.clone(), record.instance())
-            }
-        }
-    } else {
-        previous = State.record(resource.id)?
-        if previous is .Some(record) {
-            if record.needs_read {
-                let (read, observation) = finish_read(record, true)?
-                observed = move observation
-                known.insert(resource.id.clone(), read.instance())
-                previous = .Some(move read)
-            } else {
-                known.insert(resource.id.clone(), record.instance())
-            }
-        }
-        for dep in resource.depends_on {
-            if !known.contains(dep) && State.record(dep)? is .Some(record) {
-                known.insert(dep.clone(), record.instance())
-            }
-        }
-        for ref in resource.refs(false) {
-            if !known.contains(ref.resource) && State.record(ref.resource)? is .Some(record) {
-                known.insert(ref.resource.clone(), record.instance())
-            }
-        }
-    }
-    let inputs = FrontEnd.params(resource, known, evaluation)?
+    let before = read_before(resource)?
+    let previous = before.record
+    let inputs = FrontEnd.params(resource, before.known, evaluation)?
     let raw = inputs.params
     let config = inputs.config
     let params = raw.clone()
@@ -244,7 +257,7 @@ priv fn apply(
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
             detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
-            observed: observed.clone(),
+            observed: before.observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
         if record.needs_read {
