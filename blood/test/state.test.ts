@@ -127,7 +127,7 @@ describe.concurrent("a damaged store", () => {
       const { code, stderr } = await project.run(commands[1]!, {
         env: { NOTATION_DATABASE_PATH: file },
       });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toContain("locked/state.db");
       expect(project.cloud.writes).toEqual([]);
     },
