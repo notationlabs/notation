@@ -290,7 +290,7 @@ priv fn needs_packages(records: Vec<Record>) -> bool {
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    Sources,
+    Sources, std.sys.Env,
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
@@ -310,6 +310,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
             if !run_with_credentials(request, wanted, can_load)? { return }
             Progress.line("Another command has just added a resource from an installed package. Starting again with that package.\n")
         }
+        require_typescript(wanted.typescript_cli, "Loading TypeScript provider classes for resources in state")?
     }
     let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
     let writes = request.command is .Deploy | .Watch | .Destroy
@@ -484,7 +485,7 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
 /// The provider classes of a TypeScript app come from the app itself.
 priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript: bool) needs {
     Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, State, Progress,
-    std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
     if typescript {
         provide { Cloud.Providers(true) } { run(request, wanted)? }
@@ -493,13 +494,51 @@ priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript
     }
 }
 
+priv fn Request.build_mode(request: Request) -> BuildMode {
+    if request.reuse {
+        .Reuse
+    } else if request.command is .Compile | .Graph || (request.live && request.command is .Plan | .Deploy | .Watch) {
+        .Compile
+    } else {
+        .Inspect
+    }
+}
+
+// Check the selected tools before watch starts waiting for edits. An edit
+// cannot put Node.js on the watcher's PATH.
+priv fn blood_declarations(request: Request) -> notation.Manifest needs {
+    FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
+} fails { EngineError, CliError } {
+    let wanted = declared()?
+    resolve_worker_bindings(mut wanted)?
+    let cli = wanted.typescript_cli
+    if request.command is .Dashboard && !wanted.stateless {
+        require_typescript(cli, "Opening the dashboard")?
+    }
+    if request.typescript.is_some() {
+        require_typescript(cli, "Using --engine typescript")?
+    }
+    if request.build_mode() != .Inspect && wanted.resources.find({ r => is_bundle(r.kind) }) is .Some(bundle) {
+        require_typescript(cli, "Building JavaScript bundle '${bundle.id}'")?
+    }
+    let providers = if wanted.stateless {
+        request.live && request.command is .Deploy | .Watch
+    } else {
+        request.command is .Graph || (request.live && request.command is .Plan | .Deploy | .Destroy | .Watch)
+    }
+    if providers && wanted.resources.find({ r => !r.provider.is_empty() }) is .Some(resource) {
+        require_typescript(cli, "Loading TypeScript provider '${resource.provider}' for '${resource.id}'")?
+    }
+    wanted
+}
+
 priv fn blood_app(request: Request) needs {
     std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
     } else {
-        once(request, declared()?, false)?
+        once(request, blood_declarations(request)?, false)?
     }
 }
 
@@ -521,14 +560,9 @@ priv fn start(request: Request) needs {
         run_tool(NOTATION_JS, provision)?
         return
     }
-    let mode: BuildMode = if request.reuse {
-        .Reuse
-    } else if request.command is .Compile | .Graph || (request.live && request.command is .Plan | .Deploy | .Watch) {
-        .Compile
-    } else {
-        .Inspect
-    }
+    let mode = request.build_mode()
     if ts {
+        require_typescript(NOTATION_JS, "Evaluating TypeScript config '$config'")?
         if request.command is .Graph {
             run_tool(NOTATION_JS, graph_args(stage, mode, config, false))?
             return

@@ -1,5 +1,24 @@
 namespace notation.cli
 
+// A package manager's launcher can exist even when its interpreter is
+// missing. Check both before a graph request can lose the child's error.
+priv fn require_typescript(program: str, feature: str) needs { std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let node = std.sys.which("node", .BinaryOnly).is_some()
+    let cli = std.sys.which(program, .AllowScripts).is_some()
+    if node && cli { return }
+    let message = "$feature requires Node.js 22.13 or newer and @notation/cli@$VERSION."
+    if !node {
+        message.push(" Install Node.js and put node on PATH.")
+    }
+    if !cli {
+        message.push(" In the app directory, run ${install_command("")} @notation/cli@$VERSION.")
+        if program != NOTATION_JS {
+            message.push(" Set typescript_cli to the installed executable.")
+        }
+    }
+    fail EngineError { message }
+}
+
 /// The inverse of FrontEnd.TypeScript. The TypeScript CLI collects this
 /// graph in the original provider classes and takes the deployment lock.
 priv fn run_typescript(

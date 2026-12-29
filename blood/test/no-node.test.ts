@@ -1,7 +1,7 @@
 import { existsSync, globSync } from "node:fs";
 import { cp, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, inject, test, vi } from "vitest";
 import { changes } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { nativePath } from "./helpers/native";
@@ -109,6 +109,20 @@ async function watch(project: Project, options: RunOptions, live: boolean) {
   }
 }
 
+async function needsNode(
+  project: Project,
+  options: RunOptions,
+  args: string[],
+  feature: string,
+) {
+  await using child = project.start(args, options);
+  const result = await child.done;
+  expect(result.code, result.stderr + result.stdout).toBe(1);
+  expect(result.stderr).toContain(feature);
+  expect(result.stderr).toContain("Install Node.js and put node on PATH");
+  expect(result.stderr).toContain("npm install @notation/cli@");
+}
+
 async function liveDeployment(project: Project, options: RunOptions) {
   const run = (...args: string[]) => project.ok(args, options);
   const plan = async (...args: string[]): Promise<PlanNode[]> =>
@@ -197,6 +211,17 @@ test.each(["local", "shared"])(
       /^https:\/\/mermaid.live\/view#pako:/,
     );
 
+    await needsNode(project, options, ["dashboard"], "dashboard");
+    await needsNode(project, options, ["dashboard", "--live"], "dashboard");
+    for (const command of ["plan", "deploy", "destroy", "watch"]) {
+      await needsNode(
+        project,
+        options,
+        [command, "--live", "--engine", "typescript"],
+        "--engine typescript",
+      );
+    }
+
     await run("plan", "--pretty");
     await run("deploy", "--json");
     await watch(project, options, false);
@@ -210,3 +235,74 @@ test.each(["local", "shared"])(
   },
   180_000,
 );
+
+test("the CLI explains which features need Node.js", async () => {
+  await using project = await Project.empty();
+  const options = await setup(project);
+  await writeApp(
+    project,
+    'let _ = notation.bundle(id: "prices", entry: "prices.ts", platform: .Node)',
+  );
+  await needsNode(
+    project,
+    options,
+    ["compile"],
+    "JavaScript bundle 'bundle:prices'",
+  );
+  await writeApp(
+    project,
+    `let hooks = notation.ResourceType { provider: "webhooks/resources", kind: "webhooks/Hook" }
+        let _ = hooks.declare("hook", Map.new<str, str>())`,
+  );
+  await needsNode(
+    project,
+    options,
+    ["graph"],
+    "TypeScript provider 'webhooks/resources'",
+  );
+  await needsNode(
+    project,
+    options,
+    ["plan", "--live"],
+    "TypeScript provider 'webhooks/resources'",
+  );
+  await needsNode(
+    project,
+    options,
+    ["watch", "--live"],
+    "TypeScript provider 'webhooks/resources'",
+  );
+  await writeApp(
+    project,
+    `let hooks = notation.StatelessType { provider: "webhooks/stateless", kind: "webhooks/Hook", driver: "Hook" }
+        let _ = hooks.declare("hook", Map.new<str, str>())`,
+    "stateless: true",
+  );
+  await needsNode(
+    project,
+    options,
+    ["deploy", "--live"],
+    "TypeScript provider 'webhooks/stateless'",
+  );
+  await writeApp(
+    project,
+    `let flow = notation.cloudflare.workflow(id: "report", class_name: "Report")
+        let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{
+            compatibility_date: .{ year: 2026, month: 10, day: 12 },
+            bindings: [("REPORT", .Workflow(flow))],
+        })`,
+  );
+  await needsNode(project, options, ["graph"], "JavaScript exports");
+  await writeApp(
+    project,
+    "",
+    `typescript_cli: ${JSON.stringify(inject("typescriptCli"))}`,
+  );
+  const installed = await project.run(["dashboard"], options);
+  expect(installed.code).toBe(1);
+  expect(installed.stderr).toContain("put node on PATH");
+  expect(installed.stderr).not.toContain("npm install");
+  await project.write("notation.config.ts", "");
+  await needsNode(project, options, ["compile"], "notation.config.ts");
+  expect(project.cloud.requests).toEqual([]);
+}, 120_000);
