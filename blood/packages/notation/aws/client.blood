@@ -99,8 +99,7 @@ pub layer Client.Curl(move config: Settings): Client needs { notation.Lock, std.
 
 /// What `curl` got back. Its last line has the status and the error's name.
 priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notation.Fault } {
-    let end = output.stdout.rfind("\n") ?? 0
-    let last = output.stdout[end..output.stdout.len()].trim()
+    let (body, last) = notation.split_last_line(output.stdout)
     let words = last.split(" ")
     let status = std.num.parse_u64(words[0]) ?? 0
     let reason = output.stderr.trim()
@@ -117,7 +116,7 @@ priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notatio
         status,
         // The name can have more after it, as in `NotFound:http://...`.
         error: if words.len() > 1 { words[1].split(":")[0].clone() } else { "" },
-        body: output.stdout[0..end].clone(),
+        body: move body,
     }
 }
 

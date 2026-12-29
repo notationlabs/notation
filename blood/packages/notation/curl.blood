@@ -9,6 +9,12 @@ pub fn run_curl(
     piped("curl", move args, input, move env)?
 }
 
+/// The body, and the line that `curl --write-out` adds after it.
+pub fn split_last_line(text: str) -> (str, str) {
+    let end = text.rfind("\n") ?? 0
+    (text[0..end].clone(), text[end..text.len()].trim())
+}
+
 /// Pass a request or a registry password outside the argument list.
 pub fn piped(
     program: str, move args: Vec<str>, input: str,

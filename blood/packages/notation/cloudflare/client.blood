@@ -70,12 +70,12 @@ pub layer Client.Curl(token: bool): Client needs { notation.Lock, std.sys.Proces
             // The connection can also break in the middle of an answer.
             _ => fail .Unknown("Cloudflare didn't answer: $reason"),
         }
-        let end = output.stdout.rfind("\n") ?? 0
-        let words = output.stdout[end..output.stdout.len()].trim().split(" ")
+        let (body, last) = notation.split_last_line(output.stdout)
+        let words = last.split(" ")
         Answer {
             status: std.num.parse_u64(words[0]) ?? 0,
             retry_after: if words.len() > 1 { (try std.num.parse_u64(words[1])).ok() } else { .None },
-            body: output.stdout[0..end].clone(),
+            body: move body,
         }
     }
 

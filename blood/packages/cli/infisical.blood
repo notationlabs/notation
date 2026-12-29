@@ -40,9 +40,9 @@ priv fn inf_request(
     let failed = EngineError { message: "Notation could not $operation. Check that curl is installed, the service is reachable and the configured domain is correct." }
     let response = notation.run_curl(move args, input, .Some(move vars)) ?? fail failed
     if !(response.status is .Code(0)) { fail failed }
-    let end = response.stdout.rfind("\n") ?? fail failed
-    let status = std.num.parse_u64(response.stdout[end + 1..response.stdout.len()]) ?? fail failed
-    let data = std.json.Value.parse(response.stdout[0..end]) ?? .Null
+    let (text, last) = notation.split_last_line(response.stdout)
+    let status = std.num.parse_u64(last) ?? fail failed
+    let data = std.json.Value.parse(text) ?? .Null
     if status == 404 && !lookup.is_empty() {
         let detail = notation.at(data, "message").as_str() ?? ""
         if detail == "Secret not found" || detail == "Secret with name '$lookup' not found" { return .Null }
