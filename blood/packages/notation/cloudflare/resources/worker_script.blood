@@ -368,9 +368,20 @@ pub fn create(
 
 /// Reads the settings of the Worker, and what the version that serves its
 /// traffic has. It leaves out the code and the bindings, as TypeScript does.
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
-    let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i, "workers")? })?
-    let id = serving(deployments(i)?)
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
+    let request = notation.cloudflare.Call { path: path(i, "workers")? }
+    let (settings, rollout) = all {
+        try notation.cloudflare.api(request),
+        try deployments(i),
+    }
+    let worker = match settings {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
+    }
+    let id = match rollout {
+        .Ok(list) => serving(list),
+        .Err(fault) => fail fault,
+    }
     // A create that failed halfway leaves a Worker with no version. Its date is
     // `null`, which isn't what the code has, so a deploy updates it.
     let version = if id.is_empty() { std.json.Value.Null } else { version(i, id)? }

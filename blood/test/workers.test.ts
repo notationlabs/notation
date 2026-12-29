@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { changes, engines, expectSettled, using } from "./helpers/checks";
 import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
@@ -21,6 +21,32 @@ function script(project: Project, id: string) {
   ]);
   return worker;
 }
+
+test("a plan reads independent Worker settings together", async () => {
+  await using project = await Project.create();
+  const { cloud } = project;
+  const app = "workers subdomain";
+  await project.write("api.mjs", handler);
+  await project.deploy(app);
+  // The script needs settings and deployments, then the serving version.
+  // The route needs settings and the account subdomain.
+  for (const at of [0, 3]) {
+    cloud.resetRequests();
+    const stalled = cloud.stall(at);
+    const plan = project.plan(app);
+    try {
+      await vi.waitFor(
+        () => expect(cloud.requests.length).toBeGreaterThan(at + 1),
+        { timeout: 5000 },
+      );
+    } finally {
+      stalled.resume();
+    }
+    expect(changes(await plan)).toEqual([]);
+    expect(cloud.requests).toHaveLength(5);
+    expect(cloud.writes).toEqual([]);
+  }
+});
 
 test.each(engines)(
   "switch engines after binding D1, Vectorize and Artifacts with %s",
