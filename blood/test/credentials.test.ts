@@ -471,7 +471,7 @@ test.each(engines)(
     const path = join(project.dir, ".env");
     await writeFile(path, 'TOKEN="a # token"\r\n');
     const other = engine === "typescript" ? "blood" : "typescript";
-    for (const current of [engine, other]) {
+    for (const current of [engine, other] as const) {
       const result = await project.ok([...deploy, ...using(current)], {
         app,
         env: {
