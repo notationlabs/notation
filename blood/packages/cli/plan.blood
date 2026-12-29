@@ -431,7 +431,7 @@ priv fn finish_step(
             return
         },
         .Resource { node, kind, raw, before, replacing } => {
-            (node.clone(), kind.clone(), raw.clone(), before.clone(), replacing.clone())
+            (node.clone(), kind.clone(), raw.clone(), before.clone(), replacing)
         },
     }
     let previous = state.records_by_id.get_cloned(step.id)
@@ -477,7 +477,7 @@ priv fn finish_step(
                             }
                             continue
                         }
-                        if state.removed.get_cloned(other.id) is .Some(first)
+                        if state.removed.get_view(other.id) is .Some(first)
                             && (state.certain.contains(first) || !state.certain.contains(node.id)) {
                             continue
                         }

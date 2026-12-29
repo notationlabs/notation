@@ -328,6 +328,7 @@ test "plan reads independent resources at the same time and waits for dependenci
     }
 }
 
+@derive(Copy)
 priv struct SubdomainCounter {
     priv calls: u64 = 0
     priv fail_first: bool = true
