@@ -1,0 +1,34 @@
+{
+  "rows": [
+    {
+      "instance_id": "01a2bf74-e838-72bc-9dba-9100b78396b9",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:archive",
+      "version": 3,
+      "state": {
+        "config": {
+          "sourceFilePath": "sample.py"
+        },
+        "dependsOn": [],
+        "group": null,
+        "id": "archive",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:39.712Z",
+        "output": {
+          "filePath": "sample.py.zip",
+          "fileSha256": "Gb2Tr3RZEOlqsWxuQrstxz6n+Py45iT8YY6ZskLh6Rk=",
+          "sourceFilePath": "sample.py",
+          "sourceSha256": "c2d6e9060cbe8dee44279258cc8677d7a20ec16eeeccfedd09b840283efd3685"
+        },
+        "params": {
+          "filePath": "sample.py.zip",
+          "sourceFilePath": "sample.py",
+          "sourceSha256": "c2d6e9060cbe8dee44279258cc8677d7a20ec16eeeccfedd09b840283efd3685"
+        },
+        "provider": "@notation/std/resources",
+        "type": "std/fs/Zip"
+      }
+    }
+  ],
+  "zip": "UEsDBBQAAAAIAAAAAAAFZnsxCwAAAAkAAAAJAAAAc2FtcGxlLnB5KyjKzCvRMDHSBABQSwECFAAUAAAACAAAAAAABWZ7MQsAAAAJAAAACQAAAAAAAAAAAAAAAAAAAAAAc2FtcGxlLnB5UEsFBgAAAAABAAEANwAAADIAAAAAAA=="
+}
