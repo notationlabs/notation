@@ -49,7 +49,7 @@ function percentEncodedLength(key: string): number {
       length += 3 * utf8Bytes;
     } else if (code < 0x20 || code === 0x7f || ENCODED_ASCII.has(char)) {
       // A control character counts as 3, as the blueprint
-      // `cloudflare/kv/value` 1.2.0 records. A NUL, a LF and a CR also count
+      // `cloudflare/kv/value` 1.3.3 records. A NUL, a LF and a CR also count
       // as 3 here, but Cloudflare refuses them, and so does the key's check.
       length += 3;
     } else {
@@ -132,8 +132,8 @@ export const textEncoding: KVEncoding<string> = {
   decode: (text) => text,
 };
 
-// With the default of 30 attempts, a write waits up to about 60 seconds, the
-// time that Cloudflare gives for a write to reach every location.
+// With the default of 30 attempts, a write waits up to about 60 seconds.
+// Cloudflare documents that a change can take that long, or longer, to show.
 export const WRITE_CHECK_INTERVAL_MS = 2_000;
 
 const KEY_NOT_FOUND = "10009";
@@ -300,8 +300,8 @@ export function kvOperations<V>(className: string, encoding: KVEncoding<V>) {
         await confirmWrite(className, params, text, mapToCreatedError);
       } catch (error) {
         if (!(error instanceof NamespaceNotFound)) throw error;
-        // The blueprint `cloudflare/kv/value` 1.2.0 records that a new
-        // namespace can refuse the key calls with 404 10013 for about 20
+        // The blueprint `cloudflare/kv/value` 1.3.3 records that a new
+        // namespace can refuse the key calls with 404 10013 for about 21
         // seconds after its create, in a soak of 960 namespaces. A retry
         // every 2 seconds, with the reconciler's default of 30 attempts,
         // waits about a minute, which covers it.
