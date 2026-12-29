@@ -76,7 +76,7 @@ priv fn invoke(request: ProviderCall) -> ProviderReply needs { Provider, State }
             fail .Refused(message)
         },
     }
-    provider_reply(request.instance.id, from_durable(answer))?
+    provider_reply(request.instance.id, answer)?
 }
 
 priv fn provider_reply(id: str, answer: std.json.Value) -> ProviderReply fails { notation.Fault } {
@@ -113,7 +113,20 @@ pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progre
     fn from_graph() -> bool { declared }
 
     fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
-        from_durable(run_operation(request)?)
+        let answer = run_operation(request)?
+        // These replies carry the app's outputs, including undefined fields.
+        let op = notation.at(request, "op").as_str() ?? ""
+        if op == "observe" { return answer }
+        if op == "change" {
+            // Node prepares the diff for display before the codec quotes
+            // literal objects. Only the observed values go back to Node.
+            let fields = notation.members(answer)
+            if fields.remove("diff") is .Some(diff) {
+                fields.insert("diff", plain(diff))
+            }
+            return notation.value(fields)
+        }
+        from_durable(answer)
     }
 
     fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> {
