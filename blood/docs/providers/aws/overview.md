@@ -21,7 +21,7 @@ Offline commands such as `notation compile`, `notation plan`, and `sim` do not c
 - **Environment variables** – Exporting `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus optional `AWS_SESSION_TOKEN` for temporary credentials, authenticates directly without the AWS CLI.
 - **Default AWS CLI credentials** – When neither `AWS_PROFILE` nor environment keys are set, Deploy asks the AWS CLI for its default credential source.
 
-The native AWS client signs requests with `curl`, so your environment needs a `curl` build with `--aws-sigv4` and `--variable` support. Deploy caches profile sessions in memory and refreshes temporary credentials within five minutes of expiration.
+The native AWS client signs requests with `curl`, so your environment needs curl 8.3.0 or newer with `--aws-sigv4` and `--variable` support. Deploy caches profile sessions in memory and refreshes temporary credentials within five minutes of expiration.
 
 ## AWS region
 

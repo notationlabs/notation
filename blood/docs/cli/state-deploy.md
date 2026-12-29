@@ -5,7 +5,7 @@ Notation Deploy uses `notation state deploy --live` to provision or upgrade the 
 ## Before you start
 
 - Configure `state` with `notation.SharedState` using a non-empty Worker `name` and an explicit token source.
-- Install the Blood CLI and `curl`. Only TypeScript configurations need the [Node.js packages](./overview.md#nodejs-companion-features) to deploy state.
+- Install the Blood CLI and curl 8.3.0 or newer. Only TypeScript configurations need the [Node.js packages](./overview.md#nodejs-companion-features) to deploy state.
 - Set [Cloudflare credentials](../providers/cloudflare/overview.md) for the store account and verify the account has a `workers.dev` subdomain.
 - Keep the token private – anyone with the token can access deployments on that coordinator.
 

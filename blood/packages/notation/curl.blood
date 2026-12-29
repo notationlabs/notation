@@ -6,7 +6,14 @@ pub fn run_curl(
     input: str,
     move env: Option<Vec<str>> = .None,
 ) -> std.sys.Output needs { std.sys.Process } fails { notation.Fault } {
-    piped("curl", move args, input, move env)?
+    let output = piped("curl", move args, input, move env)?
+    // An older curl rejects these options before sending the request.
+    // Retrying a state write with the same executable cannot help.
+    if output.status is .Code(2) && (output.stderr.contains("--variable") || output.stderr.contains("--expand-")
+        || output.stderr.contains("--aws-sigv4") || output.stderr.contains("--json")) {
+        fail .Refused("This curl rejected a required option. Install curl 8.3.0 or newer with HTTPS support and put it first on PATH.")
+    }
+    output
 }
 
 /// The body, and the line that `curl --write-out` adds after it.
@@ -31,7 +38,7 @@ pub fn piped(
     }, std.sys.SpawnOptions.piped()) catch {
         std.sys.IoError { .. } => fail .Refused("could not run $program"),
     }
-    let written = (try child.write_all(std.bytes.of_str(input))).is_ok()
+    let written = (try child.write_all(input)).is_ok()
     if !written {
         std.sys.IoChild.abort(move child)
         fail .Refused("could not give the request to $program")

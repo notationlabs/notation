@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { engines, expectSettled } from "./helpers/checks";
@@ -32,6 +32,22 @@ async function requests(
   }
   return counts;
 }
+
+test("an unsupported curl option stops the state request without retrying", async () => {
+  await using project = await Project.create(coordinator);
+  await project.write(
+    "curl",
+    '#!/bin/sh\necho "curl: option --variable: is unknown" >&2\nexit 2\n',
+  );
+  await chmod(join(project.dir, "curl"), 0o700);
+  const result = await project.run(["deploy", "--live", "--no-compile"], {
+    app: small,
+    env: { PATH: project.dir },
+  });
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("curl 8.3.0 or newer");
+  expect(project.shared!.proxy.posts).toEqual([]);
+});
 
 test("Blood sends few requests, and needs no TypeScript CLI", async () => {
   await using project = await Project.create(coordinator);

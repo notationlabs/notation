@@ -21,6 +21,8 @@ cd orders
 
 If your app has a [shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
 
+For shared state, AWS, Cloudflare and Infisical, install [curl 8.3.0 or newer](https://curl.se/docs/optionsall.html) with HTTPS support. Blood uses curl’s `--variable` and `--expand-*` options to keep credentials out of command arguments. You can compile a Blood app and package single files offline.
+
 ## Commands
 
 The native `notation` binary exposes these commands:

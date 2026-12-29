@@ -37,7 +37,7 @@ priv fn inf_request(
     args.push(url.clone())
     let input = if body.is_null() { "" } else { body.encode() }
     let operation = if lookup != "" { "read the secret" } else if body.is_null() { "request an OIDC token" } else if token.is_empty() { "sign in to Infisical" } else { "create the secret" }
-    let failed = EngineError { message: "Notation could not $operation. Check that curl is installed, the service is reachable and the configured domain is correct." }
+    let failed = EngineError { message: "Notation could not $operation. Check that curl 8.3.0 or newer is installed, the service is reachable and the configured domain is correct." }
     let response = notation.run_curl(move args, input, .Some(move vars)) ?? fail failed
     if !(response.status is .Code(0)) { fail failed }
     let (text, last) = notation.split_last_line(response.stdout)
