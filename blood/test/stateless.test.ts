@@ -225,7 +225,7 @@ test("identify a KV lookup error before creating a namespace", async () => {
   });
   expect(result.code).toBe(1);
   expect(result.stderr).toContain("KV namespace 'cache'");
-  expect(result.stderr).toContain("API token permissions");
+  expect(result.stderr).toContain("CLOUDFLARE_API_TOKEN");
   expect(result.stderr).toContain("permission denied");
   expect(project.cloud.writes).toEqual([]);
 });

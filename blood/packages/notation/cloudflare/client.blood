@@ -203,9 +203,10 @@ pub fn ask_page(call: Call) -> std.json.Value needs { Client } fails { Failure }
         let end = if code.is_empty() { "" } else { " ($code)" }
         if answer.status == 401 || answer.status == 403 {
             let detail = if code.is_empty() { "" } else { ", code $code" }
+            let said = if code.is_empty() { "" } else { " and said \"$reason\"" }
             fail Failure {
                 code,
-                fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail). Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
+                fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail)$said. Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
             }
         }
         let message = "${call.method} $place: $reason$end"
