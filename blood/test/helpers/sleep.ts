@@ -133,6 +133,15 @@ export async function sleepAt(
       const known = new Set(proxy.writes.filter((write) => write.result));
       proxy.route = deliver;
       await during(run, proxy.wake());
+      // The new owner can already have replaced the uploaded version. Let
+      // the old Blood CLI make every visibility check without the backoff.
+      if (
+        engine === "blood" &&
+        "occurrence" in point &&
+        point.name.endsWith("/versions")
+      ) {
+        await writeFile(clock + ".skip-sleeps", "");
+      }
       stall?.resume();
       const { code, stderr } = await run.done;
       return {
