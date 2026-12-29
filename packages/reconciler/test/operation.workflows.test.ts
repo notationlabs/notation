@@ -862,6 +862,7 @@ describe("operation workflows", () => {
       deleteResourceOperation(step, {
         resource: testResource,
         remove,
+        recordedParams: {},
         emit: collectLifecycle(events),
       }),
     );
@@ -895,6 +896,7 @@ describe("operation workflows", () => {
       deleteResourceOperation(step, {
         resource: testResource,
         remove,
+        recordedParams: {},
         emit: collectLifecycle(events),
       }),
     );
@@ -931,6 +933,7 @@ describe("operation workflows", () => {
         deleteResourceOperation(step, {
           resource: testResource,
           remove,
+          recordedParams: {},
           emit: toEmitStep(),
         }),
       ),

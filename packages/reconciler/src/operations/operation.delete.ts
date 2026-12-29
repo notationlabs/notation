@@ -5,10 +5,18 @@ import {
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
-import { runPendingOperation } from "./operation.pending";
+import { isOutcomeUnknown, runPendingOperation } from "./operation.pending";
 import { findResourceKey } from "./operation.read";
 import { getOperationState } from "../credentials";
+import { mustPropagate } from "../durable/graph";
 
+/**
+ * Deletes the resource, and then removes its record with `remove`.
+ *
+ * An error doesn't show whether the resource is gone, because the provider
+ * can delete it before the reply is lost. So a read follows every failed
+ * delete. If the resource is gone, the delete has succeeded.
+ */
 export async function* deleteResourceOperation(
   step: StepRunner,
   params: DeleteResourceParams,
@@ -21,12 +29,8 @@ export async function* deleteResourceOperation(
   }
 
   try {
-    if (params.creatingParams) {
-      const skip = yield* findCreatedResource(
-        step,
-        params,
-        params.creatingParams,
-      );
+    if (params.creating) {
+      const skip = yield* findCreatedResource(step, params);
       if (skip) {
         yield* emitLifecycleEvent(params, "delete", "skip", { reason: skip });
         yield* params.remove();
@@ -51,7 +55,15 @@ export async function* deleteResourceOperation(
       // Absence is delete's goal state, so a delete that finds the resource
       // already gone — a crash-window replay, or an out-of-band removal —
       // has succeeded.
-      if (!ResourceNotFoundError.is(error)) throw error;
+      if (!ResourceNotFoundError.is(error)) {
+        if (mustPropagate(error)) throw error;
+        const found = yield* readAfterFailedDelete(step, params);
+        // The provider can still delete the resource after the read.
+        if (found === "present" && !isOutcomeUnknown(error) && params.keep) {
+          yield* params.keep();
+        }
+        if (found !== "absent") throw error;
+      }
     }
 
     yield* params.remove();
@@ -60,6 +72,29 @@ export async function* deleteResourceOperation(
   } catch (err) {
     yield* emitErrorEvent(params, "delete", err);
     throw err;
+  }
+}
+
+/** Returns "unknown" if the class has no `read`, or if the read fails. */
+async function* readAfterFailedDelete(
+  step: StepRunner,
+  { resource, recordedParams, maxOperationAttempts }: DeleteResourceParams,
+): AsyncGenerator<unknown, "present" | "absent" | "unknown", unknown> {
+  if (!resource.read) return "unknown";
+  try {
+    yield* runPendingOperation(
+      step,
+      "delete:read",
+      async (context) => {
+        await resource.read!(resource.key, context, recordedParams);
+      },
+      maxOperationAttempts,
+    );
+    return "present";
+  } catch (error) {
+    if (ResourceNotFoundError.is(error)) return "absent";
+    if (mustPropagate(error)) throw error;
+    return "unknown";
   }
 }
 
@@ -72,13 +107,11 @@ export async function* deleteResourceOperation(
  */
 async function* findCreatedResource(
   step: StepRunner,
-  params: DeleteResourceParams,
-  creatingParams: Record<string, unknown>,
+  { resource, recordedParams }: DeleteResourceParams,
 ): AsyncGenerator<unknown, "not-created" | "key-unknown" | undefined, unknown> {
-  const { resource } = params;
   if (resource.find) {
     const key = yield* step.run("delete:find", () =>
-      findResourceKey(resource, creatingParams),
+      findResourceKey(resource, recordedParams),
     );
     if (!key) return "not-created";
     resource.setOutput({ ...resource.output, ...key });

@@ -1,4 +1,5 @@
 import {
+  ResourceCreationUnknownError,
   ResourceOperationPendingError,
   type DurableObject,
   type ResourceOperationContext,
@@ -20,6 +21,19 @@ export class PendingAttemptsExhaustedError extends Error {
     super(`${pending.message} after ${attempts} attempts`, { cause: pending });
     this.name = "PendingAttemptsExhaustedError";
   }
+}
+
+/**
+ * Whether the provider may still apply a call that failed with `error`. An
+ * attempt with a callback context applied its call, and a later attempt only
+ * waited for the result.
+ */
+export function isOutcomeUnknown(error: unknown): boolean {
+  return (
+    ResourceCreationUnknownError.is(error) ||
+    (error instanceof PendingAttemptsExhaustedError &&
+      error.pending.callbackContext !== undefined)
+  );
 }
 
 /**

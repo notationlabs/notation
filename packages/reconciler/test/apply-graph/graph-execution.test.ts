@@ -228,8 +228,8 @@ describe("apply graph", () => {
   });
 
   it.each([false, true])(
-    "restores a cascaded rule only on a live bus after a delete error (deleted: %s)",
-    async (deleted) => {
+    "after a delete error, replaces the bus if it is gone, and keeps it if not (gone: %s)",
+    async (gone) => {
       const live = new Map<string, any>();
       const calls: string[] = [];
       const blocksType = "test/durable/graph-exception-bus" as ResourceType;
@@ -265,7 +265,7 @@ describe("apply graph", () => {
         },
         delete: async (key: any) => {
           if (failDelete && key.name === "bus") {
-            if (deleted) live.delete(key.name);
+            if (gone) live.delete(key.name);
             throw new Error("delete bus failed");
           }
           live.delete(key.name);
@@ -303,14 +303,16 @@ describe("apply graph", () => {
 
       resources.splice(0, 2, ...declare("/new/"));
       failDelete = true;
-      await expect(runtime.run("deploy-2")).rejects.toThrow(
-        "delete bus failed",
-      );
+      const second = runtime.run("deploy-2");
+      if (gone) await second;
+      else await expect(second).rejects.toThrow("delete bus failed");
       expect(calls).toEqual(
-        deleted ? ["delete rule"] : ["delete rule", "create rule"],
+        gone
+          ? ["delete rule", "create bus", "create rule"]
+          : ["delete rule", "create rule"],
       );
-      expect(live.has("rule")).toBe(!deleted);
-      expect(Boolean(await runtime.state.get("rule"))).toBe(!deleted);
+      expect(live.get("bus").path).toBe(gone ? "/new/" : "/");
+      expect((await runtime.state.get("bus"))?.pendingDelete).toBeUndefined();
       runtime.close();
     },
   );

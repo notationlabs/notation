@@ -191,15 +191,9 @@ priv fn apply_unit(
     }
 }
 
-/// Whether other resources can use the resource as its record describes it. The
-/// record isn't enough, because a delete can succeed while state still has the old outputs.
-priv fn is_usable(record: Record) -> bool needs { Cloud, Progress } {
-    if record.last_operation == .Creating || record.pending_update.is_some() || record.needs_read { return false }
-    if record.category == "credential-source" { return true }
-    let kind = Cloud.kind(record.kind, record.params) ?? return false
-    if !kind.reads { return true }
-    let live = look(record.instance()) catch { EngineError { .. } => .None }
-    live.is_some()
+/// Whether other resources can use the resource as its record describes it.
+priv fn is_usable(record: Record) -> bool {
+    record.last_operation != .Creating && record.pending_update.is_none() && !record.awaiting_read()
 }
 
 /// A replacement first deletes what blocks it. If the replacement then fails,

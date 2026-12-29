@@ -1169,6 +1169,27 @@ async function* markDeleting(session: RecordedSession, resource: BaseResource) {
 }
 
 /**
+ * Clears the mark of `markDeleting`, or one that an earlier process left,
+ * after a delete that failed and left the resource as it was.
+ */
+async function* clearDeleting(
+  session: RecordedSession,
+  resource: BaseResource,
+) {
+  const { node } = session;
+  if (!resource.read || isCreatingRecord(node)) return;
+  yield* session.persist(
+    {
+      ...toPersistedState(node, node.dependsOn ?? []),
+      // As in `markDeleting`.
+      retired: undefined,
+      pendingDelete: undefined,
+    },
+    "not-deleted",
+  );
+}
+
+/**
  * The first half of a delete-first replace: deletes the retired instances
  * that the record lists, and then the resource. The records that block the
  * delete must already be deleted.
@@ -1197,6 +1218,8 @@ async function* deleteForReplace(
     emit: durableEmitter(deleteStep, opts.emit),
     maxOperationAttempts: shared.maxOperationAttempts,
     remove: session.remove,
+    keep: () => clearDeleting(session, shared.resource),
+    recordedParams: session.node.params,
   });
 }
 
@@ -1544,7 +1567,13 @@ export async function* deleteResource(
             );
           }
         : session.remove,
-      creatingParams: isCreatingRecord(node) ? node.params : undefined,
+      keep: async function* () {
+        writing = true;
+        yield* clearDeleting(session, resource);
+        writing = false;
+      },
+      recordedParams: node.params,
+      creating: isCreatingRecord(node),
     });
   } catch (error) {
     if (!refused || writing || mustPropagate(error)) throw error;
@@ -1698,6 +1727,7 @@ async function* deleteRetiredInstances(
             `retired:${index}`,
           );
         },
+        recordedParams: instance.params,
       });
     } catch (error) {
       // Only the provider's refusal is explained. A failed state write, such

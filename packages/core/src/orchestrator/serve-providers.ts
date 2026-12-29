@@ -38,7 +38,7 @@ import {
   guardChanges,
   omitCredentials,
   paramsWithoutChange,
-  PendingAttemptsExhaustedError,
+  isOutcomeUnknown,
   placeholderParamsBlocker,
   readDriftOperation,
   readRemoteOperation,
@@ -693,15 +693,11 @@ async function operation(
     );
     return { output: output ?? {}, ...(problem && { problem }) };
   } catch (error) {
-    const uncertain =
-      ResourceCreationUnknownError.is(error) ||
-      (error instanceof PendingAttemptsExhaustedError &&
-        error.pending.callbackContext !== undefined);
     const fault = ResourceNotFoundError.is(error)
       ? "not-found"
       : ResourceAlreadyExistsError.is(error)
         ? "exists"
-        : uncertain
+        : isOutcomeUnknown(error)
           ? "unknown"
           : "refused";
     return {

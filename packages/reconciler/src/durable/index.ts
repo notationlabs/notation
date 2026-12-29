@@ -90,6 +90,7 @@
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
+ *   *:delete:read:*            the read after a delete that failed
  *   *:emit:<event>[:<operation>:<status>]   event delivery checkpoint
  *   notation:hold:<step>:<n>   deployment hold: inspect, now, acquire and
  *                              wait, in attempt <n> to acquire it
@@ -102,6 +103,8 @@
  *   state:persist:<id>:updating   the dependencies and fields that an
  *                              update may change, before the update
  *   state:persist:<id>:deleting   require a read if a delete leaves its record
+ *   state:persist:<id>:not-deleted   no longer require it, as the delete
+ *                              failed and the resource is still there
  *   state:persist:<id>:observed   the outputs that such a read found
  *   *:unfinished:*             the read of a resource whose last create or
  *                              update was not read back

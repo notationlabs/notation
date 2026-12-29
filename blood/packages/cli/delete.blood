@@ -30,11 +30,17 @@ priv enum Removal {
 priv enum Deletion {
     Deleted
     Skipped(str)
+    /// The instance is still there.
     Refused(str)
+    /// The instance may be gone, or may still go.
+    Unsure(str)
 }
 
 /// Keep provider errors separate from a failed state operation. Only the
 /// former allow the sweep to try the next instance.
+///
+/// An error doesn't show whether the instance is gone, because the cloud can
+/// delete it before the reply is lost. So a read follows every failed delete.
 priv fn delete_instance(
     i: notation.Instance, kind: notation.Kind, in_code: Map<str, Vec<str>>,
     instance: InstanceState,
@@ -56,11 +62,15 @@ priv fn delete_instance(
         return .Skipped("key-unknown")
     }
     State.confirm()?
-    try { Cloud.delete(target, dependents, instance is .Retired)? } catch {
-        notation.Fault.NotFound(_) => return .Deleted,
-        fault => return .Refused(fault.message()),
+    let .Err(fault) = try Cloud.delete(target, dependents, instance is .Retired) else { return .Deleted }
+    if fault is .NotFound(_) { return .Deleted }
+    if !kind.reads { return .Refused(fault.message()) }
+    match (try Cloud.read(target)) {
+        .Err(.NotFound(_)) => .Deleted,
+        // Without a reply, the delete can still take effect after the read.
+        .Ok(_) if !(fault is .Unknown(_)) => .Refused(fault.message()),
+        _ => .Unsure(fault.message()),
     }
-    .Deleted
 }
 
 priv struct Refusals {
@@ -82,7 +92,7 @@ priv fn delete_retired(
         }
         if !same {
             operation(i, "delete", "start", reason: "retired")
-            if delete_instance(i, kind, in_code, .Retired)? is .Refused(message) {
+            if delete_instance(i, kind, in_code, .Retired)? is .Refused(message) | .Unsure(message) {
                 operation(i, "delete", "error", reason: "retired", error: message.clone())
                 refused.remaining.push(old.clone())
                 refused.reasons.push(message.clone())
@@ -174,9 +184,16 @@ priv fn delete_record(
         State.write(deleting)?
     }
     let result = delete_instance(i, kind, in_code, instance)?
-    if result is .Refused(message) {
+    let unchanged = result is .Refused(_)
+    if result is .Refused(message) | .Unsure(message) {
         detail.error = message.clone()
         operation(i, "delete", "error", detail)
+        if unchanged && instance is .Current && kind.reads {
+            let kept = record.clone()
+            kept.retired = refused.remaining.clone()
+            kept.pending_delete = false
+            State.write(kept)?
+        }
         if blocked {
             fail EngineError {
                 message: "${refused.message(i.id)} Destroy then failed to delete the current instance: $message. The next destroy retries the failed deletes.",

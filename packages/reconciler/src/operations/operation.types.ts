@@ -117,6 +117,8 @@ export type PersistStage =
   | "created"
   | "updating"
   | "deleting"
+  // The delete failed, and the resource is still there.
+  | "not-deleted"
   | "observed"
   | "taken-over"
   | "restored"
@@ -207,10 +209,17 @@ export type UpdateResourceParams = ResolvedResourceParams & {
 
 export type DeleteResourceParams = ResourceOperationBaseParams & {
   remove: RemoveState;
+  /**
+   * Runs when the delete failed and the resource is still there, before the
+   * operation throws the error of the delete.
+   */
+  keep?: () => AsyncGenerator<unknown, void, unknown>;
+  /** The params in the record, which the read after a failed delete gets. */
+  recordedParams: Record<string, unknown>;
   /** Passed to the resource's `delete`. */
   deletion?: ResourceDeletion;
-  /** Set when the record is a "creating" record: its params. */
-  creatingParams?: Record<string, unknown>;
+  /** Set when the record is a "creating" record. */
+  creating?: boolean;
 };
 
 export function getErrorDetails(

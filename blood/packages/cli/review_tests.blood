@@ -409,7 +409,7 @@ test "a resource stays deleted if what it needs is gone too" {
     }
 }
 
-test "a resource stays deleted if what it needs may be gone" {
+test "a lost reply to a deletion doesn't stop a replacement" {
     provide { Simulation } {
         Lab.put(World {})
         let app: Vec<Part> = [part("y", .Given, []), part("d", .Route, [link("y")])]
@@ -420,18 +420,44 @@ test "a resource stays deleted if what it needs may be gone" {
         let found = false
         for at in 1..20 {
             Lab.put(before)
-            // The cloud deletes `y`, but the reply is lost.
             arm(.Some((at, .LoseReply)))
             let failure = run_deploy(next)
             let world = Lab.world()
-            if failure.contains("no reply for y") && std.text.join(world.calls, ", ") == "delete d, delete y" {
+            // The store and creates don't have this answer, so look for a deploy that got through.
+            if failure == "" && world.effects >= at {
                 found = true
-                assert failure.contains("d blocked by y")
-                assert world.mistakes.is_empty()
+                assert std.text.join(world.calls, ", ") == "delete d, delete y, create y, create d"
+                assert differences(world, next).is_empty()
             }
             assert settle(next) == ""
         }
         assert found
+    }
+}
+
+test "a refused deletion changes nothing in the next plan" {
+    provide { Simulation } {
+        Lab.put(World {})
+        // `k` would be replaced if `y` were.
+        let app: Vec<Part> = [
+            part("y", .Given, []), part("d", .Route, [link("y")]), part("k", .Given, [Use { id: "y", taken: .Serial }]),
+        ]
+        assert settle(app) == ""
+        refuse_keys(["y"])
+        let next = app.clone()
+        next[0].path = 1
+        for stopped_before in [false, true] {
+            let world = Lab.world()
+            for record in mut world.records {
+                if record.id == "y" { record.pending_delete = stopped_before }
+            }
+            Lab.put(world)
+            arm(.None)
+            assert run_deploy(next).contains("cannot delete y")
+            assert live_serial(Lab.world(), "d") > 0
+            assert !Lab.world().records.any({ record => record.pending_delete })
+            assert run_plan(app) == .Ok([])
+        }
     }
 }
 

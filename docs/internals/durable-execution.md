@@ -404,6 +404,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:remote:attempt:<n>` | Single read, update, or delete attempt |
 | `*:remote:retry-delay:<n>` | Durable sleep between pending attempts |
 | `*:delete:find` | Find lookup when deleting a `"creating"` record |
+| `*:delete:read:*` | Read after a delete that failed |
 | `*:dependents` | State scan for `deleteTakesDependents` |
 | `*:retired:<n>:*` | Delete of retired instance `<n>` |
 | `*:replace:dependents:params:<dependent id>` | Params of a cascaded dependent, for its `rejectChange` |
@@ -438,6 +439,7 @@ Conditional state writes use `state:` keys constructed by `stateKey` in `reconci
 | `state:persist:<id>:creating` | Pre-create `"creating"` record write |
 | `state:persist:<id>:created` | Key and sent params of a create that the provider answered, with `needsRead`, before the read |
 | `state:persist:<id>:deleting` | `pendingDelete` before deleting a readable current instance |
+| `state:persist:<id>:not-deleted` | Removal of `pendingDelete` after a delete that failed and left the instance in place |
 | `state:persist:<id>:updating` | `pendingUpdate`, before an update |
 | `state:persist:<id>:observed` | Outputs of a read that an earlier deploy did not finish |
 | `state:persist:<id>:taken-over` | Post-takeover `"create"` record write |
