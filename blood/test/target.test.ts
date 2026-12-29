@@ -253,15 +253,16 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.records()).toEqual([]);
   });
 
-  test.each(["read", "interrupted", "legacy"])(
+  test.each(["read", "interrupted", "legacy", "missing retired ARN"])(
     "destroys a retired bus separately from its %s replacement",
     async (state) => {
       await using project = await Project.create();
       const clouds = addClouds(project);
       await project.deploy(bus, ...flags);
       const [record] = project.records();
-      if (state === "legacy") forgetTarget(project);
-      if (state !== "read") {
+      const missingOld = state === "missing retired ARN";
+      if (state === "legacy" || missingOld) forgetTarget(project);
+      if (state === "interrupted" || state === "legacy") {
         record!.output = { Name: record!.output.Name };
         record!.needsRead = true;
       }
@@ -271,7 +272,9 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         params: { Name: "old" },
         output: {
           Name: "old",
-          Arn: "arn:aws:events:us-east-1:123456789012:event-bus/old",
+          Arn: missingOld
+            ? undefined
+            : "arn:aws:events:us-east-1:123456789012:event-bus/old",
         },
         dependsOn: [],
         retiredAt: new Date().toISOString(),
@@ -295,7 +298,16 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
           expect(project.records()).toEqual(before);
         }
       }
-      const first = await run(project, "destroy", flags, { env: inEast });
+      if (missingOld) {
+        const before = project.records();
+        const refused = await run(project, "destroy", flags);
+        expect(project.records()).toEqual(before);
+        expect(refused.stderr).toContain(`--confirm-target ${west}`);
+      }
+      const target = missingOld ? ["--confirm-target", east] : [];
+      const first = await run(project, "destroy", [...flags, ...target], {
+        env: inEast,
+      });
       expect(first.code).toBe(1);
       expect(clouds.east.inventory(), first.stderr).toEqual([]);
       expect(project.cloud.inventory()).toEqual(aBus);

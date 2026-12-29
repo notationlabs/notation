@@ -97,7 +97,18 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
     let current = check.current.clone()
     if !current.account_id.is_empty() { check_confirmed(check)? }
 
-    let located = locate(check.records, check.saved)?
+    let confirmed: Option<AwsTarget> = .None
+    if !current.account_id.is_empty() && !check.confirmed.is_empty() {
+        confirmed = .Some(AwsTarget { account_id: current.account_id.clone(), home: current.home.clone() })
+    }
+    let located = locate(check.records, check.saved, confirmed)?
+    // The old instance must be located before we can delete its replacement.
+    let missing = ["${record.id} (retired)" for record in located
+        if !record.places.is_empty() && record.retired.any({ at => at.is_none() })]
+    if !missing.is_empty() {
+        if current.account_id.is_empty() { return AwsStage {} }
+        fail unknown_target(check, missing)
+    }
     let places: Vec<Place> = []
     for record in located { places.append_cloned(record.places) }
     let regions = distinct([place.text() for place in places if !place.home.is_empty()])
@@ -208,7 +219,8 @@ priv fn kept_elsewhere(deployment: str, kept: Vec<Record>, saved: Option<AwsTarg
     }
 }
 
-priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> fails { TargetError } {
+priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>, confirmed: Option<AwsTarget> = .None) -> Vec<Located> fails { TargetError } {
+    let old_target = if saved.is_some() { saved.clone() } else { confirmed.clone() }
     let out: Vec<Located> = []
     for record in records {
         let .Some(known) = aws_type(record.kind) else { continue }
@@ -217,7 +229,7 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> f
         if current is .Some(place) { places.push(place.clone()) }
         let retired: Vec<Option<Place>> = []
         for old in record.retired {
-            let at = instance_place(record, known, old.output, saved)?
+            let at = instance_place(record, known, old.output, old_target)?
             if at is .Some(place) { places.push(place.clone()) }
             retired.push(at)
         }

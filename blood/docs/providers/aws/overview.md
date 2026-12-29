@@ -54,7 +54,9 @@ A stage from an earlier release gets its account and region from the ARNs in its
 notation deploy --live --confirm-target 123456789012/eu-west-2
 ```
 
-A wrong confirmation leaves the resource behind, so don't confirm a place that you haven't checked.
+Check every resource named in the message. A wrong confirmation can leave a resource behind. A retired instance is the old copy of a resource that a deploy replaced. If the message names a retired instance, check where the old copy lives.
+
+During cleanup, `destroy` can delete the resources it can locate and keep an unfinished create whose location is unknown. Check where that create ran, then run `destroy` there and confirm the target.
 
 ### Stage in several regions
 
