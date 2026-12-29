@@ -2785,3 +2785,34 @@ describe("buildApplyGraph", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+
+it.each(["remove", "replace"])(
+  "recreates a resource edited after a stopped %s",
+  async (action) => {
+    const world = defineWorld(
+      { table: { blocks: [] } },
+      {
+        before() {},
+        after(op) {
+          if (op === "delete") throw runtime.crash();
+        },
+      },
+    );
+    const runtime = createRuntime({ registry: world.registry });
+    const table = (value: string, path = "/") =>
+      world.declare([{ id: "a", type: "table", value, deps: [] }], { a: path });
+    try {
+      await runtime.deploy("first", table("1"));
+      await expect(
+        runtime.deploy("stop", action === "remove" ? [] : table("1", "/other")),
+      ).rejects.toThrow("simulated process crash");
+      await runtime.abandon("stop");
+      expect(world.live.size).toBe(0);
+      expect((await runtime.state.get("a"))?.pendingDelete).toBe(true);
+      await runtime.nextProcess("edit", table("2"));
+      expect(world.live.get("a")?.value).toBe("2");
+    } finally {
+      runtime.close();
+    }
+  },
+);

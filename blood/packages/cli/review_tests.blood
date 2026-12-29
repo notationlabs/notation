@@ -643,3 +643,12 @@ test "after a line that isn't a reply, no question gets the reply to another" {
         }
     }
 }
+
+test "a skipped delete with no key warns about the possible resource at the provider" {
+    let line = pretty_event(Event {
+        event: "reconciler.operation.lifecycle", resource_id: "db", resource_type: "test/table",
+        operation: "delete", status: "skip", reason: "key-unknown",
+    }) ?? ""
+    assert line.starts_with("! Skipped delete of db test/table")
+    assert line.contains("untracked resource")
+}

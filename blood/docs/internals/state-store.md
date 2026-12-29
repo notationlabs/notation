@@ -79,6 +79,10 @@ The local lease uses a 60-second duration (`LEASE_MILLIS = 60_000`) and a 15-sec
 
 In the same immediate transaction, `commit()` checks the execution ID, renews the lease and writes or removes a record. A mismatch stops the run. `read_hold()` treats a plain string `holder` value from pre-lease versions as expired. On the TypeScript side, `hold.when` checks for the `blood:` prefix and re-polls within 2 seconds because direct SQLite writes do not emit durable waiter notifications. A competing native deploy fails immediately while an unexpired hold exists rather than waiting for expiration.
 
+## Local records behind a shared store
+
+`main.blood` calls `check_local_copy()` (`local_copy.blood`) before a live command uses `State.Shared`. It reads the local database first, and asks the coordinator for its records only if the local database has some of the same deployment. `packages/core/src/provisioner/local-copy.ts` is its twin in TypeScript, which `withRuntime()` calls.
+
 ## Shared state and fake file store
 
 When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. Blood loads the token with `Sources` and connects directly to a pinned URL. With no URL, `deploy` looks up the Worker and can create it. Only TypeScript projects use `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker through the stateless Worker driver in `provision.blood`. Before upgrading, the CLI authenticates `/health` against the serving version. This also works with coordinators that refuse the new records API.

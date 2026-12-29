@@ -106,6 +106,64 @@ priv fn environment_of(i: notation.Instance) -> Map<str, std.json.Value> {
     notation.members(notation.at(i.params.get_cloned("Environment") ?? .Null, "Variables"))
 }
 
+priv fn drop_subdomains(
+    move cache: std.sync.SingleFlight<str, notation.cloudflare.Answer, notation.Fault>,
+) {
+    std.sync.SingleFlight.release(move cache)
+}
+
+priv fn drop_subdomain_map(
+    move cache: std.sync.Shared<std.sync.Mutex<Map<str, notation.cloudflare.Answer>>>,
+) {
+    std.sync.Shared.release_mutex(move cache)
+}
+
+priv fn valid_subdomain(answer: notation.cloudflare.Answer) -> bool {
+    if answer.status != 200 { return false }
+    let parsed = (try std.json.Value.parse(answer.body)).ok() ?? return false
+    if notation.at(parsed, "success").as_bool() == .Some(false) { return false }
+    !(notation.at(parsed, "result.subdomain").as_str() ?? "").is_empty()
+}
+
+/// Coalesces and caches account-level `GET /accounts/:id/workers/subdomain`
+/// lookups within one plan or deploy. Errors and non-200 replies are never
+/// cached.
+priv layer CachedSubdomain: notation.cloudflare.Client needs { notation.cloudflare.Client } {
+    let saved: std.sync.Shared<std.sync.Mutex<Map<str, notation.cloudflare.Answer>>> =
+        std.sync.Shared.new_mutex(Map.new<str, notation.cloudflare.Answer>())
+    defer drop_subdomain_map(move saved)
+    let flight: std.sync.SingleFlight<str, notation.cloudflare.Answer, notation.Fault> =
+        std.sync.SingleFlight.new<str, notation.cloudflare.Answer, notation.Fault>()
+    defer drop_subdomains(move flight)
+
+    fn before_change() fails { notation.Fault } { notation.cloudflare.Client.before_change()? }
+    fn wait(milliseconds: u64) { notation.cloudflare.Client.wait(milliseconds) }
+    fn now() -> std.time.Timestamp { notation.cloudflare.Client.now() }
+
+    fn send(call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+        if call.method != "GET" || !call.path.ends_with("/workers/subdomain")
+            || !call.path.starts_with("/accounts/") || call.path.split("/").len() != 5 {
+            return notation.cloudflare.Client.send(call)?
+        }
+        let result = std.sync.SingleFlight.run_cloned(flight, call.path.clone()) {
+            if (std.sync.Shared.with_mutex(saved) { mut m => m.get_cloned(call.path) }) is .Some(answer) {
+                return .Ok(answer)
+            }
+            let reply = try notation.cloudflare.Client.send(call)
+            if reply is .Ok(answer) && valid_subdomain(answer) {
+                std.sync.Shared.with_mutex(saved) { mut m => m.insert(call.path.clone(), answer.clone()) }
+            }
+            reply
+        } catch {
+            std.tasks.Cancelled { .. } => fail .Unknown("cancelled while reading workers.dev subdomain"),
+        }
+        match result {
+            .Ok(answer) => answer,
+            .Err(fault) => fail fault,
+        }
+    }
+}
+
 /// The real cloud.
 pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths): Cloud needs {
     notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process, std.tasks.Tasks

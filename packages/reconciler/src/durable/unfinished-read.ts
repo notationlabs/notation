@@ -18,8 +18,7 @@ import type { DurableStep } from "./sdk";
 import type { DurableDeployOptions } from "./types";
 
 /**
- * Finishes a create or update whose record has `needsRead`: the provider
- * accepted it, and the read that follows it failed or did not finish. Reads
+ * Checks for an interrupted delete or finishes a read after a write. Reads
  * the resource by the recorded key and params, never repeats the mutation,
  * and records the outputs. Also runs with drift detection off.
  *
@@ -51,7 +50,7 @@ export async function* finishRead(
     },
     // As in the read after the create, which may have stopped a moment ago.
     // Without it, deploy would create a resource that exists again.
-    resource.readLagsCreate && node.lastOperation === "create"
+    node.needsRead && resource.readLagsCreate && node.lastOperation === "create"
       ? { retryNotFoundMs: READ_AFTER_CREATE_RETRY_MS }
       : undefined,
   );
@@ -70,7 +69,7 @@ export async function* finishRead(
   });
   assertRequiredOutputs(resource, output);
   resource.setOutput(output);
-  const { needsRead: _, ...settled } = node;
+  const { needsRead: _, pendingDelete: _deleted, ...settled } = node;
   const observed = { ...settled, output: resource.toState(output) };
   if (!opts.dryRun) {
     yield* session.persist(

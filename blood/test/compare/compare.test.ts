@@ -1,6 +1,6 @@
 import { test, inject } from "vitest";
 import { Blood } from "./blood";
-import { generate, type Step } from "./cases";
+import { generate, rewrite, type Item, type Step } from "./cases";
 import { run, type Engine } from "./run";
 
 function* reductions(steps: Step[]) {
@@ -16,33 +16,42 @@ function* reductions(steps: Step[]) {
   }
   for (let i = steps.length - 1; i >= 0; i--) {
     yield steps.toSpliced(i, 1);
-    const { app, fault, at, retryWithOther, ...rest } = steps[i]!;
+    const { app, fault, at, retryWithOther, retryApp, parallel, ...rest } =
+      steps[i]!;
     if (fault) yield steps.with(i, { app, ...rest });
+    for (let earlier = 1; earlier < (at ?? 1); earlier++) {
+      yield steps.with(i, { ...steps[i]!, at: earlier });
+    }
+    if (steps[i]!.parallelReads) {
+      yield steps.with(i, { ...steps[i]!, parallelReads: undefined });
+    }
+    if (parallel) yield steps.with(i, { ...steps[i]!, parallel: undefined });
+    if (retryApp) yield steps.with(i, { ...steps[i]!, retryApp: undefined });
     if (rest.switch) yield steps.with(i, { ...steps[i]!, switch: false });
     if (retryWithOther) {
       yield steps.with(i, { ...steps[i]!, retryWithOther: false });
     }
   }
-  const all = steps.flatMap((s) => s.app);
-  for (const id of new Set(all.map((r) => r.id))) {
-    yield steps.map((s) => ({
+  const mapApps = (reduce: (items: Item[]) => Item[]) =>
+    steps.map((s) => ({
       ...s,
-      app: s.app
-        .filter((r) => r.id !== id)
-        .map((r) => ({ ...r, deps: r.deps.filter((d) => d.id !== id) })),
+      app: reduce(s.app),
+      retryApp: s.retryApp && reduce(s.retryApp),
     }));
+  const all = steps.flatMap((s) => [...s.app, ...(s.retryApp ?? [])]);
+  for (const id of new Set(all.map((r) => r.id))) {
+    yield mapApps((app) => rewrite(app, id));
     const targets = all
       .filter((r) => r.id === id)
       .flatMap((r) => r.deps.map((d) => d.id));
     for (const target of new Set(targets)) {
-      yield steps.map((s) => ({
-        ...s,
-        app: s.app.map((r) =>
+      yield mapApps((app) =>
+        app.map((r) =>
           r.id === id
             ? { ...r, deps: r.deps.filter((d) => d.id !== target) }
             : r,
         ),
-      }));
+      );
     }
   }
 }
@@ -80,13 +89,27 @@ if (
   );
 }
 
+const regressions =
+  process.env.COMPARE_SEED || process.env.COMPARE_COUNT ? [] : [148, 233, 517];
+
+function* seeds() {
+  for (let seed = start; seed < start + count; seed++) yield seed;
+  yield* regressions;
+}
+
 test(
   "either engine can finish a generated deployment",
   async () => {
     const blood = new Blood(inject("compare"));
     let total = 0;
+    let retries = 0;
+    let edited = 0;
+    let concurrent = 0;
+    let parallelPlans = 0;
+    let lookups = 0;
+    let repeated = 0;
     try {
-      for (let seed = start; seed < start + count; seed++) {
+      for (const seed of seeds()) {
         const steps = generate(seed);
         for (const first of ["blood", "typescript"] as const) {
           const failure = await run(blood, steps, first, seed);
@@ -105,10 +128,30 @@ test(
             );
           }
           total += steps.length;
+          for (const step of steps) {
+            if (step.parallel) concurrent++;
+            if (step.parallelReads) parallelPlans++;
+            if (step.retryApp) edited++;
+            if (step.fault === "lost" && step.app[0]?.type === "found") {
+              lookups++;
+            } else if (step.fault) {
+              retries++;
+            }
+            if (
+              step.fault &&
+              step.app[0]?.type === "opaque" &&
+              !step.retryApp
+            ) {
+              repeated++;
+            }
+          }
         }
       }
+      const range = [`${start}–${start + count - 1}`, ...regressions].join(
+        ", ",
+      );
       console.log(
-        `Seeds ${start}–${start + count - 1}, ${total} deployment steps`,
+        `Seeds ${range}, ${total} steps, ${total + retries} deploy attempts, ${edited} edited retries, ${concurrent} concurrent write batches, ${parallelPlans} concurrent read batches, ${lookups} in-deploy lookups, ${repeated} repeated opaque creates`,
       );
     } finally {
       blood.stop();

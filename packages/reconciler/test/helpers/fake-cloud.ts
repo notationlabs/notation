@@ -25,6 +25,8 @@ export type TypeInfo = {
    * create-first.
    */
   createFirst?: boolean;
+  /** The provider assigns the key. Only a searchable type supports lookup by rid. */
+  assigned?: "searchable" | "opaque";
   /**
    * Whether the type issues a credential, `Key`, which create returns and
    * a rotate replaces. A rotate revokes the previous key.
@@ -85,6 +87,7 @@ type Live = {
   secrets: string[];
   /** The outputs of other resources that the resource has in its params. */
   taken: string[];
+  outputKeys: string[];
   /** How often an update changed the resource, for a type that `moves`. */
   revision: number;
   /** A number that only this instance has. */
@@ -101,7 +104,7 @@ export type Op = "create" | "update" | "delete" | "rotate";
 export function defineWorld(
   types: Record<string, TypeInfo>,
   hooks?: {
-    before(op: Op | "read"): void;
+    before(op: Op | "read", id: string): void | Promise<void>;
     after(op: Op): void;
   },
 ) {
@@ -172,7 +175,9 @@ export function defineWorld(
         if (load.latency > 0) {
           await new Promise((resolve) => setTimeout(resolve, load.latency));
         }
-        hooks?.before(op);
+        if (hooks) {
+          await hooks.before(op, args[0].rid ?? live.get(args[0].name)?.rid);
+        }
         const result = await call(...args);
         if (op !== "read") hooks?.after(op);
         return result;
@@ -228,6 +233,7 @@ export function defineWorld(
       const Class = resource({
         type: typeOf(name),
         provider: "test",
+        replaceCreatesFirst: info.assigned === "opaque",
         blocksDeleteOf: info.blocks
           .filter((other) => !isSource(other))
           .map(typeOf),
@@ -235,7 +241,8 @@ export function defineWorld(
         .defineSchema({
           name: {
             presence: "required",
-            propertyType: "param",
+            propertyType: info.assigned ? "computed" : "param",
+            ...(info.assigned ? { immutable: true } : {}),
             primaryKey: true,
             value: v.string(),
             ...(info.createFirst ? { physicalName: { maxLength: 64 } } : {}),
@@ -306,7 +313,26 @@ export function defineWorld(
             : {}),
         } as any)
         .defineOperations({
+          ...(info.assigned === "searchable"
+            ? {
+                find: async (params: any): Promise<any> => {
+                  const matches = [...live].filter(
+                    ([, item]) => item.type === name && item.rid === params.rid,
+                  );
+                  if (!matches.length) {
+                    throw new ResourceNotFoundError(params.rid);
+                  }
+                  if (matches.length > 1) {
+                    throw new Error("ambiguous " + params.rid);
+                  }
+                  return { name: matches[0]![0] };
+                },
+              }
+            : {}),
           create: async (params: any) => {
+            if (info.assigned) {
+              params = { ...params, name: "assigned-" + (serials + 1) };
+            }
             fail("create", params.rid);
             assertExist(params.name, [...params.keys, ...params.links]);
             assertLive(params.name, params.secrets ?? []);
@@ -322,10 +348,12 @@ export function defineWorld(
               links: params.links,
               secrets: params.secrets ?? [],
               taken: takenBy(params),
+              outputKeys: params.outputKeys ?? [],
               revision: 0,
               serial: ++serials,
             });
             calls.push(`create ${params.rid}`);
+            if (info.assigned) return { name: params.name };
             // A producer returns its key, which the schema above declares.
             return (
               info.producer ? { Key: issue(params.name) } : undefined
@@ -439,7 +467,7 @@ export function defineWorld(
         ? new Class(id, { config: { name: id } })
         : new Class(id, {
             config: {
-              ...(info.createFirst ? {} : { name: id }),
+              ...(info.createFirst || info.assigned ? {} : { name: id }),
               rid: id,
               path: pathOf(paths, id),
               ...(value !== undefined ? { value } : {}),
@@ -476,10 +504,16 @@ export function defineWorld(
    * resource that the code does not declare or that has more than one
    * instance.
    */
-  function mismatches(code: CodeResource[], paths: Record<string, string>) {
+  function mismatches(
+    code: CodeResource[],
+    paths: Record<string, string>,
+    untracked?: string,
+  ) {
     const problems: string[] = [];
     const nameOf = (rid: string) =>
-      [...live.entries()].find(([, item]) => item.rid === rid)?.[0];
+      [...live.entries()].find(
+        ([key, item]) => key !== untracked && item.rid === rid,
+      )?.[0];
     for (const { id, type, deps } of code) {
       if (isSource(type)) continue;
       const name = nameOf(id);
@@ -528,7 +562,8 @@ export function defineWorld(
     }
     const ids = new Set(code.map(({ id }) => id));
     const counts = new Map<string, number>();
-    for (const { rid } of live.values()) {
+    for (const [key, { rid }] of live) {
+      if (key === untracked) continue;
       counts.set(rid, (counts.get(rid) ?? 0) + 1);
       if (!ids.has(rid)) problems.push(`${rid} is left over`);
     }

@@ -16,6 +16,14 @@ Use a managed Cloudflare store so teammates and CI can update the same deploymen
 
 Choose the store before the first live deploy. A new coordinator starts empty. It cannot import the records in `.notation/workflows.db`. If the stage already has live resources, keep using the original database to manage them. To try shared state safely, use a separate stage and distinct cloud names. Keep the original configuration available for the local stage.
 
+`plan`, `deploy`, `watch` and `destroy` stop if the shared store has no records of the stage and the local database on your machine has some. Without this check, a deploy would create every resource again. You can then do one of these:
+
+- **Keep the resources** – Remove the shared store from `main.blood` and go on with the local database.
+- **Start again in the shared store** – Remove the shared store from the config, run `notation destroy --live`, add the store again and deploy. This deletes the resources and their data.
+- **Ignore an old database** – If the resources no longer exist, move `.notation/workflows.db` to another folder. The file can have records of other stages too.
+
+If both have records of the stage, the command prints a warning and uses the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
+
 ### Managed Cloudflare store
 
 Declare a `notation.SharedState` separately from your infrastructure graph so Deploy can reach or provision the store before acquiring a deployment lock. Choose a Worker name with 1 to 63 lowercase letters, digits, or hyphens, and no leading or trailing hyphen.

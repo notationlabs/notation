@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   ExecutionDispatcher,
@@ -42,6 +43,7 @@ import {
   type DeploymentIdentity,
 } from "src/config/deployment";
 import { ExecutionAdmissionError } from "@notation/durable";
+import { checkLocalCopy } from "./local-copy";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
@@ -81,6 +83,7 @@ export class NodeDurableRuntime {
    */
   readonly storeClient: StoreClient;
   readonly clock: () => number;
+  readonly #isShared: boolean;
   readonly #connection: ReturnType<typeof createSqliteDb> | RemoteStoreRuntime;
   readonly #runtime: SqliteRuntime | RemoteStoreRuntime;
   readonly #logger: Logger;
@@ -240,6 +243,7 @@ export class NodeDurableRuntime {
     this.#logger = opts.logger ?? pino({ level: "silent" });
     this.#leaseDuration = opts.leaseDuration;
 
+    this.#isShared = remote !== undefined;
     if (remote) {
       this.#connection = this.#runtime = remote;
     } else {
@@ -264,6 +268,25 @@ export class NodeDurableRuntime {
       this.#runtime.stores,
       this.deploymentId,
     );
+  }
+
+  /** Checks that a shared store isn't used for a stage of the local database. */
+  async checkLocalCopy(): Promise<void> {
+    const databasePath = resolveDatabasePath();
+    if (!this.#isShared || !fs.existsSync(databasePath)) return;
+    const { app, stage } = this.deployment;
+    const local = new NodeDurableRuntime({
+      deployment: { app, stage, state: "sqlite" },
+      databasePath,
+    });
+    try {
+      await checkLocalCopy(this.deploymentId, this.state, {
+        databasePath,
+        values: () => local.state.values(),
+      });
+    } finally {
+      local.close();
+    }
   }
 
   /**
@@ -489,6 +512,7 @@ export async function withRuntime<T>(
       opts.signal,
     ));
   try {
+    await runtime.checkLocalCopy();
     return await fn(runtime);
   } finally {
     if (!opts.runtime) runtime.close();

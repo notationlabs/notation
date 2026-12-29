@@ -104,6 +104,7 @@
  *                              record, before a create is attempted
  *   state:persist:<id>:updating   the dependencies and fields that an
  *                              update may change, before the update
+ *   state:persist:<id>:deleting   require a read if a delete leaves its record
  *   state:persist:<id>:observed   the outputs that such a read found
  *   *:unfinished:*             the read of a resource whose last create or
  *                              update was not read back

@@ -6,6 +6,8 @@ import type {
 import { rng } from "../../../packages/reconciler/test/helpers/random-scenarios";
 
 export const types: Record<string, TypeInfo> = {
+  found: { blocks: [], assigned: "searchable", revision: "moves" },
+  opaque: { blocks: [], assigned: "opaque", revision: "moves" },
   fixed: { blocks: [], revision: "moves" },
   named: { blocks: [], createFirst: true, revision: "moves" },
   route: { blocks: ["fixed", "named"], revision: "stays" },
@@ -16,17 +18,20 @@ export type Step = {
   app: Item[];
   drift?: { id: string; change: "edit" | "delete" | "path" };
   replace?: string;
-  fault?: "kill" | "refuse" | "read";
+  fault?: "kill" | "refuse" | "read" | "lost";
+  /** For overlapping writes, the number applied before a kill or the index refused, starting at 1. */
   at?: number;
   switch?: boolean;
   retryWithOther?: boolean;
+  retryApp?: Item[];
+  parallel?: boolean;
+  parallelReads?: boolean;
 };
 
-export function generate(seed: number): Step[] {
+function choices(seed: number) {
   const random = rng(seed);
   const int = (n: number) => Math.floor(random() * n);
   const pick = <T>(xs: readonly T[]) => xs[int(xs.length)]!;
-  const app: Item[] = [];
   let next = 0;
   const name = () => String.fromCharCode(97 + next++);
   const edge = (id: string): Dep => ({
@@ -34,11 +39,20 @@ export function generate(seed: number): Step[] {
     key: int(3) === 0,
     ...(int(2) ? { output: pick(["serial", "revision"] as const) } : {}),
   });
+  return { int, pick, name, edge };
+}
+
+type Choices = ReturnType<typeof choices>;
+
+export function generate(seed: number): Step[] {
+  const draw = choices(seed);
+  const { int, pick, name, edge } = draw;
+  const app: Item[] = [];
   function add() {
     const deps = app.filter(() => int(2)).map(({ id }) => edge(id));
     app.push({
       id: name(),
-      type: pick(Object.keys(types)),
+      type: pick(["fixed", "named", "route"]),
       value: "0",
       path: "/",
       deps,
@@ -161,7 +175,176 @@ export function generate(seed: number): Step[] {
     last.retryWithOther = Boolean(int(2));
   }
   steps.push(last);
+  if (!app.length) add();
+  steps.push(...changedRetry(draw, app), ...assignedKeys(draw));
+  // Replace a parent by drift while its peers are being read. The consumer
+  // must see an unknown serial until the replacement has been deployed.
+  const roots: Item[] = Array.from({ length: 2 + int(2) }, () => ({
+    id: name(),
+    type: "fixed",
+    path: "/",
+    value: "0",
+    deps: [],
+  }));
+  const parent = pick(roots);
+  const graph: Item[] = [
+    ...roots,
+    {
+      ...parent,
+      id: name(),
+      deps: [{ id: parent.id, key: true, output: "serial" }],
+    },
+  ];
+  steps.push(
+    { app: graph },
+    {
+      app: graph,
+      parallelReads: true,
+      drift: { id: parent.id, change: "path" },
+      switch: true,
+    },
+    { app: [] },
+  );
   return steps;
+}
+
+// A changed declaration can undo a write whose reply never arrived.
+function changedRetry(
+  { int, pick, name, edge }: Choices,
+  before: Item[],
+): Step[] {
+  const changed = before.map((item, i) => ({
+    ...item,
+    value: "next",
+    path: int(2) ? "/next" : item.path,
+    deps: before
+      .slice(0, i)
+      .filter(() => int(2))
+      .map((r) => edge(r.id)),
+  }));
+  const edit = pick(["rename", "remove", "revert"]);
+  const target = pick(changed).id;
+  return [
+    { app: before },
+    {
+      app: changed,
+      fault: int(2) ? "kill" : "refuse",
+      at: 1 + int(changed.length),
+      retryWithOther: Boolean(int(2)),
+      retryApp:
+        edit === "revert"
+          ? before
+          : rewrite(changed, target, edit === "rename" ? name() : undefined),
+    },
+    { app: [] },
+  ];
+}
+
+function assignedKeys(draw: Choices): Step[] {
+  const { int, pick, name, edge } = draw;
+  const root: Item = {
+    id: name(),
+    type: "found",
+    path: "/",
+    value: "0",
+    deps: [],
+  };
+  const reader = {
+    id: name(),
+    type: pick(["fixed", "named"]),
+    path: "/",
+    value: "0",
+    deps: [edge(root.id)],
+  };
+  const assigned = [root, reader];
+  const retry = pick(["keep", "rename", "remove", "edit"]);
+  const steps: Step[] = [
+    {
+      app: assigned,
+      fault: "kill",
+      retryWithOther: Boolean(int(2)),
+      retryApp:
+        retry === "keep"
+          ? undefined
+          : retry === "edit"
+            ? [{ ...root, value: "new" }, reader]
+            : rewrite(
+                assigned,
+                root.id,
+                retry === "rename" ? name() : undefined,
+              ),
+    },
+    { app: [] },
+    ...parallelWrites(draw),
+  ];
+
+  const opaque = { ...root, type: "opaque", id: name() };
+  const recovery = pick(["keep", "rename", "remove"]);
+  if (int(2)) {
+    steps.push({ app: [{ ...opaque, path: "/old" }] });
+  }
+  steps.push(
+    {
+      app: [opaque],
+      fault: int(2) ? "kill" : "lost",
+      retryWithOther: Boolean(int(2)),
+      retryApp:
+        recovery === "keep"
+          ? undefined
+          : rewrite(
+              [opaque],
+              opaque.id,
+              recovery === "rename" ? name() : undefined,
+            ),
+    },
+    { app: [] },
+  );
+  if (int(24) === 0) steps.push({ app: [root], fault: "lost" }, { app: [] });
+  return steps;
+}
+
+function parallelWrites({ int, pick, name }: Choices): Step[] {
+  const steps: Step[] = [];
+  const peers: Item[] = Array.from({ length: 2 + int(2) }, () => ({
+    id: name(),
+    type: pick(["found", "fixed", "named"]),
+    value: "start",
+    path: "/",
+    deps: [],
+  }));
+  const existing = peers.filter(() => int(2));
+  if (existing.length) steps.push({ app: existing });
+  const together = peers.map((item) => ({ ...item, value: "changed" }));
+  const peer = pick(together);
+  steps.push(
+    {
+      app: together,
+      parallel: true,
+      fault: int(2) ? "kill" : "refuse",
+      at: together.indexOf(peer) + 1,
+      retryWithOther: Boolean(int(2)),
+      retryApp: pick([
+        undefined,
+        existing,
+        rewrite(together, peer.id),
+        rewrite(together, peer.id, name()),
+      ]),
+    },
+    { app: [] },
+  );
+  return steps;
+}
+
+export function rewrite(app: Item[], target: string, renamed?: string): Item[] {
+  return app
+    .filter((item) => item.id !== target || renamed)
+    .map((item) => ({
+      ...item,
+      id: item.id === target ? renamed! : item.id,
+      deps: item.deps
+        .filter((dep) => dep.id !== target || renamed)
+        .map((dep) => (dep.id === target ? { ...dep, id: renamed! } : dep)),
+    }));
 }
 
 export const typeOf = (type: string) => "test/apply-graph/" + type;
@@ -171,7 +354,9 @@ export function declaration(
   output: (dep: Dep, field: string) => unknown,
 ) {
   const fields: Record<string, unknown> = {
-    ...(types[item.type]!.createFirst ? {} : { name: item.id }),
+    ...(types[item.type]!.createFirst || types[item.type]!.assigned
+      ? {}
+      : { name: item.id }),
     rid: item.id,
     path: item.path,
     value: item.value,

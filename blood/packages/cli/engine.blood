@@ -174,8 +174,8 @@ priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails
     let before = Before {}
     if State.record(resource.id)? is .Some(found) {
         let record = found.clone()
-        if record.needs_read {
-            let (read, observation) = finish_read(record, true)?
+        if record.needs_read || record.pending_delete {
+            let (read, observation) = finish_read(record, true, record.pending_delete)?
             before.observed = move observation
             record = move read
         }
@@ -263,11 +263,11 @@ priv fn apply(
         let record = current.clone()
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
-            detect_drift: !took_over && !just_created && !record.needs_read && options.detect_drift,
+            detect_drift: !took_over && !just_created && !record.needs_read && !record.pending_delete && options.detect_drift,
             observed: before.observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
-        if record.needs_read {
+        if record.needs_read || record.pending_delete {
             // A resumed read left this flag set because the resource was absent.
             change.decision = .DriftRecreate
             change.replace_fields.clear()
@@ -495,7 +495,7 @@ priv fn finish_read(
         }
         operation(i, "read", "skip", reason: "read-not-implemented")
     } else {
-        let retry = kind.read_lags_create && record.last_operation == .Create
+        let retry = kind.read_lags_create && record.last_operation == .Create && (!resuming || record.needs_read)
         let result = read_outputs(i, retry) catch {
             notation.Fault.NotFound(_) if resuming => {
                 operation(i, "read", "success")
@@ -527,6 +527,7 @@ priv fn finish_read(
     next.output = saved(record.kind, next.output)
     assert_outputs(next, kind)?
     next.needs_read = false
+    next.pending_delete = false
     if !keep_pending { next.pending_update = .None }
     State.write(next)?
     if record.last_operation == .Update {

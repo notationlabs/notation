@@ -23,7 +23,9 @@ const edits: [string, string][] = [
 function meaning(records: StateRecord[]): unknown[] {
   const text = JSON.stringify(records, (name, value) => {
     if (name === "lastOperationAt" || value?.$type === "undefined") return;
-    if (name === "needsRead" && value === false) return;
+    if ((name === "needsRead" || name === "pendingDelete") && value === false) {
+      return;
+    }
     return typeof value === "string"
       ? value.replace(/(--dev--\w+)-[0-9a-f]{8}/, "$1")
       : value;
@@ -129,3 +131,34 @@ describe.concurrent("both engines", () => {
     }
   });
 });
+
+test.each(engines)(
+  "%s leaves an existing queue alone after a crash at the first lookup",
+  async (engine) => {
+    await using project = await Project.create();
+    const { cloud } = project;
+    // The queue name has a random suffix. Occupy it before answering the lookup.
+    cloud.onQueueLookup = (url) => {
+      cloud.sqs.set(url, {});
+      cloud.onQueueLookup = undefined;
+    };
+    cloud.intercept({
+      at: 0,
+      effect: "kept",
+      then: () => running.signal("SIGKILL"),
+    });
+    const running = project.start(
+      ["deploy", "--live", "--no-compile", ...using(engine)],
+      { app: "without=audit without=settings without=mail without=photos" },
+    );
+    expect((await running.done).code).toBeNull();
+    expect(cloud.requests[0]?.name).toBe("sqs GetQueueUrl");
+    expect(cloud.sqs.size).toBe(1);
+    const interrupted = project.records();
+    project.expireLease();
+    await project.destroy("", ...using(engine));
+    expect(cloud.deletedQueueUrls).toEqual([]);
+    expect(cloud.sqs.size).toBe(1);
+    expect(interrupted).toEqual([]);
+  },
+);

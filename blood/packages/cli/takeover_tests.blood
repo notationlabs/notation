@@ -91,3 +91,16 @@ test "a slow read after create has a limit and the next deploy retains the assig
         assert Lab.world().made == 1
     }
 }
+
+test "an edit after a stopped delete recreates the missing resource" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert run_deploy(app) == ""
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy([]).is_empty()
+        assert Lab.world().things.is_empty()
+        assert Lab.world().records[0].pending_delete
+        app[0].size = 2
+        assert settle(app) == ""
+    }
+}
