@@ -65,9 +65,10 @@ type Consumer = {
 type Token = { name: string; policies: unknown[]; value: string };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
 
-function publicVersion(version: Version) {
+function publicVersion(version: Version, includeModules = false) {
   return result({
     ...version,
+    modules: includeModules ? version.modules : undefined,
     bindings: version.bindings.map((binding) =>
       binding.type === "secret_text"
         ? { name: binding.name, type: binding.type }
@@ -100,6 +101,7 @@ export class FakeCloud {
   readonly sqs = new Map<string, Record<string, string>>();
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
+  readonly versions = new Map<string, Version[]>();
   readonly workerSecrets = new Map<string, Map<string, string>>();
   readonly workflows = new Map<string, Workflow>();
   readonly indexes = new Map<string, { name: string }>();
@@ -197,6 +199,8 @@ export class FakeCloud {
       sqs: other.sqs,
       buses: other.buses,
       workers: other.workers,
+      versions: other.versions,
+      workerSecrets: other.workerSecrets,
       workflows: other.workflows,
       indexes: other.indexes,
       artifacts: other.artifacts,
@@ -212,6 +216,9 @@ export class FakeCloud {
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
     for (const name of from.buses) this.buses.add(name);
     for (const [id, item] of from.workers) this.workers.set(id, item);
+    for (const [id, item] of from.versions) this.versions.set(id, item);
+    for (const [id, item] of from.workerSecrets)
+      this.workerSecrets.set(id, item);
     for (const [id, item] of from.workflows) this.workflows.set(id, item);
     for (const [id, item] of from.indexes) this.indexes.set(id, item);
     for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
@@ -598,11 +605,20 @@ export class FakeCloud {
       });
     }
     if (api === "workers" && part === "versions") {
+      // A new deployment leaves the older versions addressable. Code is
+      // returned only when the caller asks for the modules.
+      const history = this.versions.get(name) ?? [];
       if (method === "GET" && !id) {
-        return result(version ? [{ id: version.id }] : []);
+        return result(history.map(({ id }) => ({ id })));
       }
-      if (method === "GET" && id && id === version?.id) {
-        return publicVersion(version);
+      if (method === "GET" && id) {
+        const found = history.find((item) => item.id === id);
+        return found
+          ? publicVersion(
+              found,
+              query.get("include")?.split(",").includes("modules"),
+            )
+          : cloudflareError(404, 10071, "Version not found");
       }
       if (method === "POST" && !id && query.get("deploy") === "true") {
         for (const binding of input.bindings) {
@@ -651,6 +667,7 @@ export class FakeCloud {
           delete binding.version_id;
         }
         worker.version = { ...input, id: `version-${++this.#ids}` };
+        this.versions.set(name, [worker.version!, ...history]);
         this.workerSecrets.set(worker.version!.id, secrets);
         return publicVersion(worker.version!);
       }
@@ -690,6 +707,10 @@ export class FakeCloud {
           `Cannot delete service '${name}' because it is still referenced by service bindings in Workers '${incoming.map((w) => w.service).join(", ")}'. Please remove bindings pointing to it and try again.`,
         );
       }
+      for (const item of this.versions.get(name) ?? []) {
+        this.workerSecrets.delete(item.id);
+      }
+      this.versions.delete(name);
       this.workers.delete(name);
       return json({ success: true });
     }
