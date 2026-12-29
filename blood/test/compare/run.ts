@@ -95,6 +95,10 @@ export async function run(
         fired = true;
         throw new ResourceCreationUnknownError("lost create reply");
       }
+      if (fault === "lost delete" && op === "delete" && !fired) {
+        fired = true;
+        throw new Error("lost delete reply");
+      }
       if (fault === "kill" && !fired && world.calls.length === at) {
         fired = true;
         if (engine === "blood") blood.stop();
@@ -244,12 +248,15 @@ export async function run(
       world.load.peakInFlight = 0;
       gate = rendezvous(app, fault === "kill" ? at : app.length);
     }
+    // The deploy finds out what happened, and finishes.
+    const recovers =
+      fault === "lost delete" || (fault === "lost" && app[0]?.type === "found");
     let stop: Interruption | undefined;
     const start = runtime.events.length;
     try {
       await deploy(app, replace, hash);
       phase = "missed fault";
-      if (fault === "lost" && app[0]?.type === "found") {
+      if (recovers) {
         assert.ok(fired);
         fault = undefined;
       }
@@ -257,7 +264,7 @@ export async function run(
     } catch (error) {
       if (
         !fired ||
-        (fault === "lost" && app[0]?.type === "found") ||
+        recovers ||
         !String(error).includes(
           fault === "kill"
             ? "simulated process crash"

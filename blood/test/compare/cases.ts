@@ -18,7 +18,8 @@ export type Step = {
   app: Item[];
   drift?: { id: string; change: "edit" | "delete" | "path" };
   replace?: string;
-  fault?: "kill" | "refuse" | "read" | "lost";
+  /** "lost" loses the reply to a create, and "lost delete" that to a delete. */
+  fault?: "kill" | "refuse" | "read" | "lost" | "lost delete";
   /** For overlapping writes, the number applied before a kill or the index refused, starting at 1. */
   at?: number;
   switch?: boolean;
@@ -204,8 +205,31 @@ export function generate(seed: number): Step[] {
       switch: true,
     },
     { app: [] },
+    ...lostDeletes(draw),
   );
   return steps;
+}
+
+// A read shows that the instance is gone, so the deploy has to finish.
+function lostDeletes({ int, name, edge }: Choices): Step[] {
+  const root: Item = {
+    id: name(),
+    type: "fixed",
+    path: "/",
+    value: "0",
+    deps: [],
+  };
+  const reader = { ...root, id: name(), deps: [edge(root.id)] };
+  const app = [root, reader];
+  return [
+    { app },
+    {
+      app: int(2) ? [{ ...root, path: "/new" }, reader] : [root],
+      fault: "lost delete",
+      switch: Boolean(int(2)),
+    },
+    { app: [], fault: "lost delete", switch: Boolean(int(2)) },
+  ];
 }
 
 // A changed declaration can undo a write whose reply never arrived.

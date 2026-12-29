@@ -107,6 +107,7 @@ test(
     let concurrent = 0;
     let parallelPlans = 0;
     let lookups = 0;
+    let lostDeletes = 0;
     let repeated = 0;
     try {
       for (const seed of seeds()) {
@@ -134,6 +135,8 @@ test(
             if (step.retryApp) edited++;
             if (step.fault === "lost" && step.app[0]?.type === "found") {
               lookups++;
+            } else if (step.fault === "lost delete") {
+              lostDeletes++;
             } else if (step.fault) {
               retries++;
             }
@@ -151,7 +154,7 @@ test(
         ", ",
       );
       console.log(
-        `Seeds ${range}, ${total} steps, ${total + retries} deploy attempts, ${edited} edited retries, ${concurrent} concurrent write batches, ${parallelPlans} concurrent read batches, ${lookups} in-deploy lookups, ${repeated} repeated opaque creates`,
+        `Seeds ${range}, ${total} steps, ${total + retries} deploy attempts, ${edited} edited retries, ${concurrent} concurrent write batches, ${parallelPlans} concurrent read batches, ${lookups} in-deploy lookups, ${lostDeletes} lost delete replies, ${repeated} repeated opaque creates`,
       );
     } finally {
       blood.stop();
