@@ -222,6 +222,37 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.cloud.writes).toEqual([]);
   });
 
+  test("keeps an unfinished legacy bus beside completed queues in another region", async () => {
+    await using project = await Project.create();
+    const { east: foreign } = addClouds(project);
+    await project.deploy(busAndQueues, ...flags);
+    forgetTarget(project);
+    const record = project.records().find(({ id }) => id.endsWith(":audit"))!;
+    const name = String(record.output.Name);
+    project.cloud.buses.delete(name);
+    foreign.buses.add(name);
+    project.setState(
+      "notation/resource-state",
+      `inventory%3Adev:${record.id}`,
+      {
+        ...record,
+        output: { Name: name },
+        needsRead: true,
+      },
+    );
+    const first = await run(project, "destroy", flags, { app: busAndQueues });
+    expect(foreign.inventory()).toEqual(aBus);
+    expect(project.records().map(({ id }) => id)).toContain(record.id);
+    expect(first.code).toBe(1);
+    expect(project.cloud.inventory()).toEqual([]);
+    await project.ok(
+      ["destroy", "--live", ...other, "--confirm-target", east],
+      { app: bus, env: inEast },
+    );
+    expect(foreign.inventory()).toEqual([]);
+    expect(project.records()).toEqual([]);
+  });
+
   test.each(["read", "interrupted", "legacy"])(
     "destroys a retired bus separately from its %s replacement",
     async (state) => {

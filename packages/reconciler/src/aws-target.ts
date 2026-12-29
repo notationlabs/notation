@@ -120,11 +120,13 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
     const regional = elsewhere.find(({ region }) => region);
     throw wrongTarget(check, regional ?? elsewhere[0]!);
   }
-  // An interrupted replacement can leave only the old ARN. Deleting
-  // the new instance by name there could forget it in another region.
+  // A legacy create can have happened in a different region from both
+  // its predecessor and its siblings. Keep it until the user confirms.
   const unfinished = aws.filter(
     (node) =>
-      placesById.get(node.id)!.length &&
+      (placesById.get(node.id)!.length ||
+        (regions.size &&
+          (node.needsRead || node.lastOperation === "creating"))) &&
       !instancePlace(node, node.output, check.saved),
   );
   const partial =

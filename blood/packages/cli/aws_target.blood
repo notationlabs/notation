@@ -54,6 +54,7 @@ priv struct Located {
     priv global: bool
     /// Empty when neither the record nor the saved target says it.
     priv places: Vec<Place>
+    priv unfinished: bool
     priv current: Option<Place>
     priv retired: Vec<Option<Place>>
 }
@@ -108,9 +109,10 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
         let regional = elsewhere.find({ place => !place.home.is_empty() })
         fail wrong_target(check, regional ?? elsewhere[0].clone())
     }
-    // An interrupted replacement can leave only the old ARN. Deleting
-    // the new instance by name there could forget it in another region.
-    let unfinished = [record.id.clone() for record in located if record.current.is_none() && !record.places.is_empty()]
+    // A legacy create can have happened in a different region from both
+    // its predecessor and its siblings. Keep it until the user confirms.
+    let unfinished = [record.id.clone() for record in located
+        if record.current.is_none() && (!record.places.is_empty() || (!regions.is_empty() && record.unfinished))]
     let partial = check.operation == .Destroy && !unfinished.is_empty() && check.confirmed.is_empty()
     let here = [record.id.clone() for record in located
         if !(partial && unfinished.contains(record.id)) && record.is_here(current, regions.is_empty())]
@@ -219,7 +221,8 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> f
             if at is .Some(place) { places.push(place.clone()) }
             retired.push(at)
         }
-        out.push(Located { id: record.id.clone(), global: known.global, places: move places, current, retired })
+        let unfinished = record.needs_read || record.last_operation == .Creating
+        out.push(Located { id: record.id.clone(), global: known.global, places: move places, current, retired, unfinished })
     }
     out
 }
