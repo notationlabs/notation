@@ -43,7 +43,17 @@ export async function checkPlans(
     const record = await state.get(node.id);
     assert.equal(record?.type, typeOf("route"));
     for (const cause of [node.replacedDependency, peer.replacedDependency]) {
-      assert.ok(cause && record?.dependsOn?.includes(cause));
+      if (cause === undefined) {
+        // A route moving away can be replaced on its own before the old
+        // target is deleted, or deleted for that target (seed 639).
+        const target = node.replacedDependency ?? peer.replacedDependency;
+        assert.ok(target && !node.dependsOn.includes(target));
+        assert.equal(node.decision, "replace");
+        assert.equal(node.replaceOrder, "delete-first");
+        assert.ok(node.replaceFields?.some((field) => field.known));
+        continue;
+      }
+      assert.ok(record?.dependsOn?.includes(cause));
       const root = expected.find(
         (n) => n.id === cause && n.replaceOrder === "delete-first",
       );
@@ -53,10 +63,11 @@ export async function checkPlans(
     }
     if (seed !== undefined) {
       console.log(
-        `Seed ${seed}, ${node.id} blocks both replacements. Blood names ${node.replacedDependency}, TypeScript names ${peer.replacedDependency}.`,
+        `Seed ${seed}, ${node.id} replacement. Blood cites ${node.replacedDependency ?? "its own changes"}, TypeScript cites ${peer.replacedDependency ?? "its own changes"}.`,
       );
     }
-    node.replacedDependency = peer.replacedDependency;
+    delete node.replacedDependency;
+    delete peer.replacedDependency;
   }
   assert.deepEqual(actual, expected);
 }
