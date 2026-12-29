@@ -320,6 +320,24 @@ test("Infisical failures name the key, folder and identity action without the re
   }
 });
 
+test("a slow 1Password item doesn't hold up the others", async () => {
+  await using project = await Project.create();
+  const env = { ...native, OP_SAMPLE: "synthetic-credential", OP_SLOW: "1" };
+  await project.write(
+    "item",
+    JSON.stringify({
+      id: "abc",
+      version: 1,
+      fields: [{ id: "credential", value: env.OP_SAMPLE }],
+    }),
+  );
+  await project.ok(deploy, { app: "op-late", env });
+  const times = await readFile(join(project.dir, "times"), "utf8");
+  // The first call can show a prompt, so no other one runs until it has ended.
+  expect(times).toMatch(/^start\nend\n/);
+  expect(times).toContain("start\nstart\n");
+});
+
 test("1Password errors omit command output", async () => {
   await using project = await Project.create();
   const env = { ...native, OP_SAMPLE: "private-error-output", OP_FAIL: "1" };

@@ -4,6 +4,11 @@ case "$*" in
   *"$OP_SAMPLE"*) exit 9 ;;
 esac
 echo "$*" >> "$HOME/calls"
+if [ -n "${OP_SLOW:-}" ]; then
+  echo start >> "$HOME/times"
+  sleep 1
+  echo end >> "$HOME/times"
+fi
 if [ -n "${OP_FAIL:-}" ]; then
   echo "$OP_SAMPLE" >&2
   echo "$OP_SAMPLE"

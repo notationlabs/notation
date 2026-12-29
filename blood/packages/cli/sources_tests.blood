@@ -47,16 +47,18 @@ test "plans never register a loader and deploys accept only the current marker" 
         request.params.insert("path", notation.value(path))
         let loaders = std.sync.Shared.new_mutex(Map.new<str, Loader>())
         defer drop_loaders(move loaders)
+        let loads = std.sync.SingleFlight.new<str, notation.Secret, EngineError>()
+        defer drop_loads(move loads)
         provide { SilentProgress, Sources.Live(std.sys.Env.snapshot()) } {
             let marker = source_change(request, .Dotenv, loaders)?.output.get_cloned("value") ?? .Null
-            assert (try load_marker(loaders, marker)).is_err()
+            assert (try load_marker(loaders, loads, marker)).is_err()
             request.plan = false
             let _ = source_change(request, .Dotenv, loaders)?
             let stale = token_marker("src", "value", .Some("old"))
-            assert (try load_marker(loaders, stale)).is_err()
-            assert load_marker(loaders, marker)?.expose() == "sample"
+            assert (try load_marker(loaders, loads, stale)).is_err()
+            assert load_marker(loaders, loads, marker)?.expose() == "sample"
             std.sys.write_text(path, "KEY=changed")?
-            assert load_marker(loaders, marker)?.expose() == "sample"
+            assert load_marker(loaders, loads, marker)?.expose() == "sample"
         }
     }
 }
@@ -113,5 +115,30 @@ test "a value that a stateless app writes is hidden in later messages" {
             let _ = Sources.write(source, false) { .Ok(notation.Secret.new("sample")) }?
             assert Credentials.scrub("refused sample") == "refused [redacted]"
         } }
+    } }
+}
+
+priv fn read_marker(id: str) -> std.json.Value needs { Credentials } fails { EngineError } {
+    let request = SourceRead {
+        app: "app", stage: "dev", id: id.clone(), kind: SourceKind.type_name(.Env), params: Map.new(), record: .None, plan: false,
+    }
+    Credentials.read(request)?.output.get_cloned("value") ?? .Null
+}
+
+priv fn load_together() needs { Credentials, std.tasks.Tasks } fails { EngineError } {
+    let slow = read_marker("slow")?
+    let fast = read_marker("fast")?
+    let (first, second, other) = all {
+        Credentials.load(slow)?,
+        Credentials.load(slow)?,
+        Credentials.load(fast)?,
+    }
+    assert other.expose() == "fast 1"
+    assert first.expose() == "slow 2" && second.expose() == "slow 2"
+}
+
+test "a slow source is loaded once and doesn't hold up the others" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Sources.Paired, Cloud.Fake } {
+        provide { Credentials.Session([], true) } { load_together()? }
     } }
 }

@@ -116,6 +116,18 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         }
         return
     }
+    if edits.contains("op-late") {
+        // These sources depend on another one, so they aren't fetched before the deploy.
+        let _ = notation.env(id: "input", key: "OP_SAMPLE")
+        for id in ["first", "second", "third"] {
+            let source = notation.Resource {
+                id: id.clone(), kind: "1password/secrets/OnePasswordSecret", params: Map.new(), depends_on: ["input"],
+            }
+            source.params.insert("reference", notation.value("op://test/$id/credential"))
+            notation.Infra.declare(move source)
+        }
+        return
+    }
     if edits.contains("op-write") {
         let input = notation.env(id: "input", key: "OP_SAMPLE")
         let _ = notation.api_credential(.Initial(input), id: "api", vault: "test", title: "api")

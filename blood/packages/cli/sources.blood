@@ -102,11 +102,13 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs {
     defer drop_strings(move hashes)
     let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = std.sync.Shared.new_mutex(Map.new<str, std.json.Value>())
     defer drop_items(move items)
+    let approved: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
+    defer drop_approval(move approved)
     let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = std.sync.Shared.new_mutex<Option<Infisical>>(.None)
     defer drop_login(move auth)
 
     fn prefetch(source: Source) fails { EngineError } {
-        let _ = read_op(items, source, true) catch { problem => fail source.failure(problem) }
+        let _ = read_op(items, approved, source, true) catch { problem => fail source.failure(problem) }
     }
 
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
@@ -117,7 +119,7 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs {
                 fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
             }
             let remote: Option<RemoteValue> = match source.kind {
-                .OnePassword => .Some(read_op(items, source)?),
+                .OnePassword => .Some(read_op(items, approved, source)?),
                 .Infisical => .Some(read_inf(inf_client(env, auth)?, source, execution)?),
                 .Env | .Dotenv => .None,
             }
@@ -149,7 +151,7 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs {
             let key = secret_variable(env, "NOTATION_TRACK_KEY")
             let value = match source.kind {
                 .OnePassword => {
-                    let entry = read_op(items, source)?
+                    let entry = read_op(items, approved, source)?
                     if source.field("track").is_empty() && entry.revision != revision {
                         fail EngineError { message: "The 1Password item changed during deployment. Check the item and run deploy again." }
                     }

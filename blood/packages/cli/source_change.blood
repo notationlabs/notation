@@ -59,19 +59,36 @@ priv fn source_change(
     change
 }
 
+priv fn drop_loads(move loads: std.sync.SingleFlight<str, notation.Secret, EngineError>) {
+    std.sync.SingleFlight.release(move loads)
+}
+
+/// Loads each source once, even if several resources ask for it at the same
+/// time. The lock on `loaders` is free during a load, so a slow source doesn't
+/// hold up the others.
 priv fn load_marker(
+    loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>,
+    loads: std.sync.SingleFlight<str, notation.Secret, EngineError>,
+    marker: std.json.Value,
+) -> notation.Secret needs { Sources } fails { EngineError } {
+    let result = std.sync.SingleFlight.run_cloned(loads, marker.encode()) { try load_once(loaders, marker) } catch {
+        std.tasks.Cancelled { .. } => fail EngineError { message: "The run stopped before the credential was loaded." },
+    }
+    result?
+}
+
+priv fn load_once(
     loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>, marker: std.json.Value,
 ) -> notation.Secret needs { Sources } fails { EngineError } {
     let ref = credential_of(marker) ?? fail EngineError { message: "The credential marker is invalid. Check the binding and run deploy again." }
     let missing = EngineError { message: "The marker for '${ref.id}.${ref.name}' has no current value. Check the source and run deploy again to refresh its version." }
     if ref.name != "value" { fail missing }
-    std.sync.Shared.with_mutex(loaders) { mut saved =>
-        let loader = saved.get_cloned(ref.id) ?? fail missing
-        if loader.version != version_of(marker) { fail missing }
-        if loader.value is .Some(value) { return value.clone() }
-        let value = Sources.load(loader.source, loader.revision)?
-        loader.value = .Some(value.clone())
-        saved.insert(ref.id.clone(), loader)
-        value
-    }
+    let known = std.sync.Shared.with_mutex(loaders) { mut saved => saved.get_cloned(ref.id) }
+    let loader = known ?? fail missing
+    if loader.version != version_of(marker) { fail missing }
+    if loader.value is .Some(value) { return value }
+    let value = Sources.load(loader.source, loader.revision)?
+    loader.value = .Some(value.clone())
+    std.sync.Shared.with_mutex(loaders) { mut saved => saved.insert(ref.id.clone(), loader.clone()) }
+    value
 }
