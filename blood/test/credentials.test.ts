@@ -587,3 +587,47 @@ test("local preview names the credential source and suggests a live plan", async
   );
   expect(project.cloud.requests).toEqual([]);
 });
+
+test.each(engines)(
+  "an unavailable token stops %s before deleting a catalog on replacement",
+  async (engine) => {
+    await using project = await Project.create();
+    let present = false;
+    project.cloud.refuse = ({ name }) => {
+      if (!name.includes("/basin-catalog/")) return;
+      if (name.endsWith("/enable")) present = true;
+      if (name.endsWith("/delete")) present = false;
+      if (!present && name.startsWith("GET")) {
+        return cloudflareError(404, 40401, "Warehouse not found");
+      }
+      const result = {
+        name: "photos",
+        catalog_uri: "https://example.test",
+        status: "active",
+        credential_status: "present",
+      };
+      return { status: 200, body: JSON.stringify({ success: true, result }) };
+    };
+    const app = "catalog";
+    const env = { NOTATION_TRACK_KEY: "test-key", PAYMENT: "synthetic" };
+    const other = engine === "blood" ? "typescript" : "blood";
+    await project.ok([...deploy, ...using(other)], { app, env });
+    expect(present).toBe(true);
+    const plan = await project.ok(
+      ["plan", "--live", "--json", "--replace", app, ...using(engine)],
+      { app, env },
+    );
+    const { nodes } = JSON.parse(plan.stdout);
+    const { instanceHash } = nodes.find(({ id }: { id: string }) => id === app);
+    project.cloud.resetRequests();
+    const result = await project.run(
+      [...deploy, "--replace", app + "@" + instanceHash, ...using(engine)],
+      { app, env: { ...env, PAYMENT: undefined } },
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/payment/i);
+    expect(project.cloud.writes).toEqual([]);
+    expect(present).toBe(true);
+    expect(project.records().map((record) => record.id)).toContain(app);
+  },
+);

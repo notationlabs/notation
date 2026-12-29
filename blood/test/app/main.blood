@@ -75,6 +75,12 @@ priv fn infra(edits: Vec<str>) needs { notation.aws.Infra, notation.cloudflare.I
         })
         return
     }
+    if edits.contains("catalog") {
+        let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
+        let bucket = notation.cloudflare.r2_bucket(id: "photos", name: "inventory-photos")
+        let _ = bucket.catalog("catalog", .Some(key))
+        return
+    }
     if edits.contains("bound") {
         let key = notation.env(id: "payment", key: "PAYMENT", track: .Some(.Hmac))
         let _ = notation.cloudflare.worker("api", .File("api.mjs"), .{

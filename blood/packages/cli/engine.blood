@@ -367,8 +367,11 @@ priv fn replace(
         })
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
-    // A credential that can't be obtained must fail this before the delete.
-    let _ = obtain_credentials(resource.kind, config, params, Map.new())?
+    // A source can supply its revision even when it can't supply the value.
+    let fields = obtain_credentials(resource.kind, config, params, Map.new())?
+    let next = record.instance()
+    next.params = fields.params
+    let _ = for_write(next, Map.new())?
     let in_code = declared_edges(wanted)
     delete_blockers(record, wanted, in_code, options, evaluation, late)?
     delete_record(record, in_code, .Replace)?
