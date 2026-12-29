@@ -207,6 +207,7 @@ describe.concurrent("an app that can't be deployed", () => {
     const PATH = `${bin}:${process.env.PATH}`;
     const { code, stderr } = await project.run(["plan"], { env: { PATH } });
     expect(code).toBe(1);
+    expect(stderr).toContain("Building the infrastructure declarations");
     expect(stderr).toContain(error);
   });
 });
