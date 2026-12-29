@@ -191,6 +191,7 @@ test.each(engines)(
       );
       expect(failed.code, reply.body).toBe(1);
       expect(cloud.requests.map(({ name }) => name)).toEqual([
+        "sts GetCallerIdentity",
         "sqs GetQueueUrl",
       ]);
       expect(project.records()).toEqual([]);
