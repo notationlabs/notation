@@ -218,6 +218,8 @@ export type DeleteResourceParams = ResourceOperationBaseParams & {
   keep?: () => AsyncGenerator<unknown, void, unknown>;
   /** The params in the record, which the read after a failed delete gets. */
   recordedParams: Record<string, unknown>;
+  /** Takes a failed delete as failed, without a read. */
+  trustFailure?: boolean;
   /** Passed to the resource's `delete`. */
   deletion?: ResourceDeletion;
   /** Set when the record is a "creating" record. */

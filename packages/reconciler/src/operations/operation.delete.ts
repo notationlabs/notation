@@ -14,8 +14,9 @@ import { mustPropagate } from "../durable/graph";
  * Deletes the resource, and then removes its record with `remove`.
  *
  * An error doesn't show whether the resource is gone, because the provider
- * can delete it before the reply is lost. So a read follows every failed
- * delete. If the resource is gone, the delete has succeeded.
+ * can delete it before the reply is lost. So a read follows a failed delete,
+ * except with `trustFailure`. If the resource is gone, the delete has
+ * succeeded.
  */
 export async function* deleteResourceOperation(
   step: StepRunner,
@@ -56,7 +57,7 @@ export async function* deleteResourceOperation(
       // already gone — a crash-window replay, or an out-of-band removal —
       // has succeeded.
       if (!ResourceNotFoundError.is(error)) {
-        if (mustPropagate(error)) throw error;
+        if (params.trustFailure || mustPropagate(error)) throw error;
         const found = yield* readAfterFailedDelete(step, params);
         // The provider can still delete the resource after the read.
         if (found === "present" && !isOutcomeUnknown(error) && params.keep) {

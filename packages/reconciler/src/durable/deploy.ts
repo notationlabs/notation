@@ -31,7 +31,7 @@ import {
 } from "../unobtainable-credential";
 import { withDeploymentHold } from "./deployment-hold";
 import { cleanup } from "./cleanup";
-import { apply } from "./apply";
+import { apply, type PlannedChanges } from "./apply";
 import { finishStateReads } from "./unfinished-read";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -43,14 +43,17 @@ export async function* deploy(
   assertDependenciesPresent(opts.resources);
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
-  const changes = yield* step.run("notation:validate", async () => {
-    // Before `decideAction`, so that a wrong ID or hash fails with its own
-    // message, not a class's refusal of the replace. Outside the hold, this
-    // can fail with "not in state" while another deploy is in a delete-first
-    // replace of the target. That is accepted.
-    await checkOverrides(opts);
-    return validateKnownParams(opts);
-  });
+  const changes: PlannedChanges | null = yield* step.run(
+    "notation:validate",
+    async () => {
+      // Before `decideAction`, so that a wrong ID or hash fails with its own
+      // message, not a class's refusal of the replace. Outside the hold, this
+      // can fail with "not in state" while another deploy is in a delete-first
+      // replace of the target. That is accepted.
+      await checkOverrides(opts);
+      return validateKnownParams(opts);
+    },
+  );
   yield* withDeploymentHold(step, opts, async function* (step) {
     // Again inside the hold, so that a deploy that waited for another one
     // checks the hashes against the records that the other one left.
@@ -101,7 +104,9 @@ export async function* deploy(
     // `apply` throws when a resource failed or was blocked, and the cleanup
     // then does not run. A dependent that a failed apply did not move keeps
     // the retired instance that it still uses.
-    yield* apply(step, deployOpts, changes);
+    // Up to version 0.40, validate recorded null. When this version continues
+    // such a deploy, it checks the sources of each replace in its decide node.
+    yield* apply(step, deployOpts, changes ?? []);
     yield* cleanup(step, deployOpts);
   });
 }

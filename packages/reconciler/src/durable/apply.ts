@@ -112,6 +112,9 @@ type ApplyOutcome =
 
 const done: ApplyOutcome = { status: "done" };
 
+/** The resources that validate found that deploy creates or replaces. */
+export type PlannedChanges = [id: string, change: "create" | ReplaceOrder][];
+
 /**
  * Creates, updates and replaces the resources in code, each as soon as the
  * resources it depends on are applied. A node whose operation fails does not
@@ -122,7 +125,7 @@ const done: ApplyOutcome = { status: "done" };
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
-  changes: [string, "create" | ReplaceOrder][],
+  changes: PlannedChanges,
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
@@ -490,8 +493,14 @@ async function* decideNode(
     if (!deletesFirst(decided) || opts.dryRun) {
       return { status: "done", decided };
     }
-    // Drift or a resolved output can force a replacement during apply.
-    if (!options.recreated.has(resource.id) && options.cascade.length) {
+    // Drift or a resolved output can force a replacement during apply. If an
+    // older version decided this one, it can have deleted the cascade already.
+    if (
+      !options.recreated.has(resource.id) &&
+      options.cascade.length &&
+      decided.kind === "action" &&
+      decided.session.guardsDeletes
+    ) {
       const children = new Set(options.cascade.map(({ id }) => id));
       yield* checkReplacementSources(
         step.scope("replace:sources"),
