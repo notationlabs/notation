@@ -55,7 +55,7 @@ describe.concurrent("watch", () => {
     await deployed(project, 60);
     watch.signal("SIGINT");
     expect((await watch.done).stdout).toContain(
-      "declares eventbridge-bus:audit more than once",
+      "declares resource 'eventbridge-bus:audit' more than once",
     );
   });
 
