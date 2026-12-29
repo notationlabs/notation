@@ -118,7 +118,8 @@ priv fn destroy_locked(wanted: notation.Manifest, limit: u64, stage: AwsStage = 
     check_records(records)?
     cleanup(records, wanted, true, limit)?
     for record in all {
-        let .Some(indexes) = stage.retired.get_view(record.id) else { continue }
+        let .Some(indexes) = stage.keep.get_view(record.id) else { continue }
+        if indexes.is_empty() { continue }
         delete_local_retired(record, wanted, indexes)?
     }
 }

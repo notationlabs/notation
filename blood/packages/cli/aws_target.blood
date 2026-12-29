@@ -125,49 +125,58 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
     let unfinished = [record.id.clone() for record in located
         if record.current.is_none() && (!record.places.is_empty() || (!regions.is_empty() && record.unfinished))]
     let partial = check.operation == .Destroy && !unfinished.is_empty() && check.confirmed.is_empty()
-    let here = [record.id.clone() for record in located
-        if !(partial && unfinished.contains(record.id)) && record.is_here(current, regions.is_empty())]
-    let stage = AwsStage {}
-    // Remove the old instances first when the replacement lives elsewhere.
-    if (split || partial) && check.operation == .Destroy {
-        for record in located {
-            if here.contains(record.id) { continue }
-            if record.current is .Some(at) && at.is_at(current) { continue }
-            let indexes: Vec<u64> = []
-            for i in 0..record.retired.len() {
-                if record.retired[i] is .Some(old) && old.is_at(current) { indexes.push(i) }
-            }
-            if !indexes.is_empty() { stage.retired.insert(record.id.clone(), move indexes) }
-        }
-    }
-    if split && (check.operation != .Destroy || (here.is_empty() && stage.retired.is_empty())) {
-        fail split_stage(check, located)
-    }
-
     let unknown = [
         record.id.clone() for record in located
         if record.places.is_empty()
             && (if record.global { accounts.len() != 1 } else { split || regions.is_empty() })
     ]
+    let stage = AwsStage {}
+    if split || partial {
+        stage = select_destroy(check, located, !regions.is_empty(), split, if partial { unfinished.clone() } else { [] }, unknown)?
+    }
     if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
         fail unknown_target(check, unknown)
     }
     if check.operation != .Destroy && !unfinished.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
         fail unknown_target(check, unfinished)
     }
-    if split || partial {
-        for record in check.records {
-            if !here.contains(record.id) && !unknown.contains(record.id) { stage.keep.insert(record.id.clone()) }
-        }
-    }
     stage
 }
 
-/// What a check of a stage found out.
+priv fn select_destroy(
+    check: AwsCheck, located: Vec<Located>, regional: bool, split: bool, unfinished: Vec<str>, unknown: Vec<str>,
+) -> AwsStage fails { TargetError } {
+    let stage = AwsStage {}
+    for record in check.records { stage.keep.insert(record.id.clone(), []) }
+    let progress = false
+    if check.operation == .Destroy {
+        for record in located {
+            // Leave IAM until regional cleanup is done.
+            if !unfinished.contains(record.id) && record.is_here(check.current, !regional) {
+                let _ = stage.keep.remove(record.id)
+                progress = true
+                continue
+            }
+            // Remove old copies first so the replacement keeps its recovery status.
+            if record.current is .Some(at) && at.is_at(check.current) { continue }
+            let indexes: Vec<u64> = []
+            for i in 0..record.retired.len() {
+                if record.retired[i] is .Some(old) && old.is_at(check.current) { indexes.push(i) }
+            }
+            if !indexes.is_empty() {
+                stage.keep.insert(record.id.clone(), move indexes)
+                progress = true
+            }
+        }
+    }
+    if split && !progress { fail split_stage(check, located) }
+    for id in unknown { let _ = stage.keep.remove(id) }
+    stage
+}
+
 priv struct AwsStage {
-    /// The records in another place, which destroy must keep.
-    priv keep: Set<str> = Set.new()
-    priv retired: Map<str, Vec<u64>> = Map.new()
+    /// Each kept record lists the retired indexes that destroy may still delete.
+    priv keep: Map<str, Vec<u64>> = Map.new()
     /// The target to save before a change, if it isn't saved yet.
     priv save: Option<AwsTarget> = .None
 }

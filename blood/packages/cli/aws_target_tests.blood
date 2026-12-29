@@ -107,9 +107,7 @@ priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, 
             _ => ?,
         }
         if !message.is_empty() || row.confirm { std.test.fail_msg("$context: accepted") }
-        let kept: Map<str, Vec<u64>> = Map.new()
-        for id in stage.keep.items_view() { kept.insert(id.clone(), stage.retired.get_cloned(id) ?? []) }
-        if kept != row.keep { std.test.fail_msg("$context: kept ${std.json.encode(kept)}") }
+        if stage.keep != row.keep { std.test.fail_msg("$context: kept ${std.json.encode(stage.keep)}") }
         let save: Option<AwsTarget> = if row.save { .Some(target_of(row.current)) } else { .None }
         if stage.save != save { std.test.fail_msg("$context: saved ${std.json.encode(stage.save)}") }
     }

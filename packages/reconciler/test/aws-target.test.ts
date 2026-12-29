@@ -128,13 +128,7 @@ for (const row of table.cases) {
           expect(accountId).toHaveBeenCalledTimes(row.local ? 0 : 1);
         } else {
           if (AwsTargetError.is(result)) throw result;
-          const kept = Object.fromEntries(
-            result.keep.map((id) => [
-              id,
-              result.retired?.find((r) => r.id === id)?.indexes ?? [],
-            ]),
-          );
-          expect(kept, context).toEqual(row.keep ?? {});
+          expect(result.keep, context).toEqual(row.keep ?? {});
           expect(result.save, context).toEqual(row.save ? current : null);
         }
       }
@@ -165,7 +159,7 @@ describe("the requests of a check", () => {
     const { opts, accountId, awsTarget } = stage([worker], [worker]);
     for (const operation of ["plan", "deploy", "destroy"] as const) {
       expect(await checkAwsStage(opts, operation)).toEqual({
-        keep: [],
+        keep: {},
         save: null,
       });
     }
@@ -185,7 +179,7 @@ describe("the requests of a check", () => {
     const { opts, awsTarget } = stage([], [record("bus")]);
     awsTarget.mockResolvedValue(east);
     expect(await checkAwsStage(opts, "deploy")).toEqual({
-      keep: [],
+      keep: {},
       save: west,
     });
     expect((await checkAwsStage(opts, "plan")).save).toBeNull();

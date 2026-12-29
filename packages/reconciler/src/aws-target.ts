@@ -85,11 +85,8 @@ export type AwsTargetCheck = {
   confirmed?: string;
 };
 
-export type AwsSelection = {
-  keep: string[];
-  /** Retired instances here whose current instance is elsewhere. */
-  retired?: { id: string; indexes: number[] }[];
-};
+/** Each kept record lists the retired indexes that destroy may still delete. */
+export type AwsSelection = { keep: Record<string, number[]> };
 
 /**
  * Throws unless the AWS records of a stage are at the current target.
@@ -117,7 +114,7 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
     ({ retired, places }) => places.length && retired.includes(undefined),
   );
   if (missing.length) {
-    if (!current.accountId) return { keep: [] };
+    if (!current.accountId) return { keep: {} };
     throw unknownTarget(
       check,
       missing.map(({ id }) => ({ id: id + " (retired)" })),
@@ -143,38 +140,22 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   );
   const partial =
     operation === "destroy" && unfinished.length > 0 && !check.confirmed;
-  const here = located.filter((record) => {
-    if (partial && unfinished.includes(record)) return false;
-    const own = record.places;
-    // Leave global resources until regional deletes are done. A split
-    // across accounts can still have several IAM roles at that point.
-    return (
-      own.length > 0 &&
-      own.every((at) => (at.region || !regions.size) && isAt(at, current))
-    );
-  });
-  // A replacement can straddle two targets. Remove its old instances
-  // first so the current record and its recovery status stay intact.
-  const retired: AwsSelection["retired"] = [];
-  if ((split || partial) && operation === "destroy") {
-    for (const record of located) {
-      if (here.includes(record)) continue;
-      if (record.current && isAt(record.current, current)) continue;
-      const indexes = record.retired.flatMap((old, index) =>
-        old && isAt(old, current) ? [index] : [],
-      );
-      if (indexes.length) retired.push({ id: record.id, indexes });
-    }
-  }
-  if (split && (operation !== "destroy" || (!here.length && !retired.length))) {
-    throw splitStage(check, placesById);
-  }
-
   const unknown = located.filter(({ places, global }) => {
     if (places.length > 0) return false;
     if (global) return accounts.size !== 1;
     return split || regions.size === 0;
   });
+  const selection =
+    split || partial
+      ? selectDestroy(
+          check,
+          located,
+          regions.size > 0,
+          split,
+          partial ? unfinished : [],
+          unknown,
+        )
+      : { keep: {} };
   if (unknown.length > 0 && current.accountId && !check.confirmed) {
     throw unknownTarget(check, unknown);
   }
@@ -186,13 +167,55 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   ) {
     throw unknownTarget(check, unfinished);
   }
-  if (!split && !partial) return { keep: [] };
+  return selection;
+}
 
-  const deleted = new Set([...here, ...unknown].map(({ id }) => id));
-  return {
-    ...(retired.length ? { retired } : {}),
-    keep: records.map(({ id }) => id).filter((id) => !deleted.has(id)),
-  };
+type Located = ReturnType<typeof locate>;
+
+function selectDestroy(
+  check: AwsTargetCheck,
+  located: Located[],
+  regional: boolean,
+  split: boolean,
+  unfinished: Located[],
+  unknown: Located[],
+): AwsSelection {
+  const { current, records } = check;
+  const keep = new Map<string, number[]>(records.map(({ id }) => [id, []]));
+  let progress = false;
+  if (check.operation === "destroy") {
+    for (const record of located) {
+      const { id, places } = record;
+      // Leave IAM until regional cleanup is done.
+      if (
+        places.length &&
+        !(record.global && regional) &&
+        !unfinished.includes(record) &&
+        places.every((at) => isAt(at, current))
+      ) {
+        keep.delete(id);
+        progress = true;
+        continue;
+      }
+      // Remove old copies first so the replacement keeps its recovery status.
+      if (record.current && isAt(record.current, current)) continue;
+      const indexes = record.retired.flatMap((old, index) =>
+        old && isAt(old, current) ? [index] : [],
+      );
+      if (indexes.length) {
+        keep.set(id, indexes);
+        progress = true;
+      }
+    }
+  }
+  if (!progress && split) {
+    throw splitStage(
+      check,
+      new Map(located.map(({ id, places }) => [id, places])),
+    );
+  }
+  for (const { id } of unknown) keep.delete(id);
+  return { keep: Object.fromEntries(keep) };
 }
 
 export type AwsStageOptions = {
@@ -224,7 +247,7 @@ export async function checkAwsStage(
   const recorded = records.some(({ type }) => isAwsType(type));
   const declared = opts.resources.some(({ type }) => isAwsType(type));
   if (!recorded && !(declared && operation === "deploy")) {
-    return { keep: [], save: null };
+    return { keep: {}, save: null };
   }
   if (!opts.aws) {
     throw new Error(
@@ -243,7 +266,7 @@ export async function checkAwsStage(
   const isSaved = saved && format(saved) === format(current);
   // A failed partial destroy can leave a confirmed record beside only
   // foreign ARNs. Remember its location before removing any evidence.
-  const bind = !selection.keep.length || (!saved && confirmed);
+  const bind = !Object.keys(selection.keep).length || (!saved && confirmed);
   return { ...selection, save: bind && !isSaved ? current : null };
 }
 
