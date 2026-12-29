@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan, createResourceRegistry } from "@notation/reconciler";
@@ -19,7 +16,6 @@ const QueueName = "shop--dev--jobs";
 const BucketName = "shop--dev--uploads";
 const defaults = { delivery_delay: 0, message_retention_period: 345_600 };
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let queues: Map<string, StoredQueue>;
 let nextQueueId: number;
@@ -31,13 +27,12 @@ let loseCreateReply: boolean;
 let lagFirstRead: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-queue-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   queues = new Map();
   nextQueueId = 0;
@@ -142,9 +137,8 @@ function answerRules(method: string, queue: string) {
   });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
@@ -365,7 +362,6 @@ describe("KVValue", () => {
 });
 
 describe("KVValue in a deploy", () => {
-  let directory: string;
   let runtime: NodeDurableRuntime;
   let values: Map<string, string>;
 
@@ -428,20 +424,18 @@ describe("KVValue in a deploy", () => {
     });
   }
 
-  beforeEach(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), "notation-cf-kv-"));
+  beforeEach(() => {
     runtime = new NodeDurableRuntime({
       deployment: { app: "shop", stage: "dev" },
-      databasePath: path.join(directory, "workflows.db"),
+      databasePath: ":memory:",
     });
     values = new Map();
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
     fakeKV();
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtime.close();
-    await rm(directory, { recursive: true, force: true });
   });
 
   it("writes the new key before it deletes the old one when the key changes", async () => {

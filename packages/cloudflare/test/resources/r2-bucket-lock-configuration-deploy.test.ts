@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createResourceRegistry } from "@notation/reconciler";
@@ -27,20 +24,18 @@ const rulesFor = (date: string) => [
 const ours = rulesFor("2031-06-15T00:00:00.000Z");
 const theirs = rulesFor("2040-01-01T00:00:00.000Z");
 
-let directory: string;
 let runtime: NodeDurableRuntime;
 let bucketExists: boolean;
 let rules: unknown[];
 let losePutReply: boolean;
 let executions: number;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
   vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
-  directory = await mkdtemp(path.join(tmpdir(), "notation-cf-lock-"));
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   bucketExists = false;
   rules = [];
@@ -90,9 +85,8 @@ function answerLock(method: string, body: unknown) {
   return ok({ rules });
 }
 
-afterEach(async () => {
-  await runtime.close();
-  await rm(directory, { recursive: true, force: true });
+afterEach(() => {
+  runtime.close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });

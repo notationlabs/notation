@@ -69,18 +69,47 @@ export class Running {
   /** Resolves before `done` if the CLI leaves a curl behind. */
   readonly exited: Promise<void>;
   #child: ChildProcess;
+  #stdout = "";
+  #stderr = "";
 
   constructor(child: ChildProcess) {
     this.#child = child;
-    let stdout = "";
-    let stderr = "";
-    child.stdout!.on("data", (chunk) => (stdout += chunk));
-    child.stderr!.on("data", (chunk) => (stderr += chunk));
+    child.stdout!.on("data", (chunk) => (this.#stdout += chunk));
+    child.stderr!.on("data", (chunk) => (this.#stderr += chunk));
     this.exited = new Promise((resolve) => child.on("exit", () => resolve()));
     this.done = new Promise((resolve, reject) => {
       child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", (code) =>
+        resolve({ code, stdout: this.#stdout, stderr: this.#stderr }),
+      );
     });
+  }
+
+  /** Waits for a progress message, even if the process has already printed it. */
+  async waitForOutput(
+    text: string,
+    stream: "stdout" | "stderr" = "stdout",
+  ): Promise<void> {
+    const output = this.#child[stream]!;
+    const found = Promise.withResolvers<void>();
+    const check = () => {
+      const log = stream === "stdout" ? this.#stdout : this.#stderr;
+      if (log.includes(text)) found.resolve();
+    };
+    output.on("data", check);
+    try {
+      check();
+      await Promise.race([
+        found.promise,
+        this.done.then(({ code, stdout, stderr }) => {
+          throw new Error(
+            `Expected "${text}" before exit ${code}\n${stdout}\n${stderr}`,
+          );
+        }),
+      ]);
+    } finally {
+      output.off("data", check);
+    }
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
@@ -184,6 +213,8 @@ export class Project {
       FAKE_CLOUD: this.cloud.url,
       REAL_CURL: inject("curl"),
       FIXTURE_PROGRAM: inject("fixture"),
+      // Each command still runs in a new process with its own credentials.
+      NODE_COMPILE_CACHE: join(dirname(inject("fixture")), "node-cache"),
       NODE_OPTIONS: `--import=${join(import.meta.dirname, "loopback.mjs")}`,
       NOTATION_TYPESCRIPT_CLI: inject("typescriptCli"),
       ...(this.shared && {

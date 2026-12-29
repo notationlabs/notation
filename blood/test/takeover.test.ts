@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFailed,
+  test,
+} from "vitest";
 import { expectSettled, forEach, type Engine } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
@@ -90,19 +97,29 @@ async function takeOver(
   { first, second }: Direction,
   { scenario, moment, expectLate = expectNothing }: Takeover,
   point: Point,
+  progress: (stage: string) => void,
 ): Promise<void> {
+  progress("cloning the project");
   await using project = await before.clone();
   const { command, app } = scenario;
+  progress(`waiting for ${first} to reach the interruption`);
   await using sleeper = await sleepAt(project, scenario, first, point);
   const next = scenario.then ?? command;
 
   const pause = moment === "just locked" ? pauseWithLock(project) : undefined;
-  const other = project.start(args(next, second), { app });
-  if (pause) await during(other, pause.locked);
-  else expect((await other.done).code).toBe(0);
-  const late = await sleeper.wake();
-  pause?.resume();
+  progress(`waiting for ${second} to ${pause ? "take the lock" : next}`);
+  await using other = project.start(args(next, second), { app });
+  if (pause) {
+    await during(other, pause.locked);
+  } else {
+    const result = await other.done;
+    expect(result.code, result.stderr + result.stdout).toBe(0);
+  }
+  progress(`waking ${first}`);
+  const late = await sleeper.wake().finally(() => pause?.resume());
+  progress(`finishing ${second} ${next}`);
   const { code, stderr } = await other.done;
+  progress("checking state and plan");
 
   expectLate(late, project);
   expect(code, stderr).toBe(0);
@@ -112,21 +129,29 @@ async function takeOver(
 }
 
 async function takeOverAtEach(
+  before: Project,
+  all: Point[],
   direction: Direction,
   takeover: Takeover,
 ): Promise<void> {
-  const { scenario, points } = takeover;
-  await using before = await Project.create(coordinator);
-  await before.write("api.mjs", handler);
-  await before.write("second.mjs", handler);
-  await before.deploy(scenario.from);
-  const chosen = points(await pointsOf(before, scenario, direction.first));
-  expect(chosen.length).toBeGreaterThan(1);
-  await forEach(
-    chosen,
-    ({ name }) => name,
-    (point) => takeOver(before, direction, takeover, point),
-  );
+  const chosen = takeover.points(all);
+  expect(chosen.length, JSON.stringify(all)).toBeGreaterThan(0);
+  const label = (point: Point) =>
+    "write" in point
+      ? `record write ${point.write + 1}, ${point.name}`
+      : `${point.name} #${point.occurrence}`;
+  // A test timeout interrupts the sweep before forEach can report its errors.
+  const started = performance.now();
+  const events: string[] = [];
+  onTestFailed(() => console.error(events.join("\n")));
+  await forEach(chosen, label, async (point) => {
+    const progress = (stage: string) => {
+      const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+      events.push(`${elapsed}s ${label(point)} — ${stage}`);
+    };
+    await takeOver(before, direction, takeover, point, progress);
+    progress("done");
+  });
 }
 
 /** The intents to create, update, replace and delete. */
@@ -139,8 +164,41 @@ const everyWrite = (points: Point[]) => points;
 describe.each(directions)(
   "$first falls asleep, and $second takes over",
   (direction) => {
-    const run = (takeover: Takeover) => () =>
-      takeOverAtEach(direction, takeover);
+    // Each replay gets a clone. Only the reference deployment and its trace
+    // are shared. The command after takeover cannot affect that trace.
+    const fixtures = new Map<Scenario, { before: Project; points: Point[] }>();
+    afterAll(async () => {
+      for (const { before } of fixtures.values()) {
+        await before[Symbol.asyncDispose]();
+      }
+    });
+
+    const run = (takeover: Takeover) => async () => {
+      const scenario =
+        takeover.scenario === undone ? change : takeover.scenario;
+      let fixture = fixtures.get(scenario);
+      if (!fixture) {
+        const before = await Project.create(coordinator);
+        try {
+          await before.write("api.mjs", handler);
+          await before.write("second.mjs", handler);
+          await before.deploy(scenario.from);
+          const points = await pointsOf(before, scenario, direction.first);
+          expect(cloudCalls(points).length).toBeGreaterThan(1);
+          if (scenario === change) {
+            expect(
+              firstOfEachRecord(lostWrites(points)).length,
+            ).toBeGreaterThan(1);
+          }
+          fixture = { before, points };
+          fixtures.set(scenario, fixture);
+        } catch (error) {
+          await before[Symbol.asyncDispose]();
+          throw error;
+        }
+      }
+      await takeOverAtEach(fixture.before, fixture.points, direction, takeover);
+    };
 
     function testWrites(choose: (points: Point[]) => Point[]): void {
       const lost = (all: Point[]) => choose(lostWrites(all));
@@ -183,17 +241,24 @@ describe.each(directions)(
       "during a call of a destroy",
       run({ scenario: destroy, points: cloudCalls, moment: "finished" }),
     );
-    test(
-      "during a call of a rotation",
-      run({
-        scenario: rotation,
-        points: cloudCalls,
-        moment: "finished",
-        expectLate(late, project) {
-          expectCurrentToken(project);
-          expectNothing(late);
-        },
-      }),
+    const phase = (name: string) => {
+      if (name.includes("/tokens/")) return "token";
+      if (name.endsWith("/versions")) return "version";
+      return "Worker";
+    };
+    test.each(["token", "Worker", "version"])(
+      "during a call of a rotation (%s)",
+      (part) =>
+        run({
+          scenario: rotation,
+          points: (all) =>
+            cloudCalls(all).filter(({ name }) => phase(name) === part),
+          moment: "finished",
+          expectLate(late, project) {
+            expectCurrentToken(project);
+            expectNothing(late);
+          },
+        })(),
     );
   },
 );

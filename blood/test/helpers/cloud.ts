@@ -22,7 +22,11 @@ export type CloudCut = {
 type Interception = CloudCut & { then: () => void };
 
 /** A request whose reply waits, as when the machine sleeps. */
-type Stall = { at: number; reached: () => void; resumed: Promise<void> };
+type Stall = {
+  at: number | ((request: CloudRequest) => boolean);
+  reached: () => void;
+  resumed: Promise<void>;
+};
 
 type Database = {
   uuid: string;
@@ -141,7 +145,6 @@ export class FakeCloud {
   #ids = 0;
   #cut: Interception | undefined;
   #stall: Stall | undefined;
-  #waiting: { count: number; resolve: () => void }[] = [];
 
   constructor() {
     this.#server = createServer(async (incoming, outgoing) => {
@@ -163,11 +166,6 @@ export class FakeCloud {
       };
       const index = this.requests.push(request) - 1;
       this.trace?.(index, `received ${body.length} bytes`);
-      this.#waiting = this.#waiting.filter(({ count, resolve }) => {
-        if (this.requests.length < count) return true;
-        resolve();
-        return false;
-      });
       const cut = this.#interception(index, request);
       if (cut && cut.effect !== "answered") {
         const { effect, then } = cut;
@@ -179,7 +177,10 @@ export class FakeCloud {
       }
       const reply = this.refuse?.(request) ?? run();
       this.trace?.(index, `processed ${reply.status}`);
-      if (this.#stall?.at === index) {
+      if (
+        this.#stall?.at === index ||
+        (typeof this.#stall?.at === "function" && this.#stall.at(request))
+      ) {
         this.#stall.reached();
         await this.#stall.resumed;
       }
@@ -276,18 +277,21 @@ export class FakeCloud {
     this.#cut = cut;
   }
 
-  /** Makes the change of one request, and keeps the reply until `resume`. */
-  stall(at: number): { reached: Promise<void>; resume: () => void } {
+  /** Withholds matching replies until `resume`. */
+  stall(
+    at: Stall["at"],
+    count = 1,
+  ): { reached: Promise<void>; resume: () => void } {
     const reached = Promise.withResolvers<void>();
     const resumed = Promise.withResolvers<void>();
-    this.#stall = { at, reached: reached.resolve, resumed: resumed.promise };
+    this.#stall = {
+      at,
+      reached() {
+        if (--count === 0) reached.resolve();
+      },
+      resumed: resumed.promise,
+    };
     return { reached: reached.promise, resume: resumed.resolve };
-  }
-
-  /** Resolves when the cloud has had this many requests. */
-  received(count: number): Promise<void> {
-    if (this.requests.length >= count) return Promise.resolve();
-    return new Promise((resolve) => this.#waiting.push({ count, resolve }));
   }
 
   /** Every resource in the cloud, by its kind and its key. */

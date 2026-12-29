@@ -16,6 +16,7 @@ import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
 import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
+import { during } from "./helpers/sleep";
 
 const deploy = ["deploy", "--live", "--no-compile"];
 
@@ -330,11 +331,19 @@ test("a slow 1Password item doesn't hold up the others", async () => {
       fields: [{ id: "credential", value: env.OP_SAMPLE }],
     }),
   );
-  await project.ok(deploy, { app: "op-late", env });
-  const times = await readFile(join(project.dir, "times"), "utf8");
-  // The first call can show a prompt, so no other one runs until it has ended.
-  expect(times).toMatch(/^start\nend\n/);
-  expect(times).toContain("start\nstart\n");
+  await using run = project.start(deploy, { app: "op-late", env });
+  const times = () => readFile(join(project.dir, "times"), "utf8");
+  try {
+    await during(
+      run,
+      expect.poll(times, { timeout: 20_000 }).toContain("start\nstart\n"),
+    );
+  } finally {
+    await project.write("release", "");
+  }
+  const result = await run.done;
+  expect(result.code, result.stderr).toBe(0);
+  expect(await times()).toMatch(/^start\nend\nstart\nstart\n/);
 });
 
 test("1Password errors omit command output", async () => {

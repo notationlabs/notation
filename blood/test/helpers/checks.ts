@@ -2,8 +2,7 @@ import { availableParallelism } from "node:os";
 import { expect, test } from "vitest";
 import type { PlanNode, Project, StateRecord } from "./project";
 
-// Each check runs a few processes that mostly wait for one another.
-const workers = Math.max(4, Math.floor(availableParallelism() / 2));
+const workers = Math.min(2, availableParallelism());
 
 export type Engine = "blood" | "typescript";
 export const engines: Engine[] = ["blood", "typescript"];
@@ -110,7 +109,9 @@ export async function forEach<T>(
           await check(item);
         } catch (error) {
           failures.push(
-            new Error(`${label(item)}\n${(error as Error).message}`),
+            new Error(`${label(item)}\n${(error as Error).message}`, {
+              cause: error,
+            }),
           );
         }
       }

@@ -65,6 +65,8 @@ test("Blood sends few requests, and needs no TypeScript CLI", async () => {
     // next run can check whether the resource still exists.
     change: { lock: 1, write: 10 + 1, remove: 1, unlock: 1 },
     destroy: { lock: 1, write: 5, remove: 5, unlock: 1 },
+    change: { lock: 1, write: 10, pendingDelete: 1, remove: 1, unlock: 1 },
+    destroy: { lock: 1, pendingDelete: 5, remove: 5, unlock: 1 },
   });
 });
 

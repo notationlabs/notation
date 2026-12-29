@@ -6,7 +6,12 @@ esac
 echo "$*" >> "$HOME/calls"
 if [ -n "${OP_SLOW:-}" ]; then
   echo start >> "$HOME/times"
-  sleep 1
+  if mkdir "$HOME/prompt" 2>/dev/null; then
+    # Keep the prompt open so another premature prompt would be visible.
+    sleep 1
+  else
+    while [ -d "$HOME" ] && [ ! -f "$HOME/release" ]; do sleep 0.05; done
+  fi
   echo end >> "$HOME/times"
 fi
 if [ -n "${OP_FAIL:-}" ]; then

@@ -310,7 +310,7 @@ beforeEach(async () => {
   await writeBundle("export default { fetch: () => new Response('ok') };\n");
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   workers = new Map();
   deployments = new Map();
