@@ -110,6 +110,7 @@ priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Cl
 @derive(Copy, Eq)
 priv enum Op {
     Create
+    Find
     Read
     Update
     Delete
@@ -149,6 +150,7 @@ priv fn perform(
     try {
         match op {
             .Create => create(i)?,
+            .Find => find(i)?,
             .Read => provide { std.tasks.Tasks.Deterministic } { read(i)? },
             .Update => {
                 let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
@@ -172,7 +174,7 @@ priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, 
     }
     let ran = Run { result: "ok", calls: [], unknown: [] }
     provide { Client.Scripted(std.sync.Shared.share(shared)) } {
-        match perform(op, resource(s, op != .Create)) {
+        match perform(op, resource(s, op != .Create && op != .Find)) {
             .Ok(output) => ran.output = output.clone(),
             .Err(fault) => {
                 ran.result = fault_name(fault)
@@ -656,7 +658,7 @@ priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
             let label = "$name $expected (${c.result})"
             std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
             std.test.assert_eq("$label ${ran.message}", ran.result, c.result)
-            if c.op == .Create && c.result == "ok" { assert chosen(s, ran.output) }
+            if (c.op == .Create || c.op == .Find) && c.result == "ok" { assert chosen(s, ran.output) }
         }
     }
 }
@@ -762,5 +764,28 @@ test "KV namespace answers" {
         Case { op: .Create, replies: [ok(list, "[]"), refused("POST $path", 400, 10014)], result: "Refused" },
         Case { op: .Create, replies: [ok(list, "[]"), lost("POST $path"), lost(list), ok(list, "[]"), found], result: "ok" },
         Case { op: .Delete, replies: [refused("DELETE $path/n1", 404, 10009)], result: "Refused" },
+    ])
+}
+
+test "Container application answers" {
+    let ns = "GET $A/workers/durable_objects/namespaces"
+    let preview = ok("$ns?page=1&per_page=1000", r#"[{"id":"p","script":"w","class":"C","preview":{}}]"#)
+    let live = r#"[{"id":"n","script":"w","class":"C"}]"#
+    let first = ok("$ns?page=1&per_page=1000", live)
+    let second = ok("$ns?page=2&per_page=1000", live)
+    let path = "$A/containers/applications"
+    let list = "GET $path?name=app"
+    let post = "POST $path"
+    let stale = r#"{"id":"stale","name":"other","durable_objects":{"namespace_id":"n"}}"#
+    let other = r#"{"id":"other","name":"app","durable_objects":{"namespace_id":"p"}}"#
+    let app = r#"{"id":"c1","name":"app","durable_objects":{"namespace_id":"n"}}"#
+    check_cases("container application", [
+        Case { op: .Find, replies: [preview, second, ok(list, "[$stale,$other,$app]")], result: "ok" },
+        Case { op: .Find, replies: [first.clone(), ok(list, "[$other,$stale]")], result: "NotFound" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1608)], result: "Refused" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1602)], result: "Refused" },
+        Case { op: .Create, replies: [first.clone(), refused(post, 400, 1606), ok(post, app)], result: "ok" },
+        Case { op: .Create, replies: [first, refused(post, 500, 1000)], result: "Unknown" },
+        Case { op: .Delete, replies: [refused("DELETE $path/c1", 404, 1609)], result: "ok" },
     ])
 }
