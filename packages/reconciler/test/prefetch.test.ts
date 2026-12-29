@@ -839,6 +839,25 @@ describe("prefetch", () => {
     runtime.close();
   });
 
+  it("redacts a known credential from a prefetch notice", async () => {
+    const outside = createOutside();
+    setValues(outside);
+    recordSecretValue("synthetic-vault-token");
+    outside.notice = "Waiting for synthetic-vault-token";
+    const runtime = createRuntime();
+    try {
+      await runtime.deploy("first", declare(defineResources(outside)));
+      expect(runtime.events).toContainEqual(
+        expect.objectContaining({
+          event: "reconciler.source.notice",
+          message: "Waiting for <hidden>",
+        }),
+      );
+    } finally {
+      runtime.close();
+    }
+  });
+
   it("shows each message that it passes to notify as an event", async () => {
     const outside = createOutside();
     setValues(outside);

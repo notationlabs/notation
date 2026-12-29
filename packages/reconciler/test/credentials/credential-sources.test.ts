@@ -410,6 +410,29 @@ describe("a source", () => {
     runtime.close();
   });
 
+  it("keeps loaded credentials out of source warnings and the journal", async () => {
+    const outside = createOutside();
+    const secret = "synthetic-source-credential";
+    set(outside, "STRIPE_KEY", secret);
+    const types = defineResources(outside);
+    const runtime = createRuntime();
+    try {
+      await runtime.deploy("first", declare(types));
+      expect(outside.calls).toContain("load STRIPE_KEY@1");
+      outside.warning = `Retry with ${secret}`;
+      await runtime.deploy("second", declare(types));
+      expect.soft(runtime.dump().includes(secret)).toBe(false);
+      expect(runtime.events).toContainEqual(
+        expect.objectContaining({
+          event: "reconciler.source.warning",
+          message: "Retry with <hidden>",
+        }),
+      );
+    } finally {
+      runtime.close();
+    }
+  });
+
   it("shows the warnings of read", async () => {
     const outside = createOutside();
     set(outside, "STRIPE_KEY", "sk_1");

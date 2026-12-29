@@ -28,6 +28,7 @@ import {
 import { statelessRun } from "@notation/reconciler";
 import {
   stateOrigin,
+  stateToken,
   stateTokenRef,
   type RemoteStateStore,
   type ManagedStateStore,
@@ -44,14 +45,6 @@ import { ExecutionAdmissionError } from "@notation/durable";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
-}
-
-function stateToken(value: unknown) {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error("The state token must be a non-empty string");
-  }
-
-  return value;
 }
 
 export type NodeDurableRuntimeOptions = {
@@ -153,11 +146,13 @@ export class NodeDurableRuntime {
       if (command === "deploy") {
         const accepted = await token();
         const runtime = await this.connect(opts, current, accepted);
-        return { url: current, token: accepted, runtime };
+        return { url: current, runtime, getToken: () => accepted };
       }
       // Check the token before the upgrade. The store can be an older one.
-      const { url } = storeAddress(opts.deployment, current);
-      (await connectRemoteRuntime({ url, token: await token() })).close();
+      const runtime = await this.connect(opts, current, await token(), {
+        phase: "before upgrade",
+      });
+      runtime.close();
     }
 
     if (!found && !(store.token instanceof StatelessSecret)) await token();
@@ -179,8 +174,10 @@ export class NodeDurableRuntime {
     }
 
     const accepted = await token();
-    const runtime = await this.connect(opts, url, accepted, { deployed: true });
-    return { url, token: accepted, runtime };
+    const runtime = await this.connect(opts, url, accepted, {
+      phase: "after deploy",
+    });
+    return { url, runtime, getToken: () => accepted };
   }
 
   private static async connect(
@@ -189,8 +186,8 @@ export class NodeDurableRuntime {
     token: string,
     {
       signal,
-      deployed = false,
-    }: { signal?: AbortSignal; deployed?: boolean } = {},
+      phase,
+    }: { signal?: AbortSignal; phase?: "before upgrade" | "after deploy" } = {},
   ) {
     recordSecretValue(token);
     const { url, locked } = storeAddress(opts.deployment, origin);
@@ -198,16 +195,27 @@ export class NodeDurableRuntime {
     // A newly deployed Worker can serve HTTP before it accepts WebSockets,
     // and an older version can still answer. Durable handles reconnects only
     // after the first handshake succeeds.
-    const deadline = Date.now() + (deployed ? 90_000 : 7000);
+    const address = phase === "before upgrade" ? url : locked;
+    const deadline = Date.now() + (phase === "after deploy" ? 90_000 : 7000);
     for (let attempt = 0; ; attempt++) {
       let remote: RemoteStoreRuntime;
 
       try {
-        remote = await connectRemoteRuntime({ url: locked, token });
+        remote = await connectRemoteRuntime({ url: address, token });
       } catch (error) {
         const remaining = deadline - Date.now();
-        if (!signal?.aborted && (!deployed || remaining <= 0)) {
-          await assertChecksLock(url, locked, token, opts.deployment.state);
+        if (
+          !signal?.aborted &&
+          address === locked &&
+          (phase !== "after deploy" || remaining <= 0)
+        ) {
+          await assertChecksLock(
+            url,
+            locked,
+            token,
+            opts.deployment.state,
+            signal,
+          );
         }
         if (remaining <= 0) throw error;
 
@@ -413,10 +421,15 @@ async function assertChecksLock(
   locked: string,
   token: string,
   state: Deployment["state"],
+  caller?: AbortSignal,
 ) {
+  // A stalled diagnostic request must not prevent the next handshake.
+  const timeout = AbortSignal.timeout(1000);
+  const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
   const status = async (address: string) => {
     const headers = { Authorization: `Bearer ${token}` };
-    const reply = await fetch(address, { headers, redirect: "manual" });
+    const reply = await fetch(address, { headers, redirect: "manual", signal });
+    await reply.body?.cancel();
     return reply.status;
   };
   const [plain, checked] = await Promise.all([

@@ -50,10 +50,8 @@ export type DeploymentHoldLease = {
   /** Renews the lease now, and throws as `assertHeld` does. */
   renew(): Promise<void>;
   /**
-   * True once this process knows that the execution no longer holds the
-   * deployment: after `release`, or after a renewal found another holder. It
-   * does not read the hold, so a hold that another execution took can still
-   * be false here.
+   * True after stop, release or a renewal that found another holder.
+   * It does not read the hold, so a takeover can go unnoticed until renewal.
    */
   readonly lost: boolean;
   /**
@@ -248,7 +246,8 @@ export function keepDeploymentHold(params: {
     changeSignal,
     async stop() {
       clearInterval(timer);
-      abortChanges();
+      // A delayed provider retry still has this lease in its async context.
+      lose();
       await renewing?.catch(() => {});
     },
     get released() {
@@ -415,6 +414,7 @@ export async function* withDeploymentHold(
   } catch (error) {
     if (!DeploymentHoldLostError.is(error)) throw error;
   }
+  await lease.stop();
 }
 
 async function lostHold(

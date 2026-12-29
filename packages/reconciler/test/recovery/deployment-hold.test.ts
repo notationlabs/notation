@@ -492,6 +492,33 @@ describe("deployment hold lease", () => {
     runtime.close();
   });
 
+  it("blocks delayed provider retries after a successful release", async () => {
+    const retry = Promise.withResolvers<void>();
+    const sent: string[] = [];
+    const server = createServer((request, response) => {
+      sent.push(request.method!);
+      response.end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    let delayed!: Promise<Response>;
+    const create = vi.fn(async () => {
+      delayed = retry.promise.then(() =>
+        fetch(`http://127.0.0.1:${port}/late`, { method: "PUT" }),
+      );
+    });
+    const { Resource } = defineCounted("test/durable/stopped", create);
+    const runtime = createRuntime([new Resource("held")], "stopped");
+    onTestFinished(() => runtime.close());
+
+    await runtime.run("first");
+    expect(await readHolder(runtime, "stopped")).toBeNull();
+    retry.resolve();
+    await expect(delayed).rejects.toThrow("no longer holds");
+    expect(sent).toEqual([]);
+  });
+
   it("does not let fetch repeat a change on a redirect without a check", async () => {
     const requests: string[] = [];
     const server = createServer((request, response) => {

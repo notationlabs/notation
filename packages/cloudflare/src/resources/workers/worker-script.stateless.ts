@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { matchError } from "@notation/blueprints-core";
+import { stateToken } from "@notation/core/config";
 import { CloudflareError } from "@notation/blueprints-cloudflare";
 import {
   errorsOf,
@@ -514,8 +515,11 @@ const deploy = async (
         binding.ref,
         binding.generate,
       );
-      if (typeof text !== "string" || !text.trim())
+      // A deferred writer can reuse a saved value from an interrupted setup.
+      if (service === "state-store" && name === "STATE_TOKEN") stateToken(text);
+      if (typeof text !== "string" || !text.trim()) {
         throw new Error(`Missing value for secret ${name}`);
+      }
       secrets.push(...secretBindings({ [name]: text }));
     }
   }

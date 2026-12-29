@@ -44,19 +44,22 @@ async function projectState(options: Connection): Promise<RemoteStateStore> {
  * isn't there yet.
  */
 export async function accessState(options: Connection) {
+  if (process.stdout.isTTY) {
+    throw new Error("Refusing to print the state token to a terminal.");
+  }
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage } = options;
   try {
     const state = await projectState(options);
     if (options.deploy && !state.url && "declare" in state) {
-      const { url, token, runtime } = await deployStateStore(
+      const { url, getToken, runtime } = await deployStateStore(
         { app, stage },
         state,
         "deploy",
         false,
       );
       runtime.close();
-      write(JSON.stringify({ url, token }));
+      write(JSON.stringify({ url, token: getToken() }));
       return;
     }
     const token = await loadStateToken({ app, stage }, state);

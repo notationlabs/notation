@@ -116,14 +116,19 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
         if (!String(url).startsWith('https://api.cloudflare.com/')) throw new Error('Unexpected fetch');
         return request(String(url).replace('https://api.cloudflare.com/', 'http://127.0.0.1:${address.port}/'), init);
       };
+      let failOnce = process.env.FAIL_TOKEN_CHECK;
       globalThis.WebSocket = class extends WebSocket {
         constructor(url, options) {
           if (!url.startsWith('wss://${new URL(origin).host}/shop%3Aprod')) throw new Error('Unexpected store');
+          if (failOnce && !url.endsWith("/locked")) {
+            failOnce = false;
+            throw new Error("temporary handshake failure");
+          }
           super(url.replace('wss://${new URL(origin).host}', 'ws://' + readFileSync('route', 'utf8')), options);
         }
       };`,
     );
-    const run = (args: string[], provider = false) =>
+    const run = (args: string[], provider = false, failTokenCheck = false) =>
       promisify(execFile)(
         process.execPath,
         [
@@ -131,13 +136,14 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
           "./local.mjs",
           cli,
           ...args,
-          ...(args[0] === "watch" ? [] : ["--json"]),
+          ...(args[0] === "watch" || args[1] === "access" ? [] : ["--json"]),
         ],
         {
           cwd: root,
           timeout: 35000,
           env: {
             PATH: process.env.PATH,
+            ...(failTokenCheck && { FAIL_TOKEN_CHECK: "once" }),
             ...(provider && {
               CLOUDFLARE_ACCOUNT_ID: "acc",
               CLOUDFLARE_API_TOKEN: "mock",
@@ -206,6 +212,24 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(writes()).toEqual([]);
     calls.length = 0;
     writeFileSync(file, saved, { mode: 0o600 });
+    const access = await run(
+      [
+        "state",
+        "access",
+        "--app",
+        "shop",
+        "--stage",
+        "prod",
+        "--store",
+        name,
+        "--deploy",
+      ],
+      true,
+    );
+    expect(JSON.parse(access.stdout)).toEqual({ url: origin, token });
+    expect(access.stderr).not.toContain(token);
+    expect(writes()).toEqual([]);
+    calls.length = 0;
     writeFileSync(config, pin(custom));
     writeFileSync(join(root, ".private"), `STORE=${token}`);
     await run(["deploy"]);
@@ -258,7 +282,8 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(writes()).toEqual([]);
     expect(cloud.versions).toHaveLength(1);
     writeFileSync(join(root, ".private"), `STORE=${token}`);
-    await run(["state", "deploy"], true);
+    // Retry a dropped connection while checking the old coordinator's token.
+    await run(["state", "deploy"], true, true);
     expect(writes()).toEqual(["POST"]);
     expect(cloud.versions[1].modules[0].content_base64).toBe(uploaded);
     await run(["deploy"]);

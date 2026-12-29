@@ -148,7 +148,7 @@ export async function prefetchSources({
                 level: "info",
                 event: "reconciler.source.notice",
                 resourceType: group.type,
-                message,
+                message: scrubSecretValues(message),
               }),
             ).catch(() => {});
           } catch {}

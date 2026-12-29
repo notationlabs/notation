@@ -107,18 +107,20 @@ it.each([
 );
 
 /** A session with a resource whose create makes two changes. */
-function twoChanges() {
+function twoChanges(parallelFailure?: Promise<void>) {
   const sent: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
   const Pair = resource({ type: "test/host/Pair", provider: "test" })
     .defineSchema({})
     .defineOperations({
       create: async () => {
-        for (const change of ["first", "second"]) {
+        async function send(change: string) {
           await beforeChange();
           signals.push(changeSignal());
           sent.push(change);
         }
+        await Promise.all([send("first"), parallelFailure]);
+        await send("second");
       },
       delete: async () => {},
     });
@@ -159,6 +161,20 @@ it("asks whether the deploy still has the lock before each change", async () => 
     message: "Lost the lock",
   });
   expect(sent).toHaveLength(2);
+});
+
+it("returns a parallel failure while a change waits for confirmation", async () => {
+  const pending = Promise.withResolvers<void>();
+  const { create, resume, sent } = twoChanges(pending.promise);
+  const first = await create();
+  pending.reject(new Error("read failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  expect(await resume(first.confirm)).toEqual({
+    fault: "refused",
+    message: "read failed",
+  });
+  expect(sent).toEqual([]);
 });
 
 it("cancels outstanding requests when a provider loses the lock", async () => {
