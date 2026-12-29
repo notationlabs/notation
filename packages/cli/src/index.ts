@@ -41,6 +41,10 @@ const jsonOption = [
   "--json",
   "print JSON (the default when stdout is not a terminal, outside CI)",
 ] as const;
+const confirmTargetOption = [
+  "--confirm-target <account/region>",
+  "confirm that resources whose state has no AWS account and region are there, such as 123456789012/eu-west-2",
+] as const;
 const collect = (value: string, previous: string[] = []) => [
   ...previous,
   value,
@@ -131,6 +135,7 @@ program
   .option(...replaceOption("@hash"))
   .option(...overrideLossProtectionOption)
   .option(...credentialOption("@hash"))
+  .option(...confirmTargetOption)
   .addOption(concurrencyOption())
   .action(async (options) => {
     const deployment = await loadDeployment(options);
@@ -139,6 +144,7 @@ program
       compile: options.compile,
       driftDetection: options.driftDetection,
       concurrency: options.concurrency,
+      confirmTarget: options.confirmTarget,
       overrides: parseOverrides(options),
       config: options.config,
       viaBlood: options.viaBlood,
@@ -200,6 +206,7 @@ program
   .option(...configOption)
   .option(...stageOption)
   .description("Destroy Notation App")
+  .option(...confirmTargetOption)
   .option(...jsonOption)
   .addOption(prettyOption())
   .addOption(concurrencyOption())
@@ -211,6 +218,7 @@ program
     await destroy(deployment, {
       output: outputMode(options),
       concurrency: options.concurrency,
+      confirmTarget: options.confirmTarget,
     });
   });
 
@@ -268,6 +276,7 @@ program
   .option(...replaceOption("[@hash]"))
   .option(...overrideLossProtectionOption)
   .option(...credentialOption("[@hash]"))
+  .option(...confirmTargetOption)
   .action(async (options) => {
     const deployment = await loadDeployment(options);
     if (deployment.state === false) {
@@ -275,6 +284,7 @@ program
     }
     await plan(deployment, {
       output: outputMode(options),
+      confirmTarget: options.confirmTarget,
       overrides: parseOverrides(options),
       config: options.config,
       viaBlood: options.viaBlood,

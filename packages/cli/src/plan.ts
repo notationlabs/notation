@@ -25,6 +25,8 @@ export type CommandTarget = {
 export type PlanCommandOptions = CommandTarget & {
   output?: OutputMode;
   logger?: Logger;
+  /** From `--confirm-target`. */
+  confirmTarget?: string;
   /** The replaces and credentials to plan, from `--replace` and `--credential`. */
   overrides?: Overrides;
 };
@@ -66,7 +68,12 @@ export async function plan(
         await compile(deployment, { logger });
       }
       result = await withDeployCommands(deployment, opts, () =>
-        planApp({ deployment, emit, overrides: opts.overrides }),
+        planApp({
+          deployment,
+          emit,
+          overrides: opts.overrides,
+          confirmTarget: opts.confirmTarget,
+        }),
       );
     } finally {
       restore();
@@ -81,7 +88,12 @@ export async function plan(
   }
   logger.info(`Planning ${resolveDeploymentId(deployment)}\n`);
   const result = await withDeployCommands(deployment, opts, () =>
-    planApp({ deployment, emit, overrides: opts.overrides }),
+    planApp({
+      deployment,
+      emit,
+      overrides: opts.overrides,
+      confirmTarget: opts.confirmTarget,
+    }),
   );
   printPlanSummary(result, logger, opts.overrides);
   if (opts.overrides) {
