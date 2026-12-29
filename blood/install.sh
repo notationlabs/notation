@@ -41,7 +41,7 @@ else
   pin="rev: \"$(git rev-parse HEAD)\""
 fi
 mkdir -p "$home/bin"
-mv "$temp/notation" "$temp/sim" "$home/bin/"
+mv blood/notation-coordinator.mjs "$temp/notation" "$temp/sim" "$home/bin/"
 printf 'url: "%s", %s\n' "$repo" "$pin" > "$home/source"
 
 echo "Installed notation and sim in $home/bin."

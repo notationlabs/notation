@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   globSync,
   mkdirSync,
@@ -62,6 +63,10 @@ export default function setup(project: TestProject): void {
     throw new Error("Run pok build first. These tests use the TypeScript CLI.");
   }
   mkdirSync(out, { recursive: true });
+  copyFileSync(
+    join(root, "blood/notation-coordinator.mjs"),
+    join(out, "notation-coordinator.mjs"),
+  );
   execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
   const sdk = "blood/packages/notation/**/*.blood";
   project.provide(
