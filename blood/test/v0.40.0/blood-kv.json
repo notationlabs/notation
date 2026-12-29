@@ -1,0 +1,64 @@
+{
+  "rows": [
+    {
+      "instance_id": "01a2bf74-d648-7691-bd78-409d8ebcc993",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:greeting",
+      "version": 3,
+      "state": {
+        "config": {
+          "Key": "greeting",
+          "Value": "hello"
+        },
+        "dependsOn": ["settings"],
+        "group": null,
+        "id": "greeting",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:35.016541296Z",
+        "needsRead": false,
+        "output": {
+          "AccountId": "fake-account",
+          "Key": "greeting",
+          "NamespaceId": "ns-1",
+          "Value": "hello"
+        },
+        "params": {
+          "AccountId": "fake-account",
+          "Key": "greeting",
+          "NamespaceId": "ns-1",
+          "Value": "hello"
+        },
+        "provider": "@notation/cloudflare/resources",
+        "type": "cloudflare/kv/KVValue"
+      }
+    },
+    {
+      "instance_id": "01a2bf74-d61e-753c-b57a-e806abfbf9c4",
+      "store_name": "notation/resource-state",
+      "store_id": "inventory%3Adev:settings",
+      "version": 3,
+      "state": {
+        "config": {
+          "Title": "inventory-settings"
+        },
+        "dependsOn": [],
+        "group": null,
+        "id": "settings",
+        "lastOperation": "create",
+        "lastOperationAt": "2026-12-29T01:40:34.9748523Z",
+        "needsRead": false,
+        "output": {
+          "AccountId": "fake-account",
+          "NamespaceId": "ns-1",
+          "Title": "inventory-settings"
+        },
+        "params": {
+          "AccountId": "fake-account",
+          "Title": "inventory-settings"
+        },
+        "provider": "@notation/cloudflare/resources",
+        "type": "cloudflare/kv/KVNamespace"
+      }
+    }
+  ]
+}
