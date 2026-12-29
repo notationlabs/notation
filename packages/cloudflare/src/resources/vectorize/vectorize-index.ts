@@ -132,7 +132,7 @@ const alreadyExists = (key: VectorizeIndexKey) =>
  * account. This protection doesn't cover an index that is removed from code
  * or destroyed with `notation destroy`. Its vectors are deleted with it.
  *
- * Follows the blueprint `cloudflare/vectorize/index` at version 1.1.0.
+ * Follows the blueprint `cloudflare/vectorize/index` at version 1.2.1.
  */
 export const VectorizeIndex = vectorizeIndexSchema.defineOperations({
   // Check for an existing index first. When the outcome of the create call is

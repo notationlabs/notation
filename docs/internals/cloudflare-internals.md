@@ -316,9 +316,9 @@ Cloudflare queues each create and delete of a metadata index, and answers before
 - `create` has to wait, because Cloudflare drops some queued creates without an error. It keeps 10 metadata indexes for each index, and it keeps the first of several creates for the same property. `create` fails when the list has 10 others, or has the property with another type.
 - `delete` has to wait, because Cloudflare refuses a create for a property whose delete is queued, and a replace sends that create next.
 
-If deploy stops while a create is queued, the next deploy sends the create again. Cloudflare drops the second one. A change to the code before Cloudflare has processed an interrupted change can go wrong:
+If deploy stops while a create is queued, the next deploy sends the create again. If Cloudflare still has the first one in its queue, it accepts the second one, and drops it later. If it has already processed the first one, it refuses the second one with `40004`, or with the quota error `40003` when the index has 10 metadata indexes. The list can still lack the metadata index at that moment, so `create` waits for it after `40004`, and after `40003` when the list had fewer than 10. A change to the code before Cloudflare has processed an interrupted change can go wrong:
 
-- If the metadata index is removed or gets another `PropertyName` while its create is queued, the delete finds nothing, and the metadata index appears later without a record.
+- If the metadata index is removed or gets another `PropertyName` while its create is queued, Cloudflare refuses the delete with `40005`, as if there were no metadata index. `delete` then finishes, and the metadata index appears later without a record.
 - If the metadata index is put back while its delete is queued, deploy still finds it and changes nothing, and Cloudflare then deletes it. The deploy after that creates it again.
 
 A list call that fails while an operation waits doesn't fail the operation. The next attempt lists again.

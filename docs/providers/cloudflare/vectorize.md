@@ -171,6 +171,6 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 
 For a string, Cloudflare indexes only the first 64 bytes of the value.
 
-Deploy fails when the property already has a metadata index that Notation didn't create. Delete that one first. Don't declare the same property of an index twice, because deploy can't always notice it. Both declarations then share a metadata index, and removing either of them deletes it.
+Deploy fails when the property already has a metadata index that Notation didn't create. Delete that one first, and wait until Cloudflare no longer lists it. Don't declare the same property of an index twice, because deploy can't always notice it. Both declarations then share a metadata index, and removing either of them deletes it.
 
 `notation plan` finds a metadata index that was deleted outside Notation, and the next deploy creates it again. The new one doesn't cover the vectors that are already stored. Plan doesn't compare the type with Cloudflare, so it doesn't notice a metadata index that was deleted and created again with another type.
