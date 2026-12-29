@@ -84,8 +84,9 @@ priv fn watch_app(request: Request) needs {
     while true {
         try {
             once(request, wanted, false)?
+            Progress.line("Finished $scope. Save a change to deploy again or press Ctrl-C to stop watching.")
         } catch {
-            CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line(message),
+            CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => Progress.line("$message\nFix the error and save a change to retry $scope."),
             _ => ?,
         }
         // The watcher queues edits while deploy runs. Read a single batch
@@ -105,7 +106,7 @@ priv fn watch_app(request: Request) needs {
             }
             wanted = blood_declarations(request) catch {
                 CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => {
-                    Progress.line(message)
+                    Progress.line("$message\nFix the error and save a change to retry $scope.")
                     continue
                 },
                 _ => ?,
