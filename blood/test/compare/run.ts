@@ -246,6 +246,7 @@ export async function run(
       at = step.at ?? 1;
       reads = writes = 0;
       const restored = new Set<string>();
+      let retryStart = 0;
       try {
         await deploy(app, replace, hash);
         phase = "missed fault";
@@ -262,27 +263,30 @@ export async function run(
         fault = undefined;
         const records = await tracked();
         const retry = await plans(app);
-        // A failed cascade can restore a route against its old target.
-        // Only a recorded restoration followed by another cascade can
-        // legitimately create the same route again (seed 835).
-        for (const node of retry) {
-          const id = node.id;
+        // After a refusal the engine can restore a route against the old
+        // target. Replacing that target on retry can require a fresh route
+        // or change an immutable input of one of its dependents.
+        for (const { id, decision } of retry) {
+          const record = records.find((r) => r.id === id);
           if (
-            node.replacedDependency &&
-            records.some((r) => r.id === id && r.lastOperation === "create") &&
+            step.fault === "refuse" &&
+            decision === "replace" &&
+            record?.lastOperation === "create" &&
+            !record.needsRead &&
             world.calls.includes("delete " + id) &&
             world.calls.includes("create " + id)
           ) {
             restored.add(id);
           }
         }
+        retryStart = world.calls.length;
         if (step.retryWithOther) engine = other(engine);
         await deploy(app);
       }
       phase = engine + " duplicate create";
       const creates = world.calls.filter((call) => call.startsWith("create "));
       for (const id of restored) {
-        if (world.calls.filter((c) => c === "delete " + id).length === 2) {
+        if (world.calls.slice(retryStart).includes("delete " + id)) {
           creates.splice(creates.indexOf("create " + id), 1);
         }
       }
