@@ -1,5 +1,115 @@
 # @notation/cloudflare
 
+## 0.41.0
+
+### Minor Changes
+
+- a4fa6f9: **A deploy that deletes data now needs your approval.** This can stop a CI job that worked before. `deploy` lists what would be lost, such as the messages in a queue, and asks. If it can't ask, it changes nothing, exits with code 3 and prints a command with `--approve <code>`. The code approves only that list, for that app and stage. `notation destroy` works in the same way, and asks before it deletes anything.
+
+  Pass `--yes` to go on without a question, for example in a job that removes preview stages. `watch` never deletes data.
+
+  `deployApp` and `destroyApp` have an `approval` option. Without it, they refuse to delete data. Pass the `approval` from `reviewApp`, or `"all"`.
+
+  Each resource class has to set `deletes` to the name of the data that a delete loses, such as `"messages"`, or to `false`:
+
+  ```ts
+  const queue = resource<QueueSchema>({
+    type: "aws/sqs/Queue",
+    provider: "@notation/aws/resources",
+    deletes: "messages",
+  });
+  ```
+
+- 72038fd: Notation saves the AWS account and region of a stage. `plan`, `deploy` and `destroy` stop before they read or change a resource if `AWS_REGION` or the AWS credentials point to another place. Before, a deploy in another region created a second copy of the resources, and a destroy forgot the original ones.
+
+  A stage from an earlier release gets its account and region from the ARNs in its state. If a record has no ARN and the other records don't help, pass `--confirm-target <account>/<region>` after you have checked where the resource is. If an earlier release already deployed a stage in several regions, run `destroy` in each listed account and region, starting with any retired instances.
+
+  An earlier CLI ignores the saved account and region, so update it on every machine and update `@notation/aws` in each TypeScript project. The Blood CLI needs a new state store for a stage with AWS resources: update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
+
+  With the Blood CLI, the TypeScript classes that call the clients of `@notation/aws` stay in the AWS account that the login check found. A profile that switches accounts during `plan`, `deploy` or `destroy` now stops the command. Before, a class of the app could create, change or delete a resource in the other account.
+
+- a4fa6f9: `plan`, `deploy` and `destroy` check the login of each provider that the app uses, before they create or change anything. They print the account and the region, or the command that fixes the login. Deploy loads the app before it creates a state store, so a missing login no longer leaves a new store behind.
+- 272d06d: Use `d1.D1DatabaseTags` and `queues.QueueTags` from `@notation/cloudflare/resources` to manage tags on D1 databases and queues. Grant Tag Write and declare all tags for a resource together. Notation refuses to take over existing tags.
+- a4fa6f9: Plans, events and error messages don't contain the values of sensitive params any more. JSON has `{ "$hidden": true }` in their place. A field can also hide only a part of its value with `sensitive: { path: ["Variables", "*"] }`.
+
+  `PlanNode.params` is absent if Notation can't load the class of a resource, because it can't tell which values are secret.
+
+- a4fa6f9: For a short time after an update, `plan` and `deploy` ignore a field that the provider still returns with its old value. They used to report it as drift. SQS, for example, can return the old value for up to a minute.
+- a4fa6f9: Every resource ID now starts with its provider and product. `sqs-queue:orders` is `aws:sqs-queue:orders`, and a KV namespace with the ID `orders` is `cloudflare:kv-namespace:orders`. Resources of different providers or types can now have the same name in your code.
+
+  The first deploy or destroy renames the IDs in the state. It doesn't change or replace any resource. After that, an earlier version of the CLI refuses to work with the app. Its error message says to destroy the stack. Don't do that. Upgrade the CLI instead.
+
+  Use the new IDs in `--replace`, `--credential` and `--override-loss-protection`, and in scripts that read JSON output.
+
+  If you share state, update the CLI on every machine and CI job before the first deploy with this version.
+
+  If you run your own dispatcher with the embedded runtime, a worker on this version can continue an execution that version 0.40 started. See the note about that.
+
+- a4fa6f9: `plan`, `deploy`, `destroy` and `watch` have new output. A plan shows each changed field with its old and new value, says what happens to the old copy of a replaced resource, and lists changes that lose data last. A deploy shows one row for each change, says what it waits for, and ends with the result and the public URLs. An error appears once, with the call that failed and the place in your code.
+
+  `notation status` lists what is deployed, from the saved state.
+
+  `notation plan` works before the state store exists.
+
+  `deployApp` and `destroyApp` return the result of the run. The JSON events have a time, and `reconciler.resource.finished` and `reconciler.run.finished` say what happened to each resource and to the whole run. Plan nodes have `changes` and `group`, and a resource class can set `publicUrls`.
+
+- 72038fd: **Upgrade shared state before planning.** Pause CI and watchers and let deploys and destroys finish across all stages that share the Worker. Update the CLI and Notation packages together on every machine. Keep the account, Worker, Durable Object namespace, URL and original token. The token must be a single nonblank line. SQLite needs no upgrade.
+
+  Run `notation state deploy` once with the updated TypeScript CLI. For an external store, update the Worker in place with `@notation/cloudflare/coordinator` (default handler, `State` and the `StateEnv` type). Check `notation plan` for each stage before restarting jobs.
+
+  The coordinator checks lock ownership on each resource write. New clients refuse the v0.40.0 coordinator. The old TypeScript CLI can still write without the new provider checks and can downgrade the Worker.
+
+  Changing stores does not move records. If only the local database on this machine has records for the stage, plan, deploy, watch and destroy stop. Keep using that database to keep the resources. If both stores have records, the CLI warns and uses only shared state.
+
+- 7fb2796: The Cloudflare state store uses `@notation/durable` 0.13, which writes fewer rows. After `notation state deploy`, the next command that connects to a deployment in the store moves its saved state to a new table layout. An interrupted deploy can still be finished.
+
+  Connect to every deployment with this version before you use a later minor version of `@notation/durable`, which can no longer read the earlier layout.
+
+- c1e4e2d: `$worker` and `worker()` can bind a `D1Database`, a `Queue`, a `VectorizeIndex` and an `ArtifactsNamespace`. `env` then has the types `D1Database`, `Queue`, `Vectorize` and `Artifacts`. `WorkerScript` accepts the binding types `d1`, `queue`, `vectorize` and `artifacts`.
+- 2b20866: Add `$workflow` to `@notation/cloudflare/workers`, which declares a Cloudflare workflow next to its class. The Worker that binds it and exports the class runs it, and any other Worker can bind it. In `env`, its type is `Workflow` with the params of the class. `WorkerScript` accepts the binding type `workflow`.
+
+### Patch Changes
+
+- 72038fd: After Cloudflare rate limits a KV create or an R2 change that depends on a previous read, Notation checks the key or reads the current settings again before retrying.
+
+  After a lost create reply, Notation checks the consumer type and Worker before accepting a queue consumer, and both name and Durable Object namespace before accepting a container application. If a consumer blocks a retry, remove it only after confirming the interrupted deploy created it.
+
+- 72038fd: Stateful deployments check the lock before provider changes, including AWS retries through the Smithy Node transport, Docker builds, logins and pushes, and guarded 1Password creates. If another deployment takes the lock, requests already sent can still succeed. Check the affected resources before retrying. Stateless deploys take no lock.
+
+  For custom providers, the reconciler checks global `fetch` requests except GET and HEAD and rejects automatic redirects on writes. With other clients, call `beforeChange` from `@notation/resource` and await it before each write attempt. For internal retries, pass the signal from `changeSignal` after the check.
+
+  Hosts can install callbacks with `setBeforeChange` or scope checks to an operation with `guardChanges` from `@notation/reconciler`. Custom `DeploymentHoldLease` implementations must provide `renew` and `changeSignal`. Stopping a lease invalidates it locally.
+
+- 72038fd: A failed delete keeps the resource in state. TypeScript providers can throw `ResourceDeletionRefusedError` when the provider definitely rejected a delete. If a read confirms the instance is still there, Notation clears the mark for that attempt.
+
+  After an interrupted delete, plan treats provider-assigned IDs and computed outputs as uncertain. Deploy checks readable resources marked `pendingDelete` before reusing outputs, including through `~state`, even with drift detection off.
+
+  If a replacement loses its reply and lookup returns the original key, Notation keeps both sets of dependencies so destroy can still remove resources in order. Switching engines preserves extra fields on resource records.
+
+- 805b6ea: `--replace` now deletes a `KVValue` or `KVJsonValue` before recreating it at the same key. Expect a gap while the key is absent. Changing the key still creates the new value first. For classes with `replaceCreatesFirst` and no generated physical name, deploy deletes first when only `--replace` requires replacement, even if a mutable field changed.
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [77681bf]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [805b6ea]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+  - @notation/core@0.41.0
+  - @notation/resource@0.41.0
+  - @notation/std@0.41.0
+  - @notation/build@0.41.0
+  - @notation/utils@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

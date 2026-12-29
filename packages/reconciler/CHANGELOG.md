@@ -1,5 +1,103 @@
 # @notation/reconciler
 
+## 0.41.0
+
+### Minor Changes
+
+- a4fa6f9: **A deploy that deletes data now needs your approval.** This can stop a CI job that worked before. `deploy` lists what would be lost, such as the messages in a queue, and asks. If it can't ask, it changes nothing, exits with code 3 and prints a command with `--approve <code>`. The code approves only that list, for that app and stage. `notation destroy` works in the same way, and asks before it deletes anything.
+
+  Pass `--yes` to go on without a question, for example in a job that removes preview stages. `watch` never deletes data.
+
+  `deployApp` and `destroyApp` have an `approval` option. Without it, they refuse to delete data. Pass the `approval` from `reviewApp`, or `"all"`.
+
+  Each resource class has to set `deletes` to the name of the data that a delete loses, such as `"messages"`, or to `false`:
+
+  ```ts
+  const queue = resource<QueueSchema>({
+    type: "aws/sqs/Queue",
+    provider: "@notation/aws/resources",
+    deletes: "messages",
+  });
+  ```
+
+- 72038fd: Notation saves the AWS account and region of a stage. `plan`, `deploy` and `destroy` stop before they read or change a resource if `AWS_REGION` or the AWS credentials point to another place. Before, a deploy in another region created a second copy of the resources, and a destroy forgot the original ones.
+
+  A stage from an earlier release gets its account and region from the ARNs in its state. If a record has no ARN and the other records don't help, pass `--confirm-target <account>/<region>` after you have checked where the resource is. If an earlier release already deployed a stage in several regions, run `destroy` in each listed account and region, starting with any retired instances.
+
+  An earlier CLI ignores the saved account and region, so update it on every machine and update `@notation/aws` in each TypeScript project. The Blood CLI needs a new state store for a stage with AWS resources: update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
+
+  With the Blood CLI, the TypeScript classes that call the clients of `@notation/aws` stay in the AWS account that the login check found. A profile that switches accounts during `plan`, `deploy` or `destroy` now stops the command. Before, a class of the app could create, change or delete a resource in the other account.
+
+- 72038fd: If you embed the Blood CLI, remove calls to `serveState` and `serveSources`. Blood opens shared state and handles built-in sources directly for Blood apps. Pass the resource list to `sourceSession` and include source `ids` in prefetch requests. The provider graph identifies changes to built-in classes in `customClass`.
+
+  With `serveRequests`, match concurrent replies by `call` number. Unnumbered requests still run in order and their handlers can use the new `ask` callback. Each `serveGraph` request has its own resource outputs. Retry a params request that reads an output in `evaluation.unfinished` after that resource finishes.
+
+  To let stateless drivers use credentials managed by Blood, return the source IDs as `nativeSources` from the `serveStateless` loader. Direct callers of `statelessRun` can pass `ids` and `ask` in the optional second argument.
+
+- 72038fd: Stateful deployments check the lock before provider changes, including AWS retries through the Smithy Node transport, Docker builds, logins and pushes, and guarded 1Password creates. If another deployment takes the lock, requests already sent can still succeed. Check the affected resources before retrying. Stateless deploys take no lock.
+
+  For custom providers, the reconciler checks global `fetch` requests except GET and HEAD and rejects automatic redirects on writes. With other clients, call `beforeChange` from `@notation/resource` and await it before each write attempt. For internal retries, pass the signal from `changeSignal` after the check.
+
+  Hosts can install callbacks with `setBeforeChange` or scope checks to an operation with `guardChanges` from `@notation/reconciler`. Custom `DeploymentHoldLease` implementations must provide `renew` and `changeSignal`. Stopping a lease invalidates it locally.
+
+- a4fa6f9: Plans, events and error messages don't contain the values of sensitive params any more. JSON has `{ "$hidden": true }` in their place. A field can also hide only a part of its value with `sensitive: { path: ["Variables", "*"] }`.
+
+  `PlanNode.params` is absent if Notation can't load the class of a resource, because it can't tell which values are secret.
+
+- a4fa6f9: For a short time after an update, `plan` and `deploy` ignore a field that the provider still returns with its old value. They used to report it as drift. SQS, for example, can return the old value for up to a minute.
+- a4fa6f9: Every resource ID now starts with its provider and product. `sqs-queue:orders` is `aws:sqs-queue:orders`, and a KV namespace with the ID `orders` is `cloudflare:kv-namespace:orders`. Resources of different providers or types can now have the same name in your code.
+
+  The first deploy or destroy renames the IDs in the state. It doesn't change or replace any resource. After that, an earlier version of the CLI refuses to work with the app. Its error message says to destroy the stack. Don't do that. Upgrade the CLI instead.
+
+  Use the new IDs in `--replace`, `--credential` and `--override-loss-protection`, and in scripts that read JSON output.
+
+  If you share state, update the CLI on every machine and CI job before the first deploy with this version.
+
+  If you run your own dispatcher with the embedded runtime, a worker on this version can continue an execution that version 0.40 started. See the note about that.
+
+- a4fa6f9: `plan`, `deploy`, `destroy` and `watch` have new output. A plan shows each changed field with its old and new value, says what happens to the old copy of a replaced resource, and lists changes that lose data last. A deploy shows one row for each change, says what it waits for, and ends with the result and the public URLs. An error appears once, with the call that failed and the place in your code.
+
+  `notation status` lists what is deployed, from the saved state.
+
+  `notation plan` works before the state store exists.
+
+  `deployApp` and `destroyApp` return the result of the run. The JSON events have a time, and `reconciler.resource.finished` and `reconciler.run.finished` say what happened to each resource and to the whole run. Plan nodes have `changes` and `group`, and a resource class can set `publicUrls`.
+
+### Patch Changes
+
+- 72038fd: A worker on this version can continue a deploy or destroy that version 0.40 started. That execution goes on with the old resource IDs, and the next deploy renames them. It leaves out the checks that this version added only where the old version may already have passed them.
+
+  It stops before it changes anything, and says which command to run, in these cases:
+
+  - AWS resources of the stage are in another account or region, or none of them has a known place.
+  - The execution would delete data. Version 0.40 never asked for approval.
+  - Another run has already renamed the IDs in state.
+
+  This only affects hosts with their own dispatcher. `notation deploy`, `deployApp` and `destroyApp` always start a new execution.
+
+- 72038fd: A failed delete keeps the resource in state. TypeScript providers can throw `ResourceDeletionRefusedError` when the provider definitely rejected a delete. If a read confirms the instance is still there, Notation clears the mark for that attempt.
+
+  After an interrupted delete, plan treats provider-assigned IDs and computed outputs as uncertain. Deploy checks readable resources marked `pendingDelete` before reusing outputs, including through `~state`, even with drift detection off.
+
+  If a replacement loses its reply and lookup returns the original key, Notation keeps both sets of dependencies so destroy can still remove resources in order. Switching engines preserves extra fields on resource records.
+
+- 72038fd: When a provider refuses to delete a resource after deploy rotates its credential, deploy tries to give the running resource the new value. If deploy cannot confirm the resource is still there or cannot update it in place, `reconciler.credential.not-renewed` warns that it may still have a revoked credential.
+- 805b6ea: `--replace` now deletes a `KVValue` or `KVJsonValue` before recreating it at the same key. Expect a gap while the key is absent. Changing the key still creates the new value first. For classes with `replaceCreatesFirst` and no generated physical name, deploy deletes first when only `--replace` requires replacement, even if a mutable field changed.
+- 72038fd: Make credential values available to plan as well as deploy. A replacement needs the value even if the revision is unchanged. Notation checks sources for the replacement and any dependents it must recreate before deleting them. If the check fails, restore access to the named source and retry. A source that depends on a new or replaced resource must wait until its inputs exist.
+- 72038fd: Notation redacts known credential values from source notices and warnings before displaying or recording them. Keep secrets out of diagnostics because Notation can only redact values it knows. If Notation cannot verify that Git ignores a generated dotenv file, it now explains when to initialise a repository.
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [805b6ea]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+  - @notation/resource@0.41.0
+  - @notation/utils@0.41.0
+  - @notation/state@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes

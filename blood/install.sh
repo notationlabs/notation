@@ -2,7 +2,7 @@
 # Builds `notation` and `sim` from source and installs them in ~/.notation/bin.
 #
 #     sh install.sh          the latest release
-#     sh install.sh v0.40.0  a tag, a branch or a full commit SHA
+#     sh install.sh v0.41.0  a tag, a branch or a full commit SHA
 #
 # NOTATION_HOME changes the folder. NOTATION_REPO changes the Git repository.
 set -eu

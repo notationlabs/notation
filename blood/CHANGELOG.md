@@ -1,6 +1,6 @@
 # Blood release notes
 
-## Unreleased
+## v0.41.0
 
 ### Upgrading from v0.40.0
 
