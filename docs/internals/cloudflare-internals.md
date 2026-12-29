@@ -238,7 +238,7 @@ Tags belong to the queue's ID, so a queue that is created again with the same na
 
 `findByName` calls `getDatabase` with the name, because the path of that call takes an ID or a name. Cloudflare looks for an ID first, so a name that has the form of an ID can return another database. `findByName` therefore compares the name of the database that it gets.
 
-`read` returns only the key and the replication mode. The name and the jurisdiction are immutable, so drift in either would replace the database and delete its data. The name can drift, because Cloudflare can restore a deleted database with the same ID and a new name. `PrimaryLocationHint` is `hidden`, as `LocationHint` of `R2Bucket` is, because Cloudflare never returns it.
+`read` returns only the key and the replication mode. The name and the jurisdiction are immutable, so drift in either would replace the database and delete its data. The name can drift, because Cloudflare can restore a deleted database with the same ID and a new name. `PrimaryLocationHint` is `hidden`, as `LocationHint` of `R2Bucket` is, because no read returns it.
 
 ### Tags of a database
 
