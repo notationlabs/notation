@@ -96,15 +96,18 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     }
 
     fn confirm() fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            // Mostly only reads, so that a plan can use the database too.
-            let holder = with_database(file) { db => try read_hold(mut db, id) }?
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            // Mostly only reads, so that a plan can use the database too. A
+            // fresh handle also sees a takeover that a cached page would hide.
+            let fresh_db = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move fresh_db) { move db => db.close() }
+            let holder = with_database(mut fresh_db, file) { db => try read_hold(mut db, id) }?
             let fresh = match holder {
                 .Some(now) => now.execution_id == execution && now.expires_at - now_millis() > LEASE_MILLIS / 2,
                 .None => false,
             }
             if !fresh {
-                commit(file, id, execution, "", [])?
+                commit(mut held, file, id, execution, "", [])?
             }
         }
     }

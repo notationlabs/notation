@@ -525,5 +525,7 @@ pub layer State.Cached: State needs { State } {
 
     fn renew() fails { EngineError } { State.renew()? }
 
+    fn confirm() fails { EngineError } { State.confirm()? }
+
     fn unlock() { State.unlock() }
 }
