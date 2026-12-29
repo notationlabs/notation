@@ -599,25 +599,30 @@ test "D1 database answers" {
     ])
 }
 
-test "a queue consumer recovers a lost POST but refuses an occupied queue" {
-    provide { std.sys.MemFs } {
-        let s = scenario("queue consumer")
-        let path = "$A/queues/q1/consumers"
-        let existing = ok("GET $path", r#"[{"consumer_id":"c1"}]"#)
-        s.there = [existing.clone()]
-        let recovered = run(s, .Create, 1)
-        assert recovered.result == "ok" && chosen(s, recovered.output)
-        assert recovered.calls == ["GET $path", "POST $path", "GET $path"]
-        s.empty = [existing]
-        assert run(s, .Create).result == "Refused"
-        s.empty = [ok("GET $path", "[]"), refused("POST $path", 400, 11004)]
-        assert run(s, .Create).result == "Refused"
-        for code in [11000u64, 11006u64] {
-            s.there = [refused("GET $path/c1", 404, code), refused("DELETE $path/c1", 404, code)]
-            assert run(s, .Read).result == "NotFound"
-            assert run(s, .Delete).result == "ok"
-        }
+test "Queue consumer answers" {
+    let path = "$A/queues/q1/consumers"
+    let get = "GET $path"
+    let post = "POST $path"
+    let free = ok(get, "[]")
+    let worker = r#"{"consumer_id":"c1","type":"worker","script":"w"}"#
+    let pull = r#"{"consumer_id":"c2","type":"http_pull"}"#
+    let existing = ok(get, "[$worker]")
+    let cases: Vec<Case> = [
+        Case { op: .Create, replies: [free.clone(), lost(post), free.clone(), existing.clone()], result: "ok" },
+        Case { op: .Create, replies: [existing], result: "Refused" },
+        Case { op: .Create, replies: [ok(get, "[$pull]")], result: "Refused" },
+        Case { op: .Create, replies: [free.clone(), refused(post, 400, 11004)], result: "Refused" },
+    ]
+    for other in ["[$pull]", "[$worker,$pull]", r#"[{"consumer_id":"c3","type":"worker","script":"other"}]"#] {
+        let replies: Vec<Route> = [free.clone(), lost(post)]
+        for _ in 0..5 { replies.push(ok(get, other)) }
+        cases.push(Case { op: .Create, replies, result: "Unknown" })
     }
+    for code in [11000u64, 11006u64] {
+        cases.push(Case { op: .Read, replies: [refused("$get/c1", 404, code)], result: "NotFound" })
+        cases.push(Case { op: .Delete, replies: [refused("DELETE $path/c1", 404, code)], result: "ok" })
+    }
+    check_cases("queue consumer", cases)
 }
 
 test "Worker reads only the serving version and reports a failed read" {
