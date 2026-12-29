@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "vitest";
 import { rng } from "../../../packages/reconciler/test/helpers/random-scenarios";
 import { Orders, type Engine } from "../helpers/orders";
+import legacy from "../v0.40.0/blood-kv.json";
 import type { PlanNode } from "../helpers/project";
 
 type Rate = {
@@ -94,6 +98,46 @@ new kv.KVJsonValue("prices", {
 `;
 }
 
+const settings = `
+const settings = new kv.KVNamespace("settings", {
+  config: { Title: "inventory-settings" },
+});
+new kv.KVValue("greeting", {
+  config: { Key: "greeting", Value: "hello" },
+  dependencies: { namespace: settings },
+});
+`;
+
+async function restoreSettings({ project }: Orders) {
+  await mkdir(dirname(project.database), { recursive: true });
+  using db = new DatabaseSync(project.database);
+  db.exec(`CREATE TABLE stores (
+    instance_id TEXT PRIMARY KEY, store_name TEXT NOT NULL, store_id TEXT NOT NULL,
+    version INTEGER NOT NULL, state TEXT NOT NULL, UNIQUE(store_name, store_id)
+  )`);
+  const insert = db.prepare("INSERT INTO stores VALUES (?, ?, ?, ?, ?)");
+  for (const row of legacy.rows) {
+    // The fake will assign ns-1 to the new catalog.
+    const state = JSON.stringify(row.state, (key, value) =>
+      key === "NamespaceId" ? "ns-old" : value,
+    );
+    insert.run(
+      row.instance_id,
+      row.store_name,
+      "orders%3Adev:" + row.state.id,
+      row.version,
+      state,
+    );
+  }
+  project.cloud.namespaces.set("ns-old", {
+    title: "inventory-settings",
+    keys: new Map([
+      ["greeting", "hello"],
+      ["customer-data", "keep until approved"],
+    ]),
+  });
+}
+
 const sort = (nodes: PlanNode[]) =>
   nodes.sort((a, b) => a.id.localeCompare(b.id));
 
@@ -129,14 +173,29 @@ async function plans(orders: Orders, quiet: boolean) {
 
 const rateId = (name: string) => `@acme/billing:rate:${name}`;
 
-function check(orders: Orders, app: Rate[]) {
+function check(orders: Orders, app: Rate[], withSettings: boolean) {
   const records = orders.project.records();
   const live = [...orders.billing.items.values()];
   assert.equal(live.length, app.length);
-  assert.equal(records.length, app.length + 2);
+  assert.equal(records.length, app.length + (withSettings ? 4 : 2));
   const namespaces = orders.project.cloud.namespaces;
-  assert.equal(namespaces.size, 1);
-  const [catalog] = namespaces.values();
+  assert.equal(namespaces.size, withSettings ? 2 : 1);
+  if (withSettings) {
+    assert.equal(namespaces.get("ns-old")?.keys.get("greeting"), "hello");
+    const namespace = "cloudflare:kv-namespace:settings";
+    assert.equal(
+      records.find((r) => r.id === namespace)!.output.NamespaceId,
+      "ns-old",
+    );
+    const greeting = records.find(
+      (r) => r.id === "cloudflare:kv-value:greeting",
+    )!;
+    assert.deepEqual(greeting.dependsOn, [namespace]);
+    assert.equal(greeting.output.NamespaceId, "ns-old");
+  } else {
+    assert.ok(!namespaces.has("ns-old"));
+  }
+  const catalog = [...namespaces.values()].find((n) => n.title === "catalog");
   const byName = new Map(
     app.map(({ name, edition }) => [
       name,
@@ -218,26 +277,111 @@ function check(orders: Orders, app: Rate[]) {
   }
 }
 
+async function deleteSettings(orders: Orders, engine: Engine) {
+  const { project, billing } = orders;
+  const before = project.records();
+  const deploy = (which: Engine, ...approval: string[]) =>
+    project.run(
+      [
+        "deploy",
+        "--live",
+        "--config",
+        "notation.config.ts",
+        "--json",
+        "--concurrency",
+        "6",
+        "--engine",
+        which,
+        ...approval,
+      ],
+      { env: { BILLING_URL: billing.url, BILLING_KEY: "sk-billing" } },
+    );
+  async function review(which: Engine) {
+    resetRequests(orders);
+    const result = await deploy(which);
+    assert.equal(result.code, 3, result.stderr);
+    checkReads(orders);
+    assert.deepEqual(project.records(), before);
+    assert.equal(
+      project.cloud.namespaces.get("ns-old")?.keys.get("customer-data"),
+      "keep until approved",
+    );
+    const event = JSON.parse(result.stdout.trim().split("\n").at(-1)!);
+    assert.equal(event.event, "approval.required");
+    assert.equal(event.workflow, "deploy");
+    assert.equal(event.deploymentId, "orders:dev");
+    assert.deepEqual(event.deletes, [
+      {
+        id: "cloudflare:kv-namespace:settings",
+        type: "cloudflare/kv/KVNamespace",
+        decision: "delete-orphan",
+        data: "keys and values",
+      },
+    ]);
+    assert.match(event.code, /^[0-9a-f]{8}$/);
+    return event.code;
+  }
+  const code = await review(engine === "blood" ? "typescript" : "blood");
+  assert.equal(await review(engine), code);
+  resetRequests(orders);
+  const result = await deploy(engine, "--approve", code);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(
+    project.cloud.writes.filter((call) => call.includes("ns-old")),
+    [
+      "DELETE /storage/kv/namespaces/ns-old/values/greeting",
+      "DELETE /storage/kv/namespaces/ns-old",
+    ],
+  );
+}
+
 async function run(seed: number) {
   await using orders = await Orders.create();
   // The workspace discovers Workers from runtime files as well as the entry point.
   await orders.project.remove("runtime/api.ts");
   orders.billing.delay = 12;
   let engine: Engine = seed % 2 ? "typescript" : "blood";
+  // Alternate fresh and v0.40 deployments for each starting engine.
+  const upgrade = seed % 4 < 2;
+  if (upgrade) await restoreSettings(orders);
   for (const [index, app] of history(seed).entries()) {
-    await orders.project.write("infra/main.ts", source(app));
+    const withSettings = upgrade && index === 0;
+    await orders.project.write(
+      "infra/main.ts",
+      source(app) + (withSettings ? settings : ""),
+    );
     await plans(orders, false);
-    orders.billing.reset();
-    await orders.ok(engine, "deploy", "--concurrency", "6");
+    if (upgrade && index === 1) {
+      await deleteSettings(orders, engine);
+    } else {
+      if (withSettings) {
+        assert.deepEqual(orders.project.records(), []);
+        assert.deepEqual(
+          orders.project.records("notation/resource-state").map((r) => r.id),
+          ["greeting", "settings"],
+        );
+      }
+      resetRequests(orders);
+      await orders.ok(engine, "deploy", "--concurrency", "6");
+    }
+    if (withSettings) {
+      assert.ok(
+        orders.project.cloud.writes.every((call) => !call.includes("ns-old")),
+      );
+      assert.deepEqual(
+        orders.project.records("notation/resource-state").map((r) => r.id),
+        ["Notation state v2 (upgrade the CLI)"],
+      );
+    }
     assert.ok(orders.billing.peak > 1);
-    check(orders, app);
+    check(orders, app, withSettings);
     await plans(orders, true);
     engine = engine === "blood" ? "typescript" : "blood";
     if (index === 0) {
       resetRequests(orders);
       await orders.ok(engine, "deploy", "--concurrency", "6");
       checkReads(orders);
-      check(orders, app);
+      check(orders, app, withSettings);
     }
   }
   await orders.ok(engine, "destroy");
