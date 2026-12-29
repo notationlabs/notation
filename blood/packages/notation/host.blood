@@ -11,6 +11,11 @@ pub struct ProgramError {
 /// pnpm links dependencies into node_modules. The Blood loader refuses
 /// symlinks anywhere under the package's source directory.
 pub fn compiler_message(output: str) -> str {
+    let field_error = "[check] rejected extra_struct_field: "
+    if output.starts_with(field_error) {
+        let field = output[field_error.len()..output.len()].clone().split(" ")[0].clone()
+        return "Blood does not accept the field '$field' here. Check its spelling and the available fields at the call below.\n${output.trim()}"
+    }
     if output.contains("linux-cc") && (output.contains("zig: not found") || output.contains("zig: No such file or directory")) {
         return "The Lambda linker could not find zig. Install Zig, check that zig version runs in this shell, then retry.\n${output.trim()}"
     }

@@ -138,10 +138,11 @@ describe("a new app", () => {
   test("a mistake in the code names the file and the line", async () => {
     const file = join(app, "infra/api.blood");
     const code = await readFile(file, "utf8");
-    await writeFile(file, code.replace('"/todos"', "42"));
+    await writeFile(file, code.replace("timeout:", "timeot:"));
     const plan = await run("notation", ["plan"]);
     await writeFile(file, code);
     expect(plan.code).toBe(1);
+    expect(plan.stderr).toContain("field 'timeot' here. Check its spelling");
     expect(plan.stderr).toMatch(/infra\/api\.blood:\d+/);
   });
 });
