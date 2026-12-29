@@ -128,6 +128,37 @@ describe("NodeDurableRuntime", () => {
     });
   }
 
+  it("cancels both pending version probes when the caller stops", async () => {
+    const controller = new AbortController();
+    const connect = vi
+      .spyOn(remote, "connectRemoteRuntime")
+      .mockRejectedValue(new Error("offline"));
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((_, init) => {
+        signals.push(init?.signal);
+        if (signals.length === 2) controller.abort();
+        const signal = init?.signal;
+        return new Promise<Response>((_, reject) => {
+          if (!signal || signal.aborted) return reject(signal?.reason);
+          signal.addEventListener("abort", () => reject(signal.reason));
+        });
+      });
+    try {
+      await expect(
+        NodeDurableRuntime.open(
+          { deployment: remoteDeployment },
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
+    } finally {
+      fetch.mockRestore();
+      connect.mockRestore();
+    }
+  });
+
   it.each([400, 426])(
     "refuses an old store that answers %i on the locked path",
     async (status) => {

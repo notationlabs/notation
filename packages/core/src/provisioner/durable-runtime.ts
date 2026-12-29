@@ -207,7 +207,13 @@ export class NodeDurableRuntime {
       } catch (error) {
         const remaining = deadline - Date.now();
         if (!signal?.aborted && (!deployed || remaining <= 0)) {
-          await assertChecksLock(url, locked, token, opts.deployment.state);
+          await assertChecksLock(
+            url,
+            locked,
+            token,
+            opts.deployment.state,
+            signal,
+          );
         }
         if (remaining <= 0) throw error;
 
@@ -413,10 +419,15 @@ async function assertChecksLock(
   locked: string,
   token: string,
   state: Deployment["state"],
+  caller?: AbortSignal,
 ) {
+  // A stalled diagnostic request must not prevent the next handshake.
+  const timeout = AbortSignal.timeout(1000);
+  const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
   const status = async (address: string) => {
     const headers = { Authorization: `Bearer ${token}` };
-    const reply = await fetch(address, { headers, redirect: "manual" });
+    const reply = await fetch(address, { headers, redirect: "manual", signal });
+    await reply.body?.cancel();
     return reply.status;
   };
   const [plain, checked] = await Promise.all([
