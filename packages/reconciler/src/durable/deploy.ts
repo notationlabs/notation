@@ -44,20 +44,16 @@ export async function* deploy(
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
   yield* step.run("notation:validate", async () => {
-    // Before `decideAction`, so that a wrong ID or hash fails with its own
-    // message, not a class's refusal of the replace. Outside the hold, this
-    // can fail with "not in state" while another deploy is in a delete-first
-    // replace of the target. That is accepted.
     const records = await opts.state.values();
-    // First, because every other check reads state as if it were for the
-    // current AWS target.
     await checkAwsStage(awsStage(opts, records), "deploy");
+    // Check the ID and hash before a class can refuse the replacement.
+    // A concurrent delete-first replacement can leave the ID absent here.
     checkOverrides(opts, records);
     await validateKnownParams(opts, records);
     return null;
   });
   yield* withDeploymentHold(step, opts, async function* (step) {
-    yield* holdAwsTarget(step, opts, "deploy");
+    yield* holdAwsTarget(step, opts, { operation: "deploy" });
     // Again inside the hold, so that a deploy that waited for another one
     // checks the hashes against the records that the other one left.
     if (opts.overrides) {

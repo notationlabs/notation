@@ -71,9 +71,12 @@ export async function* destroy(
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
   yield* withDeploymentHold(step, opts, async function* (step) {
-    const { keep: elsewhere } = yield* holdAwsTarget(step, opts, "destroy");
     const scope = scopeStep(step, "notation:orphans");
     const persisted = yield* scope.run("list", () => opts.state.values());
+    const { keep: elsewhere } = yield* holdAwsTarget(step, opts, {
+      operation: "destroy",
+      records: persisted,
+    });
     const registry = workflowRegistry(opts);
     const resourceById = new Map(
       opts.resources.map((resource) => [resource.id, resource]),

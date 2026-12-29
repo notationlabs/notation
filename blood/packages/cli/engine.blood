@@ -74,13 +74,12 @@ pub fn deploy(
 ) needs { Tools } fails { EngineError, PlanError } {
     with_lock() {
         provide { State.Cached } {
-            deploy_locked(wanted, options)?
+            deploy_locked(wanted, options, State.records()?)?
         }
     }?
 }
 
-priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs { Tools } fails { EngineError, PlanError } {
-    let records = State.records()?
+priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>) needs { Tools } fails { EngineError, PlanError } {
     let plan = make_plan(records, wanted, options, true)?
     let rotate: Map<str, Vec<str>> = Map.new()
     for node in plan.nodes {
@@ -106,22 +105,27 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions) needs {
 pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
     with_lock() {
         provide { State.Cached } {
-            destroy_locked(wanted, limit)?
+            destroy_locked(wanted, limit, State.records()?, Map.new())?
         }
     }?
 }
 
-priv fn destroy_locked(wanted: notation.Manifest, limit: u64, stage: AwsStage = AwsStage {}) needs { Tools } fails { EngineError, PlanError } {
-    let all = State.records()?
-    let records = [record.clone() for record in all if !stage.keep.contains(record.id)]
+priv fn destroy_locked(
+    wanted: notation.Manifest, limit: u64, records: Vec<Record>, keep: Map<str, Vec<u64>>,
+) needs { Tools } fails { EngineError, PlanError } {
+    if keep.is_empty() { return destroy_records(records, wanted, limit)? }
+    let local = [record.clone() for record in records if !keep.contains(record.id)]
+    destroy_records(local, wanted, limit)?
+    for record in records {
+        let .Some(indexes) = keep.get_view(record.id) else { continue }
+        if !indexes.is_empty() { delete_local_retired(record, wanted, indexes)? }
+    }
+}
+
+priv fn destroy_records(records: Vec<Record>, wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
     Cloud.prepare(records)?
     check_records(records)?
     cleanup(records, wanted, true, limit)?
-    for record in all {
-        let .Some(indexes) = stage.keep.get_view(record.id) else { continue }
-        if indexes.is_empty() { continue }
-        delete_local_retired(record, wanted, indexes)?
-    }
 }
 
 /// Reads a resource that may not be there. It is `.None` for one that

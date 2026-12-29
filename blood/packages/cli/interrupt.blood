@@ -97,22 +97,22 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
         with_lock() {
             provide { State.Cached } {
                 provide { State.UntilSignal } {
-                    if can_load && needs_packages(State.records()?) {
+                    let records = State.records()?
+                    if can_load && needs_packages(records) {
                         unloaded = true
                         return
                     }
-                    let records = State.records()?
                     let operation: AwsOperation = if request.command is .Destroy { .Destroy } else { .Deploy }
                     let stage = check_aws_stage(records, wanted, operation, request.options.confirm_target)?
                     if stage.save is .Some(target) { State.save_aws_target(target)? }
                     if request.command is .Destroy {
-                        destroy_locked(wanted, request.options.concurrency, stage)?
+                        destroy_locked(wanted, request.options.concurrency, records, stage.keep)?
                         if !stage.keep.is_empty() {
                             let kept = [record.clone() for record in State.records()? if stage.keep.contains(record.id)]
                             fail kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?)
                         }
                     } else {
-                        deploy_locked(wanted, request.options)?
+                        deploy_locked(wanted, request.options, records)?
                         if request.live && request.pretty {
                             show_worker_urls(wanted)?
                         }
