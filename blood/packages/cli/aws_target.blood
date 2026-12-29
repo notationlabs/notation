@@ -60,18 +60,19 @@ priv struct AwsType {
     /// The output that holds the resource's own ARN. An ARN of another
     /// resource, such as the target of a rule, proves nothing.
     priv arn: str = ""
+    priv service: str = ""
     priv global: bool = false
 }
 
 priv fn aws_type(kind: str) -> Option<AwsType> {
     match kind {
-        "aws/apiGateway/Api" => .Some(AwsType { arn: "ExecuteApiSourceArn" }),
-        "aws/eventBridge/DefaultEventBus" | "aws/eventBridge/EventBus" | "aws/eventBridge/rule" => .Some(AwsType { arn: "Arn" }),
-        "aws/lambda/LambdaEventSourceMapping" => .Some(AwsType { arn: "EventSourceMappingArn" }),
-        "aws/lambda/LambdaFunction" => .Some(AwsType { arn: "FunctionArn" }),
-        "aws/lambda/LambdaIamRole" => .Some(AwsType { arn: "Arn", global: true }),
+        "aws/apiGateway/Api" => .Some(AwsType { arn: "ExecuteApiSourceArn", service: "execute-api" }),
+        "aws/eventBridge/DefaultEventBus" | "aws/eventBridge/EventBus" | "aws/eventBridge/rule" => .Some(AwsType { arn: "Arn", service: "events" }),
+        "aws/lambda/LambdaEventSourceMapping" => .Some(AwsType { arn: "EventSourceMappingArn", service: "lambda" }),
+        "aws/lambda/LambdaFunction" => .Some(AwsType { arn: "FunctionArn", service: "lambda" }),
+        "aws/lambda/LambdaIamRole" => .Some(AwsType { arn: "Arn", service: "iam", global: true }),
         "aws/lambda/LambdaRolePolicy" | "aws/lambda/LambdaRolePolicyAttachment" => .Some(AwsType { global: true }),
-        "aws/sqs/Queue" => .Some(AwsType { arn: "QueueArn" }),
+        "aws/sqs/Queue" => .Some(AwsType { arn: "QueueArn", service: "sqs" }),
         "aws/apiGateway/Authorizer" | "aws/apiGateway/LambdaIntegration" | "aws/apiGateway/Route" | "aws/apiGateway/Stage"
             | "aws/lambda/LambdaFunctionConcurrency" | "aws/lambda/LambdaLogGroup" | "aws/lambda/LambdaPermission" => .Some(AwsType {}),
         _ => .None,
@@ -93,7 +94,7 @@ priv fn check_aws_target(check: AwsCheck) -> Set<str> fails { TargetError } {
     let current = check.current.clone()
     if !current.account_id.is_empty() { check_confirmed(check)? }
 
-    let located = locate(check.records, check.saved)
+    let located = locate(check.records, check.saved)?
     let places: Vec<Place> = []
     for record in located { places.append_cloned(record.places) }
     let regions = distinct([place.text() for place in places if !place.home.is_empty()])
@@ -167,19 +168,20 @@ priv fn check_aws_stage(
 
 /// The error of a destroy that deleted one place of a split stage.
 priv fn kept_elsewhere(deployment: str, kept: Vec<Record>, saved: Option<AwsTarget>) -> TargetError {
+    let located = locate(kept, saved) catch { error => return error }
     TargetError {
-        message: "Notation deleted the resources of $deployment that are in the current AWS account and region. The stage still has resources in another place.\n${list_places(locate(kept, saved))}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.",
+        message: "Notation deleted the resources of $deployment that are in the current AWS account and region. The stage still has resources in another place.\n${list_places(located)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.",
     }
 }
 
-priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> {
+priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> fails { TargetError } {
     let out: Vec<Located> = []
     for record in records {
         let .Some(known) = aws_type(record.kind) else { continue }
         let places: Vec<Place> = []
-        if own_place(record.kind, known, record.output) is .Some(place) { places.push(place) }
+        if own_place(record, known, record.output)? is .Some(place) { places.push(place) }
         for old in record.retired {
-            if own_place(record.kind, known, old.output) is .Some(place) { places.push(place) }
+            if own_place(record, known, old.output)? is .Some(place) { places.push(place) }
         }
         if places.is_empty() && saved is .Some(target) {
             places.push(Place {
@@ -191,28 +193,39 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> {
     out
 }
 
-priv fn own_place(kind: str, known: AwsType, output: Map<str, std.json.Value>) -> Option<Place> {
+priv fn own_place(record: Record, known: AwsType, output: Map<str, std.json.Value>) -> Option<Place> fails { TargetError } {
     let arn = (output.get_cloned(known.arn) ?? .Null).as_str() ?? ""
-    if arn_place(arn, known.global) is .Some(place) { return .Some(place) }
-    if kind != "aws/sqs/Queue" { return .None }
-    queue_url_place((output.get_cloned("QueueUrl") ?? .Null).as_str() ?? "")
+    let at = arn_place(arn, known)
+    if record.kind != "aws/sqs/Queue" { return at }
+    // Delete uses the URL. An ARN alone cannot clear a conflicting URL.
+    let .Some(url) = queue_url_place((output.get_cloned("QueueUrl") ?? .Null).as_str() ?? "") else { return at }
+    if at is .Some(place) && place.text() != url.text() {
+        fail TargetError { message: "${record.id} has conflicting AWS targets. QueueArn is in ${place.text()} and QueueUrl is in ${url.text()}. Check the queue before retrying." }
+    }
+    if at.is_some() { at } else { .Some(url) }
 }
 
-priv fn arn_place(arn: str, global: bool) -> Option<Place> {
+priv fn arn_place(arn: str, known: AwsType) -> Option<Place> {
     let parts = arn.split(":")
-    if parts.len() < 6 || parts[0] != "arn" || !is_account_id(parts[4]) { return .None }
+    let global = known.global
+    if parts.len() < 6 || parts[0] != "arn" || parts[1].is_empty() || parts[5].is_empty()
+        || parts[2] != known.service || global != parts[3].is_empty() || !is_account_id(parts[4]) { return .None }
     if global { return .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: "" }) }
-    if parts[3].is_empty() { return .None }
     .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: parts[3].clone() })
 }
 
 /// Reads `https://sqs.<region>.amazonaws.com/<account>/<name>`.
 priv fn queue_url_place(url: str) -> Option<Place> {
     let parts = url.split("/")
-    if parts.len() != 5 || parts[0] != "https:" || !is_account_id(parts[3]) { return .None }
+    if parts.len() != 5 || parts[0] != "https:" || !parts[1].is_empty() || !is_account_id(parts[3])
+        || parts[4].is_empty() || parts[4].contains("?") || parts[4].contains("#") { return .None }
     let host = parts[2].split(".")
     let known = parts[2].ends_with(".amazonaws.com") || parts[2].ends_with(".amazonaws.com.cn")
     if !known || host[0] != "sqs" || (host.len() != 4 && host.len() != 5) || host[2] != "amazonaws" { return .None }
+    if host[1].is_empty() { return .None }
+    for c in host[1].chars() {
+        if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' { return .None }
+    }
     .Some(Place { account_id: parts[3].clone(), home: host[1].clone() })
 }
 

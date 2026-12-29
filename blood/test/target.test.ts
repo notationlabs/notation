@@ -200,6 +200,28 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.records()).toHaveLength(1);
   });
 
+  test("checks the queue URL as well as the ARN", async () => {
+    await using project = await Project.create();
+    await project.deploy(busAndQueues, ...flags);
+    const queue = project.records().find((r) => r.id.endsWith(":jobs"))!;
+    queue.output.QueueUrl = String(queue.output.QueueUrl).replace(
+      "eu-west-2",
+      "us-east-1",
+    );
+    project.setState(
+      "notation/resource-state",
+      `inventory%3Adev:${queue.id}`,
+      queue,
+    );
+    const before = project.records();
+    project.cloud.resetRequests();
+    const result = await run(project, "destroy", flags);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(queue.id);
+    expect(project.records()).toEqual(before);
+    expect(project.cloud.writes).toEqual([]);
+  });
+
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);

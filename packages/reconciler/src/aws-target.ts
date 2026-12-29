@@ -22,24 +22,30 @@ type Place = { accountId: string; region?: string; partition?: string };
  * The AWS types, each with the output that holds the resource's own ARN. An
  * ARN of another resource, such as the target of a rule, proves nothing.
  */
-const AWS_TYPES: Record<string, { arn?: string; global?: true }> = {
-  "aws/apiGateway/Api": { arn: "ExecuteApiSourceArn" },
+const AWS_TYPES: Record<
+  string,
+  { arn?: string; service?: string; global?: true }
+> = {
+  "aws/apiGateway/Api": { arn: "ExecuteApiSourceArn", service: "execute-api" },
   "aws/apiGateway/Authorizer": {},
   "aws/apiGateway/LambdaIntegration": {},
   "aws/apiGateway/Route": {},
   "aws/apiGateway/Stage": {},
-  "aws/eventBridge/DefaultEventBus": { arn: "Arn" },
-  "aws/eventBridge/EventBus": { arn: "Arn" },
-  "aws/eventBridge/rule": { arn: "Arn" },
-  "aws/lambda/LambdaEventSourceMapping": { arn: "EventSourceMappingArn" },
-  "aws/lambda/LambdaFunction": { arn: "FunctionArn" },
+  "aws/eventBridge/DefaultEventBus": { arn: "Arn", service: "events" },
+  "aws/eventBridge/EventBus": { arn: "Arn", service: "events" },
+  "aws/eventBridge/rule": { arn: "Arn", service: "events" },
+  "aws/lambda/LambdaEventSourceMapping": {
+    arn: "EventSourceMappingArn",
+    service: "lambda",
+  },
+  "aws/lambda/LambdaFunction": { arn: "FunctionArn", service: "lambda" },
   "aws/lambda/LambdaFunctionConcurrency": {},
-  "aws/lambda/LambdaIamRole": { arn: "Arn", global: true },
+  "aws/lambda/LambdaIamRole": { arn: "Arn", service: "iam", global: true },
   "aws/lambda/LambdaLogGroup": {},
   "aws/lambda/LambdaPermission": {},
   "aws/lambda/LambdaRolePolicy": { global: true },
   "aws/lambda/LambdaRolePolicyAttachment": { global: true },
-  "aws/sqs/Queue": { arn: "QueueArn" },
+  "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },
 };
 
 export function isAwsType(type: string): boolean {
@@ -202,7 +208,7 @@ export function keptElsewhere(
 
 function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
   const instances = [node, ...(node.retired ?? [])];
-  const own = instances.flatMap(({ output }) => ownPlace(node.type, output));
+  const own = instances.flatMap(({ output }) => ownPlace(node, output));
   if (own.length > 0 || !saved) return own;
   return [
     isGlobal(node.type)
@@ -211,25 +217,49 @@ function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
   ];
 }
 
-function ownPlace(type: string, output: Record<string, unknown>): Place[] {
-  const { arn } = AWS_TYPES[type]!;
-  const place =
-    (arn && parseArn(output[arn], isGlobal(type))) ??
-    (type === "aws/sqs/Queue" ? parseQueueUrl(output.QueueUrl) : undefined);
-  return place ? [place] : [];
+function ownPlace(node: StateNode, output: Record<string, unknown>): Place[] {
+  const { type, id } = node;
+  const { arn, service } = AWS_TYPES[type]!;
+  const value = arn && output[arn];
+  const place = parseArn(value, service, isGlobal(type));
+  if (type !== "aws/sqs/Queue") return place ? [place] : [];
+
+  // Delete uses the URL. An ARN alone cannot clear a conflicting URL.
+  const url = parseQueueUrl(output.QueueUrl);
+  if (url && place && format(url) !== format(place)) {
+    throw new AwsTargetError(
+      `${id} has conflicting AWS targets. QueueArn is in ${format(place)} and QueueUrl is in ${format(url)}. Check the queue before retrying.`,
+    );
+  }
+  const queue = place ?? url;
+  return queue ? [queue] : [];
 }
 
-function parseArn(value: unknown, global: boolean): Place | undefined {
-  const [prefix, scope, , region, accountId] = String(value).split(":");
-  if (prefix !== "arn" || !isAccountId(accountId)) return undefined;
+function parseArn(
+  value: unknown,
+  service: string | undefined,
+  global: boolean,
+): Place | undefined {
+  if (typeof value !== "string") return;
+  const [prefix, scope, kind, region, accountId, resource] = value.split(":");
+  if (
+    prefix !== "arn" ||
+    !scope ||
+    !resource ||
+    kind !== service ||
+    !isAccountId(accountId) ||
+    global !== (region === "")
+  )
+    return;
   if (global) return { accountId, partition: scope };
   return region ? { accountId, region, partition: scope } : undefined;
 }
 
 function parseQueueUrl(value: unknown): Place | undefined {
+  if (typeof value !== "string") return;
   const [, region, accountId] =
-    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\/(\d{12})\//.exec(
-      String(value),
+    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\/(\d{12})\/[^/?#]+$/.exec(
+      value,
     ) ?? [];
   return region && accountId ? { accountId, region } : undefined;
 }
