@@ -45,7 +45,7 @@ priv fn body(i: notation.Instance) -> str {
 }
 
 priv fn taken(i: notation.Instance) -> notation.Fault {
-    notation.Fault.Refused("The queue ${i.text("QueueId")} already has a consumer. A queue can have only one. To change its ID, deploy without the consumer, then add it back and deploy again.")
+    notation.Fault.Refused("The queue ${i.text("QueueId")} in the Cloudflare account ${i.text("AccountId")} already has a consumer, and a queue can have only one. If you changed the id of the QueueConsumer, deploy without the resource, then add it with the new id and deploy again. If the consumer was added outside notation, or by a deploy that failed partway, delete it and deploy again.")
 }
 
 priv fn existing(i: notation.Instance) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
