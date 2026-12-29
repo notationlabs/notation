@@ -181,4 +181,8 @@ test("the Cloudflare quickstart replaces the starter and plans without Node", as
     "create worker:status:code",
     "create worker:status:subdomain",
   ]);
-});
+  const sim = await run("sim", ["GET", "status?id=1042"], orders);
+  expect(sim.code).toBe(1);
+  expect(sim.stderr).toContain("sim cannot run r2-get on RECEIPTS");
+  expect(sim.stderr).not.toContain("blood trap");
+}, 120_000);

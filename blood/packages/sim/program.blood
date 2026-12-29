@@ -105,7 +105,8 @@ priv fn invoke(call: notation.Call) -> notation.Outcome needs { std.sys.Process 
         std.sys.IoError { .. } => fail .Failed("could not read the reply from ${call.function}"),
     }
     if !(output.status is .Code(0)) {
-        fail .Failed("${call.function} failed: ${output.stderr.trim()}")
+        let reason = std.json.decode<str>(output.stdout.trim()) ?? output.stderr.trim()
+        fail .Failed("${call.function} failed: $reason")
     }
     let outcome = std.json.decode<notation.Outcome>(output.stdout.trim()) ?? fail .Failed("${call.function} printed no outcome")
     if outcome.reply.is_none() {
