@@ -94,15 +94,17 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
     defer Interrupts.release()
     try {
         with_lock() {
-            provide { State.UntilSignal } {
-                if can_load && needs_packages(State.records()?) {
-                    unloaded = true
-                    return
-                }
-                if request.command is .Destroy {
-                    destroy_locked(wanted, request.options.concurrency)?
-                } else {
-                    deploy_locked(wanted, request.options)?
+            provide { State.Cached } {
+                provide { State.UntilSignal } {
+                    if can_load && needs_packages(State.records()?) {
+                        unloaded = true
+                        return
+                    }
+                    if request.command is .Destroy {
+                        destroy_locked(wanted, request.options.concurrency)?
+                    } else {
+                        deploy_locked(wanted, request.options)?
+                    }
                 }
             }
         }?
@@ -125,6 +127,16 @@ priv layer State.UntilSignal: State needs { State, Interrupts } {
     fn records() -> Vec<Record> fails { EngineError } {
         go_on()?
         State.records()?
+    }
+
+    fn record(id: str) -> Option<Record> fails { EngineError } {
+        go_on()?
+        State.record(id)?
+    }
+
+    fn dependents(id: str, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> fails { EngineError } {
+        go_on()?
+        State.dependents(id, in_code, retired)?
     }
 
     fn write(record: Record) fails { EngineError } {

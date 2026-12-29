@@ -1,0 +1,8 @@
+Package {
+    name: "bench"
+    entry: "bench.main"
+    deps: [
+        Dep { name: "notation", source: .Path { path: "../../packages/notation" } },
+        Dep { name: "notation_cli", source: .Path { path: "../../packages/cli" }, caps: [.Clock, .Env, .Fs, .Stdio] },
+    ]
+}

@@ -6,27 +6,11 @@ namespace notation.cli
 /// For a retired instance, the resources still in code have already
 /// moved to the replacement. Retired peers can still refer to it.
 priv fn dependents_of(i: notation.Instance, in_code: Map<str, Vec<str>>, retired: bool) -> Vec<notation.Dependent> needs { Cloud, State } fails { EngineError } {
-    let out: Vec<notation.Dependent> = []
-    let kind = Cloud.kind(i.kind, i.params) ?? return out
+    let kind = Cloud.kind(i.kind, i.params) ?? return []
     if !kind.delete_takes_dependents {
-        return out
+        return []
     }
-    for record in State.records()? {
-        if record.id == i.id {
-            continue
-        }
-        if !(retired && in_code.contains(record.id)) && record.current_edges(in_code).contains(i.id) {
-            out.push(notation.Dependent { id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone() })
-        }
-        for old in record.retired {
-            if old.depends_on.contains(i.id) {
-                out.push(notation.Dependent {
-                    id: record.id.clone(), kind: record.kind.clone(), params: old.params.clone(),
-                })
-            }
-        }
-    }
-    out
+    State.dependents(i.id, in_code, retired)?
 }
 
 priv enum InstanceState {

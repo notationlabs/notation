@@ -189,7 +189,7 @@ priv fn issue(
 }
 
 priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { EngineError } {
-    let record = record_of(State.records()?, ref.id) ?? fail EngineError { message: "No credential producer ${ref.id}" }
+    let record = State.record(ref.id)? ?? fail EngineError { message: "No credential producer ${ref.id}" }
     let old = record.output.get_cloned(ref.name) ?? .Null
     if Credentials.held(old) || record.category == "credential-source" {
         return old
@@ -225,11 +225,10 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
 
 /// Marks the values that `ids` go on using because their job failed.
 priv fn keep_values(ids: Vec<str>) needs { Tools } fails { EngineError } {
-    let records = State.records()?
     for id in ids {
-        let .Some(record) = record_of(records, id) else { continue }
+        let .Some(record) = State.record(id)? else { continue }
         for ref in tokens_needed(record.params, Map.new()) {
-            let .Some(producer) = record_of(records, ref.id) else { continue }
+            let .Some(producer) = State.record(ref.id)? else { continue }
             let marker = producer.output.get_cloned(ref.name) ?? .Null
             let current: Map<str, std.json.Value> = Map.new()
             current.insert(credential_key(ref), marker.clone())
