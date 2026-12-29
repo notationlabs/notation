@@ -1,5 +1,9 @@
 namespace notation.cli
 
+priv fn local_database() -> str needs { std.sys.Env } {
+    std.sys.Env.var("NOTATION_DATABASE_PATH") ?? ".notation/workflows.db"
+}
+
 /// Stops a command whose shared store has no records of the deployment while
 /// the database of this machine has some. A deploy would create every resource
 /// again, and a destroy would leave them all behind. If both have records, one

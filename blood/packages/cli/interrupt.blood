@@ -86,7 +86,7 @@ priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<Asked>>) needs {
 /// that aren't loaded. Another command can have added such a resource after the
 /// CLI looked at the state, and before this took the lock.
 priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, Interrupts
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
 } fails { CliError } {
     let failure = ""
     let unloaded = false
@@ -99,6 +99,9 @@ priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) 
                     if can_load && needs_packages(State.records()?) {
                         unloaded = true
                         return
+                    }
+                    if request.live && wanted.state.is_some() {
+                        check_local_copy("${wanted.app}:${wanted.stage}", local_database())?
                     }
                     if request.command is .Destroy {
                         destroy_locked(wanted, request.options.concurrency)?

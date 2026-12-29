@@ -267,6 +267,7 @@ export class NodeDurableRuntime {
     this.state = new DurableStateBackend(
       this.#runtime.stores,
       this.deploymentId,
+      this.#isShared ? () => this.checkLocalCopy() : undefined,
     );
   }
 
@@ -512,7 +513,6 @@ export async function withRuntime<T>(
       opts.signal,
     ));
   try {
-    await runtime.checkLocalCopy();
     return await fn(runtime);
   } finally {
     if (!opts.runtime) runtime.close();
