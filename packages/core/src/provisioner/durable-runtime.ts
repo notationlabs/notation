@@ -207,7 +207,7 @@ export class NodeDurableRuntime {
       } catch (error) {
         const remaining = deadline - Date.now();
         if (!signal?.aborted && (!deployed || remaining <= 0)) {
-          await assertChecksLock(url, locked, token);
+          await assertChecksLock(url, locked, token, opts.deployment.state);
         }
         if (remaining <= 0) throw error;
 
@@ -408,7 +408,12 @@ function storeAddress(deployment: DeploymentIdentity, origin: string) {
 }
 
 /** Throws when the store accepts the token, but not a connection to `locked`. */
-async function assertChecksLock(url: string, locked: string, token: string) {
+async function assertChecksLock(
+  url: string,
+  locked: string,
+  token: string,
+  state: Deployment["state"],
+) {
   const status = async (address: string) => {
     const headers = { Authorization: `Bearer ${token}` };
     const reply = await fetch(address, { headers, redirect: "manual" });
@@ -421,8 +426,12 @@ async function assertChecksLock(url: string, locked: string, token: string) {
   // An old store rejects the extra path segment (400) or asks for a
   // WebSocket on both paths (426). A temporary failure proves neither.
   if (plain !== 426 || (checked !== 400 && checked !== 426)) return;
+  const action =
+    typeof state === "object" && "declare" in state
+      ? "Update @notation/cloudflare and run notation state deploy (add --live with the Blood CLI)."
+      : "Ask the store operator to upgrade the coordinator.";
   throw new Error(
-    "The state store is too old for this version of Notation. Update @notation/cloudflare, let the active deploys finish, and run notation state deploy.",
+    `The state store is too old for this version of Notation. Let active deploys in all stages finish. ${action}`,
   );
 }
 
