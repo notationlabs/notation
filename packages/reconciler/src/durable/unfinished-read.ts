@@ -23,8 +23,8 @@ import type { DurableDeployOptions } from "./types";
  * and records the outputs. Also runs with drift detection off.
  *
  * Throws when the read fails, or when a required output is still missing. The
- * record then keeps `needsRead`. An absent resource keeps it too, until the
- * resource is created again.
+ * record keeps its read or delete mark until a read succeeds or deploy
+ * creates the resource again.
  */
 export async function* finishRead(
   step: DurableStepRunner,
@@ -114,7 +114,8 @@ export async function* finishStateReads(
   const unread = yield* step.run("notation:unfinished-reads", async () => {
     const ids: string[] = [];
     for (const { id } of targets) {
-      if ((await opts.state.get(id))?.needsRead) ids.push(id);
+      const node = await opts.state.get(id);
+      if (node?.needsRead || node?.pendingDelete) ids.push(id);
     }
     return ids;
   });

@@ -52,7 +52,7 @@ priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -
     for id in targets.items_view() {
         let entry: std.json.Value = .Null
         if record_of(records, id) is .Some(record) && record.last_operation != .Creating {
-            entry = if record.needs_read { unread("it has not been read yet") } else { recorded(record) }
+            entry = if record.awaiting_read() { unread("it has not been read yet") } else { recorded(record) }
         }
         evaluation.recorded_outputs.insert(id.clone(), move entry)
     }
@@ -64,11 +64,11 @@ priv fn snapshot(wanted: notation.Manifest, records: Vec<Record>, apply: bool) -
 /// the store still stops the entire deployment.
 priv fn finish_state_reads(records: Vec<Record>, mut evaluation: Evaluation) needs { Tools } fails { EngineError } {
     for record in records {
-        if !record.needs_read || !evaluation.recorded_outputs.contains(record.id) {
+        if !record.awaiting_read() || !evaluation.recorded_outputs.contains(record.id) {
             continue
         }
-        let entry: std.json.Value = match (try finish_read(record, true)) {
-            .Ok((read, _)) => if read.needs_read { .Null } else { recorded(read) },
+        let entry: std.json.Value = match (try finish_read(record, true, record.pending_delete)) {
+            .Ok((read, _)) => if read.awaiting_read() { .Null } else { recorded(read) },
             .Err(error) => if error.stop { fail error } else { unread(error.message) },
         }
         evaluation.recorded_outputs.insert(record.id.clone(), move entry)

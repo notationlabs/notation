@@ -167,7 +167,7 @@ priv fn read_before(resource: notation.Resource) -> Before needs { Tools } fails
     let before = Before {}
     if State.record(resource.id)? is .Some(found) {
         let record = found.clone()
-        if record.needs_read || record.pending_delete {
+        if record.awaiting_read() {
             let (read, observation) = finish_read(record, true, record.pending_delete)?
             before.observed = move observation
             record = move read
@@ -256,11 +256,11 @@ priv fn apply(
         let record = current.clone()
         let change = decide(kind, record, params, Comparison {
             requested: !took_over && !full && options.replaces(resource.id),
-            detect_drift: !took_over && !just_created && !record.needs_read && !record.pending_delete && options.detect_drift,
+            detect_drift: !took_over && !just_created && !record.awaiting_read() && options.detect_drift,
             observed: before.observed.clone(),
             placeholder: placeholder && !took_over, override: !took_over && options.override_loss_protection.contains(resource.id),
         })?
-        if record.needs_read || record.pending_delete {
+        if record.awaiting_read() {
             // A resumed read left this flag set because the resource was absent.
             change.decision = .DriftRecreate
             change.replace_fields.clear()

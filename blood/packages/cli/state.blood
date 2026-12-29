@@ -43,6 +43,11 @@ pub struct Record {
     pub extra: Map<str, std.json.Value> = Map.new()
 }
 
+/// An interrupted delete can leave the outputs of a missing instance.
+pub fn Record.awaiting_read(record: Record) -> bool {
+    record.needs_read || record.pending_delete
+}
+
 @derive(std.Json, Copy, Eq)
 @std.Json(rename_all: "kebab-case")
 pub enum Operation {

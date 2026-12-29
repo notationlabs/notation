@@ -262,10 +262,11 @@ export async function* decideResource(
     // The outputs in a record that was not read back are incomplete. In a
     // refresh or a repair, other resources can read the outputs that the
     // resource has, so it keeps those until the read is finished.
-    if (!session.node.needsRead || !options.pinned) {
+    const unread = session.node.needsRead || session.node.pendingDelete;
+    if (!unread || !options.pinned) {
       setRecordedOutput(resource, session.node.output);
     }
-    if (session.node.needsRead || session.node.pendingDelete) {
+    if (unread) {
       const { node, driftRead } = yield* finishRead(
         step.scope("unfinished"),
         opts,
