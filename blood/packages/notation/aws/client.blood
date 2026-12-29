@@ -27,74 +27,80 @@ pub struct Answer {
 /// Sends calls to AWS.
 pub shareable service Client {
     fn aws_region() -> str
-    /// Fails only if there is no answer.
+    fn account() -> str fails { notation.Fault } { caller_account()? }
+    /// A failed credential check stops the call before it reaches the service.
     fn send(call: Call) -> Answer fails { notation.Fault }
     fn wait(milliseconds: u64)
 }
 
 /// curl signs each request with the credentials in its environment.
 pub layer Client.Curl(move config: Settings): Client needs { notation.Lock, std.sys.Process, std.sys.Clock } {
-    let cache: std.sync.Shared<std.sync.Mutex<Option<Signing>>> = new_signing_cache()
+    let cache: std.sync.Shared<std.sync.Mutex<SigningCache>> = new_signing_cache()
     defer drop_signing_cache(move cache)
 
     fn aws_region() -> str {
         config.home.clone()
     }
 
+    fn account() -> str fails { notation.Fault } {
+        signing(config, cache, true)?.account
+    }
+
     fn send(call: Call) -> Answer fails { notation.Fault } {
-        if config.home.is_empty() {
-            fail .Refused("AWS_REGION is missing or empty. Export AWS_REGION with the region for this stage and retry.")
-        }
-        let identity = signing(config, cache)?
-        let home = config.home.clone()
-        // IAM has a single address, and its calls are signed for this region.
-        let global = call.service == "iam"
-        let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
-        let signed_for = if global { "us-east-1" } else { home }
-        let args: Vec<str> = [
-            "--disable", "--silent", "--show-error",
-            "--connect-timeout", "20",
-            "--max-time", "120",
-            "--request", call.method.clone(),
-            "--aws-sigv4", "aws:amz:$signed_for:${call.service}",
-            "--variable", "%AWS_ACCESS_KEY_ID",
-            "--variable", "%AWS_SECRET_ACCESS_KEY",
-            "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
-            "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
-        ]
-        if identity.session {
-            args.push("--variable")
-            args.push("%AWS_SESSION_TOKEN")
-            args.push("--expand-header")
-            args.push("x-amz-security-token: {{AWS_SESSION_TOKEN}}")
-        }
-        for header in call.headers {
-            args.push("--header")
-            args.push(header.clone())
-        }
-        if !call.body.is_empty() {
-            args.push("--data-binary")
-            args.push("@-")
-        }
-        // The AWS SDK escapes the path again when it signs. curl signs its
-        // URL as given. Send the original path and leave the query alone.
-        let uri = call.path.split("?")[0]
-        if uri.contains("%") {
-            args.push("--request-target")
-            args.push(call.path.clone())
-            args.push("https://$host${uri.replace("%", "%25")}${call.path[uri.len()..call.path.len()]}")
-        } else {
-            args.push("https://$host${call.path}")
-        }
-        if !call.query && call.method != "GET" {
-            notation.Lock.confirm()?
-        }
-        read_answer(notation.run_curl(move args, call.body, move identity.env)?, host)?
+        curl_call(config.home, signing(config, cache, false)?, call)?
     }
 
     fn wait(milliseconds: u64) {
         std.time.sleep(std.time.millis(milliseconds.to_i64()))
     }
+}
+
+priv fn curl_call(home: str, move identity: Signing, call: Call) -> Answer needs {
+    notation.Lock, std.sys.Process, std.sys.Clock
+} fails { notation.Fault } {
+    // IAM has a single address, and its calls are signed for this region.
+    let global = call.service == "iam"
+    let host = if global { "iam.amazonaws.com" } else { "${call.service}.$home.amazonaws.com" }
+    let signed_for = if global { "us-east-1" } else { home }
+    let args: Vec<str> = [
+        "--disable", "--silent", "--show-error",
+        "--connect-timeout", "20",
+        "--max-time", "120",
+        "--request", call.method.clone(),
+        "--aws-sigv4", "aws:amz:$signed_for:${call.service}",
+        "--variable", "%AWS_ACCESS_KEY_ID",
+        "--variable", "%AWS_SECRET_ACCESS_KEY",
+        "--expand-user", "{{AWS_ACCESS_KEY_ID}}:{{AWS_SECRET_ACCESS_KEY}}",
+        "--write-out", "\n%{http_code} %header{x-amzn-errortype}",
+    ]
+    if identity.session {
+        args.push("--variable")
+        args.push("%AWS_SESSION_TOKEN")
+        args.push("--expand-header")
+        args.push("x-amz-security-token: {{AWS_SESSION_TOKEN}}")
+    }
+    for header in call.headers {
+        args.push("--header")
+        args.push(header.clone())
+    }
+    if !call.body.is_empty() {
+        args.push("--data-binary")
+        args.push("@-")
+    }
+    // The AWS SDK escapes the path again when it signs. curl signs its
+    // URL as given. Send the original path and leave the query alone.
+    let uri = call.path.split("?")[0]
+    if uri.contains("%") {
+        args.push("--request-target")
+        args.push(call.path.clone())
+        args.push("https://$host${uri.replace("%", "%25")}${call.path[uri.len()..call.path.len()]}")
+    } else {
+        args.push("https://$host${call.path}")
+    }
+    if !call.query && call.method != "GET" {
+        notation.Lock.confirm()?
+    }
+    read_answer(notation.run_curl(move args, call.body, move identity.env)?, host)?
 }
 
 /// What `curl` got back. Its last line has the status and the error's name.
@@ -301,6 +307,10 @@ pub fn form_call(
 
 /// The account that the credentials belong to.
 pub fn account_id() -> str needs { Client } fails { notation.Fault } {
+    Client.account()?
+}
+
+priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
     let xml = form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
     let account = between(xml, "<Account>", "</Account>")
     if account.is_empty() {

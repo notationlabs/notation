@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { STSClient } from "@aws-sdk/client-sts";
+import { verifiedCredentials } from "../context";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { APIGatewayV2 } from "@notation/blueprints-aws-apigatewayv2";
 import { IAM } from "@notation/blueprints-aws-iam";
@@ -104,22 +104,22 @@ function interceptTransport(service: string): (() => boolean) | undefined {
   }
 }
 
-export const stsClient = lazy(() => new STSClient({ region: region() }));
+const options = () => ({
+  region: region(),
+  credentials: () => verifiedCredentials(),
+});
 export const cloudWatchLogsClient = checked(
   "cloudwatch-logs",
-  () => new CloudWatchLogs({ region: region() }),
+  () => new CloudWatchLogs(options()),
 );
-export const lambdaClient = checked(
-  "lambda",
-  () => new Lambda({ region: region() }),
-);
+export const lambdaClient = checked("lambda", () => new Lambda(options()));
 export const apiGatewayV2Client = checked(
   "apigatewayv2",
-  () => new APIGatewayV2({ region: region() }),
+  () => new APIGatewayV2(options()),
 );
-export const iamClient = checked("iam", () => new IAM({ region: region() }));
+export const iamClient = checked("iam", () => new IAM(options()));
 export const eventBridgeClient = checked(
   "eventbridge",
-  () => new EventBridge({ region: region() }),
+  () => new EventBridge(options()),
 );
-export const sqsClient = checked("sqs", () => new SQS({ region: region() }));
+export const sqsClient = checked("sqs", () => new SQS(options()));

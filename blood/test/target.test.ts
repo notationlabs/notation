@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { changes, engines, recordedInventory, using } from "./helpers/checks";
 import { FakeCloud } from "./helpers/cloud";
@@ -67,6 +69,55 @@ function forgetArn(project: Project) {
 describe.each(engines)("%s", (engine) => {
   const flags = using(engine);
   const other = using(engine === "blood" ? "typescript" : "blood");
+
+  test("keeps the record if a profile changes account during destroy", async () => {
+    await using project = await Project.create();
+    const { other } = addClouds(project);
+    await project.deploy(bus, ...flags);
+    const name = String(project.records()[0]!.output.Name);
+    other.buses.add(name);
+    const before = project.records();
+    const script = join(project.dir, "aws");
+    await writeFile(
+      script,
+      `#!/bin/sh
+key=fake
+if test -e "$HOME/asked"; then key=other; fi
+touch "$HOME/asked"
+printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":"temporary","Expiration":"%s"}' "$key" "$AWS_EXPIRES"
+`,
+      { mode: 0o755 },
+    );
+    const config = join(project.dir, "config");
+    await writeFile(
+      config,
+      `[profile short]\ncredential_process = ${script}\n`,
+    );
+    project.cloud.resetRequests();
+    const result = await run(project, "destroy", flags, {
+      env: {
+        PATH: `${project.dir}:${project.env().PATH}`,
+        AWS_CONFIG_FILE: config,
+        AWS_PROFILE: "short",
+        AWS_ACCESS_KEY_ID: undefined,
+        AWS_SECRET_ACCESS_KEY: undefined,
+        AWS_EXPIRES: new Date(Date.now() + 240_000).toISOString(),
+      },
+    });
+    // The SDK can finish with the original, still valid session while it
+    // refreshes in the background. Neither path may delete the other bus.
+    expect(other.inventory()).toEqual([`bus ${name}`]);
+    if (result.code === 0) {
+      expect(project.cloud.inventory()).toEqual([]);
+      expect(project.records()).toEqual([]);
+      return;
+    }
+    expect(project.cloud.inventory()).toEqual(aBus);
+    expect(project.records(), result.stderr).toEqual(before);
+    expect(result.code).toBe(1);
+    expect(result.stderr + result.stdout).toContain("999999999999");
+    expect(project.cloud.writes).toEqual([]);
+  });
 
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
