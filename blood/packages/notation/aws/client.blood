@@ -313,8 +313,10 @@ pub fn account_id() -> str needs { Client } fails { notation.Fault } {
 priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
     let xml = form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
     let account = between(xml, "<Account>", "</Account>")
-    if account.is_empty() {
-        fail .Unknown("AWS did not say which account the credentials belong to")
+    // Even a successful response must identify the caller before we bind a stage.
+    if account.len() != 12 { fail .Unknown("AWS STS did not return a valid account ID") }
+    for digit in account.chars() {
+        if digit < '0' || digit > '9' { fail .Unknown("AWS STS did not return a valid account ID") }
     }
     account
 }

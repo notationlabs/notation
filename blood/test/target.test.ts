@@ -119,6 +119,16 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.cloud.writes).toEqual([]);
   });
 
+  test("rejects an incomplete STS identity before binding a new stage", async () => {
+    await using project = await Project.create();
+    project.cloud.account = "123";
+    const result = await run(project, "deploy", flags);
+    expect(result.code).toBe(1);
+    expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
+    expect(savedTarget(project)).toBeUndefined();
+    expect(project.records()).toEqual([]);
+  });
+
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);

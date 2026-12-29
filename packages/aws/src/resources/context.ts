@@ -27,7 +27,10 @@ async function resolveSession(): Promise<Session> {
     const { Account: accountId } = await client.send(
       new GetCallerIdentityCommand({}),
     );
-    if (!accountId) throw new Error("AWS did not return an account ID.");
+    // Even a successful response must identify the caller before we bind a stage.
+    if (!accountId || !/^\d{12}$/.test(accountId)) {
+      throw new Error("AWS STS did not return a valid account ID.");
+    }
     if (verified && verified.accountId !== accountId) {
       throw new Error(
         `AWS credentials changed from account ${verified.accountId} to ${accountId}. Restore credentials for ${verified.accountId} and retry.`,
