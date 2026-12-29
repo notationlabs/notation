@@ -43,6 +43,8 @@ priv layer State: notation.cli.State needs { std.sys.Stdio } {
         send(Store { op: "remove", id: id.clone() })?
         let _ = receive()?
     }
+    fn aws_target() -> Option<notation.cli.AwsTarget> fails { notation.cli.EngineError } { .None }
+    fn save_aws_target(_target: notation.cli.AwsTarget) fails { notation.cli.EngineError } {}
     fn lock() -> Option<std.time.Duration> fails { notation.cli.EngineError } { .None }
     fn renew() fails { notation.cli.EngineError } {}
     fn confirm() fails { notation.cli.EngineError } {}
