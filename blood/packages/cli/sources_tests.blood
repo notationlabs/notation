@@ -79,22 +79,31 @@ test "an environment variable and an existing remote credential can't be overwri
     } }
 }
 
-/// The source `slow` ends its load only after `fast` has ended its own.
-priv layer Sources.Paired: Sources needs { std.sys.Clock } {
-    let loaded: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex(Vec.new<str>())
-    defer drop_names(move loaded)
+/// Waits until `event` has happened, or fails after five seconds.
+priv fn await_event(events: std.sync.Shared<std.sync.Mutex<Vec<str>>>, event: str) needs { std.sys.Clock } fails { EngineError } {
+    for _ in 0..5000 {
+        let happened = std.sync.Shared.with_mutex(events) { mut seen => seen.contains(event) }
+        if happened { return }
+        std.time.sleep(std.time.millis(1))
+    }
+    fail EngineError { message: "Never saw: $event" }
+}
+
+priv fn add_event(events: std.sync.Shared<std.sync.Mutex<Vec<str>>>, event: str) {
+    std.sync.Shared.with_mutex(events) { mut seen => seen.push(event.clone()) }
+}
+
+/// The load of `slow` ends only after the load of `fast`.
+priv layer Sources.Paired(move events: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Sources needs { std.sys.Clock } {
+    defer drop_names(move events)
 
     fn prefetch(_source: Source) fails { EngineError } {}
     fn read(_source: Source, _previous: Option<str>) -> Revision fails { EngineError } { Revision { text: "1" } }
     fn load(source: Source, _revision: str) -> notation.Secret fails { EngineError } {
-        let waited: u64 = 0
-        while source.id == "slow" && !(std.sync.Shared.with_mutex(loaded) { mut ids => ids.contains("fast") }) {
-            if waited == 5000 { fail EngineError { message: "fast had to wait for slow" } }
-            waited += 1
-            std.time.sleep(std.time.millis(1))
-        }
-        std.sync.Shared.with_mutex(loaded) { mut ids => ids.push(source.id.clone()) }
-        notation.Secret.new("${source.id} ${std.sync.Shared.with_mutex(loaded) { mut ids => ids.len() }}")
+        add_event(events, "start ${source.id}")
+        if source.id == "slow" { await_event(events, "end fast")? }
+        add_event(events, "end ${source.id}")
+        notation.Secret.new(source.id)
     }
     fn write(
         _source: Source, _overwrite: bool, load: () -> Result<notation.Secret, EngineError>,
@@ -109,7 +118,7 @@ priv fn drop_names(move names: std.sync.Shared<std.sync.Mutex<Vec<str>>>) {
 }
 
 test "a value that a stateless app writes is hidden in later messages" {
-    provide { std.sys.Host } { provide { Sources.Paired, Cloud.Fake } {
+    provide { std.sys.Host } { provide { Sources.Paired(std.sync.Shared.new_mutex(Vec.new<str>())), Cloud.Fake } {
         provide { Credentials.Session([], true) } { provide { Sources.Remembered } {
             let source = Source { id: "test", kind: .Dotenv, params: Map.new(), salt: "" }
             let _ = Sources.write(source, false) { .Ok(notation.Secret.new("sample")) }?
@@ -125,20 +134,28 @@ priv fn read_marker(id: str) -> std.json.Value needs { Credentials } fails { Eng
     Credentials.read(request)?.output.get_cloned("value") ?? .Null
 }
 
-priv fn load_together() needs { Credentials, std.tasks.Tasks } fails { EngineError } {
+priv fn load_together(
+    events: std.sync.Shared<std.sync.Mutex<Vec<str>>>,
+) needs { Credentials, std.tasks.Tasks, std.sys.Clock } fails { EngineError } {
     let slow = read_marker("slow")?
     let fast = read_marker("fast")?
     let (first, second, other) = all {
         Credentials.load(slow)?,
         Credentials.load(slow)?,
-        Credentials.load(fast)?,
+        {
+            await_event(events, "start slow")?
+            Credentials.load(fast)?
+        },
     }
-    assert other.expose() == "fast 1"
-    assert first.expose() == "slow 2" && second.expose() == "slow 2"
+    assert first.expose() == "slow" && second.expose() == "slow" && other.expose() == "fast"
 }
 
 test "a slow source is loaded once and doesn't hold up the others" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Sources.Paired, Cloud.Fake } {
-        provide { Credentials.Session([], true) } { load_together()? }
+    let events = std.sync.Shared.new_mutex(Vec.new<str>())
+    defer drop_names(move events)
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Sources.Paired(std.sync.Shared.share(events)), Cloud.Fake } {
+        provide { Credentials.Session([], true) } { load_together(events)? }
     } }
+    let seen = std.sync.Shared.with_mutex(events) { mut all => all.clone() }
+    assert seen == ["start slow", "start fast", "end fast", "end slow"]
 }
