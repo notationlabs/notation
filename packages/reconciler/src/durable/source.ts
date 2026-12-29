@@ -168,7 +168,7 @@ export async function* checkReplacementSources(
   consumers: BaseResource[],
   recreated: ReadonlySet<string>,
 ): AsyncGenerator<any, DeployContext["sources"], any> {
-  if (opts.dryRun || opts.applied) return;
+  if (opts.dryRun) return;
   const checked = new Map<string, CheckedSource>();
   for (const consumer of consumers) {
     for (const ref of consumer.getOutputRefs()) {
@@ -204,7 +204,9 @@ export async function* checkReplacementSources(
           throw new Error("Missing credential version");
         }
         const version = marker.$credential.version;
-        if (!holdsCredential(version)) {
+        // After the apply graph has finished, a redelivery repeats the steps
+        // but needs no value.
+        if (!opts.applied && !holdsCredential(version)) {
           const value = await loadSourceValue(
             source,
             output,
