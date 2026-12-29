@@ -89,8 +89,8 @@ const d1DatabaseSchema = d1Database.defineSchema({
   },
   /**
    * Where Cloudflare should place the primary when it creates the database.
-   * A jurisdiction takes precedence over the hint. Cloudflare doesn't return
-   * the hint, and a change to it doesn't move a database that exists.
+   * A jurisdiction takes precedence over the hint. No read returns the hint,
+   * and a change to it doesn't move a database that exists.
    */
   PrimaryLocationHint: {
     propertyType: "param",
@@ -138,7 +138,7 @@ const nameTakenMessage = (account: string, name: string) =>
  * database, because a later destroy would then delete it and its data. Delete
  * deletes the database and its data, also while a Worker is bound to it.
  *
- * Follows the blueprint `cloudflare/d1/database` at version 1.0.0.
+ * Follows the blueprint `cloudflare/d1/database` at version 1.2.0.
  */
 export const D1Database = d1DatabaseSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even

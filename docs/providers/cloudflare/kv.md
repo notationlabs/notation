@@ -211,7 +211,7 @@ At deploy time, `plan` and `deploy` also reject values that `JSON.stringify` dro
 
 Call `readKVJson(namespace, key, schema, options?)` from `@notation/cloudflare/workers` to read a key as text, parse the JSON, and validate it against `schema`:
 
-- **Missing key** – Returns `undefined` when the key does not exist (including briefly up to ~60 seconds after an initial deploy due to KV propagation).
+- **Missing key** – Returns `undefined` when the key does not exist (which can also happen for up to 60 seconds, or longer, after the first deploy writes it, due to KV propagation).
 - **Invalid JSON** – Throws `KVJsonError` with `key` set, `issues` empty (`[]`), and `cause` set to the `JSON.parse` error.
 - **Schema mismatch** – Throws `KVJsonError` with `key` set and `issues` populated from the Standard Schema validator.
 
@@ -287,7 +287,7 @@ Stateless KV carries strict operational limits:
 Cloudflare Workers KV propagates writes asynchronously across edge locations:
 
 - **Deploy-time confirmation** – `create` and `update` poll Cloudflare until reads return the written value, retrying new-namespace propagation and timing out after ~60 seconds on concurrent external writes.
-- **Runtime windows** – Worker reads can miss new keys or see stale values for up to ~60 seconds after writes, and recently deleted external keys can briefly appear present.
+- **Runtime windows** – Worker reads can miss new keys or see stale values for up to 60 seconds, or longer, after writes, and recently deleted external keys can briefly appear present.
 
 Cloudflare also caps KV values at 25 MiB. Because Notation stores KV values in state, use [R2](./r2.md) for large blobs or multi-megabyte payloads.
 
