@@ -16,10 +16,10 @@ describe.concurrent("flags", () => {
     await using project = await Project.create();
     const mistakes: [string, RegExp][] = [
       ["", /^notation new/],
-      ["deplyo", /unknown command: deplyo/],
-      ["deploy extra", /unknown command: deploy extra/],
-      ["destroy --yes", /unknown option --yes/],
-      ["deploy -x", /unknown option -x/],
+      ["deplyo", /command 'deplyo'. Choose a command/],
+      ["deploy extra", /command 'deploy extra'/],
+      ["destroy --yes", /option '--yes'. Check the spelling/],
+      ["deploy -x", /option '-x'/],
       ["deploy --stage", /--stage needs a name/],
       ["plan --stage --json", /--stage needs a name/],
       ["destroy --stage dev --stage prod", /--stage is both dev and prod/],

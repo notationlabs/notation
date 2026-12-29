@@ -69,7 +69,7 @@ priv fn is_name_safe(name: str) -> bool {
 
 priv fn check_name(name: str, label: str) fails { CliError } {
     if !is_name_safe(name) {
-        fail .Failed("$label \"$name\" is not name-safe: use 1 to 32 characters from a-z, 0-9 and \"-\", with no leading, trailing or double \"-\"")
+        fail .Failed("$label \"$name\" is not name-safe. Use 1 to 32 characters from a-z, 0-9 and \"-\", with no leading, trailing or double \"-\".")
     }
 }
 
@@ -189,7 +189,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             }
             stage = .Some(move name)
         } else if word.starts_with("-") {
-            fail .Usage("unknown option $word")
+            fail .Usage("Notation does not recognize the option '$word'. Check the spelling against the options below.")
         } else {
             words.push(word.clone())
         }
@@ -247,7 +247,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         "state deploy" => .DeployState,
         "deploy" => .Deploy,
         "destroy" => .Destroy,
-        _ => fail .Usage(if name.is_empty() { "" } else { "unknown command: $name" }),
+        _ => fail .Usage(if name.is_empty() { "" } else { "Notation does not recognize the command '$name'. Choose a command below." }),
     }
     if (json || pretty) && !(command is .Plan | .Deploy | .Destroy | .DeployState) {
         fail .Usage("--json and --pretty need plan, deploy, destroy or state deploy")
@@ -642,7 +642,7 @@ pub fn main() -> u8 needs {
         }
         if args.get_cloned(0) is .Some("new") {
             if args.len() != 2 || args[1].starts_with("-") {
-                fail CliError.Usage("new needs a folder")
+                fail CliError.Usage("notation new needs a new folder name. Run notation new todos from the parent directory.")
             }
             new_app(args[1])?
             return 0
