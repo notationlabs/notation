@@ -36,6 +36,7 @@ export type StateRecord = {
   dependsOn?: string[];
   lastOperation: string;
   needsRead?: boolean;
+  pendingDelete?: boolean;
   pendingUpdate?: unknown;
   retired?: unknown[];
 };

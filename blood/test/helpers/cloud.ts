@@ -109,6 +109,7 @@ export class FakeCloud {
   #functionName = "";
   readonly sqs = new Map<string, Record<string, string>>();
   readonly deletedQueueUrls: string[] = [];
+  onQueueLookup?: (url: string) => void;
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
   readonly versions = new Map<string, Version[]>();
@@ -433,6 +434,7 @@ export class FakeCloud {
     }
     if (target === "GetQueueUrl") {
       const url = address(input.QueueName);
+      this.onQueueLookup?.(url);
       return this.sqs.has(url) ? json({ QueueUrl: url }) : absent();
     }
     const attributes = this.sqs.get(input.QueueUrl);

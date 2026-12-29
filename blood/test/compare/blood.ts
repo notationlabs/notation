@@ -130,6 +130,7 @@ export class Blood {
     replace?: string,
     hash?: string,
     concurrency = 1,
+    overlapReads = false,
   ): Promise<PlanNode[]> {
     const session = (this.session ??= start(this.program));
     const send = (obj: unknown) =>
@@ -162,16 +163,18 @@ export class Blood {
       }
       if (
         concurrency > 1 &&
-        (message.op === "create" || message.op === "update")
+        (message.op === "create" ||
+          message.op === "update" ||
+          (overlapReads && message.op === "read"))
       ) {
         const id = message.instance.id;
-        if (pending.has(id)) throw new Error("Overlapping writes to " + id);
+        if (pending.has(id)) throw new Error("Overlapping calls to " + id);
         pending.set(id, answer(deployment, message));
         send({ confirm: id });
         continue;
       }
       if (message.op === "done") {
-        if (pending.size) throw new Error("Blood left writes in flight");
+        if (pending.size) throw new Error("Blood left calls in flight");
         if (message.error) throw new Error(message.error);
         return message.nodes;
       }

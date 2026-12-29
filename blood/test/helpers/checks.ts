@@ -75,6 +75,7 @@ export async function expectSettled(
       (record) =>
         record.lastOperation === "creating" ||
         record.needsRead ||
+        record.pendingDelete ||
         record.pendingUpdate ||
         record.retired?.length,
     ),

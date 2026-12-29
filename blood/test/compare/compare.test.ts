@@ -22,6 +22,9 @@ function* reductions(steps: Step[]) {
     for (let earlier = 1; earlier < (at ?? 1); earlier++) {
       yield steps.with(i, { ...steps[i]!, at: earlier });
     }
+    if (steps[i]!.parallelReads) {
+      yield steps.with(i, { ...steps[i]!, parallelReads: undefined });
+    }
     if (parallel) yield steps.with(i, { ...steps[i]!, parallel: undefined });
     if (retryApp) yield steps.with(i, { ...steps[i]!, retryApp: undefined });
     if (rest.switch) yield steps.with(i, { ...steps[i]!, switch: false });
@@ -102,6 +105,7 @@ test(
     let retries = 0;
     let edited = 0;
     let concurrent = 0;
+    let parallelPlans = 0;
     let lookups = 0;
     let repeated = 0;
     try {
@@ -126,6 +130,7 @@ test(
           total += steps.length;
           for (const step of steps) {
             if (step.parallel) concurrent++;
+            if (step.parallelReads) parallelPlans++;
             if (step.retryApp) edited++;
             if (step.fault === "lost" && step.app[0]?.type === "found") {
               lookups++;
@@ -146,7 +151,7 @@ test(
         ", ",
       );
       console.log(
-        `Seeds ${range}, ${total} steps, ${total + retries} deploy attempts, ${edited} edited retries, ${concurrent} concurrent batches, ${lookups} in-deploy lookups, ${repeated} repeated opaque creates`,
+        `Seeds ${range}, ${total} steps, ${total + retries} deploy attempts, ${edited} edited retries, ${concurrent} concurrent write batches, ${parallelPlans} concurrent read batches, ${lookups} in-deploy lookups, ${repeated} repeated opaque creates`,
       );
     } finally {
       blood.stop();

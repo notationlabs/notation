@@ -612,3 +612,19 @@ test "a queue consumer recovers a lost POST but refuses an occupied queue" {
         }
     }
 }
+
+test "Worker reads only the serving version and reports a failed read" {
+    provide { std.sys.MemFs } {
+        let worker = scenario("Worker")
+        worker.ids = r#"{"VersionId":"v0"}"#
+        let live = run(worker, .Read)
+        assert live.result == "ok"
+        assert live.calls.len() == 3 && live.unknown.is_empty()
+        assert live.output.get_cloned("VersionId") == .Some(notation.value("v1"))
+        worker.ids = r#"{"VersionId":"v1"}"#
+        let broken = run(worker, .Read, 2, .NoAnswer)
+        assert broken.calls[2].ends_with("/versions/v1")
+        assert broken.result == "Unknown"
+        assert broken.message == "no answer"
+    }
+}
