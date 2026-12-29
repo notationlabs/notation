@@ -35,12 +35,15 @@ type Version = {
     name: string;
     service?: string;
     queue_name?: string;
+    namespace_id?: string;
+    class_name?: string;
     text?: string;
   }[];
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
 };
 type Worker = {
+  id: string;
   name: string;
   logpush: boolean;
   version?: Version;
@@ -48,6 +51,8 @@ type Worker = {
   subdomain?: { enabled: boolean; previews_enabled: boolean };
 };
 type Workflow = {
+  id: string;
+  versions: { id: string }[];
   script_name: string;
   class_name: string;
   schedules?: { cron: string }[];
@@ -333,6 +338,16 @@ export class FakeCloud {
       );
     const address = (name: string) =>
       `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
+    if (target === "ListQueues") {
+      return json({
+        QueueUrls: [...this.sqs.keys()].filter((url) =>
+          url
+            .split("/")
+            .at(-1)!
+            .startsWith(input.QueueNamePrefix ?? ""),
+        ),
+      });
+    }
     if (target === "CreateQueue") {
       const url = address(input.QueueName);
       const existing = this.sqs.get(url);
@@ -423,6 +438,9 @@ export class FakeCloud {
     if (parts[0] === "workers") {
       return this.#workerCall(method, parts.slice(1), query, input);
     }
+    if (path === "/workflows" && method === "GET") {
+      return result([...this.workflows.keys()].map((name) => ({ name })));
+    }
     if (parts[0] === "workflows" && parts[1]) {
       const name = parts[1];
       if (method === "PUT") {
@@ -435,9 +453,21 @@ export class FakeCloud {
           );
         }
         // The workflow keeps running this version until the next PUT.
-        this.workflows.set(name, { ...input, scriptVersion: version.id });
+        const old = this.workflows.get(name);
+        const id = old?.id ?? `flow-${++this.#ids}`;
+        const versions = [
+          { id: `revision-${++this.#ids}` },
+          ...(old?.versions ?? []),
+        ];
+        this.workflows.set(name, {
+          ...input,
+          id,
+          versions,
+          scriptVersion: version.id,
+        });
         return result({
           name,
+          id,
           script_name: input.script_name,
           class_name: input.class_name,
         });
@@ -455,9 +485,11 @@ export class FakeCloud {
         return result({ status: "ok", success: true });
       }
       if (method === "GET") {
+        if (parts[2] === "versions") return result(flow.versions);
         const { script_name, class_name, schedules } = flow;
         return result({
           name,
+          id: flow.id,
           script_name,
           class_name,
           schedules: schedules?.length
@@ -518,6 +550,13 @@ export class FakeCloud {
     if (parts[0] === "tokens") {
       return this.#tokenCall(method, parts.slice(1), input);
     }
+    if (path === "/d1/database" && method === "GET") {
+      return result(
+        [...this.databases.values()].filter((db) =>
+          db.name.includes(query.get("name") ?? ""),
+        ),
+      );
+    }
     if (path.startsWith("/d1/database")) {
       return this.#databaseCall(method, parts[2], input);
     }
@@ -567,6 +606,26 @@ export class FakeCloud {
     query: URLSearchParams,
     input: any,
   ): Reply | undefined {
+    if (api === "scripts" && !name && method === "GET") {
+      return result([...this.workers.keys()].map((id) => ({ id })));
+    }
+    if (
+      api === "durable_objects" &&
+      name === "namespaces" &&
+      method === "GET"
+    ) {
+      return result(
+        [...this.workers.values()].flatMap((worker) =>
+          (worker.version?.bindings ?? [])
+            .filter((b) => b.type === "durable_object_namespace")
+            .map((b) => ({
+              id: b.namespace_id,
+              script: worker.name,
+              class: b.class_name,
+            })),
+        ),
+      );
+    }
     if (api === "subdomain" && method === "GET") {
       return result({ subdomain: "team" });
     }
@@ -581,11 +640,13 @@ export class FakeCloud {
           `A Worker with the name '${input.name}' already exists. Choose a different name.`,
         );
       }
+      const id = `worker-${++this.#ids}`;
       this.workers.set(input.name, {
+        id,
         subdomain: { enabled: false, previews_enabled: true },
         ...input,
       });
-      return result(input);
+      return result({ ...input, id });
     }
     if (!name) return undefined;
     const worker = this.workers.get(name);
@@ -961,7 +1022,11 @@ export class FakeCloud {
       if (method === "GET") {
         return result(
           [...this.queues]
-            .filter(([, q]) => q.queue_name === query.get("name"))
+            .filter(
+              ([, q]) =>
+                !query.has("name") ||
+                query.getAll("name").includes(q.queue_name),
+            )
             .map(([id, q]) => show(id, q)),
         );
       }
