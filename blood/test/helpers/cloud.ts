@@ -130,6 +130,8 @@ export class FakeCloud {
   readonly unknown: string[] = [];
   /** Delays every answer, so that a deploy is still running when a test looks. */
   delay = 0;
+  /** Give another region or account its own inventory. */
+  routeTo?: (host: string, request: IncomingMessage) => FakeCloud | undefined;
   /** Set to refuse a call. */
   refuse: ((request: CloudRequest) => Reply | undefined) | undefined;
 
@@ -147,7 +149,10 @@ export class FakeCloud {
       } catch {
         return;
       }
-      const { request, run: answer } = this.#route(incoming, body);
+      const host = String(incoming.headers["x-fake-host"]);
+      const url = new URL(incoming.url!, this.url);
+      const cloud = this.routeTo?.(host, incoming) ?? this;
+      const { request, run: answer } = cloud.#route(incoming, body, host, url);
       const run = () => {
         try {
           return answer();
@@ -297,9 +302,9 @@ export class FakeCloud {
   #route(
     incoming: IncomingMessage,
     body: Buffer,
+    host: string,
+    url: URL,
   ): { request: CloudRequest; run: () => Reply } {
-    const host = String(incoming.headers["x-fake-host"]);
-    const url = new URL(incoming.url!, this.url);
     const method = incoming.method!;
     const target = String(incoming.headers["x-amz-target"] ?? "").split(".")[1];
     if (target) {
@@ -313,7 +318,7 @@ export class FakeCloud {
             (service === "sqs"
               ? this.#sqsCall(target, input)
               : service === "events"
-                ? this.#eventsCall(target, input)
+                ? this.#eventsCall(host, target, input)
                 : undefined) ?? this.#missing(name)
           );
         },
@@ -443,7 +448,11 @@ export class FakeCloud {
     return undefined;
   }
 
-  #eventsCall(target: string, { Name: name }: any): Reply | undefined {
+  #eventsCall(
+    host: string,
+    target: string,
+    { Name: name }: any,
+  ): Reply | undefined {
     const known = this.buses.has(name);
     switch (target) {
       case "CreateEventBus":
@@ -459,7 +468,7 @@ export class FakeCloud {
         return known
           ? json({
               Name: name,
-              Arn: `arn:aws:events:eu-west-2:123456789012:event-bus/${name}`,
+              Arn: `arn:aws:events:${host.split(".")[1]}:123456789012:event-bus/${name}`,
             })
           : awsError(
               "ResourceNotFoundException",
