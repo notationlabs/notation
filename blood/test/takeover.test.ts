@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFailed,
+  test,
+} from "vitest";
 import { expectSettled, forEach, type Engine } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
@@ -90,13 +97,17 @@ async function takeOver(
   { first, second }: Direction,
   { scenario, moment, expectLate = expectNothing }: Takeover,
   point: Point,
+  progress: (stage: string) => void,
 ): Promise<void> {
+  progress("cloning the project");
   await using project = await before.clone();
   const { command, app } = scenario;
+  progress(`waiting for ${first} to reach the interruption`);
   await using sleeper = await sleepAt(project, scenario, first, point);
   const next = scenario.then ?? command;
 
   const pause = moment === "just locked" ? pauseWithLock(project) : undefined;
+  progress(`waiting for ${second} to ${pause ? "take the lock" : next}`);
   await using other = project.start(args(next, second), { app });
   if (pause) {
     await during(other, pause.locked);
@@ -104,8 +115,11 @@ async function takeOver(
     const result = await other.done;
     expect(result.code, result.stderr + result.stdout).toBe(0);
   }
+  progress(`waking ${first}`);
   const late = await sleeper.wake().finally(() => pause?.resume());
+  progress(`finishing ${second} ${next}`);
   const { code, stderr } = await other.done;
+  progress("checking state and plan");
 
   expectLate(late, project);
   expect(code, stderr).toBe(0);
@@ -122,14 +136,22 @@ async function takeOverAtEach(
 ): Promise<void> {
   const chosen = takeover.points(all);
   expect(chosen.length, JSON.stringify(all)).toBeGreaterThan(0);
-  await forEach(
-    chosen,
-    (point) =>
-      "write" in point
-        ? `record write ${point.write + 1}, ${point.name}`
-        : `${point.name} #${point.occurrence}`,
-    (point) => takeOver(before, direction, takeover, point),
-  );
+  const label = (point: Point) =>
+    "write" in point
+      ? `record write ${point.write + 1}, ${point.name}`
+      : `${point.name} #${point.occurrence}`;
+  // A test timeout interrupts the sweep before forEach can report its errors.
+  const started = performance.now();
+  const events: string[] = [];
+  onTestFailed(() => console.error(events.join("\n")));
+  await forEach(chosen, label, async (point) => {
+    const progress = (stage: string) => {
+      const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+      events.push(`${elapsed}s ${label(point)} — ${stage}`);
+    };
+    await takeOver(before, direction, takeover, point, progress);
+    progress("done");
+  });
 }
 
 /** The intents to create, update, replace and delete. */
