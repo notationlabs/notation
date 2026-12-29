@@ -1,4 +1,5 @@
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
+import { awsPartition } from "@notation/utils";
 import { region } from "./config";
 
 type Credentials = Awaited<ReturnType<STSClient["config"]["credentials"]>>;
@@ -24,12 +25,16 @@ async function resolveSession(): Promise<Session> {
   }
   const client = new STSClient({ region: home, credentials });
   try {
-    const { Account: accountId } = await client.send(
+    const { Account: accountId, Arn } = await client.send(
       new GetCallerIdentityCommand({}),
     );
     // Even a successful response must identify the caller before we bind a stage.
     if (!accountId || !/^\d{12}$/.test(accountId)) {
       throw new Error("AWS STS did not return a valid account ID.");
+    }
+    const caller = Arn?.split(":");
+    if (caller?.[1] !== awsPartition(home) || caller[4] !== accountId) {
+      throw new Error(`AWS STS returned an inconsistent identity for ${home}.`);
     }
     if (verified && verified.accountId !== accountId) {
       throw new Error(

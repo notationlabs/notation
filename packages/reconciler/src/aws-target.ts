@@ -1,3 +1,4 @@
+import { awsPartition } from "@notation/utils";
 import { hasTag } from "@notation/resource";
 import type { StateBackend, StateNode } from "@notation/state";
 
@@ -15,7 +16,7 @@ export type AwsSession = {
 export type AwsOperation = "plan" | "deploy" | "destroy";
 
 /** A global resource, such as a role, has an account and no region. */
-type Place = { accountId: string; region?: string };
+type Place = { accountId: string; region?: string; partition?: string };
 
 /**
  * The AWS types, each with the output that holds the resource's own ARN. An
@@ -203,7 +204,11 @@ function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
   const instances = [node, ...(node.retired ?? [])];
   const own = instances.flatMap(({ output }) => ownPlace(node.type, output));
   if (own.length > 0 || !saved) return own;
-  return [isGlobal(node.type) ? { accountId: saved.accountId } : saved];
+  return [
+    isGlobal(node.type)
+      ? { accountId: saved.accountId, partition: awsPartition(saved.region) }
+      : saved,
+  ];
 }
 
 function ownPlace(type: string, output: Record<string, unknown>): Place[] {
@@ -215,10 +220,10 @@ function ownPlace(type: string, output: Record<string, unknown>): Place[] {
 }
 
 function parseArn(value: unknown, global: boolean): Place | undefined {
-  const [prefix, , , region, accountId] = String(value).split(":");
+  const [prefix, scope, , region, accountId] = String(value).split(":");
   if (prefix !== "arn" || !isAccountId(accountId)) return undefined;
-  if (global) return { accountId };
-  return region ? { accountId, region } : undefined;
+  if (global) return { accountId, partition: scope };
+  return region ? { accountId, region, partition: scope } : undefined;
 }
 
 function parseQueueUrl(value: unknown): Place | undefined {
@@ -239,6 +244,7 @@ function isGlobal(type: string): boolean {
 
 function isAt(place: Place, current: AwsTargetCheck["current"]): boolean {
   return (
+    (!place.partition || place.partition === awsPartition(current.region)) &&
     (!place.region || place.region === current.region) &&
     (!current.accountId || place.accountId === current.accountId)
   );
@@ -257,6 +263,11 @@ function assertConfirmedTarget({ confirmed, current }: AwsTargetCheck) {
 
 function wrongTarget(check: AwsTargetCheck, place: Place) {
   const { deploymentId, current } = check;
+  if (place.partition && place.partition !== awsPartition(current.region)) {
+    return new AwsTargetError(
+      `${deploymentId} uses AWS partition ${place.partition}, but AWS_REGION is ${current.region}. Use credentials and a region in ${place.partition}.`,
+    );
+  }
   const wrongRegion = place.region && place.region !== current.region;
   const deployed = `${deploymentId} is deployed to AWS account ${place.accountId}${place.region ? ` in ${place.region}` : ""}`;
   return new AwsTargetError(

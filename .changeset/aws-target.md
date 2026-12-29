@@ -4,6 +4,7 @@
 "@notation/cli": minor
 "@notation/reconciler": minor
 "@notation/aws": minor
+"@notation/utils": minor
 ---
 
 Notation saves the AWS account and region of a stage. `plan`, `deploy` and `destroy` stop before they read or change a resource if `AWS_REGION` or the AWS credentials point to another place. Before, a deploy in another region created a second copy of the resources, and a destroy forgot the original ones.

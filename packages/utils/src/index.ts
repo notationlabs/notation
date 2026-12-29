@@ -26,3 +26,4 @@ export {
   type IdOption,
   type NameSafe,
 } from "./id";
+export { awsPartition } from "./aws-partition";

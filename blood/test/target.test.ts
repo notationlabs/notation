@@ -177,6 +177,29 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.cloud.buses.size).toBe(0);
   });
 
+  test("refuses evidence from a different partition", async () => {
+    await using project = await Project.create();
+    await project.deploy(bus, ...flags);
+    const [record] = project.records();
+    project.setState(
+      "notation/resource-state",
+      `inventory%3Adev:${record!.id}`,
+      {
+        ...record,
+        type: "aws/lambda/LambdaIamRole",
+        output: {
+          Arn: "arn:aws-us-gov:iam::123456789012:role/example",
+          RoleName: "example",
+        },
+      },
+    );
+    project.cloud.resetRequests();
+    const result = await run(project, "destroy", flags);
+    expect(result.stderr).toContain("aws-us-gov");
+    expect(project.cloud.writes).toEqual([]);
+    expect(project.records()).toHaveLength(1);
+  });
+
   test("refuses another region without a request, and another account", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);

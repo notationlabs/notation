@@ -3,6 +3,18 @@ namespace notation.aws
 // TypeScript: the clients in @notation/blueprints-aws-*, and
 // packages/aws/src/resources/utils/{aws-clients,errors}.ts
 
+/// IAM has no region in its ARN, but it is global only within a partition.
+pub fn partition(home: str) -> str {
+    if home.starts_with("cn-") { return "aws-cn" }
+    if home.starts_with("us-gov-") { return "aws-us-gov" }
+    if home.starts_with("us-iso-") { return "aws-iso" }
+    if home.starts_with("us-isob-") { return "aws-iso-b" }
+    if home.starts_with("eu-isoe-") { return "aws-iso-e" }
+    if home.starts_with("us-isof-") { return "aws-iso-f" }
+    if home.starts_with("eusc-") { return "aws-eusc" }
+    "aws"
+}
+
 /// A call to an AWS API.
 pub struct Call {
     /// The service's name in the address and in the signature, such as `lambda`.
@@ -317,6 +329,11 @@ priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
     if account.len() != 12 { fail .Unknown("AWS STS did not return a valid account ID") }
     for digit in account.chars() {
         if digit < '0' || digit > '9' { fail .Unknown("AWS STS did not return a valid account ID") }
+    }
+    let caller = between(xml, "<Arn>", "</Arn>").split(":")
+    let home = Client.aws_region()
+    if caller.len() < 6 || caller[1] != partition(home) || caller[4] != account {
+        fail .Unknown("AWS STS returned an inconsistent identity for $home.")
     }
     account
 }

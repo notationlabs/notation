@@ -30,6 +30,7 @@ priv enum AwsOperation {
 /// region.
 @derive(Eq)
 priv struct Place {
+    priv partition: str = ""
     priv account_id: str
     /// The region, or empty text.
     priv home: str
@@ -182,7 +183,7 @@ priv fn locate(records: Vec<Record>, saved: Option<AwsTarget>) -> Vec<Located> {
         }
         if places.is_empty() && saved is .Some(target) {
             places.push(Place {
-                account_id: target.account_id.clone(), home: if known.global { "" } else { target.home.clone() },
+                partition: notation.aws.partition(target.home), account_id: target.account_id.clone(), home: if known.global { "" } else { target.home.clone() },
             })
         }
         out.push(Located { id: record.id.clone(), global: known.global, places: move places })
@@ -200,9 +201,9 @@ priv fn own_place(kind: str, known: AwsType, output: Map<str, std.json.Value>) -
 priv fn arn_place(arn: str, global: bool) -> Option<Place> {
     let parts = arn.split(":")
     if parts.len() < 6 || parts[0] != "arn" || !is_account_id(parts[4]) { return .None }
-    if global { return .Some(Place { account_id: parts[4].clone(), home: "" }) }
+    if global { return .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: "" }) }
     if parts[3].is_empty() { return .None }
-    .Some(Place { account_id: parts[4].clone(), home: parts[3].clone() })
+    .Some(Place { partition: parts[1].clone(), account_id: parts[4].clone(), home: parts[3].clone() })
 }
 
 /// Reads `https://sqs.<region>.amazonaws.com/<account>/<name>`.
@@ -224,7 +225,8 @@ priv fn is_account_id(text: str) -> bool {
 }
 
 priv fn Place.is_at(place: Place, current: Place) -> bool {
-    (place.home.is_empty() || place.home == current.home)
+    (place.partition.is_empty() || place.partition == notation.aws.partition(current.home))
+        && (place.home.is_empty() || place.home == current.home)
         && (current.account_id.is_empty() || place.account_id == current.account_id)
 }
 
@@ -257,6 +259,9 @@ priv fn check_confirmed(check: AwsCheck) fails { TargetError } {
 }
 
 priv fn wrong_target(check: AwsCheck, place: Place) -> TargetError {
+    if !place.partition.is_empty() && place.partition != notation.aws.partition(check.current.home) {
+        return TargetError { message: "${check.deployment} uses AWS partition ${place.partition}, but AWS_REGION is ${check.current.home}. Use credentials and a region in ${place.partition}." }
+    }
     let at = if place.home.is_empty() { "" } else { " in ${place.home}" }
     let deployed = "${check.deployment} is deployed to AWS account ${place.account_id}$at"
     let current = check.current.clone()

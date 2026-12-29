@@ -138,7 +138,7 @@ pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notati
     let account = notation.aws.account_id()?
     out.insert(
         "ExecuteApiSourceArn",
-        notation.value("arn:aws:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),
+        notation.value("arn:${notation.aws.partition(notation.aws.Client.aws_region())}:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),
     )
     out
 }
