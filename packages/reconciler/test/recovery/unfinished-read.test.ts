@@ -594,11 +594,12 @@ it("checks an interrupted delete before reading a state reference", async () => 
   const runtime = createRuntime({ registry: world.registry });
   try {
     await runtime.deploy("first", world.declare("1"));
-    await runtime.stores
-      .store(resourceStateStore, runtime.state.storeId("app"))
-      .update((draft) => {
-        draft!.pendingDelete = true;
-      });
+    const store = runtime.stores.store(
+      resourceStateStore,
+      runtime.state.storeId("app"),
+    );
+    const { state } = await store.get();
+    await store.update(() => ({ ...state!, pendingDelete: true }));
     world.live.delete("app");
     const { nodes } = await plan(world, runtime, world.declare("1"));
     expect(nodes.find(({ id }) => id === "p")!.params.sources).toEqual([
