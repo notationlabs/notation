@@ -995,7 +995,10 @@ export class FakeCloud {
       },
     };
     this.consumers.set(queueId, consumer);
-    return result(consumer);
+    // Blueprint observations T5 and T6 distinguish the write response
+    // from GET. PUT echoes even a script change that did not take effect.
+    const { script, ...stored } = consumer;
+    return result({ ...stored, script_name: input.script_name });
   }
 
   #queueCall(

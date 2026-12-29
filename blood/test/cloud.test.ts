@@ -55,3 +55,26 @@ test("the Workers API keeps older versions and only includes code on request", a
     "first",
   );
 });
+
+test("a consumer write echoes script_name while reads show the attached script", async () => {
+  await using project = await Project.create();
+  const { cloud } = project;
+  cloud.externalQueueWorkers.add("first");
+  cloud.externalQueueWorkers.add("second");
+  cloud.queues.set("jobs", { queue_name: "jobs", settings: {} });
+  async function call(method: string, path: string, script?: string) {
+    const response = await fetch(cloud.url + "/queues/jobs/consumers" + path, {
+      method,
+      headers: { "x-fake-host": "api.cloudflare.com" },
+      body: script && JSON.stringify({ type: "worker", script_name: script }),
+    });
+    expect(response.ok).toBe(true);
+    return (await response.json()).result;
+  }
+  const created = await call("POST", "", "first");
+  expect(created.script_name).toBe("first");
+  const path = "/" + created.consumer_id;
+  expect((await call("PUT", path, "second")).script_name).toBe("second");
+  expect((await call("GET", path)).script).toBe("first");
+  expect((await call("GET", ""))[0].script).toBe("first");
+});
