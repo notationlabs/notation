@@ -101,10 +101,11 @@ priv fn find(
     let next = ""
     let match_id: Option<std.json.Value> = .None
     while true {
-        let page = if next.is_empty() {
-            call("GET", path, Map.new())?
-        } else {
-            call("GET", "$path?nextToken=${notation.aws.percent(next)}", Map.new())?
+        let query = if next.is_empty() { "" } else { "?nextToken=${notation.aws.percent(next)}" }
+        // A failed page leaves the number of matches unknown.
+        let page = call("GET", "$path$query", Map.new()) catch {
+            notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+            _ => ?,
         }
         for item in notation.items(page.get_cloned("Items") ?? .Null) {
             let found = renamed(notation.members(item), true)

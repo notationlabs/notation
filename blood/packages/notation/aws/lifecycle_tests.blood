@@ -74,7 +74,9 @@ priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault
     let n = fake.calls.len()
     let write = !call.query && call.method != "GET"
     let routes = if fake.writes.contains(true) { fake.after.clone() } else { fake.before.clone() }
-    fake.calls.push(route.clone())
+    fake.calls.push(if !fake.script.is_empty() && call.path.contains("?") {
+        "${call.method} ${call.path}"
+    } else { route.clone() })
     fake.writes.push(write)
     if !fake.script.is_empty() {
         let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
@@ -115,6 +117,7 @@ priv layer Client.Scripted(move fake: std.sync.Shared<std.sync.Mutex<Fake>>): Cl
 @derive(Copy, Eq)
 priv enum Op {
     Create
+    Find
     Read
     Update
     Delete
@@ -155,6 +158,7 @@ priv fn perform(
     try {
         match op {
             .Create => create(i)?,
+            .Find => find(i)?,
             .Read => read(i)?,
             .Update => {
                 let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
@@ -180,7 +184,7 @@ priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, 
     let shared = std.sync.Shared.new_mutex(Fake { script: script.clone(), before, after: s.there.clone(), at, how })
     let ran = Run { result: "ok", calls: [], writes: [], unknown: [] }
     provide { Client.Scripted(std.sync.Shared.share(shared)) } {
-        match (perform(op, resource(s, op != .Create))) {
+        match (perform(op, resource(s, op != .Create && op != .Find))) {
             .Ok(output) => ran.output = output.clone(),
             .Err(fault) => {
                 ran.result = fault_name(fault)
@@ -356,6 +360,7 @@ priv fn chosen(s: Scenario, output: Map<str, std.json.Value>) -> bool {
 priv fn verb(op: Op) -> str {
     match op {
         .Create => "create",
+        .Find => "find",
         .Read => "read",
         .Update => "update",
         .Delete => "delete",
@@ -465,7 +470,7 @@ priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
             let label = "$name $expected (${c.result})"
             std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
             std.test.assert_eq("$label ${ran.message}", ran.result, c.result)
-            if c.op == .Create && c.result == "ok" { assert chosen(s, ran.output) }
+            if (c.op == .Create || c.op == .Find) && c.result == "ok" { assert chosen(s, ran.output) }
         }
     }
 }
@@ -547,5 +552,39 @@ test "CloudWatch log group answers" {
         Case { op: .Create, replies: [made.clone(), throttle, ok("PutRetentionPolicy", "{}")], result: "ok" },
         Case { op: .Create, replies: [made.clone(), missing("PutRetentionPolicy", "AccessDeniedException")], result: "Unknown" },
         Case { op: .Create, replies: exhausted, result: "Unknown" },
+    ])
+}
+
+test "Lambda event source mapping answers" {
+    let path = "/2015-03-31/event-source-mappings"
+    let list = "GET $path?EventSourceArn=arn%3Aaws%3Asqs%3Aeu-west-1%3A1%3Aq&FunctionName=f"
+    let deleting = r#"{"UUID":"old","State":"Deleting"}"#
+    let live = r#"{"UUID":"u1","State":"Enabled"}"#
+    let page = ok(list, "{\"EventSourceMappings\":[$deleting],\"NextMarker\":\"a+b\"}")
+    let second = "$list&Marker=a%2Bb"
+    let absent = Route { route: second.clone(), status: 404, error: "ResourceNotFoundException", body: "{}" }
+    let put = "PUT $path/u1"
+    let busy = Route { route: put.clone(), status: 409, error: "ResourceInUseException", body: "{}" }
+    let role = error("InvalidParameterValueException", "The function execution role does not have permissions to call ReceiveMessage on SQS")
+    check_cases("event source mapping", [
+        Case { op: .Find, replies: [page.clone(), absent], result: "Refused" },
+        Case { op: .Find, replies: [page.clone(), ok(second, "{\"EventSourceMappings\":[$live]}")], result: "ok" },
+        Case { op: .Find, replies: [page, ok(second, r#"{"EventSourceMappings":[]}"#)], result: "NotFound" },
+        Case { op: .Find, replies: [ok(list, "{\"EventSourceMappings\":[$live,{\"UUID\":\"u2\"}]}")], result: "Refused" },
+        Case { op: .Read, replies: [ok("GET $path/u1", deleting), Route { route: "GET $path/u1", status: 404, error: "ResourceNotFoundException", body: "{}" }], result: "NotFound" },
+        Case { op: .Create, replies: [Route { route: "POST $path", status: 400, body: role }, ok("POST $path", live)], result: "ok" },
+        Case { op: .Update, replies: [busy, ok(put, live)], result: "ok" },
+    ])
+}
+
+test "API Gateway API answers" {
+    let list = "GET /v2/apis"
+    let next = "$list?nextToken=a%2Bb"
+    let page = ok(list, r#"{"items":[{"name":"n","apiId":"a1"}],"nextToken":"a+b"}"#)
+    check_cases("API", [
+        Case { op: .Find, replies: [Route { route: list.clone(), status: 404, error: "NotFoundException", body: "{}" }], result: "Refused" },
+        Case { op: .Find, replies: [page.clone(), Route { route: next.clone(), status: 404, error: "NotFoundException", body: "{}" }], result: "Refused" },
+        Case { op: .Find, replies: [page.clone(), ok(next, r#"{"items":[]}"#)], result: "ok" },
+        Case { op: .Find, replies: [page, ok(next, r#"{"items":[{"name":"n","apiId":"a2"}]}"#)], result: "Refused" },
     ])
 }
