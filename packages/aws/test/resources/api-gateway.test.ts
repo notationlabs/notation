@@ -11,6 +11,7 @@ import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   validateValues,
   ValueValidationError,
 } from "@notation/resource";
@@ -659,6 +660,54 @@ describe("API Gateway authorizer", () => {
     await expect(auth.create(params)).rejects.toSatisfy(
       ResourceCreationUnknownError.is,
     );
+  });
+
+  it("retries an API edit that conflicted with another edit", async () => {
+    const details = {
+      code: "ConflictException",
+      status: 409,
+      message:
+        "Unable to complete operation due to concurrent modification. Please try again later.",
+    };
+    const conflict = awsError(
+      AwsInvalidInputError,
+      "CreateAuthorizer",
+      details,
+      {
+        kind: "invalid input",
+        ...details,
+      },
+    );
+    mockClient({
+      createAuthorizer: () => {
+        throw conflict;
+      },
+      deleteAuthorizer: () => {
+        throw awsError(AwsError, "DeleteAuthorizer", details);
+      },
+    });
+
+    await expect(auth.create(params)).rejects.toSatisfy(
+      ResourceOperationPendingError.is,
+    );
+    await expect(
+      auth.delete({ ApiId: "api-1", AuthorizerId: "a-1" }, {} as any),
+    ).rejects.toSatisfy(ResourceOperationPendingError.is);
+  });
+
+  it("does not retry a different authorizer conflict", async () => {
+    const error = awsError(AwsInvalidInputError, "CreateAuthorizer", {
+      code: "ConflictException",
+      status: 409,
+      message: "Unable to complete operation due to concurrent modification.",
+    });
+    mockClient({
+      createAuthorizer: () => {
+        throw error;
+      },
+    });
+
+    await expect(auth.create(params)).rejects.toBe(error);
   });
 
   it("finds the authorizer with the name in the API", async () => {

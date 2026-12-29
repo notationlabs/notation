@@ -509,7 +509,8 @@ test "API Gateway authorizer answers" {
         Case { op: .Find, replies: [missing_api], result: "NotFound" },
         Case { op: .Find, replies: [ok(list, r#"{"nextToken":"more"}"#), missing_page], result: "Refused" },
         Case { op: .Create, replies: [conflict(post, "Maximum number of Authorizers for this API has been reached. Please contact AWS if you need additional Authorizers.", 429)], result: "Refused" },
-        Case { op: .Create, replies: [conflict(post, "Unable to complete operation due to concurrent modification. Please try again later.")], result: "Refused" },
+        Case { op: .Create, replies: [conflict(post, "Unable to complete operation due to concurrent modification. Please try again later."), ok(post, r#"{"authorizerId":"z1"}"#)], result: "ok" },
+        Case { op: .Create, replies: [conflict(post, "Unable to complete operation due to concurrent modification.")], result: "Refused" },
         Case { op: .Delete, replies: [conflict("DELETE /v2/apis/a1/authorizers/z1", "Cannot delete authorizer 'jwt', is referenced in route: GET /a")], result: "Refused" },
     ])
 }

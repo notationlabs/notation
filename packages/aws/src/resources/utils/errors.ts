@@ -74,6 +74,31 @@ export function awsCreate<Args extends unknown[], Result>(
   };
 }
 
+// The API Gateway blueprint calls this invalid input on CreateAuthorizer.
+// Other operations can report the same conflict without a blueprint entry.
+function retryConcurrentEdit(
+  error: unknown,
+  options: StandardErrorOptions,
+): StandardErrorOptions {
+  if (
+    error instanceof Error &&
+    error.message ===
+      "Unable to complete operation due to concurrent modification. Please try again later."
+  ) {
+    const metadata = errorMetadata(error);
+    if (
+      metadata &&
+      "service" in metadata &&
+      metadata.service === "apigatewayv2" &&
+      metadata.status === 409 &&
+      metadata.code === "ConflictException"
+    ) {
+      return { known: { kind: "retry" } };
+    }
+  }
+  return options;
+}
+
 /**
  * Returns the error to throw for an error of an AWS call that the resource
  * doesn't handle itself. See `standardError` in `@notation/resource`.
@@ -82,7 +107,7 @@ export function mapToStandardError(
   error: unknown,
   options: StandardErrorOptions = {},
 ): unknown {
-  return standardError(error, options);
+  return standardError(error, retryConcurrentEdit(error, options));
 }
 
 /**
@@ -95,7 +120,7 @@ export function mapToStandardCreateError(
   options: StandardErrorOptions = {},
 ): unknown {
   return standardCreateError(error, {
-    ...options,
+    ...retryConcurrentEdit(error, options),
     outcomeUnknown: awsCallMayHaveTakenEffect(error),
   });
 }

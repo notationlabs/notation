@@ -152,7 +152,12 @@ priv fn is_there_already(call: Call, status: u64, name: str, text: str) -> bool 
 }
 
 /// The error names that mean the same call can succeed later.
-priv fn retry_delay(call: Call, name: str, text: str) -> Option<u64> {
+priv fn retry_delay(call: Call, status: u64, name: str, text: str) -> Option<u64> {
+    // The same conflict code also covers duplicates and resources still in use.
+    if call.service == "apigateway" && status == 409 && name == "ConflictException"
+        && text == "Unable to complete operation due to concurrent modification. Please try again later." {
+        return .Some(RETRY_AFTER_MS)
+    }
     if name == "QueueDeletedRecently" || name == "AWS.SimpleQueueService.QueueDeletedRecently" {
         return .Some(5000)
     }
@@ -209,7 +214,7 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         if answer.status >= 500 && !call.query && call.method != "GET" {
             fail .Unknown(message)
         }
-        if retry_delay(call, name, text) is .Some(delay) {
+        if retry_delay(call, answer.status, name, text) is .Some(delay) {
             if tries < notation.MAX_OPERATION_ATTEMPTS {
                 Client.wait(delay)
                 continue
