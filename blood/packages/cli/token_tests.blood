@@ -176,6 +176,7 @@ test "a refresh cannot silently revoke a second token" {
         let secret = Use { id: "second", taken: .Secret }
         app.push(part("early", .Worker, [secret.clone()]))
         app.push(part("reader", .Worker, [secret.clone(), Use { id: "a", taken: .Revision }]))
+        app.push(part("leaf", .Given, [link("reader")]))
         assert settle(app) == ""
         let drift = Lab.world()
         drift.things = [thing.clone() for thing in drift.things if thing.owner != "b"]
@@ -184,6 +185,7 @@ test "a refresh cannot silently revoke a second token" {
         assert Lab.world().calls.contains("rotate token")
         assert !Lab.world().calls.contains("rotate second")
         assert failure.contains("second.Value")
+        assert failure.contains("leaf blocked by reader")
         assert settle(app) == ""
     }
 }

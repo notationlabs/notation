@@ -73,7 +73,7 @@ When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared
 
 Provider errors and `PlanError` return `Failed`, allowing independent branches to finish. State-store failures and lost leases set `EngineError.stop` to true, returning `Stopped` so Deploy stops issuing cloud mutations it cannot record.
 
-After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
+After workers drain without `stopped`, `refresh_consumers()` checks whether any credential producer holds a newer version than completed consumers recorded, and re-applies affected units with `detect_drift: false`. A failed refresh blocks its readers. A repair that would rotate another credential or delete blocking dependents stops and asks for another deploy. `report_jobs()` raises `Stopped` immediately or joins all `Failed` and `Blocked` messages into one `EngineError`.
 
 ## State snapshots and single-resource apply
 
