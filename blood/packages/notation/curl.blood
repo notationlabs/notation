@@ -9,6 +9,17 @@ pub fn run_curl(
     piped("curl", move args, input, move env)?
 }
 
+/// Sends the token in the authorization header. `curl` gets it from its
+/// environment, so it isn't in the list of processes.
+pub fn add_bearer(mut args: Vec<str>, mut env: Vec<str>, token: Secret) {
+    env = [entry.clone() for entry in env if !entry.starts_with("NOTATION_BEARER=")]
+    env.push("NOTATION_BEARER=${token.expose()}")
+    args.push("--variable")
+    args.push("%NOTATION_BEARER")
+    args.push("--expand-header")
+    args.push("authorization: Bearer {{NOTATION_BEARER}}")
+}
+
 /// The body, and the line that `curl --write-out` adds after it.
 pub fn split_last_line(text: str) -> (str, str) {
     let end = text.rfind("\n") ?? 0

@@ -154,7 +154,7 @@ priv fn open_store(access: StateAccess, deployment: str) -> Store needs { std.sy
             env.push("$name=$value")
         }
     }
-    env.push("$TOKEN_VARIABLE=${access.token}")
+    env.push("$TOKEN_VARIABLE=${access.token.expose()}")
     Store {
         url: "${access.url}/${notation.cloudflare.percent(deployment)}",
         deployment: deployment.clone(),

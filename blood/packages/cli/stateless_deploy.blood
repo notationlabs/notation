@@ -75,13 +75,13 @@ priv fn check_stateless(wanted: notation.Manifest) fails { EngineError } {
 priv struct StatelessRun {
     priv sources: Map<str, Source> = Map.new()
     priv revisions: Map<str, str> = Map.new()
-    priv values: Map<str, str> = Map.new()
+    priv values: Map<str, notation.Secret> = Map.new()
     priv known: Map<str, notation.Instance> = Map.new()
 }
 
 priv fn load_binding(
     wanted: notation.Manifest, mut run: StatelessRun, binding: std.json.Value,
-) -> str needs { Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { EngineError } {
+) -> notation.Secret needs { Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { EngineError } {
     let input = binding.get("secret") ?? binding.clone()
     if binding.get_view("initialValue") is .Some(initial) {
         let ref = credential_of(input) ?? fail EngineError { message: "The deferred binding has no credential reference. Supply a deferred writer with GenerateSecret." }
@@ -120,7 +120,7 @@ priv fn deploy_script(
     let result = notation.cloudflare.worker_script.deploy(i, identity, before, secrets, deferred, tag.text()) { name =>
         let binding = bindings.get_cloned(name) ?? .Null
         match (try load_binding(wanted, mut run, binding)) {
-            .Ok(value) => .Ok(value.clone()),
+            .Ok(value) => .Ok(value.expose()),
             .Err(error) => .Err(.Refused("Secret '$name' could not be loaded. ${error.message}")),
         }
     }?

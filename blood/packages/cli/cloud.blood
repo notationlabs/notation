@@ -33,7 +33,7 @@ pub shareable service Cloud {
     /// The key and any credentials issued by the create. Only the key
     /// and the versions of the credentials go into state.
     fn create(i: notation.Instance) -> Created fails { notation.Fault }
-    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault }
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault }
     /// Looks for a resource without the part of its key that the cloud chose,
     /// and returns that part. Only for a type that `finds`.
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault }
@@ -82,16 +82,14 @@ priv fn is_file(i: notation.Instance) -> bool {
 /// doesn't know them. AWS sometimes repeats invalid input in an error message.
 priv fn hide_inherited(fault: notation.Fault, sent: notation.Instance, declared: notation.Instance) -> notation.Fault {
     let markers = environment_of(declared)
-    let message = fault.message()
+    let inherited = notation.Redaction.new()
     for (name, value) in entries(environment_of(sent)) {
         if credential_of(markers.get_cloned(name) ?? .Null).is_none() {
             continue
         }
-        if value.as_str() is .Some(text) && !text.is_empty() {
-            let quoted = std.json.encode(text)
-            message = message.replace(quoted[1..quoted.len() - 1], "[redacted]").replace(text, "[redacted]")
-        }
+        if value.as_str() is .Some(text) { inherited.add(notation.Secret.new(text)) }
     }
+    let message = inherited.apply(fault.message())
     match fault {
         .Refused(_) => .Refused(message),
         .NotFound(_) => .NotFound(message),
@@ -119,7 +117,7 @@ pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths
         i.params.clone()
     }
 
-    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
         if i.kind == TOKEN && name == "Value" {
             return notation.cloudflare.account_token.roll(i)?
         }
@@ -204,8 +202,8 @@ pub layer Cloud.Fake: Cloud {
         Created { output: move out }
     }
 
-    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
-        "fake:${i.id}:$name"
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
+        notation.Secret.new("fake:${i.id}:$name")
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {

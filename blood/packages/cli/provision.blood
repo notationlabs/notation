@@ -66,20 +66,20 @@ priv fn recovery(source: Source) -> str {
     "Let other state deploys finish. If another upload won, check the serving version in Cloudflare and restore its token in ${source.address()} from that installer's secure copy. Then run notation state deploy --live once. Do not delete the Worker or generate another token."
 }
 
-priv fn store_token(source: Source) -> str needs { Sources, Credentials } fails { EngineError } {
+priv fn store_token(source: Source) -> notation.Secret needs { Sources, Credentials } fails { EngineError } {
     let token = read_state_token(source)?
-    Credentials.keep(token_marker(source.id, "value", .None), .Some(token.clone()))
+    Credentials.remember(token)
     token
 }
 
-priv fn initial_token(source: Source) -> str needs {
+priv fn initial_token(source: Source) -> notation.Secret needs {
     Sources, Credentials, std.sys.Random, std.sys.Fs, std.sys.Process, Progress,
 } fails { EngineError } {
     let _ = write_secret(source, false) {
         let bytes = std.sys.Random.bytes(32) catch {
             std.os.Errno { .. } => fail EngineError { message: "Notation could not generate a state token. Check the system random number generator and retry." },
         }
-        std.enc.hex_str(bytes)
+        notation.Secret.new(std.enc.hex_str(bytes))
     } catch { problem => fail source.failure(problem) }
     store_token(source)?
 }
@@ -122,7 +122,7 @@ priv fn install_store(
     let origin = notation.cloudflare.worker_subdomain.origin(script)?
     check_store(state, origin, live, enabled, upgrade)?
     let expected = identity.clone()
-    let token = ""
+    let token = notation.Secret.new("")
     let deferred: Set<str> = Set.new()
     if live.id.is_empty() {
         expected.expect = .Some(.Absent)
@@ -140,11 +140,11 @@ priv fn install_store(
     }
     let tag = new_id()?
     let published = notation.cloudflare.worker_script.deploy(script, expected, before, secrets, deferred, tag) { _ =>
-        if !token.is_empty() { .Ok(token.clone()) } else {
+        if !token.is_empty() { .Ok(token.expose()) } else {
             match (try initial_token(source)) {
                 .Ok(saved) => {
                     token = saved.clone()
-                    .Ok(saved.clone())
+                    .Ok(saved.expose())
                 },
                 .Err(error) => .Err(.Refused(error.message.clone())),
             }

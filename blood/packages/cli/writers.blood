@@ -45,17 +45,17 @@ priv fn destination(source: Source) -> str fails { EngineError } {
     std.json.encode(names)
 }
 
-priv fn generate_secret(input: std.json.Value) -> str needs { std.sys.Random } fails { EngineError } {
+priv fn generate_secret(input: std.json.Value) -> notation.Secret needs { std.sys.Random } fails { EngineError } {
     let size = notation.at(input, "$$random").as_u64() ?? 0
     if size == 0 { fail EngineError { message: "The initial value has no valid size. Specify a positive number of random bytes." } }
     let bytes = std.sys.Random.bytes(size) catch {
         std.os.Errno { .. } => fail EngineError { message: "The system could not generate random bytes. Check the requested size and the OS random number generator before retrying." },
     }
-    std.enc.base64_str(bytes, .UrlNoPad)
+    notation.Secret.new(std.enc.base64_str(bytes, .UrlNoPad))
 }
 
 priv fn write_secret(
-    source: Source, overwrite: bool, load: () -> str fails E,
+    source: Source, overwrite: bool, load: () -> notation.Secret fails E,
 ) -> Decision needs { Sources, std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
     if source.kind == .Dotenv {
         return write_dotenv(source.field("path"), source.field("key"), overwrite) { load()? }?
@@ -69,8 +69,8 @@ priv fn write_secret(
 }
 
 priv fn writer_input(
-    input: std.json.Value, sources: Map<str, Source>, revisions: Map<str, str>, mut values: Map<str, str>,
-) -> str needs { Sources, std.sys.Random } fails { EngineError } {
+    input: std.json.Value, sources: Map<str, Source>, revisions: Map<str, str>, mut values: Map<str, notation.Secret>,
+) -> notation.Secret needs { Sources, std.sys.Random } fails { EngineError } {
     let .Some(ref) = credential_of(input) else { return generate_secret(input)? }
     if ref.name != "value" { fail EngineError { message: "The input '${ref.id}.${ref.name}' is invalid. Reference the value output of the credential source." } }
     if values.get_cloned(ref.id) is .Some(value) { return value }

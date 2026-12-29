@@ -55,13 +55,14 @@ priv fn Source.unset(source: Source) -> str {
 }
 
 /// The value of a source on this machine, if it is set.
-priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } fails { EngineError } {
+priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<notation.Secret> needs { std.sys.Fs } fails { EngineError } {
     let key = source.field("key")
-    match source.kind {
+    let text: Option<str> = match source.kind {
         .Env => env.get(key),
         .Dotenv => parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key),
         .OnePassword | .Infisical => .None,
     }
+    text.map({ move value => notation.Secret.new(value) })
 }
 
 pub struct Revision {
@@ -73,7 +74,12 @@ pub shareable service Sources {
     fn infisical() -> Infisical fails { EngineError }
     fn prefetch(source: Source) fails { EngineError }
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError }
-    fn load(source: Source, revision: str) -> str fails { EngineError }
+    fn load(source: Source, revision: str) -> notation.Secret fails { EngineError }
+}
+
+/// A variable with a secret in it. It is empty if the variable isn't set.
+priv fn secret_variable(env: std.sys.EnvMap, name: str) -> notation.Secret {
+    notation.Secret.new(env.get(name) ?? "")
 }
 
 priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError } {
@@ -102,7 +108,7 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
 
     fn read(source: Source, previous: Option<str>) -> Revision fails { EngineError } {
         try {
-            let key = env.get("NOTATION_TRACK_KEY") ?? ""
+            let key = secret_variable(env, "NOTATION_TRACK_KEY")
             let track = source.field("track")
             if track == "hmac" && key.is_empty() {
                 fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
@@ -135,9 +141,9 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
         }
     }
 
-    fn load(source: Source, revision: str) -> str fails { EngineError } {
+    fn load(source: Source, revision: str) -> notation.Secret fails { EngineError } {
         try {
-            let key = env.get("NOTATION_TRACK_KEY") ?? ""
+            let key = secret_variable(env, "NOTATION_TRACK_KEY")
             let value = match source.kind {
                 .OnePassword => {
                     let entry = read_op(items, source)?
@@ -157,23 +163,5 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
         } catch {
             problem => fail source.failure(problem),
         }
-    }
-}
-
-// Keep the 128 MiB scrypt working set out of concurrent jobs. A second
-// read at load time can reuse the digest only for exactly the same input.
-priv fn tracked(
-    hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>>, source: Source, key: str, value: str,
-) -> str fails { EngineError } {
-    if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
-    let track = source.field("track")
-    if track != "scrypt" { return track_revision(source, key, value)? }
-    let input = "${source.salt}\0$value"
-    let id = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))
-    std.sync.Shared.with_mutex(hashes) { mut cache =>
-        if cache.get_cloned(id) is .Some(digest) { return digest }
-        let digest = track_revision(source, key, value)?
-        cache.insert(id.clone(), digest.clone())
-        digest
     }
 }

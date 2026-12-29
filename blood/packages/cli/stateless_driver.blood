@@ -79,7 +79,7 @@ priv fn read_stateless(
         } else if notation.at(response, "load").as_str() is .Some(id) {
             let source = source_of(wanted, driver_source(wanted, id)?)?
             let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "The driver supplied no revision for resource '$id' using ${source.address()}. Check that the TypeScript CLI and Blood CLI versions match." }
-            response = ask_reporting(program, notation.value(Sources.load(source, revision)?))?
+            response = ask_reporting(program, notation.value(Sources.load(source, revision)?.expose()))?
         } else {
             return response
         }
@@ -100,7 +100,8 @@ priv fn stateless_exchange(
             let action = write_secret(source, writer.params.contains("value")) {
                 if credential_of(input).is_some() {
                     let reply = read_stateless(program, wanted, notation.value("input"))?
-                    notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
+                    let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
+                    notation.Secret.new(text)
                 } else {
                     generate_secret(input)?
                 }
