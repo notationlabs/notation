@@ -13,3 +13,16 @@ test "a requested replace that keeps the key deletes first, and one that changes
     assert compare(kind, record, moved, false).order == .Some(.CreateFirst)
     assert compare(kind, record, moved, true).order == .Some(.CreateFirst)
 }
+
+test "a param that TypeScript recorded as undefined equals one that the code leaves out" {
+    let kind = notation.Kind { primary: "Key", updatable: ["Secrets", "Settings"] }
+    let missing = std.json.Value.parse(r#"{"$type":"undefined"}"#)?
+    let settings = std.json.Value.parse(r#"{"color":"red","size":{"$type":"undefined"}}"#)?
+    let params = one_param("Key", .Str("a"))
+    params.insert("Secrets", missing)
+    params.insert("Settings", settings)
+    let record = Record { id: "entry", kind: "test/entry", provider: "test", group: .None, config: params.clone(), params: params.clone() }
+    let after = one_param("Key", .Str("a"))
+    after.insert("Settings", std.json.Value.parse(r#"{"color":"red"}"#)?)
+    assert compare(kind, record, after, false).decision == .Noop
+}
