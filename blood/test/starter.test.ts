@@ -91,6 +91,14 @@ describe("a new app", () => {
     }
   });
 
+  test("new explains where to run it without overwriting a folder", async () => {
+    for (const name of [".", "todos"]) {
+      const result = await run("notation", ["new", name], dir);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("new folder name");
+    }
+  });
+
   test("uses the release that its commands came from", async () => {
     const manifest = await readFile(join(app, "package.blood"), "utf8");
     expect(manifest).toContain('tag: "v0.0.1"');
