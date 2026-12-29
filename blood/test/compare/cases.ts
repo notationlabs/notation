@@ -25,6 +25,7 @@ export type Step = {
   retryWithOther?: boolean;
   retryApp?: Item[];
   parallel?: boolean;
+  parallelReads?: boolean;
 };
 
 function choices(seed: number) {
@@ -176,6 +177,34 @@ export function generate(seed: number): Step[] {
   steps.push(last);
   if (!app.length) add();
   steps.push(...changedRetry(draw, app), ...assignedKeys(draw));
+  // Replace a parent by drift while its peers are being read. The consumer
+  // must see an unknown serial until the replacement has been deployed.
+  const roots: Item[] = Array.from({ length: 2 + int(2) }, () => ({
+    id: name(),
+    type: "fixed",
+    path: "/",
+    value: "0",
+    deps: [],
+  }));
+  const parent = pick(roots);
+  const graph: Item[] = [
+    ...roots,
+    {
+      ...parent,
+      id: name(),
+      deps: [{ id: parent.id, key: true, output: "serial" }],
+    },
+  ];
+  steps.push(
+    { app: graph },
+    {
+      app: graph,
+      parallelReads: true,
+      drift: { id: parent.id, change: "path" },
+      switch: true,
+    },
+    { app: [] },
+  );
   return steps;
 }
 

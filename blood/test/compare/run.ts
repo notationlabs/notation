@@ -20,10 +20,10 @@ const other = (e: Engine) => (e === "blood" ? "typescript" : "blood");
 const paths = (app: Item[]) =>
   Object.fromEntries(app.map((item) => [item.id, item.path]));
 
-// Hold each independent write until all its peers enter the provider.
+// Hold each independent call until all its peers enter the provider.
 // If an engine serializes them, fail the seed instead of hanging the run.
 function rendezvous(app: Item[], cut: number) {
-  let count = app.length;
+  const waiting = new Set(app.map((r) => r.id));
   const ready = Promise.withResolvers<void>();
   const stopped = Promise.withResolvers<Error>();
   const held = new Set(app.slice(cut).map((item) => item.id));
@@ -31,11 +31,15 @@ function rendezvous(app: Item[], cut: number) {
   return {
     async enter(id: string) {
       timer ??= setTimeout(() => {
-        const error = new Error("Writes did not overlap or reach the cut");
+        const error = new Error("Calls did not overlap or reach the cut");
         ready.reject(error);
         stopped.resolve(error);
       }, 10_000);
-      if (--count === 0) {
+      if (waiting.size && !waiting.delete(id)) {
+        clearTimeout(timer);
+        ready.reject(new Error("Unexpected early call to " + id));
+      }
+      if (!waiting.size) {
         if (!held.size) clearTimeout(timer);
         ready.resolve();
       }
@@ -63,11 +67,13 @@ export async function run(
   let reads = 0;
   let writes = 0;
   let gate: ReturnType<typeof rendezvous> | undefined;
+  let readGate: ReturnType<typeof rendezvous> | undefined;
   let untracked: string | undefined;
   let refused: string | undefined;
   const world = defineWorld(types, {
     async before(op, id) {
       if (op === "read") {
+        if (readGate) await readGate.enter(id);
         if (fault === "read" && !fired && ++reads === at) {
           fired = true;
           throw new Error("injected refusal");
@@ -111,7 +117,7 @@ export async function run(
   let index = 0;
   const resources = (app: Item[]) => world.declare(app, paths(app));
 
-  async function plans(app: Item[], replace?: string) {
+  async function plans(app: Item[], replace?: string, overlap = false) {
     const writesBefore = world.calls.length;
     phase = "typescript plan";
     const ts = await createPlan({
@@ -125,7 +131,25 @@ export async function run(
       overrides: { replace: replace ? [{ id: replace }] : [] },
     });
     phase = "blood plan";
-    const native = await blood.run({ runtime, world }, app, true, replace);
+    const roots = app.filter((r) => !r.deps.length);
+    if (overlap) {
+      assert.ok(roots.length >= 2 && roots.length <= 3);
+      world.load.peakInFlight = 0;
+      readGate = rendezvous(roots, roots.length);
+    }
+    const native = await blood.run(
+      { runtime, world },
+      app,
+      true,
+      replace,
+      undefined,
+      3,
+      overlap,
+    );
+    if (overlap) {
+      readGate = undefined;
+      assert.equal(world.load.peakInFlight, roots.length);
+    }
     assert.equal(world.calls.length, writesBefore, "plan changed the cloud");
     phase = "plans differ";
     await checkPlans(state, ts.nodes, native, seed);
@@ -202,7 +226,7 @@ export async function run(
     if (replace) {
       assert.ok(await state.get(replace), "missing replacement target");
     }
-    const nodes = await plans(app, replace);
+    const nodes = await plans(app, replace, step.parallelReads);
     const hash = nodes.find((n) => n.id === replace)?.instanceHash;
     const previous = replace
       ? (await state.get(replace))!.output.serial
@@ -212,6 +236,7 @@ export async function run(
     fault = step.fault;
     at = step.at ?? 1;
     reads = writes = 0;
+    options.concurrency = step.parallelReads ? 3 : 1;
     if (step.parallel) {
       assert.ok(app.length >= 2 && app.length <= 3 && app[at - 1]);
       options.concurrency = app.length;
