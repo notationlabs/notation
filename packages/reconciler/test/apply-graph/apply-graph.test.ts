@@ -984,6 +984,26 @@ describe("credentials of producers that share a consumer", () => {
       }
     });
 
+    it("renews a binding the refused replacement would have dropped", async () => {
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      const p = { id: "p", type: "P", deps: [] };
+      const b = { id: "b", type: "T", deps: [takes("p")] };
+      const next = [p, { ...b, id: "a" }, { ...b, deps: [] }];
+      try {
+        await runtime.deploy("old", world.declare([p, b], {}));
+        world.failing.add("delete b");
+        await expect(
+          runtime.nextProcess("next", world.declare(next, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(world.calls).toContain("rotate p");
+        expect(world.calls).toContain("update b");
+        expect(world.revokedHeld(next, new Set())).toEqual([]);
+      } finally {
+        runtime.close();
+      }
+    });
+
     it.each(["guarded", "uncertain"])(
       "warns instead of writing through a %s delete",
       async (reason) => {
