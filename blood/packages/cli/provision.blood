@@ -161,7 +161,7 @@ priv fn install_store(
 priv fn check_health(
     access: StateAccess, version: str, source: Source,
 ) needs { std.sys.Env, std.sys.Process } fails { EngineError } {
-    let answer = store_request(open_store(access, "health"), .None)?
+    let answer = store_request(open_store(access, "health", true), .None)?
     if answer.status == 401 {
         fail EngineError { message: "The store at ${access.url} refused the token. Restore the original token in ${source.address()}. ${recovery(source)}" }
     }
@@ -176,8 +176,8 @@ priv fn confirm_store_version(
 ) needs {
     notation.cloudflare.Client, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
 } fails { EngineError, notation.Fault } {
-    let endpoint = open_store(access, "health")
-    let store = open_store(access, deployment)
+    let endpoint = open_store(access, "health", true)
+    let store = open_store(access, deployment, true)
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < 90_000_000_000 {
         let health = store_request(endpoint, .None)?

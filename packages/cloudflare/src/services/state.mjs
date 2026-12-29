@@ -155,7 +155,14 @@ export class State extends RuntimeObject() {
       // This write has no step.
       if (this.#hasLock(change.nextState.executionId)) return;
     } else if (method !== "deleteStore" && name === RECORDS) {
-      if (this.#hasLock(change.stepId?.executionId)) return;
+      // A v0.40.0 Blood deploy can have taken the lock before the upgrade.
+      // Its writes carry no execution ID, even when it still owns the lock.
+      if (!change.stepId) {
+        throw new Error(
+          "This CLI cannot save changes to the upgraded state store. The cloud may already have changed. Update Notation, check the resources and run the command again.",
+        );
+      }
+      if (this.#hasLock(change.stepId.executionId)) return;
     }
     throw new Error("Another deploy took the lock, so this change is refused");
   }

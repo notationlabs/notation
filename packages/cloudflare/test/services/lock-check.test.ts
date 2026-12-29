@@ -71,7 +71,9 @@ it("refuses a record from an execution without the lock", async () => {
   await expect(write("a")).rejects.toThrow(InfrastructureError);
   await lock("a");
   await expect(write("b")).rejects.toThrow(InfrastructureError);
-  await expect(write(undefined)).rejects.toThrow(InfrastructureError);
+  await expect(write(undefined)).rejects.toThrow(
+    /cloud may already have changed.*Update Notation.*run the command again/,
+  );
   expect(await db()).toBeUndefined();
 
   await write("a");

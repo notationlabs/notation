@@ -34,6 +34,7 @@ priv struct Row {
 
 pub struct Store {
     priv url: str
+    priv managed: bool
     priv deployment: str
     /// The environment of `curl`, with the token.
     priv env: Vec<str>
@@ -147,7 +148,7 @@ priv fn close_session(move session: std.sync.Shared<std.sync.Mutex<Session>>) {
     std.sync.Shared.release_mutex(move session)
 }
 
-priv fn open_store(access: StateAccess, deployment: str) -> Store needs { std.sys.Env } {
+priv fn open_store(access: StateAccess, deployment: str, managed: bool) -> Store needs { std.sys.Env } {
     let env: Vec<str> = []
     for (name, value) in std.sys.Env.vars() {
         if name != TOKEN_VARIABLE {
@@ -157,6 +158,7 @@ priv fn open_store(access: StateAccess, deployment: str) -> Store needs { std.sy
     env.push("$TOKEN_VARIABLE=${access.token}")
     Store {
         url: "${access.url}/${notation.cloudflare.percent(deployment)}",
+        managed,
         deployment: deployment.clone(),
         env,
     }
@@ -291,7 +293,8 @@ priv fn store_request(store: Store, data: Option<str>) -> StoreAnswer needs { st
         body: text,
         problem: match status {
             401 => "The state store refused the token. Check the URL and the token.",
-            426 => "The state store is too old for this version of Notation. Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI.",
+            426 if store.managed => "The state store is too old for this version of Notation. Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI.",
+            426 => "The state store is too old for this version of Notation. Ask the store operator to upgrade the coordinator after active deploys in all stages finish.",
             _ => "The state store answered with HTTP $status",
         },
         again: status >= 500 || status == 429,
