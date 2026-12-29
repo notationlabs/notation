@@ -10,6 +10,7 @@ priv struct Route {
     priv route: str
     priv status: u64 = 200
     priv body: str
+    priv sent: Option<str> = .None
 }
 
 priv fn ok(route: str, result: str) -> Route {
@@ -68,6 +69,9 @@ priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault
     let write = call.method != "GET"
     if !fake.script.is_empty() {
         let .Some(reply) = fake.script.get_view(n) else { return .Err(.Refused("unexpected call $route")) }
+        if reply.sent is .Some(body) && !notation.same(notation.value(fields(call.body)), notation.value(fields(body))) {
+            return .Err(.Refused("unexpected request body at $route"))
+        }
         if reply.status == 0 { return .Err(.Unknown("lost reply")) }
         return .Ok(Answer { status: reply.status, body: reply.body.clone() })
     }
@@ -671,4 +675,24 @@ test "KV key answers" {
                 raw("GET $value", "old"), scenario(name).there[0].clone()], result: "ok" },
         ])
     }
+}
+
+test "R2 lifecycle rule answers" {
+    let get = "GET $B/lifecycle"
+    let put = "PUT $B/lifecycle"
+    let empty = ok(get, r#"{"rules":[]}"#)
+    let mine = scenario("R2 lifecycle rule").there[0].clone()
+    let lag = refused(put, 404, 10006)
+    let other = r#"{"id":"other","enabled":false,"conditions":{}}"#
+    let changed = ok(get, "{\"rules\":[$other]}")
+    let rule = r#"{"id":"mine","enabled":true,"conditions":{},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}"#
+    let save = ok(put, "{}")
+    save.sent = .Some("{\"rules\":[$other,$rule]}")
+    check_cases("R2 lifecycle rule", [
+        Case { op: .Create, replies: [ok(get, "{}")], result: "Refused" },
+        Case { op: .Update, replies: [ok(get, r#"{"rules":null}"#)], result: "Refused" },
+        Case { op: .Create, replies: [empty.clone(), lag.clone(), mine.clone()], result: "Refused" },
+        Case { op: .Update, replies: [empty, lag.clone(), changed, save], result: "ok" },
+        Case { op: .Delete, replies: [mine, lag], result: "NotFound" },
+    ])
 }
