@@ -33,11 +33,49 @@ priv struct Schedule {
     priv left: u64
     priv waiting: Vec<u64>
     priv results: Vec<Outcome>
+    priv ready_queue: Vec<u64>
+    priv height: Vec<u64>
     priv stopped: Option<str> = .None
 }
 
+priv fn critical_heights(next: Vec<Vec<u64>>) -> Vec<u64> {
+    let n = next.len()
+    let height: Vec<u64> = [1 for _ in 0..n]
+    let i = n
+    while i > 0 {
+        i -= 1
+        let deepest: u64 = 0
+        for child in next[i] {
+            if height[child] > deepest {
+                deepest = height[child]
+            }
+        }
+        height[i] = deepest + 1
+    }
+    height
+}
+
+/// Removes and returns the ready item with the deepest remaining dependency
+/// chain (ties broken by smallest index).
+priv fn pop_deepest(mut queue: Vec<u64>, height: Vec<u64>) -> Option<u64> {
+    if queue.is_empty() { return .None }
+    let best: u64 = 0
+    for k in 1..queue.len() {
+        let a = queue[k]
+        let b = queue[best]
+        if height[a] > height[b] || (height[a] == height[b] && a < b) {
+            best = k
+        }
+    }
+    let last = queue.len() - 1
+    let chosen = queue[best]
+    queue[best] = queue[last]
+    queue.truncate(last)
+    .Some(chosen)
+}
+
 priv fn Schedule.finish(
-    mut state: Schedule, ready: std.sync.Channel<u64>, next: Vec<u64>, index: u64, result: Outcome,
+    mut state: Schedule, wake: std.sync.Channel<u8>, next: Vec<u64>, index: u64, result: Outcome,
 ) {
     if state.stopped.is_some() {
         return
@@ -48,13 +86,14 @@ priv fn Schedule.finish(
     state.results[index] = result.clone()
     state.left -= 1
     if state.left == 0 || state.stopped.is_some() {
-        std.sync.Channel.close(ready)
+        std.sync.Channel.close(wake)
         return
     }
     for child in next {
         state.waiting[child] -= 1
         if state.waiting[child] == 0 {
-            let _ = ready.try_send(child)
+            state.ready_queue.push(child)
+            let _ = wake.try_send(1)
         }
     }
 }
@@ -92,11 +131,13 @@ priv fn run_jobs(
         return
     }
     let next: Vec<Vec<u64>> = [[] for _ in jobs]
-    let ready = std.sync.Channel.unbounded<u64>()
-    defer std.sync.Channel.release(move ready)
+    let initial: Vec<u64> = []
+    let wake = std.sync.Channel.unbounded<u8>()
+    defer std.sync.Channel.release(move wake)
     for i in 0..jobs.len() {
         if jobs[i].after.is_empty() {
-            let _ = ready.try_send(i)
+            initial.push(i)
+            let _ = wake.try_send(1)
         }
         for before in jobs[i].after {
             if before >= i {
@@ -109,15 +150,19 @@ priv fn run_jobs(
         left: jobs.len(),
         waiting: [job.after.len() for job in jobs],
         results: [.Pending for _ in jobs],
+        ready_queue: move initial,
+        height: critical_heights(next),
     })
     let workers = if limit < jobs.len() { limit } else { jobs.len() }
     std.tasks.for_n_unordered(workers, workers) { _ =>
-        while (try ready.recv()) is .Ok(i) {
+        while (try wake.recv()) is .Ok(_) {
+            let next_job = schedule.with { mut state =>
+                if state.stopped.is_some() { return Option<u64>.None }
+                pop_deepest(mut state.ready_queue, state.height)
+            }
+            let .Some(i) = next_job else { break }
             let blocked = schedule.with { mut state =>
                 [jobs[n].id.clone() for n in jobs[i].required if !(state.results[n] is .Done)]
-            }
-            if schedule.with({ mut state => state.stopped.is_some() }) {
-                break
             }
             let outcome: Outcome = if !blocked.is_empty() {
                 blocked_outcome(work, i, std.text.join(blocked, ", "))
@@ -129,7 +174,7 @@ priv fn run_jobs(
                     EngineError { message, .. } => outcome = .Stopped(message),
                 }
             }
-            schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
+            schedule.with { mut state => state.finish(wake, next[i], i, outcome) }
         }
     }
     let result = std.sync.Mutex.into_inner(move schedule)

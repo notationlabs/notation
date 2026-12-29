@@ -328,6 +328,8 @@ priv struct PlanSchedule {
     priv plan: PlanState
     priv left: u64
     priv waiting: Vec<u64>
+    priv ready_queue: Vec<u64>
+    priv height: Vec<u64>
     priv failure: Option<(u64, PlanFailure)> = .None
 }
 
@@ -342,7 +344,7 @@ priv fn unit_steps(unit: Unit) -> Vec<Step> {
     out
 }
 
-priv fn record_failure(mut sched: PlanSchedule, index: u64, err: PlanFailure, ready: std.sync.Channel<u64>) {
+priv fn record_failure(mut sched: PlanSchedule, index: u64, err: PlanFailure, wake: std.sync.Channel<u8>) {
     let replace = match sched.failure {
         .None => true,
         .Some((earlier, _)) => index < earlier,
@@ -350,7 +352,7 @@ priv fn record_failure(mut sched: PlanSchedule, index: u64, err: PlanFailure, re
     if replace {
         sched.failure = .Some((index, err.clone()))
     }
-    std.sync.Channel.close(ready)
+    std.sync.Channel.close(wake)
 }
 
 /// Evaluates a step's params against already-decided dependencies and returns
@@ -711,21 +713,30 @@ priv fn plan_units_parallel(
             }
         }
     }
-    let ready = std.sync.Channel.unbounded<u64>()
-    defer std.sync.Channel.release(move ready)
+    let initial: Vec<u64> = []
+    let wake = std.sync.Channel.unbounded<u8>()
+    defer std.sync.Channel.release(move wake)
     for i in 0..units.len() {
         if waiting[i] == 0 {
-            let _ = ready.try_send(i)
+            initial.push(i)
+            let _ = wake.try_send(1)
         }
     }
     let schedule = std.sync.Mutex.new(PlanSchedule {
         plan: move state,
         left: units.len(),
         waiting: move waiting,
+        ready_queue: move initial,
+        height: critical_heights(next),
     })
     let workers = if options.concurrency < units.len() { options.concurrency } else { units.len() }
     std.tasks.for_n_unordered(workers, workers) { _ =>
-        while (try ready.recv()) is .Ok(i) {
+        while (try wake.recv()) is .Ok(_) {
+            let next_unit = schedule.with { mut sched =>
+                if sched.failure.is_some() { return Option<u64>.None }
+                pop_deepest(mut sched.ready_queue, sched.height)
+            }
+            let .Some(i) = next_unit else { break }
             for step in unit_steps(units[i]) {
                 let prepared: Option<PreparedStep> = schedule.with { mut sched =>
                     if sched.failure.is_some() { return .None }
@@ -733,11 +744,11 @@ priv fn plan_units_parallel(
                         .Some(prepare_step_read(sched.plan, step, options, evaluation, false)?)
                     } catch {
                         PlanError { message } => {
-                            record_failure(mut sched, i, .Plan(PlanError { message }), ready)
+                            record_failure(mut sched, i, .Plan(PlanError { message }), wake)
                             .None
                         },
                         EngineError { message, stop } => {
-                            record_failure(mut sched, i, .Engine(EngineError { message, stop }), ready)
+                            record_failure(mut sched, i, .Engine(EngineError { message, stop }), wake)
                             .None
                         },
                     }
@@ -765,7 +776,7 @@ priv fn plan_units_parallel(
                 let ok = schedule.with { mut sched =>
                     if sched.failure.is_some() { return false }
                     if io_err is .Some(err) {
-                        record_failure(mut sched, i, .Engine(err.clone()), ready)
+                        record_failure(mut sched, i, .Engine(err.clone()), wake)
                         return false
                     }
                     try {
@@ -773,11 +784,11 @@ priv fn plan_units_parallel(
                         true
                     } catch {
                         PlanError { message } => {
-                            record_failure(mut sched, i, .Plan(PlanError { message }), ready)
+                            record_failure(mut sched, i, .Plan(PlanError { message }), wake)
                             false
                         },
                         EngineError { message, stop } => {
-                            record_failure(mut sched, i, .Engine(EngineError { message, stop }), ready)
+                            record_failure(mut sched, i, .Engine(EngineError { message, stop }), wake)
                             false
                         },
                     }
@@ -788,13 +799,14 @@ priv fn plan_units_parallel(
                 if sched.failure.is_some() { return }
                 sched.left -= 1
                 if sched.left == 0 {
-                    std.sync.Channel.close(ready)
+                    std.sync.Channel.close(wake)
                     return
                 }
                 for child in next[i] {
                     sched.waiting[child] -= 1
                     if sched.waiting[child] == 0 {
-                        let _ = ready.try_send(child)
+                        sched.ready_queue.push(child)
+                        let _ = wake.try_send(1)
                     }
                 }
             }
