@@ -74,7 +74,7 @@ priv fn finish_state_reads(records: Vec<Record>, mut evaluation: Evaluation) nee
         if !record.awaiting_read() || !evaluation.recorded_outputs.contains(record.id) {
             continue
         }
-        let entry: std.json.Value = match (try finish_read(record, true, record.pending_delete)) {
+        let entry: std.json.Value = match (try finish_read(record, true)) {
             .Ok((read, _)) => if read.awaiting_read() { .Null } else { recorded(read) },
             .Err(error) => if error.stop { fail error } else { unread(error.message) },
         }
