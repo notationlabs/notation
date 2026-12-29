@@ -299,11 +299,16 @@ function mapChangedCredentials(
   }
   if (isPlainObject(value)) {
     const previous = isPlainObject(recorded) ? recorded : {};
-    const mapped: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      mapped[key] = mapChangedCredentials(entry, previous[key], onMarker);
-    }
-    return mapped;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        mapChangedCredentials(
+          entry,
+          Object.hasOwn(previous, key) ? previous[key] : undefined,
+          onMarker,
+        ),
+      ]),
+    );
   }
   return value;
 }

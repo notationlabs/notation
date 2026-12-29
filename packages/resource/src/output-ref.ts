@@ -536,11 +536,12 @@ function mapRefs(
     return value.map((entry) => mapRefs(entry, onToken, onDerived));
   }
   if (isPlainObject(value)) {
-    const mapped: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      mapped[key] = mapRefs(entry, onToken, onDerived);
-    }
-    return mapped;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        mapRefs(entry, onToken, onDerived),
+      ]),
+    );
   }
   return value;
 }

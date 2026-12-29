@@ -130,12 +130,15 @@ export function toComparableParams(
   schema: Schema,
   values: Record<string, unknown>,
 ): Record<string, unknown> {
-  const comparable: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(schema)) {
-    if (!isComparable(item)) continue;
-    if (values[key] !== undefined) comparable[key] = values[key];
-  }
-  return comparable;
+  return Object.fromEntries(
+    Object.entries(schema).flatMap(([key, item]) =>
+      isComparable(item) &&
+      Object.hasOwn(values, key) &&
+      values[key] !== undefined
+        ? [[key, values[key]]]
+        : [],
+    ),
+  );
 }
 
 /**

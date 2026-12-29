@@ -193,13 +193,24 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function setOwnProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function cloneMaps(value: unknown): unknown {
   if (!isPlainObject(value)) return value;
-  const cloned: Record<string, unknown> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    cloned[key] = cloneMaps(entry);
-  }
-  return cloned;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, cloneMaps(entry)]),
+  );
 }
 
 /**
@@ -239,9 +250,9 @@ export function mergeContributions<T>(
     for (const [key, value] of Object.entries(source)) {
       if (value === undefined) continue;
       const entryPath = [...path, key];
-      const existing = target[key];
+      const existing = Object.hasOwn(target, key) ? target[key] : undefined;
       if (existing === undefined) {
-        target[key] = cloneMaps(value);
+        setOwnProperty(target, key, cloneMaps(value));
         owners.set(JSON.stringify(entryPath), contributor);
         continue;
       }
@@ -251,7 +262,7 @@ export function mergeContributions<T>(
       }
       if (display(existing) === display(value)) continue;
       if (containsOutputRef(value)) {
-        target[key] = value;
+        setOwnProperty(target, key, value);
         continue;
       }
       if (containsOutputRef(existing)) continue;
