@@ -12,10 +12,10 @@ priv fn drop_loaders(move loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loade
 }
 
 priv fn source_change(
-    request: SourceRead, loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>,
+    request: SourceRead, kind: SourceKind, loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>,
 ) -> SourceChange needs { Sources } fails { EngineError } {
     let source = Source {
-        id: request.id.clone(), kind: request.kind.clone(), params: request.params.clone(),
+        id: request.id.clone(), kind, params: request.params.clone(),
         salt: track_salt(request.app, request.stage, request.id),
     }
     let previous: Option<str> = .None

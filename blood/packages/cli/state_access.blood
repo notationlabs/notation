@@ -52,17 +52,17 @@ priv fn read_state_token(source: Source) -> str needs { Sources } fails { Engine
 }
 
 priv fn token_source(token: notation.StateToken) -> Option<Source> {
-    let (kind, params) = match token.clone() {
+    let (kind, params): (SourceKind, Map<str, std.json.Value>) = match token.clone() {
         .Project => return .None,
-        .Env(key) => (ENV_SOURCE, source_params([("key", key)])),
-        .Dotenv { path, key } | .Generate(.Dotenv { path, key }) => (DOTENV_SOURCE, source_params([("path", path), ("key", key)])),
-        .OnePassword(reference) => (OP_SOURCE, source_params([("reference", reference)])),
-        .Generate(.ApiCredential { vault, title }) => (OP_SOURCE, source_params([("reference", "op://$vault/$title/credential")])),
-        .Infisical(at) | .Generate(.Infisical(at)) => (INF_SOURCE, source_params([
+        .Env(key) => (.Env, source_params([("key", key)])),
+        .Dotenv { path, key } | .Generate(.Dotenv { path, key }) => (.Dotenv, source_params([("path", path), ("key", key)])),
+        .OnePassword(reference) => (.OnePassword, source_params([("reference", reference)])),
+        .Generate(.ApiCredential { vault, title }) => (.OnePassword, source_params([("reference", "op://$vault/$title/credential")])),
+        .Infisical(at) | .Generate(.Infisical(at)) => (.Infisical, source_params([
             ("projectId", at.project_id), ("environment", at.environment), ("path", at.path), ("key", at.key),
         ])),
     }
-    .Some(Source { id: "state-token", kind: kind.clone(), params, salt: "" })
+    .Some(Source { id: "state-token", kind, params, salt: "" })
 }
 
 priv fn source_params(fields: Vec<(str, str)>) -> Map<str, std.json.Value> {

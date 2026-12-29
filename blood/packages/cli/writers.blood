@@ -1,14 +1,17 @@
 namespace notation.cli
 
 priv fn source_of(wanted: notation.Manifest, resource: notation.Resource) -> Source fails { EngineError } {
+    let kind = SourceKind.parse(resource.kind) ?? fail EngineError {
+        message: "Notation cannot read this source type. Use env, dotenv, 1Password or Infisical, or register a custom provider.",
+    }
     let source = Source {
-        id: resource.id.clone(), kind: resource.kind.clone(), params: resource.params.clone(),
+        id: resource.id.clone(), kind, params: resource.params.clone(),
         salt: track_salt(wanted.app, wanted.stage, resource.id),
     }
     if !resource.writer { return source }
     let _ = source.params.remove("value")
     let _ = source.params.remove("initialValue")
-    if source.kind == OP_SOURCE {
+    if source.kind == .OnePassword {
         let vault = source.field("vault")
         let title = source.field("title")
         if vault.trim().is_empty() || title.trim().is_empty() || title.contains("/") || vault.contains("/") {
@@ -20,19 +23,24 @@ priv fn source_of(wanted: notation.Manifest, resource: notation.Resource) -> Sou
         }
         source.params.clear()
         source.params.insert("reference", notation.value(reference))
-    } else if source.kind == INF_SOURCE {
+    } else if source.kind == .Infisical {
         let path = inf_path(source)
         source.params.insert("path", notation.value(path))
     }
     source
 }
 
+priv fn read_only(source: Source) -> EngineError {
+    EngineError { message: "Resource '${source.id}' cannot write to '${source.kind.type_name()}'. Choose dotenv, 1Password or Infisical." }
+}
+
 priv fn destination(source: Source) -> str fails { EngineError } {
+    let kind = source.kind.type_name()
     let names: Vec<str> = match source.kind {
-        kind if kind == DOTENV_SOURCE => [source.kind.clone(), std.path.normalize(source.field("path")), source.field("key")],
-        kind if kind == OP_SOURCE => [source.kind.clone(), source.field("reference")],
-        kind if kind == INF_SOURCE => [source.kind.clone(), source.field("projectId"), source.field("environment"), inf_path(source), source.field("key")],
-        _ => fail EngineError { message: "Resource '${source.id}' cannot write to '${source.kind}'. Choose dotenv, 1Password or Infisical." },
+        .Dotenv => [kind, std.path.normalize(source.field("path")), source.field("key")],
+        .OnePassword => [kind, source.field("reference")],
+        .Infisical => [kind, source.field("projectId"), source.field("environment"), inf_path(source), source.field("key")],
+        .Env => fail read_only(source),
     }
     std.json.encode(names)
 }
@@ -49,15 +57,15 @@ priv fn generate_secret(input: std.json.Value) -> str needs { std.sys.Random } f
 priv fn write_secret(
     source: Source, overwrite: bool, load: () -> str fails E,
 ) -> Decision needs { Sources, std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
-    if source.kind == DOTENV_SOURCE {
+    if source.kind == .Dotenv {
         return write_dotenv(source.field("path"), source.field("key"), overwrite) { load()? }?
     }
     if overwrite { fail EngineError { message: "Only dotenv can overwrite an existing credential. Use an initial value for this destination." } }
-    if source.kind == OP_SOURCE {
-        return write_op(op_reference(source.field("reference"))?) { load()? }?
+    match source.kind {
+        .OnePassword => write_op(op_reference(source.field("reference"))?) { load()? }?,
+        .Infisical => write_inf(Sources.infisical()?, source) { load()? }?,
+        .Env | .Dotenv => fail read_only(source),
     }
-    if source.kind == INF_SOURCE { return write_inf(Sources.infisical()?, source) { load()? }? }
-    fail EngineError { message: "Resource '${source.id}' cannot write to '${source.kind}'. Choose dotenv, 1Password or Infisical." }
 }
 
 priv fn writer_input(

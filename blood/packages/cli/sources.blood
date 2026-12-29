@@ -1,11 +1,32 @@
 namespace notation.cli
 
-priv const ENV_SOURCE: str = "std/sources/Env"
-priv const DOTENV_SOURCE: str = "std/sources/Dotenv"
+/// The kinds of source that Blood reads itself, without the TypeScript process.
+@derive(Eq, Copy)
+pub enum SourceKind {
+    Env
+    Dotenv
+    OnePassword
+    Infisical
+}
+
+/// The name that the manifest and the state have for the kind.
+pub fn SourceKind.type_name(kind: SourceKind) -> str {
+    match kind {
+        .Env => "std/sources/Env",
+        .Dotenv => "std/sources/Dotenv",
+        .OnePassword => "1password/secrets/OnePasswordSecret",
+        .Infisical => "infisical/secrets/InfisicalSecret",
+    }
+}
+
+pub fn SourceKind.parse(type_name: str) -> Option<SourceKind> {
+    let kinds: Vec<SourceKind> = [.Env, .Dotenv, .OnePassword, .Infisical]
+    kinds.find({ kind => kind.type_name() == type_name })
+}
 
 pub struct Source {
     priv id: str
-    priv kind: str
+    priv kind: SourceKind
     priv params: Map<str, std.json.Value>
     priv salt: str
 }
@@ -16,13 +37,12 @@ pub fn Source.field(source: Source, name: str) -> str {
 
 pub fn Source.address(source: Source) -> str {
     let key = source.field("key")
-    if source.kind == ENV_SOURCE { return "environment variable '${key}'" }
-    if source.kind == DOTENV_SOURCE { return "key '$key' in dotenv file '${source.field("path")}'" }
-    if source.kind == OP_SOURCE { return "1Password field '${source.field("reference")}'" }
-    if source.kind == INF_SOURCE {
-        return "key '$key' in Infisical project '${source.field("projectId")}', environment '${source.field("environment")}', folder '${inf_path(source)}'"
+    match source.kind {
+        .Env => "environment variable '${key}'",
+        .Dotenv => "key '$key' in dotenv file '${source.field("path")}'",
+        .OnePassword => "1Password field '${source.field("reference")}'",
+        .Infisical => "key '$key' in Infisical project '${source.field("projectId")}', environment '${source.field("environment")}', folder '${inf_path(source)}'",
     }
-    "source '${source.kind}'"
 }
 
 pub fn Source.failure(source: Source, problem: EngineError) -> EngineError {
@@ -30,17 +50,18 @@ pub fn Source.failure(source: Source, problem: EngineError) -> EngineError {
 }
 
 priv fn Source.unset(source: Source) -> str {
-    if source.kind == ENV_SOURCE { return "The variable is unset. Export it in the shell or CI job that runs Notation." }
+    if source.kind == .Env { return "The variable is unset. Export it in the shell or CI job that runs Notation." }
     "The key is missing. Add it to the file and run Notation from the project root."
 }
 
+/// The value of a source on this machine, if it is set.
 priv fn Source.local(source: Source, env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } fails { EngineError } {
     let key = source.field("key")
-    if source.kind == ENV_SOURCE { return env.get(key) }
-    if source.kind == DOTENV_SOURCE {
-        return parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key)
+    match source.kind {
+        .Env => env.get(key),
+        .Dotenv => parse_dotenv(dotenv_text(source.field("path"))?).get_cloned(key),
+        .OnePassword | .Infisical => .None,
     }
-    fail EngineError { message: "Notation cannot read this source type. Use env, dotenv, 1Password or Infisical, or register a custom provider." }
 }
 
 pub struct Revision {
@@ -86,18 +107,18 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
             if track == "hmac" && key.is_empty() {
                 fail EngineError { message: "HMAC tracking requires NOTATION_TRACK_KEY. Set the same private key on every machine that runs plan or deploy." }
             }
-            if source.kind == OP_SOURCE || source.kind == INF_SOURCE {
-                let entry = if source.kind == OP_SOURCE {
-                    read_op(items, source)?
-                } else {
-                    read_inf(inf_client(env, auth)?, source, execution)?
-                }
+            let remote: Option<RemoteValue> = match source.kind {
+                .OnePassword => .Some(read_op(items, source)?),
+                .Infisical => .Some(read_inf(inf_client(env, auth)?, source, execution)?),
+                .Env | .Dotenv => .None,
+            }
+            if remote is .Some(entry) {
                 if track.is_empty() { return Revision { text: entry.revision.clone() } }
                 return Revision { text: tracked(hashes, source, key, entry.value)? }
             }
             if source.params.contains("version") {
                 let version = source.field("version")
-                if source.kind != ENV_SOURCE || version.trim().is_empty() || !track.is_empty() {
+                if source.kind != .Env || version.trim().is_empty() || !track.is_empty() {
                     fail EngineError { message: "The version is invalid. Give an environment variable a nonblank version or choose a tracking method. Omit version for other sources." }
                 }
                 return Revision { text: version.clone() }
@@ -117,16 +138,16 @@ pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, st
     fn load(source: Source, revision: str) -> str fails { EngineError } {
         try {
             let key = env.get("NOTATION_TRACK_KEY") ?? ""
-            let value = if source.kind == OP_SOURCE {
-                let entry = read_op(items, source)?
-                if source.field("track").is_empty() && entry.revision != revision {
-                    fail EngineError { message: "The 1Password item changed during deployment. Check the item and run deploy again." }
-                }
-                entry.value.clone()
-            } else if source.kind == INF_SOURCE {
-                read_inf(inf_client(env, auth)?, source, execution, revision)?.value
-            } else {
-                source.local(env)? ?? fail EngineError { message: source.unset() }
+            let value = match source.kind {
+                .OnePassword => {
+                    let entry = read_op(items, source)?
+                    if source.field("track").is_empty() && entry.revision != revision {
+                        fail EngineError { message: "The 1Password item changed during deployment. Check the item and run deploy again." }
+                    }
+                    entry.value.clone()
+                },
+                .Infisical => read_inf(inf_client(env, auth)?, source, execution, revision)?.value,
+                .Env | .Dotenv => source.local(env)? ?? fail EngineError { message: source.unset() },
             }
             if value.is_empty() { fail EngineError { message: "The value is empty. Set a nonempty value before deploying." } }
             if !source.field("track").is_empty() && tracked(hashes, source, key, value)? != revision {

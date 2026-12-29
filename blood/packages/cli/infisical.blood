@@ -1,7 +1,5 @@
 namespace notation.cli
 
-priv const INF_SOURCE: str = "infisical/secrets/InfisicalSecret"
-
 pub struct Infisical {
     priv site: str
     priv token: str

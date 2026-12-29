@@ -241,7 +241,7 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
     let run = StatelessRun {}
     let order = prepare_stateless(wanted, mut run)?
     for r in wanted.resources {
-        if r.kind == OP_SOURCE && !r.writer && r.depends_on.is_empty() && !writer_only(wanted, r) {
+        if SourceKind.parse(r.kind) == .Some(.OnePassword) && !r.writer && r.depends_on.is_empty() && !writer_only(wanted, r) {
             Sources.prefetch(source_of(wanted, r)?)?
         }
     }
