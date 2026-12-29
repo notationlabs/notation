@@ -1,5 +1,48 @@
 # @notation/1password
 
+## 0.41.0
+
+### Minor Changes
+
+- a4fa6f9: **A deploy that deletes data now needs your approval.** This can stop a CI job that worked before. `deploy` lists what would be lost, such as the messages in a queue, and asks. If it can't ask, it changes nothing, exits with code 3 and prints a command with `--approve <code>`. The code approves only that list, for that app and stage. `notation destroy` works in the same way, and asks before it deletes anything.
+
+  Pass `--yes` to go on without a question, for example in a job that removes preview stages. `watch` never deletes data.
+
+  `deployApp` and `destroyApp` have an `approval` option. Without it, they refuse to delete data. Pass the `approval` from `reviewApp`, or `"all"`.
+
+  Each resource class has to set `deletes` to the name of the data that a delete loses, such as `"messages"`, or to `false`:
+
+  ```ts
+  const queue = resource<QueueSchema>({
+    type: "aws/sqs/Queue",
+    provider: "@notation/aws/resources",
+    deletes: "messages",
+  });
+  ```
+
+### Patch Changes
+
+- 72038fd: Stateful deployments check the lock before provider changes, including AWS retries through the Smithy Node transport, Docker builds, logins and pushes, and guarded 1Password creates. If another deployment takes the lock, requests already sent can still succeed. Check the affected resources before retrying. Stateless deploys take no lock.
+
+  For custom providers, the reconciler checks global `fetch` requests except GET and HEAD and rejects automatic redirects on writes. With other clients, call `beforeChange` from `@notation/resource` and await it before each write attempt. For internal retries, pass the signal from `changeSignal` after the check.
+
+  Hosts can install callbacks with `setBeforeChange` or scope checks to an operation with `guardChanges` from `@notation/reconciler`. Custom `DeploymentHoldLease` implementations must provide `renew` and `changeSignal`. Stopping a lease invalidates it locally.
+
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [77681bf]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [805b6ea]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+  - @notation/resource@0.41.0
+  - @notation/std@0.41.0
+  - @notation/utils@0.41.0
+
 ## 0.40.0
 
 ### Patch Changes

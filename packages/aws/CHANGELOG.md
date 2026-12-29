@@ -1,5 +1,98 @@
 # @notation/aws
 
+## 0.41.0
+
+### Minor Changes
+
+- a4fa6f9: **A deploy that deletes data now needs your approval.** This can stop a CI job that worked before. `deploy` lists what would be lost, such as the messages in a queue, and asks. If it can't ask, it changes nothing, exits with code 3 and prints a command with `--approve <code>`. The code approves only that list, for that app and stage. `notation destroy` works in the same way, and asks before it deletes anything.
+
+  Pass `--yes` to go on without a question, for example in a job that removes preview stages. `watch` never deletes data.
+
+  `deployApp` and `destroyApp` have an `approval` option. Without it, they refuse to delete data. Pass the `approval` from `reviewApp`, or `"all"`.
+
+  Each resource class has to set `deletes` to the name of the data that a delete loses, such as `"messages"`, or to `false`:
+
+  ```ts
+  const queue = resource<QueueSchema>({
+    type: "aws/sqs/Queue",
+    provider: "@notation/aws/resources",
+    deletes: "messages",
+  });
+  ```
+
+- 72038fd: Notation saves the AWS account and region of a stage. `plan`, `deploy` and `destroy` stop before they read or change a resource if `AWS_REGION` or the AWS credentials point to another place. Before, a deploy in another region created a second copy of the resources, and a destroy forgot the original ones.
+
+  A stage from an earlier release gets its account and region from the ARNs in its state. If a record has no ARN and the other records don't help, pass `--confirm-target <account>/<region>` after you have checked where the resource is. If an earlier release already deployed a stage in several regions, run `destroy` in each listed account and region, starting with any retired instances.
+
+  An earlier CLI ignores the saved account and region, so update it on every machine and update `@notation/aws` in each TypeScript project. The Blood CLI needs a new state store for a stage with AWS resources: update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
+
+  With the Blood CLI, the TypeScript classes that call the clients of `@notation/aws` stay in the AWS account that the login check found. A profile that switches accounts during `plan`, `deploy` or `destroy` now stops the command. Before, a class of the app could create, change or delete a resource in the other account.
+
+- a4fa6f9: `plan`, `deploy` and `destroy` check the login of each provider that the app uses, before they create or change anything. They print the account and the region, or the command that fixes the login. Deploy loads the app before it creates a state store, so a missing login no longer leaves a new store behind.
+- a4fa6f9: Plans, events and error messages don't contain the values of sensitive params any more. JSON has `{ "$hidden": true }` in their place. A field can also hide only a part of its value with `sensitive: { path: ["Variables", "*"] }`.
+
+  `PlanNode.params` is absent if Notation can't load the class of a resource, because it can't tell which values are secret.
+
+- a4fa6f9: For a short time after an update, `plan` and `deploy` ignore a field that the provider still returns with its old value. They used to report it as drift. SQS, for example, can return the old value for up to a minute.
+- a4fa6f9: Every resource ID now starts with its provider and product. `sqs-queue:orders` is `aws:sqs-queue:orders`, and a KV namespace with the ID `orders` is `cloudflare:kv-namespace:orders`. Resources of different providers or types can now have the same name in your code.
+
+  The first deploy or destroy renames the IDs in the state. It doesn't change or replace any resource. After that, an earlier version of the CLI refuses to work with the app. Its error message says to destroy the stack. Don't do that. Upgrade the CLI instead.
+
+  Use the new IDs in `--replace`, `--credential` and `--override-loss-protection`, and in scripts that read JSON output.
+
+  If you share state, update the CLI on every machine and CI job before the first deploy with this version.
+
+  If you run your own dispatcher with the embedded runtime, a worker on this version can continue an execution that version 0.40 started. See the note about that.
+
+- a4fa6f9: `plan`, `deploy`, `destroy` and `watch` have new output. A plan shows each changed field with its old and new value, says what happens to the old copy of a replaced resource, and lists changes that lose data last. A deploy shows one row for each change, says what it waits for, and ends with the result and the public URLs. An error appears once, with the call that failed and the place in your code.
+
+  `notation status` lists what is deployed, from the saved state.
+
+  `notation plan` works before the state store exists.
+
+  `deployApp` and `destroyApp` return the result of the run. The JSON events have a time, and `reconciler.resource.finished` and `reconciler.run.finished` say what happened to each resource and to the whole run. Plan nodes have `changes` and `group`, and a resource class can set `publicUrls`.
+
+### Patch Changes
+
+- 72038fd: If SQS cannot confirm a queue, check the queue name, AWS region and `sqs:GetQueueUrl` permission. A successful lookup without a queue URL now stops the operation.
+
+  Notation retries API Gateway conflicts caused by concurrent edits. After an interrupted route or authorizer create, a missing API means the child is gone. A missing continuation page stops the lookup.
+
+- 72038fd: Use matching releases of the native CLI and the TypeScript packages. The Blood engine now stops if your app overrides a built-in operation or rule such as `rejectChange`. Use `--engine typescript` to keep the override. If you remove a declaration that used a different provider package for a built-in type, use the TypeScript engine with that package installed for cleanup.
+
+  For TypeScript apps, Blood can use the app's AWS SDK credentials, including container roles, without the AWS CLI. Independent provider operations can run concurrently. Keep request-specific values out of shared variables. The CLI can resolve a workspace root installation. It passes the state token to Blood over a pipe. It refuses to print the token to a terminal.
+
+  For Blood projects, both engines use Blood to build single-file and Lambda ZIPs. You can remove the system `zip` dependency. Keep existing archives to avoid a new upload just because the rebuilt ZIP has a different hash.
+
+- 72038fd: Stateful deployments check the lock before provider changes, including AWS retries through the Smithy Node transport, Docker builds, logins and pushes, and guarded 1Password creates. If another deployment takes the lock, requests already sent can still succeed. Check the affected resources before retrying. Stateless deploys take no lock.
+
+  For custom providers, the reconciler checks global `fetch` requests except GET and HEAD and rejects automatic redirects on writes. With other clients, call `beforeChange` from `@notation/resource` and await it before each write attempt. For internal retries, pass the signal from `changeSignal` after the check.
+
+  Hosts can install callbacks with `setBeforeChange` or scope checks to an operation with `guardChanges` from `@notation/reconciler`. Custom `DeploymentHoldLease` implementations must provide `renew` and `changeSignal`. Stopping a lease invalidates it locally.
+
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [77681bf]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [805b6ea]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [a4fa6f9]
+- Updated dependencies [72038fd]
+- Updated dependencies [72038fd]
+  - @notation/core@0.41.0
+  - @notation/resource@0.41.0
+  - @notation/std@0.41.0
+  - @notation/build@0.41.0
+  - @notation/utils@0.41.0
+
 ## 0.40.0
 
 ### Minor Changes
