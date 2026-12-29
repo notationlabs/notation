@@ -89,6 +89,6 @@ Each call to `apply()` in `engine.blood` reconciles one resource through a loop:
 | Placeholder guard | Returns early on `Noop` or `Update` during pass one; rejects replace or recreate on pass two |
 | Metadata sync | Backfills missing outputs on `Noop` and writes the record if `depends_on`, `provider`, or `group` changed |
 
-On a `DeleteFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
+On a `CreateFirst` replacement with generated names, `apply()` assigns fresh names and re-runs `FrontEnd.check()` before calling `replace()`. On `DriftUpdate` or `DriftReplace`, it emits `reconciler.drift.detected` with the diff before applying the repair.
 
 When `cleanup()` runs at the end of `deploy_locked()` or `destroy_locked()`, it filters out kept unregistered orphans, logs `reconciler.orphan-deletion.skipped` with their kept dependencies, builds `delete_jobs()`, and executes them through the same `run_jobs()` scheduler.
