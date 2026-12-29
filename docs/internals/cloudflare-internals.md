@@ -182,7 +182,7 @@ Checking the source state record prevents silent data loss, and `listAccountName
 | Propagation retry | Translates `10013` into `ResourceOperationPendingError` with `retryAfterMs: 2_000` |
 | Read-after-write polling | Calls `kv.getValue` and decodes with `ignoreBOM: true` until `stored === text` |
 
-The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudflare's key list reflects writes and deletes immediately, whereas a value read that misses a key is cached for up to ~60 seconds and would hide the subsequent write from `confirmWrite`. On `create`, `putValue` errors map through `mapToStandardCreateError` and `confirmWrite` errors map through `mapToCreatedError`; on `update`, both map through `mapToStandardError`. Both `NamespaceNotFound` (`10013`, observed for up to ~20 seconds on newly created namespaces) and `confirmWrite` set `retryAfterMs: WRITE_CHECK_INTERVAL_MS` (`2_000` ms, spanning ~60 seconds across the engine's 30-attempt default) and preserve `callbackContext: { Written: true }` once `putValue` succeeds so retries skip the write.
+The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudflare's key list reflects writes and deletes immediately, whereas a value read that misses a key is cached for up to ~60 seconds and would hide the subsequent write from `confirmWrite`. On `create`, `putValue` errors map through `mapToStandardCreateError` and `confirmWrite` errors map through `mapToCreatedError`; on `update`, both map through `mapToStandardError`. Both `NamespaceNotFound` (`10013`, observed for up to ~21 seconds on newly created namespaces) and `confirmWrite` set `retryAfterMs: WRITE_CHECK_INTERVAL_MS` (`2_000` ms, spanning ~60 seconds across the engine's 30-attempt default) and preserve `callbackContext: { Written: true }` once `putValue` succeeds so retries skip the write.
 
 ### JSON validation
 
@@ -252,7 +252,7 @@ Tags belong to the queue's ID, so a queue that is created again with the same na
 
 `findByName` calls `getDatabase` with the name, because the path of that call takes an ID or a name. Cloudflare looks for an ID first, so a name that has the form of an ID can return another database. `findByName` therefore compares the name of the database that it gets.
 
-`read` returns only the key and the replication mode. The name and the jurisdiction are immutable, so drift in either would replace the database and delete its data. The name can drift, because Cloudflare can restore a deleted database with the same ID and a new name. `PrimaryLocationHint` is `hidden`, as `LocationHint` of `R2Bucket` is, because Cloudflare never returns it.
+`read` returns only the key and the replication mode. The name and the jurisdiction are immutable, so drift in either would replace the database and delete its data. The name can drift, because Cloudflare can restore a deleted database with the same ID and a new name. `PrimaryLocationHint` is `hidden`, as `LocationHint` of `R2Bucket` is, because no read returns it.
 
 ### Tags of a database
 

@@ -42,7 +42,7 @@ const kvValueSchema = resource<KVValueSchema>(
  * For 60 seconds after an update, plan and deploy ignore a read that still
  * returns the previous value.
  *
- * Follows the blueprint `cloudflare/kv/value` at version 1.2.0.
+ * Follows the blueprint `cloudflare/kv/value` at version 1.3.3.
  */
 export const KVValue = kvValueSchema
   .defineOperations(kvOperations("KVValue", textEncoding))

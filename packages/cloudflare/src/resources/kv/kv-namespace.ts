@@ -95,7 +95,7 @@ const keyRequest = (key: KVNamespaceSchema["Key"]) => ({
  * namespace, because a later destroy would then delete it and its keys. Delete
  * deletes the namespace and its keys.
  *
- * Follows the blueprint `cloudflare/kv/namespace` at version 2.1.0.
+ * Follows the blueprint `cloudflare/kv/namespace` at version 2.4.3.
  */
 export const KVNamespace = kvNamespaceSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even

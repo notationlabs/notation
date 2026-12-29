@@ -77,15 +77,15 @@ function answerDatabase(method: string, idOrName: string) {
   return ok(database);
 }
 
-// Answers for a deleted database as for any other. For the DELETE, this is
-// known of a deleted R2 bucket, whose tags have the same API, but wasn't
-// observed for a D1 database.
+// Cloudflare keeps the tags of a deleted database. It returns and deletes them
+// as for any other database, but refuses to set them.
 function answerTags(method: string, id: string, json: any) {
   if (method === "DELETE") {
     tagsOf.delete(id);
     return new Response(null, { status: 204 });
   }
   if (method === "PUT") {
+    if (!databases.has(id)) return fail(404, 1008, "Resource not found");
     tagsOf.set(id, json.tags);
     if (losePutReply) {
       losePutReply = false;
