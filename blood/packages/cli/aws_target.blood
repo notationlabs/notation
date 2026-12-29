@@ -161,11 +161,14 @@ priv fn check_aws_stage(
     let declared = wanted.resources.any({ resource => is_aws(resource.kind) })
     if !recorded && !(declared && operation == .Deploy) { return AwsStage {} }
     let .Some(home) = Cloud.aws_region() else { return AwsStage {} }
+    // A first deploy must know that the coordinator supports target writes,
+    // even though it can ignore the previous contents of an empty stage.
+    let saved = State.aws_target()?
     let check = AwsCheck {
         deployment: "${wanted.app}:${wanted.stage}", operation, records: records.clone(),
         // Without a record, no resource depends on the saved target. The first
         // deploy can have failed in the wrong region.
-        saved: if recorded { State.aws_target()? } else { .None },
+        saved: if recorded { saved } else { .None },
         current: Place { account_id: "", home }, confirmed: confirmed.clone(),
     }
     if !check.current.home.is_empty() { let _ = check_aws_target(check)? }
