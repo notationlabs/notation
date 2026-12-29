@@ -1,6 +1,7 @@
-// Runs the end-to-end tests that a job's changes add or edit, and prints the result of each test as JSON for Factory.
+// Runs the end-to-end tests that a job's changes add or edit, and those of the resources that they change. Prints the
+// result of each test as JSON for Factory.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,20 @@ const report = (tests) => {
 const run = (command, args) =>
   spawnSync(command, args, { stdio: ["ignore", 2, 2] }).status === 0;
 
+/** Finds the tests of a resource by the name of its module, and the tests of its service that are in their own folder. */
+const testsOf = (path) => {
+  const [, service, name] =
+    /^packages\/cloudflare\/src\/resources\/([\w-]+)\/([\w-]+)\.ts$/.exec(
+      path,
+    ) ?? [];
+  if (!service) return [];
+  const own = `packages/cloudflare/test/resources/${name}.e2e.test.ts`;
+  return [
+    ...(existsSync(own) ? [own] : []),
+    ...globSync(`packages/cloudflare/test/${service}/*.e2e.test.ts`),
+  ];
+};
+
 const changed = execFileSync(
   "git",
   [
@@ -26,15 +41,21 @@ const changed = execFileSync(
     process.env.FACTORY_BASE_SHA,
     "HEAD",
     "--",
-    "packages/cloudflare/**/*.e2e.test.ts",
+    "packages/cloudflare",
   ],
   { encoding: "utf8" },
 );
-const files = changed.split("\n").filter(Boolean);
+const paths = changed.split("\n").filter(Boolean);
+const files = [
+  ...new Set([
+    ...paths.filter((path) => path.endsWith(".e2e.test.ts")),
+    ...paths.flatMap(testsOf),
+  ]),
+];
 if (!files.length)
   report([
     {
-      name: "The change adds or edits an end-to-end test in packages/cloudflare",
+      name: "The change has a resource with an end-to-end test in packages/cloudflare",
       status: "failed",
     },
   ]);

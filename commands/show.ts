@@ -1,34 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import { defineCommand } from "@pokit/core";
 import { viewBlueprint } from "@notation/blueprints-viewer";
 import { z } from "zod";
-
-/**
- * Returns the file of the blueprint that the provider package has installed,
- * so that the text describes the client that the resource calls.
- */
-function installedBlueprint(id: string) {
-  const [provider = "", service = "", name = "", ...rest] = id.split("/");
-  const scope = path.join("packages", provider, "node_modules/@notation");
-  const dir =
-    provider === "aws"
-      ? path.join(scope, `blueprints-aws-${service}`)
-      : path.join(scope, `blueprints-${provider}`, service);
-  const file = path.join(dir, `${name}.json`);
-  if (name && !rest.length && existsSync(file)) return file;
-  const names = existsSync(dir)
-    ? readdirSync(dir)
-        .filter((entry) => entry.endsWith(".json") && entry !== "package.json")
-        .map((entry) => `${provider}/${service}/${path.parse(entry).name}`)
-    : [];
-  throw new Error(
-    `No blueprint ${id} is installed. ` +
-      (names.length
-        ? `Choose from: ${names.join(", ")}`
-        : "Give an ID such as cloudflare/r2/bucket, and check that the provider package depends on the service's blueprints."),
-  );
-}
+import { installedBlueprint } from "./_lib/blueprints";
 
 export const command = defineCommand({
   label: "Print an outline of an installed blueprint, or a part of it",

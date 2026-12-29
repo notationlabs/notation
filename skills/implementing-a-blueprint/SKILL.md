@@ -168,8 +168,18 @@ Test a new provider with a blueprint of the provider in `packages/codegen/test`.
 
 ## Bringing a resource up to date with its blueprint
 
-The doc comment above the exported resource names the blueprint version that the resource follows.
+The doc comment above an exported resource names the version of the blueprint that the resource follows. `pok outdated` lists the resources whose blueprint has a newer version installed. Update all resources of a service together, because their blueprints often change together:
 
-1. Diff the blueprint JSON of that version with the JSON of the current one, which the Blueprints package ships. The `version` field of the JSON names the blueprint's version.
-2. For each change, change the resource by hand, or decide that it doesn't affect the resource.
-3. Update the version in the doc comment, and run the resource's tests and e2e test.
+1. Run `pok outdated <service>`, such as `pok outdated cloudflare/queues`. It prints the facts that changed since the version that each resource follows, each below the field, call or error that it belongs to. Lines with `-` are gone, and lines with `+` are new. "Reading a blueprint" explains the facts. When the followed version has an older format, the command can't compare it, so check the resource against all facts of the installed version.
+2. Decide for each changed fact whether it affects the resource:
+   - **A workaround is no longer needed.** Look for code that handles what the blueprint lacked, such as an error that `matchError` didn't know, and for comments that say so. Use the blueprint instead.
+   - **The resource does something wrong.** For example, it accepts a value that the provider refuses, treats an error as something else, or reads too soon after a write. Fix it, with a unit test.
+   - **A comment, an error message or the docs say something that is no longer right.** Correct them.
+   - **The facts moved to another blueprint.** Follow that one, and name it in the doc comment.
+   - **It doesn't affect the resource.** Most new facts confirm what the resource does already. Leave the code as it is.
+3. Update the version in the doc comment, also when nothing else changed.
+4. Run the unit tests and the e2e tests of all the resources that you updated. A fact that the blueprint still lacks is a gap, as step 4 of "Implementing a blueprint" describes.
+
+Don't add features that the resource lacks. Report the ones that the new version makes possible.
+
+When you update a Blueprints package, run the typecheck of the provider package and `packages/codegen/test/installed.test.ts` first, and commit the new snapshots with the update. A changed type can break a resource before you bring it up to date.
