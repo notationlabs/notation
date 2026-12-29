@@ -167,3 +167,26 @@ test("a queue in use stays in state for a retry", async () => {
   await project.destroy(app);
   expect(project.cloud.queues.size).toBe(0);
 });
+
+test.each(engines)(
+  "%s retries a rate-limited queue read without repeating a peer's read",
+  async (engine) => {
+    await using project = await Project.create();
+    const app = "without=jobs without=audit without=settings";
+    await project.deploy(app);
+    const { cloud } = project;
+    cloud.resetRequests();
+    let attempts = 0;
+    cloud.refuse = ({ name }) => {
+      if (name.startsWith("GET /queues/") && ++attempts === 1) {
+        return cloudflareError(429, 971, "rate limited");
+      }
+    };
+    expect(changes(await project.plan(app, ...using(engine)))).toEqual([]);
+    expect(attempts).toBe(2);
+    expect(
+      cloud.requests.filter((r) => r.name.startsWith("GET /r2/")),
+    ).toHaveLength(1);
+    expect(cloud.writes).toEqual([]);
+  },
+);
