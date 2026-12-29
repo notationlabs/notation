@@ -127,6 +127,8 @@ async function plans(orders: Orders, quiet: boolean) {
   }
 }
 
+const rateId = (name: string) => `@acme/billing:rate:${name}`;
+
 function check(orders: Orders, app: Rate[]) {
   const records = orders.project.records();
   const live = [...orders.billing.items.values()];
@@ -146,12 +148,12 @@ function check(orders: Orders, app: Rate[]) {
   );
   assert.deepEqual(JSON.parse(catalog!.keys.get("offers")!), prices);
   assert.deepEqual(
-    records.find((r) => r.id.endsWith(":prices"))!.params.Value,
+    records.find((r) => r.id === "cloudflare:kv-json:prices")!.params.Value,
     prices,
   );
   assert.deepEqual(orders.project.cloud.unknown, []);
   for (const { name, price, note, deps, edition } of app) {
-    const record = records.find((r) => r.id === name)!;
+    const record = records.find((r) => r.id === rateId(name))!;
     const item = byName.get(name)!;
     const links = deps.map((dep) => {
       const parent = byName.get(dep)!;
@@ -207,7 +209,7 @@ function check(orders: Orders, app: Rate[]) {
         : {}),
     });
     assert.deepEqual(record.params.links, links);
-    assert.deepEqual(record.dependsOn, [...deps].sort());
+    assert.deepEqual(record.dependsOn, deps.map(rateId).sort());
     assert.equal(record.needsRead ?? false, false);
     assert.deepEqual(record.output.summary, {
       price,
