@@ -11,6 +11,9 @@
  *                              fails to load
  *   notation:validate          deploy's check of known params, before
  *                              any change
+ *   notation:target            the check of the AWS account and region,
+ *                              inside the deployment hold
+ *   notation:target:save       the write of a target that wasn't saved yet
  *   notation:overrides         deploy's check of the `--replace` and
  *                              `--credential` overrides,
  *                              inside the deployment hold, only with

@@ -1,3 +1,4 @@
+import { keptElsewhere } from "../aws-target";
 import { orderDestroyUnits } from "../cycles";
 import { createBlocksDelete } from "../delete-cascade";
 import { keep, orderDeletes, sweepSteps, sweptRecords } from "../orphan-sweep";
@@ -9,6 +10,7 @@ import {
   retiredEdges,
 } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
+import { holdAwsTarget } from "./aws-target";
 import { withDeploymentHold } from "./deployment-hold";
 import {
   deleteResource,
@@ -59,12 +61,16 @@ import type { DurableStep } from "./sdk";
  * A delete that fails blocks the deletes of the records it depends on. Every
  * other delete runs, and destroy then throws for every failure and every
  * blocked record.
+ *
+ * When the AWS records are in several places, destroy deletes only those at
+ * the current target, and then throws with the places that are left.
  */
 export async function* destroy(
   step: DurableStep,
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
   yield* withDeploymentHold(step, opts, async function* (step) {
+    const elsewhere = yield* holdAwsTarget(step, opts, "destroy");
     const scope = scopeStep(step, "notation:orphans");
     const persisted = yield* scope.run("list", () => opts.state.values());
     const registry = workflowRegistry(opts);
@@ -86,7 +92,7 @@ export async function* destroy(
       ]);
     }
 
-    const kept = new Set<string>();
+    const kept = new Set(elsewhere);
     for (const node of persisted) {
       const resource = resourceById.get(node.id);
       if (!resource || resource.type === node.type) continue;
@@ -180,5 +186,12 @@ export async function* destroy(
       "destroy",
       "a resource that depends on them was not deleted",
     );
+    if (elsewhere.length > 0) {
+      throw keptElsewhere(
+        opts.state.deploymentId,
+        persisted.filter(({ id }) => elsewhere.includes(id)),
+        await opts.state.awsTarget(),
+      );
+    }
   });
 }

@@ -1,4 +1,5 @@
 import type { BaseResource, RecordedOutputs } from "@notation/resource";
+import type { AwsSession } from "../aws-target";
 import type { ReconcilerEventEmitter } from "../events";
 import type { Overrides } from "../overrides";
 import type { PrefetchedValues } from "../prefetch";
@@ -24,6 +25,10 @@ export type DurableWorkflowOptions = {
    * flight at once. Defaults to `DEFAULT_CONCURRENCY`.
    */
   concurrency?: number;
+  /** Required for a stage with AWS resources. */
+  aws?: () => Promise<AwsSession>;
+  /** What the user passed as `--confirm-target`. */
+  confirmTarget?: string;
 };
 
 export type DurableDeployOptions = DurableWorkflowOptions & {

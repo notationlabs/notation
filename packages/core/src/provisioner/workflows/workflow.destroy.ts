@@ -36,6 +36,7 @@ export async function destroyApp({
   dryRun,
   maxOperationAttempts,
   concurrency,
+  confirmTarget,
 }: DestroyAppOptions) {
   if (deployment.state === false) {
     throw new Error(
@@ -51,6 +52,7 @@ export async function destroyApp({
     dryRun,
     maxOperationAttempts,
     concurrency,
+    confirmTarget,
   };
   await runHoldingDeployment({
     deployment,

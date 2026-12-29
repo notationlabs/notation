@@ -6,6 +6,7 @@ import {
   ValueValidationError,
 } from "@notation/resource";
 import { VersionConflict } from "@notation/state";
+import { AwsTargetError } from "../aws-target";
 import { ResourceCycleError } from "../cycles";
 import { SourcePrefetchError } from "../prefetch";
 import { ResourceTypeChangedError } from "../resource-type";
@@ -29,3 +30,4 @@ registerErrorClass("ResourceCycleError", ResourceCycleError);
 registerErrorClass("SourcePrefetchError", SourcePrefetchError);
 registerErrorClass("DeploymentHoldLostError", DeploymentHoldLostError);
 registerErrorClass("ResourcesFailedError", ResourcesFailedError);
+registerErrorClass("AwsTargetError", AwsTargetError);

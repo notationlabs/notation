@@ -22,6 +22,7 @@ import { RouteAuth } from "src/resources/api-gateway/auth";
 import { LambdaIntegration } from "src/resources/api-gateway/lambda-integration";
 import { Route } from "src/resources/api-gateway/route";
 import { Stage } from "src/resources/api-gateway/stage";
+import { awsSession } from "../aws-session";
 
 vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
@@ -412,6 +413,7 @@ describe("API Gateway API drift", () => {
     });
 
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [api],
@@ -490,6 +492,7 @@ describe("API Gateway stage drift", () => {
       });
 
       const plan = await createPlan({
+        ...awsSession,
         app: "app",
         stage: "test",
         resources: [api, stage],
@@ -624,6 +627,7 @@ describe("API Gateway stage drift", () => {
     });
 
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [api, stage],

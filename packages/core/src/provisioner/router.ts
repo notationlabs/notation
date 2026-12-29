@@ -11,6 +11,7 @@ import { parseDeploymentId } from "src/config/deployment";
 import {
   loadStateProviderRegistry,
   mergeResourceRegistries,
+  projectAwsSession,
 } from "./resource-registry";
 
 /**
@@ -45,6 +46,8 @@ export type NotationRunOptions = {
   maxOperationAttempts?: number;
   /** How many resources the run may change at once. */
   concurrency?: number;
+  /** The AWS account and region that the user confirmed for the stage. */
+  confirmTarget?: string;
 };
 
 export type DeployRunOptions = NotationRunOptions & {
@@ -65,19 +68,28 @@ const RUN_OPTION_DEFAULTS = {
   concurrency: durable.DEFAULT_CONCURRENCY,
 };
 
-/** Fills in the run options that are not set with their default values. */
+export type ResolvedRunOptions = Required<
+  Omit<NotationRunOptions, "confirmTarget">
+> &
+  Pick<NotationRunOptions, "confirmTarget">;
+
+/**
+ * Fills in the run options that are not set with their default values.
+ * `confirmTarget` has no default.
+ */
 export function resolveRunOptions(
   options: NotationRunOptions,
-): Required<NotationRunOptions> {
+): ResolvedRunOptions {
   return {
     dryRun: options.dryRun ?? RUN_OPTION_DEFAULTS.dryRun,
     maxOperationAttempts:
       options.maxOperationAttempts ?? RUN_OPTION_DEFAULTS.maxOperationAttempts,
     concurrency: options.concurrency ?? RUN_OPTION_DEFAULTS.concurrency,
+    confirmTarget: options.confirmTarget,
   };
 }
 
-export type ResolvedDeployRunOptions = Required<NotationRunOptions> & {
+export type ResolvedDeployRunOptions = ResolvedRunOptions & {
   driftDetection: boolean;
   overrides?: Overrides;
 };
@@ -145,6 +157,7 @@ export function createNotationRouter({
         state,
         lease,
         registry: fullRegistry,
+        aws: projectAwsSession,
         emit,
         ...options,
         app: deployment.app,
@@ -164,6 +177,7 @@ export function createNotationRouter({
         state,
         lease,
         registry: fullRegistry,
+        aws: projectAwsSession,
         emit,
         ...options,
       });

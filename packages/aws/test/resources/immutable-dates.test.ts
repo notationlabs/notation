@@ -19,6 +19,7 @@ import { apiGatewayV2Client, iamClient } from "src/resources/utils/aws-clients";
 import { Api } from "src/resources/api-gateway/api";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import { lambdaTrustPolicy } from "src/resources/templates/iam.policy";
+import { awsSession } from "../aws-session";
 
 vi.mock("src/resources/context", () => ({
   getAwsAccountId: async () => "123456789012",
@@ -176,6 +177,7 @@ describe.each(cases)("$name", ({ field, make, key, names }) => {
     const params = { ...(await resource.getParams()), ...names };
     const output = { ...(await resource.read!(key as any)), ...key };
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [resource],

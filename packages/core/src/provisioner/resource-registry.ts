@@ -7,6 +7,7 @@ import {
   createResourceRegistryFromResources,
   mergeResourceRegistries,
   resolveResourceClass,
+  type AwsSession,
   type ProviderLoadFailedEvent,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
@@ -101,6 +102,22 @@ export async function loadProviderRegistry(
  * that owns the resource type. Both are installed by the app. */
 export function projectProvider(name: string) {
   return providerLoader(projectRoot())(name);
+}
+
+/**
+ * The account and region that the project's AWS package calls. Core doesn't
+ * depend on that package, so it is loaded only for a stage with AWS.
+ */
+export async function projectAwsSession(): Promise<AwsSession> {
+  const { region, getAwsAccountId } = await projectProvider(
+    "@notation/aws/resources",
+  );
+  if (!region || !getAwsAccountId) {
+    throw new Error(
+      "This version of @notation/aws can't tell which AWS account and region it uses. Update @notation/aws to the version of the CLI.",
+    );
+  }
+  return { region, accountId: getAwsAccountId };
 }
 
 function providerLoader(root: string) {

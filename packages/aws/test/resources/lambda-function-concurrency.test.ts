@@ -12,6 +12,7 @@ import { LambdaFunctionConcurrency } from "src/resources/lambda/lambda-function-
 import { LambdaFunction } from "src/resources/lambda/lambda";
 import { LambdaIamRole } from "src/resources/lambda/lambda-role";
 import { lambdaError, mockLambda } from "./utils/lambda-client";
+import { awsSession } from "../aws-session";
 
 const fn = {
   output: { FunctionName: "app--prod--orders" },
@@ -126,6 +127,7 @@ describe("LambdaFunctionConcurrency", () => {
 
     const params = await resource.getParams();
     const plan = await createPlan({
+      ...awsSession,
       app: "app",
       stage: "test",
       resources: [resource],
@@ -203,6 +205,7 @@ describe("LambdaFunctionConcurrency", () => {
       });
 
       const plan = await createPlan({
+        ...awsSession,
         app: "app",
         stage: "test",
         resources: [lambda, resource],

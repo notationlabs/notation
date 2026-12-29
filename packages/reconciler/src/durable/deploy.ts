@@ -5,6 +5,7 @@ import {
   type BaseResource,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
+import { checkAwsStage } from "../aws-target";
 import { findCredentialConsumers } from "../credentials";
 import { assertCycleDeployable, orderDeployUnits } from "../cycles";
 import { assertDependenciesPresent } from "../dependency-graph";
@@ -28,6 +29,7 @@ import {
   type UnobtainableCredential,
 } from "../unobtainable-credential";
 import { withDeploymentHold } from "./deployment-hold";
+import { awsStage, holdAwsTarget } from "./aws-target";
 import { cleanup } from "./cleanup";
 import { apply } from "./apply";
 import { finishStateReads } from "./unfinished-read";
@@ -46,16 +48,21 @@ export async function* deploy(
     // message, not a class's refusal of the replace. Outside the hold, this
     // can fail with "not in state" while another deploy is in a delete-first
     // replace of the target. That is accepted.
-    await checkOverrides(opts);
-    await validateKnownParams(opts);
+    const records = await opts.state.values();
+    // First, because every other check reads state as if it were for the
+    // current AWS target.
+    await checkAwsStage(awsStage(opts, records), "deploy");
+    checkOverrides(opts, records);
+    await validateKnownParams(opts, records);
     return null;
   });
   yield* withDeploymentHold(step, opts, async function* (step) {
+    yield* holdAwsTarget(step, opts, "deploy");
     // Again inside the hold, so that a deploy that waited for another one
     // checks the hashes against the records that the other one left.
     if (opts.overrides) {
       yield* step.run("notation:overrides", async () => {
-        await checkOverrides(opts);
+        checkOverrides(opts, await opts.state.values());
         return null;
       });
     }
@@ -105,11 +112,14 @@ export async function* deploy(
   });
 }
 
-async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
+function checkOverrides(
+  opts: DurableDeployOptions,
+  records: StateNode[],
+): void {
   if (!opts.overrides) return;
   assertOverrides(opts.overrides, {
     resources: opts.resources,
-    records: await opts.state.values(),
+    records,
     deploymentId: opts.state.deploymentId,
     point: "deploy",
   });
@@ -140,11 +150,12 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * replace that depends only on such params is not refused here. The decide
  * node checks it again with the values that the read returns.
  */
-async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
+async function validateKnownParams(
+  opts: DurableDeployOptions,
+  stateNodes: StateNode[],
+): Promise<void> {
   const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
-  const records = new Map(
-    (await opts.state.values()).map((node) => [node.id, node]),
-  );
+  const records = new Map(stateNodes.map((node) => [node.id, node]));
   // The credentials that get a new value before deploy reaches the resources
   // that take them, by the ID of their resource.
   const renewed = new Map<string, readonly string[]>();
