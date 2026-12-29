@@ -163,6 +163,19 @@ describe("KVValue", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("lists the key again after a throttled PUT", async () => {
+    const limited = fail(429, 971);
+    limited.headers.set("retry-after", "0");
+    const replies = [keyList([]), limited, keyList(["config"])];
+    mockFetch(() => replies.shift()!);
+
+    await expect(kvValue.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+    await expect(kvValue.create(params)).rejects.toThrow("already");
+    expect(calls.map(({ method }) => method)).toEqual(["GET", "PUT", "GET"]);
+  });
+
   it("retries a check that is rate limited", async () => {
     mockFetch(() => fail(400, 971, "Please wait"));
 
