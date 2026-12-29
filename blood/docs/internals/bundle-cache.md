@@ -44,7 +44,7 @@ Worker code uses `FileParams` from `worker.blood` with `file_path` and `source_s
 
 ## Deterministic archives and file resources
 
-`files.blood` handles hashing, archiving, drift reads, and cleanup for file-backed resources:
+`files.blood` handles hashing, drift reads, and cleanup for file-backed resources, and `archive.blood` writes the zips:
 
 - **Plain `std/fs/File` resources** – `build_inputs()` computes the hex SHA-256 directly from disk when `sourceSha256` is absent. `read_file()` re-hashes on read and fails if the input file changed after deployment started.
 - **Container images** – `build_inputs()` computes `Tag` through `notation.cloudflare.container_image.tag()`.

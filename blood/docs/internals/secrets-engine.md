@@ -21,7 +21,7 @@ sequenceDiagram
   Session-->>Engine: plaintext value
   Engine->>Cloud: send request copy
   Cloud-->>Engine: fault (if rejected)
-  Engine->>Engine: scrub_fault() replaces value with [redacted]
+  Engine->>Session: scrub the message
 ```
 
 ## Credential markers and source session
@@ -94,6 +94,8 @@ A late drift read can trigger a rotation after an earlier consumer job has alrea
 | `cloudflare/secrets-store/SecretsStoreSecret` | Injects the loaded string into `Value` |
 | `cloudflare/r2/R2Catalog` | Injects the loaded string when `Token` is non-null and changed, otherwise drops `Token` |
 
-`scrub_fault()` sanitizes provider errors across `Refused`, `NotFound`, `Exists`, and `Unknown` faults before logging or returning them. For every secret value in the sent instance – skipping non-credential Lambda environment variables – it replaces both the raw string and its JSON-escaped form with `[redacted]`.
+`Credentials.Session` remembers every value that the run loads, issues, or reveals. `Credentials.scrub()` replaces the raw string, its JSON-escaped form, and its Base64 form with `[redacted]`. `Progress.Redacted` applies it to every event and line, and `run_with_credentials()` applies it to the final error. This also covers a provider that repeats a value in a later read.
+
+`inherit_environment()` gets the unchanged secrets of a Lambda function from AWS, inside one update. The session never sees them, so `hide_inherited()` in `cloud.blood` removes them from the error of that update.
 
 A later provider call can repeat an earlier secret even when the new request contains no credentials. `Credentials.Session` remembers the raw, JSON-escaped and base64 forms of loaded credentials and issued tokens until the deployment ends. `Progress.Redacted` filters log lines and diagnostic messages before printing. `run_with_credentials` filters the final error before closing the session. Each watch pass starts with an empty list.
