@@ -119,9 +119,18 @@ import {
  * conditional on that exact read. `remove` exists only alongside a `node`:
  * a record that was never read cannot be removed safely.
  */
-export type ResourceStateSession =
+export type ResourceStateSession = {
+  /**
+   * False when a version up to 0.40 read the record, and this version
+   * continues its execution. That version can have finished the delete that
+   * follows, without the steps that guard a delete now. A step that runs late
+   * would then act on a record that has moved on.
+   */
+  guardsDeletes: boolean;
+} & (
   | { node: undefined; persist: PersistState; remove?: never }
-  | { node: StateNode; persist: PersistState; remove: RemoveState };
+  | { node: StateNode; persist: PersistState; remove: RemoveState }
+);
 
 type SnapshotRef = { current: ResourceSnapshot };
 
@@ -1268,9 +1277,10 @@ async function* markDeleting(
   resource: BaseResource,
   deleting = true,
 ) {
-  const { node } = session;
+  const { node, guardsDeletes } = session;
+  if (!guardsDeletes || !resource.read) return;
   // A refusal of this attempt cannot settle an earlier delete.
-  if (!resource.read || node.pendingDelete || isCreatingRecord(node)) return;
+  if (node.pendingDelete || isCreatingRecord(node)) return;
   yield* session.persist(
     {
       ...toPersistedState(node, node.dependsOn ?? []),
@@ -1983,17 +1993,21 @@ export async function* openStateSession(
   opts: DurableWorkflowOptions,
   resource: BaseResource,
 ): AsyncGenerator<any, ResourceStateSession, any> {
-  const snapshot = yield* step.run("persisted-record", () =>
-    opts.state.snapshot(resource.id),
-  );
+  const recorded: ResourceSnapshot & { guardsDeletes?: boolean } =
+    yield* step.run("persisted-record", async () => ({
+      ...(await opts.state.snapshot(resource.id)),
+      guardsDeletes: true,
+    }));
+  const { guardsDeletes = false, ...snapshot } = recorded;
   // Each write is made against `ref.current`, and moves it to the record
   // that the write left.
   const ref: SnapshotRef = { current: snapshot };
   const persist = persistResourceState(step, opts, resource, ref);
   const node = toStateNode(snapshot);
-  if (!node) return { node: undefined, persist };
+  if (!node) return { guardsDeletes, node: undefined, persist };
 
   return {
+    guardsDeletes,
     node,
     persist,
     remove: removeResourceState(step, opts, resource, ref),

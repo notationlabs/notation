@@ -391,8 +391,17 @@ See [Deployment holds](../core/recovery.md#deployment-holds) for how a run waits
 
 ## Upgrading Notation
 
-**Notation does not promise that one version can continue an execution that another version started.** A deploy's journal holds the steps of the version that ran it, and a newer version can name and order its steps differently. For example, 0.33 added a step that writes the record of a create before the read-back, and a 0.32 journal has no such step.
+**A worker on this version can continue a deploy or destroy that version 0.40 started.** Checks that this version added are left out for the work that the old version may already have done. The rest of the deploy gets them.
+
+An execution that can't continue ends in one of these ways. In each case, start a new execution, which works from the state that the old one left:
+
+| Outcome | Cause |
+| :--- | :--- |
+| `VersionConflict` or `DeploymentHoldLostError` | The old version had done a step that this version does in another way, or had released the hold |
+| `diverged`, from `@notation/durable` | The journal has steps that this version doesn't repeat, as in most journals from before 0.33. The error names the step. The hold can stay taken for up to 60 seconds |
+
+Continuing an execution of a newer version with an older one is not supported. Upgrade all workers of a deployment together, or route its executions to the upgraded ones. [Upgrade Outcomes](../internals/durable-execution.md#upgrade-outcomes) lists what was tested.
 
 `NodeDurableRuntime.run` never continues an earlier execution: it admits a new execution ID and delivers only that one. So `deployApp`, `destroyApp` and the CLI always start fresh after an upgrade, from the state that the old version left (see [Recovery](../core/recovery.md#upgrading-notation-after-an-interrupted-run)).
 
-If you run your own dispatcher, let workers finish their executions before upgrading, or route unfinished executions to workers running the version that started them. For shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before admitting new work.
+If you run your own dispatcher, redeliver unfinished executions with the new version before you admit new ones. For shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before admitting new work.

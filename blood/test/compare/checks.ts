@@ -263,6 +263,18 @@ function justifiedReplacement(
     ) {
       return true;
     }
+    // That replacement also deletes what blocks the delete.
+    const uses = first && [...first.keys, ...first.links];
+    if (
+      [...live].some(
+        ([name, target]) =>
+          uses?.includes(name) &&
+          types[first!.type]!.blocks.includes(target.type) &&
+          justifiedReplacement(world, step, stop, target.rid),
+      )
+    ) {
+      return true;
+    }
   }
   // After a refusal, deploy can restore a route against the old target.
   // Replacing that target on retry can force another replacement.

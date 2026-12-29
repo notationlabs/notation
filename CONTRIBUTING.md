@@ -169,6 +169,12 @@ counts for each seed. A job fails when a test fails, and also
 when no test that one of its `-t` filters matches passed, as Vitest skips the
 tests that `-t` does not match without failing.
 
+`upgrade/upgrade.test.ts` continues deploys that old releases started. A small
+part of it, `upgrade/resume.test.ts`, runs in `pok test run`. Run the slow test
+when you add, rename or move a step of a deploy, and record its journals again
+after each release (see
+[Upgrade Outcomes](docs/internals/durable-execution.md#upgrade-outcomes)).
+
 To run one slow file, pass the tag and its path to Vitest:
 
 ```

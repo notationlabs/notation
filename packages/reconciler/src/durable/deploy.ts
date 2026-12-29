@@ -33,7 +33,7 @@ import {
 import { withDeploymentHold } from "./deployment-hold";
 import { awsStage, holdAwsTarget } from "./aws-target";
 import { cleanup } from "./cleanup";
-import { apply } from "./apply";
+import { apply, type PlannedChanges } from "./apply";
 import { finishStateReads } from "./unfinished-read";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -45,14 +45,17 @@ export async function* deploy(
   assertDependenciesPresent(opts.resources);
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
-  const changes = yield* step.run("notation:validate", async () => {
-    const records = await opts.state.values();
-    await checkAwsStage(awsStage(opts, records), "deploy");
-    // Check the ID and hash before a class can refuse the replacement.
-    // A concurrent delete-first replacement can leave the ID absent here.
-    checkOverrides(opts, records);
-    return validateKnownParams(opts, records);
-  });
+  const changes: PlannedChanges | null = yield* step.run(
+    "notation:validate",
+    async () => {
+      const records = await opts.state.values();
+      await checkAwsStage(awsStage(opts, records), "deploy");
+      // Check the ID and hash before a class can refuse the replacement.
+      // A concurrent delete-first replacement can leave the ID absent here.
+      checkOverrides(opts, records);
+      return validateKnownParams(opts, records);
+    },
+  );
   yield* withDeploymentHold(step, opts, async function* (step) {
     yield* holdAwsTarget(step, opts, { operation: "deploy" });
     // Again inside the hold, so that a deploy that waited for another one

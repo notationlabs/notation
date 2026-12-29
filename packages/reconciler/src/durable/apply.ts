@@ -112,6 +112,9 @@ type ApplyOutcome =
 
 const done: ApplyOutcome = { status: "done" };
 
+/** The resources that validate found that deploy creates or replaces. */
+export type PlannedChanges = [id: string, change: "create" | ReplaceOrder][];
+
 /**
  * Creates, updates and replaces the resources in code, each as soon as the
  * resources it depends on are applied. A node whose operation fails does not
@@ -122,7 +125,13 @@ const done: ApplyOutcome = { status: "done" };
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
-  changes: [string, "create" | ReplaceOrder][],
+  /**
+   * Null when a version up to 0.40 validated the deploy, and this version
+   * continues it. That version can have finished the graph, and a finished
+   * graph takes no new steps. So the steps that this version added are left
+   * out, except where a node can tell that the old version did not reach it.
+   */
+  changes: PlannedChanges | null,
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
@@ -161,7 +170,7 @@ export async function* apply(
   }
   const recreated = new Set<string>();
   const consumers = new Set<string>();
-  for (const [id, order] of changes) {
+  for (const [id, order] of changes ?? []) {
     recreated.add(id);
     if (order !== "create") consumers.add(id);
     if (order !== "delete-first") continue;
@@ -284,7 +293,9 @@ export async function* apply(
       // in it. This tells the replay not to rotate a credential again.
       if (!opts.dryRun) {
         node("finished", [...handles.values()], async function* () {
-          yield* renewFailedConsumers(step, opts, graph, outcomes);
+          if (changes) {
+            yield* renewFailedConsumers(step, opts, graph, outcomes);
+          }
           return yield* step.run("notation:apply:finished", async () => {
             await opts.state.recordApplied(
               opts.executionId,
@@ -491,8 +502,14 @@ async function* decideNode(
     if (!deletesFirst(decided) || opts.dryRun) {
       return { status: "done", decided };
     }
-    // Drift or a resolved output can force a replacement during apply.
-    if (!options.recreated.has(resource.id) && options.cascade.length) {
+    // Drift or a resolved output can force a replacement during apply. If an
+    // older version decided this one, it can have deleted the cascade already.
+    if (
+      !options.recreated.has(resource.id) &&
+      options.cascade.length &&
+      decided.kind === "action" &&
+      decided.session.guardsDeletes
+    ) {
       const children = new Set(options.cascade.map(({ id }) => id));
       yield* checkReplacementSources(
         step.scope("replace:sources"),

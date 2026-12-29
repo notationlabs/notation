@@ -386,8 +386,13 @@ export async function* withDeploymentHold(
   const hold = yield* acquireDeploymentHold(step, opts);
   try {
     const guarded = guardStep(step, lease);
-    // The previous holder may have removed the last shared record.
-    if (opts.state.checkLocalCopy) {
+    // The previous holder may have removed the last shared record. An
+    // execution that an older version has taken past this point can't run a
+    // new step here, and has already read the shared records.
+    if (
+      opts.state.checkLocalCopy &&
+      (yield* step.patched("notation:check-local-copy"))
+    ) {
       yield* guarded.run(
         "notation:check-local-copy",
         opts.state.checkLocalCopy,
