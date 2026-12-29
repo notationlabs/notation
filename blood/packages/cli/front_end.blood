@@ -123,7 +123,7 @@ pub layer FrontEnd.TypeScript(move cli: str, move stage: Option<str>, mode: Buil
     }
 
     fn manifest() -> notation.Manifest fails { EngineError } {
-        let line = std.sync.Shared.with_mutex(program) { mut child => read_line(mut child)? }
+        let line = std.sync.Shared.with_mutex(program) { mut child => read_graph(mut child)? }
         let graph = std.json.Value.parse(line) catch {
             std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
         }
@@ -433,6 +433,18 @@ priv fn close_program(
         if (try (move child).close_exit()).is_err() {
             Progress.line("Could not wait for the TypeScript process to exit")
         }
+    }
+}
+
+/// An error in the declarations ends the program before it prints the graph.
+/// It has printed the error on stderr, so a second message would only hide it.
+priv fn read_graph(mut child: std.sys.IoChild) -> str fails { EngineError } {
+    match try read_line(mut child) {
+        .Ok(line) => line,
+        .Err(e) => {
+            let ended = child.wait_within(1_000_000_000) ?? .None
+            fail EngineError { message: if ended is .Some(.Code(_)) { "" } else { e.message.clone() } }
+        },
     }
 }
 

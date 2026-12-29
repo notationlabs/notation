@@ -86,6 +86,42 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
   },
 );
 
+describe.concurrent("an error in the declarations", () => {
+  test.each<Engine>(["blood", "typescript"])(
+    "is the last thing that the command prints on %s",
+    async (engine) => {
+      await using orders = await Orders.create();
+      const main = "apps/orders/infra/main.ts";
+      await orders.edit(
+        main,
+        'import "./billing.ts";',
+        'import "./billing.ts";\nif (Date.now()) throw new Error("No billing");',
+      );
+      for (const command of ["plan", "deploy"]) {
+        const { code, stderr } = await orders.run(engine, [command]);
+        expect(code).toBe(1);
+        expect(stderr.trimEnd()).toMatch(
+          /Error: No billing\n\s+at .*main\.ts:\d+:\d+\)?$/,
+        );
+      }
+    },
+  );
+
+  test("still has a message if the app's process is killed", async () => {
+    await using orders = await Orders.create();
+    await orders.edit(
+      "apps/orders/infra/main.ts",
+      'import "./billing.ts";',
+      'import "./billing.ts";\nprocess.kill(process.pid, "SIGKILL");',
+    );
+    const { code, stderr } = await orders.run("blood", ["plan"]);
+    expect(code).toBe(1);
+    expect(stderr).toContain(
+      "node_modules/.bin/notation ended without a reply",
+    );
+  });
+});
+
 describe.concurrent("a class that changes a built-in type", () => {
   const custom = `class Mail extends queues.Queue {
   get rejectChange() {

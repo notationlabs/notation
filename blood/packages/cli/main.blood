@@ -714,7 +714,9 @@ pub fn main() -> u8 needs {
             status
         },
         EngineError { message, .. } => {
-            std.sys.Stdio.eprintln(message)
+            if !message.is_empty() {
+                std.sys.Stdio.eprintln(message)
+            }
             1
         },
     }

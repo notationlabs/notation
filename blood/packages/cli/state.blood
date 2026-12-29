@@ -117,6 +117,7 @@ pub shareable service State {
 }
 
 pub struct EngineError {
+    /// Empty if the TypeScript CLI ended the command and has printed why.
     pub message: str
     /// Losing the state store stops every branch of a deployment.
     pub stop: bool = false
