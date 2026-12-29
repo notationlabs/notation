@@ -39,14 +39,18 @@ priv struct Place {
 priv struct AwsCheck {
     priv deployment: str
     priv operation: AwsOperation
-    /// The records of the stage. Those of other providers are ignored.
-    priv records: Vec<Record>
-    /// What an earlier deploy saved. It counts only for the AWS records.
-    priv saved: Option<AwsTarget> = .None
-    /// The account is empty until AWS has been asked for it.
-    priv current: Place
-    /// What the user passed as `--confirm-target`.
-    priv confirmed: str = ""
+    priv home: str
+    priv confirmed: str
+}
+
+priv struct Locations {
+    priv located: Vec<Located>
+    priv places: Vec<Place>
+    priv regional: bool
+    priv split: bool
+    priv missing: Vec<str>
+    priv unfinished: Vec<str>
+    priv unknown: Vec<str>
 }
 
 priv struct Located {
@@ -84,96 +88,6 @@ priv fn aws_type(kind: str) -> Option<AwsType> {
 
 priv fn is_aws(kind: str) -> bool { aws_type(kind).is_some() }
 
-/// Fails unless the AWS records of a stage are at the current target.
-///
-/// A record is where its own ARN or queue URL says, and otherwise at the saved
-/// target. When a record has neither, the other records of the stage say where
-/// it is. When they can't either, the user has to confirm the target.
-///
-/// A stage whose records are in several places can only be destroyed, one place
-/// at a time. The result has the IDs of the records that destroy must then
-/// keep.
-priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
-    let current = check.current.clone()
-    if !current.account_id.is_empty() { check_confirmed(check)? }
-
-    let confirmed: Option<AwsTarget> = .None
-    if !current.account_id.is_empty() && !check.confirmed.is_empty() {
-        confirmed = .Some(AwsTarget { account_id: current.account_id.clone(), home: current.home.clone() })
-    }
-    let located = locate(check.records, check.saved, confirmed)?
-    // The old instance must be located before we can delete its replacement.
-    let missing = ["${record.id} (retired)" for record in located
-        if !record.places.is_empty() && record.retired.any({ at => at.is_none() })]
-    if !missing.is_empty() {
-        if current.account_id.is_empty() { return AwsStage {} }
-        fail unknown_target(check, missing)
-    }
-    let places: Vec<Place> = []
-    for record in located { places.append_cloned(record.places) }
-    let regions = distinct([place.text() for place in places if !place.home.is_empty()])
-    let accounts = distinct([place.account_id.clone() for place in places])
-    let split = regions.len() > 1 || accounts.len() > 1
-
-    let elsewhere = [place.clone() for place in places if !place.is_at(current)]
-    if !elsewhere.is_empty() && !split {
-        let regional = elsewhere.find({ place => !place.home.is_empty() })
-        fail wrong_target(check, regional ?? elsewhere[0].clone())
-    }
-    // A legacy create can have happened in a different region from both
-    // its predecessor and its siblings. Keep it until the user confirms.
-    let unfinished = [record.id.clone() for record in located
-        if record.current.is_none() && (!record.places.is_empty() || (!regions.is_empty() && record.unfinished))]
-    let partial = check.operation == .Destroy && !unfinished.is_empty() && check.confirmed.is_empty()
-    let unknown = [
-        record.id.clone() for record in located
-        if record.places.is_empty()
-            && (if record.global { accounts.len() != 1 } else { split || regions.is_empty() })
-    ]
-    let stage = AwsStage {}
-    if split || partial {
-        stage = select_destroy(check, located, !regions.is_empty(), split, if partial { unfinished.clone() } else { [] }, unknown)?
-    }
-    if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
-        fail unknown_target(check, unknown)
-    }
-    if check.operation != .Destroy && !unfinished.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
-        fail unknown_target(check, unfinished)
-    }
-    stage
-}
-
-priv fn select_destroy(
-    check: AwsCheck, located: Vec<Located>, regional: bool, split: bool, unfinished: Vec<str>, unknown: Vec<str>,
-) -> AwsStage fails { TargetError } {
-    let stage = AwsStage {}
-    for record in check.records { stage.keep.insert(record.id.clone(), []) }
-    let progress = false
-    if check.operation == .Destroy {
-        for record in located {
-            // Leave IAM until regional cleanup is done.
-            if !unfinished.contains(record.id) && record.is_here(check.current, !regional) {
-                let _ = stage.keep.remove(record.id)
-                progress = true
-                continue
-            }
-            // Remove old copies first so the replacement keeps its recovery status.
-            if record.current is .Some(at) && at.is_at(check.current) { continue }
-            let indexes: Vec<u64> = []
-            for i in 0..record.retired.len() {
-                if record.retired[i] is .Some(old) && old.is_at(check.current) { indexes.push(i) }
-            }
-            if !indexes.is_empty() {
-                stage.keep.insert(record.id.clone(), move indexes)
-                progress = true
-            }
-        }
-    }
-    if split && !progress { fail split_stage(check, located) }
-    for id in unknown { let _ = stage.keep.remove(id) }
-    stage
-}
-
 priv struct AwsStage {
     /// Each kept record lists the retired indexes that destroy may still delete.
     priv keep: Map<str, Vec<u64>> = Map.new()
@@ -181,9 +95,6 @@ priv struct AwsStage {
     priv save: Option<AwsTarget> = .None
 }
 
-/// Checks a stage with `check_aws_target` against the current region, and then
-/// against the current account, which takes a request to AWS. A stage without
-/// AWS needs neither. The fake cloud has no region to check.
 priv fn check_aws_stage(
     records: Vec<Record>, wanted: notation.Manifest, operation: AwsOperation, confirmed: str,
 ) -> AwsStage needs { Cloud, State } fails { EngineError, TargetError } {
@@ -194,24 +105,127 @@ priv fn check_aws_stage(
     // A first deploy must know that the coordinator supports target writes,
     // even though it can ignore the previous contents of an empty stage.
     let saved = State.aws_target()?
+    if !recorded { saved = .None }
     let check = AwsCheck {
-        deployment: "${wanted.app}:${wanted.stage}", operation, records: records.clone(),
-        // Without a record, no resource depends on the saved target. The first
-        // deploy can have failed in the wrong region.
-        saved: if recorded { saved } else { .None },
-        current: Place { account_id: "", home }, confirmed: confirmed.clone(),
+        deployment: "${wanted.app}:${wanted.stage}", operation, home: home.clone(), confirmed: confirmed.clone(),
     }
-    if !check.current.home.is_empty() { let _ = check_aws_target(check)? }
-    check.current.account_id = Cloud.aws_account() catch {
+    let locations = locate_stage(records, saved)?
+    if !home.is_empty() { check_local(check, records, locations)? }
+    let account_id = Cloud.aws_account() catch {
         fault => fail EngineError { message: "Notation could not ask AWS which account the credentials belong to. ${fault.message()}" },
     }
-    let stage = check_aws_target(check)?
-    let target = AwsTarget { account_id: check.current.account_id.clone(), home: check.current.home.clone() }
-    let is_saved = check.saved == .Some(target.clone())
+    let target = AwsTarget { account_id, home }
+    let stage = check_account(check, records, move locations, target)?
+    let is_saved = saved == .Some(target.clone())
     // After a partial destroy, only foreign ARNs may remain beside a
     // confirmed record. Remember its location before removing any evidence.
-    let bind = stage.keep.is_empty() || (check.saved.is_none() && !confirmed.is_empty())
+    let bind = stage.keep.is_empty() || (saved.is_none() && !confirmed.is_empty())
     if bind && !is_saved { stage.save = .Some(target) }
+    stage
+}
+
+priv fn locate_stage(
+    records: Vec<Record>, saved: Option<AwsTarget>, confirmed: Option<AwsTarget> = .None,
+) -> Locations fails { TargetError } {
+    let located = locate(records, saved, confirmed)?
+    let places: Vec<Place> = []
+    for record in located { places.append_cloned(record.places) }
+    let regions = distinct([place.home.clone() for place in places if !place.home.is_empty()])
+    let accounts = distinct([place.account_id.clone() for place in places])
+    let split = regions.len() > 1 || accounts.len() > 1
+    let regional = !regions.is_empty()
+    let missing = ["${record.id} (retired)" for record in located
+        if !record.places.is_empty() && record.retired.any({ at => at.is_none() })]
+    // An interrupted create can be elsewhere even when its siblings agree.
+    let unfinished = [record.id.clone() for record in located
+        if record.current.is_none() && (!record.places.is_empty() || (regional && record.unfinished))]
+    let unknown = [record.id.clone() for record in located
+        if record.places.is_empty() && (if record.global { accounts.len() != 1 } else { split || !regional })]
+    Locations { located: move located, places: move places, split, regional, missing, unfinished, unknown }
+}
+
+priv fn check_local(check: AwsCheck, records: Vec<Record>, locations: Locations) fails { TargetError } {
+    // Confirming a retired copy can turn a wrong region into a split stage.
+    if !locations.missing.is_empty() { return }
+    if locations.split {
+        let _ = select_destroy(check, records, locations, check.home, { place => place.in_region(check.home) })?
+        return
+    }
+    let elsewhere = [place.clone() for place in locations.places if !place.in_region(check.home)]
+    if !elsewhere.is_empty() {
+        let regional = elsewhere.find({ place => !place.home.is_empty() })
+        fail wrong_region(check, regional ?? elsewhere[0].clone())
+    }
+}
+
+priv fn check_account(
+    check: AwsCheck, records: Vec<Record>, move locations: Locations, current: AwsTarget,
+) -> AwsStage fails { TargetError } {
+    let target = "${current.account_id}/${current.home}"
+    let confirmed = !check.confirmed.is_empty()
+    if confirmed && check.confirmed != target {
+        fail TargetError {
+            message: "--confirm-target is ${check.confirmed}, but the current AWS target is $target. Notation has changed nothing.",
+        }
+    }
+    if confirmed && locations.located.any({ record => record.retired.any({ old => old.is_none() }) }) {
+        locations = locate_stage(records, .None, .Some(current.clone()))?
+        if !locations.split { check_local(check, records, locations)? }
+    }
+    if !locations.missing.is_empty() { fail unknown_target(check, target, locations.missing) }
+    if !locations.split {
+        let elsewhere = [place.clone() for place in locations.places if place.account_id != current.account_id]
+        if !elsewhere.is_empty() {
+            let regional = elsewhere.find({ place => !place.home.is_empty() })
+            fail wrong_account(check, regional ?? elsewhere[0].clone(), current.account_id)
+        }
+    }
+    let partial = check.operation == .Destroy && !locations.unfinished.is_empty() && !confirmed
+    let stage = AwsStage {}
+    if locations.split || partial {
+        stage = select_destroy(check, records, locations, target, { place =>
+            place.in_region(current.home) && place.account_id == current.account_id
+        })?
+    }
+    if !confirmed {
+        if !locations.unknown.is_empty() { fail unknown_target(check, target, locations.unknown) }
+        if check.operation != .Destroy && !locations.unfinished.is_empty() {
+            fail unknown_target(check, target, locations.unfinished)
+        }
+    }
+    stage
+}
+
+priv fn select_destroy(
+    check: AwsCheck, records: Vec<Record>, locations: Locations, target: str, here: Place -> bool,
+) -> AwsStage fails { TargetError } {
+    if check.operation != .Destroy { fail split_stage(check, target, locations.located) }
+    let stage = AwsStage {}
+    for record in records { stage.keep.insert(record.id.clone(), []) }
+    let progress = false
+    for record in locations.located {
+        // Leave IAM until regional cleanup is done.
+        let pending = check.confirmed.is_empty() && locations.unfinished.contains(record.id)
+        if !pending && !(record.global && locations.regional) && !record.places.is_empty() && record.places.all(here) {
+            let _ = stage.keep.remove(record.id)
+            progress = true
+            continue
+        }
+        // Remove old copies first so the replacement keeps its recovery status.
+        if record.current is .Some(at) && here(at) { continue }
+        let indexes: Vec<u64> = []
+        for i in 0..record.retired.len() {
+            if record.retired[i] is .Some(old) && here(old) { indexes.push(i) }
+        }
+        if !indexes.is_empty() {
+            stage.keep.insert(record.id.clone(), move indexes)
+            progress = true
+        }
+    }
+    if locations.split && !progress { fail split_stage(check, target, locations.located) }
+    if !check.confirmed.is_empty() {
+        for id in locations.unknown { let _ = stage.keep.remove(id) }
+    }
     stage
 }
 
@@ -308,22 +322,13 @@ priv fn is_account_id(text: str) -> bool {
     true
 }
 
-priv fn Place.is_at(place: Place, current: Place) -> bool {
-    (place.partition.is_empty() || place.partition == notation.aws.partition(current.home))
-        && (place.home.is_empty() || place.home == current.home)
-        && (current.account_id.is_empty() || place.account_id == current.account_id)
+priv fn Place.in_region(place: Place, home: str) -> bool {
+    (place.partition.is_empty() || place.partition == notation.aws.partition(home))
+        && (place.home.is_empty() || place.home == home)
 }
 
 priv fn Place.text(place: Place) -> str {
-    if place.account_id.is_empty() { return place.home.clone() }
     if place.home.is_empty() { place.account_id.clone() } else { "${place.account_id}/${place.home}" }
-}
-
-/// Whether destroy can delete every instance of the record from here.
-/// Leave IAM for last, even when roles in several accounts remain.
-priv fn Located.is_here(record: Located, current: Place, only_global: bool) -> bool {
-    !record.places.is_empty()
-        && !record.places.any({ place => (!only_global && place.home.is_empty()) || !place.is_at(current) })
 }
 
 priv fn distinct(names: Vec<str>) -> Vec<str> {
@@ -334,33 +339,25 @@ priv fn distinct(names: Vec<str>) -> Vec<str> {
     out
 }
 
-priv fn check_confirmed(check: AwsCheck) fails { TargetError } {
-    let target = check.current.text()
-    if !check.confirmed.is_empty() && check.confirmed != target {
-        fail TargetError {
-            message: "--confirm-target is ${check.confirmed}, but the current AWS target is $target. Notation has changed nothing.",
-        }
+priv fn wrong_region(check: AwsCheck, place: Place) -> TargetError {
+    if !place.partition.is_empty() && place.partition != notation.aws.partition(check.home) {
+        return TargetError { message: "${check.deployment} uses AWS partition ${place.partition}, but AWS_REGION is ${check.home}. Use credentials and a region in ${place.partition}." }
+    }
+    TargetError {
+        message: "${check.deployment} is deployed to AWS account ${place.account_id} in ${place.home}, but AWS_REGION is ${check.home}. Notation has changed nothing. Set AWS_REGION to ${place.home} and run the command again.",
     }
 }
 
-priv fn wrong_target(check: AwsCheck, place: Place) -> TargetError {
-    if !place.partition.is_empty() && place.partition != notation.aws.partition(check.current.home) {
-        return TargetError { message: "${check.deployment} uses AWS partition ${place.partition}, but AWS_REGION is ${check.current.home}. Use credentials and a region in ${place.partition}." }
-    }
+priv fn wrong_account(check: AwsCheck, place: Place, account_id: str) -> TargetError {
     let at = if place.home.is_empty() { "" } else { " in ${place.home}" }
-    let deployed = "${check.deployment} is deployed to AWS account ${place.account_id}$at"
-    let current = check.current.clone()
-    let message = if !place.home.is_empty() && place.home != current.home {
-        "$deployed, but AWS_REGION is ${current.home}. Notation has changed nothing. Set AWS_REGION to ${place.home} and run the command again."
-    } else {
-        "$deployed, but the current AWS credentials belong to account ${current.account_id}. Notation has changed nothing. Use credentials for account ${place.account_id} and run the command again."
+    TargetError {
+        message: "${check.deployment} is deployed to AWS account ${place.account_id}$at, but the current AWS credentials belong to account $account_id. Notation has changed nothing. Use credentials for account ${place.account_id} and run the command again.",
     }
-    TargetError { message }
 }
 
-priv fn split_stage(check: AwsCheck, located: Vec<Located>) -> TargetError {
+priv fn split_stage(check: AwsCheck, target: str, located: Vec<Located>) -> TargetError {
     let problem = match check.operation {
-        .Destroy => "None of them can be deleted from ${check.current.text()}. Run notation destroy in each listed account and region, starting with retired instances.",
+        .Destroy => "None of them can be deleted from $target. Run notation destroy in each listed account and region, starting with retired instances.",
         operation => "Notation can't ${if operation == .Plan { "plan" } else { "deploy" }} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again.",
     }
     TargetError {
@@ -368,11 +365,10 @@ priv fn split_stage(check: AwsCheck, located: Vec<Located>) -> TargetError {
     }
 }
 
-priv fn unknown_target(check: AwsCheck, ids: Vec<str>) -> TargetError {
-    let target = check.current.text()
+priv fn unknown_target(check: AwsCheck, target: str, ids: Vec<str>) -> TargetError {
     TargetError {
         message: "Notation can't tell which AWS account and region these resources of ${check.deployment} are in: ${std.text.join(ids, ", ")}.\nThe current target is $target. If they are in another place, a deploy or destroy from here leaves them behind.\nIf all of them are there, run the command again with --confirm-target $target.",
-        confirm: target,
+        confirm: target.clone(),
     }
 }
 

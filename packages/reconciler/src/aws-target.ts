@@ -72,151 +72,15 @@ export class AwsTargetError extends Error {
   }
 }
 
-export type AwsTargetCheck = {
+type AwsCheck = {
   deploymentId: string;
   operation: AwsOperation;
-  /** The records of the stage. Those of other providers are ignored. */
-  records: StateNode[];
-  /** What an earlier deploy saved. It counts only for the AWS records. */
-  saved?: AwsTarget;
-  /** The account is left out until AWS has been asked for it. */
-  current: { region: string; accountId?: string };
-  /** What the user passed as `--confirm-target`. */
+  region: string;
   confirmed?: string;
 };
 
 /** Each kept record lists the retired indexes that destroy may still delete. */
 export type AwsSelection = { keep: Record<string, number[]> };
-
-/**
- * Throws unless the AWS records of a stage are at the current target.
- *
- * A record is where its own ARN or queue URL says, and otherwise at the saved
- * target. When a record has neither, the other records of the stage say where
- * it is. When they can't either, the user has to confirm the target.
- *
- * A stage whose records are in several places can only be destroyed, one
- * place at a time. The result has the IDs of the records that destroy must
- * then keep.
- */
-export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
-  const { records, current, operation } = check;
-  const aws = records.filter(({ type }) => isAwsType(type));
-  if (current.accountId !== undefined) assertConfirmedTarget(check);
-
-  const confirmed =
-    current.accountId && check.confirmed
-      ? { region: current.region, accountId: current.accountId }
-      : undefined;
-  const located = aws.map((node) => locate(node, check.saved, confirmed));
-  // The old instance must be located before we can delete its replacement.
-  const missing = located.filter(
-    ({ retired, places }) => places.length && retired.includes(undefined),
-  );
-  if (missing.length) {
-    if (!current.accountId) return { keep: {} };
-    throw unknownTarget(
-      check,
-      missing.map(({ id }) => ({ id: id + " (retired)" })),
-    );
-  }
-  const placesById = new Map(located.map(({ id, places }) => [id, places]));
-  const places = [...placesById.values()].flat();
-  const regions = new Set(places.filter(({ region }) => region).map(format));
-  const accounts = new Set(places.map(({ accountId }) => accountId));
-  const split = regions.size > 1 || accounts.size > 1;
-
-  const elsewhere = places.filter((place) => !isAt(place, current));
-  if (elsewhere.length > 0 && !split) {
-    const regional = elsewhere.find(({ region }) => region);
-    throw wrongTarget(check, regional ?? elsewhere[0]!);
-  }
-  // A legacy create can have happened in a different region from both
-  // its predecessor and its siblings. Keep it until the user confirms.
-  const unfinished = located.filter(
-    (record) =>
-      !record.current &&
-      (record.places.length || (regions.size && record.unfinished)),
-  );
-  const partial =
-    operation === "destroy" && unfinished.length > 0 && !check.confirmed;
-  const unknown = located.filter(({ places, global }) => {
-    if (places.length > 0) return false;
-    if (global) return accounts.size !== 1;
-    return split || regions.size === 0;
-  });
-  const selection =
-    split || partial
-      ? selectDestroy(
-          check,
-          located,
-          regions.size > 0,
-          split,
-          partial ? unfinished : [],
-          unknown,
-        )
-      : { keep: {} };
-  if (unknown.length > 0 && current.accountId && !check.confirmed) {
-    throw unknownTarget(check, unknown);
-  }
-  if (
-    operation !== "destroy" &&
-    unfinished.length &&
-    current.accountId &&
-    !check.confirmed
-  ) {
-    throw unknownTarget(check, unfinished);
-  }
-  return selection;
-}
-
-type Located = ReturnType<typeof locate>;
-
-function selectDestroy(
-  check: AwsTargetCheck,
-  located: Located[],
-  regional: boolean,
-  split: boolean,
-  unfinished: Located[],
-  unknown: Located[],
-): AwsSelection {
-  const { current, records } = check;
-  const keep = new Map<string, number[]>(records.map(({ id }) => [id, []]));
-  let progress = false;
-  if (check.operation === "destroy") {
-    for (const record of located) {
-      const { id, places } = record;
-      // Leave IAM until regional cleanup is done.
-      if (
-        places.length &&
-        !(record.global && regional) &&
-        !unfinished.includes(record) &&
-        places.every((at) => isAt(at, current))
-      ) {
-        keep.delete(id);
-        progress = true;
-        continue;
-      }
-      // Remove old copies first so the replacement keeps its recovery status.
-      if (record.current && isAt(record.current, current)) continue;
-      const indexes = record.retired.flatMap((old, index) =>
-        old && isAt(old, current) ? [index] : [],
-      );
-      if (indexes.length) {
-        keep.set(id, indexes);
-        progress = true;
-      }
-    }
-  }
-  if (!progress && split) {
-    throw splitStage(
-      check,
-      new Map(located.map(({ id, places }) => [id, places])),
-    );
-  }
-  for (const { id } of unknown) keep.delete(id);
-  return { keep: Object.fromEntries(keep) };
-}
 
 export type AwsStageOptions = {
   deploymentId: string;
@@ -232,13 +96,7 @@ export type SavedTargetBackend = Pick<StateBackend, "values"> & {
   awsTarget?(): Promise<AwsTarget | undefined>;
 };
 
-/**
- * Checks a stage with `checkAwsTarget` against the current region, and then
- * against the current account, which takes a request to AWS. A stage without
- * AWS needs neither.
- *
- * `save` is the target to save before a change, if it isn't saved yet.
- */
+/** Returns the target to save before a change, if it isn't saved yet. */
 export async function checkAwsStage(
   opts: AwsStageOptions,
   operation: AwsOperation,
@@ -259,15 +117,170 @@ export async function checkAwsStage(
   // Without a record, no resource depends on the saved target. The first
   // deploy can have failed in the wrong region.
   const saved = recorded ? await opts.state.awsTarget?.() : undefined;
-  const check = { deploymentId, operation, records, saved, confirmed };
-  checkAwsTarget({ ...check, current: { region } });
+  const check = { deploymentId, operation, region, confirmed };
+  const locations = locateStage(records, saved);
+  checkLocal(check, locations);
   const current = { accountId: await session.accountId(), region };
-  const selection = checkAwsTarget({ ...check, current });
+  const selection = checkAccount(check, locations, current);
   const isSaved = saved && format(saved) === format(current);
   // A failed partial destroy can leave a confirmed record beside only
   // foreign ARNs. Remember its location before removing any evidence.
   const bind = !Object.keys(selection.keep).length || (!saved && confirmed);
   return { ...selection, save: bind && !isSaved ? current : null };
+}
+
+type Locations = ReturnType<typeof locateStage>;
+
+function locateStage(
+  records: StateNode[],
+  saved?: AwsTarget,
+  confirmed?: AwsTarget,
+) {
+  const located = records
+    .filter(({ type }) => isAwsType(type))
+    .map((node) => locate(node, saved, confirmed));
+  const places = located.flatMap((record) => record.places);
+  const regions = new Set(
+    places.flatMap((place) => (place.region ? [place.region] : [])),
+  );
+  const accounts = new Set(places.map((place) => place.accountId));
+  const split = regions.size > 1 || accounts.size > 1;
+  const regional = regions.size > 0;
+  const missing = located
+    .filter(
+      (record) => record.places.length && record.retired.includes(undefined),
+    )
+    .map((record) => record.id + " (retired)");
+  // An interrupted create can be elsewhere even when its siblings agree.
+  const unfinished = located
+    .filter(
+      (record) =>
+        !record.current &&
+        (record.places.length || (regional && record.unfinished)),
+    )
+    .map((record) => record.id);
+  const unknown = located
+    .filter(
+      (record) =>
+        !record.places.length &&
+        (record.global ? accounts.size !== 1 : split || !regional),
+    )
+    .map((record) => record.id);
+  return {
+    records,
+    saved,
+    located,
+    places,
+    split,
+    regional,
+    missing,
+    unfinished,
+    unknown,
+  };
+}
+
+function checkLocal(check: AwsCheck, locations: Locations) {
+  // Confirming a retired copy can turn a wrong region into a split stage.
+  if (locations.missing.length) return;
+  const { region } = check;
+  if (locations.split) {
+    selectDestroy(check, locations, region, (place) => inRegion(place, region));
+    return;
+  }
+  const elsewhere = locations.places.filter(
+    (place) => !inRegion(place, region),
+  );
+  const wrong = elsewhere.find((place) => place.region) ?? elsewhere[0];
+  if (wrong) throw wrongRegion(check, wrong);
+}
+
+function checkAccount(
+  check: AwsCheck,
+  locations: Locations,
+  current: AwsTarget,
+): AwsSelection {
+  const { confirmed, operation } = check;
+  const target = format(current);
+  if (confirmed && confirmed !== target) {
+    throw new AwsTargetError(
+      `--confirm-target is ${confirmed}, but the current AWS target is ${target}. Notation has changed nothing.`,
+    );
+  }
+  if (
+    confirmed &&
+    locations.located.some((record) => record.retired.includes(undefined))
+  ) {
+    locations = locateStage(locations.records, locations.saved, current);
+    if (!locations.split) checkLocal(check, locations);
+  }
+  const { missing, split, places, unknown, unfinished } = locations;
+  if (missing.length) throw unknownTarget(check, target, missing);
+  if (!split) {
+    const elsewhere = places.filter(
+      (place) => place.accountId !== current.accountId,
+    );
+    const wrong = elsewhere.find((place) => place.region) ?? elsewhere[0];
+    if (wrong) throw wrongAccount(check, wrong, current.accountId);
+  }
+  const partial = operation === "destroy" && unfinished.length && !confirmed;
+  const selection =
+    split || partial
+      ? selectDestroy(
+          check,
+          locations,
+          target,
+          (place) =>
+            inRegion(place, current.region) &&
+            place.accountId === current.accountId,
+        )
+      : { keep: {} };
+  if (!confirmed) {
+    if (unknown.length) throw unknownTarget(check, target, unknown);
+    if (operation !== "destroy" && unfinished.length) {
+      throw unknownTarget(check, target, unfinished);
+    }
+  }
+  return selection;
+}
+
+function selectDestroy(
+  check: AwsCheck,
+  locations: Locations,
+  target: string,
+  here: (place: Place) => boolean,
+): AwsSelection {
+  const { records, located, regional, split, unknown, unfinished } = locations;
+  if (check.operation !== "destroy") throw splitStage(check, target, located);
+  const keep = new Map<string, number[]>(records.map(({ id }) => [id, []]));
+  let progress = false;
+  for (const record of located) {
+    // Leave IAM until regional cleanup is done.
+    const pending = !check.confirmed && unfinished.includes(record.id);
+    if (
+      !pending &&
+      !(record.global && regional) &&
+      record.places.length &&
+      record.places.every(here)
+    ) {
+      keep.delete(record.id);
+      progress = true;
+      continue;
+    }
+    // Remove old copies first so the replacement keeps its recovery status.
+    if (record.current && here(record.current)) continue;
+    const indexes = record.retired.flatMap((old, index) =>
+      old && here(old) ? [index] : [],
+    );
+    if (indexes.length) {
+      keep.set(record.id, indexes);
+      progress = true;
+    }
+  }
+  if (split && !progress) throw splitStage(check, target, located);
+  if (check.confirmed) {
+    for (const id of unknown) keep.delete(id);
+  }
+  return { keep: Object.fromEntries(keep) };
 }
 
 /** The error of a destroy that deleted one place of a split stage. */
@@ -276,18 +289,14 @@ export function keptElsewhere(
   kept: StateNode[],
   saved: AwsTarget | undefined,
 ) {
-  const placesById = new Map(
-    kept
-      .filter(({ type }) => isAwsType(type))
-      .map((node) => [node.id, locate(node, saved).places]),
-  );
-  if ([...placesById.values()].some((places) => !places.length)) {
+  const { located } = locateStage(kept, saved);
+  if (located.some((record) => !record.places.length)) {
     return new AwsTargetError(
-      `Check the location of the remaining AWS resources of ${deploymentId} before running destroy again.\n${listPlaces(placesById)}`,
+      `Check the location of the remaining AWS resources of ${deploymentId} before running destroy again.\n${listPlaces(located)}`,
     );
   }
   return new AwsTargetError(
-    `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(placesById)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
+    `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(located)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
   );
 }
 
@@ -383,64 +392,65 @@ function isGlobal(type: string): boolean {
   return AWS_TYPES[type]?.global === true;
 }
 
-function isAt(place: Place, current: AwsTargetCheck["current"]): boolean {
+function inRegion(place: Place, region: string) {
   return (
-    (!place.partition || place.partition === awsPartition(current.region)) &&
-    (!place.region || place.region === current.region) &&
-    (!current.accountId || place.accountId === current.accountId)
+    (!place.partition || place.partition === awsPartition(region)) &&
+    (!place.region || place.region === region)
   );
 }
 
-function format({ accountId, region }: Partial<AwsTarget>): string {
-  return [accountId, region].filter(Boolean).join("/");
+function format({ accountId, region }: Place) {
+  return region ? `${accountId}/${region}` : accountId;
 }
 
-function assertConfirmedTarget({ confirmed, current }: AwsTargetCheck) {
-  if (!confirmed || confirmed === format(current)) return;
-  throw new AwsTargetError(
-    `--confirm-target is ${confirmed}, but the current AWS target is ${format(current)}. Notation has changed nothing.`,
-  );
-}
-
-function wrongTarget(check: AwsTargetCheck, place: Place) {
-  const { deploymentId, current } = check;
-  if (place.partition && place.partition !== awsPartition(current.region)) {
+function wrongRegion({ deploymentId, region }: AwsCheck, place: Place) {
+  if (place.partition && place.partition !== awsPartition(region)) {
     return new AwsTargetError(
-      `${deploymentId} uses AWS partition ${place.partition}, but AWS_REGION is ${current.region}. Use credentials and a region in ${place.partition}.`,
+      `${deploymentId} uses AWS partition ${place.partition}, but AWS_REGION is ${region}. Use credentials and a region in ${place.partition}.`,
     );
   }
-  const wrongRegion = place.region && place.region !== current.region;
-  const deployed = `${deploymentId} is deployed to AWS account ${place.accountId}${place.region ? ` in ${place.region}` : ""}`;
   return new AwsTargetError(
-    wrongRegion
-      ? `${deployed}, but AWS_REGION is ${current.region}. Notation has changed nothing. Set AWS_REGION to ${place.region} and run the command again.`
-      : `${deployed}, but the current AWS credentials belong to account ${current.accountId}. Notation has changed nothing. Use credentials for account ${place.accountId} and run the command again.`,
+    `${deploymentId} is deployed to AWS account ${place.accountId} in ${place.region}, but AWS_REGION is ${region}. Notation has changed nothing. Set AWS_REGION to ${place.region} and run the command again.`,
   );
 }
 
-function splitStage(check: AwsTargetCheck, placesById: Map<string, Place[]>) {
-  const { deploymentId, operation, current } = check;
+function wrongAccount(
+  { deploymentId }: AwsCheck,
+  place: Place,
+  accountId: string,
+) {
+  const at = place.region ? ` in ${place.region}` : "";
+  return new AwsTargetError(
+    `${deploymentId} is deployed to AWS account ${place.accountId}${at}, but the current AWS credentials belong to account ${accountId}. Notation has changed nothing. Use credentials for account ${place.accountId} and run the command again.`,
+  );
+}
+
+type Located = ReturnType<typeof locate>;
+
+function splitStage(
+  { deploymentId, operation }: AwsCheck,
+  target: string,
+  located: Located[],
+) {
   const problem =
     operation === "destroy"
-      ? `None of them can be deleted from ${format(current)}. Run notation destroy in each listed account and region, starting with retired instances.`
+      ? `None of them can be deleted from ${target}. Run notation destroy in each listed account and region, starting with retired instances.`
       : `Notation can't ${operation} it. Run notation destroy in each listed account and region, starting with retired instances, and then deploy again.`;
   return new AwsTargetError(
-    `${deploymentId} has AWS resources in more than one place.\n${listPlaces(placesById)}\n${problem} Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
+    `${deploymentId} has AWS resources in more than one place.\n${listPlaces(located)}\n${problem} Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
   );
 }
 
-function unknownTarget(check: AwsTargetCheck, unknown: { id: string }[]) {
-  const target = format(check.current);
-  const ids = unknown.map(({ id }) => id).join(", ");
+function unknownTarget(check: AwsCheck, target: string, ids: string[]) {
   return new AwsTargetError(
-    `Notation can't tell which AWS account and region these resources of ${check.deploymentId} are in: ${ids}.\nThe current target is ${target}. If they are in another place, a deploy or destroy from here leaves them behind.\nIf all of them are there, run the command again with --confirm-target ${target}.`,
+    `Notation can't tell which AWS account and region these resources of ${check.deploymentId} are in: ${ids.join(", ")}.\nThe current target is ${target}. If they are in another place, a deploy or destroy from here leaves them behind.\nIf all of them are there, run the command again with --confirm-target ${target}.`,
     { confirm: target },
   );
 }
 
-function listPlaces(placesById: Map<string, Place[]>): string {
+function listPlaces(located: Located[]): string {
   const idsByPlace = new Map<string, string[]>();
-  for (const [id, places] of placesById) {
+  for (const { id, places } of located) {
     const names = places.length > 0 ? places.map(format) : ["unknown"];
     for (const name of new Set(names)) {
       idsByPlace.set(name, [...(idsByPlace.get(name) ?? []), id]);

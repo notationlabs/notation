@@ -105,8 +105,7 @@ pub shareable service State {
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
-    /// The AWS account and region that the last deploy saved. See
-    /// `check_aws_target`.
+    /// The saved location for AWS instances without an ARN or queue URL.
     fn aws_target() -> Option<AwsTarget> fails { EngineError }
     fn save_aws_target(target: AwsTarget) fails { EngineError }
     /// Stops other deploys of the same deployment until `unlock`.

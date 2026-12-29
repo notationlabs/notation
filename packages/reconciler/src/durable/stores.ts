@@ -141,10 +141,7 @@ export const appliedStore = defineStore(
   { initial: () => ({ executionId: null, rotations: {} }) },
 );
 
-/**
- * The AWS account and region of the last deploy. It says where a record is
- * that doesn't say it itself. See `checkAwsTarget`.
- */
+/** The saved location for AWS instances without an ARN or queue URL. */
 export const deploymentTargetStore = defineStore(
   "notation/deployment-target",
   v.object({

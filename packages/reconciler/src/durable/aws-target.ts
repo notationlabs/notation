@@ -19,7 +19,7 @@ export function awsStage(
 
 /**
  * Checks the AWS target inside the deployment hold, and saves it before the
- * first change. Returns the IDs of the records that destroy must keep.
+ * first change.
  */
 export async function* holdAwsTarget(
   step: DurableStep,
