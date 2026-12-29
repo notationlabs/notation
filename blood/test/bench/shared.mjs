@@ -214,14 +214,27 @@ priv fn infra() needs { notation.aws.Infra, notation.cloudflare.Infra, std.sys.E
 function runCommand(bin, args, cwd, env) {
   return new Promise((resolveRun, reject) => {
     const start = performance.now();
-    const child = spawn(bin, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, {
+      cwd,
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
-    child.stdout.on("data", (d) => { stdout += d; });
-    child.stderr.on("data", (d) => { stderr += d; });
+    child.stdout.on("data", (d) => {
+      stdout += d;
+    });
+    child.stderr.on("data", (d) => {
+      stderr += d;
+    });
     child.on("error", reject);
     child.on("close", (code) => {
-      resolveRun({ code, stdout, stderr, elapsedMs: performance.now() - start });
+      resolveRun({
+        code,
+        stdout,
+        stderr,
+        elapsedMs: performance.now() - start,
+      });
     });
   });
 }
@@ -237,20 +250,43 @@ function summarizeCloud(requests) {
     const key = r.name
       .replace(/\/queues\/[^/?]+/, "/queues/:id")
       .replace(/\/d1\/database\/[^/?]+/, "/d1/database/:id")
-      .replace(/\/storage\/kv\/namespaces\/[^/]+\/values\/[^/?]+/, "/kv/:ns/values/:k")
+      .replace(
+        /\/storage\/kv\/namespaces\/[^/]+\/values\/[^/?]+/,
+        "/kv/:ns/values/:k",
+      )
       .replace(/\/storage\/kv\/namespaces\/[^/?]+/, "/kv/:ns")
-      .replace(/\/workers\/workers\/[^/]+\/versions\/[^/?]+/, "/workers/:name/versions/:v")
-      .replace(/\/workers\/workers\/[^/]+\/versions.*/, "/workers/:name/versions")
+      .replace(
+        /\/workers\/workers\/[^/]+\/versions\/[^/?]+/,
+        "/workers/:name/versions/:v",
+      )
+      .replace(
+        /\/workers\/workers\/[^/]+\/versions.*/,
+        "/workers/:name/versions",
+      )
       .replace(/\/workers\/workers\/[^/?]+/, "/workers/:name")
-      .replace(/\/workers\/scripts\/[^/]+\/deployments/, "/scripts/:name/deployments")
-      .replace(/\/workers\/scripts\/[^/]+\/subdomain/, "/scripts/:name/subdomain");
+      .replace(
+        /\/workers\/scripts\/[^/]+\/deployments/,
+        "/scripts/:name/deployments",
+      )
+      .replace(
+        /\/workers\/scripts\/[^/]+\/subdomain/,
+        "/scripts/:name/subdomain",
+      );
     byKind[key] = (byKind[key] ?? 0) + 1;
   }
   return { total: requests.length, reads, writes, byKind };
 }
 
 function parseArgs(argv) {
-  const out = { bin: DEFAULT_BIN, pair: null, delay: 50, json: false, concurrency: 10, breakdown: false, runs: 1 };
+  const out = {
+    bin: DEFAULT_BIN,
+    pair: null,
+    delay: 50,
+    json: false,
+    concurrency: 10,
+    breakdown: false,
+    runs: 1,
+  };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--bin") out.bin = resolve(argv[++i]);
     else if (argv[i] === "--pair") out.pair = resolve(argv[++i]);
@@ -262,7 +298,10 @@ function parseArgs(argv) {
     else throw new Error(`Unknown option ${argv[i]}`);
   }
   for (const key of ["runs", "delay", "concurrency"]) {
-    if (!Number.isSafeInteger(out[key]) || out[key] < (key === "delay" ? 0 : 1)) {
+    if (
+      !Number.isSafeInteger(out[key]) ||
+      out[key] < (key === "delay" ? 0 : 1)
+    ) {
       throw new Error(`Invalid --${key}`);
     }
   }
@@ -272,7 +311,9 @@ function parseArgs(argv) {
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
 // Parallel operations can interleave. Each resource must still have a
@@ -281,7 +322,8 @@ function checkEvents(stdout) {
   const active = new Set();
   for (const line of stdout.trim().split("\n")) {
     const { event, resourceId, operation, status } = JSON.parse(line);
-    if (event !== "reconciler.operation.lifecycle" || status === "skip") continue;
+    if (event !== "reconciler.operation.lifecycle" || status === "skip")
+      continue;
     const key = `${operation} ${resourceId}`;
     if (status === "start") {
       if (active.has(key)) throw new Error(`Repeated start for ${key}`);
@@ -299,13 +341,47 @@ async function runOnce(opts, appDir, baseEnv) {
   cloud.delay = opts.delay;
   await state.start();
   await cloud.start();
-  const env = { ...baseEnv, FAKE_CLOUD: cloud.url, STATE_PROXY: state.proxyAddress };
+  const env = {
+    ...baseEnv,
+    FAKE_CLOUD: cloud.url,
+    STATE_PROXY: state.proxyAddress,
+  };
   try {
     const phases = [
-      { name: "deploy1", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: {} },
+      {
+        name: "deploy1",
+        args: [
+          "deploy",
+          "--live",
+          "--json",
+          "--concurrency",
+          String(opts.concurrency),
+        ],
+        env: {},
+      },
       { name: "plan", args: ["plan", "--live", "--json"], env: {} },
-      { name: "noop", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: {} },
-      { name: "change1", args: ["deploy", "--live", "--json", "--concurrency", String(opts.concurrency)], env: { BENCH_CHANGE: "1" } },
+      {
+        name: "noop",
+        args: [
+          "deploy",
+          "--live",
+          "--json",
+          "--concurrency",
+          String(opts.concurrency),
+        ],
+        env: {},
+      },
+      {
+        name: "change1",
+        args: [
+          "deploy",
+          "--live",
+          "--json",
+          "--concurrency",
+          String(opts.concurrency),
+        ],
+        env: { BENCH_CHANGE: "1" },
+      },
     ];
     const results = [];
     for (const phase of phases) {
@@ -317,12 +393,19 @@ async function runOnce(opts, appDir, baseEnv) {
         if (event.startsWith("received ")) peak = Math.max(peak, ++active);
         if (event === "answered") active--;
       };
-      const res = await runCommand(opts.bin, phase.args, appDir, { ...env, ...phase.env });
+      const res = await runCommand(opts.bin, phase.args, appDir, {
+        ...env,
+        ...phase.env,
+      });
       if (res.code !== 0) {
-        throw new Error(`${phase.name} failed (${res.code}):\n${res.stderr}\n${res.stdout.slice(0, 1000)}`);
+        throw new Error(
+          `${phase.name} failed (${res.code}):\n${res.stderr}\n${res.stdout.slice(0, 1000)}`,
+        );
       }
       if (cloud.unknown.length > 0) {
-        throw new Error(`${phase.name}: unknown cloud calls: ${cloud.unknown.slice(0, 5).join(", ")}`);
+        throw new Error(
+          `${phase.name}: unknown cloud calls: ${cloud.unknown.slice(0, 5).join(", ")}`,
+        );
       }
       if (phase.name === "plan") {
         const plan = JSON.parse(res.stdout);
@@ -331,21 +414,32 @@ async function runOnce(opts, appDir, baseEnv) {
         }
         const nonNoop = plan.nodes.filter((n) => n.decision !== "noop");
         if (nonNoop.length > 0) {
-          throw new Error(`plan expected all noop, got ${nonNoop.length}: ${nonNoop[0].id}=${nonNoop[0].decision}`);
+          throw new Error(
+            `plan expected all noop, got ${nonNoop.length}: ${nonNoop[0].id}=${nonNoop[0].decision}`,
+          );
         }
       } else {
         checkEvents(res.stdout);
       }
       if (state.recordCount !== 200) {
-        throw new Error(`${phase.name}: expected 200 state records, got ${state.recordCount}`);
+        throw new Error(
+          `${phase.name}: expected 200 state records, got ${state.recordCount}`,
+        );
       }
       const cloudSummary = summarizeCloud(cloud.requests);
       const mutations = (state.ops.write ?? 0) + (state.ops.remove ?? 0);
-      if (["plan", "noop"].includes(phase.name) && (cloudSummary.writes || mutations)) {
-        throw new Error(`${phase.name} wrote to cloud ${cloudSummary.writes} times and state ${mutations} times`);
+      if (
+        ["plan", "noop"].includes(phase.name) &&
+        (cloudSummary.writes || mutations)
+      ) {
+        throw new Error(
+          `${phase.name} wrote to cloud ${cloudSummary.writes} times and state ${mutations} times`,
+        );
       }
       if (phase.name === "change1" && cloudSummary.writes !== 1) {
-        throw new Error(`change1 expected 1 cloud write, got ${cloudSummary.writes}`);
+        throw new Error(
+          `change1 expected 1 cloud write, got ${cloudSummary.writes}`,
+        );
       }
       results.push({
         phase: phase.name,
@@ -382,7 +476,10 @@ async function main() {
       recursive: true,
       filter: (src) => !src.endsWith("_tests.blood"),
     });
-    await writeFile(join(appDir, "sdk/package.blood"), 'Package { name: "notation" }\n');
+    await writeFile(
+      join(appDir, "sdk/package.blood"),
+      'Package { name: "notation" }\n',
+    );
     const sources = appSources();
     await writeFile(join(appDir, "workspace.blood"), sources.workspace);
     await writeFile(join(appDir, "package.blood"), sources.pkg);
@@ -392,7 +489,9 @@ async function main() {
     const binDir = join(dir, ".bench-bin");
     await mkdir(binDir);
     await symlink(join(CURL_WRAPPER_DIR, "curl"), join(binDir, "curl"));
-    const realCurl = (await runCommand("which", ["curl"], appDir, process.env)).stdout.trim();
+    const realCurl = (
+      await runCommand("which", ["curl"], appDir, process.env)
+    ).stdout.trim();
     const baseEnv = {
       ...process.env,
       PATH: `${binDir}:${process.env.PATH}`,
@@ -419,7 +518,9 @@ async function main() {
         ...first,
         elapsed_ms: median(trials.map((t) => t[i].elapsed_ms)),
         samples_ms: trials.map((t) => t[i].elapsed_ms),
-        cloud_max_inflight: Math.max(...trials.map((t) => t[i].cloud_max_inflight)),
+        cloud_max_inflight: Math.max(
+          ...trials.map((t) => t[i].cloud_max_inflight),
+        ),
       }));
 
     if (opts.pair) {
@@ -427,11 +528,15 @@ async function main() {
       const afterTrials = [];
       for (let r = 0; r < opts.runs; r++) {
         if (r % 2 === 0) {
-          beforeTrials.push(await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv));
+          beforeTrials.push(
+            await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv),
+          );
           afterTrials.push(await runOnce(opts, appDir, baseEnv));
         } else {
           afterTrials.push(await runOnce(opts, appDir, baseEnv));
-          beforeTrials.push(await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv));
+          beforeTrials.push(
+            await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv),
+          );
         }
       }
       const before = summarize(beforeTrials);
@@ -452,7 +557,9 @@ async function main() {
             `${a.phase.padEnd(9)} ${`${b.elapsed_ms} -> ${a.elapsed_ms}`.padStart(18)} ${pctStr.padStart(8)} ${`${b.total_requests} -> ${a.total_requests}`.padStart(13)} ${`${b.state_requests} -> ${a.state_requests}`.padStart(11)} ${`${b.cloud_requests} -> ${a.cloud_requests}`.padStart(11)}`,
           );
           if (opts.runs > 1) {
-            console.log(`    before: [${b.samples_ms.join(", ")}]   after: [${a.samples_ms.join(", ")}]`);
+            console.log(
+              `    before: [${b.samples_ms.join(", ")}]   after: [${a.samples_ms.join(", ")}]`,
+            );
           }
         }
       }
@@ -481,7 +588,9 @@ async function main() {
           `${r.phase.padEnd(9)} ${String(r.elapsed_ms).padStart(8)} ${String(r.total_requests).padStart(9)} ${String(r.state_requests).padStart(9)} ${String(r.cloud_requests).padStart(9)} ${String(r.cloud_reads).padStart(7)} ${String(r.cloud_writes).padStart(7)}  ${ops}${samples}`,
         );
         if (opts.breakdown) {
-          for (const [ep, count] of Object.entries(r.cloud_by_endpoint).sort((a, b) => b[1] - a[1])) {
+          for (const [ep, count] of Object.entries(r.cloud_by_endpoint).sort(
+            (a, b) => b[1] - a[1],
+          )) {
             console.log(`    ${String(count).padStart(4)}  ${ep}`);
           }
         }

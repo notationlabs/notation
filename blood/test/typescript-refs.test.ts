@@ -50,7 +50,13 @@ reader.contribute(() => ({
 `,
     );
 
-    const flags = ["--live", "--config", "notation.config.ts", "--concurrency", "1"];
+    const flags = [
+      "--live",
+      "--config",
+      "notation.config.ts",
+      "--concurrency",
+      "1",
+    ];
     await project.ok(["deploy", ...flags]);
     await project.ok(["deploy", ...flags]);
 

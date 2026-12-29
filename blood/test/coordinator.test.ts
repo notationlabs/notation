@@ -61,8 +61,10 @@ test("Blood sends few requests, and needs no TypeScript CLI", async () => {
     // Before each create, after it, and after the read that completes it.
     create: { lock: 1, write: 3 * 5, unlock: 1 },
     unchanged: { lock: 1, unlock: 1 },
-    change: { lock: 1, write: 10, remove: 1, unlock: 1 },
-    destroy: { lock: 1, remove: 5, unlock: 1 },
+    // Each delete first writes that it has started. If it is interrupted, the
+    // next run can check whether the resource still exists.
+    change: { lock: 1, write: 10 + 1, remove: 1, unlock: 1 },
+    destroy: { lock: 1, write: 5, remove: 5, unlock: 1 },
   });
 });
 
