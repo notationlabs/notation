@@ -16,7 +16,7 @@ sim GET /todos
 notation plan
 ```
 
-`sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [quickstart](docs/core/quickstart.md) explains the files and deploys the app to AWS.
+`sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [AWS quickstart](docs/core/quickstart.md) explains the files. To build the Lambda for a live plan or deploy, install Clang, Zig and `zip`. For a Worker, follow the [Cloudflare quickstart](docs/providers/cloudflare/overview.md#quickstart) in a fresh project with `wasm-ld` on your path.
 
 Blood apps don't need Node.js. Some [optional features](docs/cli/overview.md#nodejs-companion-features), such as JavaScript bundling and the dashboard, use the TypeScript packages.
 

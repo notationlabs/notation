@@ -13,3 +13,10 @@ test "the name of a package is found however package.blood is laid out" {
     assert name_in("Package { deps: [Dep { name: \"notation\" }] }") == .None
     assert name_in("") == .None
 }
+
+test "a missing cross linker explains the tool to install and preserves the failing target" {
+    let error = "link todos/bootstrap: exited 127\n.notation/build/linux-cc: 15: exec: zig: not found"
+    let message = compiler_message(error)
+    assert message.contains("Install Zig")
+    assert message.contains(error)
+}
