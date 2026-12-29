@@ -337,33 +337,36 @@ function lockQuestions() {
   let questions = 0;
 
   function ask(operation: () => Promise<Reply>): Promise<Reply> {
-    let next = Promise.withResolvers<Reply>();
+    let question = Promise.withResolvers<Reply>();
     let confirming: Promise<void> | undefined;
     const cancelled = new AbortController();
 
-    const question = () =>
+    const askForLock = () =>
       new Promise<void>((confirmed, stop) => {
         const id = String(questions++);
         paused.set(id, (lost) => {
-          next = Promise.withResolvers();
-          // The operation can have made another change already.
-          if (lost) {
+          question = Promise.withResolvers();
+          // A parallel request can fail while the caller checks the lock.
+          if (cancelled.signal.aborted) {
+            stop(cancelled.signal.reason);
+          } else if (lost) {
             const error = new ResourceCreationUnknownError(lost);
             cancelled.abort(error);
             stop(error);
           } else {
             confirmed();
           }
-          return next.promise;
+          return reply();
         });
-        next.resolve({ confirm: id });
+        question.resolve({ confirm: id });
       });
 
     async function confirm(): Promise<void> {
       let age: () => number;
       do {
         age = stopwatch();
-        await question();
+        cancelled.signal.throwIfAborted();
+        await askForLock();
       } while (age() > ANSWER_LIFETIME);
     }
 
@@ -375,11 +378,13 @@ function lockQuestions() {
     // the remaining 15 seconds, even if no further questions are asked.
     const signal = () =>
       AbortSignal.any([cancelled.signal, AbortSignal.timeout(ANSWER_LIFETIME)]);
-    guardChanges(check, operation, signal).then(
-      (result) => next.resolve(result),
-      (error) => next.reject(error),
+    const result = guardChanges(check, operation, signal).finally(() =>
+      cancelled.abort(),
     );
-    return next.promise;
+    function reply() {
+      return Promise.race([result, question.promise]);
+    }
+    return reply();
   }
 
   function resume(id: string, lost?: string): Promise<Reply> {
