@@ -104,5 +104,8 @@ jobs:
             sudo apt-get install -y lld
           fi
 
+      - name: Compare deployment engines
+        run: pnpm exec pok test compare
+
       - name: Test the built CLI
         run: pnpm exec pok test blood

@@ -4,6 +4,16 @@ import { generate, type Step } from "./cases";
 import { run, type Engine } from "./run";
 
 function* reductions(steps: Step[]) {
+  // Drop whole runs of steps, including pairs of engine switches.
+  for (
+    let size = Math.ceil(steps.length / 2);
+    size > 1;
+    size = Math.floor(size / 2)
+  ) {
+    for (let i = 0; i + size <= steps.length; i++) {
+      yield steps.toSpliced(i, size);
+    }
+  }
   for (let i = steps.length - 1; i >= 0; i--) {
     yield steps.toSpliced(i, 1);
     const { app, fault, at, retryWithOther, ...rest } = steps[i]!;
@@ -81,7 +91,7 @@ test(
         for (const first of ["blood", "typescript"] as const) {
           const failure = await run(blood, steps, first, seed);
           if (failure) {
-            const replay = `COMPARE_SEED=${seed} pnpm compare`;
+            const replay = `COMPARE_SEED=${seed} pnpm exec pok test compare`;
             console.error(
               `${replay} failed starting with ${first}. Shrinking…`,
             );
