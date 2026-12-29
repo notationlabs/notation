@@ -488,7 +488,7 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
     }
     provide {
         DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
-        notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+        notation.aws.Client.Curl(if typescript { notation.aws.app_settings(wanted.typescript_cli) } else { notation.aws.settings() }), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
     } {
         provide { CachedSubdomain } {
             provide { Cloud.Live(notation.cloudflare.container_image.docker_paths()) } {
@@ -626,7 +626,7 @@ priv fn start(request: Request) needs {
             return
         }
         provide {
-            notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+            notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.app_settings(cli)), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
             Cloud.Live(notation.cloudflare.container_image.docker_paths()),
             FrontEnd.TypeScript(move cli, move stage, mode, move config, request.session()),
         } {

@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, test } from "vitest";
 import { Orders, type Engine } from "./helpers/orders";
 
@@ -85,6 +87,63 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
     });
   },
 );
+
+describe.concurrent("AWS credentials that only the SDK finds", () => {
+  const noKeys = {
+    AWS_ACCESS_KEY_ID: undefined,
+    AWS_SECRET_ACCESS_KEY: undefined,
+  };
+
+  test("reach the Blood engine, which renews them", async () => {
+    await using orders = await Orders.create();
+    let sessions = 0;
+    // The address where a container finds the credentials of its role.
+    const container = createServer((_request, response) => {
+      sessions++;
+      const AccessKeyId = `session-${sessions}`;
+      const Expiration = new Date(Date.now() + 240_000).toISOString();
+      response.end(
+        JSON.stringify({
+          AccessKeyId,
+          SecretAccessKey: "secret-from-container",
+          Token: "token-from-container",
+          Expiration,
+        }),
+      );
+    });
+    await new Promise<void>((resolve) =>
+      container.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = container.address() as AddressInfo;
+    try {
+      const env = {
+        ...noKeys,
+        AWS_CONTAINER_CREDENTIALS_FULL_URI: `http://127.0.0.1:${port}/role`,
+      };
+      const { code, stdout, stderr } = await orders.run(
+        "blood",
+        ["deploy"],
+        env,
+      );
+      expect(code, stderr).toBe(0);
+      expect(stdout + stderr).not.toContain("from-container");
+      expect(orders.project.cloud.sqs.size).toBe(1);
+      // Blood asks again five minutes before the end of a session.
+      expect(sessions).toBeGreaterThan(1);
+    } finally {
+      container.close();
+    }
+  });
+
+  test("stop the Blood engine with the SDK's reason if there are none", async () => {
+    await using orders = await Orders.create();
+    const { code, stderr } = await orders.run("blood", ["deploy"], noKeys);
+    expect(code).toBe(1);
+    expect(stderr).toContain(
+      "Could not load AWS credentials. Could not load credentials from any providers",
+    );
+  });
+});
 
 describe.concurrent("an error in the declarations", () => {
   test.each<Engine>(["blood", "typescript"])(

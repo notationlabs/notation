@@ -68,6 +68,7 @@ priv struct GraphRequest {
 | `graph --blood-stateless` | Steps through installed stateless drivers. Blood answers requests to read, load or write built-in credentials |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
+| `aws-credentials` | Sends the credentials that the AWS SDK finds for a TypeScript app through a pipe. Refuses terminal output |
 | `state access` | Sends a TypeScript project’s address and token through a pipe. Refuses terminal output |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
 
