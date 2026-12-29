@@ -675,6 +675,31 @@ describe("API Gateway authorizer", () => {
     expect(calls[0]!.input).toEqual({ ApiId: "api-1", NextToken: undefined });
   });
 
+  it("fails the authorizer search when a later page is missing", async () => {
+    const error = notFound("GetAuthorizers");
+    mockClient({
+      getAuthorizers: ({ NextToken }) => {
+        if (NextToken) throw error;
+        return { Items: [], NextToken: "more" };
+      },
+    });
+
+    await expect(auth.find!(params)).rejects.toBe(error);
+  });
+
+  it("reports no authorizer when the API does not exist", async () => {
+    const error = notFound("GetAuthorizers");
+    mockClient({
+      getAuthorizers: () => {
+        throw error;
+      },
+    });
+
+    const found = auth.find!(params);
+    await expect(found).rejects.toSatisfy(ResourceNotFoundError.is);
+    await expect(found).rejects.toMatchObject({ cause: error });
+  });
+
   it("reports no authorizer when none has the name", async () => {
     mockClient({
       getAuthorizers: () => ({ Items: [{ AuthorizerId: "a-1", Name: "x" }] }),
@@ -774,6 +799,20 @@ describe("API Gateway route", () => {
     await expect(
       route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
     ).rejects.toSatisfy(ResourceNotFoundError.is);
+  });
+
+  it("fails the route search when a later page is missing", async () => {
+    const error = notFound("GetRoutes");
+    mockClient({
+      getRoutes: ({ NextToken }) => {
+        if (NextToken) throw error;
+        return { Items: [], NextToken: "more" };
+      },
+    });
+
+    await expect(
+      route.find!({ ApiId: "api-1", RouteKey: "GET /todos" }),
+    ).rejects.toBe(error);
   });
 
   it("reports no route when the API does not exist", async () => {

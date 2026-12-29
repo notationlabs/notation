@@ -502,7 +502,12 @@ priv fn conflict(route: str, message: str, status: u64 = 409) -> Route {
 
 test "API Gateway authorizer answers" {
     let post = "POST /v2/apis/a1/authorizers"
+    let list = "GET /v2/apis/a1/authorizers"
+    let missing_api = Route { route: list.clone(), status: 404, error: "NotFoundException", body: "{}" }
+    let missing_page = Route { route: "$list?nextToken=more", status: 404, error: "NotFoundException", body: "{}" }
     check_cases("authorizer", [
+        Case { op: .Find, replies: [missing_api], result: "NotFound" },
+        Case { op: .Find, replies: [ok(list, r#"{"nextToken":"more"}"#), missing_page], result: "Refused" },
         Case { op: .Create, replies: [conflict(post, "Maximum number of Authorizers for this API has been reached. Please contact AWS if you need additional Authorizers.", 429)], result: "Refused" },
         Case { op: .Create, replies: [conflict(post, "Unable to complete operation due to concurrent modification. Please try again later.")], result: "Refused" },
         Case { op: .Delete, replies: [conflict("DELETE /v2/apis/a1/authorizers/z1", "Cannot delete authorizer 'jwt', is referenced in route: GET /a")], result: "Refused" },
@@ -517,7 +522,12 @@ test "API Gateway integration answers" {
 }
 
 test "API Gateway route answers" {
+    let list = "GET /v2/apis/a1/routes"
+    let missing_api = Route { route: list.clone(), status: 404, error: "NotFoundException", body: "{}" }
+    let missing_page = Route { route: "$list?nextToken=more", status: 404, error: "NotFoundException", body: "{}" }
     check_cases("route", [
+        Case { op: .Find, replies: [missing_api], result: "NotFound" },
+        Case { op: .Find, replies: [ok(list, r#"{"nextToken":"more"}"#), missing_page], result: "Refused" },
         Case { op: .Create, replies: [conflict("POST /v2/apis/a1/routes", "Route with key GET /a already exists for this API")], result: "Exists" },
     ])
 }
