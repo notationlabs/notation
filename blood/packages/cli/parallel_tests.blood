@@ -141,3 +141,91 @@ test "a deploy that lost its lease starts nothing new" (seed: u64, mut t: std.Ta
         assert deploy_at_once(app, workers) == ""
     }
 }
+
+priv fn queue_output(resource: str) -> std.json.Value {
+    let ref: Map<str, str> = Map.new()
+    ref.insert("resource", resource.clone())
+    ref.insert("name", "QueueId")
+    let out: Map<str, std.json.Value> = Map.new()
+    out.insert("$$output", notation.value(ref))
+    notation.value(out)
+}
+
+priv fn queue_tags_resource(id: str, queue: str, target: std.json.Value) -> notation.Resource {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value("acct"))
+    params.insert("QueueId", target.clone())
+    notation.Resource {
+        id: id.clone(),
+        kind: "cloudflare/queues/QueueTags",
+        params,
+        depends_on: if queue.is_empty() { [] } else { [queue.clone()] },
+    }
+}
+
+priv fn queue_record(id: str, queue_id: str) -> Record {
+    let output: Map<str, std.json.Value> = Map.new()
+    output.insert("QueueId", notation.value(queue_id))
+    Record {
+        id: id.clone(),
+        kind: "cloudflare/queues/Queue",
+        provider: "@notation/cloudflare/resources",
+        group: .None,
+        config: Map.new(),
+        params: Map.new(),
+        output,
+    }
+}
+
+priv fn tags_record(id: str, queue_id: str) -> Record {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueId", notation.value(queue_id))
+    Record {
+        id: id.clone(),
+        kind: "cloudflare/queues/QueueTags",
+        provider: "@notation/cloudflare/resources",
+        group: .None,
+        config: Map.new(),
+        params,
+    }
+}
+
+priv fn job_index(jobs: Vec<Job>, name: str) -> u64 {
+    jobs.find_index({ j => j.id == name }) ?? 999
+}
+
+test "SettingChanges runs tags for distinct queues in parallel and serializes shared targets" {
+    provide { Cloud.Fake } {
+        let q0 = notation.Resource { id: "q0", kind: "cloudflare/queues/Queue", params: Map.new() }
+        let q1 = notation.Resource { id: "q1", kind: "cloudflare/queues/Queue", params: Map.new() }
+        let t0 = queue_tags_resource("t0", "q0", queue_output("q0"))
+        let t1 = queue_tags_resource("t1", "q1", queue_output("q1"))
+        let t0_dup = queue_tags_resource("t0-dup", "q0", queue_output("q0"))
+        let t_lit = queue_tags_resource("t-lit", "", notation.value("uuid-0"))
+        let wanted = notation.Manifest { app: "app", stage: "dev", resources: [q0, q1, t0, t1, t0_dup, t_lit] }
+        let units = deploy_units(wanted)?
+
+        // First deploy: t-lit has no dependencies so it is ordered before t0/t1/t0-dup.
+        // t0 and t1 target distinct queues and must not wait for each other; both wait
+        // for the unknown literal t-lit until the queues have recorded IDs.
+        let fresh = apply_jobs(units, wanted, [], Map.new())?
+        assert !fresh[job_index(fresh, "t1")].after.contains(job_index(fresh, "t0"))
+        assert fresh[job_index(fresh, "t0-dup")].after.contains(job_index(fresh, "t0"))
+        assert fresh[job_index(fresh, "t0")].after.contains(job_index(fresh, "t-lit"))
+        assert fresh[job_index(fresh, "t1")].after.contains(job_index(fresh, "t-lit"))
+
+        // Steady state with records: t0 and t1 stay parallel, while t0 waits for literal
+        // "uuid-0" and t1 (owned by "uuid-1") does not.
+        let records: Vec<Record> = [
+            queue_record("q0", "uuid-0"),
+            queue_record("q1", "uuid-1"),
+            tags_record("t0", "uuid-0"),
+            tags_record("t1", "uuid-1"),
+        ]
+        let steady = apply_jobs(units, wanted, records, Map.new())?
+        assert !steady[job_index(steady, "t1")].after.contains(job_index(steady, "t0"))
+        assert steady[job_index(steady, "t0-dup")].after.contains(job_index(steady, "t0"))
+        assert steady[job_index(steady, "t0")].after.contains(job_index(steady, "t-lit"))
+        assert !steady[job_index(steady, "t1")].after.contains(job_index(steady, "t-lit"))
+    }
+}
