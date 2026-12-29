@@ -100,7 +100,7 @@ priv fn losing(kind: str, params: str, listed: str) -> str needs { std.sys.Fs } 
     let i = notation.Instance { id: "x", kind: "cloudflare/$kind", params: fields, outputs: Map.new() }
     let shared = std.sync.Shared.new_mutex(Lost { listed: listed.clone() })
     let result = ""
-    provide { Client.Losing(std.sync.Shared.share(shared)), std.tasks.Tasks.Deterministic } {
+    provide { Client.Losing(std.sync.Shared.share(shared)) } {
         result = match (try create(i)) {
             .Ok(out) => notation.value(out).encode(),
             .Err(.Unknown(_)) => "Unknown",

@@ -136,21 +136,19 @@ priv fn fault_name(fault: notation.Fault) -> str {
 priv fn perform(
     op: Op, i: notation.Instance,
 ) -> Result<Map<str, std.json.Value>, notation.Fault> needs { Client, std.sys.Fs } {
-    provide { std.tasks.Tasks.Deterministic } {
-        try {
-            match op {
-                .Create => create(i)?,
-                .Read => read(i)?,
-                .Update => {
-                    let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
-                    update(i, kind.updatable)?
-                    Map.new<str, std.json.Value>()
-                },
-                .Delete => {
-                    delete(i)?
-                    Map.new<str, std.json.Value>()
-                },
-            }
+    try {
+        match op {
+            .Create => create(i)?,
+            .Read => provide { std.tasks.Tasks.Deterministic } { read(i)? },
+            .Update => {
+                let kind = kind_of(i.kind, i.params) ?? fail notation.Fault.Refused("no such type")
+                update(i, kind.updatable)?
+                Map.new<str, std.json.Value>()
+            },
+            .Delete => {
+                delete(i)?
+                Map.new<str, std.json.Value>()
+            },
         }
     }
 }
@@ -615,23 +613,18 @@ test "a queue consumer recovers a lost POST but refuses an occupied queue" {
     }
 }
 
-test "Worker read uses the recorded VersionId when unchanged and refetches on drift" {
+test "Worker reads only the serving version and reports a failed read" {
     provide { std.sys.MemFs } {
-        let base = scenario("Worker")
-        // Matching VersionId: settings, deployments, and version run together in 3 calls.
-        let matching = base.clone()
-        matching.ids = r#"{"VersionId":"v1"}"#
-        let ran = run(matching, .Read)
-        std.test.assert_eq("matching read", "${ran.result} ${ran.message}", "ok ")
-        std.test.assert_eq("matching call count", "${ran.calls.len()}", "3")
-
-        // Drifted VersionId: serving version changed to v2, so read fetches v2.
-        let drifted = base.clone()
-        drifted.ids = r#"{"VersionId":"v0"}"#
-        drifted.there.push(ok("GET $A/workers/workers/w/versions/v0", r#"{"compatibility_date":"2020-01-01","compatibility_flags":[],"bindings":[]}"#))
-        let ran_drift = run(drifted, .Read)
-        std.test.assert_eq("drifted read", "${ran_drift.result} ${ran_drift.message}", "ok ")
-        std.test.assert_eq("drifted date", ran_drift.output.get_cloned("CompatibilityDate").map({ move v => v.encode() }) ?? "", "\"2026-01-01\"")
-        std.test.assert_eq("drifted version", ran_drift.output.get_cloned("VersionId").map({ move v => v.encode() }) ?? "", "\"v1\"")
+        let worker = scenario("Worker")
+        worker.ids = r#"{"VersionId":"v0"}"#
+        let live = run(worker, .Read)
+        assert live.result == "ok"
+        assert live.calls.len() == 3 && live.unknown.is_empty()
+        assert live.output.get_cloned("VersionId") == .Some(notation.value("v1"))
+        worker.ids = r#"{"VersionId":"v1"}"#
+        let at = live.calls.find_index({ call => call.ends_with("/versions/v1") })?
+        let broken = run(worker, .Read, at, .NoAnswer)
+        assert broken.result == "Unknown"
+        assert broken.message == "no answer"
     }
 }
