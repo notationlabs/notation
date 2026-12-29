@@ -75,21 +75,19 @@ priv fn check_stateless(wanted: notation.Manifest) fails { EngineError } {
 priv struct StatelessRun {
     priv sources: Map<str, Source> = Map.new()
     priv revisions: Map<str, str> = Map.new()
-    priv values: Map<str, str> = Map.new()
+    priv values: Map<str, notation.Secret> = Map.new()
     priv known: Map<str, notation.Instance> = Map.new()
 }
 
 priv fn load_binding(
     wanted: notation.Manifest, mut run: StatelessRun, binding: std.json.Value,
-) -> str needs { Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { EngineError } {
+) -> notation.Secret needs { Sources, Progress, std.sys.Random } fails { EngineError } {
     let input = binding.get("secret") ?? binding.clone()
     if binding.get_view("initialValue") is .Some(initial) {
         let ref = credential_of(input) ?? fail EngineError { message: "The deferred binding has no credential reference. Supply a deferred writer with GenerateSecret." }
         let resource = driver_source(wanted, ref.id)?
         let source = source_of(wanted, resource)?
-        let action = write_secret(source, false) { generate_secret(initial)? } catch {
-            problem => fail source.failure(problem),
-        }
+        let action = Sources.write(source, false) { try generate_secret(initial) }?
         decision(resource, action)
     }
     writer_input(input, run.sources, run.revisions, mut run.values)?
@@ -101,7 +99,7 @@ priv fn action(exists: bool, changed: bool) -> Decision {
 
 priv fn deploy_script(
     wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
-) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
     let identity = resource.identity ?? fail .Refused("The Worker identity is missing. Supply a name and owner.")
     i.params.insert("ScriptName", notation.value(identity.name))
     let versions: Map<str, str> = Map.new()
@@ -130,7 +128,7 @@ priv fn deploy_script(
 
 priv fn deploy_native_resource(
     wanted: notation.Manifest, resource: notation.Resource, mut i: notation.Instance, mut run: StatelessRun,
-) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Process, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
+) -> Decision needs { notation.cloudflare.Client, Sources, Progress, std.sys.Fs, std.sys.Random } fails { notation.Fault } {
     if i.kind == SCRIPT { return deploy_script(wanted, resource, mut i, mut run)? }
     if i.kind == SUBDOMAIN {
         let script = wanted.resources.find({ r => r.kind == SCRIPT && resource.depends_on.contains(r.id) })
@@ -199,13 +197,13 @@ priv fn writer_only(wanted: notation.Manifest, resource: notation.Resource) -> b
 
 priv fn prepare_credential(
     wanted: notation.Manifest, resource: notation.Resource, source: Source, mut run: StatelessRun,
-) needs { Sources, std.sys.Random, std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+) needs { Sources, std.sys.Random, Progress } fails { EngineError } {
     let deferred = deferred_writer(resource)
     let change = if resource.writer && !deferred {
         let input = initial_input(wanted, resource)?
-        write_secret(source, resource.params.contains("value")) {
-            writer_input(input, run.sources, run.revisions, mut run.values)?
-        } catch { problem => fail source.failure(problem) }
+        Sources.write(source, resource.params.contains("value")) {
+            try writer_input(input, run.sources, run.revisions, mut run.values)
+        }?
     } else { Decision.Noop }
     let version: Option<str> = .None
     if !deferred && !writer_only(wanted, resource) {
@@ -241,7 +239,7 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
     let run = StatelessRun {}
     let order = prepare_stateless(wanted, mut run)?
     for r in wanted.resources {
-        if r.kind == OP_SOURCE && !r.writer && r.depends_on.is_empty() && !writer_only(wanted, r) {
+        if SourceKind.parse(r.kind) == .Some(.OnePassword) && !r.writer && r.depends_on.is_empty() && !writer_only(wanted, r) {
             Sources.prefetch(source_of(wanted, r)?)?
         }
     }
@@ -262,5 +260,29 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
         }
         decision(resource, result)
         run.known.insert(id.clone(), i)
+    }
+}
+
+/// Deploys an app that keeps no state. Its credentials come from `env`.
+priv fn deploy_stateless(
+    wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
+) needs {
+    Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
+} fails { EngineError } {
+    let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
+    provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
+        provide { Credentials.Session([], true) } {
+            provide { Progress.Redacted, Sources.Remembered } {
+                try {
+                    if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
+                        blood_stateless(wanted)?
+                    } else {
+                        deploy_native(wanted, stage, mode)?
+                    }
+                } catch {
+                    EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
+                }
+            }
+        }
     }
 }

@@ -1,5 +1,8 @@
 namespace notation.cli
 
+// Drives the resource classes of a stateless app that run in the TypeScript CLI.
+// stateless_deploy.blood deploys an app that needs none of them.
+
 @derive(std.Json)
 priv struct DriverRequest {
     priv op: str
@@ -76,17 +79,27 @@ priv fn read_stateless(
         } else if notation.at(response, "load").as_str() is .Some(id) {
             let source = source_of(wanted, driver_source(wanted, id)?)?
             let revision = notation.at(response, "revision").as_str() ?? fail EngineError { message: "The driver supplied no revision for resource '$id' using ${source.address()}. Check that the TypeScript CLI and Blood CLI versions match." }
-            response = ask_reporting(program, notation.value(Sources.load(source, revision)?))?
+            response = ask_reporting(program, notation.value(Sources.load(source, revision)?.expose()))?
         } else {
             return response
         }
     }
 }
 
+priv fn written_value(
+    program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
+    wanted: notation.Manifest, id: str, input: std.json.Value,
+) -> notation.Secret needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
+    if credential_of(input).is_none() { return generate_secret(input)? }
+    let reply = read_stateless(program, wanted, notation.value("input"))?
+    let text = notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
+    notation.Secret.new(text)
+}
+
 priv fn stateless_exchange(
     program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>>,
     wanted: notation.Manifest, request: std.json.Value,
-) -> std.json.Value needs { Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress } fails { EngineError } {
+) -> std.json.Value needs { Sources, std.sys.Process, std.sys.Random, Progress } fails { EngineError } {
     let response = read_stateless(program, wanted, request)?
     loop {
         if notation.at(response, "write").as_str() is .Some(id) {
@@ -94,14 +107,9 @@ priv fn stateless_exchange(
             if !writer.writer { fail EngineError { message: "Resource '$id' is read-only. Declare a credential writer for this destination." } }
             let input = initial_input(wanted, writer)?
             let source = source_of(wanted, writer)?
-            let action = write_secret(source, writer.params.contains("value")) {
-                if credential_of(input).is_some() {
-                    let reply = read_stateless(program, wanted, notation.value("input"))?
-                    notation.at(reply, "input").as_str() ?? fail EngineError { message: "The driver returned no string for the input of '$id'. Check that the input source returns a string." }
-                } else {
-                    generate_secret(input)?
-                }
-            } catch { problem => fail source.failure(problem) }
+            let action = Sources.write(source, writer.params.contains("value")) {
+                try written_value(program, wanted, id, input)
+            }?
             response = read_stateless(program, wanted, notation.value(action))?
         } else {
             return response
@@ -117,28 +125,4 @@ priv fn blood_stateless(wanted: notation.Manifest) needs {
     run_stateless(.Some(provider_graph(wanted))) { question =>
         stateless_exchange(program, wanted, question)?
     }?
-}
-
-/// Deploys an app that keeps no state. Its credentials come from `env`.
-priv fn deploy_stateless(
-    wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
-) needs {
-    Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
-} fails { EngineError } {
-    let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
-    provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
-        provide { Credentials.Session([], true) } {
-            provide { Progress.Redacted, Sources.Remembered } {
-                try {
-                    if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
-                        blood_stateless(wanted)?
-                    } else {
-                        deploy_native(wanted, stage, mode)?
-                    }
-                } catch {
-                    EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
-                }
-            }
-        }
-    }
 }

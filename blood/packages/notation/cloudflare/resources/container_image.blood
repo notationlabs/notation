@@ -23,7 +23,7 @@ priv fn repository(i: notation.Instance) -> str needs { notation.cloudflare.Clie
 
 priv struct Login {
     priv username: str
-    priv password: str
+    priv password: notation.Secret
 }
 
 priv fn credentials(i: notation.Instance, push: bool) -> Login needs { notation.cloudflare.Client } fails { notation.Fault } {
@@ -37,9 +37,10 @@ priv fn credentials(i: notation.Instance, push: bool) -> Login needs { notation.
         path: "${notation.cloudflare.account_path(i)?}/containers/registries/$REGISTRY/credentials",
         body: body.encode(),
     })?
+    let password = notation.at(result, "password").as_str() ?? fail .Refused("Cloudflare returned no registry password")
     Login {
         username: notation.at(result, "username").as_str() ?? fail .Refused("Cloudflare returned no registry username"),
-        password: notation.at(result, "password").as_str() ?? fail .Refused("Cloudflare returned no registry password"),
+        password: notation.Secret.new(password),
     }
 }
 
@@ -51,7 +52,7 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs {
     let login = credentials(i, false)?
     // The registry accepts the username v1 for HTTP, and returns a separate
     // username for Docker.
-    let auth = std.enc.base64_str(std.bytes.of_str("v1:${login.password}"), .Standard)
+    let auth = std.enc.base64_str(std.bytes.of_str("v1:${login.password.expose()}"), .Standard)
     let types: Vec<str> = [
         "application/vnd.oci.image.manifest.v1+json",
         "application/vnd.docker.distribution.manifest.v2+json",
@@ -177,7 +178,7 @@ priv fn push(
     ])
     std.sys.Fs.write("$dir/config.json", std.bytes.of_str(settings.encode()))?
     let login = credentials(i, true)?
-    let _ = docker(["login", "--password-stdin", "--username", login.username.clone(), REGISTRY], login.password, dir)?
+    let _ = docker(["login", "--password-stdin", "--username", login.username.clone(), REGISTRY], login.password.expose(), dir)?
     let _ = docker(["push", reference.clone()], "", dir)?
 }
 

@@ -88,13 +88,13 @@ priv fn publish(
     after
 }
 
-priv fn secret(name: str, result: Result<str, notation.Fault>) -> std.json.Value fails { notation.Fault } {
+priv fn secret(name: str, result: Result<notation.Secret, notation.Fault>) -> std.json.Value fails { notation.Fault } {
     let value = match result {
-        .Ok(text) => text.clone(),
+        .Ok(secret) => secret.clone(),
         .Err(fault) => fail fault.clone(),
     }
-    if value.trim().is_empty() { fail .Refused("Secret '$name' is blank. Set a nonblank value in its credential source and deploy again.") }
-    secret_binding(name, notation.value(value))
+    if value.is_blank() { fail .Refused("Secret '$name' is blank. Set a nonblank value in its credential source and deploy again.") }
+    secret_binding(name, notation.value(value.expose()))
 }
 
 /// The owned Worker, if `id` is still both its newest and its serving version.
@@ -126,7 +126,7 @@ pub struct Published {
 
 pub fn deploy(
     i: notation.Instance, identity: notation.Identity, before: Inspection, secrets: Revisions,
-    deferred: Set<str>, tag: str, load: str -> Result<str, notation.Fault>,
+    deferred: Set<str>, tag: str, load: str -> Result<notation.Secret, notation.Fault>,
 ) -> Published needs { notation.cloudflare.Client } fails { notation.Fault } {
     let live = before.serving
     check_expectation(i, identity, before)?

@@ -41,7 +41,7 @@ priv fn token_marker(id: str, name: str, version: Option<str>) -> std.json.Value
     notation.value(out)
 }
 
-priv fn hold_token(id: str, value: str) -> std.json.Value needs { Credentials, std.sys.Random } fails { notation.Fault } {
+priv fn hold_token(id: str, value: notation.Secret) -> std.json.Value needs { Credentials, std.sys.Random } fails { notation.Fault } {
     if value.is_empty() {
         fail .Unknown("Cloudflare gave no value for $id")
     }
@@ -58,7 +58,7 @@ priv fn creation_output(
     i: notation.Instance, move result: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> needs { Credentials, std.sys.Random, Cloud } fails { notation.Fault } {
     if i.kind == TOKEN {
-        let value = (result.remove("Value") ?? .Null).as_str() ?? ""
+        let value = notation.Secret.new((result.remove("Value") ?? .Null).as_str() ?? "")
         if ((result.get_cloned("TokenId") ?? .Null).as_str() ?? "").is_empty() {
             fail .Unknown("Cloudflare gave no ID for ${i.id}")
         }
@@ -249,13 +249,13 @@ priv fn obtain_credentials(
     for ref in tokens_needed(params, previous) {
         let marker = obtain_token(ref)?
         if Cloud.kind(kind, params) is .Some(info) && !info.provider.is_empty() {
-            let text: Option<str> = if Credentials.registered(ref.id) {
+            let loaded: Option<notation.Secret> = if Credentials.registered(ref.id) {
                 .Some(load_credential(marker)?)
             } else {
                 Credentials.native_value(marker)
             }
-            if text is .Some(value) {
-                let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.clone() }))?
+            if loaded is .Some(value) {
+                let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.expose() }))?
             }
         }
         versions.insert(credential_key(ref), move marker)

@@ -3,10 +3,16 @@ namespace notation.cli
 // TypeScript: accessState in packages/cli/src/state.ts
 
 /// Where the shared state is, and what opens it.
-@derive(std.Json)
 pub struct StateAccess {
     pub url: str
-    pub token: str
+    pub token: notation.Secret
+}
+
+/// What `notation state access` prints.
+@derive(std.Json)
+priv struct AccessReply {
+    priv url: str
+    priv token: str
 }
 
 priv fn access_state(
@@ -16,7 +22,7 @@ priv fn access_state(
 } fails { EngineError } {
     if state.token is .Project {
         let access = ask_access(wanted.typescript_cli, access_args(wanted, state, request))?
-        if access.token.trim().is_empty() {
+        if access.token.is_blank() {
             fail EngineError { message: "The token for '${wanted.app}' is blank. Set it in the source declared by the TypeScript project." }
         }
         return StateAccess { url: state_origin(access.url)?, token: access.token }
@@ -42,27 +48,27 @@ priv fn state_source(state: notation.SharedState) -> Source fails { EngineError 
     source
 }
 
-priv fn read_state_token(source: Source) -> str needs { Sources } fails { EngineError } {
+priv fn read_state_token(source: Source) -> notation.Secret needs { Sources } fails { EngineError } {
     let revision = Sources.read(source, .None)?
     let token = Sources.load(source, revision.text)?
-    if token.trim().is_empty() || token.contains("\r") || token.contains("\n") {
+    if token.is_blank() || token.has_line_break() {
         fail EngineError { message: "The state token in ${source.address()} is blank or spans multiple lines. Restore the original single-line token." }
     }
     token
 }
 
 priv fn token_source(token: notation.StateToken) -> Option<Source> {
-    let (kind, params) = match token.clone() {
+    let (kind, params): (SourceKind, Map<str, std.json.Value>) = match token.clone() {
         .Project => return .None,
-        .Env(key) => (ENV_SOURCE, source_params([("key", key)])),
-        .Dotenv { path, key } | .Generate(.Dotenv { path, key }) => (DOTENV_SOURCE, source_params([("path", path), ("key", key)])),
-        .OnePassword(reference) => (OP_SOURCE, source_params([("reference", reference)])),
-        .Generate(.ApiCredential { vault, title }) => (OP_SOURCE, source_params([("reference", "op://$vault/$title/credential")])),
-        .Infisical(at) | .Generate(.Infisical(at)) => (INF_SOURCE, source_params([
+        .Env(key) => (.Env, source_params([("key", key)])),
+        .Dotenv { path, key } | .Generate(.Dotenv { path, key }) => (.Dotenv, source_params([("path", path), ("key", key)])),
+        .OnePassword(reference) => (.OnePassword, source_params([("reference", reference)])),
+        .Generate(.ApiCredential { vault, title }) => (.OnePassword, source_params([("reference", "op://$vault/$title/credential")])),
+        .Infisical(at) | .Generate(.Infisical(at)) => (.Infisical, source_params([
             ("projectId", at.project_id), ("environment", at.environment), ("path", at.path), ("key", at.key),
         ])),
     }
-    .Some(Source { id: "state-token", kind: kind.clone(), params, salt: "" })
+    .Some(Source { id: "state-token", kind, params, salt: "" })
 }
 
 priv fn source_params(fields: Vec<(str, str)>) -> Map<str, std.json.Value> {
@@ -115,9 +121,10 @@ priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.
     if !(output.status is .Code(0)) {
         fail EngineError { message: "Could not open the state store" }
     }
-    std.json.decode<StateAccess>(output.stdout.trim()) catch {
+    let reply = std.json.decode<AccessReply>(output.stdout.trim()) catch {
         std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store" },
     }
+    StateAccess { url: reply.url.clone(), token: notation.Secret.new(reply.token) }
 }
 
 /// Asks before a deploy makes a store, as `notation state deploy` does.

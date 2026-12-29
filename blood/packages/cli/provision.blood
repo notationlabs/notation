@@ -69,21 +69,21 @@ priv fn recovery(source: Source) -> str {
     "Let other state deploys finish. If another upload won, check the serving version in Cloudflare and restore its token in ${source.address()} from that installer's secure copy. Then run notation state deploy --live once. Do not delete the Worker or generate another token."
 }
 
-priv fn store_token(source: Source) -> str needs { Sources, Credentials } fails { EngineError } {
+priv fn store_token(source: Source) -> notation.Secret needs { Sources, Credentials } fails { EngineError } {
     let token = read_state_token(source)?
-    Credentials.keep(token_marker(source.id, "value", .None), .Some(token.clone()))
+    Credentials.remember(token)
     token
 }
 
-priv fn initial_token(source: Source) -> str needs {
-    Sources, Credentials, std.sys.Random, std.sys.Fs, std.sys.Process, Progress,
-} fails { EngineError } {
-    let _ = write_secret(source, false) {
-        let bytes = std.sys.Random.bytes(32) catch {
-            std.os.Errno { .. } => fail EngineError { message: "Notation could not generate a state token. Check the system random number generator and retry." },
-        }
-        std.enc.hex_str(bytes)
-    } catch { problem => fail source.failure(problem) }
+priv fn new_state_token() -> notation.Secret needs { std.sys.Random } fails { EngineError } {
+    let bytes = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => fail EngineError { message: "Notation could not generate a state token. Check the system random number generator and retry." },
+    }
+    notation.Secret.new(std.enc.hex_str(bytes))
+}
+
+priv fn initial_token(source: Source) -> notation.Secret needs { Sources, Credentials, std.sys.Random } fails { EngineError } {
+    let _ = Sources.write(source, false) { try new_state_token() }?
     store_token(source)?
 }
 
@@ -125,7 +125,7 @@ priv fn install_store(
     let origin = notation.cloudflare.worker_subdomain.origin(script)?
     check_store(state, origin, live, enabled, upgrade)?
     let expected = identity.clone()
-    let token = ""
+    let token = notation.Secret.new("")
     let deferred: Set<str> = Set.new()
     if live.id.is_empty() {
         expected.expect = .Some(.Absent)
@@ -169,11 +169,25 @@ priv fn install_store(
     access
 }
 
+priv struct Health {
+    priv status: u64
+    /// The Worker version that answered, or empty text.
+    priv version: str
+}
+
 // Even a coordinator that predates the records API authenticates /health.
+priv fn store_health(access: StateAccess) -> Health needs { std.sys.Env, std.sys.Process } fails { EngineError } {
+    let answer = call_store("${access.url}/health", access.token, curl_environment(), [
+        "--write-out", "\n%header{x-state-version}\n%{http_code}",
+    ], "")?
+    let (_, version) = notation.split_last_line(answer.body)
+    Health { status: answer.status, version }
+}
+
 priv fn check_health(
     access: StateAccess, version: str, source: Source,
 ) needs { std.sys.Env, std.sys.Process } fails { EngineError } {
-    let answer = store_request(open_store(access, "health", true), .None)?
+    let answer = store_health(access)?
     if answer.status == 401 {
         fail EngineError { message: "The store at ${access.url} refused the token. Restore the original token in ${source.address()}. ${recovery(source)}" }
     }
@@ -186,13 +200,12 @@ priv fn confirm_store_version(
     script: notation.Instance, identity: notation.Identity, deployment: str,
     source: Source, access: StateAccess, version: str,
 ) needs {
-    notation.cloudflare.Client, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    notation.cloudflare.Client, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
 } fails { EngineError, notation.Fault } {
-    let endpoint = open_store(access, "health", true)
     let store = open_store(access, deployment, true)
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < 90_000_000_000 {
-        let health = store_request(endpoint, .None)?
+        let health = store_health(access)?
         if health.version == version {
             if health.status == 401 { fail .Refused("Version '$version' refused the saved token at ${access.url}.") }
             if health.status == 200 {
@@ -213,7 +226,7 @@ priv fn confirm_store_version(
 
 priv fn confirm_publication(
     script: notation.Instance, identity: notation.Identity, source: Source, access: StateAccess, version: str,
-) needs { notation.cloudflare.Client, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError, notation.Fault } {
+) needs { notation.cloudflare.Client, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError, notation.Fault } {
     // A fresh source session must see the saved value, even if the first read
     // of a 1Password item or Infisical key is still cached.
     provide { Sources.Live(std.sys.Env.snapshot()) } {

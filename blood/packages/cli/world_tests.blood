@@ -183,7 +183,7 @@ priv struct World {
     priv stopped: bool = false
     priv offline: bool = false
     /// The secret values that this process has in memory.
-    priv held: Map<str, str> = Map.new()
+    priv held: Map<str, notation.Secret> = Map.new()
     /// The failed resource that still uses each credential.
     priv users: Map<str, str> = Map.new()
     /// How many reads still answer that nothing is there, as right after a
@@ -408,7 +408,7 @@ priv shareable service Lab {
     fn draw(count: u64) -> Vec<u8>
     fn enter(entering: bool)
     fn renewed()
-    fn hold(version: str, value: str)
+    fn hold(version: str, value: notation.Secret)
     fn use_by(ref: Credential, id: str)
 }
 
@@ -444,7 +444,7 @@ priv layer LabWorld(): Lab {
         std.sync.Shared.with_mutex(cell) { mut world => world.users.insert(credential_key(ref), id.clone()) }
     }
 
-    fn hold(version: str, value: str) {
+    fn hold(version: str, value: notation.Secret) {
         std.sync.Shared.with_mutex(cell) { mut world => world.held.insert(version.clone(), value.clone()) }
     }
 
@@ -498,11 +498,11 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
         Created { output: Lab.change(i, .Create)? }
     }
 
-    fn rotate(i: notation.Instance, name: str) -> str fails { notation.Fault } {
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } {
         travel(true)
         defer travel(false)
         let issued = Lab.change(i, .Rotate)?
-        (issued.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("${i.id} has no $name")
+        notation.Secret.new((issued.get_cloned(name) ?? .Null).as_str() ?? fail .Refused("${i.id} has no $name"))
     }
 
     fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } {
@@ -589,15 +589,15 @@ priv layer SimulatedFrontEnd: FrontEnd needs { Cloud, std.sys.Process } {
 priv layer SimulatedCredentials: Credentials needs { Lab } {
     fn prefetch(_request: Prefetch) fails { EngineError } {}
     fn read(_request: SourceRead) -> SourceChange fails { EngineError } { fail EngineError { message: "not used" } }
-    fn load(_marker: std.json.Value) -> str fails { EngineError } { fail EngineError { message: "not used" } }
+    fn load(_marker: std.json.Value) -> notation.Secret fails { EngineError } { fail EngineError { message: "not used" } }
     fn target(_ref: Credential) -> Option<CredentialTarget> { .None }
-    fn keep(marker: std.json.Value, value: Option<str>) {
+    fn keep(marker: std.json.Value, value: Option<notation.Secret>) {
         if value is .Some(secret) { Lab.hold(version_of(marker), secret) }
     }
     fn use_by(ref: Credential, id: str) { Lab.use_by(ref, id) }
     fn in_use(ref: Credential) -> Option<str> { Lab.world().users.get_cloned(credential_key(ref)) }
     fn held(marker: std.json.Value) -> bool { Lab.world().held.contains(version_of(marker)) }
-    fn native_value(marker: std.json.Value) -> Option<str> { Lab.world().held.get_cloned(version_of(marker)) }
+    fn native_value(marker: std.json.Value) -> Option<notation.Secret> { Lab.world().held.get_cloned(version_of(marker)) }
 }
 
 priv layer SilentProgress: Progress {

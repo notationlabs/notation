@@ -25,8 +25,8 @@ test "tracked revisions and marker versions agree with TypeScript" {
             let data = std.json.decode<TrackCases>(std.sys.Fs.read_text("$up$file")?)?
             let salt = track_salt(data.app, data.stage, data.id)
             for item in data.cases {
-                let source = Source { id: data.id.clone(), kind: ENV_SOURCE, params: item.params.clone(), salt: salt.clone() }
-                let revision = track_revision(source, data.key, data.value)?
+                let source = Source { id: data.id.clone(), kind: .Env, params: item.params.clone(), salt: salt.clone() }
+                let revision = track_revision(source, notation.Secret.new(data.key), notation.Secret.new(data.value))?
                 assert revision == item.revision
                 assert source_version(data.id, item.params, revision) == item.version
             }

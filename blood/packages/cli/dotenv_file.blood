@@ -58,15 +58,14 @@ priv fn require_ignored(path: str) needs { std.sys.Process } fails { EngineError
 
 /// Sets `key` to the value from `load`, which runs only if the file needs it.
 /// The new text is staged in a private directory, which is also the lock.
-@inline
-priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails E) -> Decision
-    needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
+priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> Result<notation.Secret, EngineError>) -> Decision
+    needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError } {
     check_dotenv_key(key)?
     let before = dotenv_file(path)?
     let text = dotenv_text(path)?
-    let current = parse_dotenv(text).get_cloned(key)
+    let current = parse_dotenv(text).get_cloned(key).map({ move saved => notation.Secret.new(saved) })
     if current is .Some(existing) && !overwrite {
-        if existing.trim().is_empty() { fail EngineError { message: "The existing value is blank. Set a nonblank value or remove the assignment to initialise it on the next deploy." } }
+        if existing.is_blank() { fail EngineError { message: "The existing value is blank. Set a nonblank value or remove the assignment to initialise it on the next deploy." } }
         return .Noop
     }
     let lock = "$path.notation-lock"
@@ -85,7 +84,7 @@ priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails
         require_ignored(path)?
         let value = load()?
         if current == .Some(value.clone()) { return .Noop }
-        let next = edit_dotenv(text, key, value)?
+        let next = edit_dotenv(text, key, value.expose())?
         std.sys.write_text("$lock/.gitignore", "*\n")?
         stage_dotenv("$lock/next", next)?
         if dotenv_file(path)? != before || dotenv_text(path)? != text {

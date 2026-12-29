@@ -6,7 +6,7 @@ In a Blood app, `notation.one_password` declares a read and `notation.api_creden
 
 Use `op://vault/item/[section/]field`. Name the field by its label or ID. A section restricts the search to that section. The CLI rejects ambiguous matches, archived items, empty fields, query attributes and item names that start with a dash.
 
-At the start of a plan or deploy, the CLI fetches independent items with `op item get`. Each run keeps a cache by vault and item, so several fields of the same item need one approval and one call. If the reference depends on another resource, the CLI waits for the resolved params.
+At the start of a plan or deploy, the CLI fetches independent items with `op item get`. Each run keeps a cache by vault and item, so several fields of the same item need one approval and one call. If the reference depends on another resource, the CLI waits for the resolved params. The first `op` call of a run is made alone, because every call shows a prompt until the user has approved one. Later calls can run at the same time.
 
 Without tracking, the revision is `version:<item ID>:<item version>`. With tracking, the CLI hashes just the selected field. During a deploy, the CLI reuses prefetched items when loading a value for a changed binding. For other items it reads again and verifies the revision. State contains the revision and credential marker. The item and its fields stay in memory.
 
