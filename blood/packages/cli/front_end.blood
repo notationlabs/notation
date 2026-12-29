@@ -82,22 +82,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
     }
 
     fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
-        provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
-            provide { Credentials.Session([], true) } {
-                provide { Progress.Redacted, Sources.Remembered } {
-                    try {
-                        if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
-                            blood_stateless(wanted)?
-                        } else {
-                            deploy_native(wanted, stage, mode)?
-                        }
-                    } catch {
-                        EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
-                    }
-                }
-            }
-        }
+        deploy_stateless(wanted, stage, mode, env)?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
