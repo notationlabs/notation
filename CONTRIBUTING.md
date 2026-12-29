@@ -38,13 +38,22 @@ blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.
 
 A failure prints the app, the change and what went wrong, with a command that replays it.
 
-After `pok build`, run `pok test compare` to compare the Blood and TypeScript engines on the same fake cloud and SQLite records. CI runs seeds 0 through 23. Each seed runs twice, starting with opposite engines. The test compares plans before and after each change and before retrying a failed deploy. It checks the live instances, their links and their records independently of the plans.
+After `pok build`, run `pok test compare` to compare the Blood and TypeScript engines on generated Blood and TypeScript apps. Both engines use the same fake services and SQLite records for each app.
+
+For Blood declarations, CI runs seeds 0 through 23 and the regression cases. Each seed runs twice, starting with opposite engines. The test compares plans before and after each change and before retrying a failed deploy. It checks the live instances, their links and their records independently of the plans.
 
 For a longer run, set `COMPARE_COUNT`. On failure the test prints a replay command and removes steps, resources and dependencies while the same check still fails. To replay a single history, set only `COMPARE_SEED`.
 
 ```sh
 COMPARE_COUNT=1000 pnpm exec pok test compare
 COMPARE_SEED=835 pnpm exec pok test compare
+```
+
+For TypeScript apps, CI runs seeds 0 through 2. Each app runs through the CLI and uses custom classes, async params functions and KV. Even seeds start on Blood and odd seeds on TypeScript. The test switches engines for an unchanged deploy, edits the app and switches again. It compares both plans and checks the requests, live data and records. To replay or extend these cases, use the TypeScript seed and count. There is no automatic reduction for these apps.
+
+```sh
+TS_COMPARE_SEED=2 pnpm exec pok test compare
+TS_COMPARE_SEED=64 TS_COMPARE_COUNT=24 pnpm exec pok test compare
 ```
 
 Then test the built programs as a user runs them:
