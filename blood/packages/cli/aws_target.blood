@@ -108,13 +108,18 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
         let regional = elsewhere.find({ place => !place.home.is_empty() })
         fail wrong_target(check, regional ?? elsewhere[0].clone())
     }
-    let here = [record.id.clone() for record in located if record.is_here(current, regions.is_empty())]
+    // An interrupted replacement can leave only the old ARN. Deleting
+    // the new instance by name there could forget it in another region.
+    let unfinished = [record.id.clone() for record in located if record.current.is_none() && !record.places.is_empty()]
+    let partial = check.operation == .Destroy && !unfinished.is_empty() && check.confirmed.is_empty()
+    let here = [record.id.clone() for record in located
+        if !(partial && unfinished.contains(record.id)) && record.is_here(current, regions.is_empty())]
     let stage = AwsStage {}
     // Remove the old instances first when the replacement lives elsewhere.
-    if split && check.operation == .Destroy {
+    if (split || partial) && check.operation == .Destroy {
         for record in located {
-            let .Some(at) = record.current else { continue }
-            if at.is_at(current) { continue }
+            if here.contains(record.id) { continue }
+            if record.current is .Some(at) && at.is_at(current) { continue }
             let indexes: Vec<u64> = []
             for i in 0..record.retired.len() {
                 if record.retired[i] is .Some(old) && old.is_at(current) { indexes.push(i) }
@@ -134,7 +139,10 @@ priv fn check_aws_target(check: AwsCheck) -> AwsStage fails { TargetError } {
     if !unknown.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
         fail unknown_target(check, unknown)
     }
-    if split {
+    if check.operation != .Destroy && !unfinished.is_empty() && !current.account_id.is_empty() && check.confirmed.is_empty() {
+        fail unknown_target(check, unfinished)
+    }
+    if split || partial {
         for record in check.records {
             if !here.contains(record.id) && !unknown.contains(record.id) { stage.keep.insert(record.id.clone()) }
         }
@@ -188,6 +196,11 @@ priv fn check_aws_stage(
 /// The error of a destroy that deleted one place of a split stage.
 priv fn kept_elsewhere(deployment: str, kept: Vec<Record>, saved: Option<AwsTarget>) -> TargetError {
     let located = locate(kept, saved) catch { error => return error }
+    if located.any({ record => record.places.is_empty() }) {
+        return TargetError {
+            message: "Check the location of the remaining AWS resources of $deployment before running destroy again.\n${list_places(located)}",
+        }
+    }
     TargetError {
         message: "Notation deleted the resources of $deployment that are in the current AWS account and region. The stage still has resources in another place.\n${list_places(located)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.",
     }

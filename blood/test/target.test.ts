@@ -222,39 +222,59 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(project.cloud.writes).toEqual([]);
   });
 
-  test("destroys a retired bus separately when its replacement is elsewhere", async () => {
-    await using project = await Project.create();
-    const clouds = addClouds(project);
-    await project.deploy(bus, ...flags);
-    const [record] = project.records();
-    clouds.east.buses.add("old");
-    const old = {
-      config: {},
-      params: { Name: "old" },
-      output: {
-        Name: "old",
-        Arn: "arn:aws:events:us-east-1:123456789012:event-bus/old",
-      },
-      dependsOn: [],
-      retiredAt: new Date().toISOString(),
-    };
-    project.setState(
-      "notation/resource-state",
-      `inventory%3Adev:${record!.id}`,
-      {
-        ...record,
-        retired: [old],
-      },
-    );
-    const first = await run(project, "destroy", flags, { env: inEast });
-    expect(first.code).toBe(1);
-    expect(clouds.east.inventory(), first.stderr).toEqual([]);
-    expect(project.cloud.inventory()).toEqual(aBus);
-    expect(project.records()[0]?.output).toEqual(record!.output);
-    await project.destroy(bus, ...other);
-    expect(project.cloud.inventory()).toEqual([]);
-    expect(project.records()).toEqual([]);
-  });
+  test.each(["read", "interrupted", "legacy"])(
+    "destroys a retired bus separately from its %s replacement",
+    async (state) => {
+      await using project = await Project.create();
+      const clouds = addClouds(project);
+      await project.deploy(bus, ...flags);
+      const [record] = project.records();
+      if (state === "legacy") forgetTarget(project);
+      if (state !== "read") {
+        record!.output = { Name: record!.output.Name };
+        record!.needsRead = true;
+      }
+      clouds.east.buses.add("old");
+      const old = {
+        config: {},
+        params: { Name: "old" },
+        output: {
+          Name: "old",
+          Arn: "arn:aws:events:us-east-1:123456789012:event-bus/old",
+        },
+        dependsOn: [],
+        retiredAt: new Date().toISOString(),
+      };
+      project.setState(
+        "notation/resource-state",
+        `inventory%3Adev:${record!.id}`,
+        {
+          ...record,
+          retired: [old],
+        },
+      );
+      if (state === "legacy") {
+        const before = project.records();
+        for (const command of ["plan", "deploy"]) {
+          const extra = command === "deploy" ? ["--no-drift-detection"] : [];
+          const refused = await run(project, command, [...flags, ...extra], {
+            env: inEast,
+          });
+          expect(refused.stderr).toContain(`--confirm-target ${east}`);
+          expect(project.records()).toEqual(before);
+        }
+      }
+      const first = await run(project, "destroy", flags, { env: inEast });
+      expect(first.code).toBe(1);
+      expect(clouds.east.inventory(), first.stderr).toEqual([]);
+      expect(project.cloud.inventory()).toEqual(aBus);
+      expect(project.records()[0]?.output).toEqual(record!.output);
+      const confirmation = state === "legacy" ? ["--confirm-target", west] : [];
+      await project.destroy(bus, ...other, ...confirmation);
+      expect(project.cloud.inventory()).toEqual([]);
+      expect(project.records()).toEqual([]);
+    },
+  );
 
   test("the other engine cannot recover an interrupted create in another region", async () => {
     await using project = await Project.create();

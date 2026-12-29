@@ -120,7 +120,17 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
     const regional = elsewhere.find(({ region }) => region);
     throw wrongTarget(check, regional ?? elsewhere[0]!);
   }
+  // An interrupted replacement can leave only the old ARN. Deleting
+  // the new instance by name there could forget it in another region.
+  const unfinished = aws.filter(
+    (node) =>
+      placesById.get(node.id)!.length &&
+      !instancePlace(node, node.output, check.saved),
+  );
+  const partial =
+    operation === "destroy" && unfinished.length > 0 && !check.confirmed;
   const here = aws.filter(({ id }) => {
+    if (partial && unfinished.some((node) => node.id === id)) return false;
     const own = placesById.get(id)!;
     // Leave global resources until regional deletes are done. A split
     // across accounts can still have several IAM roles at that point.
@@ -132,11 +142,11 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   // A replacement can straddle two targets. Remove its old instances
   // first so the current record and its recovery status stay intact.
   const retired: AwsSelection["retired"] = [];
-  if (split && operation === "destroy") {
+  if ((split || partial) && operation === "destroy") {
     for (const node of aws) {
-      if (!node.retired?.length) continue;
+      if (!node.retired?.length || here.includes(node)) continue;
       const at = instancePlace(node, node.output, check.saved);
-      if (!at || isAt(at, current)) continue;
+      if (at && isAt(at, current)) continue;
       const indexes = node.retired.flatMap(({ output }, index) => {
         const old = instancePlace(node, output, check.saved);
         return old && isAt(old, current) ? [index] : [];
@@ -156,7 +166,15 @@ export function checkAwsTarget(check: AwsTargetCheck): AwsSelection {
   if (unknown.length > 0 && current.accountId && !check.confirmed) {
     throw unknownTarget(check, unknown);
   }
-  if (!split) return { keep: [] };
+  if (
+    operation !== "destroy" &&
+    unfinished.length &&
+    current.accountId &&
+    !check.confirmed
+  ) {
+    throw unknownTarget(check, unfinished);
+  }
+  if (!split && !partial) return { keep: [] };
 
   const deleted = new Set([...here, ...unknown].map(({ id }) => id));
   return {
@@ -228,6 +246,11 @@ export function keptElsewhere(
       .filter(({ type }) => isAwsType(type))
       .map((node) => [node.id, placesOf(node, saved)]),
   );
+  if ([...placesById.values()].some((places) => !places.length)) {
+    return new AwsTargetError(
+      `Check the location of the remaining AWS resources of ${deploymentId} before running destroy again.\n${listPlaces(placesById)}`,
+    );
+  }
   return new AwsTargetError(
     `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(placesById)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
   );
