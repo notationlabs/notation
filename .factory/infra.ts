@@ -35,35 +35,43 @@ const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
 // changes.
 const from = github.user(1670902);
 
-new Job("resource", {
-  // The issue form in .github/ISSUE_TEMPLATE/new-resource.yml adds the label.
-  event: issues.issue({ labels: ["new resource"], from }),
-  pause: issues.issue({ actions: ["labeled"], labels: ["paused"], from }),
-  resume: issues.issue({ actions: ["unlabeled"], labels: ["paused"], from }),
-  container: dev,
-  secrets,
-  issueRepos: ["notationlabs/blueprints"],
-  run: reviewedPullRequest({
-    // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
-    maxParallel: 2,
-    requiredChecks: ["integration-tests"],
-    // After the merge, the hub creates an issue from the builder's notes. The agents get no GitHub token.
-    followUp: {
-      repo: "notationlabs/blueprints",
-      title: "Missing Cloudflare facts",
-      notes:
-        "The facts about Cloudflare that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
-    },
-    workflow: (node) => {
-      const build = node("build", {
-        agent: agent("resource-builder"),
-        secrets,
-      });
-      return node("review", [build], {
-        agent: agent("resource-reviewer"),
-        check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
-        secrets,
-      });
-    },
-  }),
-});
+const builder = agent("resource-builder");
+const reviewer = agent("resource-reviewer");
+
+/** Declares a job that starts when an issue gets the label. The forms in .github/ISSUE_TEMPLATE add the labels. */
+const resourceJob = (id: string, label: string) =>
+  new Job(id, {
+    event: issues.issue({ labels: [label], from }),
+    pause: issues.issue({ actions: ["labeled"], labels: ["paused"], from }),
+    resume: issues.issue({ actions: ["unlabeled"], labels: ["paused"], from }),
+    container: dev,
+    secrets,
+    issueRepos: ["notationlabs/blueprints"],
+    run: reviewedPullRequest({
+      // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
+      maxParallel: 2,
+      requiredChecks: ["integration-tests"],
+      // After the merge, the hub creates an issue from the builder's notes. The agents get no GitHub token.
+      followUp: {
+        repo: "notationlabs/blueprints",
+        title: "Missing Cloudflare facts",
+        notes:
+          "The facts about Cloudflare that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
+      },
+      workflow: (node) => {
+        const build = node("build", {
+          agent: builder,
+          secrets,
+        });
+        return node("review", [build], {
+          agent: reviewer,
+          check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
+          secrets,
+        });
+      },
+    }),
+  });
+
+resourceJob("resource", "new resource");
+// The jobs share the limit of `maxParallel`, because both use the same workflow.
+resourceJob("resource-update", "update resource");

@@ -1,0 +1,18 @@
+name: Update resource
+description: For maintainers. Agents bring the resources of a service up to date with their blueprints, test them and merge the PR.
+title: "Update resources: "
+labels: ["update resource"]
+body:
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      description: A service that `pok outdated` lists.
+      placeholder: cloudflare/queues
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that the agent should know, such as resources to leave out.

@@ -1,4 +1,7 @@
-Implement the blueprint that the issue names. Use the skill in `skills/implementing-a-blueprint/SKILL.md`.
+The issue has the label `new resource` or `update resource`. Use the skill in `skills/implementing-a-blueprint/SKILL.md`:
+
+- For `new resource`, implement the blueprint that the issue names, as described in "Implementing a blueprint".
+- For `update resource`, bring the resources of the service that the issue names up to date, as described in "Bringing a resource up to date with its blueprint". Don't add features that the resources lack.
 
 Run these commands before you run a test or a typecheck, because the packages import each other's builds:
 
@@ -15,7 +18,7 @@ Clone `https://github.com/notationlabs/blueprints` before you prove a fact that 
 
 Run the subagents that prove or check facts in the background, and continue with the rest of the work. Tell each one to wait for the commands that it starts, because they can stop when it ends. Give your final reply when all of them have reported and you have used their results, and stop any server that you started first.
 
-Write the `summary` of your final reply as a pull request description. Use the `pr` skill.
+Write the `summary` of your final reply as a pull request description. Use the `pr` skill. For an update, end it with a list of the changed facts that could seem to affect a resource but need no change, each with the reason.
 
 The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
 
