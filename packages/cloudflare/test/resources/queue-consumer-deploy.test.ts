@@ -28,6 +28,11 @@ let queues: Map<string, string>;
 let consumers: Map<string, StoredConsumer>;
 let nextId: number;
 let loseCreateReply: boolean;
+/** How many calls for a queue's consumers answer that the queue doesn't exist. */
+let missingQueueReplies: number;
+/** How many reads after each write of a consumer return the state before it. */
+let staleReads: number;
+let stale: { reads: number; consumers: Map<string, StoredConsumer> };
 let executions: number;
 
 const newId = () => String(++nextId).padStart(32, "0");
@@ -43,6 +48,9 @@ beforeEach(() => {
   consumers = new Map();
   nextId = 0;
   loseCreateReply = false;
+  missingQueueReplies = 0;
+  staleReads = 0;
+  stale = { reads: 0, consumers };
   executions = 0;
   calls.length = 0;
 
@@ -54,7 +62,7 @@ beforeEach(() => {
       .split("/")
       .slice(1);
     if (!queue) return answerQueues(method, searchParams.get("name"), json);
-    if (!queues.has(queue)) {
+    if (!queues.has(queue) || (collection && missingQueueReplies-- > 0)) {
       return fail(
         404,
         11000,
@@ -120,15 +128,28 @@ const fromRequest = (id: string, json: any): StoredConsumer => ({
   },
 });
 
+const missingConsumer = (id: string) =>
+  fail(
+    404,
+    11006,
+    `Queue consumer '${id}' not found. Please make sure it exists and try again.`,
+  );
+
 function answerConsumer(
   method: string,
   queue: string,
   id: string | undefined,
   json: any,
 ) {
+  if (method === "GET") {
+    const visible = stale.reads-- > 0 ? stale.consumers : consumers;
+    const consumer = visible.get(queue);
+    if (!id) return ok(consumer ? [consumer] : []);
+    return consumer?.consumer_id === id ? ok(consumer) : missingConsumer(id);
+  }
+  stale = { reads: staleReads, consumers: new Map(consumers) };
   const consumer = consumers.get(queue);
   if (!id) {
-    if (method === "GET") return ok(consumer ? [consumer] : []);
     if (consumer) {
       return fail(
         400,
@@ -144,13 +165,7 @@ function answerConsumer(
     }
     return ok(created);
   }
-  if (consumer?.consumer_id !== id) {
-    return fail(
-      404,
-      11006,
-      `Queue consumer '${id}' not found. Please make sure it exists and try again.`,
-    );
-  }
+  if (consumer?.consumer_id !== id) return missingConsumer(id);
   if (method === "DELETE") consumers.delete(queue);
   if (method === "PUT") consumers.set(queue, fromRequest(id, json));
   return ok(consumers.get(queue) ?? null);
@@ -379,6 +394,51 @@ it("replaces the consumer when its Worker or type changes", async () => {
 
   const replace = ["DELETE consumer", "POST consumer"];
   expect(writes()).toEqual([...replace, ...replace]);
+});
+
+// Cloudflare's reads can show the state before a write for a while.
+it("creates a consumer that the first read after the create misses", async () => {
+  staleReads = 1;
+
+  await run("deploy");
+  await run("deploy");
+
+  expect(writes()).toEqual(["POST queues", "POST consumer"]);
+  expect(await decisions()).toMatchObject({
+    "cloudflare:queue-consumer:consumer:jobs": "noop",
+  });
+});
+
+it("waits for a new queue that Cloudflare doesn't find yet", async () => {
+  missingQueueReplies = 1;
+
+  await run("deploy");
+
+  expect(writes()).toEqual(["POST queues", "POST consumer"]);
+  expect(consumerOfJobs().script).toBe("api");
+});
+
+it("replaces a consumer that Cloudflare still lists after its delete", async () => {
+  await run("deploy");
+  staleReads = 1;
+  calls.length = 0;
+
+  await run("deploy", { config: { Type: "http_pull" } });
+
+  expect(writes()).toEqual(["DELETE consumer", "POST consumer"]);
+  expect(consumerOfJobs().type).toBe("http_pull");
+});
+
+it("plans no change when a read right after an update returns the old settings", async () => {
+  const config: Config = { Type: "http_pull", BatchSize: 5 };
+  await run("deploy", { config: { Type: "http_pull" } });
+  staleReads = 2; // The read of the deploy, and the read of the plan.
+
+  await run("deploy", { config });
+
+  expect(await decisions({ config })).toMatchObject({
+    "cloudflare:queue-consumer:consumer:jobs": "noop",
+  });
 });
 
 it("creates the consumer again when its queue was deleted outside notation", async () => {

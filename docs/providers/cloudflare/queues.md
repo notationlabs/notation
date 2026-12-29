@@ -166,7 +166,7 @@ new queues.QueueTags("tags:uploads", {
 
 The `CLOUDFLARE_API_TOKEN` also needs the **Tag Write** permission on the account.
 
-Deploy fails when the queue already has tags, so tags that were set outside Notation are never replaced. Once deploy has set the tags, it sets back tags that change elsewhere, and removes tags that were added elsewhere. Removing the resource deletes the tags. Cloudflare keeps the tags of a deleted queue, so [`notation destroy`](../../cli/destroy.md) deletes the tags before the queue.
+Deploy fails when the queue already has tags, so it doesn't replace tags that were set outside Notation. Don't set tags elsewhere while a deploy creates the resource, because Cloudflare can then accept both changes and keep only one of them. Once deploy has set the tags, it sets back tags that change elsewhere, and removes tags that were added elsewhere. Removing the resource deletes the tags. Cloudflare keeps the tags of a deleted queue, so [`notation destroy`](../../cli/destroy.md) deletes the tags before the queue.
 
 Deploy also fails when you change the resource's `id`, because the queue still has the tags of the old `id`. To change it, deploy without the resource, then add it with the new `id` and deploy again. The queue has no tags between the two deploys.
 
@@ -231,7 +231,7 @@ The output `ConsumerId` is the ID that Cloudflare gives the consumer.
 
 `notation plan` fails when the config has a parameter of the other type, or when a `worker` consumer has no `ScriptName`. It finds a consumer that was deleted outside Notation, and each parameter that was changed there, also one that your code doesn't set.
 
-If Notation loses the reply while creating a consumer, it looks for a single consumer of the requested type. For a Worker consumer the script name must also match. If another writer creates an identical consumer during the request, Notation cannot tell them apart.
+If Notation loses the reply while creating a consumer, it looks for a single consumer of the requested type that wasn't listed before the request. For a Worker consumer the script name must also match. If another writer creates an identical consumer during the request, Notation cannot tell them apart.
 
 If the process stopped before saving the ID, the next deploy can report an existing consumer. Check the queue, consumer type and attached Worker in Cloudflare. Remove the consumer and retry only if you can confirm the interrupted deploy created it. Leave another application's consumer in place.
 

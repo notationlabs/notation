@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { QueueConsumer } from "src/resources/queues";
 import { calls, fail, mockFetch, ok, type Call } from "../mock-api";
@@ -89,7 +90,7 @@ afterEach(() => {
 });
 
 describe("create", () => {
-  it("checks that the queue has no consumer, then attaches the Worker", async () => {
+  it("lists the queue's consumers, then attaches the Worker", async () => {
     mockFetch((call) => (isList(call) ? ok([]) : ok(storedWorker)));
 
     await expect(
@@ -137,12 +138,50 @@ describe("create", () => {
   });
 
   it("doesn't take over a consumer that the queue has already", async () => {
-    mockFetch(() => ok([{ ...storedWorker, consumer_id: "theirs" }]));
+    mockFetch((call) =>
+      isList(call)
+        ? ok([{ ...storedWorker, consumer_id: "theirs" }])
+        : hasConsumer(),
+    );
 
     await expect(consumer.create(workerParams)).rejects.toThrow(
       `The queue ${QueueId} in the Cloudflare account acc already has a consumer`,
     );
-    expect(calls).toHaveLength(1);
+    expect(calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("creates the consumer while the list still shows a deleted one", async () => {
+    mockFetch((call) =>
+      ok(
+        isList(call)
+          ? [{ ...storedWorker, consumer_id: "deleted" }]
+          : storedWorker,
+      ),
+    );
+
+    await expect(consumer.create(workerParams)).resolves.toEqual({
+      ConsumerId: "c1",
+    });
+    expect(calls.map((call) => call.method)).toEqual(["GET", "POST"]);
+  });
+
+  it("doesn't take a consumer from before the create for the one that it made", async () => {
+    let lists = 0;
+    mockFetch((call) => {
+      if (!isList(call)) throw new TypeError("lost response");
+      const old = { ...storedWorker, consumer_id: "deleted" };
+      return ok([++lists < 3 ? old : storedWorker]);
+    });
+
+    await expect(consumer.create(workerParams)).resolves.toEqual({
+      ConsumerId: "c1",
+    });
+    expect(calls.map((call) => call.method)).toEqual([
+      "GET",
+      "POST",
+      "GET",
+      "GET",
+    ]);
   });
 
   it("throws a plain error when a consumer is added between the check and the create", async () => {
@@ -152,6 +191,17 @@ describe("create", () => {
     expect(error.message).toMatch(/already has a consumer/);
     expect(error.constructor).toBe(Error);
   });
+
+  it.each(["GET", "POST"])(
+    "tries again when the %s answers that a new queue doesn't exist",
+    async (method) => {
+      mockFetch((call) => (call.method === method ? missingQueue() : ok([])));
+
+      const error = await consumer.create(workerParams).catch((e) => e);
+      expect(error).toBeInstanceOf(ResourceOperationPendingError);
+      expect(error.retryAfterMs).toBe(2_000);
+    },
+  );
 
   it("fails with Cloudflare's message when the Worker has no queue handler", async () => {
     const message =

@@ -200,13 +200,13 @@ The pre-write check uses `kv.listKeys` instead of `kv.getValue` because Cloudfla
 
 `update` sends the whole config with the PUT (`replaceQueue`). The PUT sets each setting that the request leaves out to Cloudflare's default, and the PATCH keeps it. With the PATCH, a setting that is removed from the code would stay in effect. `MessageRetentionPeriod` has no `default` in the schema, because Cloudflare's default depends on the account's plan. So deploy doesn't notice a retention period that changes outside notation when the code doesn't set one.
 
-The blueprint lists the error `11009` (the name is taken) only for the create call, but Cloudflare also answers it when an update takes the name of another queue. `isNameTaken` therefore reads the code of the error and doesn't use `matchError`.
+Cloudflare answers the error `11009` (the name is taken) to a create, and to an update that takes the name of another queue. `create` and `update` both turn it into a plain error.
 
 `read` leaves out `Jurisdiction`, so that drift never replaces the queue. `R2EventNotification` lists `Queue.type` in `blocksDeleteOf`, because Cloudflare refuses to delete a queue that a bucket has rules for.
 
 ### Consumers
 
-`QueueConsumer` (`packages/cloudflare/src/resources/queues/queue-consumer.ts`) follows `Queue` for a consumer that exists. A queue has at most one, so `create` calls `listQueueConsumers` first and fails when the list has a consumer, and turns the error `11004` into a plain error. The class has no `find`. When the outcome of the create call is unknown, `create` looks for the consumer again with `findCreated`. It accepts only a single consumer with the requested type and, for a Worker, the requested script.
+`QueueConsumer` (`packages/cloudflare/src/resources/queues/queue-consumer.ts`) follows `Queue` for a consumer that exists. A queue has at most one, so Cloudflare refuses the create of another with the error `11004`, which `create` turns into a plain error. The class has no `find`. When the outcome of the create call is unknown, `create` looks for the consumer with `findCreated`. It accepts only a single consumer that has the requested type and, for a Worker, the requested script, and that `listQueueConsumers` didn't return just before the call.
 
 `Type` and `ScriptName` are immutable. Cloudflare refuses a PUT with another type. It answers a PUT with another Worker as if it had changed the Worker, but keeps the old one, so an update would report a false success. A replace doesn't delete the queue, so the class has no `rejectChange`, and `read` returns both params.
 
@@ -216,11 +216,19 @@ The blueprint lists the error `11009` (the name is taken) only for the create ca
 
 `blocksDeleteOf` lists `Queue.type` and `WorkerScript.type`. Cloudflare deletes a consumer with its queue. It refuses to delete a queue that is the dead-letter queue of a consumer (`11005`), and a Worker that has a consumer (`10064`).
 
-A `DELETE` for a consumer whose queue is gone answers `11000`, which the blueprint doesn't list for that call. `isMissingQueue` therefore reads the code of the error.
+For a while after a write, Cloudflare's reads can show the state before it, also after a read has shown the new state. It is usually under a second, but tests have seen it 23 seconds after a write. The class handles this in three places:
+
+- **Create:** The read after the create can miss the consumer, so the class sets `readLagsCreate`.
+- **Update:** A read can return the old settings, so the class sets `readLag` to `30`.
+- **Delete:** The list can still have the deleted consumer when a replace creates the new one. So `create` doesn't fail when the list has a consumer. It sends the POST, which Cloudflare accepts right after a delete.
+
+Cloudflare can also answer that a new queue doesn't exist (`11000`) for several seconds after it creates the queue. A deploy often creates the consumer right after its queue, so `create` throws a `ResourceOperationPendingError` for this error, and deploy tries again every 2 seconds. When the queue really doesn't exist, deploy gives up after about a minute.
+
+`delete` succeeds when the consumer is gone (`11006`) and when its queue is (`11000`).
 
 ### Tags of a queue
 
-`QueueTags` (`packages/cloudflare/src/resources/queues/queue-tags.ts`) manages all tags of a queue through the same API as [`R2BucketTags`](#tags), and both validate `Tags` with `tagsSchema` (`packages/cloudflare/src/resources/tags.ts`). `create` checks for tags in the same way and sends the ETag of the check with the PUT. The check and the PUT run in `inChangeQueue`.
+`QueueTags` (`packages/cloudflare/src/resources/queues/queue-tags.ts`) manages all tags of a queue through the same API as [`R2BucketTags`](#tags), and both validate `Tags` with `tagsSchema` (`packages/cloudflare/src/resources/tags.ts`). `create` checks for tags in the same way and sends the ETag of the check with the PUT. Cloudflare can still accept two PUTs with the same ETag when they arrive at the same moment, so the check and the PUT run in `inChangeQueue`.
 
 Tags belong to the queue's ID, so a queue that is created again with the same name has no tags. Cloudflare keeps the tags of a deleted queue under its old ID. The class therefore lists `Queue.type` in `blocksDeleteOf`, and deploy deletes the tags before the queue.
 
