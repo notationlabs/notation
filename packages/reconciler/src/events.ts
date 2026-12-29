@@ -161,6 +161,18 @@ export type OrphanDeletionSkippedEvent = {
   keptDependencies: string[];
 };
 
+/**
+ * A resource that this deploy did not finish still has a credential value
+ * that the deploy replaced, and deploy could not give it the new one.
+ */
+export type CredentialNotRenewedEvent = {
+  level: "warn";
+  event: "reconciler.credential.not-renewed";
+  resourceId: string;
+  resourceType: ResourceType;
+  message: string;
+};
+
 /** A message that a source's `read` passed to `warn`. */
 export type SourceWarningEvent = {
   level: "warn";
@@ -191,6 +203,7 @@ export type ReconcilerEvent =
   | OperationLifecycleEvent
   | ReadInvalidValueEvent
   | CreateRepeatedEvent
+  | CredentialNotRenewedEvent
   | DeployDecisionEvent
   | DriftDetectedEvent
   | HoldWaitingEvent

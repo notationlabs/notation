@@ -110,10 +110,11 @@ export async function* updateResourceOperation(
         provider: params.resource.provider,
         lastOperation: "update",
         lastOperationAt: new Date().toISOString(),
-        config: resolveOutputRefs(
-          params.resource.config,
-          deployLookup,
-        ) as DurableObject,
+        config: (params.config ??
+          resolveOutputRefs(
+            params.resource.config,
+            deployLookup,
+          )) as DurableObject,
         params: params.resource.toState(params.resourceParams),
         output: params.resource.toState(output),
         dependsOn: params.dependsOn,

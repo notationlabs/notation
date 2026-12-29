@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  isCredentialSource,
   type BaseResource,
   type DurableObject,
   type ResourceClass,
@@ -25,6 +26,7 @@ import {
 import {
   credentialConsumers,
   getCredentialVersions,
+  holdsCredential,
   setRecordedOutput,
 } from "../credentials";
 import {
@@ -52,6 +54,7 @@ import {
   deletesFirst,
   instantiateRecord,
   refreshResource,
+  renewCredentials,
   replaceDelete,
   withObtainedVersions,
   type Decided,
@@ -737,8 +740,9 @@ async function* obtainNode(
  * (`taken`), it reads the record even when nothing rotated, for an
  * operation that a redelivery replayed from the journal with an older
  * version. After a later turn, it acts only if one of the turn's `obtain`
- * nodes rotated. It does nothing in a dry run, or when the consumer's last
- * apply or full node did not finish.
+ * nodes rotated. When the consumer's last apply or full node did not finish,
+ * it changes only the consumer's credentials, as `renewNode` describes. It
+ * does nothing in a dry run.
  */
 async function* refreshNode(
   step: DurableStep,
@@ -753,7 +757,21 @@ async function* refreshNode(
       (other.kind === "apply" || other.kind === "full") &&
       other.resourceId === node.resourceId,
   )!.outcome;
-  if (own.status !== "done" || opts.dryRun) return done;
+  if (opts.dryRun) return done;
+  const ids = [
+    encodeURIComponent(node.consumer!),
+    ...(node.full ? ["full"] : []),
+  ];
+  const name = `refresh:${ids.join(":")}`;
+  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:${name}`;
+  if (own.status !== "done") {
+    const producers = earlier
+      .filter(({ id }) => node.obtains!.includes(id))
+      .map(({ node: { resourceId } }) =>
+        opts.resources.find(({ id }) => id === resourceId)!,
+      );
+    return yield* renewNode(step, opts, resource, producers, { name, prefix });
+  }
   // The `obtain` nodes of a turn see the same earlier failures, so when
   // one is blocked the others rotated nothing. One can still rotate while
   // another fails, as they run at once. A failed one rotated nothing
@@ -771,12 +789,6 @@ async function* refreshNode(
     rotated ||= Boolean(outcome.obtained?.rotated);
   }
   if (!node.taken && !rotated) return done;
-  const ids = [
-    encodeURIComponent(node.consumer!),
-    ...(node.full ? ["full"] : []),
-  ];
-  const name = `refresh:${ids.join(":")}`;
-  const prefix = `notation:deploy:${encodeURIComponent(node.resourceId)}:${name}`;
   // The graph does not say which consumer of a batch needed the rotation,
   // so the cause names them all.
   const turns = node.batch ?? [node.consumer!];
@@ -799,6 +811,57 @@ async function* refreshNode(
       changed ||= refreshed;
       return changed ? { status: "done", changed: tag, turns } : done;
     }),
+  );
+}
+
+/**
+ * Gives a consumer that failed or was blocked the current credentials of
+ * `producers`, because it is still live. The provider can refuse to delete it
+ * after the rotation for its replacement, for example. Reads the versions
+ * from the producers, as the consumer's own `obtain` nodes may not have run.
+ * Leaves out a credential that this process has no value for, as a rotation
+ * would revoke what the other consumers use.
+ *
+ * The outcome is always `done`, as the deploy already fails for the consumer.
+ */
+async function* renewNode(
+  step: DurableStep,
+  opts: DeployContext,
+  resource: BaseResource,
+  producers: BaseResource[],
+  { name, prefix }: { name: string; prefix: string },
+): AsyncGenerator<any, ApplyOutcome, any> {
+  const versions = Object.fromEntries(
+    producers
+      .filter((producer) => !isCredentialSource(producer))
+      .flatMap((producer) => Object.entries(getCredentialVersions(producer)))
+      .filter(([, version]) => holdsCredential(version)),
+  );
+  return yield* eachRound(
+    step,
+    prefix,
+    versions,
+    async function* (versions, tag) {
+      const scope = scopeStep(step, `${prefix}:${tag}`, `${name}:${tag}`);
+      const result = yield* settle(async function* () {
+        yield* renewCredentials(scope, opts, resource, versions);
+        return done;
+      });
+      if (result.status === "failed") {
+        const { error } = result;
+        yield* durableEmitter(
+          scope,
+          opts.emit,
+        )({
+          level: "warn",
+          event: "reconciler.credential.not-renewed",
+          resourceId: resource.id,
+          resourceType: resource.type,
+          message: `still has a credential that this deploy replaced, so it may not work until a deploy succeeds. ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+      return done;
+    },
   );
 }
 

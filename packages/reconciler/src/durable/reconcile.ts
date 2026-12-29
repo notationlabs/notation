@@ -709,6 +709,100 @@ export async function* refreshResource(
 }
 
 /**
+ * Gives a resource that this deploy did not finish the credentials in
+ * `versions`, by `credentialKey`, as a rotation revoked the values that it
+ * has. Everything else stays as its record says, because deploy did not get
+ * as far as the new code.
+ *
+ * `step` must already be scoped to this update of the resource.
+ */
+export async function* renewCredentials(
+  step: DurableStepRunner,
+  opts: DeployContext,
+  resource: BaseResource,
+  versions: Record<string, string>,
+): AsyncGenerator<any, void, any> {
+  const session = yield* openStateSession(step, opts, resource);
+  const { node, persist } = session;
+  if (
+    !node ||
+    node.type !== resource.type ||
+    isCreatingRecord(node) ||
+    node.needsRead ||
+    node.pendingDelete
+  ) {
+    return;
+  }
+  const params = withCredentialVersions(node.params, versions);
+  const patch = withRotatedFields({}, params, node.params, resource);
+  const fields = Object.keys(patch);
+  if (fields.length === 0) return;
+  setRecordedOutput(resource, node.output);
+  const dependsOn = node.dependsOn ?? getDependencyIds(resource);
+  const hidden = yield* step.run("hidden-params", () =>
+    getHiddenParams(resource, opts),
+  );
+  yield* markUpdating(session as RecordedSession, dependsOn, fields);
+  const { pendingUpdate } = node;
+  yield* updateResourceOperation(step, {
+    resource,
+    resourceParams: { ...params, ...hidden },
+    patch,
+    recordedParams: node.params,
+    persistedOutput: node.output,
+    config: withCredentialVersions(node.config, versions),
+    dependsOn,
+    emit: durableEmitter(step, opts.emit),
+    maxOperationAttempts: opts.maxOperationAttempts,
+    // An earlier update can have stopped halfway. This one settles only the
+    // fields that it sends.
+    persist: (next, stage) =>
+      persist(
+        next && {
+          ...next,
+          group: (node.group ?? null) as ResourceGroupRef | null,
+          ...(pendingUpdate && {
+            pendingUpdate: {
+              ...pendingUpdate,
+              fields: pendingUpdate.fields.filter(
+                (field) => !fields.includes(field),
+              ),
+            },
+          }),
+        },
+        stage,
+      ),
+  });
+}
+
+/**
+ * The params that state leaves out, such as the path to a Worker's code.
+ * Returns none when the resource's params cannot be computed, because a
+ * dependency has no outputs. The update then fails if it needs one.
+ */
+async function getHiddenParams(
+  resource: BaseResource,
+  opts: DeployContext,
+): Promise<DurableObject> {
+  const names = Object.entries(resource.schema)
+    .filter(([, item]) => item.propertyType === "param" && item.hidden)
+    .map(([name]) => name);
+  if (names.length === 0) return {};
+  try {
+    const params: Record<string, unknown> = await resource.getParams({
+      recordedOutputs: opts.recordedOutputs,
+    });
+    return Object.fromEntries(
+      names
+        .filter((name) => params[name] !== undefined)
+        .map((name) => [name, params[name]]),
+    ) as DurableObject;
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Throws when a refresh or a repair must not replace `resource`, as
  * resources that deploy has already applied would go on using what the
  * replace deletes. The next deploy replaces it in its decide node, before
@@ -803,26 +897,10 @@ async function* applyAction(
       // resource can depend on two others in both versions of the code, and
       // an update can point it from one to the other.
       if (!opts.dryRun && session.node) {
-        const prior = session.node;
-        yield* session.persist(
-          {
-            ...toPersistedState(prior, prior.dependsOn ?? []),
-            pendingUpdate: {
-              dependsOn: [
-                ...new Set([
-                  ...(prior.pendingUpdate?.dependsOn ?? []),
-                  ...dependsOn,
-                ]),
-              ].sort(),
-              fields: [
-                ...new Set([
-                  ...(prior.pendingUpdate?.fields ?? []),
-                  ...Object.keys(action.patch),
-                ]),
-              ],
-            },
-          },
-          "updating",
+        yield* markUpdating(
+          session as RecordedSession,
+          dependsOn,
+          Object.keys(action.patch),
         );
       }
       yield* updateResourceOperation(step, {
@@ -869,6 +947,29 @@ async function* applyAction(
       }
       return;
   }
+}
+
+/** Records what an update may change, together with earlier such updates. */
+async function* markUpdating(
+  session: RecordedSession,
+  dependsOn: string[],
+  fields: string[],
+): AsyncGenerator<any, void, any> {
+  const prior = session.node;
+  yield* session.persist(
+    {
+      ...toPersistedState(prior, prior.dependsOn ?? []),
+      pendingUpdate: {
+        dependsOn: [
+          ...new Set([...(prior.pendingUpdate?.dependsOn ?? []), ...dependsOn]),
+        ].sort(),
+        fields: [
+          ...new Set([...(prior.pendingUpdate?.fields ?? []), ...fields]),
+        ],
+      },
+    },
+    "updating",
+  );
 }
 
 /**

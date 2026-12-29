@@ -202,6 +202,8 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    * holds the remote's values.
    */
   observedOutput?: Record<string, unknown>;
+  /** The config to record, when it is not the resource's own. */
+  config?: Record<string, DurableValue>;
   /** The edges to record with the resource. */
   dependsOn: string[];
   persist: PersistState;

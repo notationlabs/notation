@@ -86,12 +86,18 @@ test "a refused call never takes down a worker before the new value is there" {
     }
 }
 
-/// The workers that `app` declares and that have a value which no longer works.
+/// The workers that `app` declares and that have an old value of a token. If
+/// the token itself is gone, there is no newer value.
 priv fn left_behind(world: World, app: Vec<Part>) -> Vec<str> {
-    [
-        thing.owner.clone() for thing in world.things
-        if app.any({ part => part.id == thing.owner }) && !revoked(world, thing.params).is_empty()
-    ]
+    let left: Vec<str> = []
+    for thing in world.things {
+        if !app.any({ part => part.id == thing.owner }) { continue }
+        for (name, value) in entries(notation.members(thing.params.get_cloned("Secrets") ?? .Null)) {
+            let .Some(token) = world.things.find({ other => other.owner == name }) else { continue }
+            if value.as_str() != .Some(value_of(token)) && !left.contains(thing.owner) { left.push(thing.owner.clone()) }
+        }
+    }
+    left
 }
 
 test "a worker that the cloud refuses to delete gets the new value" {
@@ -150,7 +156,7 @@ test "after a refused call, deploy names every worker that lacks the new value" 
             let world = Lab.world()
             // The state store has no such answer, so the process stopped.
             if world.stopped { return true }
-            let left = [id.clone() for id in left_behind(world, next) if !failure.contains("$id still has a value")]
+            let left = [id.clone() for id in left_behind(world, next) if !world.warned.contains(id)]
             t.show("app", drawn_text(app))
             t.show("next", drawn_text(next))
             t.show("refused", "$at")

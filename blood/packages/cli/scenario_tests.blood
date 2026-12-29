@@ -298,5 +298,6 @@ priv fn arm(trouble: Option<(u64, Trouble)>) needs { Lab } {
     world.stopped = false
     world.offline = false
     world.calls = []
+    world.warned = []
     Lab.put(world)
 }

@@ -205,6 +205,8 @@ priv struct World {
     priv late_calls: u64 = 0
     /// The changes to the cloud since the last `start`.
     priv calls: Vec<str> = []
+    /// The resources that deploy says still have a revoked value.
+    priv warned: Vec<str> = []
     /// What a correct engine never asks for, whatever went wrong before.
     priv mistakes: Vec<str> = []
 }
@@ -251,6 +253,14 @@ priv fn create_thing(mut world: World, i: notation.Instance, shape: Shape) -> Ma
 
 priv fn update_thing(mut world: World, i: notation.Instance, shape: Shape, changed: Vec<str>) fails { notation.Fault } {
     let at = thing_at(world, shape, i.text(key_field(shape))) ?? fail .NotFound("${i.id} isn't there")
+    if world.trouble is .Some(planned) && planned.0 <= world.effects {
+        // After a failure, a resource can still refer to one that is gone.
+        // An update that doesn't add such a reference may be refused, but it
+        // isn't a mistake.
+        for key in uses_of(world.things[at]) {
+            if !world.trusting && !world.things.any({ thing => thing.key == key }) { fail .Refused("$key doesn't exist") }
+        }
+    }
     refuse_missing(mut world, i.id, i.params)?
     for field in changed {
         if kind_in(world, shape).is_stable(field) {
@@ -606,6 +616,17 @@ priv layer SilentProgress: Progress {
     fn event(_change: Event) {}
 }
 
+priv layer SimulatedProgress: Progress needs { Lab } {
+    fn line(_text: str) {}
+    fn building(_id: str) {}
+    fn event(change: Event) {
+        if change.event != "reconciler.credential.not-renewed" { return }
+        let world = Lab.world()
+        world.warned.push(change.resource_id.clone())
+        Lab.put(world)
+    }
+}
+
 priv layer DrawnBytes: std.sys.Random needs { Lab } {
     fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } { Lab.draw(n) }
 }
@@ -650,13 +671,13 @@ priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
 /// The same, with tasks that take turns on virtual time. Only a test with a
 /// `std.Tape` parameter runs in the VM, where forks are fibers.
 priv layer ParallelSimulation = {
-    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
+    LabWorld, SimulatedCloud, SimulatedState, SimpleFrontEnd, SimulatedCredentials, SimulatedProgress, DrawnBytes,
     std.tasks.SimClock, std.sys.Process.Test, std.tasks.Tasks.Deterministic
 }
 
 /// Everything that the engine needs. A test provides this once, and `Lab.put`
 /// replaces the world.
 priv layer Simulation = {
-    LabWorld, SimulatedCloud, SimulatedState, SimulatedFrontEnd, SimulatedCredentials, SilentProgress, DrawnBytes,
+    LabWorld, SimulatedCloud, SimulatedState, SimulatedFrontEnd, SimulatedCredentials, SimulatedProgress, DrawnBytes,
     std.sys.Clock.Test, std.sys.Process.Test, std.tasks.Tasks.Deterministic
 }

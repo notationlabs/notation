@@ -876,6 +876,95 @@ describe("credentials of producers that share a consumer", () => {
     }
   }
 
+  describe("when the cloud refuses a delete after the rotation", () => {
+    it.each([
+      {
+        name: "the replaced consumer",
+        code: [{ id: "b", type: "T", value: "1", deps: [takes("p")] }],
+        refused: "b",
+      },
+      {
+        name: "a consumer after the replaced one",
+        code: [
+          { id: "b", type: "T", value: "1", deps: [takes("p")] },
+          { id: "c", type: "T", value: "1", deps: [takes("p"), n("b")] },
+        ],
+        refused: "b",
+      },
+      {
+        name: "a consumer whose blocking resource stays",
+        code: [
+          { id: "b", type: "T", value: "1", deps: [takes("p")] },
+          { id: "guard", type: "Guard", deps: [n("b")] },
+        ],
+        refused: "guard",
+      },
+    ] satisfies { name: string; code: CodeResource[]; refused: string }[])(
+      "gives the new key, and nothing else, to $name",
+      async ({ code, refused }) => {
+        const world = defineWorld({
+          ...types,
+          Guard: { blocks: ["T"] },
+        });
+        const runtime = createRuntime({ registry: world.registry });
+        const old: CodeResource[] = [
+          { id: "p", type: "P", deps: [] },
+          { id: "a", type: "T", deps: [takes("p")] },
+          ...code,
+        ];
+        const next = old.map((resource) =>
+          resource.value ? { ...resource, value: "2" } : resource,
+        );
+        const paths = { b: "/new/" };
+        try {
+          await runtime.deploy("old", world.declare(old, {}));
+          for (const id of ["next", "again"]) {
+            world.calls.length = 0;
+            world.failing.add(`delete ${refused}`);
+            await expect(
+              runtime.nextProcess(id, world.declare(next, paths)),
+            ).rejects.toThrow(`delete ${refused} failed`);
+            expect(world.calls).toContain("rotate p");
+            expect(world.revokedHeld(next, new Set())).toEqual([]);
+            expect(world.live.get("b")).toMatchObject({
+              path: "/",
+              value: "1",
+            });
+          }
+          await runtime.nextProcess("last", world.declare(next, paths));
+          expect(world.mismatches(next, paths)).toEqual([]);
+        } finally {
+          runtime.close();
+        }
+      },
+    );
+
+    it("warns when the consumer cannot take the new key", async () => {
+      const world = defineWorld(types);
+      const runtime = createRuntime({ registry: world.registry });
+      const code: CodeResource[] = [
+        { id: "p", type: "P", deps: [] },
+        { id: "b", type: "T", deps: [takes("p")] },
+      ];
+      try {
+        await runtime.deploy("old", world.declare(code, {}));
+        world.failing.add("delete b").add("update b");
+        await expect(
+          runtime.nextProcess("next", world.declare(code, { b: "/new/" })),
+        ).rejects.toThrow("delete b failed");
+        expect(runtime.events).toContainEqual(
+          expect.objectContaining({
+            event: "reconciler.credential.not-renewed",
+            resourceId: "b",
+            message: expect.stringContaining("update b failed"),
+          }),
+        );
+      } finally {
+        runtime.close();
+      }
+    });
+  });
+
   it("refreshes a consumer of two producers once, with both new keys, after a later consumer rotates both", async () => {
     // `d` is replaced, so its create receives both keys, and both rotate in
     // d's turn. A refresh of `c` with one new key and the other key as `c`

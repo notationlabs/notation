@@ -382,7 +382,7 @@ priv fn renew_values(
             .Err(error) => if error.stop { fail error },
         }
     }
-    let unsettled = record.pending_update.map({ move pending => PendingUpdate {
+    let unsettled = record.pending_update.clone().map({ move pending => PendingUpdate {
         depends_on: pending.depends_on, fields: [name.clone() for name in pending.fields if !change.names.contains(name)],
     } })
     let resource = declared.clone()
@@ -445,14 +445,11 @@ priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) need
         }
         for id in units[i].members {
             try { renew_values(declaration(wanted, id)?, evaluation, issued)? } catch {
-                PlanError { message } | EngineError { message, stop: false } => {
-                    let reason = match result.results[i] {
-                        .Failed(earlier) => earlier.clone(),
-                        .Blocked(earlier) => "${jobs[i].id} blocked by $earlier",
-                        _ => "",
-                    }
-                    result.results[i] = .Failed("$reason\n$message\n$id still has a value that this deploy replaced. It may not work until a deploy succeeds.")
-                },
+                PlanError { message } | EngineError { message, stop: false } => Progress.event(Event {
+                    level: "warn", event: "reconciler.credential.not-renewed", resource_id: id.clone(),
+                    resource_type: (record_of(records, id).map({ move record => record.kind })) ?? "",
+                    message: "still has a credential that this deploy replaced, so it may not work until a deploy succeeds. $message",
+                }),
                 _ => ?,
             }
         }
