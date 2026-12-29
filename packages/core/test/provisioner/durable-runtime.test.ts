@@ -1,8 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
-import { serveState } from "src/orchestrator/serve-state";
 import * as durable from "@notation/reconciler/durable";
 import * as remote from "@notation/durable/remote";
 import { scrubSecretValues } from "@notation/utils";
@@ -105,7 +103,7 @@ describe("NodeDurableRuntime", () => {
       );
       await expect(pending).rejects.toMatchObject({ name: "AbortError" });
       expect(connect).toHaveBeenCalledExactlyOnceWith({
-        url: "https://state.example.com/test%3Aprod",
+        url: "https://state.example.com/test%3Aprod/locked",
         token: "test-coordinator-token",
       });
       expect(scrubSecretValues("test-coordinator-token")).toBe("<hidden>");
@@ -115,56 +113,34 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("rejects failed history reads before admitting a remote execution", async () => {
-    const database = createSqliteDb({ path: ":memory:" });
-    const store = Object.assign(new SqliteRuntime(database), {
-      wakes: { subscribe: () => () => {} },
-      readStepRecords: async () => new Map(),
-      closed: Promise.resolve(undefined),
-      close: () => database.close(),
-    });
-    const runtime = new NodeDurableRuntime(
-      {
-        deployment: {
-          ...testDeployment("prod"),
-          state: {
-            url: "https://state.example.com",
-            token: readOnlyToken("test"),
-          },
-        },
-      },
-      store,
-    );
-    const executionId = "remote-destroy";
-    const run = () => runtime.run({}, { workflowId: "destroy", executionId });
-    const offline = new Error("Connection lost");
-    const read = vi
-      .spyOn(store.heap, "readHistory")
-      .mockRejectedValueOnce(offline)
-      .mockRejectedValueOnce(
-        new Error(
-          'The runtime does not serve "heap.readHistory" to this caller',
-        ),
+  it("refuses a store that doesn't check the lock", async () => {
+    const connect = vi
+      .spyOn(remote, "connectRemoteRuntime")
+      .mockRejectedValue(new Error("refused"));
+    // An older coordinator has no path with a second part.
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url) =>
+        String(url).endsWith("/locked")
+          ? new Response(null, { status: 400 })
+          : new Response(null, { status: 426 }),
       );
-
     try {
-      await expect(run()).rejects.toBe(offline);
-      await expect(run()).rejects.toThrow(
-        /state store is too old.*store operator/,
-      );
-      read.mockRejectedValueOnce(offline);
-      const replies: string[] = [];
-      await serveState(runtime, {
-        input: Readable.from(['{"op":"lock"}\n']),
-        write: (line) => replies.push(line),
-      });
-      expect(JSON.parse(replies[1])).toEqual({
-        error: scrubSecretValues(offline.message),
-      });
-      expect(read).toHaveBeenCalledTimes(3);
-      await expect(runtime.execution(executionId)).resolves.toBeUndefined();
+      await expect(
+        NodeDurableRuntime.open({
+          deployment: {
+            ...testDeployment("prod"),
+            state: {
+              url: "https://state.example.com",
+              token: readOnlyToken("test-coordinator-token"),
+            },
+          },
+        }),
+      ).rejects.toThrow(/state store is too old.*notation state deploy/);
+      expect(connect).toHaveBeenCalledOnce();
     } finally {
-      runtime.close();
+      fetch.mockRestore();
+      connect.mockRestore();
     }
   });
 

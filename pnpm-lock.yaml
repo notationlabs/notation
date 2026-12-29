@@ -85,6 +85,12 @@ importers:
       glob:
         specifier: ^14.0.6
         version: 14.0.9
+      miniflare:
+        specifier: 5.20261012.0-beta
+        version: 5.20261012.0-beta(@types/node@22.20.5)
+      ws:
+        specifier: ^8.23.2
+        version: 8.23.2
       zod:
         specifier: ^4.6.7
         version: 4.6.7

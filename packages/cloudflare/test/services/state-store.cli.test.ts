@@ -112,12 +112,13 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
       import { readFileSync } from 'node:fs';
       const request = globalThis.fetch;
       globalThis.fetch = (url, init) => {
+        if (String(url).startsWith('${new URL(origin).origin}/shop%3Aprod')) return request(String(url).replace('${new URL(origin).origin}', 'http://' + readFileSync('route', 'utf8')), init);
         if (!String(url).startsWith('https://api.cloudflare.com/')) throw new Error('Unexpected fetch');
         return request(String(url).replace('https://api.cloudflare.com/', 'http://127.0.0.1:${address.port}/'), init);
       };
       globalThis.WebSocket = class extends WebSocket {
         constructor(url, options) {
-          if (!url.startsWith('wss://${new URL(origin).host}/shop%3Aprod?')) throw new Error('Unexpected store');
+          if (!url.startsWith('wss://${new URL(origin).host}/shop%3Aprod')) throw new Error('Unexpected store');
           super(url.replace('wss://${new URL(origin).host}', 'ws://' + readFileSync('route', 'utf8')), options);
         }
       };`,
@@ -235,9 +236,9 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     expect(writes()).toEqual([]);
     expect(readFileSync(config, "utf8")).toBe(pin(code));
 
-    // Durable 0.11 accepts the same WebSocket handshake but omits
-    // readHistory from the methods it serves.
-    const incompatible = older.replace('"readHistory",', "");
+    // An older coordinator doesn't know the path, so Durable refuses it.
+    const incompatible = older.replace('"/locked"', '"/unknown"');
+    expect(incompatible).not.toBe(older);
     cloud.versions[0].modules[0].content_base64 =
       Buffer.from(incompatible).toString("base64");
     writeFileSync(config, code);
@@ -245,7 +246,7 @@ it("bootstraps from config, then deploys in a new process without Cloudflare acc
     await expect(run(["deploy"], true)).rejects.toThrow(upgrade);
     expect(writes()).toEqual([]);
     writeFileSync(config, pin(code));
-    await run(["plan"]);
+    await expect(run(["plan"])).rejects.toThrow(upgrade);
     await expect(run(["deploy"])).rejects.toThrow(upgrade);
 
     writeFileSync(config, pin(custom));

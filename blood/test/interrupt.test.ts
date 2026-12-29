@@ -1,16 +1,13 @@
-import { availableParallelism } from "node:os";
 import { describe, expect, test } from "vitest";
 import {
   expectSettled,
+  forEach,
   recordedInventory,
   using,
   type Engine,
 } from "./helpers/checks";
 import type { CloudRequest } from "./helpers/cloud";
 import { Project } from "./helpers/project";
-
-// Each check runs a few processes that mostly wait for one another.
-const workers = Math.max(4, Math.floor(availableParallelism() / 2));
 
 type Scenario = {
   name: string;
@@ -99,32 +96,6 @@ async function killAndRunAgain(
     expect(project.holder()).toBeNull();
   } else {
     await expectSettled(project, app, [second]);
-  }
-}
-
-/** Runs checks side by side, and reports every one that fails. */
-async function forEach<T>(
-  items: T[],
-  label: (item: T) => string,
-  check: (item: T) => Promise<void>,
-): Promise<void> {
-  const queue = [...items];
-  const failures: string[] = [];
-  await Promise.all(
-    Array.from({ length: workers }, async () => {
-      for (let item = queue.shift(); item; item = queue.shift()) {
-        try {
-          await check(item);
-        } catch (error) {
-          failures.push(`${label(item)}\n${(error as Error).message}`);
-        }
-      }
-    }),
-  );
-  if (failures.length) {
-    throw new Error(
-      `${failures.length} of ${items.length} failed\n\n${failures.join("\n\n")}`,
-    );
   }
 }
 

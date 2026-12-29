@@ -1,0 +1,15 @@
+namespace notation.cli
+
+// TypeScript: packages/reconciler/src/guard-changes.ts
+
+/// The lock of the deployment. `taken` is false for a command that takes none.
+priv layer DeploymentLock(taken: bool): notation.Lock needs { State } {
+    fn confirm() fails { notation.Fault } {
+        if !taken { return }
+        State.confirm() catch {
+            // An earlier request can have made the resource, so a create has to
+            // keep its record.
+            EngineError { message, .. } => fail .Unknown(message),
+        }
+    }
+}

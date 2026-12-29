@@ -14,6 +14,7 @@ import type { TestProject } from "vitest/node";
 declare module "vitest" {
   export interface ProvidedContext {
     notation: string;
+    clockCli: string;
     sim: string;
     fixture: string;
     curl: string;
@@ -69,6 +70,15 @@ export default function setup(project: TestProject): void {
       sdk,
       "blood/packages/cli/**/*.blood",
     ]),
+  );
+  project.provide(
+    "clockCli",
+    build(
+      "clock_cli.main",
+      "clock",
+      [sdk, "blood/packages/cli/**/*.blood", "blood/test/cli/**/*.blood"],
+      ["--dev"],
+    ),
   );
   project.provide(
     "sim",

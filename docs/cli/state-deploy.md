@@ -24,7 +24,7 @@ Commit the URL and keep the token in the configured secret source. Another machi
 
 Install the planned version of `@notation/cloudflare`, check the Worker name and origin, and run the same command. Ordinary app deploys use the pinned origin directly.
 
-If the CLI reports that the store is too old, upgrade the existing Worker. A client using Durable 0.12 needs a coordinator that supports `heap.readHistory`. Keep the same URL and token so both engines continue to see the same resources. For an unmanaged store, ask the operator to upgrade it.
+If the CLI reports that the store is too old, let the active deploys of every stage finish, and then upgrade the existing Worker. The CLI needs a coordinator that checks the lock of a deployment on each write. Keep the same URL and token so both engines continue to see the same resources. For an unmanaged store, ask the operator to upgrade it.
 
 **Run only one store deployment at a time.** The operation bootstraps the deployment lock itself, so it takes no app lock. `--stage` selects the project settings. Several stages can still share the same Worker.
 

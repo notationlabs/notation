@@ -385,18 +385,17 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
     false
 }
 
-priv fn once(request: Request, declared_app: notation.Manifest) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+priv fn once(request: Request, declared_app: notation.Manifest, typescript: bool) needs {
+    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
     provide { Sources.Live(std.sys.Env.snapshot()) } {
-        run_app(request, declared_app)?
+        run_app(request, declared_app, typescript)?
     }
 }
 
-priv fn run_app(request: Request, declared_app: notation.Manifest) needs {
-    Sources,
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: bool) needs {
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
     if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
@@ -417,7 +416,7 @@ priv fn run_app(request: Request, declared_app: notation.Manifest) needs {
     if !request.live {
         let file = ".notation/fake/${declared_app.app}--${declared_app.stage}.json"
         provide { State.File(move file) } {
-            run(request, declared_app)?
+            run_with_classes(request, declared_app, typescript)?
         }
         if request.command is .Deploy | .Destroy | .Watch {
             Progress.line("\n$FAKE")
@@ -445,11 +444,9 @@ priv fn run_app(request: Request, declared_app: notation.Manifest) needs {
         if shared.url.is_empty() && !(request.command is .Deploy) {
             fail .Failed("State store has no URL. Run notation state deploy --live first.")
         }
-        let args = state_args(wanted, shared, request)
-        let client = wanted.typescript_cli.clone()
-        let deployment = "${wanted.app}:${wanted.stage}"
-        provide { State.Shared(move client, move args, move deployment) } {
-            run(request, wanted)?
+        let store = open_store(access_state(wanted, shared, request)?, "${wanted.app}:${wanted.stage}")
+        provide { State.Shared(move store) } {
+            run_live(request, wanted, typescript)?
         }
         return
     }
@@ -459,17 +456,44 @@ priv fn run_app(request: Request, declared_app: notation.Manifest) needs {
     // The TypeScript waiter recognises a direct write to the SQLite hold row.
     let id = "blood:${new_id()?}"
     provide { State.Sqlite(move file, move deployment, move id) } {
+        run_live(request, wanted, typescript)?
+    }
+}
+
+/// The clients of the clouds are made inside the state here, because they check
+/// its lock before each change.
+priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) needs {
+    Sources, std.tasks.Tasks, FrontEnd, Provider, State, Progress,
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+} fails { CliError, EngineError } {
+    provide {
+        DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
+        notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+        Cloud.Live(notation.cloudflare.container_image.docker_paths()),
+    } {
+        run_with_classes(request, wanted, typescript)?
+    }
+}
+
+/// The provider classes of a TypeScript app come from the app itself.
+priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript: bool) needs {
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, State, Progress,
+    std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+} fails { CliError, EngineError } {
+    if typescript {
+        provide { Cloud.Providers(true) } { run(request, wanted)? }
+    } else {
         run(request, wanted)?
     }
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
     } else {
-        once(request, declared()?)?
+        once(request, declared()?, false)?
     }
 }
 
@@ -533,17 +557,17 @@ priv fn start(request: Request) needs {
             return
         }
         provide {
-            notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
-            Cloud.Live(notation.cloudflare.container_image.docker_paths()), Cloud.Providers(true),
+            notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+            Cloud.Live(notation.cloudflare.container_image.docker_paths()),
             FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy | .Destroy),
         } {
-            once(request, declared()?)?
+            once(request, declared()?, true)?
         }
         return
     }
     if request.live || request.command is .Graph {
         provide {
-            notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+            notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
             Cloud.Live(notation.cloudflare.container_image.docker_paths()), FrontEnd.Blood(move stage, mode, std.sys.Env.snapshot()),
         } {
             blood_app(request)?
@@ -578,28 +602,24 @@ pub fn main() -> u8 needs {
         if project_dir(request.config)? is .Some(root) {
             return in_project(root, args)?
         }
+        if !request.live || !request.changes() {
+            provide { std.tasks.PoolTasks } { run_unwatched(request)? }
+            return 0
+        }
+        // On Linux a signal still ends the program from a thread that started
+        // before a watcher opened. So this one opens before the pool of
+        // tasks, and `watch_signals` has its own to read from.
+        let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else {
+            fail CliError.Failed("Could not watch for Ctrl-C")
+        }
+        defer { std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} } }
+        let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex(Asked {})
+        defer std.sync.Shared.release_mutex(move asked)
         choose_output(mut request)
-        let stream = request.command is .Graph || (request.json && request.command is .Deploy | .Destroy)
-        let changes = request.command is .Deploy | .Destroy | .Watch
-        if changes && request.live {
-            // On Linux a signal still ends the program from a thread that started
-            // before a watcher opened. So this one opens before the pool of
-            // tasks, and `watch_signals` has its own to read from.
-            let .Ok(signals) = try std.sys.Signals.open([.Int, .Term]) else {
-                fail CliError.Failed("Could not watch for Ctrl-C")
-            }
-            defer { std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} } }
-            let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex(Asked {})
-            defer std.sync.Shared.release_mutex(move asked)
-            provide { std.tasks.PoolTasks, Progress.Stdio(stream, true), Interrupts.Watched(asked) } {
-                scope {
-                    let watch = fork { watch_signals(asked) }
-                    defer std.tasks.Task.cancel(move watch)
-                    start(request)?
-                }
-            }
-        } else {
-            provide { std.tasks.PoolTasks, Progress.Stdio(stream, changes), Interrupts.Unwatched } {
+        provide { std.tasks.PoolTasks, Progress.Stdio(request.json && request.command is .Deploy | .Destroy, true), Interrupts.Watched(asked) } {
+            scope {
+                let watch = fork { watch_signals(asked) }
+                defer std.tasks.Task.cancel(move watch)
                 start(request)?
             }
         }
@@ -620,6 +640,37 @@ pub fn main() -> u8 needs {
             status
         },
         EngineError { message, .. } => {
+            std.sys.Stdio.eprintln(message)
+            1
+        },
+    }
+}
+
+priv fn Request.changes(request: Request) -> bool {
+    request.command is .Deploy | .Destroy | .Watch
+}
+
+/// Runs a command that a signal ends at once.
+priv fn run_unwatched(request: Request) needs {
+    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+} fails { CliError, EngineError } {
+    let chosen = request.clone()
+    choose_output(mut chosen)
+    let stream = chosen.command is .Graph || (chosen.json && chosen.command is .Deploy | .Destroy)
+    provide { Progress.Stdio(stream, chosen.changes()), Interrupts.Unwatched } {
+        start(chosen)?
+    }
+}
+
+/// For a test program that has a clock of its own.
+pub fn run_test(args: Vec<str>) -> u8 needs {
+    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+} {
+    try {
+        run_unwatched(parse(args)?)?
+        0
+    } catch {
+        CliError.Usage(message) | CliError.Failed(message) | CliError.Interrupted { message, .. } | EngineError { message, .. } => {
             std.sys.Stdio.eprintln(message)
             1
         },

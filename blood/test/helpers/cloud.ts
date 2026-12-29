@@ -18,6 +18,9 @@ type Interception = {
   then: () => void;
 };
 
+/** A request whose reply waits, as when the machine sleeps. */
+type Stall = { at: number; reached: () => void; resumed: Promise<void> };
+
 type Database = {
   uuid: string;
   name: string;
@@ -31,6 +34,7 @@ type Version = {
     name: string;
     service?: string;
     queue_name?: string;
+    text?: string;
   }[];
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
@@ -57,6 +61,7 @@ type Consumer = {
   dead_letter_queue?: string;
   settings: Record<string, number>;
 };
+type Token = { name: string; policies: unknown[]; value: string };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
 
 function publicVersion(version: Version) {
@@ -100,6 +105,7 @@ export class FakeCloud {
   readonly artifacts = new Map<string, { namespace: string }>();
   readonly databases = new Map<string, Database>();
   readonly databaseTags = new Map<string, Record<string, string>>();
+  readonly tokens = new Map<string, Token>();
   readonly namespaces = new Map<string, Namespace>();
   /** Already deployed outside the inventory app. */
   readonly externalQueueWorkers = new Set<string>();
@@ -118,6 +124,7 @@ export class FakeCloud {
   #server: Server;
   #ids = 0;
   #cut: Interception | undefined;
+  #stall: Stall | undefined;
   #waiting: { count: number; resolve: () => void }[] = [];
 
   constructor() {
@@ -152,6 +159,10 @@ export class FakeCloud {
         return;
       }
       const reply = this.refuse?.(request) ?? run();
+      if (this.#stall?.at === index) {
+        this.#stall.reached();
+        await this.#stall.resumed;
+      }
       if (this.delay) {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
       }
@@ -190,6 +201,7 @@ export class FakeCloud {
       artifacts: other.artifacts,
       databases: other.databases,
       databaseTags: other.databaseTags,
+      tokens: other.tokens,
       namespaces: other.namespaces,
       queues: other.queues,
       queueTags: other.queueTags,
@@ -204,6 +216,7 @@ export class FakeCloud {
     for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
     for (const [id, item] of from.databases) this.databases.set(id, item);
     for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
+    for (const [id, item] of from.tokens) this.tokens.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
     for (const [id, item] of from.queueTags) this.queueTags.set(id, item);
     for (const name of other.externalQueueWorkers) {
@@ -226,6 +239,14 @@ export class FakeCloud {
     this.#cut = cut;
   }
 
+  /** Makes the change of one request, and keeps the reply until `resume`. */
+  stall(at: number): { reached: Promise<void>; resume: () => void } {
+    const reached = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    this.#stall = { at, reached: reached.resolve, resumed: resumed.promise };
+    return { reached: reached.promise, resume: resumed.resolve };
+  }
+
   /** Resolves when the cloud has had this many requests. */
   received(count: number): Promise<void> {
     if (this.requests.length >= count) return Promise.resolve();
@@ -237,6 +258,7 @@ export class FakeCloud {
     return [
       ...[...this.sqs.keys()].map((url) => `sqs ${url}`),
       ...[...this.buses].map((name) => `bus ${name}`),
+      ...[...this.tokens.keys()].map((id) => `token ${id}`),
       ...[...this.namespaces].flatMap(([id, { keys }]) => [
         `namespace ${id}`,
         ...[...keys.keys()].map((key) => `key ${id} ${key}`),
@@ -479,6 +501,9 @@ export class FakeCloud {
         return { status: 204, body: "" };
       }
     }
+    if (parts[0] === "tokens") {
+      return this.#tokenCall(method, parts.slice(1), input);
+    }
     if (path.startsWith("/d1/database")) {
       return this.#databaseCall(method, parts[2], input);
     }
@@ -662,6 +687,40 @@ export class FakeCloud {
       return json({ success: true });
     }
     return undefined;
+  }
+
+  #tokenCall(
+    method: string,
+    [id, part]: string[],
+    input: any,
+  ): Reply | undefined {
+    if (id === "permission_groups") {
+      return result([
+        {
+          id: "queues-read",
+          name: "Queues Read",
+          scopes: ["com.cloudflare.api.account"],
+          is_selectable: true,
+        },
+      ]);
+    }
+    const issue = () => `token-value-${++this.#ids}`;
+    if (!id) {
+      const created = `token-${++this.#ids}`;
+      const token = { ...input, value: issue() };
+      this.tokens.set(created, token);
+      return result({ ...token, id: created });
+    }
+    const token = this.tokens.get(id);
+    if (!token) return cloudflareError(404, 1003, "Token not found");
+    if (method === "PUT" && part === "value") {
+      token.value = issue();
+      return result(token.value);
+    }
+    if (method === "PUT") Object.assign(token, input);
+    if (method === "DELETE") this.tokens.delete(id);
+    const { value, ...shown } = token;
+    return result({ ...shown, id });
   }
 
   #databaseCall(

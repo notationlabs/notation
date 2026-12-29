@@ -75,7 +75,7 @@ priv struct GraphRequest {
 
 ## Subprocess bridges
 
-`front_end.blood` and `providers.blood` spawn `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately. `ask_reporting()` loops over `read_line()` and forwards any `{ "notice": <Event> }` lines to `Progress.event()` before returning the final response, handling multiple notices delivered in one pipe read.
+`front_end.blood` and `providers.blood` spawn `node_modules/.bin/notation` using `protocol_pipes()`, which captures `stdout` strictly for JSON messages and inherits `stderr` so diagnostics stream immediately. `ask_reporting()` loops over `read_line()` and forwards any `{ "notice": <Event> }` lines to `Progress.event()` before returning the final response, handling multiple notices delivered in one pipe read. A provider operation can also answer `{ "confirm": <id> }` before a request that changes the provider. `run_operation()` then confirms the lock and sends `{ "op": "resume", "id": <id> }`, with `lost` if another run has the lock.
 
 | Subprocess command | Purpose |
 | :--- | :--- |
@@ -84,7 +84,8 @@ priv struct GraphRequest {
 | `graph --blood-stateless` | Runs a stateless Blood manifest that includes installed TypeScript drivers |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
-| `state connect / state deploy --blood-state` | Connects to or provisions a shared state Worker |
+| `state access --blood-state` | Prints the address and the token of a shared state Worker |
+| `state deploy --blood-state` | Provisions a shared state Worker |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
 
 When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`.

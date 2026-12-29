@@ -3,8 +3,8 @@ import { createInterface } from "node:readline/promises";
 import {
   configPath,
   loadProject,
+  loadStateToken,
   NodeDurableRuntime,
-  serveState,
   setConfigFile,
   stateOrigin,
   type DeploymentIdentity,
@@ -40,23 +40,31 @@ async function projectState(options: Connection): Promise<RemoteStateStore> {
   throw new Error("The app or its state store changed after loading the graph");
 }
 
-export async function connectState(options: Connection) {
+/**
+ * Prints the address and the token of the state store for the Blood CLI, which
+ * reads them from a pipe. With `deploy`, it first makes a managed store that
+ * isn't there yet.
+ */
+export async function accessState(options: Connection) {
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage } = options;
   try {
     const state = options.bloodState
       ? await bloodState(JSON.parse(options.bloodState))
       : await projectState(options);
-    const runtime =
-      options.deploy && !state.url && "declare" in state
-        ? (await deployStateStore({ app, stage }, state, "deploy", false))
-            .runtime
-        : await NodeDurableRuntime.open({ deployment: { app, stage, state } });
-    try {
-      await serveState(runtime, { input: process.stdin, write });
-    } finally {
+    if (options.deploy && !state.url && "declare" in state) {
+      const { url, token, runtime } = await deployStateStore(
+        { app, stage },
+        state,
+        "deploy",
+        false,
+      );
       runtime.close();
+      write(JSON.stringify({ url, token }));
+      return;
     }
+    const token = await loadStateToken({ app, stage }, state);
+    write(JSON.stringify({ url: stateOrigin(state.url), token }));
   } finally {
     restore();
   }
@@ -106,11 +114,12 @@ export async function deployStateStore(
     }
   }
 
-  const { url, runtime } = await NodeDurableRuntime.deployStore(
+  const deployed = await NodeDurableRuntime.deployStore(
     deployment,
     store,
     command,
   );
+  const { url, runtime } = deployed;
 
   if (!store.url) {
     try {
@@ -132,5 +141,5 @@ export async function deployStateStore(
     }
   }
 
-  return { url, runtime };
+  return deployed;
 }

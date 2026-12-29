@@ -2,6 +2,7 @@ import * as v from "valibot";
 import path from "node:path";
 import { fromProjectRoot } from "@notation/core/paths";
 import {
+  beforeChange,
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -287,6 +288,7 @@ async function pushImage(account: string, reference: string): Promise<void> {
       ],
       { stdin: credentials.password },
     );
+    await beforeChange();
     await runDocker(["push", reference]);
   } catch (error) {
     throw registryError(error);

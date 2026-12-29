@@ -1,6 +1,12 @@
 #!/bin/sh
-# Sends the CLI's requests to the fake cloud. The other arguments reach the
+# Sends the CLI's requests to the fake cloud, or to the proxy of the state store. The other arguments reach the
 # real curl, so its signing, variables and forms are part of the test.
+case "$*" in
+  *"${STATE_TOKEN:-no token}"*)
+    echo "fake curl: the token of the state store is in the arguments" >&2
+    exit 2
+    ;;
+esac
 n=$#
 host=
 while [ "$n" -gt 0 ]; do
@@ -11,7 +17,10 @@ while [ "$n" -gt 0 ]; do
     https://*)
       rest=${arg#https://}
       host=${rest%%/*}
-      arg="$FAKE_CLOUD/${rest#*/}"
+      case "$host" in
+        state.fake) arg="http://${STATE_PROXY#ws://}/${rest#*/}" ;;
+        *) arg="$FAKE_CLOUD/${rest#*/}" ;;
+      esac
       ;;
   esac
   set -- "$@" "$arg"
