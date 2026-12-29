@@ -10,6 +10,7 @@ import {
   resourceName,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   validateValues,
   type BaseResource,
@@ -37,6 +38,7 @@ import {
   decideDriftAction,
   decideRecovery,
   getOperationState,
+  guardChanges,
   omitCredentials,
   paramsWithoutChange,
   PendingAttemptsExhaustedError,
@@ -61,6 +63,7 @@ import {
 import { scrubSecretValues } from "@notation/utils";
 import type { StateNode } from "@notation/state";
 import {
+  expectProjectAwsAccount,
   loadProviderRegistry,
   stateProviderPackages,
 } from "../provisioner/resource-registry";
@@ -101,7 +104,13 @@ type Operation = { instance: Instance } & (
 );
 
 export type ProviderRequest =
-  | { op: "register"; records: StateNode[] }
+  | { op: "resume"; id: string; lost?: string }
+  | {
+      op: "register";
+      records: StateNode[];
+      /** The AWS account that Blood checked, if the run uses AWS. */
+      awsAccount?: string;
+    }
   | { op: "loss"; type: ResourceType; params: DurableObject }
   | { op: "urls"; id: string; params: DurableObject; output: DurableObject }
   | { op: "source"; request: SourceRequest }
@@ -152,6 +161,7 @@ export function providerSession(
     }
   });
   let registry = workflowRegistry({ resources });
+  const { ask, resume } = lockQuestions();
 
   function inCode(id: string) {
     const resource = declared.get(id);
@@ -178,7 +188,9 @@ export function providerSession(
   }
 
   return async (request: ProviderRequest) => {
+    if (request.op === "resume") return resume(request.id, request.lost);
     if (request.op === "register") {
+      if (request.awsAccount) await expectProjectAwsAccount(request.awsAccount);
       const { registry: installed, failures } = await loadProviderRegistry(
         stateProviderPackages(request.records, resources),
       );
@@ -215,8 +227,10 @@ export function providerSession(
       };
     }
     if (request.op === "loss") {
+      const Resource = registry.get(request.type);
       return {
-        deletes: deletionLoss(registry.get(request.type), request.params),
+        deletes: deletionLoss(Resource, request.params),
+        varies: typeof Resource?.deletes === "function",
       };
     }
     if (request.op === "urls") {
@@ -297,6 +311,7 @@ export function providerSession(
     if (request.op === "bind") {
       const { version } = request.marker.$credential;
       if (!version) throw new Error("Expected a credential version");
+      recordSecretStrings(request.value);
       holdCredential(request.value, version);
       return {};
     }
@@ -331,8 +346,95 @@ export function providerSession(
         }
       }
     }
-    return operation(resource, request, notices);
+    const run = () => operation(resource, request, notices);
+    // A plan has no lock.
+    return mode === "plan" ? run() : ask(run);
   };
+}
+
+/**
+ * How old an answer about the lock can be, in milliseconds. The lock is safe
+ * for 30 seconds when Blood answers, but the answer can wait in the pipe for
+ * another operation.
+ */
+const ANSWER_LIFETIME = 15_000;
+
+/**
+ * Blood has the lock of the deployment, so an operation asks it before each
+ * request that changes the provider. `ask` returns the operation's result, or
+ * a question. `resume` answers the question, and returns what comes next.
+ */
+function lockQuestions() {
+  type Reply = object;
+  const paused = new Map<string, (lost?: string) => Promise<Reply>>();
+  let questions = 0;
+
+  function ask(operation: () => Promise<Reply>): Promise<Reply> {
+    let question = Promise.withResolvers<Reply>();
+    let confirming: Promise<void> | undefined;
+    const cancelled = new AbortController();
+
+    const askForLock = () =>
+      new Promise<void>((confirmed, stop) => {
+        const id = String(questions++);
+        paused.set(id, (lost) => {
+          question = Promise.withResolvers();
+          // A parallel request can fail while the caller checks the lock.
+          if (cancelled.signal.aborted) {
+            stop(cancelled.signal.reason);
+          } else if (lost) {
+            const error = new ResourceCreationUnknownError(lost);
+            cancelled.abort(error);
+            stop(error);
+          } else {
+            confirmed();
+          }
+          return reply();
+        });
+        question.resolve({ confirm: id });
+      });
+
+    async function confirm(): Promise<void> {
+      let age: () => number;
+      do {
+        age = stopwatch();
+        cancelled.signal.throwIfAborted();
+        await askForLock();
+      } while (age() > ANSWER_LIFETIME);
+    }
+
+    // Requests that the operation sends at the same time share a question.
+    const check = () =>
+      (confirming ??= confirm().finally(() => (confirming = undefined)));
+
+    // The answer may already be 15 seconds old. Bound SDK retries by
+    // the remaining 15 seconds, even if no further questions are asked.
+    const signal = () =>
+      AbortSignal.any([cancelled.signal, AbortSignal.timeout(ANSWER_LIFETIME)]);
+    const result = guardChanges(check, operation, signal).finally(() =>
+      cancelled.abort(),
+    );
+    function reply() {
+      return Promise.race([result, question.promise]);
+    }
+    return reply();
+  }
+
+  function resume(id: string, lost?: string): Promise<Reply> {
+    const answer = paused.get(id);
+    if (!answer) throw new Error(`No operation waits for ${id}`);
+    paused.delete(id);
+    return answer(lost);
+  }
+
+  return { ask, resume };
+}
+
+/** Measures milliseconds, also if the machine sleeps or its clock is set back. */
+function stopwatch(): () => number {
+  const wall = Date.now();
+  const uptime = performance.now();
+  return () => Math.max(Date.now() - wall, performance.now() - uptime);
 }
 
 function describe(resource: BaseResource, blocks: readonly ResourceType[]) {
@@ -670,6 +772,7 @@ async function operation(
     return { output: output ?? {}, ...(problem && { problem }) };
   } catch (error) {
     const uncertain =
+      (request.op === "delete" && !ResourceDeletionRefusedError.is(error)) ||
       ResourceCreationUnknownError.is(error) ||
       (error instanceof PendingAttemptsExhaustedError &&
         error.pending.callbackContext !== undefined);

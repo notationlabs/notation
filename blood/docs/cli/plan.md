@@ -63,8 +63,11 @@ A resource ID starts with the provider and the product, so you can tell the reso
 | `--replace <id>[@<hash>]` | Previews replacing a resource whose code hasn't changed |
 | `--override-loss-protection <id>` | Allows a replace that the resource's class refuses |
 | `--credential <id>.<credential>[@<hash>]=<var>` | Previews passing a credential from the environment variable `<var>` |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
-[CLI Flags](../reference/cli-flags.md) has the exact syntax of the last three.
+[CLI Flags](../reference/cli-flags.md) has the exact syntax of `--replace`, `--override-loss-protection` and `--credential`.
+
+With the Blood engine, `plan` reads up to ten resources at a time, and lists the results in dependency order.
 
 ## Before the first deploy
 
@@ -96,6 +99,10 @@ The lines below a row show each field that changes, with its old value after `-`
   + Environment.Variables.ORDER_QUEUE_URL: (known after deploy)
   ·····························································
 ```
+
+**After an interrupted delete.** A resource can still have a record even though the provider deleted it (see [Interrupted deletes](../core/recovery.md#interrupted-deletes)). `plan` shows its ID from the provider and its other computed outputs as not known yet to the resources that use them. A replace of one of those resources can therefore be uncertain until deploy checks the resource.
+
+**After a deploy that stopped partway.** If a deploy stopped before it could read back a change, the outputs that depend on that read are not known until [deploy](./deploy.md) reads them.
 
 **Secrets.** Notation shows that a secret changes, but not its value:
 
@@ -148,6 +155,8 @@ A replace can affect other resources. They can have these notes:
 | `Only replaced if <id> is replaced` | The same, but it depends on a value that isn't known yet |
 | `Not usable from <id> until deploy has updated them` | `<id>` refers to the old copy until deploy reaches it |
 | `left by a replace at <time>` | An old copy that an earlier deploy hasn't deleted yet |
+
+For a replace that is certain, `plan` can load [credential values](../core/secrets.md#credentials-for-replacements) even if the revision hasn't changed. This includes the credentials of the resources that deploy has to create again. A replace that only may happen doesn't load them.
 
 ## Replacing a resource yourself
 

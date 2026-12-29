@@ -1,0 +1,30 @@
+namespace notation.cli
+
+test "a plan shows an unknown previous value for a field of an interrupted update" {
+    provide { Cloud.Fake } {
+        let record = orders_record()
+        record.params.insert("VisibilityTimeout", notation.value(30u64))
+        record.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["VisibilityTimeout"] })
+        let resource = notation.Resource { id: record.id.clone(), kind: record.kind.clone(), params: record.params.clone() }
+        let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [resource.clone()] }
+        let change = compare(notation.aws.sqs_queue.kind(record.params), record, record.params, false)
+        let changes = changes_of(resource, wanted, record, change, record.params)
+        assert changes.len() == 1
+        assert changes[0].before == .Some(unknown())
+        assert changes[0].after == .Some(notation.value(30u64))
+    }
+}
+
+test "a replacement caused only by a dependency drops the superseded update" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("parent", .Given, []), part("route", .Route, [link("parent")])]
+        assert settle(app) == ""
+        app[0].path = 1
+        app[1].size = 2
+        let plan = make_plan(State.records()?, code_of(app), DeployOptions {}, false)?
+        let route = plan.nodes[1]
+        assert route.decision == .Replace && route.replaced_dependency == .Some("parent")
+        assert route.diff.is_none() && route.changes.is_empty()
+    }
+}

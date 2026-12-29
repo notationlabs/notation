@@ -35,6 +35,7 @@ type Entry = {
   deleted?: boolean;
   created?: boolean;
   kept?: boolean;
+  retiredDeleted?: boolean;
   outcome?: NodeOutcome;
   result?: ResourceResult;
 };
@@ -133,8 +134,12 @@ export class RunReporter {
         }
       } else if (
         event.event === "reconciler.operation.lifecycle" &&
-        event.reason !== "retired"
+        event.reason === "retired"
       ) {
+        if (event.operation === "delete" && event.status === "success") {
+          entry.retiredDeleted = true;
+        }
+      } else if (event.event === "reconciler.operation.lifecycle") {
         const { operation, status } = event;
         if (status === "start" || status === "success" || status === "skip") {
           entry.wait = undefined;
@@ -173,6 +178,12 @@ export class RunReporter {
     if (entry.result || this.closed) return;
     entry.outcome = { status: "failed", error };
     await this.failed(entry, error, current);
+  }
+
+  /** Says that destroy leaves the current copy of a resource. */
+  keep(id: string) {
+    const entry = this.entries.get(id);
+    if (entry) entry.kept = true;
   }
 
   record(id: string, outcome: NodeOutcome) {
@@ -284,7 +295,11 @@ export class RunReporter {
       if (outcome?.status === "failed") {
         await this.failed(entry, outcome.error, records.get(id));
       } else if (entry.kept) {
-        await this.publish(entry, "kept");
+        await this.publish(
+          entry,
+          "kept",
+          entry.retiredDeleted ? { oldCopy: "deleted" } : {},
+        );
       } else if (
         outcome?.status === "blocked" ||
         (status === "failed" && !outcome)

@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./before-change";
 export * from "./durable-value";
 export * from "./resource.schema";
 export * from "./resource";

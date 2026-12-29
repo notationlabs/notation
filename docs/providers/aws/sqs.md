@@ -180,6 +180,12 @@ export const ledgerQueue = queue({
 
 Omit `.fifo` from `id` because dots fail name-safe validation; Notation appends `.fifo` to the physical AWS queue name automatically within SQS's 80-character limit (see [Physical Names](../../core/physical-names.md)).
 
+## If Notation cannot confirm a queue
+
+Before creating a queue, Notation looks up its URL by name. SQS can also report `QueueDoesNotExist` when the caller lacks access. **Check the queue name, AWS region and the deploying identity's `sqs:GetQueueUrl` permission** before retrying.
+
+A successful lookup without a `QueueUrl` leaves the outcome uncertain. Notation stops. Check the queue in SQS before retrying, especially if a previous deploy lost its reply.
+
 ## Reference
 
 ### Queue options

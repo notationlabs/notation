@@ -44,19 +44,29 @@ priv fn body(i: notation.Instance) -> str {
     ]).encode()
 }
 
+priv fn taken(i: notation.Instance) -> notation.Fault {
+    notation.Fault.Refused("The queue ${i.text("QueueId")} in the Cloudflare account ${i.text("AccountId")} already has a consumer, and a queue can have only one. If you changed the id of the QueueConsumer, deploy without the resource, then add it with the new id and deploy again. If the consumer was added outside notation, or by a deploy that failed partway, delete it and deploy again.")
+}
+
 priv fn existing(i: notation.Instance) -> Option<str> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let list = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
     if !list.is_array() { fail .Refused("Cloudflare did not return the queue's consumers") }
     if list.len() == 0 { return .None }
-    let id = notation.at(notation.items(list)[0], "consumer_id").as_str() ?? ""
+    // A competing writer can fill the slot while our POST is in flight.
+    let consumer = notation.items(list)[0].clone()
+    let kind = i.text("Type")
+    if list.len() != 1 || notation.at(consumer, "type").as_str() != .Some(kind.clone())
+        || (kind == "worker" && notation.at(consumer, "script").as_str() != .Some(i.text("ScriptName"))) {
+        fail taken(i)
+    }
+    let id = notation.at(consumer, "consumer_id").as_str() ?? ""
     if id.is_empty() { fail .Refused("Cloudflare did not return the queue consumer ID") }
     .Some(id)
 }
 
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let call = notation.cloudflare.Call { method: "POST", path: path(i)?, body: body(i) }
-    let taken = notation.Fault.Refused("The queue ${i.text("QueueId")} already has a consumer. A queue can have only one. To change its ID, deploy without the consumer, then add it back and deploy again.")
-    let id = notation.cloudflare.create_named(call, "consumer_id", "11004", taken) { try existing(i) }?
+    let id = notation.cloudflare.create_named(call, "consumer_id", "11004", taken(i)) { try existing(i) }?
     let out: Map<str, std.json.Value> = Map.new()
     out.insert("ConsumerId", notation.value(id))
     out

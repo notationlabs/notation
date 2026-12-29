@@ -21,6 +21,10 @@
       "types": "./dist/services/index.d.ts",
       "default": "./dist/services/index.js"
     },
+    "./coordinator": {
+      "types": "./dist/services/runtime.d.mts",
+      "default": "./dist/services/runtime.mjs"
+    },
     "./kv": {
       "types": "./dist/kv/index.d.ts",
       "default": "./dist/kv/index.js"
@@ -31,6 +35,7 @@
   ],
   "scripts": {
     "build": "tsdown",
+    "generate:coordinator": "tsdown",
     "dev": "tsdown --watch",
     "typecheck": "tsc --noEmit",
     "test:e2e": "vitest run --root ../.. --config vitest.e2e.config.ts --dir .",

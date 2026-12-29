@@ -41,7 +41,7 @@ priv fn token_marker(id: str, name: str, version: Option<str>) -> std.json.Value
     notation.value(out)
 }
 
-priv fn hold_token(id: str, value: str) -> std.json.Value needs { Credentials, std.sys.Random } fails { notation.Fault } {
+priv fn hold_token(id: str, value: notation.Secret) -> std.json.Value needs { Credentials, std.sys.Random } fails { notation.Fault } {
     if value.is_empty() {
         fail .Unknown("Cloudflare gave no value for $id")
     }
@@ -58,7 +58,7 @@ priv fn creation_output(
     i: notation.Instance, move result: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> needs { Credentials, std.sys.Random, Cloud } fails { notation.Fault } {
     if i.kind == TOKEN {
-        let value = (result.remove("Value") ?? .Null).as_str() ?? ""
+        let value = notation.Secret.new((result.remove("Value") ?? .Null).as_str() ?? "")
         if ((result.get_cloned("TokenId") ?? .Null).as_str() ?? "").is_empty() {
             fail .Unknown("Cloudflare gave no ID for ${i.id}")
         }
@@ -189,7 +189,7 @@ priv fn issue(
 }
 
 priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { EngineError } {
-    let record = record_of(State.records()?, ref.id) ?? fail EngineError { message: "No credential producer ${ref.id}" }
+    let record = State.record(ref.id)? ?? fail EngineError { message: "No credential producer ${ref.id}" }
     let old = record.output.get_cloned(ref.name) ?? .Null
     if Credentials.held(old) || record.category == "credential-source" {
         return old
@@ -199,7 +199,7 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
             message: "${ref.id}.${ref.name} needs a new value, which would revoke the one that $consumer still uses. Fix $consumer, then deploy again.",
         }
     }
-    State.renew()?
+    State.confirm()?
     let i = record.instance()
     operation(i, "rotate", "start", credential: ref.name.clone())
     // If the reply is lost, the value that the consumers have may be revoked.
@@ -225,11 +225,10 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
 
 /// Marks the values that `ids` go on using because their job failed.
 priv fn keep_values(ids: Vec<str>) needs { Tools } fails { EngineError } {
-    let records = State.records()?
     for id in ids {
-        let .Some(record) = record_of(records, id) else { continue }
+        let .Some(record) = State.record(id)? else { continue }
         for ref in tokens_needed(record.params, Map.new()) {
-            let .Some(producer) = record_of(records, ref.id) else { continue }
+            let .Some(producer) = State.record(ref.id)? else { continue }
             let marker = producer.output.get_cloned(ref.name) ?? .Null
             let current: Map<str, std.json.Value> = Map.new()
             current.insert(credential_key(ref), marker.clone())
@@ -249,9 +248,15 @@ priv fn obtain_credentials(
     let versions: Map<str, std.json.Value> = Map.new()
     for ref in tokens_needed(params, previous) {
         let marker = obtain_token(ref)?
-        if Cloud.kind(kind, params) is .Some(info) && !info.provider.is_empty()
-            && Credentials.native_value(marker) is .Some(value) {
-            let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.clone() }))?
+        if Cloud.kind(kind, params) is .Some(info) && !info.provider.is_empty() {
+            let loaded: Option<notation.Secret> = if Credentials.registered(ref.id) {
+                .Some(load_credential(marker)?)
+            } else {
+                Credentials.native_value(marker)
+            }
+            if loaded is .Some(value) {
+                let _ = Cloud.provider(notation.value(Bind { marker: marker.clone(), value: value.expose() }))?
+            }
         }
         versions.insert(credential_key(ref), move marker)
     }
@@ -333,20 +338,92 @@ priv fn plan_rotations(
     }
 }
 
+/// A rotation here would invalidate consumers that already had their turn.
+priv fn check_repair_values(
+    id: str, params: Map<str, std.json.Value>, previous: Map<str, std.json.Value>,
+) needs { State, Credentials } fails { EngineError } {
+    for ref in tokens_needed(params, previous) {
+        let producer = State.record(ref.id)? ?? fail EngineError { message: "No credential producer ${ref.id}" }
+        if producer.category != "credential-source" && !Credentials.held(producer.output.get_cloned(ref.name) ?? .Null) {
+            fail EngineError {
+                message: "Cannot refresh $id. Rotating ${ref.id}.${ref.name} now could revoke a value already in use. Deploy again.",
+            }
+        }
+    }
+}
+
+/// Gives a resource whose job didn't finish the current value of each token
+/// that it takes. Everything else stays as its record says, because deploy
+/// didn't get as far as the new code.
+priv fn renew_values(
+    declared: notation.Resource, evaluation: Evaluation, versions: Map<str, std.json.Value>,
+) needs { Tools } fails { EngineError, PlanError } {
+    let .Some(record) = State.record(declared.id)? else { return }
+    if record.last_operation == .Creating { return }
+    let .Some(kind) = Cloud.kind(record.kind, record.params) else { return }
+    let params = record.params.clone()
+    let config = record.config.clone()
+    if !set_versions(mut params, versions) { return }
+    if record.awaiting_read() {
+        fail EngineError { message: "The last read or delete has no confirmed outcome." }
+    }
+    let _ = set_versions(mut config, versions)
+    if !kind.hidden.is_empty() {
+        // The record leaves these out. The path to a Worker's code is one.
+        let known: Map<str, notation.Instance> = Map.new()
+        for other in referenced(declared)? { known.insert(other.id.clone(), other.instance()) }
+        let inputs = FrontEnd.params(declared, known, evaluation)?
+        for name in kind.hidden {
+            if inputs.params.get_cloned(name) is .Some(value) {
+                if has_unknown(value) { fail EngineError { message: "Cannot resolve $name." } }
+                params.insert(name.clone(), move value)
+            }
+        }
+    }
+    FrontEnd.check(declared, params, false)?
+    // Check the renewal alone. Other unfinished fields still need a retry.
+    let prior = record.clone()
+    prior.pending_update = .None
+    let change = decide(kind, prior, params, Comparison {
+        requested: false, detect_drift: false, placeholder: false, override: false,
+    })?
+    if change.decision != .Update {
+        fail EngineError { message: "The credential cannot be changed in place." }
+    }
+    check_change(declared, kind, change, prior, params, DeployOptions {}, false)?
+    check_repair_values(record.id, params, before_write(record, change))?
+    let unsettled: Option<PendingUpdate> = .None
+    if record.pending_update is .Some(pending) {
+        let fields = [name.clone() for name in pending.fields if !change.names.contains(name)]
+        if !fields.is_empty() {
+            unsettled = .Some(PendingUpdate { depends_on: pending.depends_on.clone(), fields, deletes: pending.deletes.clone() })
+        }
+    }
+    let resource = declared.clone()
+    resource.depends_on = record.depends_on.clone() ?? declared.depends_on.clone()
+    resource.group = record.group.clone()
+    let _ = update(resource, record, config, params, change, unsettled)?
+}
+
 /// A later drift read can make a token roll after an earlier consumer
 /// has finished. Bring those consumers up to date even when the write
-/// that needed the rotation failed. That can change their outputs, or delete
-/// what blocks a replacement, so everything that depends on them follows.
-priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools, Execution } fails { EngineError } {
+/// that needed the rotation failed. Refreshes can change outputs, so their
+/// readers follow in the same dependency order as the original jobs.
+/// A consumer whose own job didn't finish also gets the value, because it is
+/// still live. A provider can refuse to delete it after the rotation.
+priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) needs { Tools, Execution } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
     let versions: Map<str, std.json.Value> = Map.new()
+    // A source never revokes a value.
+    let issued: Map<str, std.json.Value> = Map.new()
     for record in records {
         let .Some(kind) = Cloud.kind(record.kind, record.params) else { continue }
         for name in kind.credentials {
             if record.output.get_view(name) is .Some(marker) && Credentials.held(marker)
                 && credential_of(marker) is .Some(ref) {
                 versions.insert(credential_key(ref), marker.to_owned())
+                if !kind.source { issued.insert(credential_key(ref), marker.to_owned()) }
             }
         }
     }
@@ -354,22 +431,39 @@ priv fn refresh_consumers(work: Work, mut result: Schedule) needs { Tools, Execu
         return
     }
     let refreshed: Set<str> = Set.new()
+    let failed: Set<u64> = Set.new()
     for i in 0..units.len() {
-        if !(result.results[i] is .Done) && !(result.results[i] is .Restored(_)) {
-            continue
+        if result.results[i] is .Done | .Restored(_) {
+            let blocked = [jobs[n].id.clone() for n in jobs[i].required if failed.contains(n)]
+            if !blocked.is_empty() {
+                result.results[i] = .Blocked(std.text.join(blocked, ", "))
+            }
+            for id in units[i].members {
+                if !(result.results[i] is .Done | .Restored(_)) { break }
+                try {
+                    let resource = declaration(wanted, id)?
+                    let fields = (record_of(records, id).map({ move record => record.params })) ?? Map.new()
+                    if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
+                        continue
+                    }
+                    let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, .Repair)?
+                    let _ = refreshed.insert(id.clone())
+                } catch {
+                    PlanError { message } => result.results[i] = .Failed(message),
+                    EngineError { message, stop: false } => result.results[i] = .Failed(message),
+                    _ => ?,
+                }
+            }
+            if result.results[i] is .Done | .Restored(_) { continue }
+            let _ = failed.insert(i)
         }
         for id in units[i].members {
-            try {
-                let resource = declaration(wanted, id)?
-                let fields = (record_of(records, id).map({ move record => record.params })) ?? Map.new()
-                if !set_versions(mut fields, versions) && !resource.depends_on.any({ parent => refreshed.contains(parent) }) {
-                    continue
-                }
-                let _ = refreshed.insert(id.clone())
-                let _ = apply(resource, wanted, DeployOptions { detect_drift: false }, evaluation, false, false)?
-            } catch {
-                PlanError { message } => result.results[i] = .Failed(message),
-                EngineError { message, stop: false } => result.results[i] = .Failed(message),
+            try { renew_values(declaration(wanted, id)?, evaluation, issued)? } catch {
+                PlanError { message } | EngineError { message, stop: false } => Progress.event(Event {
+                    level: "warn", event: "reconciler.credential.not-renewed", resource_id: id.clone(),
+                    resource_type: (record_of(records, id).map({ move record => record.kind })) ?? "",
+                    message: "still has a credential that this deploy replaced, so it may not work until a deploy succeeds. $message",
+                }),
                 _ => ?,
             }
         }

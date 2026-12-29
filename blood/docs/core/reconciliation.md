@@ -78,13 +78,15 @@ Plan for orders:dev
 
 When a provider still reports an old value just after an update, Notation lists the affected fields and ignores that value during the provider’s read delay. Deploy restores declared values and ignores provider-applied defaults on unset optional fields. If a deleted queue is recreated, its previous messages cannot be recovered.
 
-Deploy doesn't read a resource whose code has changed. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
+Deploy normally skips drift checks for a resource with a definite update. It still checks placeholders in dependency cycles. If someone also edited another of its settings in the console, a later deploy finds and repairs that edit.
 
 Skip live reads on unchanged resources for faster runs with `--no-drift-detection`:
 
 ```sh [Terminal]
 notation deploy --stage dev --live --no-drift-detection
 ```
+
+Skipping drift detection still allows recovery reads. After an [interrupted delete](./recovery.md#interrupted-deletes), deploy checks a readable instance before reusing its outputs.
 
 ## Replacement
 
@@ -110,6 +112,8 @@ Plan for orders:dev
 ```
 
 The `±` row explains which copy deploy creates or deletes first. With a generated physical name, the two copies can coexist until other resources use the new one. When the copies cannot coexist, deploy must delete the old copy first.
+
+For a KV value, changing the key allows creation first. Forcing a replacement at the same key deletes the value first. Check [replacement credentials](./secrets.md#credentials-for-replacements) for any dependents that must be recreated.
 
 If a delete-first replacement fails after Deploy deleted the dependents that blocked it, Deploy creates those dependents again in the same run, as long as every resource they use still exists. Other resources that depend on the failed replacement stay as they are until the next deploy.
 
@@ -151,4 +155,4 @@ When `notation.App` sets `stateless: true`, Deploy skips the deployment state st
 | Supports plan, destroy, orphan cleanup, and placeholder cycles | Rejects plan, destroy, and cycles and leaves removed resources in place |
 | Runs independent resources concurrently up to `--concurrency`  | Rejects `--concurrency`, `--replace`, and `--credential`                |
 
-Every resource in a stateless app must use a stateless declaration. Mixing stateful and stateless declarations fails validation before any cloud call runs (see [State](./state.md#stateless-deployments)).
+See [Stateless deployments](./state.md#stateless-deployments) for the resources you can use without a store.

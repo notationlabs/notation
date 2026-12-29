@@ -28,6 +28,7 @@ import {
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
 import { scrubError } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
+import { pendingLoss } from "../plan";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
@@ -218,7 +219,7 @@ export async function* createResourceOperation(
 
     if (created.lookedUp) {
       const key = created.key ?? {};
-      yield* refuseReplaced(params, key);
+      yield* refuseReplaced(params, key, true);
       yield* refuseUnreadable(params);
       return yield* takeOver(step, params, key, created.sent);
     }
@@ -502,12 +503,35 @@ function noReadError(resource: BaseResource): Error {
 async function* refuseReplaced(
   params: CreateResourceParams,
   key: DurableObject,
+  unknownOutcome = false,
 ): AsyncGenerator<unknown, void, unknown> {
   const { resource, resourceParams, replaces } = params;
   if (!replaces) return;
   const existing = resource.keyOf({ ...resourceParams, ...key });
   if (changedKeys(existing, resource.keyOf(replaces.output)).length > 0) return;
-  yield* restoreRecord(params, replaces);
+  // Either instance may be live. Destroy needs both sets of edges even
+  // if the next deployment never declares the replacement.
+  const restored = { ...replaces };
+  if (unknownOutcome) {
+    const { changed } = diffParams(
+      resource.schema,
+      replaces.params,
+      resourceParams,
+      { canUpdate: Boolean(resource.update) },
+    );
+    const pending = replaces.pendingUpdate;
+    const Resource = resource.constructor as unknown as Parameters<
+      typeof pendingLoss
+    >[0];
+    restored.pendingUpdate = {
+      dependsOn: [
+        ...new Set([...(pending?.dependsOn ?? []), ...params.dependsOn]),
+      ],
+      fields: [...new Set([...(pending?.fields ?? []), ...changed])],
+      ...pendingLoss(Resource, replaces, resourceParams),
+    };
+  }
+  yield* restoreRecord(params, restored);
   throw new ResourceAlreadyExistsError(
     `Cannot create the replacement of ${resource.id}: a resource with the ` +
       `key of the resource that it replaces exists after the delete. ` +

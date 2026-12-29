@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  isCredentialSource,
   type BaseResource,
   type DurableObject,
   type ResourceClass,
@@ -25,6 +26,7 @@ import {
 import {
   credentialConsumers,
   getCredentialVersions,
+  holdsCredential,
   setRecordedOutput,
 } from "../credentials";
 import {
@@ -34,6 +36,7 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../cycles";
+import { eventContext, type ReplaceOrder } from "../events";
 import { requestedIds } from "../overrides";
 import { keepsResource, recordedEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
@@ -51,12 +54,19 @@ import {
   deletesFirst,
   instantiateRecord,
   refreshResource,
+  renewCredentials,
   replaceDelete,
   withObtainedVersions,
   type Decided,
 } from "./reconcile";
+import { checkReplacementSources } from "./source";
 import { obtainCredentials } from "./credentials";
-import { scopeStep, reportOutcome, type DurableStepRunner } from "./step";
+import {
+  durableEmitter,
+  reportOutcome,
+  scopeStep,
+  type DurableStepRunner,
+} from "./step";
 import type { DeployContext } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -107,6 +117,9 @@ type ApplyOutcome =
 
 const done: ApplyOutcome = { status: "done" };
 
+/** The resources that validate found that deploy creates or replaces. */
+export type PlannedChanges = [id: string, change: "create" | ReplaceOrder][];
+
 /**
  * Creates, updates and replaces the resources in code, each as soon as the
  * resources it depends on are applied. A node whose operation fails does not
@@ -117,6 +130,13 @@ const done: ApplyOutcome = { status: "done" };
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
+  /**
+   * Null when a version up to 0.40 validated the deploy, and this version
+   * continues it. That version can have finished the graph, and a finished
+   * graph takes no new steps. So the steps that this version added are left
+   * out, except where a node can tell that the old version did not reach it.
+   */
+  changes: PlannedChanges | null,
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
@@ -153,6 +173,26 @@ export async function* apply(
       (cascades.get(replaced!) ?? new Set()).add(resourceId),
     );
   }
+  const recreated = new Set<string>();
+  const consumers = new Set<string>();
+  for (const [id, order] of changes ?? []) {
+    recreated.add(id);
+    if (order !== "create") consumers.add(id);
+    if (order !== "delete-first") continue;
+    for (const child of cascades.get(id) ?? []) {
+      recreated.add(child);
+      consumers.add(child);
+    }
+  }
+  if (consumers.size) {
+    const sources = yield* checkReplacementSources(
+      scopeStep(step, "notation:replacement-sources"),
+      opts,
+      opts.resources.filter((r) => consumers.has(r.id)),
+      recreated,
+    );
+    opts = { ...opts, sources };
+  }
   const run = (node: ApplyGraphNode, results: ApplyOutcome[]) => {
     const earlier = node.after.map((edge, index) => ({
       ...edge,
@@ -179,6 +219,7 @@ export async function* apply(
           cascade: records.filter(({ id }) =>
             cascades.get(node.resourceId)?.has(id),
           ),
+          recreated,
           unorderable: graph.unorderable.get(node.resourceId),
           placeholderUses: graph.placeholderUses.get(node.resourceId),
         });
@@ -236,7 +277,7 @@ export async function* apply(
 
   // Every node captures this map, which rule 4 of `step.dag` allows only for
   // chained nodes. It is safe here because each node sets only its own
-  // entry, and the map is read only after `step.dag` returns.
+  // entry, and only the final node reads it before the graph returns.
   const outcomes = new Map<string, ApplyOutcome>();
   // A repair, rotation or second pass around a cycle can change the result
   // after apply. Wait for the graph to settle for those resources.
@@ -277,15 +318,18 @@ export async function* apply(
       // Once `step.dag` has recorded its result, a replay can start no step
       // in it. This tells the replay not to rotate a credential again.
       if (!opts.dryRun) {
-        node("finished", [...handles.values()], () =>
-          step.run("notation:apply:finished", async () => {
+        node("finished", [...handles.values()], async function* () {
+          if (changes) {
+            yield* renewFailedConsumers(step, opts, graph, outcomes);
+          }
+          return yield* step.run("notation:apply:finished", async () => {
             await opts.state.recordApplied(
               opts.executionId,
               Object.fromEntries(opts.rotations),
             );
             return null;
-          }),
-        );
+          });
+        });
       }
       // `step.dag` records its result, and the outcomes contain errors and
       // decisions, so they are passed back through `outcomes` instead.
@@ -431,6 +475,7 @@ async function* decideNode(
     cycle?: DeployUnit;
     placeholder: boolean;
     cascade: StateNode[];
+    recreated: ReadonlySet<string>;
     unorderable?: Error;
     placeholderUses?: readonly PlaceholderUse[];
   },
@@ -466,10 +511,13 @@ async function* decideNode(
             !record ||
             isCreatingRecord(record) ||
             record.pendingUpdate ||
-            record.needsRead
-          )
+            record.needsRead ||
+            record.pendingDelete
+          ) {
             missing.push(id);
-          else if (failed.includes(id)) outputs[id] = record.output;
+          } else if (failed.includes(id)) {
+            outputs[id] = record.output;
+          }
         }
         return { missing, outputs };
       },
@@ -487,9 +535,26 @@ async function* decideNode(
   }
   return yield* settle(async function* () {
     const decided = yield* decideResource(step, resource, opts, options);
-    if (!deletesFirst(decided) || !options.placeholderUses || opts.dryRun) {
+    if (!deletesFirst(decided) || opts.dryRun) {
       return { status: "done", decided };
     }
+    // Drift or a resolved output can force a replacement during apply. If an
+    // older version decided this one, it can have deleted the cascade already.
+    if (
+      !options.recreated.has(resource.id) &&
+      options.cascade.length &&
+      decided.kind === "action" &&
+      decided.session.guardsDeletes
+    ) {
+      const children = new Set(options.cascade.map(({ id }) => id));
+      yield* checkReplacementSources(
+        step.scope("replace:sources"),
+        opts,
+        opts.resources.filter((r) => children.has(r.id)),
+        new Set([...options.recreated, resource.id, ...children]),
+      );
+    }
+    if (!options.placeholderUses) return { status: "done", decided };
     const uses = yield* remainingUses(step, opts, options.placeholderUses);
     if (uses.length === 0) return { status: "done", decided };
     // A placeholder whose replace failed still uses the record, and can be
@@ -791,6 +856,64 @@ async function* refreshNode(
       changed ||= refreshed;
       return changed ? { status: "done", changed: tag, turns } : done;
     }),
+  );
+}
+
+/**
+ * A failed consumer may still use a credential that the new code dropped.
+ * Wait for every rotation, then check its record against the versions this
+ * process holds. Loading a missing value could revoke another consumer's key.
+ */
+async function* renewFailedConsumers(
+  step: DurableStep,
+  opts: DeployContext,
+  graph: ApplyGraph,
+  outcomes: ReadonlyMap<string, ApplyOutcome>,
+): AsyncGenerator<any, void, any> {
+  // A failed late refresh has already applied the consumer. Updating it
+  // again can force a new rotation and the same blocked replace on every retry.
+  const failed = new Set<string>();
+  for (const node of graph.nodes) {
+    if (node.kind !== "apply" && node.kind !== "full") continue;
+    if (outcomes.get(node.id)?.status !== "done") failed.add(node.resourceId);
+  }
+  if (!failed.size) return;
+  const issued = Object.fromEntries(
+    opts.resources
+      .filter((producer) => !isCredentialSource(producer))
+      .flatMap((producer) => Object.entries(getCredentialVersions(producer)))
+      .filter(([, version]) => holdsCredential(version)),
+  );
+  yield* eachRound(
+    step,
+    "notation:renew",
+    issued,
+    async function* (versions, tag) {
+      if (!Object.keys(versions).length) return;
+      for (const resource of opts.resources) {
+        if (!failed.has(resource.id)) continue;
+        const key = `renew:${tag}`;
+        const prefix = `notation:deploy:${encodeURIComponent(resource.id)}:${key}`;
+        const scope = scopeStep(step, prefix, key);
+        const result = yield* settle(() =>
+          renewCredentials(scope, opts, resource, versions),
+        );
+        if (result) {
+          const { error } = result;
+          yield* durableEmitter(
+            scope,
+            opts.emit,
+          )({
+            level: "warn",
+            event: "reconciler.credential.not-renewed",
+            ...eventContext(resource.group),
+            resourceId: resource.id,
+            resourceType: resource.type,
+            message: `still has a credential that this deploy replaced, so it may not work until a deploy succeeds. ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      }
+    },
   );
 }
 

@@ -182,7 +182,7 @@ beforeEach(async () => {
   await writeCode("v1");
   runtime = new NodeDurableRuntime({
     deployment: scope,
-    databasePath: path.join(directory, "workflows.db"),
+    databasePath: ":memory:",
   });
   workers = new Map();
   workflows = new Map();

@@ -229,6 +229,12 @@ export interface BaseResource {
   /** See `ParamChecks`. */
   readonly checks?: ParamChecks;
   id: string;
+  /** The ID without its provider and product, as v0.40 recorded it. */
+  readonly declaredId: string;
+  /** `id`, also while `useId` has another ID in its place. */
+  readonly qualifiedId: string;
+  /** Puts `id` in place of the ID, until the function that it returns runs. */
+  useId(id: string): () => void;
   /** `file:line` of the code that declared the resource, when known. */
   readonly declaredAt?: string;
   /** The group the resource was added to, or null if it is in none. */
@@ -379,6 +385,8 @@ export abstract class Resource<
   config: ConfigInput<C>;
   readonly checks: ParamChecks;
   id: string;
+  declaredId: string;
+  #qualifiedId: string | undefined;
   declare readonly declaredAt?: string;
   group: ResourceGroupRef | null = null;
   output = null as any as T["output"];
@@ -447,6 +455,7 @@ export abstract class Resource<
     } = {},
   ) {
     this.id = id;
+    this.declaredId = id;
     this.config = config || ({} as ConfigInput<C>);
     this.checks = (checks ?? {}) as ParamChecks;
     this.dependencies = dependencies || ({} as D);
@@ -464,6 +473,19 @@ export abstract class Resource<
       enumerable: true,
     });
     return this;
+  }
+
+  get qualifiedId() {
+    return this.#qualifiedId ?? this.id;
+  }
+
+  useId(id: string) {
+    const previous = [this.id, this.#qualifiedId] as const;
+    this.#qualifiedId = this.qualifiedId;
+    this.id = id;
+    return () => {
+      [this.id, this.#qualifiedId] = previous;
+    };
   }
 
   /**
@@ -735,7 +757,7 @@ export abstract class Resource<
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, false, reads);
     const derivedParams = await this.deriveParams({
-      id: this.id,
+      id: this.qualifiedId,
       config: deriveParamsConfigView(this, config) as C,
       deps: deployViews(
         this.dependencies,
@@ -778,7 +800,7 @@ export abstract class Resource<
     const views = createPlanViews(onOutputRead);
     const derivedParams = await tryAtPlan(views, () =>
       this.deriveParams({
-        id: this.id,
+        id: this.qualifiedId,
         config: deriveParamsConfigView(this, config, views.pending) as C,
         deps: views.of(this.dependencies) as ResolvedDependencies<D>,
       }),
@@ -1454,6 +1476,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
               },
             ) {
               super(new.target.resourceId(id), args);
+              this.declaredId = id;
               this.checkDeclaration();
             }
 
@@ -1498,7 +1521,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
                       return {
                         ...superParams,
                         ...(await deriveParams({
-                          id: this.id,
+                          id: input.id,
                           config: input.config as T["params"],
                           deps: input.deps,
                         })),

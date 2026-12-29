@@ -111,7 +111,13 @@ export function generateNames(
   return Object.fromEntries(
     fields.map(({ field, rule }) => [
       field,
-      generatedPhysicalName(scope, resource.id, randomInstance(), rule, params),
+      generatedPhysicalName(
+        scope,
+        resource.qualifiedId,
+        randomInstance(),
+        rule,
+        params,
+      ),
     ]),
   );
 }

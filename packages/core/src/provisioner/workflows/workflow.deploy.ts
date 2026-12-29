@@ -60,6 +60,7 @@ export async function deployApp({
   driftDetection,
   maxOperationAttempts,
   concurrency,
+  confirmTarget,
   overrides,
 }: DeployAppOptions) {
   return reportRun("deploy", emit, async (reporter) => {
@@ -76,6 +77,7 @@ export async function deployApp({
       driftDetection,
       maxOperationAttempts,
       concurrency,
+      confirmTarget,
       overrides,
     };
     await runHoldingDeployment({

@@ -6,11 +6,11 @@ import type {
   PutBucketCorsInput,
 } from "@notation/blueprints-cloudflare/r2";
 import { values } from "@notation/blueprints-cloudflare/r2/cors";
-import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
 import { inBucketQueue } from "./bucket-queue";
-import { bucketRequest } from "./bucket-request";
+import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -250,15 +250,12 @@ export const R2CorsPolicy = r2CorsPolicySchema
             `The bucket ${params.BucketName} in the ${params.Jurisdiction} jurisdiction of the Cloudflare account ${params.AccountId} already has a CORS policy. Put all of the bucket's rules in one R2CorsPolicy, or delete the existing policy and deploy again.`,
           );
         }
-        try {
-          await r2.putBucketCors(putRequest(params, params));
-        } catch (error) {
-          const known = matchError(error, r2.putBucketCors);
-          if (known?.kind === "not found") {
-            throw bucketLagError(params.BucketName, error);
-          }
-          throw mapToStandardCreateError(error, { known });
-        }
+        await putBucketSetting(
+          params,
+          "cors",
+          { rules: params.Rules.map(toApiRule) },
+          "create",
+        );
       });
     },
 

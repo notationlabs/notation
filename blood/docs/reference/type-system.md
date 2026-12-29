@@ -6,7 +6,7 @@ Notation Deploy validates runtime request boundaries, queue payloads, RPC argume
 
 Every derived handler receives a `notation.Request` populated by its Lambda or Worker adapter:
 
-```blood [packages/notation/request.blood]
+```blood [blood/packages/notation/request.blood]
 @derive(std.Json, Eq)
 pub struct Request {
     pub path: Map<str, str> = Map.new()
@@ -27,7 +27,7 @@ pub struct Request {
 
 Parameter attributes control where `<fn>.handle` extracts each argument:
 
-```blood [packages/notation/request.blood]
+```blood [blood/packages/notation/request.blood]
 pub struct ParamAttrs {
     pub header: str = ""
     pub cookie: str = ""
@@ -61,7 +61,7 @@ pub struct ParamAttrs {
 
 Generated `<fn>.handle` functions call `read_param`, `read_body`, and `read_plain`:
 
-```blood [packages/notation/request.blood]
+```blood [blood/packages/notation/request.blood]
 pub fn read_body<T: std.Json>(request: Request) -> T fails { BadRequest }
 pub fn read_param<T: std.Json>(
     request: Request,
@@ -105,7 +105,7 @@ For equality across JSON values produced by Blood and TypeScript, `notation.same
 
 HTTP handlers return `T: std.Json`, `()`, or `notation.Response`, and fail with `notation.BadRequest` or types deriving `notation.Error`:
 
-```blood [packages/notation/response.blood]
+```blood [blood/packages/notation/response.blood]
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Response {
@@ -129,7 +129,7 @@ Constructors `Response.text`, `Response.json<T>`, and `Response.binary` set defa
 
 `notation.Error` maps Blood error structs and enums to HTTP status codes and JSON bodies:
 
-```blood [packages/notation/error.blood]
+```blood [blood/packages/notation/error.blood]
 @deriver(derive_error, attrs: ErrorAttrs)
 pub trait Error {
     fn name(e: Self) -> str
@@ -168,7 +168,7 @@ pub struct Failure {
 
 `notation.check<T>(id, param)` registers a decoder check executed against the resolved JSON parameter value:
 
-```blood [packages/notation/check.blood]
+```blood [blood/packages/notation/check.blood]
 pub fn check<T: std.Json>(id: str, param: str) needs { Infra }
 
 @derive(std.Json)

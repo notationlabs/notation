@@ -271,6 +271,11 @@ describe("ContainerApplication", () => {
       page([
         { id: "other", name: params.Name, durable_objects: {} },
         {
+          id: "stale",
+          name: "other",
+          durable_objects: { namespace_id: "ns1" },
+        },
+        {
           id: "app1",
           name: params.Name,
           durable_objects: { namespace_id: "ns1" },

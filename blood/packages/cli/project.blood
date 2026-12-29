@@ -2,9 +2,13 @@ namespace notation.cli
 
 // TypeScript: packages/core/src/utils/paths.ts
 
+priv fn working_directory() -> str needs { std.sys.Fs } fails { EngineError } {
+    std.sys.Fs.resolve(".") ?? fail EngineError { message: "Could not resolve the current directory. Check its permissions and try again." }
+}
+
 /// Stop at the first package boundary. From a subfolder, keep the same
 /// project root for the compiler, the provider files and the database.
-priv fn project_dir(config: Option<str>) -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
+priv fn project_dir(config: Option<str>) -> Option<str> needs { std.sys.Fs } fails { CliError, EngineError } {
     if config is .Some(file) {
         if !(std.sys.Fs.exists(file) ?? false) {
             fail .Failed("Config not found: $file")
@@ -15,7 +19,7 @@ priv fn project_dir(config: Option<str>) -> Option<str> needs { std.sys.Process,
         }
         return .Some(parent)
     }
-    let root = command("pwd", [])?.trim()
+    let root = working_directory()?
     let dir = root.clone()
     while true {
         if (std.sys.Fs.exists("$dir/notation.config.ts") ?? false)
@@ -34,7 +38,28 @@ priv fn project_dir(config: Option<str>) -> Option<str> needs { std.sys.Process,
     .None
 }
 
-priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process } fails { CliError, EngineError } {
+const NOTATION_JS: str = "node_modules/.bin/notation"
+
+/// The TypeScript CLI that the app installs. In a workspace, npm can put it in
+/// the root folder only.
+priv fn installed_cli() -> str needs { std.sys.Fs } {
+    in_or_above("", NOTATION_JS) ?? NOTATION_JS.clone()
+}
+
+/// Looks for the file in the folder of the app, and then in each folder above it,
+/// as Node.js does. `app` is empty or ends with a slash.
+priv fn in_or_above(app: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    let folder = app.clone()
+    for _ in 0..8 {
+        if std.sys.Fs.exists("$folder$file") ?? false {
+            return .Some("$folder$file")
+        }
+        folder = "${folder}../"
+    }
+    .None
+}
+
+priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { CliError, EngineError } {
     let local = args.clone()
     for i in 0..args.len() {
         if args[i] == "--config" {
@@ -44,7 +69,7 @@ priv fn in_project(dir: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.
     // A relative database override belongs to the caller's directory.
     let env: Option<Vec<str>> = .None
     if std.sys.Env.var("NOTATION_DATABASE_PATH") is .Some(db) && !std.path.is_abs(db) && db != ":memory:" {
-        let root = command("pwd", [])?.trim()
+        let root = working_directory()?
         let vars: Vec<str> = []
         for (name, value) in std.sys.Env.vars() {
             if name == "NOTATION_DATABASE_PATH" {

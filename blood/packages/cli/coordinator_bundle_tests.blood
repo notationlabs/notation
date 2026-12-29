@@ -1,0 +1,6 @@
+namespace notation.cli
+
+test "reject coordinator bytes that do not match this CLI" {
+    let result = try verify_coordinator("notation-coordinator.mjs", std.bytes.of_str("wrong version"))
+    assert result.is_err()
+}

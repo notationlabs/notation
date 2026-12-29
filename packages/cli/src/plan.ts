@@ -37,6 +37,8 @@ export type CommandTarget = {
 export type PlanCommandOptions = CommandTarget & {
   output?: OutputMode;
   logger?: Logger;
+  /** From `--confirm-target`. */
+  confirmTarget?: string;
   /** The replaces and credentials to plan, from `--replace` and `--credential`. */
   overrides?: Overrides;
 };
@@ -123,7 +125,12 @@ function createPlan(
 ): Promise<AppPlan> {
   return withoutChanges(() =>
     withDeployCommands(app.deployment, opts, () =>
-      planApp({ deployment: app, emit, overrides: opts.overrides }),
+      planApp({
+        deployment: app,
+        emit,
+        overrides: opts.overrides,
+        confirmTarget: opts.confirmTarget,
+      }),
     ),
   );
 }

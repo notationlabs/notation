@@ -1,28 +1,15 @@
 # notation state deploy
 
-Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#remote-state-managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
+Notation Deploy uses `notation state deploy --live` to provision or upgrade the Cloudflare Worker that coordinates [shared state](../core/state.md#managed-cloudflare-store) for a Blood app or a TypeScript config. The store holds deployment history and locks for every stage that shares it.
 
 ## Before you start
 
-- Configure `state` with `notation.SharedState` using a non-empty Worker `name` and an explicit token source.
-- Install [`@notation/cli` and `@notation/cloudflare`](./overview.md#nodejs-companion-features) beside the app on Node.js 22.13 or newer.
+- [Declare the managed store](../core/state.md#managed-cloudflare-store) with a Worker name and token source. If the CLI will write a token to `.env`, check that Git ignores it.
+- Install the Blood CLI and curl 8.3.0 or newer. Only TypeScript configurations need the [Node.js packages](./overview.md#nodejs-companion-features) to deploy state.
 - Set [Cloudflare credentials](../providers/cloudflare/overview.md) for the store account and verify the account has a `workers.dev` subdomain.
 - Keep the token private – anyone with the token can access deployments on that coordinator.
 
 `notation state deploy` requires `--live`. Omitting `--live` exits with usage error code `2`.
-
-## Declare a managed store
-
-Declare the store in `main.blood`:
-
-```blood [main.blood]
-let store = notation.SharedState {
-    name: "orders-state",
-    token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
-}
-```
-
-Pass `state: .Some(store)` in `notation.App`. Ensure `.env` is ignored by Git before running the command so the CLI can write the generated token safely.
 
 ## Create the store
 
@@ -32,21 +19,25 @@ Run this command to provision the store separately. A live plan can look up the 
 notation state deploy --live --stage dev
 ```
 
-The CLI delegates provisioning to `typescript_cli` and looks up the Worker by name. On first creation, a writable token source saves a generated value. If the Worker already exists, supply its original token – a new value cannot rotate the secret on an existing Worker.
+The Blood CLI looks up the Worker by name and checks its owner. It saves a generated token only after it confirms creation or finds an empty, disabled Worker with the expected owner and service tags. If setup stopped after creating an empty Worker, the retry checks for delayed uploads for at least 20 seconds before treating it as empty. Leave it running. A retry reuses the saved token. An existing deployment needs its original token.
 
-After verifying the endpoint, the CLI writes the `url` into `main.blood` when it recognizes a single `notation.SharedState` literal with `name` first (or `blood/main.blood` when `src: "blood"` is set in `package.blood`). For a computed store, add the printed URL to your `SharedState` declaration yourself. Commit the URL and keep the token in your configured secret source so other machines and CI can reach the same store.
+Blood checks that the saved token opens the published version, reads the records and checks the serving version again. Add the printed `url` to your `SharedState` declaration and commit that change. Keep the token in the configured secret source.
 
 ## Upgrade the runtime
 
-Install the planned version of `@notation/cloudflare`, confirm the Worker name, URL, and token match the existing store, and rerun the same command:
+For a Blood app, the installer puts `notation-coordinator.mjs` beside the `notation` executable. For a manual build, copy `blood/notation-coordinator.mjs` from the same revision into the executable’s directory. Blood checks the file against the SHA-256 digest compiled into the CLI before contacting Cloudflare. For a TypeScript config, the installed `@notation/cloudflare` package supplies the Worker.
+
+Before upgrading from v0.40.0, pause CI and stop watchers. Let deploys and destroys in every stage finish. Update the CLI and the Blood package together on each machine. If you use the TypeScript packages, update them to the same release. Check that the Worker name, URL and token match the existing store. Then run the same command once.
 
 ```sh [Terminal]
 notation state deploy --live --stage dev
 ```
 
-Regular app deploys connect directly to the pinned URL and never upgrade the store Worker. If the CLI reports that the store is too old, upgrade the existing Worker so clients using Durable 0.12 can read `heap.readHistory` from the same history.
+Run `notation plan --live` for each stage, deploy each stage, and then restart CI and watchers. The first deploy or destroy of a stage [renames its resource IDs](../core/state.md#upgrading-from-v0400). Even a plan needs the new coordinator. An app deploy never upgrades the Worker. If you only configured a URL and token, ask the operator to upgrade the coordinator.
 
-**Run only one store deployment at a time.** Bootstrapping the coordinator takes no app lock. `--stage` selects the project settings, and multiple stages can share one Worker.
+Until a stage has had its first deploy with the new CLI, the v0.40.0 Blood engine can plan it but cannot deploy or destroy it. The v0.40.0 TypeScript engine can still change it, without the new checks before provider requests. If you upgraded during a deploy, the provider may have accepted a change before the coordinator refused the record. Check the resources and rerun the interrupted command with the updated CLI. Never run `state deploy` from the old checkout to fix this. That would reinstall the old coordinator for every stage.
+
+**Run only one store deployment at a time.** The stage lock cannot protect installation of the coordinator. Two publishers can pass the checks before either writes. The last upload can replace the first, even after one reports success. On a first install they can also save different tokens. Stop other deploys, check which version serves traffic in Cloudflare, restore the token used by that version from the winning installer’s secure copy and rerun `notation state deploy --live`. Keep the Worker and its namespace intact.
 
 ## Options
 

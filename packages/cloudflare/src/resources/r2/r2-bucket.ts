@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceDeletionRefusedError,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
   values,
@@ -211,7 +215,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
       if (known?.kind === "not found") return;
       // Cloudflare refuses to delete a bucket that has objects.
       if (known?.code === "10008") {
-        throw new Error(
+        throw new ResourceDeletionRefusedError(
           `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
           { cause: error },
         );

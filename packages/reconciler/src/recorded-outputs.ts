@@ -4,8 +4,8 @@ import { isCreatingRecord, type StateNode } from "@notation/state";
 /**
  * Reads, from state, the outputs of the targets of `~state` refs among
  * `resources`. A target with no record, or with a "creating" record, which
- * holds no outputs, gets null. A target whose record has `needsRead` gets an
- * `unread` entry.
+ * holds no outputs, gets null. An unfinished read or delete leaves the target
+ * unread until deploy checks whether the instance exists.
  *
  * An entry in `finished` is used in place of the record. It can be an
  * `unread` entry for a target whose record is settled: the read found
@@ -32,7 +32,7 @@ export async function readRecordedOutputs(
 
 function recordedOutput(node: StateNode | undefined): RecordedOutputs[string] {
   if (!node || isCreatingRecord(node)) return null;
-  return node.needsRead
+  return node.needsRead || node.pendingDelete
     ? { unread: "it has not been read yet" }
     : { outputs: node.output };
 }

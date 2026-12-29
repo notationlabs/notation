@@ -114,7 +114,7 @@ JWT authorizer `Name` defaults to `id` (overridable via `name`) and is guarded p
 
 A resource's naming strategy determines whether an immutable change or `--replace` executes **create-first** or **delete-first**:
 
-- **Create-first** – Used whenever a resource schema defines at least one `physicalName` param or sets `replaceCreatesFirst: true`. Deploy generates a fresh `-<instance>`, marks the old instance retired, creates the replacement alongside the live resource, updates dependents in place, and deletes retired instances at the end of deploy. If create fails, the previous resource remains live.
-- **Delete-first** – Used for resources with fixed explicit names and no `replaceCreatesFirst` flag. Deploy deletes dependents listed in `blocksDeleteOf` and deletes the old resource before recreating it.
+- **Create-first** applies when Deploy generates a fresh `physicalName`, or when a parameter forces replacement and the class sets `replaceCreatesFirst: true`. Deploy creates the replacement, updates dependents and deletes retired instances at the end. If creation fails, the previous instance remains live.
+- **Delete-first** applies otherwise. Deploy deletes blocking dependents and the old resource before recreating them. For example, `--replace` on a KV value with the same namespace and key deletes the key first, even if the text changed.
 
-If a resource is replaced solely because an upstream dependency is replaced delete-first (`blocksDeleteOf` cascade), the planner overrides its order to `"delete-first"` regardless of whether it has a `physicalName`.
+A `blocksDeleteOf` cascade forces delete-first on affected dependents, even those with a `physicalName`.

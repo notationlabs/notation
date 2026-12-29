@@ -188,5 +188,5 @@ Follow these rules when using stateless drivers:
 
 - **Match app mode to declaration type** – A `stateless: true` app refuses external resources declared with `notation.ResourceType`, and a stateful app refuses `driver`, `identity`, and secret writers.
 - **Omit shared state** – Deploy refuses any `stateless: true` app that configures `state` on `notation.App`.
-- **Expect no prior state** – Deploy executes `graph --blood-stateless` (`prepare` followed by `apply` in dependency order). The driver reads live remote state on every run, and there are no stored records for [state references](../reference/references.md).
+- **Expect no prior state** – For installed drivers, deploy executes `graph --blood-stateless` (`prepare` followed by `apply` in dependency order). The driver reads live remote state on every run, and there are no stored records for [state references](../reference/references.md).
 - **Name stateless Workers explicitly** – Stateless Cloudflare Workers require `identity` with `name` and `owner`, and may attach `service` and `expect` to abort if another deployer published between inspection and apply.

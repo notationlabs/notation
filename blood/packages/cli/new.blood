@@ -4,15 +4,15 @@ const DEFAULT_SOURCE: str = "url: \"https://github.com/notationlabs/notation.git
 
 /// Creates an app in the new folder `dir`, with an API, a Lambda function and a simulated service.
 priv fn new_app(dir: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { CliError } {
-    let app = std.path.file_name(dir) ?? fail .Usage("new needs a folder")
+    let app = std.path.file_name(dir) ?? fail .Usage("'$dir' is not a new folder name. Run notation new todos from the parent directory.")
     check_name(app, "app")?
     let package = app.replace("-", "_")
     let first = package.byte(0).to_u32()
     if first < 'a' || first > 'z' {
-        fail .Failed("app \"$app\" has to start with a letter")
+        fail .Failed("The app name '$app' starts with a digit. Choose a folder name that starts with a lowercase letter.")
     }
     if std.sys.Fs.exists(dir) ?? false {
-        fail .Failed("$dir exists already")
+        fail .Failed("The path '$dir' already exists. Choose a new folder name or run notation plan inside the existing app.")
     }
     try {
         for (file, text) in starter_files(app, package, source()) {

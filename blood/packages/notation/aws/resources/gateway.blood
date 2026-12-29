@@ -39,13 +39,7 @@ priv fn call(
     path: str,
     params: Map<str, std.json.Value>,
 ) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
-    let found = notation.aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false)) catch {
-        fault => if fault.message().starts_with("ConflictException") {
-            fail .Exists(fault.message())
-        } else {
-            fail fault
-        },
-    }
+    let found = notation.aws.rest_call("apigateway", method, "/v2/apis$path", renamed(params, false))?
     renamed(notation.members(found), true)
 }
 
@@ -107,10 +101,12 @@ priv fn find(
     let next = ""
     let match_id: Option<std.json.Value> = .None
     while true {
-        let page = if next.is_empty() {
-            call("GET", path, Map.new())?
-        } else {
-            call("GET", "$path?nextToken=${notation.aws.percent(next)}", Map.new())?
+        let query = if next.is_empty() { "" } else { "?nextToken=${notation.aws.percent(next)}" }
+        // Only the first page inside an API can tell us the parent is gone.
+        let page = call("GET", "$path$query", Map.new()) catch {
+            notation.Fault.NotFound(reason) if !path.is_empty() && next.is_empty() => fail .NotFound(reason.clone()),
+            notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+            _ => ?,
         }
         for item in notation.items(page.get_cloned("Items") ?? .Null) {
             let found = renamed(notation.members(item), true)
@@ -135,11 +131,10 @@ priv fn find(
 pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
     let out = api_settings("/$id")?
-    let xml = notation.aws.form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
-    let account = notation.aws.between(xml, "<Account>", "</Account>")
+    let account = notation.aws.identity()?.account
     out.insert(
         "ExecuteApiSourceArn",
-        notation.value("arn:aws:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),
+        notation.value("arn:${notation.aws.partition(notation.aws.Client.aws_region())}:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),
     )
     out
 }

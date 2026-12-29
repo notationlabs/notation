@@ -135,7 +135,7 @@ test "CORS and lock policies keep their distinct empty and date representations"
     assert lock_date("2032-02-29T24:00:00.001Z").is_none()
     assert lock_date("2032-02-29T23:59:60Z").is_none()
     assert lock_date("2031-02-29").is_none()
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let locks = instance("r2/R2BucketLockConfiguration", r#"{"AccountId":"a","BucketName":"b","Jurisdiction":"default"}"#)
         assert creating(locks).contains("already has lock rules")
         let fields = read(locks) ?? Map.new()
@@ -158,7 +158,7 @@ test "Cloudflare checks non-ASCII tag characters" {
 }
 
 test "R2 settings respect concurrent tags and a missing catalog token" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let tags = instance("r2/R2BucketTags", r#"{"AccountId":"a","BucketName":"b","Tags":{"team":"api"}}"#)
         assert (try read(tags)) is .Err(.NotFound(_))
         assert creating(tags).contains("already has tags")
@@ -188,7 +188,7 @@ test "a notification update keeps unchanged rules and checks the whole bucket fi
 }
 
 test "a Worker can return several triggers as one" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let w = instance("workflows/WorkflowsScriptTriggers", r#"{"AccountId":"a","ScriptName":"w","Triggers":[
             {"Type":"push","Filter":{"repo":"shop","count":1.0},"Targets":[{"ScriptName":"w","WorkflowName":"a"}]},
             {"Type":"push","Filter":{"repo":"shop","count":1},"Targets":[{"ScriptName":"other","WorkflowName":"b"}]}
@@ -211,7 +211,7 @@ test "Access keeps authentication settings managed outside the policy declaratio
     assert !allowed_rule(.Allow, "Include", "auth_context")
     assert allowed_rule(.Allow, "Require", "auth_context")
     assert allowed_rule(.NonIdentity, "Require", "service_token_tag")
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let p = instance("access/AccessPolicy", r#"{"AccountId":"a","PolicyId":"p","PolicyName":"Staff","Decision":"deny","Include":[{"everyone":{}}]}"#)
         let fields = read(p) ?? Map.new()
         assert fields.get_cloned("ApprovalRequired") == .Some(notation.value(false))
@@ -225,7 +225,7 @@ test "Access keeps authentication settings managed outside the policy declaratio
 }
 
 test "a queue refuses an occupied name and resets settings omitted on update" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let taken = instance("queues/Queue", r#"{"AccountId":"a","QueueName":"taken"}"#)
         assert creating(taken).contains("already has a queue named taken")
         let jobs = instance("queues/Queue", r#"{"AccountId":"a","QueueName":"jobs","QueueId":"q","Jurisdiction":"eu"}"#)
@@ -241,7 +241,7 @@ test "a queue refuses an occupied name and resets settings omitted on update" {
 }
 
 test "a queue consumer sends only its own settings and resets them by omission" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let worker = instance("queues/QueueConsumer", r#"{"AccountId":"a","QueueId":"q","Type":"worker","ScriptName":"w","DeadLetterQueue":"failed","MaxConcurrency":2,"MaxWaitTimeMs":0,"MaxRetries":0}"#)
         let sent = creating(worker)
         assert sent.contains(r#""script_name":"w""#) && sent.contains(r#""dead_letter_queue":"failed""#)
@@ -284,7 +284,7 @@ test "a path never has an empty part" {
 }
 
 test "an update of a lifecycle rule keeps the other rules" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let i = instance("r2/R2LifecycleRule", r#"{"AccountId":"a","BucketName":"b","RuleId":"mine","Enabled":false,"DeleteObjectsTransition":{"Condition":{"Type":"Date","Date":"2031-06-16"}}}"#)
         let sent = updating(i, ["Enabled"])
         assert sent.contains(r#""id":"other""#)
@@ -296,7 +296,7 @@ test "an update of a lifecycle rule keeps the other rules" {
 }
 
 test "the order of names and items isn't a change" {
-    provide { Client.Echo } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo } {
         let json = r#"{"b":2,"a":1}"#
         let value = instance("kv/KVJsonValue", "{\"AccountId\":\"a\",\"NamespaceId\":\"n1\",\"Key\":\"taken key\",\"Value\":$json}")
         assert (read(value)?.get_cloned("Value") ?? .Null).encode() == json
@@ -309,7 +309,7 @@ test "the order of names and items isn't a change" {
 }
 
 test "a read of a Worker never returns the value of a secret" {
-    provide { Client.Echo } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo } {
         let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w","Secrets":{"KEPT":"s1","LOST":"s2"},"TailConsumers":[{"service":"x"},{"service":"y"}]}"#)
         let found = notation.value(read(i)?).encode()
         assert found.contains(r#""VersionId":"v1""#)
@@ -355,9 +355,9 @@ priv layer Client.NoEnv: std.sys.Env {
 test "curl doesn't run without an API token" {
     provide { std.sys.Host } {
         provide { Client.NoEnv } {
-            provide { Client.Curl(has_token()) } {
+            provide { notation.Lock.Unused, Client.Curl(has_token()) } {
                 assert (try Client.send(Call { path: "/user" })).err() is .Some(fault)
-                    && fault is .Refused(text) && text.starts_with("Set CLOUDFLARE_API_TOKEN")
+                    && fault is .Refused(text) && text.starts_with("CLOUDFLARE_API_TOKEN is missing or empty.")
             }
         }
     }
@@ -391,7 +391,7 @@ test "D1 names can end in punctuation but must start with a letter or digit" {
 }
 
 test "D1 tags refuse a concurrent write and report an empty set as missing" {
-    provide { Client.Echo, std.sys.MemFs } {
+    provide { std.tasks.Tasks.Deterministic, Client.Echo, std.sys.MemFs } {
         let tags = instance("d1/D1DatabaseTags", r#"{"AccountId":"a","DatabaseId":"01234567-89ab-cdef-0123-456789abcdef","Tags":{"team":"api"}}"#)
         assert (try read(tags)) is .Err(.NotFound(_))
         assert creating(tags).contains("already has tags")

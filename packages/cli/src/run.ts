@@ -1,11 +1,12 @@
 import {
+  isStatelessChange,
   resolveDeploymentId,
   type Deployment,
   type PreparedApp,
   type ReconcilerEventEmitter,
 } from "@notation/core";
 import { randomUUID } from "node:crypto";
-import { markShown } from "./cli-error";
+import { markShown, markUnchanged } from "./cli-error";
 import { runInterruptibly } from "./interrupt";
 import type { Logger } from "./logger";
 import { createJsonOutput, type OutputMode } from "./output";
@@ -34,6 +35,9 @@ export async function startRun(
   return app;
 }
 
+/** The operations that change a resource. */
+const CHANGES = new Set(["create", "update", "delete", "rotate"]);
+
 export type RunContext = {
   emit: ReconcilerEventEmitter;
   executionId: string;
@@ -57,11 +61,22 @@ export async function showRun(
   // Whether a row says what happened to a resource. If none does, a failed
   // run only has its error, and that is printed like any other error.
   let acted = false;
+  // Whether the events say that the run changed nothing. A run that sent none
+  // may have changed something.
+  let started = false;
+  let changing = false;
+  const stateless = opts.app.deployment.state === false;
   const runWith = async (emit: ReconcilerEventEmitter, signal: AbortSignal) => {
     try {
       await run({
         emit: (event) => {
+          if (event.event === "reconciler.run.started") started = true;
           if (event.event === "reconciler.run.finished") finished = true;
+          if (event.event === "reconciler.operation.lifecycle") {
+            changing ||=
+              event.status === "start" && CHANGES.has(event.operation);
+          }
+          if (stateless && isStatelessChange(event)) changing = true;
           if (event.event === "reconciler.resource.finished") {
             acted ||= !["unchanged", "kept", "not-run"].includes(event.outcome);
           }
@@ -72,6 +87,7 @@ export async function showRun(
       });
     } catch (error) {
       if (finished && acted) markShown(error);
+      if (started && !changing) markUnchanged(error);
       throw error;
     }
   };

@@ -126,6 +126,7 @@ export function createRuntime(
     /** The ID, or a pattern for the ID, of an effect whose settle fails once. */
     crashBeforeSettle?: string | RegExp;
     driftDetection?: boolean;
+    deploymentId?: string;
     registry?: ResourceRegistry;
     approval?: RunApproval;
     /** The limit of nodes with a live step, as `--concurrency` sets it. */
@@ -165,7 +166,10 @@ export function createRuntime(
     requireStepKeys: sqliteRuntime.requireStepKeys,
     prune: (options) => sqliteRuntime.prune(options),
   };
-  const state = new durable.DurableStateBackend(runtime.stores, "credentials");
+  const state = new durable.DurableStateBackend(
+    runtime.stores,
+    options.deploymentId ?? "credentials",
+  );
   let resources: BaseResource[] = [];
   let currentOverrides: Overrides | undefined;
   const events: ReconcilerEvent[] = [];
@@ -276,6 +280,7 @@ export function createRuntime(
   return {
     state,
     stores: sqliteRuntime.stores,
+    crash: processes.crash,
     events,
     /** The lease that the process of the execution keeps. */
     leaseOf,

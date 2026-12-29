@@ -508,10 +508,10 @@ describe("failures among the consumers of a key that rotates", () => {
     await finish(h);
   });
 
-  it("leaves only the failed consumer on a revoked key, or rotates nothing, when a consumer fails after another consumer's replace needs a rotation", async () => {
+  it("leaves no consumer on a revoked key when a consumer fails after another consumer's replace needs a rotation", async () => {
     // `c0` is renamed and `c5` fails. Whether the rotation runs depends on
-    // which comes first. Either way no other consumer is left on a revoked
-    // key, and the next deploy converges.
+    // which comes first. Either way no consumer is left on a revoked key,
+    // and the next deploy converges.
     const h = await start(fan(8, { labelled: "all", forced: ["c0"] }));
     h.world.failing.add("update c5");
 
@@ -521,13 +521,8 @@ describe("failures among the consumers of a key that rotates", () => {
     const skipped = named(h, error);
     expect(skipped.has("c5")).toBe(true);
     checkOutcome(h, error);
-    // If a rotation ran, only resources named in the error may be on the
-    // revoked key.
-    if (calls.includes("rotate t")) {
-      for (const problem of h.world.revokedHeld(h.scenario.next, new Set())) {
-        expect(skipped.has(problem.split(" ")[0]!)).toBe(true);
-      }
-    }
+    // `c5` is live, so it gets the new key although its update failed.
+    expect(h.world.revokedHeld(h.scenario.next, new Set())).toEqual([]);
     for (const id of ["free0", "free1", "free2"]) {
       expect(calls).toContain(`update ${id}`);
     }

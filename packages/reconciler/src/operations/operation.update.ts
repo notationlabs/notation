@@ -116,10 +116,11 @@ export async function* updateResourceOperation(
         ...(typeof result?.updatedAt === "number"
           ? recentUpdates(params, result.updatedAt)
           : {}),
-        config: resolveOutputRefs(
-          params.resource.config,
-          deployLookup,
-        ) as DurableObject,
+        config: (params.config ??
+          resolveOutputRefs(
+            params.resource.config,
+            deployLookup,
+          )) as DurableObject,
         params: params.resource.toState(params.resourceParams),
         output: params.resource.toState(output),
         dependsOn: params.dependsOn,

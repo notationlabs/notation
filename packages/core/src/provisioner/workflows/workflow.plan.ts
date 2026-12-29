@@ -19,6 +19,7 @@ import {
 import {
   loadPlanProviderRegistry,
   mergeResourceRegistries,
+  projectAwsSession,
 } from "../resource-registry";
 import { NodeDurableRuntime, withRuntime } from "../durable-runtime";
 
@@ -39,6 +40,8 @@ export type PlanAppOptions = {
   emit?: ReconcilerEventEmitter;
   /** The replaces and credentials to plan, as deploy would make them. */
   overrides?: Overrides;
+  /** The AWS account and region that the user confirmed for the stage. */
+  confirmTarget?: string;
 };
 
 export type ReviewAppOptions = Omit<
@@ -78,6 +81,7 @@ async function withPlanState<T extends Plan>(
     databasePath,
     emit = createLoggerReconcilerSubscriber(),
     overrides,
+    confirmTarget,
   }: PlanAppOptions,
   { deployment, resources, command, accounts }: PreparedApp,
   build: (options: CreatePlanOptions & { deploymentId: string }) => Promise<T>,
@@ -94,6 +98,8 @@ async function withPlanState<T extends Plan>(
     return build({
       resources,
       state,
+      aws: projectAwsSession,
+      confirmTarget,
       driftDetection,
       emit,
       maxOperationAttempts,
@@ -121,6 +127,7 @@ async function withPlanState<T extends Plan>(
       return { ...result, missingStore: state.name };
     }
     try {
+      await runtime.checkLocalCopy();
       return await plan(runtime.state, runtime.deploymentId);
     } finally {
       runtime.close();
@@ -128,6 +135,9 @@ async function withPlanState<T extends Plan>(
   }
   return withRuntime(
     { deployment, runtime: suppliedRuntime, databasePath },
-    (runtime) => plan(runtime.state, runtime.deploymentId),
+    async (runtime) => {
+      await runtime.checkLocalCopy();
+      return plan(runtime.state, runtime.deploymentId);
+    },
   );
 }

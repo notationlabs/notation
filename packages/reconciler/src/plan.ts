@@ -87,8 +87,39 @@ export function copyLoss(
   node: StateNode,
   retired?: RetiredInstance,
 ): string | false {
-  const mayLose = retired ? retired.mayLose : node.pendingUpdate?.deletes;
-  return deletionLoss(Resource, (retired ?? node).params) || (mayLose ?? false);
+  const loss = deletionLoss(Resource, (retired ?? node).params);
+  if (loss || !Resource) return loss;
+  const mayLose = possibleLoss(node, retired);
+  if (mayLose !== undefined) return mayLose;
+  return typeof Resource.deletes === "function" ? "data (if any)" : false;
+}
+
+/**
+ * What an unfinished update can have added to a copy. `undefined` means that
+ * v0.40 wrote the record, which kept only the fields of such an update.
+ */
+function possibleLoss(
+  node: StateNode,
+  retired?: RetiredInstance,
+): string | false | undefined {
+  if (retired) return retired.mayLose;
+  return node.pendingUpdate ? node.pendingUpdate.deletes : false;
+}
+
+/** The `deletes` to record before an update of `node` that sends `params`. */
+export function pendingLoss(
+  Resource: Parameters<typeof deletionLoss>[0],
+  node: StateNode,
+  params: Record<string, unknown>,
+): { deletes?: string | false } {
+  const deletes = deletionLoss(Resource, params) || possibleLoss(node);
+  return deletes === undefined ? {} : { deletes };
+}
+
+/** The `mayLose` of a copy that a replacement retires. */
+export function retiredLoss(node: StateNode): { mayLose?: string | false } {
+  const mayLose = possibleLoss(node);
+  return mayLose === undefined ? {} : { mayLose };
 }
 
 export type PlanNode = {

@@ -280,6 +280,7 @@ export function credentialSourceResource<
               args?: { config?: NoInfer<ConfigInput<C>> },
             ) {
               super(new.target.resourceId(id), args);
+              this.declaredId = id;
               this.checkDeclaration();
             }
           }

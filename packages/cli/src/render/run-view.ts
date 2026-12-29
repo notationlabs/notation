@@ -171,7 +171,7 @@ export function createRunView(opts: RunViewOptions): RunView {
       if (opts.verbose || event.outcome === "kept") {
         print(
           event.outcome === "kept"
-            ? `${style("yellow", "!")} ${style("bold", event.resourceId)}  left in place`
+            ? `${style("yellow", "!")} ${style("bold", event.resourceId)}  left in place${event.oldCopy === "deleted" ? ", and its old copy deleted" : ""}`
             : `${style("dim", "·")} ${style("bold", event.resourceId)}  ${style("dim", "unchanged")}`,
         );
       }

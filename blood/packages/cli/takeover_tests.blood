@@ -1,0 +1,106 @@
+namespace notation.cli
+
+test "the original tag finds an unfinished create even after an edit or removal" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Found, [])]
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy(app).is_empty()
+        let stopped = Lab.world()
+        assert stopped.records[0].last_operation == .Creating
+        let changed = code_of(app)
+        changed.resources[0].params.insert("Tag", notation.value("other"))
+        arm(.None)
+        assert deploy_code(changed) == ""
+        assert Lab.world().calls == ["delete a", "create a"]
+        assert Lab.world().things.len() == 1
+        assert Lab.world().things[0].params.get_cloned("Tag") == .Some(notation.value("other"))
+        for ambiguous in [true, false] {
+            let world = stopped.clone()
+            if ambiguous {
+                let extra = world.things[0].clone()
+                extra.key = "extra"
+                extra.serial = 2
+                world.things.push(move extra)
+            }
+            Lab.put(world)
+            arm(.None)
+            if ambiguous {
+                assert deploy_code(changed).contains("ambiguous tag")
+                assert run_destroy([]).contains("ambiguous tag")
+                assert Lab.world().effects == 0
+                assert Lab.world().records[0].last_operation == .Creating
+            } else {
+                assert run_deploy([]) == ""
+                assert Lab.world().things.is_empty()
+                assert Lab.world().records.is_empty()
+            }
+        }
+    }
+}
+
+test "the generated name survives a stopped create and changes only on replacement" {
+    provide { Simulation } {
+        for trouble in [Trouble.StopBefore, .StopAfter] {
+            Lab.put(World {})
+            let app: Vec<Part> = [part("a", .Named, [])]
+            arm(.Some((2, trouble)))
+            assert !run_deploy(app).is_empty()
+            let name = Lab.world().records[0].params.get_cloned("Name")
+            assert name.is_some()
+            assert settle(app) == ""
+            assert Lab.world().made == 1
+            assert Lab.world().records[0].output.get_cloned("Name") == name
+            app[0].path = 1
+            assert settle(app) == ""
+            assert Lab.world().records[0].output.get_cloned("Name") != name
+        }
+    }
+}
+
+test "takeover repairs omitted mutable fields and defaults without guessing at fixed fields" {
+    provide { Simulation } {
+        for omitted in ["Path", "Size", ""] {
+            let app: Vec<Part> = [part("a", .Given, [])]
+            app[0].size = 7
+            Lab.put(World {})
+            assert settle(app) == ""
+            let world = Lab.world()
+            world.records = []
+            world.omitted = omitted.clone()
+            Lab.put(world)
+            app[0].size = if omitted == "Size" { 3 } else { 0 }
+            assert run_deploy(app) == ""
+            assert Lab.world().calls == ["update a"]
+            assert differences(Lab.world(), app).is_empty()
+        }
+    }
+}
+
+test "a slow read after create has a limit and the next deploy retains the assigned key" {
+    provide { Simulation } {
+        let world = World { lag: READS_AFTER_CREATE }
+        let kind = test_kind(.Opaque)
+        kind.read_lags_create = true
+        world.kinds.insert(type_of(.Opaque), move kind)
+        Lab.put(world)
+        let app: Vec<Part> = [part("a", .Opaque, [])]
+        assert !run_deploy(app).is_empty()
+        assert Lab.world().lag == 0
+        assert Lab.world().records[0].needs_read
+        assert settle(app) == ""
+        assert Lab.world().made == 1
+    }
+}
+
+test "an edit after a stopped delete recreates the missing resource" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert run_deploy(app) == ""
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy([]).is_empty()
+        assert Lab.world().things.is_empty()
+        assert Lab.world().records[0].pending_delete
+        app[0].size = 2
+        assert settle(app) == ""
+    }
+}

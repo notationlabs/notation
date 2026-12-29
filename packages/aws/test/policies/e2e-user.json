@@ -87,7 +87,13 @@
     {
       "Sid": "Sqs",
       "Effect": "Allow",
-      "Action": ["sqs:DeleteQueue"],
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:SetQueueAttributes"
+      ],
       "Resource": "arn:aws:sqs:*:*:ne2e-*"
     },
     {

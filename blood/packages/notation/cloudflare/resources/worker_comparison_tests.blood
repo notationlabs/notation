@@ -1,0 +1,80 @@
+namespace notation.cloudflare.worker_script
+
+priv const TOKEN_HASH: str = "_mGun7xEUlPPRYhosS4SGn2QGPtawhgrEV-nwhtYJXU"
+
+priv fn script() -> notation.Instance {
+    let data = r#"{"ScriptName":"demo","AccountId":"a","CodeFilePath":"demo.mjs","MainModule":"demo.mjs","CompatibilityDate":"2026-10-12","CompatibilityFlags":["b","a"],"Bindings":[{"name":"db","type":"d1","database_id":"1"},{"name":"api","type":"service","service":"demo"}]}"#
+    notation.Instance { id: "demo", kind: "cloudflare/workers/WorkerScript", params: notation.members(std.json.Value.parse(data) ?? .Null), outputs: Map.new() }
+}
+
+priv const LIVE: str = r#"{"id":"v1","main_module":"demo.mjs","modules":[{"name":"demo.mjs","content_base64":"YQ=="}],"compatibility_date":"2026-10-12","compatibility_flags":["a","b"],"bindings":[{"name":"api","type":"service","service":"demo","environment":"production"},{"type":"secret_text","name":"STATE_TOKEN"},{"name":"db","type":"d1","database_id":"1","id":"1"}],"annotations":{"workers/message":"HASH"}}"#
+
+priv fn check_version(text: str) -> Serving fails { notation.Fault } {
+    let versions: Map<str, str> = Map.new()
+    versions.insert("STATE_TOKEN", "initial")
+    let secrets = revisions(versions)?
+    assert secrets.message == TOKEN_HASH
+    let i = script()
+    let wanted = desired(i, std.bytes.of_str("a"), secrets)?
+    compare(i, wanted, secrets, std.json.Value.parse(text) ?? .Null)?
+}
+
+test "normalise only known Cloudflare defaults and inherit the annotated secret" {
+    let live = LIVE.replace("HASH", TOKEN_HASH)
+    let .Ok(found) = try check_version(live) else {
+        assert false
+        return
+    }
+    assert found.current && found.inherit.contains("STATE_TOKEN")
+    let .Ok(other) = try check_version(live.replace("YQ==", "Yg==")) else {
+        assert false
+        return
+    }
+    assert !other.current
+    assert (try check_version(LIVE)).is_err()
+    assert (try check_version(live.replace("environment", "entrypoint"))).is_err()
+    assert (try check_version(live.replace("YQ==", ""))).is_err()
+    assert (try check_version(live.replace("annotations", "exports"))).is_err()
+}
+
+test "match JS and wasm by module name regardless of list order" {
+    let code = modules("a", std.bytes.of_str("b"))
+    let parts = std.json.decode<Vec<Module>>(code) ?? []
+    let live = std.json.Value.parse(r#"{"main_module":"index.mjs","modules":[{"name":"handler.wasm","content_base64":"Yg=="},{"name":"index.mjs","content_base64":"YQ=="}]}"#) ?? .Null
+    assert same_modules(live, "index.mjs", parts) ?? false
+}
+
+priv layer notation.cloudflare.Client.Lists(move owner: str, move traffic: str, move newest: str): notation.cloudflare.Client {
+    fn send(call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+        assert call.method == "GET"
+        let result = if call.path.ends_with("/deployments") {
+            "{\"deployments\":[{\"versions\":[{\"version_id\":\"v1\",\"percentage\":$traffic}]}]}"
+        } else if call.path.ends_with("/versions") {
+            "[{\"id\":\"$newest\"}]"
+        } else if call.path.ends_with("/v1?include=modules") {
+            LIVE.replace("HASH", TOKEN_HASH)
+        } else {
+            "{\"tags\":[\"notation:owner:$owner\"]}"
+        }
+        notation.cloudflare.Answer { status: 200, body: "{\"result\":$result}" }
+    }
+    fn wait(_milliseconds: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+}
+
+priv fn inspect_live(owner: str, traffic: str, newest: str) -> bool fails { notation.Fault } {
+    let versions: Map<str, str> = Map.new()
+    versions.insert("STATE_TOKEN", "initial")
+    let identity = notation.Identity { name: "demo", owner: "shop" }
+    provide { notation.cloudflare.Client.Lists(owner.clone(), traffic.clone(), newest.clone()) } {
+        let live = inspect(script(), identity, std.bytes.of_str("a"), revisions(versions)?)?
+        live.serving.current
+    }
+}
+
+test "only inspect a fully deployed latest upload under our own name" {
+    assert inspect_live("shop", "100", "v1") ?? false
+    assert (try inspect_live("other", "100", "v1")).is_err()
+    assert (try inspect_live("shop", "90", "v1")).is_err()
+    assert (try inspect_live("shop", "100", "v2")).is_err()
+}

@@ -50,9 +50,10 @@ const resourceRecordSchema = v.objectWithRest(
       v.object({
         dependsOn: v.array(v.string()),
         fields: v.array(v.string()),
-        deletes: v.optional(v.string()),
+        deletes: v.optional(v.union([v.string(), v.literal(false)])),
       }),
     ),
+    pendingDelete: v.optional(v.boolean()),
     needsRead: v.optional(v.boolean()),
     // Only the operations that leave a record behind: delete removes the
     // store, and drift repair persists as "update". "creating" is written
@@ -70,7 +71,7 @@ const resourceRecordSchema = v.objectWithRest(
             output: durableRecord,
             dependsOn: v.array(v.string()),
             retiredAt: v.string(),
-            mayLose: v.optional(v.string()),
+            mayLose: v.optional(v.union([v.string(), v.literal(false)])),
           },
           durableValue,
         ),
@@ -81,6 +82,29 @@ const resourceRecordSchema = v.objectWithRest(
 );
 
 export type ResourceRecord = v.InferOutput<typeof resourceRecordSchema>;
+
+/** A completed mutation builds a fresh record without the driver's fields. */
+export function recordForWrite(
+  previous: ResourceRecord | null,
+  next: PersistedResourceState,
+): PersistedResourceState {
+  const record = { ...next };
+  // An omitted list keeps the retired instances. An empty list clears them.
+  record.retired ??= previous?.retired;
+  if (!record.retired?.length) delete record.retired;
+  if (!previous) return record;
+  for (const name of Object.keys(previous)) {
+    // The group object replaced these positional identifiers.
+    if (name === "groupId" || name === "groupType") continue;
+    if (
+      !Object.hasOwn(resourceRecordSchema.entries, name) &&
+      !Object.hasOwn(next, name)
+    ) {
+      record[name] = previous[name];
+    }
+  }
+  return record;
+}
 
 /**
  * Every store operation creates a missing store from `initial`, including a
@@ -147,6 +171,15 @@ export const appliedStore = defineStore(
     rotations: v.record(v.string(), v.number()),
   }),
   { initial: () => ({ executionId: null, rotations: {} }) },
+);
+
+/** The saved location for AWS instances without an ARN or queue URL. */
+export const deploymentTargetStore = defineStore(
+  "notation/deployment-target",
+  v.object({
+    aws: v.nullable(v.object({ accountId: v.string(), region: v.string() })),
+  }),
+  { initial: () => ({ aws: null }) },
 );
 
 // The schema validates exactly the record operations persist; drift between

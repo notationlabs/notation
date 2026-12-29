@@ -175,6 +175,23 @@ describe("create", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
   });
 
+  it.each([
+    { name: "a pull consumer", others: [storedPull] },
+    { name: "another Worker", others: [{ ...storedWorker, script: "other" }] },
+    { name: "several consumers", others: [storedWorker, storedPull] },
+  ])("does not claim $name after losing the reply", async ({ others }) => {
+    let posted = false;
+    mockFetch((call) => {
+      if (isList(call)) return ok(posted ? others : []);
+      posted = true;
+      throw new TypeError("lost response");
+    });
+    await expect(consumer.create(workerParams)).rejects.toBeInstanceOf(
+      ResourceCreationUnknownError,
+    );
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+  });
+
   it("reports the create as unknown when no lookup after it finds a consumer", async () => {
     mockFetch((call) => (isList(call) ? ok([]) : fail(502, 0, "bad gateway")));
 

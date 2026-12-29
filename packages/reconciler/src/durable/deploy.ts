@@ -9,8 +9,10 @@ import {
   ApprovalRequiredError,
   ApprovedCopies,
   checkApproval,
+  mayLoseData,
   reviewChanges,
 } from "../approval";
+import { checkAwsStage } from "../aws-target";
 import { findCredentialConsumers } from "../credentials";
 import { assertCycleDeployable, orderDeployUnits } from "../cycles";
 import { assertDependenciesPresent } from "../dependency-graph";
@@ -22,6 +24,8 @@ import {
   keepsResource,
   type ResourceAction,
 } from "../plan";
+import type { ReplaceOrder } from "../events";
+import { isRequestedOnly, replaceOrder } from "../physical-names";
 import { loadUnit, planKnownParams } from "../planner";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
 import { readRecordedOutputs } from "../recorded-outputs";
@@ -34,8 +38,10 @@ import {
   type UnobtainableCredential,
 } from "../unobtainable-credential";
 import { withDeploymentHold, upgradeResourceIds } from "./deployment-hold";
+import { awsStage, heldAwsTarget, saveAwsTarget } from "./aws-target";
+import { continueOldRun } from "./old-run";
 import { cleanup } from "./cleanup";
-import { apply } from "./apply";
+import { apply, type PlannedChanges } from "./apply";
 import { finishStateReads } from "./unfinished-read";
 import type { DeployContext, DurableDeployOptions } from "./types";
 import type { DurableStep } from "./sdk";
@@ -47,93 +53,133 @@ export async function* deploy(
   assertDependenciesPresent(opts.resources);
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
-  yield* step.run("notation:validate", async () => {
-    // Before `decideAction`, so that a wrong ID or hash fails with its own
-    // message, not a class's refusal of the replace. Outside the hold, this
-    // can fail with "not in state" while another deploy is in a delete-first
-    // replace of the target. That is accepted.
-    await checkOverrides(opts);
-    await validateKnownParams(opts);
-    return null;
-  });
+  const validate = async () => {
+    const records = await opts.state.values();
+    await checkAwsStage(awsStage(opts, records), "deploy");
+    // Check the ID and hash before a class can refuse the replacement.
+    // A concurrent delete-first replacement can leave the ID absent here.
+    checkOverrides(opts, records);
+    return validateKnownParams(opts, records);
+  };
+  // Null when v0.40 validated the deploy.
+  let changes: PlannedChanges | null = yield* step.run(
+    "notation:validate",
+    validate,
+  );
   yield* withDeploymentHold(step, opts, async function* (step) {
-    // Again inside the hold, so that a deploy that waited for another one
-    // checks the hashes against the records that the other one left.
-    if (opts.overrides) {
-      yield* step.run("notation:overrides", async () => {
-        await checkOverrides(opts);
-        return null;
-      });
+    if (!changes) {
+      const continued = yield* continueOldRun(
+        step,
+        opts,
+        "deploy",
+        async function* (step, opts) {
+          yield* checkHeldOverrides(step, opts);
+          yield* change(step, opts, null);
+        },
+      );
+      if (continued) return;
+      // v0.40 only waited for the hold, and another run upgraded the IDs.
+      changes = yield* step.run("notation:validate:again", validate);
     }
+    const { save } = yield* heldAwsTarget(step, opts, "deploy");
+    yield* checkHeldOverrides(step, opts);
     const check =
       !opts.dryRun &&
       opts.approval !== "all" &&
-      (opts.approval !== undefined ||
-        [...workflowRegistry(opts).values()].some(
-          (Resource) => Resource.deletes !== false,
-        ));
+      (opts.approval !== undefined || mayLoseData(opts));
     const approved = check
       ? yield* step.run("notation:approval", async () => {
           const review = await reviewChanges("deploy", {
             ...opts,
             deploymentId: opts.state.deploymentId,
+            // Checked above, in the same hold.
+            selection: { keep: {} },
           });
           return checkApproval(opts, review);
         })
       : [];
+    yield* saveAwsTarget(step, opts, save);
     yield* upgradeResourceIds(step, opts);
-    const finished = yield* finishStateReads(step, opts);
-    // Read once, inside the hold, so that every `~state` ref reads the
-    // records as they were at the start of the deploy, and a redelivery
-    // reads the same ones.
-    const recordedOutputs = yield* step.run("notation:recorded-outputs", () =>
-      readRecordedOutputs(opts.resources, opts.state, finished),
+    yield* change(
+      step,
+      { ...opts, approvedCopies: new ApprovedCopies(approved) },
+      changes,
     );
-    // What `prefetch` returns is kept in memory only.
-    let prefetching: Promise<PrefetchedValues> | undefined;
-    // Keeps a rejection on purpose, because the deploy fails anyway.
-    const getPrefetched = () =>
-      (prefetching ??= prefetchSources({
-        resources: opts.resources,
-        recordedOutputs,
-        point: "deploy",
-        executionId: opts.executionId,
-        app: opts.app,
-        stage: opts.stage,
-        emit: opts.emit,
-      }));
-    // A step, so that `prefetch` runs here in each delivery until it has
-    // once succeeded. It comes after validation and inside the hold, so that
-    // a validation or override error comes before any prompt, and a failed
-    // source stops the deploy before it changes anything. A later delivery
-    // replays this step, and calls `prefetch` only when a `read` or
-    // `loadCredential` runs.
-    yield* step.run("notation:prefetch", async () => {
-      await getPrefetched();
-      return null;
-    });
-    const deployOpts: DeployContext = {
-      ...opts,
-      approvedCopies: new ApprovedCopies(approved),
-      recordedOutputs,
-      getPrefetched,
-      // Not a step: a replay must see what an earlier delivery finished.
-      applied: await opts.state.appliedRotations(opts.executionId),
-      rotations: new Map(),
-    };
-    // `apply` throws when a resource failed or was blocked, and the cleanup
-    // then does not run. A dependent that a failed apply did not move keeps
-    // the retired instance that it still uses.
-    yield* apply(step, deployOpts);
-    yield* cleanup(step, deployOpts);
   });
 }
 
-async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
+/** Everything after the checks, inside the deployment hold. */
+async function* change(
+  step: DurableStep,
+  opts: DurableDeployOptions,
+  changes: PlannedChanges | null,
+): AsyncGenerator<any, void, any> {
+  const finished = yield* finishStateReads(step, opts);
+  // Read once, inside the hold, so that every `~state` ref reads the
+  // records as they were at the start of the deploy, and a redelivery
+  // reads the same ones.
+  const recordedOutputs = yield* step.run("notation:recorded-outputs", () =>
+    readRecordedOutputs(opts.resources, opts.state, finished),
+  );
+  // What `prefetch` returns is kept in memory only.
+  let prefetching: Promise<PrefetchedValues> | undefined;
+  // Keeps a rejection on purpose, because the deploy fails anyway.
+  const getPrefetched = () =>
+    (prefetching ??= prefetchSources({
+      resources: opts.resources,
+      recordedOutputs,
+      point: "deploy",
+      executionId: opts.executionId,
+      app: opts.app,
+      stage: opts.stage,
+      emit: opts.emit,
+    }));
+  // A step, so that `prefetch` runs here in each delivery until it has
+  // once succeeded. It comes after validation and inside the hold, so that
+  // a validation or override error comes before any prompt, and a failed
+  // source stops the deploy before it changes anything. A later delivery
+  // replays this step, and calls `prefetch` only when a `read` or
+  // `loadCredential` runs.
+  yield* step.run("notation:prefetch", async () => {
+    await getPrefetched();
+    return null;
+  });
+  const deployOpts: DeployContext = {
+    ...opts,
+    recordedOutputs,
+    getPrefetched,
+    // Not a step: a replay must see what an earlier delivery finished.
+    applied: await opts.state.appliedRotations(opts.executionId),
+    rotations: new Map(),
+  };
+  // `apply` throws when a resource failed or was blocked, and the cleanup
+  // then does not run. A dependent that a failed apply did not move keeps
+  // the retired instance that it still uses.
+  yield* apply(step, deployOpts, changes);
+  yield* cleanup(step, deployOpts);
+}
+
+// Again inside the hold, so that a deploy that waited for another one
+// checks the hashes against the records that the other one left.
+async function* checkHeldOverrides(
+  step: DurableStep,
+  opts: DurableDeployOptions,
+): AsyncGenerator<any, void, any> {
+  if (!opts.overrides) return;
+  yield* step.run("notation:overrides", async () => {
+    checkOverrides(opts, await opts.state.values());
+    return null;
+  });
+}
+
+function checkOverrides(
+  opts: DurableDeployOptions,
+  records: StateNode[],
+): void {
   if (!opts.overrides) return;
   assertOverrides(opts.overrides, {
     resources: opts.resources,
-    records: await opts.state.values(),
+    records,
     deploymentId: opts.state.deploymentId,
     point: "deploy",
     staleReplacement:
@@ -168,9 +214,11 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * replace that depends only on such params is not refused here. The decide
  * node checks it again with the values that the read returns.
  */
-async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
-  const nodes = await opts.state.values();
-  const records = new Map(nodes.map((node) => [node.id, node]));
+async function validateKnownParams(
+  opts: DurableDeployOptions,
+  stateNodes: StateNode[],
+): Promise<PlannedChanges> {
+  const records = new Map(stateNodes.map((node) => [node.id, node]));
   const state = { get: async (id: string) => records.get(id) };
   const recordedOutputs = await readRecordedOutputs(opts.resources, state);
   // The credentials that get a new value before deploy reaches the resources
@@ -178,7 +226,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const renewed = new Map<string, readonly string[]>();
   // The resources that deploy creates, or creates again, as in plan. Their
   // outputs change, so a replace that takes one of them is not only possible.
-  const recreated = new Set<string>();
+  const recreated = new Map<string, "create" | ReplaceOrder>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
     const members = await loadUnit(unit, state);
@@ -207,7 +255,14 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
         !afterRecreated &&
         "replaceFields" in action &&
         !action.replaceFields.some(({ known }) => known);
-      if (!keepsResource(decision) && !onlyPossible) recreated.add(resource.id);
+      if (!keepsResource(decision) && !onlyPossible) {
+        recreated.set(
+          resource.id,
+          action.decision === "replace"
+            ? replaceOrder(resource, isRequestedOnly(action.replaceFields))
+            : "create",
+        );
+      }
       renewed.set(
         resource.id,
         stateNode && !isCreatingRecord(stateNode) && keepsResource(decision)
@@ -243,12 +298,13 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   throwIfUnobtainable(unobtainable, opts.overrides);
   const registry = workflowRegistry(opts);
   for (const stateNode of orphansDeployDeletes(
-    nodes,
+    stateNodes,
     new Set(opts.resources.map((resource) => resource.id)),
     registry,
   )) {
     assertOrphanDeleteAllowed(registry, stateNode);
   }
+  return [...recreated];
 }
 
 /**

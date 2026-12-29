@@ -193,8 +193,11 @@ const configRequest = (params: QueueConsumerCreateParams) => ({
 /** Returns the queue's consumer. A queue has at most one. */
 async function findConsumer(params: QueueConsumerCreateParams) {
   try {
-    const [consumer] = await queues.listQueueConsumers(queueRequest(params));
-    return consumer;
+    const consumers = await queues.listQueueConsumers(queueRequest(params));
+    if (consumers.length > 1) {
+      throw new Error(hasConsumerMessage(params));
+    }
+    return consumers[0];
   } catch (error) {
     throw mapToStandardError(error);
   }
@@ -264,8 +267,8 @@ export const QueueConsumer = queueConsumerSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even
   // a consumer that it didn't create. Instead, `create` looks for the consumer
   // itself when the outcome of its call is unknown. The queue had none just
-  // before the call, so it treats one that it finds afterwards as its own. This
-  // is wrong only if something else added a consumer in between.
+  // before the call. Another writer can fill the slot while the POST is in
+  // flight, so recover only a consumer with the requested type and Worker.
   create: async (params) => {
     if (await findConsumer(params)) {
       throw new Error(hasConsumerMessage(params));
@@ -284,7 +287,17 @@ export const QueueConsumer = queueConsumerSchema.defineOperations({
       }
       const mapped = mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
-      const created = await findCreated(() => findConsumer(params));
+      const created = await findCreated(async () => {
+        const candidate = await findConsumer(params);
+        if (candidate?.type !== params.Type) return;
+        if (
+          params.Type === "worker" &&
+          candidate.script !== params.ScriptName
+        ) {
+          return;
+        }
+        return candidate;
+      });
       if (!created) throw mapped;
       return { ConsumerId: created.consumer_id };
     }

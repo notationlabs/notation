@@ -77,6 +77,9 @@ class StatelessResource<R extends BaseResource> {
   get type(): R["type"] {
     return this.#resource.type;
   }
+  useId(id: string) {
+    return this.#resource.useId(id);
+  }
   get credentials(): R["credentials"] {
     return this.#resource.credentials;
   }

@@ -1,0 +1,6 @@
+Package {
+    name: "clock_cli"
+    entry: "clock_cli.main"
+    ffi: Ffi { symbols: [] }
+    deps: [Dep { name: "notation_cli", source: .Path { path: "../../packages/cli" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }]
+}

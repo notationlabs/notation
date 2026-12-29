@@ -67,3 +67,8 @@ test "only use a background if the terminal can show 24-bit colours" {
     let rich = detail_block(Screen { colour: true, true_colour: true }, lines)
     assert rich[1].contains("38;2;225;225;225;48;2;38;59;42")
 }
+
+test "the destroy approval command keeps the confirmed AWS target" {
+    let request = parse(["destroy", "--live", "--confirm-target", "123456789012/eu-west-2"])?
+    assert same_command(request, "dev")?.contains("--confirm-target 123456789012/eu-west-2")
+}

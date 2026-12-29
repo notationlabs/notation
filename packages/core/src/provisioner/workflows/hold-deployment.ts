@@ -64,6 +64,8 @@ export async function runHoldingDeployment(
     const running = withRuntime(opts, async (runtime) => {
       signal?.throwIfAborted();
       await opts.reporter?.start(resources, runtime.state);
+      // The listener below misses an abort that came while `start` ran.
+      signal?.throwIfAborted();
       const lease = keepDeploymentHold({
         storeClient: runtime.storeClient,
         clock: runtime.clock,

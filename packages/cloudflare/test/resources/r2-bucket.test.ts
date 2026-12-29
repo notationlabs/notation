@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeDurableRuntime, createNotationRouter } from "@notation/core";
 import { keepDeploymentHold } from "@notation/reconciler/durable";
@@ -457,21 +454,18 @@ function stateWith(resource: { id: string; type: string }, params: object) {
 }
 
 describe("an R2Bucket create that stopped after Cloudflare made the bucket", () => {
-  let directory: string;
   let runtime: NodeDurableRuntime;
 
-  beforeEach(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), "notation-cf-r2-bucket-"));
+  beforeEach(() => {
     runtime = new NodeDurableRuntime({
       deployment: { app: "app", stage: "dev" },
-      databasePath: path.join(directory, "workflows.db"),
+      databasePath: ":memory:",
     });
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     runtime.close();
-    await rm(directory, { recursive: true, force: true });
   });
 
   async function deploy(executionId: string, events: ReconcilerEvent[]) {

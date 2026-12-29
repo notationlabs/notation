@@ -4,12 +4,9 @@ namespace notation.cli
 // tables are those of @notation/durable, which keeps each record as a row of
 // `stores`.
 
-const LEGACY: str = "notation/resource-state"
-const RECORDS: str = "notation/resource-state-v2"
-const MARKER: str = ":notation:resource-ids"
-const READY: str = r#"{"format":2,"id":"Notation state v2 (upgrade the CLI)","phase":"ready"}"#
-
 const HOLDS: str = "notation/deployment-hold"
+
+const TARGETS: str = "notation/deployment-target"
 
 /// The same lease and renewal interval as deployment-hold.ts.
 const LEASE_MILLIS: i64 = 60_000
@@ -43,48 +40,50 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let id: str = same_text(deployment)
     let execution: str = same_text(run)
 
-    let access: std.sync.Shared<std.sync.Mutex<()>> = new_gate()
-    defer close_gate(move access)
+    let pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> = std.sync.Shared.new_mutex(Vec.new_linear<bsqlite.Database>())
+    defer close_pool(move pool)
 
     fn upgrade() fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            upgrade_sqlite(file, id, execution)?
-        }
+        std.sync.Shared.with_mutex(pool) { mut held => upgrade_sqlite(mut held, file, id, execution)? }
     }
 
     fn missing_store() -> str { "" }
 
     fn records() -> Vec<Record> fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            if !(std.sys.Fs.exists(file) ?? true) {
-                return []
-            }
-            let rows = with_database(file) { db => try record_states(mut db, id) }?
-            let data = project(rows, id)?
-            let out: Vec<Record> = []
-            for row in data.records {
-                let record = read_record(row.state)?
-                record.version = .Some(row.version)
-                record.instance_id = row.instance_id.clone()
-                out.push(move record)
-            }
-            out
-        }
+        std.sync.Shared.with_mutex(pool) { mut _held => stored_records(file, id)? }
     }
 
     fn write(record: Record) fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            let state = to_durable(notation.value(persisted(record))).encode()
-            commit(file, id, execution, UPSERT, [
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            let state = to_durable(record_value(persisted(record))).encode()
+            commit(mut held, file, id, execution, UPSERT, [
                 text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
             ])?
         }
     }
 
     fn remove(record: str) fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            commit(file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, "DELETE FROM stores WHERE store_name = ? AND store_id = ?", [
                 text(RECORDS), text(store_id(id, record)),
+            ])?
+        }
+    }
+
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        // Before the first deploy there is no database.
+        if !(std.sys.Fs.exists(file) ?? true) { return .None }
+        std.sync.Shared.with_mutex(pool) { mut _held =>
+            let fresh = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move fresh) { move db => db.close() }
+            read_target(with_database(mut fresh, file) { db => try row_state(mut db, TARGETS, id) }? ?? "null")?
+        }
+    }
+
+    fn save_aws_target(target: AwsTarget) fails { EngineError } {
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, UPSERT, [
+                text(new_id()?), text(TARGETS), text(id), text(target_state(target)),
             ])?
         }
     }
@@ -94,7 +93,9 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
             std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not make the folder of $file" },
         }
         let row = new_id()?
-        let free = with_database(file) { db => try take_hold(mut db, row, id, execution) }?
+        let free = std.sync.Shared.with_mutex(pool) { mut held =>
+            with_database(mut held, file) { db => try take_hold(mut db, row, id, execution) }?
+        }
         if !free {
             fail EngineError { stop: true, message: "Another deploy of $id is running. Run the command again when it has finished." }
         }
@@ -102,19 +103,51 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     }
 
     fn renew() fails { EngineError } {
-        std.sync.Shared.with_mutex(access) { mut _guard =>
-            commit(file, id, execution, "", [])?
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            commit(mut held, file, id, execution, "", [])?
+        }
+    }
+
+    fn confirm() fails { EngineError } {
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            // Mostly only reads, so that a plan can use the database too. A
+            // fresh handle also sees a takeover that a cached page would hide.
+            let fresh_db = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move fresh_db) { move db => db.close() }
+            let holder = with_database(mut fresh_db, file) { db => try read_hold(mut db, id) }?
+            let fresh = match holder {
+                .Some(now) => now.execution_id == execution && now.expires_at - now_millis() > LEASE_MILLIS / 2,
+                .None => false,
+            }
+            if !fresh {
+                commit(mut held, file, id, execution, "", [])?
+            }
         }
     }
 
     fn unlock() {
-        try {
-            commit(file, id, execution, UPSERT, [
-                text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { lease: .None })),
-            ])?
-        } catch {
-            EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
+        std.sync.Shared.with_mutex(pool) { mut held =>
+            try {
+                commit(mut held, file, id, execution, UPSERT, [
+                    text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { lease: .None })),
+                ])?
+            } catch {
+                EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
+            }
+            drain_databases(mut held)
         }
+    }
+}
+
+priv fn drain_databases(mut held: Vec<bsqlite.Database>) needs { std.sys.Fs } {
+    while (try held.pop_linear()) is .Ok(db) {
+        db.close()
+    }
+}
+
+priv fn close_pool(move pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move pool) { move held =>
+        Vec.drain_with(move held) { move db => db.close() }
     }
 }
 
@@ -144,17 +177,39 @@ priv fn unreadable(path: str, fault: bsqlite.Error) -> EngineError {
 /// both start to write. `body` has to be a read or a single transaction.
 @inline
 priv fn with_database<T>(
-    path: str, body: |mut bsqlite.Database| -> Result<T, bsqlite.Error>,
+    mut held: Vec<bsqlite.Database>,
+    path: str,
+    body: |mut bsqlite.Database| -> Result<T, bsqlite.Error>,
 ) -> T needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
     let deadline = std.sys.Clock.now() + BUSY_NANOS
     while true {
-        try {
-            let db = bsqlite.Database.open_rw(path)?
-            defer db.close()
-            db.set_busy_timeout(std.time.millis(1000))
-            return body(mut db)?
-        } catch {
-            fault => {
+        let opened = match (try held.pop_linear()) {
+            .Ok(existing) => existing,
+            .Err(_) => {
+                let fresh = bsqlite.Database.open_rw(path) catch {
+                    fault => {
+                        if fault != .Busy || std.sys.Clock.now() > deadline {
+                            fail unreadable(path, fault)
+                        }
+                        std.time.sleep(std.time.millis(10))
+                        continue
+                    },
+                }
+                fresh.set_busy_timeout(std.time.millis(1000))
+                move fresh
+            },
+        }
+        match body(mut opened) {
+            .Ok(value) => {
+                if opened.is_poisoned() {
+                    opened.close()
+                } else {
+                    held.push_linear(move opened)
+                }
+                return value
+            },
+            .Err(fault) => {
+                opened.close()
                 if fault != .Busy || std.sys.Clock.now() > deadline {
                     fail unreadable(path, fault)
                 }
@@ -176,12 +231,6 @@ priv fn text(value: str) -> bsqlite.OwnedVal {
     .Text(std.bytes.of_str(value))
 }
 
-/// The ID of a record's row. TypeScript encodes the deployment's ID as a part of
-/// a URL, which changes only the colon, because of what a name can contain.
-priv fn store_id(deployment: str, record: str) -> str {
-    "${deployment.replace(":", "%3A")}:$record"
-}
-
 /// The text in the first column of each row.
 priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
     let out: Vec<str> = []
@@ -193,20 +242,21 @@ priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
     out
 }
 
-@derive(Eq)
-priv struct Row {
-    priv store: str
-    priv key: str
-    priv state: str
-    priv version: u64
-    priv instance_id: str
+/// The records of a deployment in the database at `path`, if there is one.
+priv fn stored_records(path: str, deployment: str) -> Vec<Record> needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    if !(std.sys.Fs.exists(path) ?? true) {
+        return []
+    }
+    let fresh = Vec.new_linear<bsqlite.Database>()
+    defer Vec.drain_with(move fresh) { move db => db.close() }
+    projected_records(with_database(mut fresh, path) { db => try record_states(mut db, deployment) }?, deployment)?
 }
 
 priv fn record_states(
     mut db: bsqlite.Database,
     deployment: str,
 ) -> Vec<Row> needs { std.sys.Fs } fails { bsqlite.Error } {
-    if texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty() {
+    if !has_stores(mut db)? {
         return []
     }
     let first = store_id(deployment, "")
@@ -230,116 +280,25 @@ priv fn record_states(
     result
 }
 
-priv struct Projection {
-    priv phase: str
-    priv records: Vec<Row>
-}
-
-priv fn project(rows: Vec<Row>, deployment: str) -> Projection fails { EngineError } {
-    let phase = ""
-    let marker = store_id(deployment, MARKER)
-    let legacy: Vec<Row> = []
-    let current: Vec<Row> = []
-    for row in rows {
-        if row.state == "null" { continue }
-        if row.store == RECORDS {
-            current.push(row.clone())
-        } else if row.key == marker {
-            let value = std.json.Value.parse(row.state) ?? .Null
-            phase = notation.at(value, "phase").as_str() ?? ""
-            if notation.at(value, "format").encode() != "2"
-                || notation.at(value, "id").as_str() != .Some("Notation state v2 (upgrade the CLI)")
-                || (phase != "copying" && phase != "cleaning" && phase != "ready") {
-                fail EngineError { stop: true, message: "Unsupported resource ID format. Upgrade the CLI before continuing." }
-            }
-        } else {
-            legacy.push(row.clone())
-        }
-    }
-    if phase == "ready" || phase == "cleaning" || legacy.is_empty() {
-        return Projection { phase, records: move current }
-    }
-    let ids: Map<str, str> = Map.new()
-    let sources: Vec<str> = []
-    let seen: Set<str> = Set.new()
-    for row in legacy {
-        let record = read_record(row.state)?
-        if row.key != store_id(deployment, record.id) {
-            fail EngineError { stop: true, message: "The resource ID in state does not match ${row.key}." }
-        }
-        let id = qualified_id(record.provider, record.kind, record.id)
-        if seen.contains(id) {
-            fail EngineError { stop: true, message: "Multiple records would have the ID $id. Stopped before renaming them." }
-        }
-        seen.insert(id.clone())
-        ids.insert(record.id.clone(), move id)
-        if record.category == "credential-source" { sources.push(record.id.clone()) }
-    }
-    for row in mut legacy {
-        let raw = std.json.Value.parse(row.state) ?? .Null
-        let fields = notation.members(renamed_refs(raw, ids, sources, false))
-        let id = mapped(ids, notation.at(raw, "id").as_str() ?? "")
-        fields.insert("id", notation.value(id))
-        rename_edges(mut fields, ids)
-        if fields.get_cloned("pendingUpdate") is .Some(pending) {
-            let update = notation.members(pending)
-            rename_edges(mut update, ids)
-            fields.insert("pendingUpdate", notation.value(update))
-        }
-        if fields.get_cloned("retired") is .Some(old) {
-            let copies: Vec<std.json.Value> = []
-            for item in notation.items(old) {
-                let copy = notation.members(item)
-                rename_edges(mut copy, ids)
-                copies.push(notation.value(copy))
-            }
-            fields.insert("retired", notation.value(copies))
-        }
-        row.key = store_id(deployment, id)
-        row.state = to_durable(notation.value(fields)).encode()
-    }
-    Projection { phase, records: move legacy }
-}
-
-priv fn rename_edges(mut fields: Map<str, std.json.Value>, ids: Map<str, str>) {
-    let .Some(edges) = fields.get_cloned("dependsOn") else { return }
-    fields.insert("dependsOn", notation.value([mapped(ids, v.as_str() ?? "") for v in notation.items(edges)]))
-}
-
-/// SQLite can copy, switch readers and clean up in one transaction. A previous
-/// run in TypeScript may have stopped anywhere in the three phases.
-priv fn upgrade_sqlite(file: str, id: str, execution: str) needs {
-    std.sys.Clock, std.sys.Random, std.sys.Fs, Progress
-} fails { EngineError } {
-    let rows = with_database(file) { db => try record_states(mut db, id) }?
-    let data = project(rows, id)?
-    if data.phase == "ready" { return }
-    let copies: Vec<Row> = []
-    let count: u64 = 0
-    for row in data.records {
-        if row.store != LEGACY { continue }
-        count += 1
-        if rows.find({ r => r.store == RECORDS && r.key == row.key && r.state != "null" }) is .Some(previous) {
-            if to_durable(std.json.Value.parse(previous.state) ?? .Null).encode() != row.state {
-                fail EngineError { stop: true, message: "The destination record for ${row.key} differs from the original." }
-            }
-            continue
-        }
-        let copy = row.clone()
-        copy.instance_id = new_id()?
-        copies.push(move copy)
-    }
-    if count > 0 {
-        Progress.event(Event { event: "reconciler.state.renaming", at: now(), count: .Some(count) })
-    }
+/// SQLite can copy, switch readers and clean up in one transaction.
+priv fn upgrade_sqlite(
+    mut held: Vec<bsqlite.Database>, file: str, id: str, execution: str,
+) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, Progress } fails { EngineError } {
+    let rows = with_database(mut held, file) { db => try record_states(mut db, id) }?
+    let plan = renaming(rows, id)?
+    if plan.done { return }
+    for copy in mut plan.copies { copy.instance_id = new_id()? }
+    report_renaming(plan.count)
     let marker = store_id(id, MARKER)
     let key = new_id()?
-    let held = with_database(file) { db =>
+    let hold = new_id()?
+    let kept = with_database(mut held, file) { db =>
         try { db.transaction_immediate() { db =>
             let .Some(holder) = read_hold(mut db, id)? else { return false }
             if holder.execution_id != execution || record_states(mut db, id)? != rows { return false }
-            for row in copies {
-                let _ = db.exec_params(UPSERT, [text(row.instance_id), text(RECORDS), text(row.key), text(row.state)])?
+            write_hold(mut db, hold, id, execution)?
+            for copy in plan.copies {
+                let _ = db.exec_params(UPSERT, [text(copy.instance_id), text(RECORDS), text(copy.key), text(copy.state)])?
             }
             for row in rows {
                 if row.store == LEGACY && row.key != marker {
@@ -350,25 +309,20 @@ priv fn upgrade_sqlite(file: str, id: str, execution: str) needs {
             true
         }? }
     }?
-    if !held { fail EngineError { stop: true, message: "The state of $id changed during upgrade." } }
+    if !kept { fail EngineError { stop: true, message: "The state of $id changed during upgrade." } }
 }
 
 priv fn read_record(state: str) -> Record fails { EngineError } {
     let value = std.json.Value.parse(state) catch {
         std.json.Bad { .. } => fail EngineError { stop: true, message: "a record in the state is not JSON" },
     }
-    let id = notation.at(value, "id").as_str() ?? ""
-    if value.get_view("kind") is .Some(category) && category.as_str() != .Some("credential-source") {
-        fail EngineError { stop: true, message: "$id has an unknown record kind" }
-    }
-    std.json.decode<Record>(from_durable(value).encode()) catch {
-        std.json.Bad { .. } => fail EngineError { stop: true, message: "the state has a record of $id that notation can't read" },
-    }
+    decode_record(value)?
 }
 
 /// Runs a statement, if this deploy still has the deployment, and renews its
 /// lease.
 priv fn commit(
+    mut held: Vec<bsqlite.Database>,
     path: str,
     deployment: str,
     execution: str,
@@ -376,7 +330,7 @@ priv fn commit(
     params: Vec<bsqlite.OwnedVal>,
 ) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { EngineError } {
     let row = new_id()?
-    let kept = with_database(path) { db =>
+    let kept = with_database(mut held, path) { db =>
         try { db.transaction_immediate() { db =>
             let ours = match read_hold(mut db, deployment)? {
                 .Some(holder) => holder.execution_id == execution,
@@ -416,18 +370,44 @@ priv fn take_hold(
     }?
 }
 
+/// A first run that stopped early can leave a database without its tables.
+priv fn has_stores(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty()
+}
+
+priv fn row_state(mut db: bsqlite.Database, store: str, id: str) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !has_stores(mut db)? { return .None }
+    let rows = texts(db.query_params(
+        "SELECT state FROM stores WHERE store_name = ? AND store_id = ?", [text(store), text(id)],
+    )?)
+    rows.get_cloned(0)
+}
+
+/// The row of `notation/deployment-target`, as TypeScript keeps it.
+@derive(std.Json)
+priv struct SavedTarget {
+    priv aws: Option<AwsTarget> = .None
+}
+
+priv fn target_state(target: AwsTarget) -> str {
+    std.json.encode(SavedTarget { aws: .Some(target.clone()) })
+}
+
+/// `null` is for a deployment that has no row.
+priv fn read_target(state: str) -> Option<AwsTarget> fails { EngineError } {
+    if state == "null" { return .None }
+    let saved = std.json.decode<SavedTarget>(state) catch {
+        std.json.Bad { .. } => fail EngineError { stop: true, message: "Notation can't read the AWS target in the state" },
+    }
+    saved.aws
+}
+
 priv fn read_hold(
     mut db: bsqlite.Database,
     deployment: str,
 ) -> Option<Holder> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = texts(db.query_params(
-        "SELECT state FROM stores WHERE store_name = ? AND store_id = ?",
-        [text(HOLDS), text(deployment)],
-    )?)
-    if rows.is_empty() {
-        return .None
-    }
-    let value = std.json.Value.parse(rows[0]) catch { std.json.Bad { .. } => fail .Corrupt }
+    let .Some(state) = row_state(mut db, HOLDS, deployment)? else { return .None }
+    let value = std.json.Value.parse(state) catch { std.json.Bad { .. } => fail .Corrupt }
     let modern = value.get_view("version").is_some()
     if modern && notation.at(value, "version").encode() != "2" { fail .Corrupt }
     let holder = value.get_view(if modern { "lease" } else { "holder" }) ?? fail .Corrupt

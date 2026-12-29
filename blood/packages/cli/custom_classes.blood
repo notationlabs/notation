@@ -1,0 +1,57 @@
+namespace notation.cli
+
+// TypeScript: packages/core/src/orchestrator/custom-classes.ts
+
+/// Fails if the app has a class of its own for a type that Blood has a provider
+/// for. Blood never calls such a class, so it would skip a rule that protects
+/// the resource, and run other operations than the app expects.
+priv fn check_classes(graph: std.json.Value) fails { EngineError } {
+    let lines: Vec<str> = []
+    for node in notation.items(notation.at(graph, "resources")) {
+        let class = notation.at(node, "customClass")
+        let kind = notation.at(node, "type").as_str() ?? ""
+        if !class.is_null() && kind_of(kind, Map.new()).is_some() {
+            lines.push("  ${class_change(node, class, kind)}")
+        }
+    }
+    if lines.is_empty() {
+        return
+    }
+    fail EngineError {
+        message: "Nothing was changed, because the Blood engine would ignore part of your code:\n\n${std.text.join(lines, "\n")}\n\nThe Blood engine has its own version of each built-in type and doesn't run a class that changes one. To use your classes, add --engine typescript to the command. Otherwise, remove these changes from the code.",
+    }
+}
+
+priv fn class_change(node: std.json.Value, class: std.json.Value, kind: str) -> str {
+    let id = notation.at(node, "id").as_str() ?? ""
+    let name = notation.at(class, "name").as_str() ?? ""
+    let changes = [change.as_str() ?? "" for change in notation.items(notation.at(class, "changes"))]
+    let subject = if name.is_empty() { "$id" } else { "$id: the class $name" }
+    let place = match notation.at(class, "declaredAt").as_str() {
+        .Some(at) => " ($at)",
+        .None => "",
+    }
+    if changes.is_empty() {
+        return "$subject has the type $kind, but doesn't extend the class in the installed package$place"
+    }
+    "$subject changes ${std.text.join(changes, ", ")} of the built-in type $kind$place"
+}
+
+/// The same rule for a resource that has left the code. Its record names the
+/// package of the class that made it, and that class may refuse the delete.
+priv fn check_record_classes(records: Vec<Record>, wanted: notation.Manifest) fails { PlanError } {
+    for record in records {
+        let foreign = !record.provider.is_empty() && record.provider != builtin_package(record.kind)
+        if !foreign || kind_of(record.kind, record.params).is_none()
+            || wanted.resources.any({ resource => resource.id == record.id }) {
+            continue
+        }
+        fail PlanError {
+            message: "${record.id} isn't in the code, and it was deployed with a class of ${record.provider} for the built-in type ${record.kind}. The Blood engine would delete it without that class. To use the class, add --engine typescript to the command. Nothing was changed.",
+        }
+    }
+}
+
+priv fn builtin_package(kind: str) -> str {
+    "@notation/${kind.split("/")[0]}/resources"
+}

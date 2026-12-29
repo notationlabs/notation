@@ -1,4 +1,5 @@
 import type { Style } from "../style";
+import { nounOf } from "./plan-view";
 import { indent, wrap } from "./row";
 import type { RunEvent } from "./run-events";
 
@@ -17,6 +18,12 @@ export function noticeLines(
       return warning(
         event.resourceId,
         "An earlier create didn't finish, so there may be another copy that Notation doesn't know about. Look for it at the provider, and delete it.",
+      );
+    case "reconciler.operation.lifecycle":
+      if (event.status !== "skip" || event.reason !== "key-unknown") return [];
+      return warning(
+        event.resourceId,
+        `Notation doesn't know the ID that the provider gave this ${nounOf(event.resourceType)}, so it didn't delete it. Look for it at the provider, and delete it.`,
       );
     case "reconciler.read.invalid-value":
       return warning(

@@ -2,12 +2,12 @@
 
 Use a managed Cloudflare store so your teammates and CI can update the same resources. Notation records what it deployed and where each run stopped, separately for each `<app>:<stage>`. The machine running Notation still makes the cloud API calls.
 
-| Mode | Behaviour |
-| :--- | :--- |
+| Mode                                     | Behaviour                                             |
+| :--------------------------------------- | :---------------------------------------------------- |
 | `cloudflare.stateStore({ name, token })` | Let Notation create and manage the store for your app |
-| `{ url, token }` | Connect to a store you manage separately |
-| `sqlite()` | Keep an isolated database for local tests |
-| `false` | Deploy from live provider reads without storing state |
+| `{ url, token }`                         | Connect to a store you manage separately              |
+| `sqlite()`                               | Keep an isolated database for local tests             |
+| `false`                                  | Deploy from live provider reads without storing state |
 
 ## Remote state
 
@@ -37,13 +37,21 @@ export default defineConfig({
 
 1. **First deploy:** Without a `url`, `notation deploy` looks up the Worker by name. It connects to an existing store or creates one if missing. To set up the store before `notation plan` or `notation watch`, run `notation state deploy` instead.
 2. **Pin the origin:** The CLI saves the verified `url` in a simple inline `stateStore` call like the one above. If it can't edit the config safely, it prints the line to add manually. Commit the URL, not the token. In an interactive terminal the CLI may offer to commit the config change for you.
-3. **Upgrade:** Only `notation state deploy` updates the Worker code. It deploys the runtime bundled with your installed version of `@notation/cloudflare`, so check the package version before running it. Once you pin the URL, app commands connect directly.
-
-When upgrading from a version earlier than 0.38.0, update `@notation/cloudflare` to match the CLI and run `notation state deploy` before your next deploy or destroy. Both commands need the `heap.readHistory` method that Notation 0.38.0 added to the Worker.
+3. **Upgrade** – Once you pin the URL, app commands connect directly. Even a plan requires a coordinator that checks the deployment lock. Follow the [upgrade instructions](../cli/state-deploy.md#upgrade-the-runtime) before switching versions.
 
 If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
 
-Changing `state` does not migrate your deployment history. If you switch from SQLite to a new remote store, Notation will treat your existing resources as new.
+#### Switching from the local database
+
+Changing `state` does not move the records of your deployments. `plan`, `deploy`, `watch` and `destroy` stop if the shared store has no records of the stage and the local database on your machine has some. Without this check, a deploy would create every resource again. You can then do one of these:
+
+- **Keep the resources** – Remove the shared store from `notation.config.ts` and go on with the local database.
+- **Start again in the shared store** – Remove the shared store from the config, run `notation destroy --stage <stage>` for the affected stage, add the store again and deploy. This deletes the resources and their data.
+- **Ignore an old database** – Move `.notation/workflows.db` aside only if none of its stages still manage live resources.
+
+Plan checks when it reads the stage. Deploy and destroy check under the stage lock, so they see records left by the previous holder. Watch checks on each stateful deploy.
+
+If both stores have records for the stage, the command warns and uses only the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
 
 **Run only one store deployment at a time.** Store provisioning is stateless and takes no lock. The Worker name is shared across stages. `notation destroy` removes tracked app resources, not the store. There is no `notation state destroy`; retire the Worker manually only after all clients have stopped using its data.
 
@@ -51,9 +59,17 @@ Changing `state` does not migrate your deployment history. If you switch from SQ
 
 Set `state` to the coordinator's `url` and a `token` credential reference. Notation never provisions or upgrades this store. Both forms of remote state require an HTTPS origin without a path, credentials, query or fragment. The client adds the encoded deployment ID and connects over WebSocket.
 
+The Worker of an unmanaged store can use the same coordinator as a managed store:
+
+```ts [state-worker.ts]
+export { default, State } from "@notation/cloudflare/coordinator";
+```
+
+It needs a binding `STATE_DO` to the SQLite Durable Object class `State`, a secret `STATE_TOKEN`, a version metadata binding `VERSION`, and the compatibility flag `nodejs_compat`.
+
 ### State token
 
-**Every remote store requires an explicit `token`.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
+**Every remote store requires an explicit `token`. Use a nonblank, single-line value.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
 
 To share access without copying `.env` between machines, store the token with one of the [secret providers](secrets.md#secret-providers).
 
@@ -89,6 +105,19 @@ For a managed store, keep `cloudflare.stateStore` and its `name` and any pinned 
 For isolated tests, import `sqlite` from `@notation/core/config` and set `state: sqlite()` in your test config. Notation writes `.notation/workflows.db` at the project root. Add `.notation/` to `.gitignore`.
 
 Set `NOTATION_DATABASE_PATH` to use a separate database for a test run. Keep it until you've destroyed the test resources. Other machines can't update or remove those resources without access to the same database.
+
+## Upgrading from v0.40.0
+
+The first deploy or destroy with a newer CLI renames the resource IDs in the state, such as `sqs-queue:orders` to `aws:sqs-queue:orders`. It doesn't change or replace a cloud resource. `plan` and `status` leave the state as it is.
+
+After the rename, v0.40.0 refuses to work with that stage, and you can't go back. Its error names a record called `Notation state v2 (upgrade the CLI)`. The TypeScript CLI also tells you to destroy the stack. **Don't destroy it.** Upgrade the CLI on that machine.
+
+1. Pause CI and stop watchers. Let deploys and destroys finish in every stage that shares the store.
+2. Update the CLI and the Notation packages together on every machine and CI job.
+3. For a shared store, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) once. A local database needs no upgrade.
+4. Run `notation plan --stage <stage>` for each stage. If it asks for `--confirm-target`, check where the resources are and pass the AWS account and region.
+5. Run `notation deploy --stage <stage>` for each stage.
+6. Update your scripts and CI jobs, then start them again. Use the new IDs, pass `--json` where a script reads the output, and pass `--yes` where a job [deletes data](../cli/deploy.md#approving-data-loss) without a person to approve it.
 
 ## Stateless deployments
 
@@ -130,13 +159,13 @@ Because Notation reads live provider state directly and writes no database, stat
 
 Local and remote stores keep one record per deployed resource or credential source, keyed by its logical `id`:
 
-| Category | Stored data |
-| :--- | :--- |
-| Identity | Logical `id`, resource `type`, `provider` package, and `group` membership |
-| Configuration | Desired inputs, last applied parameters, and provider outputs |
-| Dependencies | Sorted `dependsOn` IDs for orphan sweeps and teardown order |
-| Lifecycle status | Current operation state and last update timestamp |
-| Retired instances | Older instances kept after create-first replacement until deleted |
+| Category          | Stored data                                                               |
+| :---------------- | :------------------------------------------------------------------------ |
+| Identity          | Logical `id`, resource `type`, `provider` package, and `group` membership |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs             |
+| Dependencies      | Sorted `dependsOn` IDs for orphan sweeps and teardown order               |
+| Lifecycle status  | Current operation state and last update timestamp                         |
+| Retired instances | Older instances kept after create-first replacement until deleted         |
 
 The persisted `provider` package lets Notation load resource classes during orphan cleanup even after declarations are removed. Deleting a resource removes its record once any retired instances finish deleting.
 
@@ -149,7 +178,7 @@ Notation protects deployment state from concurrent modifications at two levels:
 
 ## Secret markers
 
-Notation never writes plaintext secrets or minted credentials to state records or workflow logs. Minted credentials persist only as opaque version markers, and external credential sources persist hashed revision fingerprints (see [Secrets](./secrets.md)).
+Notation never writes plaintext secrets or minted credentials to state records or workflow logs. Minted credentials persist only as opaque version markers, and external sources record revisions such as hashes or explicit versions (see [Secrets](./secrets.md)).
 
 ## Programmatic runtime
 

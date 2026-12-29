@@ -3,16 +3,15 @@ import {
   checkStoreCredentials,
   configPath,
   loadProject,
+  loadStateToken,
   NodeDurableRuntime,
-  serveState,
   setConfigFile,
   stateOrigin,
   type DeploymentIdentity,
   type ManagedStateStore,
   type RemoteStateStore,
 } from "@notation/core";
-import { bloodState } from "./blood-state";
-import { CliError, ExitCode } from "./cli-error";
+import { CliError, ExitCode, markUnchanged } from "./cli-error";
 import { confirm } from "./confirm";
 import { isInteractive } from "./environment";
 import { rethrowCredentialProblem } from "./start";
@@ -23,7 +22,6 @@ type Connection = DeploymentIdentity & {
   url?: string;
   store?: string;
   config?: string;
-  bloodState?: string;
   deploy?: boolean;
   find?: boolean;
 };
@@ -45,41 +43,50 @@ async function projectState(options: Connection): Promise<RemoteStateStore> {
   throw new Error("The app or its state store changed after loading the graph");
 }
 
-export async function connectState(options: Connection) {
+/**
+ * Prints the address and the token of the state store for the Blood CLI, which
+ * reads them from a pipe. With `deploy`, it first makes a managed store that
+ * isn't there yet.
+ */
+export async function accessState(options: Connection) {
+  if (process.stdout.isTTY) {
+    throw new Error("Refusing to print the state token to a terminal.");
+  }
   const { write, restore } = redirectStdoutToStderr();
   const { app, stage } = options;
   try {
-    const state = options.bloodState
-      ? await bloodState(JSON.parse(options.bloodState))
-      : await projectState(options);
+    const state = await projectState(options);
     if (options.find && !state.url && "declare" in state) {
-      const runtime = await NodeDurableRuntime.findStore({ app, stage }, state);
-      if (!runtime) {
-        write(
-          JSON.stringify({
+      const found = await NodeDurableRuntime.locateStore({ app, stage }, state);
+      write(
+        JSON.stringify(
+          found ?? {
             deploymentId: `${app}:${stage}`,
             missingStore: state.name,
-          }) + "\n",
-        );
-        return;
-      }
-      try {
-        await serveState(runtime, { input: process.stdin, write });
-      } finally {
-        runtime.close();
-      }
+          },
+        ),
+      );
       return;
     }
-    const runtime =
-      options.deploy && !state.url && "declare" in state
-        ? (await deployStateStore({ app, stage }, state, "deploy", false))
-            .runtime
-        : await NodeDurableRuntime.open({ deployment: { app, stage, state } });
-    try {
-      await serveState(runtime, { input: process.stdin, write });
-    } finally {
+    if (options.deploy && !state.url && "declare" in state) {
+      const { url, getToken, runtime, changed } = await deployStateStore(
+        { app, stage },
+        state,
+        "deploy",
+        false,
+      );
       runtime.close();
+      write(
+        JSON.stringify({
+          url,
+          token: getToken(),
+          ...(changed && { created: true }),
+        }),
+      );
+      return;
     }
+    const token = await loadStateToken({ app, stage }, state);
+    write(JSON.stringify({ url: stateOrigin(state.url), token }));
   } finally {
     restore();
   }
@@ -127,11 +134,17 @@ export async function deployStateStore(
     }
   }
 
-  const { url, runtime } = await NodeDurableRuntime.deployStore(
+  let changed = false;
+  const deployed = await NodeDurableRuntime.deployStore(
     deployment,
     store,
     command,
-  );
+    () => (changed = true),
+  ).catch((error) => {
+    if (!changed) markUnchanged(error);
+    throw error;
+  });
+  const { url, runtime } = deployed;
 
   if (!store.url) {
     try {
@@ -153,5 +166,5 @@ export async function deployStateStore(
     }
   }
 
-  return { url, runtime };
+  return { ...deployed, changed };
 }

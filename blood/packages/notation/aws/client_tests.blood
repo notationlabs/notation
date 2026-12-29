@@ -110,3 +110,11 @@ test "a refused signature doesn't repeat the request" {
     let sent = sending(Call { service: "iam" }, [(403, echo)])
     assert sent.result.starts_with("Refused") && !sent.result.contains("SESSION-SECRET")
 }
+
+test "a DNS failure names the AWS endpoint and the region setting" {
+    let result = try read_answer(curl(6, ""), "events.eu-wset-2.amazonaws.com")
+    match result {
+        .Err(.Refused(message)) => assert message.contains("events.eu-wset-2.amazonaws.com. Check AWS_REGION"),
+        _ => assert false,
+    }
+}

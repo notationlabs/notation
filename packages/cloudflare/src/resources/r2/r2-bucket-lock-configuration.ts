@@ -5,11 +5,11 @@ import type {
   GetBucketLockOutput,
   PutBucketLockInput,
 } from "@notation/blueprints-cloudflare/r2";
-import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
 import { inBucketQueue } from "./bucket-queue";
-import { bucketRequest } from "./bucket-request";
+import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -266,15 +266,12 @@ export const R2BucketLockConfiguration = r2BucketLockConfigurationSchema
             `The bucket ${params.BucketName} in the ${params.Jurisdiction} jurisdiction of the Cloudflare account ${params.AccountId} already has lock rules. Put all of the bucket's rules in one R2BucketLockConfiguration, or delete the existing rules and deploy again. Deleting a rule unlocks its objects at once.`,
           );
         }
-        try {
-          await r2.putBucketLock(putRequest(params, params));
-        } catch (error) {
-          const known = matchError(error, r2.putBucketLock);
-          if (known?.kind === "not found") {
-            throw bucketLagError(params.BucketName, error);
-          }
-          throw mapToStandardCreateError(error, { known });
-        }
+        await putBucketSetting(
+          params,
+          "lock",
+          { rules: params.Rules.map(toApiRule) },
+          "create",
+        );
       });
     },
 

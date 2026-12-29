@@ -1,0 +1,148 @@
+namespace notation.cli
+
+test "plan leaves every reader of an unfinished update uncertain while the provider is down" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [part("a", .Given, []), part("child", .Given, [Use { id: "a", taken: .Serial }])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.unreadable = "a"
+        Lab.put(world)
+        app[0].size = 2
+        assert run_deploy(app).contains("cannot read a")
+        assert Lab.world().records[0].needs_read
+        app.push(part("note", .Given, []))
+        let wanted = code_of(app)
+        wanted.resources[2].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
+        let plan = make_plan(State.records()?, wanted, DeployOptions {}, false)?
+        assert plan.nodes.len() == 3
+        assert plan.nodes[0].decision == .Noop
+        for node in plan.nodes {
+            if node.id == "child" || node.id == "note" {
+                assert has_unknown(notation.value(node.params))
+            }
+        }
+        arm(.None)
+        assert deploy_code(wanted).contains("cannot read a")
+        assert Lab.world().calls.is_empty()
+    }
+}
+
+test "a state reference sees the instance from before replacement until the next deploy" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Named, []), part("reader", .Given, [])]
+        let wanted = code_of(app)
+        wanted.resources[1].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
+        assert deploy_code(wanted) == ""
+        assert !Lab.world().records[1].params.contains("Seen")
+        assert deploy_code(wanted) == ""
+        let before = Lab.world().records[0].output.get_cloned("Serial")
+        assert Lab.world().records[1].params.get_cloned("Seen") == before
+        wanted.resources[0].params.insert("Path", notation.value("/other"))
+        arm(.None)
+        assert deploy_code(wanted) == ""
+        let after = Lab.world().records[0].output.get_cloned("Serial")
+        assert after != before
+        assert !Lab.world().calls.contains("update reader")
+        assert Lab.world().records[1].params.get_cloned("Seen") == before
+        assert deploy_code(wanted) == ""
+        assert Lab.world().records[1].params.get_cloned("Seen") == after
+        assert Lab.world().records[1].depends_on == .Some([])
+    }
+}
+
+test "a replacement hash authorizes only the stage that issued it" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Named, [])]
+        assert settle(app) == ""
+        let options = DeployOptions { replace: [ReplaceTarget { id: "a", hash: .Some(hash_of(app, "a")?) }] }
+        let other = code_of(app)
+        other.stage = "other"
+        assert deploy_code(other, options).contains("instance hash")
+        assert Lab.world().effects == 0
+        assert deploy_code(code_of(app), options) == ""
+        arm(.None)
+        assert deploy_code(code_of(app), options).contains("instance hash")
+        assert Lab.world().effects == 0
+    }
+}
+
+test "recovering missing edges and moving a group only rewrites metadata" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("parent", .Given, []), part("child", .Given, [link("parent")])]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.records[0].depends_on = .None
+        world.records[0].provider = "previous"
+        Lab.put(world)
+        let wanted = code_of(app)
+        let group = notation.Group { kind: "Service", id: "api" }
+        for _ in 0..2 {
+            wanted.resources[1].group = .Some(group.clone())
+            arm(.None)
+            assert deploy_code(wanted) == ""
+            assert Lab.world().effects == 1
+            assert Lab.world().calls.is_empty()
+            assert Lab.world().records[0].depends_on == .Some(["parent"])
+            assert Lab.world().records[0].provider == provider_of(type_of(.Given))
+            assert Lab.world().records[0].group == .Some(group.clone())
+            group.parents.push(notation.GroupId { kind: "Group", id: "outer" })
+        }
+        arm(.None)
+        assert deploy_code(wanted) == ""
+        assert Lab.world().effects == 0
+    }
+}
+
+test "a state reference cannot use the output of an interrupted delete" {
+    provide { Simulation } {
+        let app: Vec<Part> = [part("a", .Given, [])]
+        assert run_deploy(app) == ""
+        arm(.Some((2, .StopAfter)))
+        assert !run_deploy([]).is_empty()
+        assert Lab.world().records[0].pending_delete
+        arm(.None)
+        app.push(part("reader", .Given, []))
+        let wanted = code_of(app)
+        wanted.resources[1].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))
+        let plan = make_plan(State.records()?, wanted, DeployOptions { detect_drift: false }, false)?
+        assert has_unknown(notation.value(plan.nodes[1].params))
+        assert deploy_code(wanted, DeployOptions { detect_drift: false }) == ""
+        let reader = record_of(Lab.world().records, "reader") ?? fail EngineError { message: "missing reader" }
+        assert !reader.params.contains("Seen")
+    }
+}
+
+test "direct readers cannot use a deleted parent's assigned key or immutable outputs" {
+    provide { Simulation } {
+        for shape in [Shape.Found, .Named, .Given] {
+            Lab.put(World {})
+            let app: Vec<Part> = [part("parent", shape, [])]
+            assert run_deploy(app) == ""
+            arm(.Some((2, .StopAfter)))
+            assert !run_deploy([]).is_empty()
+            arm(.None)
+            let records = State.records()?
+            assert records[0].pending_delete
+            let key = records[0].output.get_cloned(key_field(shape))
+            assert key.is_some()
+            app[0].size = 2
+            app.push(part("peer", .Given, []))
+            app.push(part("reader", .Given, [Use { id: "parent", taken: .Serial }]))
+            for drift in [true, false] {
+                let options = DeployOptions { detect_drift: drift, concurrency: 2 }
+                let plan = make_plan(records, code_of(app), options, false)?
+                let reader = plan.nodes[2].params
+                assert has_unknown(reader.get_cloned("Pinned") ?? .Null)
+                let links = reader.get_cloned("Links") ?? .Null
+                if shape == .Found {
+                    assert has_unknown(links)
+                } else {
+                    assert notation.items(links).get_cloned(0) == key
+                }
+            }
+            assert deploy_code(code_of(app), DeployOptions { detect_drift: false }) == ""
+            assert differences(Lab.world(), app).is_empty()
+        }
+    }
+}

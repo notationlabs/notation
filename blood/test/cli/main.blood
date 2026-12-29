@@ -1,0 +1,32 @@
+namespace clock_cli
+
+/// The CLI, with clocks that a test moves. `CLOCK_FILE` has the milliseconds
+/// that the uptime and the wall clock are ahead.
+pub fn main() -> u8 needs {
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, std.os.Libc
+} {
+    let file = std.sys.Env.var("CLOCK_FILE") ?? ""
+    let args = std.os.args()
+    provide { MovedClock(move file), std.tasks.PoolTasks } { notation.cli.run_test(args) }
+}
+
+priv layer MovedClock(move file: str): std.sys.Clock needs { std.sys.Clock, std.sys.Fs } {
+    fn now() -> u64 { std.sys.Clock.now() + nanoseconds(file, 0).to_u64() }
+
+    fn wall() -> std.time.Timestamp {
+        std.time.Timestamp { ns: std.sys.Clock.wall().ns + nanoseconds(file, 1) }
+    }
+
+    fn sleep(d: std.time.Duration) {
+        if !(std.sys.Fs.exists("$file.skip-sleeps") ?? false) {
+            std.sys.Clock.sleep(d)
+        }
+    }
+
+    ..
+}
+
+priv fn nanoseconds(file: str, clock: u64) -> i64 needs { std.sys.Fs } {
+    let moved = (std.sys.Fs.read_text(file) ?? "0 0").trim().split(" ")
+    (std.num.parse_i64(moved[clock]) ?? 0) * 1_000_000
+}

@@ -69,31 +69,58 @@ priv fn qualified_id(provider: str, kind: str, id: str) -> str {
     "$name:$base:$id"
 }
 
+/// Removes the provider and the product. A colon in the declared ID stays.
+priv fn resource_name(id: str) -> str {
+    let parts = std.text.splitn(id, ":", 3)
+    if parts.len() == 3 { parts[2].clone() } else { id.clone() }
+}
+
+/// The version of a source's value for a qualified ID. The upgrade of the IDs
+/// can work it out from the old version, without loading the value.
+priv fn qualified_version(id: str, version: str) -> str {
+    let pair: Vec<str> = [id.clone(), version.clone()]
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(pair))))
+}
+
 priv fn mapped(ids: Map<str, str>, id: str) -> str {
     ids.get_cloned(id) ?? id.clone()
 }
 
-priv fn renamed_refs(value: std.json.Value, ids: Map<str, str>, sources: Vec<str>, manifest: bool) -> std.json.Value {
+@derive(Copy, Eq)
+priv enum RefNames {
+    Stored
+    Manifest
+    Mapping
+    Declaration
+}
+
+priv fn renamed_refs(value: std.json.Value, ids: Map<str, str>, sources: Vec<str>, names: RefNames) -> std.json.Value {
     if value is .List { items } {
-        let out = [renamed_refs(items[i], ids, sources, manifest) for i in 0..items.len()]
+        let out = [renamed_refs(items[i], ids, sources, names) for i in 0..items.len()]
         return .List { items: out.items }
     }
     if !(value is .Object { .. }) { return value.clone() }
     let fields = notation.members(value)
     for (key, item) in entries(fields) {
-        if (key == "$$credential" || (manifest && (key == "$$state" || key == "$$output")))
+        if (key == "$$credential" || (names != .Stored && (key == "$$state" || key == "$$output")))
             && notation.at(item, "resource").as_str() is .Some(old) {
             let ref = notation.members(item)
             let id = mapped(ids, old)
+            // The engine resolves qualified IDs, but the app checks the exact
+            // inputs it declared, including the inputs of nested callbacks.
+            if names == .Mapping {
+                ref.insert("declaration", notation.value(old))
+            } else if names == .Declaration && ref.remove("declaration") is .Some(original) {
+                id = original.as_str() ?? old.clone()
+            }
             ref.insert("resource", notation.value(id))
             if sources.contains(old) && notation.at(item, "version").as_str() is .Some(version) {
-                let pair: Vec<str> = [id.clone(), version.clone()]
-                let input = std.json.encode(pair)
-                ref.insert("version", notation.value(std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(input)))))
+                ref.insert("version", notation.value(qualified_version(id, version)))
             }
             fields.insert(key.clone(), notation.value(ref))
         } else {
-            fields.insert(key.clone(), renamed_refs(item, ids, sources, manifest))
+            let nested = if names == .Manifest && key == "$$derived" { RefNames.Mapping } else { names }
+            fields.insert(key.clone(), renamed_refs(item, ids, sources, nested))
         }
     }
     notation.value(fields)
@@ -124,12 +151,12 @@ priv fn qualified_resource(resource: notation.Resource, ids: Map<str, str>) -> n
         let old = r.dependencies.get_cloned(key) ?? ""
         r.dependencies.insert(key.clone(), mapped(ids, old))
     }
-    r.params = notation.members(renamed_refs(notation.value(r.params), ids, [], true))
+    r.params = notation.members(renamed_refs(notation.value(r.params), ids, [], .Manifest))
     for key in resource.collected.keys_view() {
         let .Some(parts) = r.collected.get_cloned(key) else { continue }
-        parts.parts = [renamed_refs(item, ids, [], true) for item in parts.parts]
-        if parts.base is .Some(base) { parts.base = .Some(renamed_refs(base, ids, [], true)) }
-        if parts.together is .Some(v) { parts.together = .Some(renamed_refs(v, ids, [], true)) }
+        parts.parts = [renamed_refs(item, ids, [], .Manifest) for item in parts.parts]
+        if parts.base is .Some(base) { parts.base = .Some(renamed_refs(base, ids, [], .Manifest)) }
+        if parts.together is .Some(v) { parts.together = .Some(renamed_refs(v, ids, [], .Manifest)) }
         r.collected.insert(key.clone(), move parts)
     }
     r

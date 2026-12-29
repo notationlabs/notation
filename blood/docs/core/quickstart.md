@@ -14,7 +14,7 @@ sh install.sh
 export PATH="$HOME/.notation/bin:$PATH"
 ```
 
-Add the `export` line to your shell profile. Run the script again to update the commands.
+Add the `export` line to your shell profile. When [upgrading](../cli/overview.md#install), update the commands and the project dependency together.
 
 ## Create an app
 
@@ -191,7 +191,9 @@ Workspace { members: [".", ".notation/*"] }
 
 ## Deploy to AWS
 
-Install Clang, Zig and `zip`, which build the archive for Lambda. Your AWS account needs [these permissions](../providers/aws/overview.md). Then set your region and credentials:
+If you plan to deploy with a colleague or CI, set up a [shared store](./state.md) before the first live deploy. Switching stores later does not transfer deployment history.
+
+Install Clang and Zig to build the Lambda executable. Blood packages it as a ZIP. Live requests also require curl 8.3 or newer. Your AWS account needs [these permissions](../providers/aws/overview.md). Then set your region and credentials:
 
 ```sh [Terminal]
 export AWS_REGION=us-east-1
@@ -205,7 +207,7 @@ notation plan --live
 notation deploy --live
 ```
 
-Deploy records what it created in `.notation/workflows.db`. **Keep this file**, because Deploy needs it to update or delete the resources. To deploy the same app from several machines, use a [shared store](./state.md).
+With local state, Deploy records what it created in `.notation/workflows.db`. **Keep this file**, because Deploy needs it to update or delete the resources.
 
 The deploy prints the API address. To see it again, read the saved state with [`notation status`](../cli/status.md). Then send a request.
 

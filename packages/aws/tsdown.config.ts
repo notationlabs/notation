@@ -3,6 +3,7 @@ import { defineConfig } from "tsdown";
 export default defineConfig({
   entry: [
     "src/api-gateway/index.ts",
+    "src/credentials/index.ts",
     "src/event-bridge/index.ts",
     "src/lambda/index.ts",
     "src/lambda/runtime.ts",

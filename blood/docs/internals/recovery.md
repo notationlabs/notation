@@ -1,6 +1,6 @@
 # Recovery
 
-Notation Deploy recovers interrupted deployments from persisted `Record` fields rather than a separate workflow journal. Before repeating any mutation, the engine inspects `lastOperation`, recorded keys, `params`, `pendingUpdate`, `needsRead`, and `retired` across `blood/packages/cli/create.blood`, `delete.blood`, `engine.blood`, and `sweep.blood`.
+Notation Deploy recovers interrupted deployments from persisted `Record` fields rather than a separate workflow journal. Before repeating any mutation, the engine inspects `lastOperation`, recorded keys, `params`, `pendingUpdate`, `pendingDelete`, `needsRead`, and `retired` across `blood/packages/cli/create.blood`, `delete.blood`, `engine.blood`, and `sweep.blood`.
 
 ```mermaid [create recovery flow]
 sequenceDiagram
@@ -38,7 +38,7 @@ When recovery is possible, `create()` calls `lookup()` before retrying. If `look
 | Matching instance found | Take over the instance and compare observed params against desired params |
 | Lookup error | Stop immediately because a failed lookup does not prove absence |
 | Create reports exists | Attempt lookup and takeover when recoverable, otherwise restore the prior record and fail |
-| Create outcome unknown | Sleep 1 second, look up, renew the lease, and retry up to 10 attempts if recoverable |
+| Create outcome unknown | Sleep 1 second, look up, check the lock, and retry up to 10 attempts if recoverable |
 | Post-create validation error | Persist the create record with returned keys and fail so the next run inspects it |
 
 `cloudflare/tokens/AccountToken` never retries automatically on `Fault.Unknown` because Cloudflare allows duplicate token names. `unknown_create()` returns a message asking the operator to check for an untracked token before redeploying.
@@ -63,10 +63,22 @@ Graph providers delegate observation to `op: "observe"`, returning observed `par
 
 `take_over()` enforces two safety guards:
 
-- **Replacement key guard** – Fails with `Fault.Exists` if the observed resource shares the same key via `same_key()` as the instance being replaced, restoring the old record instead of adopting the old instance as its own replacement.
+- **Replacement key guard** – If `same_key()` finds the old key, `take_over()` restores the old record and fails with `Fault.Exists`. After a lost reply, `pending_update` also keeps the changed fields and possible new dependencies until deploy can tell which instance survived.
 - **Retired deduplication** – Drops any `retired` entry whose key matches the recovered output via `Retired.has_key()`.
 
 On a hard refusal (`Fault.Refused` or a failed `FrontEnd.write_file()`), `restore()` writes back `prior` or removes the record when none existed. On `Fault.Unknown` or post-create validation failures, the record stays in state with its key intact.
+
+## Interrupted deletes
+
+A failed delete keeps the record and blocks deletion of its dependencies. Only a successful delete or a direct “not found” answer to the delete counts as success. A read may lag behind a create or an accepted delete.
+
+When the provider explicitly refuses a delete and a read confirms that the current instance exists, the engine clears the mark it just wrote. A TypeScript provider signals this with `ResourceDeletionRefusedError`. A timeout, an ordinary exception or a failed read leaves the mark for the next deploy.
+
+Before deleting a current instance that the provider can read, the engine saves `pendingDelete: true`. The process can stop after the provider deletes the instance and before the engine removes the record.
+
+If the next deploy still declares the resource, it checks whether the instance exists, even with drift detection off. A successful read clears the mark. If the instance is gone, deploy creates it again. A `~state` reference sees an unknown value during planning and no value for the missing instance during that deploy. A failed read blocks those readers.
+
+Direct references use the current instance. When `pendingDelete` is set, plan treats the outputs as if deploy might recreate the resource. A saved provider ID or computed output can change even when the resource's own parameters are unchanged.
 
 ## Pending updates and unfinished reads
 
@@ -87,7 +99,7 @@ After either `Cloud.create()` or `Cloud.update()` succeeds, `needs_read` stays t
 
 Create-first replacement appends the previous instance to `retired` with `retired_at` and `current_edges()` before creating the replacement. During cleanup, `delete_retired()` in `blood/packages/cli/delete.blood` skips any retired entry whose key matches the live `output` or `params` via `Retired.has_key()`. After each successful delete or skip, `delete_retired()` writes the remaining `retired` slice back to state so partial progress survives interruptions.
 
-Delete-first replacement calls `delete_blockers()` before deleting the old instance. It reads fresh state, collects all blocking dependents via `blockers()`, validates each non-retired dependent with `check_cascade()`, and deletes them in order. Delete-first replacement after a takeover passes `late: true` and fails instead of cascading deletes against unexpected dependents.
+Delete-first replacement calls `delete_blockers()` before deleting the old instance. It reads fresh state, collects all blocking dependents via `blockers()`, checks the guards and available credential values of the dependents it must recreate, then deletes blockers in order. Delete-first replacement after a takeover passes `late: true` and fails instead of cascading deletes against unexpected dependents.
 
 When deleting an unfinished `Creating` record, `delete_instance()` uses `Cloud.find()` if available and returns `Skipped("not-created")` or `Skipped("key-unknown")` when the resource cannot be identified. Provider refusals stay isolated as `Deletion.Refused` so sweeps continue to unrelated instances, while state-store failures raise `EngineError` and stop the run.
 

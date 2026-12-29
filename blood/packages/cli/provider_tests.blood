@@ -1,0 +1,101 @@
+namespace notation.cli
+
+priv struct Exchanges {
+    /// How often the run can still confirm the lock.
+    priv confirmed: u64
+    priv requests: Vec<str> = []
+}
+
+/// Asks before each of two changes, and stops when the lock is lost.
+priv layer Provider.TwoChanges(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): Provider {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        std.sync.Shared.with_mutex(log) { mut now => now.requests.push(request.encode()) }
+        let lost = notation.at(request, "lost").as_str() ?? ""
+        if !lost.is_empty() { fail EngineError { message: lost } }
+        let count = std.sync.Shared.with_mutex(log) { mut now => now.requests.len() }
+        if count > 2 { notation.value("done") } else { notation.cloudflare.object([("confirm", notation.value("question"))]) }
+    }
+}
+
+priv layer State.LostAfter(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): State {
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { "" }
+    fn records() -> Vec<Record> fails { EngineError } { [] }
+    fn write(_record: Record) fails { EngineError } {}
+    fn remove(_id: str) fails { EngineError } {}
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } {}
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { .None }
+    fn renew() fails { EngineError } {}
+    fn confirm() fails { EngineError } {
+        let held = std.sync.Shared.with_mutex(log) { mut now =>
+            let held = now.confirmed > 0
+            if held { now.confirmed -= 1 }
+            held
+        }
+        if !held { fail EngineError { stop: true, message: "lost the lock" } }
+    }
+    fn unlock() {}
+}
+
+/// The requests to a provider class, and then its answer or the error.
+priv fn exchanges(confirmed: u64) -> Vec<str> {
+    let log: std.sync.Shared<std.sync.Mutex<Exchanges>> = std.sync.Shared.new_mutex(Exchanges { confirmed })
+    defer std.sync.Shared.release_mutex(move log)
+    let last = provide { Provider.TwoChanges(log), State.LostAfter(log) } {
+        try { run_operation(notation.value("create"))?.encode() } catch { EngineError { message, .. } => message }
+    }
+    let out = std.sync.Shared.with_mutex(log) { mut now => now.requests.clone() }
+    out.push(last)
+    out
+}
+
+test "a provider class makes a change only after the run confirmed the lock" {
+    let resume = "{\"op\":\"resume\",\"id\":\"question\"}"
+    assert exchanges(2) == ["\"create\"", resume.clone(), resume, "\"done\""]
+}
+
+test "a provider class makes no change after the run lost the lock" {
+    let resume = "{\"op\":\"resume\",\"id\":\"question\"}"
+    let lost = "{\"op\":\"resume\",\"id\":\"question\",\"lost\":\"lost the lock\"}"
+    assert exchanges(1) == ["\"create\"", resume, lost, "lost the lock"]
+}
+
+priv layer Provider.CountLoss(count: std.sync.Shared<std.sync.Mutex<u64>>): Provider {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        let op = notation.at(request, "op").as_str() ?? ""
+        if op == "loss" {
+            std.sync.Shared.with_mutex(count) { mut n => n += 1 }
+            return std.json.Value.parse(r#"{"deletes":false,"varies":true}"#) ?? .Null
+        }
+        if op == "register" {
+            return std.json.Value.parse(r#"{"kinds":{"custom/Thing":{"provider":"custom","primary":"id","primaryKeys":["id"],"reads":true,"updatable":["size"]}},"warnings":[]}"#) ?? .Null
+        }
+        .Null
+    }
+}
+
+test "a pending update without a saved loss asks the provider once" {
+    let calls: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { Simulation, Provider.CountLoss(calls) } {
+        provide { Cloud.Fake } {
+            provide { Cloud.Providers(true) } {
+                let record = Record {
+                    id: "custom:thing:a",
+                    kind: "custom/Thing",
+                    provider: "custom",
+                    group: .None,
+                    config: Map.new(),
+                    params: Map.new(),
+                    pending_update: .Some(PendingUpdate { depends_on: [], fields: ["size"] }),
+                }
+                Cloud.prepare([record.clone()], "")?
+                let loss = copy_loss(record, .None)?
+                assert loss == "data (if any)"
+                let n = std.sync.Shared.with_mutex(calls) { mut c => c }
+                assert n == 1
+            }
+        }
+    }
+}

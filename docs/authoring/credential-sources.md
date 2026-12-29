@@ -81,7 +81,7 @@ export const handler: LambdaHandler<typeof orders> = async () => {
 Every credential source splits inspection (`read`) from secret loading (`loadCredential`) and follows three rules:
 
 - **One `value` credential and `revision` output** – Every source exposes a single `"credential"` property named `value` and a required `"computed"` `revision` output; Notation strips any credential returned from `read`.
-- **On-demand loading** – `read` runs during `plan` and `deploy`, while `loadCredential` runs during `deploy` only when a downstream consumer changes and the current process does not yet hold the secret.
+- **Loading values** – An update can reuse an unchanged binding. A replacement needs the value again, including when replacing a parent forces a dependent to be recreated. Plan and deploy check that the source can supply it before deletion. If the source depends on a resource that deploy will create or replace, deploy waits for that resource.
 - **No-op vs. per-deploy revisions** – Returning `context.executionId` in `read` changes the credential version on every deploy and updates every consumer; returning a stable revision leaves unchanged consumers alone.
 
 ## Deterministic tracking

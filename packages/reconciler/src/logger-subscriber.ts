@@ -139,6 +139,7 @@ export function formatPrettyEvent(
         style("yellow", "!") +
         ` creating ${formatTarget(style, event.resourceId, event.resourceType)} again: an earlier create of it did not finish, and deploy can't look up what it made. If it made one, that one has no record, so find it at the provider and delete it by hand`
       );
+    case "reconciler.credential.not-renewed":
     case "reconciler.source.warning":
       return (
         style("yellow", "!") +

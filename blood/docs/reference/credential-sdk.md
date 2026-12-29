@@ -80,7 +80,7 @@ pub struct Infisical {
 | `notation.one_password(options)` | `1password/secrets/OnePasswordSecret` |
 | `notation.infisical(options)` | `infisical/secrets/InfisicalSecret` |
 
-`notation.env` refuses combining `version` and `track` on the same source. When using `version`, update it whenever the environment variable's value changes. Reading credential sources requires `--live`; local preview runs without `--live` fail immediately.
+`notation.env` refuses combining `version` and `track` on the same source. When using `version`, update it whenever the environment variable's value changes. Use `--live` to plan, deploy or watch an app with credential sources.
 
 ## Binding credentials
 
@@ -99,7 +99,7 @@ On AWS Lambda, use `notation.aws.Variable.Secret(cred)`. On Cloudflare Workers, 
 | :--- | :--- |
 | `.Secret(cred)` | Binds a Worker secret updated on deploy |
 | `.InitialSecret(cred)` | Sets a stateless Worker secret once on initial ownership |
-| `.GenerateSecret { destination, bytes }` | Generates random bytes for a deferred writer during stateless install |
+| `.GenerateSecret { destination, bytes }` | Initialises a single `.Deferred` writer during stateless installation |
 | `.StoreSecret(stored)` | Binds a `notation.cloudflare.StoredSecret` from Secrets Store |
 
 `InitialSecret` and `GenerateSecret` are valid only in stateless apps (`notation.App.stateless = true`).
@@ -198,4 +198,4 @@ When a consumer needs a non-rotatable credential whose value is not held in memo
 - **Mutual exclusion** – Passing `--credential` and `--replace` for the same resource ID fails before any provider call.
 - **Replacement guard** – If a drift read or resolved output forces replacement or recreation of a resource targeted by `--credential`, Deploy fails with a `PlanError`.
 - **Source warnings and notices** – Warnings emitted during credential reads stream as `reconciler.source.warning` events; informational messages stream as `reconciler.source.notice`.
-- **Error scrubbing** – Provider fault messages on `create` and `update` pass through `scrub_fault` before logging or returning to the terminal, replacing recorded secret values so plaintext secrets do not leak in diagnostics.
+- **Error scrubbing** – Every event and error of a run passes through `Credentials.scrub` before it is logged or printed. It replaces each secret value that the run loaded or issued with `[redacted]`.

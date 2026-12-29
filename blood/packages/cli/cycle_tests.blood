@@ -1,0 +1,78 @@
+namespace notation.cli
+
+/// The contribution can be left out on create. These cycles always have
+/// an order, so even a refusal shared by plan and deploy is a failure.
+test "an interrupted cycle settles before an outside reader uses its outputs" (seed: u64) {
+    provide { Simulation } {
+        verify.property(seed: seed, trials: 30) { mut t =>
+            Lab.put(World {})
+            let app = cycle()
+            if t.pick(2) == 0 {
+                app = [part("p", .Worker, [link("p")])]
+            }
+            app.push(part("reader", .Given, [Use { id: "p", taken: .Revision }]))
+            let wanted = code_with_cycle(app, "p")
+            t.show("app", drawn_text(app))
+            let trouble = troubles()[t.pick(6)]
+            let at = 1 + t.pick(8 + 4 * (app.len() - 2))
+            t.show("failure", "$trouble at $at")
+            arm(.Some((at, trouble)))
+            let failure = deploy_code(wanted)
+            let world = Lab.world()
+            let broken = damage(app, failure)
+            t.show("broken", broken)
+            if !broken.is_empty() { return false }
+            if !world.calls.contains("update p") && world.calls.contains("create reader") { return false }
+            arm(.None)
+            let end = deploy_code(wanted)
+            let wrong = differences(Lab.world(), app)
+            t.show("end", end)
+            t.show("wrong", std.text.join(wrong, ", "))
+            if !end.is_empty() || !wrong.is_empty() { return false }
+            arm(.None)
+            deploy_code(wanted).is_empty() && Lab.world().calls.is_empty()
+        }
+    }
+}
+
+test "destroy can remove a graph that deploy rejects as a cycle" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app = separate(3)
+        assert settle(app) == ""
+        app[0].uses = [link("r1")]
+        app[1].uses = [link("r0")]
+        app[2].uses = [link("r2")]
+        assert run_deploy(app).contains("cycle")
+        assert Lab.world().effects == 0
+        refuse_keys(["r1"])
+        assert !run_destroy(app).is_empty()
+        assert Lab.world().things.len() == 1
+        assert Lab.world().records[0].id == "r1"
+        refuse_keys([])
+        assert run_destroy(app) == ""
+        assert Lab.world().things.is_empty()
+    }
+}
+
+test "a shared blocker with no recorded edges is replaced only once" {
+    provide { Simulation } {
+        Lab.put(World {})
+        let app: Vec<Part> = [
+            part("a", .Given, []), part("b", .Given, []), part("route", .Route, [link("a"), link("b")]),
+        ]
+        assert settle(app) == ""
+        let world = Lab.world()
+        world.records[2].depends_on = .None
+        Lab.put(world)
+        app[0].path = 1
+        app[1].path = 1
+        assert run_deploy(app) == ""
+        let calls = Lab.world().calls
+        assert calls[0] == "delete route"
+        assert calls.filter({ call => call == "create route" }).len() == 1
+        assert calls.filter({ call => call == "delete route" }).len() == 1
+        assert Lab.world().records[2].depends_on == .Some(["a", "b"])
+        assert settle(app) == ""
+    }
+}

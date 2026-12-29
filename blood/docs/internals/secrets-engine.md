@@ -2,45 +2,30 @@
 
 Notation Deploy keeps plaintext secrets out of state records, plan output, and error messages by exchanging versioned `$$credential` markers between the planner, source sessions, and provider calls. Reusable credential sources and one-time issued tokens share the same marker format implemented in `blood/packages/cli/tokens.blood` and `blood/packages/cli/credentials.blood`.
 
-```mermaid [credential lifecycle]
-sequenceDiagram
-  participant Engine as Blood engine
-  participant Session as Credentials.Session
-  participant Child as graph --sources
-  participant Cloud as Cloud provider
-  Engine->>Session: prefetch(independent sources)
-  Session->>Child: op: prefetch
-  Engine->>Session: read(source, record, plan)
-  Session->>Child: op: read
-  Child-->>Session: revision outputs + $$credential marker
-  Note over Engine: Plan and State store only the marker
-  Engine->>Cloud: for_write() loads value for changed paths
-  Session->>Child: op: load (non-plan only)
-  Child-->>Session: plaintext value
-  Cloud-->>Engine: fault (if rejected)
-  Engine->>Engine: scrub_fault() replaces value with [redacted]
-```
+A source read gives the engine a revision and a marker. An update can inherit an unchanged binding. A replacement needs the secret itself, so the planner can ask for the value even if the revision matches state.
+
+For a definite replacement, `make_plan()` checks the bindings of the replacement and its dependents that must be recreated. Under the deployment lock, `deploy_locked()` checks those sources before starting jobs. If a source needs an output from a new or replaced instance, the engine defers the load until the output is available. For a replacement discovered during apply, `delete_blockers()` checks the affected dependents before deleting them.
 
 ## Credential markers and source session
 
 A credential marker carries `resource`, `name`, and `version` inside a `$$credential` object. `check_records()` rejects malformed markers stored in state before planning or applying. `validate_secrets()` restricts credential references to accepted binding fields: `WorkerScript.Secrets`, `R2Catalog.Token`, `SecretsStoreSecret.Value`, and `LambdaFunction.Environment.Variables`.
 
-`Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. When a command reads sources and `Cloud.from_graph()` is false, `open_sources()` spawns `notation graph --sources`. When `Cloud.from_graph()` is true, `source_request()` forwards `op: "source"` messages over the existing provider bridge instead.
+For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. For built-in sources in Blood apps on the Blood engine, `Sources.Live` in `sources.blood` reads the environment, dotenv files, 1Password and Infisical. TypeScript declarations and custom source classes use the provider session.
 
 | Request | Purpose |
 | :--- | :--- |
 | `prefetch` | Batches independent sources before planning or applying |
 | `read` | Validates source params, reads revision metadata, and returns markers and warnings |
-| `load` | Redeems a versioned marker for its plaintext value during a deploy write |
+| `load` | Loads a value for a replacement check or a provider write |
 | `pass` | Sends an explicit `--credential` target to a graph provider and returns its marker |
 | `bind` | Passes a native token value to a graph provider before writing a consumer |
 | `reveal` | Reads a held graph-provider credential value when a native resource binds it |
 
-In `packages/core/src/orchestrator/serve-sources.ts`, each child session owns one `executionId`. During `read`, it registers a `load()` closure keyed by `[id, "value", version]` only when `plan` is false. Calling `load_credential()` with a missing or superseded version fails rather than returning a different version's secret. Source warnings returned by `read` emit `reconciler.source.warning`.
+The CLI creates a fresh execution ID for each session. In `source_change.blood`, the engine registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. If several resources need the same source at the same time, one load runs and all of them get its result. Loads of different sources run at the same time. The TypeScript provider session keeps its own loaders for source classes.
 
-`apply_source()` renews the lease before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
+`apply_source()` checks the lock before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
 
-`prefetch_sources()` skips sources with non-empty `depends_on` or unresolved params in native mode. When `Cloud.from_graph()` is true, it forwards the full `recorded_outputs` map once because the graph session already holds every declaration.
+`prefetch_sources()` skips sources with non-empty `depends_on` or unresolved params in native mode. The provider process receives the IDs of its sources and the recorded outputs for prefetch.
 
 ## Issuance, rotation, and consumer refresh
 
@@ -76,13 +61,37 @@ priv fn changed_tokens(value: std.json.Value, old: std.json.Value, mut out: Vec<
 
 `plan_rotations()` runs after `display_order()`, updates `rotates` on producers, and rewrites affected consumer params to `{"$$unknown": "after-apply"}` – including consumers that appear earlier in declaration order. Missing rotation handlers without `--credential` fail with exact `--credential` or `--replace` commands carrying the instance hash.
 
-During apply, `obtain_token()` returns the existing marker when `Credentials.held()` is true or the producer is a credential source. Otherwise it calls `State.renew()`, invokes `issue()`, immediately writes the updated marker to state, and emits rotate lifecycle events. `obtain_credentials()` binds native token values into graph providers via `op: "bind"` when a graph resource consumes a native token.
+During apply, `obtain_token()` returns the existing marker when `Credentials.held()` is true or the producer is a credential source. Otherwise it calls `State.confirm()`, invokes `issue()`, immediately writes the updated marker to state, and emits rotate lifecycle events. `obtain_credentials()` binds native token values into graph providers via `op: "bind"` when a graph resource consumes a native token.
 
-A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, finds completed units whose `record.params` differ after `set_versions()`, and re-applies those units with `detect_drift: false` – even when the job that triggered the rotation failed.
+A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, refreshes consumers with older versions and follows their readers in dependency order. This runs even when the job that triggered the rotation failed. A failed repair blocks dependent readers. Independent repairs continue. A repair can restore a deleted dependent using a held value, but cannot rotate another token.
+
+## The type of a credential value
+
+`notation.Secret` in `blood/packages/notation/secret.blood` wraps the text of a credential. The type has no text form and no JSON form, and its field is private to the SDK. The compiler therefore refuses to put a secret in a message, a log line, a state record or the arguments of a program. A struct that contains a secret can't be printed or encoded either.
+
+`Secret.expose()` returns the text. The CLI and the SDK call it only where the value has to leave the process or go into a digest:
+
+| Destination | Where |
+| :--- | :--- |
+| Params in the request to a provider | `plain_credential()` in `credentials.blood` |
+| Binding of a Worker | `secret()` in `worker_publication.blood` |
+| Input of the TypeScript process | `Bind` in `tokens.blood` and `read_stateless()` in `stateless_driver.blood` |
+| Input of `op`, `curl` or `docker` | `one_password.blood`, `infisical.blood` and `container_image.blood` |
+| Environment of `curl` | `add_bearer()` in `curl.blood` |
+| Private file that replaces a dotenv file | `write_dotenv()` in `dotenv_file.blood` |
+| Digests | `track.blood` |
+
+`blood/test/secrets.test.ts` counts the calls in each file, so a new one fails the test until someone has reviewed it. The same test checks that the compiler refuses each way to print or encode a secret.
+
+The type covers values that Blood loads, generates or receives, the token of the state store and the Infisical login. It doesn't cover these values:
+
+- The credentials of AWS and Cloudflare stay in the environment, and `curl` reads them from there.
+- After `for_write()`, the copy of the params has plain text, because the provider sends it as JSON.
+- The answers of `op`, Infisical and the providers are plain JSON until the code has taken the value out.
 
 ## Provider boundary and error scrubbing
 
-`for_write()` in `tokens.blood` clones the `Instance` before calling `Cloud.create()` or `Cloud.update()`, injecting plaintext values only into the copy sent to the provider:
+`for_write()` in `credentials.blood` clones the `Instance` before calling `Cloud.create()` or `Cloud.update()`, injecting plaintext values only into the copy sent to the provider:
 
 | Resource type | Write behavior |
 | :--- | :--- |
@@ -91,4 +100,6 @@ A late drift read can trigger a rotation after an earlier consumer job has alrea
 | `cloudflare/secrets-store/SecretsStoreSecret` | Injects the loaded string into `Value` |
 | `cloudflare/r2/R2Catalog` | Injects the loaded string when `Token` is non-null and changed, otherwise drops `Token` |
 
-`scrub_fault()` sanitizes provider errors across `Refused`, `NotFound`, `Exists`, and `Unknown` faults before logging or returning them. For every secret value in the sent instance – skipping non-credential Lambda environment variables – it replaces both the raw string and its JSON-escaped form with `[redacted]`.
+A provider can repeat a value that was sent to it on purpose, also in a later call. `Credentials.Session` therefore remembers every value that the run loads, writes, issues or reveals, until the deployment ends. Each watch pass starts with an empty list. `Credentials.scrub()` replaces the raw string, its JSON-escaped form, and its Base64 form with `[redacted]`. `Progress.Redacted` applies it to every event and line, and `run_with_credentials()` applies it to the final error.
+
+`inherit_environment()` gets the unchanged secrets of a Lambda function from AWS, inside one update. The session never sees them, so `hide_inherited()` in `cloud.blood` removes them from the error of that update.

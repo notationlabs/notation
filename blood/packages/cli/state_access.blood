@@ -1,0 +1,159 @@
+namespace notation.cli
+
+// TypeScript: accessState in packages/cli/src/state.ts
+
+/// Where the shared state is, and what opens it.
+pub struct StateAccess {
+    /// The name of a managed store that doesn't exist yet, or empty text.
+    pub missing: str = ""
+    /// Whether this command has created the store.
+    pub created: bool = false
+    pub url: str
+    pub token: notation.Secret
+}
+
+/// What `notation state access` prints.
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct AccessReply {
+    priv missing_store: str = ""
+    priv created: bool = false
+    priv url: str = ""
+    priv token: str = ""
+}
+
+priv fn access_state(
+    wanted: notation.Manifest, state: notation.SharedState, request: Request, local: bool,
+) -> StateAccess needs {
+    Cloud, Sources, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio,
+} fails { EngineError } {
+    // With local records, a missing store would be refused before the first deploy.
+    let find = request.command is .Plan || local
+    if state.token is .Project {
+        let access = ask_access(wanted.typescript_cli, access_args(wanted, state, request, find))?
+        if !access.missing.is_empty() { return access }
+        if access.token.is_blank() {
+            fail EngineError { changed: access.created, message: "The token for '${wanted.app}' is blank. Set it in the source declared by the TypeScript project." }
+        }
+        return StateAccess { created: access.created, url: state_origin(access.url)?, token: access.token }
+    }
+    if state.url.is_empty() {
+        let access = managed_store(wanted, state, if find { .Find } else { .Connect })?
+        if !access.missing.is_empty() { return access }
+        std.sys.Stdio.eprintln(pin_store(access.url))
+        return access
+    }
+    let source = state_source(state)?
+    StateAccess { url: state_origin(state.url)?, token: read_state_token(source)? }
+}
+
+priv fn state_source(state: notation.SharedState) -> Source fails { EngineError } {
+    let source = token_source(state.token) ?? fail EngineError {
+        message: "Worker '${state.name}' has no Blood token source. Set SharedState.token to a credential source.",
+    }
+    if state.token is .Generate(.ApiCredential { vault, title }) {
+        if vault.trim().is_empty() || title.trim().is_empty() || vault.contains("/") || title.contains("/") {
+            fail EngineError { message: "Worker '${state.name}' cannot use ${source.address()}. Give the vault and title nonblank names without slashes." }
+        }
+    }
+    source
+}
+
+priv fn read_state_token(source: Source) -> notation.Secret needs { Sources } fails { EngineError } {
+    let revision = Sources.read(source, .None)?
+    let token = Sources.load(source, revision.text)?
+    if token.is_blank() || token.has_line_break() {
+        fail EngineError { message: "The state token in ${source.address()} is blank or spans multiple lines. Restore the original single-line token." }
+    }
+    token
+}
+
+priv fn token_source(token: notation.StateToken) -> Option<Source> {
+    let (kind, params): (SourceKind, Map<str, std.json.Value>) = match token.clone() {
+        .Project => return .None,
+        .Env(key) => (.Env, source_params([("key", key)])),
+        .Dotenv { path, key } | .Generate(.Dotenv { path, key }) => (.Dotenv, source_params([("path", path), ("key", key)])),
+        .OnePassword(reference) => (.OnePassword, source_params([("reference", reference)])),
+        .Generate(.ApiCredential { vault, title }) => (.OnePassword, source_params([("reference", "op://$vault/$title/credential")])),
+        .Infisical(at) | .Generate(.Infisical(at)) => (.Infisical, source_params([
+            ("projectId", at.project_id), ("environment", at.environment), ("path", at.path), ("key", at.key),
+        ])),
+    }
+    .Some(Source { id: "state-token", kind, params, salt: "" })
+}
+
+priv fn source_params(fields: Vec<(str, str)>) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    for (name, text) in fields {
+        out.insert(name.clone(), notation.value(text))
+    }
+    out
+}
+
+/// The address without a slash at the end. The token must not go to another
+/// path, or over a connection that others can read.
+priv fn state_origin(url: str) -> str fails { EngineError } {
+    let origin = if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() }
+    let host = if std.text.lower(origin).starts_with("https://") { origin["https://".len()..origin.len()].clone() } else { "" }
+    if host.is_empty() || host.contains("/") || host.contains("?") || host.contains("#") || host.contains("@") {
+        fail EngineError { message: "The URL of the state store must be an HTTPS origin without a path, credentials or query string. Set SharedState.url to the origin returned by notation state deploy --live." }
+    }
+    origin
+}
+
+priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, request: Request, find: bool) -> Vec<str> {
+    let args: Vec<str> = [
+        "state", "access", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
+    ]
+    if !state.url.is_empty() {
+        args.push("--url")
+        args.push(state.url.clone())
+    } else {
+        args.push("--store")
+        args.push(state.name.clone())
+    }
+    if request.config is .Some(path) {
+        args.push("--config")
+        args.push(path.clone())
+    }
+    if state.url.is_empty() {
+        args.push(if find { "--find" } else { "--deploy" })
+    }
+    args
+}
+
+priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    check_version(client)?
+    let creates = args.contains("--deploy")
+    let output = std.sys.Process.run_status(std.sys.Command {
+        program: client.clone(), args: move args, cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
+    }) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not run $client from @notation/cli" },
+    }
+    if !(output.status is .Code(0)) {
+        fail EngineError { message: "Could not open the state store", changed: creates && output.status is .Code(1) }
+    }
+    let reply = std.json.decode<AccessReply>(output.stdout.trim()) catch {
+        std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store", changed: creates },
+    }
+    StateAccess { missing: reply.missing_store.clone(), created: reply.created, url: reply.url.clone(), token: notation.Secret.new(reply.token) }
+}
+
+/// Whether someone is at the terminal to answer a question.
+priv fn can_ask() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) && (std.sys.Env.var("CI") ?? "").is_empty()
+}
+
+priv fn ask(question: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let reply = std.bytes.Bytes.new()
+    std.sys.Stdio.write_err_bytes(question)?
+    let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
+    (reply.to_str() ?? "").trim()
+}
+
+/// Asks before a command makes a store or changes one.
+priv fn confirm_store(s: Screen, question: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Tty } fails { CliError } {
+    if s.interactive && !confirm(s, question) {
+        fail .Interrupted { status: 3, message: "✗ Stopped\n  Nothing was changed" }
+    }
+}

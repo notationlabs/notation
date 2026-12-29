@@ -1,0 +1,88 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/resources/fs/zip.ts
+
+// ZIP stores the Unix file type and permissions in the high word.
+priv const REGULAR: u32 = 0x81a4
+priv const EXECUTABLE: u32 = 0x81ed
+
+priv fn lambda_archive(resource: notation.Resource) -> bool {
+    resource.kind == "std/fs/Zip" && resource.group is .Some(group) && group.kind == "Lambda"
+}
+
+priv fn check_lambda_source(path: str) needs { std.sys.Fs } fails { EngineError } {
+    if (try std.sys.Fs.stat(path)).ok() is .Some(file) && file.len >= 250 * 1024 * 1024 {
+        fail EngineError { message: "Lambda needs less than 250 MiB uncompressed, including layers. Reduce the size of '$path'." }
+    }
+}
+
+/// Writes the zip of a single file, if the file is still the one that was planned.
+priv fn write_archive(
+    resource: notation.Resource,
+    params: Map<str, std.json.Value>,
+) needs { std.sys.Fs } fails { EngineError } {
+    let source = (params.get_cloned("sourceFilePath") ?? .Null).as_str() ?? ""
+    let id = resource.id
+    let zip = (params.get_cloned("filePath") ?? .Null).as_str() ?? ""
+    if lambda_archive(resource) { check_lambda_source(source)? }
+    let bytes = std.sys.Fs.read(source) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not read archive input '$source'. Check the path and read permissions and run notation compile again." },
+    }
+    if params.get_cloned("sourceSha256") != .Some(notation.value(std.enc.hex_str(std.crypto.sha256(bytes)))) {
+        fail EngineError { message: "File '$source' changed since the plan. Finish the build and start a new deploy." }
+    }
+    let bootstrap = zip != "$source.zip" && source.starts_with("$BUILD_DIR/") && source.ends_with("/bootstrap")
+        && zip.starts_with("$BUILD_DIR/") && zip.ends_with(".zip")
+        && !source.split("/").contains("..") && !zip.split("/").contains("..")
+    if zip != "$source.zip" && !bootstrap {
+        fail EngineError { message: "Archive '$id' cannot write '$zip' for source '$source'. Use the generated output path and run notation compile again." }
+    }
+    let name = std.path.file_name(source) ?? fail EngineError { message: "Archive '$id' has no file name in '$source'. Set sourceFilePath to a single file." }
+    let mode = if bootstrap { EXECUTABLE } else { REGULAR }
+    if matches_archive(zip, name, bytes, mode) { return }
+    let archive = pack(name, move bytes, mode)?
+    let output = archive.to_bytes()
+    if lambda_archive(resource) && output.len() > notation.aws.function.MAX_UPLOAD {
+        fail EngineError { message: "Archive '$zip' is ${output.len()} bytes. Reduce it to 50 MiB or less for direct upload to Lambda." }
+    }
+    std.sys.Fs.write_atomic(zip, output) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not replace archive '$zip'. Check free space and write permissions in its parent directory." },
+    }
+}
+
+// An explicit compile runs without deployment state. Keep an older packager's
+// bytes only after checking the entire entry, including its executable mode.
+priv fn matches_archive(path: str, name: str, source: [u8], mode: u32) -> bool needs { std.sys.Fs } {
+    let file = std.sys.Fs.lstat(path) ?? return false
+    let size = source.len()
+    if file.kind != .File || file.len > size + size / 8 + 1024 { return false }
+    let options = zip.Options {
+        max_entries: 1, max_archive_bytes: file.len,
+        max_entry_bytes: size, max_inflated_bytes: size, max_inflate_bytes: size,
+    }
+    let archive = zip.Archive.from_bytes_with(std.sys.Fs.read(path) ?? return false, options) ?? return false
+    if archive.entries().is_empty() { return false }
+    let entry = archive.entries()[0]
+    if entry.path != name || entry.uncompressed_size != size { return false }
+    // The v0.40.0 TypeScript packager omitted Unix attributes for ordinary files.
+    if entry.version_made_by >> 8 == 3 {
+        if entry.external_attrs >> 16 != mode { return false }
+    } else if mode == EXECUTABLE || entry.external_attrs != 0 {
+        return false
+    }
+    let plain = archive.bytes_at(0, options) ?? return false
+    plain.view_of() == source
+}
+
+priv fn pack(name: str, move bytes: Vec<u8>, mode: u32) -> zip.Archive fails { EngineError } {
+    let archive = zip.Archive.new()
+    archive.put_entry(zip.Entry {
+        path: name.clone(), method: .Deflated,
+        crc32: std.hash.crc32(bytes), uncompressed_size: bytes.len(),
+        raw_compressed: std.compress.deflate.deflate(bytes),
+        version_made_by: 0x0314, external_attrs: mode << 16,
+    }) catch {
+        _ => fail EngineError { message: "Cannot package '$name'. Use a valid ZIP entry name." },
+    }
+    archive
+}

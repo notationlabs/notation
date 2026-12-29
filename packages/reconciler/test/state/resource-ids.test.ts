@@ -19,6 +19,11 @@ const before = readFileSync(
 const queueId = "aws:sqs-queue:orders";
 const namespaceId = "cloudflare:kv-namespace:orders";
 
+const aws = async () => ({
+  region: () => "us-west-2",
+  accountId: async () => "123456789012",
+});
+
 function app(rows = before, dryRun = false) {
   const write = vi.fn(async () => {});
   const operations = { update: write, delete: write };
@@ -85,7 +90,7 @@ function app(rows = before, dryRun = false) {
   });
   const emit = vi.fn();
   const resources = [queue, namespace];
-  const runtime = createRuntime(resources, "shop:prod", { emit, dryRun });
+  const runtime = createRuntime(resources, "shop:prod", { emit, dryRun, aws });
   seed(runtime, rows);
   // A previous process can have died without releasing the deployment.
   if (rows !== before) runtime.advance(120_000);
@@ -93,6 +98,7 @@ function app(rows = before, dryRun = false) {
     createPlan({
       resources,
       state: runtime.state,
+      aws,
       app: "shop",
       stage: "prod",
       driftDetection: false,
@@ -193,7 +199,9 @@ it("renames pending, retired and credential references without changing user str
     };
     await store.update(() => ({
       ...record,
-      pendingUpdate: { dependsOn, fields: ["Title"] },
+      pendingUpdate: { dependsOn, fields: ["Title"], deletes: "rows" },
+      pendingDelete: true,
+      needsRead: true,
       config: { label: dependsOn[0], nested: [marker] },
       retired: [
         {
@@ -202,6 +210,7 @@ it("renames pending, retired and credential references without changing user str
           params: {},
           dependsOn,
           retiredAt: record.lastOperationAt,
+          mayLose: "rows",
         },
       ],
     }));
@@ -210,22 +219,38 @@ it("renames pending, retired and credential references without changing user str
     await storeClient
       .store(deploymentHoldStore, state.deploymentId)
       .update(() => ({
-        version: 2,
-        lease: {
+        // As a run that v0.40 started leaves it.
+        holder: {
           executionId: lease.executionId,
           expiresAt: lease.clock() + lease.duration,
         },
       }));
     await state.upgrade(lease);
+    const hold = await storeClient
+      .store(deploymentHoldStore, state.deploymentId)
+      .get();
+    expect(hold.state).toMatchObject({ version: 2 });
     await lease.release();
     const persisted = await state.get(namespaceId);
     const expected = {
       $credential: { ...marker.$credential, resource: queueId },
     };
     expect(persisted).toMatchObject({
-      pendingUpdate: { dependsOn: [queueId], fields: ["Title"] },
+      pendingUpdate: {
+        dependsOn: [queueId],
+        fields: ["Title"],
+        deletes: "rows",
+      },
+      pendingDelete: true,
+      needsRead: true,
       config: { label: dependsOn[0], nested: [expected] },
-      retired: [{ dependsOn: [queueId], output: { marker: expected } }],
+      retired: [
+        {
+          dependsOn: [queueId],
+          output: { marker: expected },
+          mayLose: "rows",
+        },
+      ],
     });
     expect({ ...projected, version: persisted?.version }).toEqual(persisted);
   } finally {

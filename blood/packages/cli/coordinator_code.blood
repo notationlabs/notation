@@ -1,0 +1,28 @@
+namespace notation.cli
+
+priv fn verify_coordinator(file: str, bytes: Vec<u8>) fails { EngineError } {
+    if std.enc.hex_str(std.crypto.sha256(bytes)) != COORDINATOR_SHA256 {
+        fail EngineError {
+            message: "The coordinator at '$file' does not match this CLI. Reinstall notation and its coordinator together before deploying state.",
+        }
+    }
+}
+
+/// Verify the same bytes that will be uploaded, before creating a Worker or a token.
+priv fn coordinator_code() -> Vec<u8> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    let dir = try {
+        std.path.parent(std.sys.Process.self_path()?)?
+    } catch {
+        std.sys.IoError { .. } | NotFound => fail EngineError {
+            message: "Notation could not locate its executable. Reinstall the CLI with notation-coordinator.mjs beside it.",
+        },
+    }
+    let file = std.path.join(dir, "notation-coordinator.mjs")
+    let bytes = std.sys.Fs.read(file) catch {
+        std.sys.IoError { .. } => fail EngineError {
+            message: "Notation could not read the coordinator at '$file'. Reinstall the CLI with notation-coordinator.mjs beside it.",
+        },
+    }
+    verify_coordinator(file, bytes)?
+    bytes
+}

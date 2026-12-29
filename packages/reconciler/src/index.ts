@@ -1,3 +1,4 @@
+export * from "./aws-target";
 export {
   ApprovalRequiredError,
   reviewChanges,
@@ -9,6 +10,7 @@ export * from "./resource-registry";
 export * from "./operations";
 export * from "./dependency-graph";
 export * from "./events";
+export { guardChanges } from "./guard-changes";
 export * from "./plan";
 export * from "./planner";
 export * from "./step-runner";

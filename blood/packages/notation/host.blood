@@ -11,6 +11,14 @@ pub struct ProgramError {
 /// pnpm links dependencies into node_modules. The Blood loader refuses
 /// symlinks anywhere under the package's source directory.
 pub fn compiler_message(output: str) -> str {
+    let field_error = "[check] rejected extra_struct_field: "
+    if output.starts_with(field_error) {
+        let field = output[field_error.len()..output.len()].clone().split(" ")[0].clone()
+        return "Blood does not accept the field '$field' here. Check its spelling and the available fields at the call below.\n${output.trim()}"
+    }
+    if output.contains("linux-cc") && (output.contains("zig: not found") || output.contains("zig: No such file or directory")) {
+        return "The Lambda linker could not find zig. Install Zig, check that zig version runs in this shell, then retry.\n${output.trim()}"
+    }
     if output.contains("node_modules") && output.contains("is a symbolic link") {
         return """
 ${output.trim()}
@@ -38,17 +46,18 @@ pub fn failure_message(program: str, output: std.sys.Output) -> str {
 pub fn ask<T: std.Json>(
     dir: str, env: Vec<str>, compiled: Option<str> = .None,
 ) -> T needs { std.sys.Process } fails { ProgramError } {
+    let program = compiled ?? "blood"
     let args = env.clone()
-    if compiled is .Some(program) {
+    if !env.is_empty() {
         args.push(program.clone())
-    } else {
-        args.push("blood")
+    }
+    if compiled.is_none() {
         args.push("run")
         args.push("--dev")
     }
     let output = try {
         std.sys.Process.run(std.sys.Command {
-            program: "env",
+            program: if env.is_empty() { program.clone() } else { "env" },
             args: move args,
             cwd: dir.clone(),
             stdout: .Capture,
@@ -57,9 +66,9 @@ pub fn ask<T: std.Json>(
         })?
     } catch {
         std.sys.Nonzero { output, .. } => fail ProgramError {
-            message: failure_message(compiled ?? "blood", output),
+            message: failure_message(program, output),
         },
-        std.sys.IoError { .. } => fail ProgramError { message: "could not run ${compiled ?? "blood"}" },
+        std.sys.IoError { .. } => fail ProgramError { message: "could not run $program" },
     }
     try {
         std.json.decode<T>(output.stdout.trim())?
@@ -144,19 +153,16 @@ pub fn manifest(
     ask<notation.Manifest>("", settings)?
 }
 
-/// Compiles the app's functions and the services that they need. The infra
-/// program doesn't use all of them, so running it doesn't find their mistakes.
-pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fails { ProgramError } {
-    if manifest.functions.is_empty() {
+/// The infrastructure program may never call a handler. Previews check it
+/// here. A target build checks it while compiling the generated wrapper.
+/// Both paths check the simulation layers.
+pub fn check_functions(manifest: notation.Manifest, handlers: bool = true) needs { std.sys.Process } fails { ProgramError } {
+    let symbols = function_check_symbols(manifest, handlers)
+    if symbols.is_empty() {
         return
     }
     let args: Vec<str> = ["check"]
-    for function in manifest.functions {
-        args.push("${function.path}.handle")
-        for need in function.needs {
-            args.push("$need.Sim")
-        }
-    }
+    args.append_move(move symbols)
     try {
         let _ = std.sys.Process.run(std.sys.Command {
             program: "blood",
@@ -170,4 +176,24 @@ pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fa
         std.sys.Nonzero { output, .. } => fail ProgramError { message: failure_message("blood", output) },
         std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
     }
+}
+
+priv fn function_check_symbols(manifest: notation.Manifest, handlers: bool = true) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let symbols: Vec<str> = []
+    for function in manifest.functions {
+        if handlers {
+            let handle = "${function.path}.handle"
+            if seen.insert(handle.clone()) {
+                symbols.push(move handle)
+            }
+        }
+        for need in function.needs {
+            let sim = "$need.Sim"
+            if seen.insert(sim.clone()) {
+                symbols.push(move sim)
+            }
+        }
+    }
+    symbols
 }

@@ -4,7 +4,7 @@
 
 ## Usage
 
-Start watch mode for `default_stage` from your project root:
+Run this command from the project root. It deploys `default_stage` immediately, then waits for edits. Press Ctrl-C once to stop. During a live deploy, let the running cloud calls finish so the CLI can record their results.
 
 ```sh [Terminal]
 notation watch
@@ -26,7 +26,7 @@ notation watch --config package.blood --stage dev
 | `--live` | Apply changes to real cloud providers and configured state |
 | `--engine <name>` | Select `blood` or `typescript` as the reconciler |
 
-If neither `--stage` nor `default_stage` is set, `watch` exits with an error before building. Passing `--engine typescript` requires `--live`. Stateless apps also require `--live`.
+If neither `--stage` nor `default_stage` is set, `watch` exits after reading the declarations. Passing `--engine typescript` requires `--live`. Stateless apps also require `--live`.
 
 `watch` rejects `--no-compile`, `--concurrency`, `--no-drift-detection`, `--credential`, `--replace`, `--override-loss-protection`, `--yes`, `--approve`, `--verbose`, `--json` and `--pretty`.
 
@@ -36,11 +36,11 @@ If neither `--stage` nor `default_stage` is set, `watch` exits with an error bef
 
 ### Initial build
 
-When `watch` starts, it resolves your declarations and runs an initial deploy. If a build or deploy fails, `watch` prints the error and keeps running until the next saved change triggers another attempt.
+If Blood cannot compile the initial declarations, fix the reported file and restart `notation watch`. Once you see `Watching`, the first deploy starts. After a failed deploy or a later compile error, save a correction to retry.
 
 ### Watched files
 
-For a Blood project, `watch` tracks the app directory and every workspace dependency that the app imports. It ignores Git-ignored paths, hidden files and directories, `node_modules`, `dist`, and zip archives.
+For a Blood project, `watch` tracks the app directory and every workspace dependency that the app imports. It ignores Git-ignored paths, hidden files and directories, `node_modules`, `dist`, and zip archives. After changing an ignored file such as `.env`, restart `notation watch --live` to apply the change.
 
 ### Removed resources
 
@@ -59,24 +59,13 @@ Run that command to review the changes, or put the queue back and save again. Re
 
 ### Coalesced edits
 
-File changes are coalesced over a 200 ms window. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
+For a Blood project, the watcher groups edits over 50 ms. If you save edits while a deploy is running, `watch` waits for the active deploy to finish before starting one follow-up deploy with the queued changes.
 
 ## Package and config changes
 
 `watch` does not hot-reload package definitions or top-level deployment settings. If `package.blood` changes, `watch` prints `package.blood changed. Restart watch to use the new package.` and exits with code 1. If the app name, stage, state store, or stateless mode changes, `watch` prints `The app, stage or state store changed. Restart watch to deploy the new config.` and exits with code 1.
 
-## Watch deploy behavior
-
-Each deploy triggered by `watch` differs from [`notation deploy`](./deploy.md) in the following ways:
-
-| Aspect | Behavior |
-| :--- | :--- |
-| Default target | Writes local preview records under `.notation/fake` without cloud calls |
-| Drift detection | Skips live reads of unchanged resources during watch deploys |
-| Compilation | Rebuilds declarations and function artifacts on each deploy |
-| Error handling | Logs deploy errors and stays active for subsequent edits |
-
-Run a live [`notation plan`](./plan.md) separately when you need to compare a stage against real provider drift.
+Stateful watch deploys skip routine drift checks. They still finish pending reads and check [interrupted deletes](../core/recovery.md#interrupted-deletes). Run [`notation plan --live`](./plan.md) to check for drift. Stateless watch deploys inspect the destinations again on each pass.
 
 ## Live stages and TypeScript projects
 
@@ -86,4 +75,4 @@ Start a live watcher after provisioning an uninitialized [shared store](./state-
 notation watch --stage dev --live
 ```
 
-When `--config` points to a TypeScript config file such as `notation.config.ts`, `notation watch` delegates file watching to `@notation/cli` so the TypeScript compiler tracks bundle inputs and runs the Blood CLI after each successful build. Stop the watcher before switching engines or starting another build in the same workspace.
+When `--config` points to a TypeScript config file such as `notation.config.ts`, `notation watch` delegates file watching to `@notation/cli` to track bundle inputs and files matching `files.runtime`. On Linux, the watcher now picks up matching files created along with their directory. With the default engine the watcher runs Blood after a successful build. With `--engine typescript` the TypeScript CLI also deploys the app. Stop the watcher before switching engines or starting another build in the same workspace.

@@ -13,6 +13,9 @@
  *   notation:resource-ids      upgrade after the approval check
  *   notation:validate          deploy's check of known params, before
  *                              any change
+ *   notation:target            the check of the AWS account and region,
+ *                              inside the deployment hold
+ *   notation:target:save       the write of a target that wasn't saved yet
  *   notation:overrides         deploy's check of the `--replace` and
  *                              `--credential` overrides,
  *                              inside the deployment hold, only with
@@ -93,6 +96,7 @@
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
  *   *:remote:attempt:<n>       one read, update or delete attempt
  *   *:remote:retry-delay:<n>   the wait between two attempts
+ *   *:delete:read:*            the read after an explicit delete refusal
  *   *:emit:<event>[:<operation>:<status>]   event delivery checkpoint
  *   notation:hold:<step>:<n>   deployment hold: inspect, now, acquire and
  *                              wait, in attempt <n> to acquire it
@@ -104,6 +108,9 @@
  *                              record, before a create is attempted
  *   state:persist:<id>:updating   the dependencies and fields that an
  *                              update may change, before the update
+ *   state:persist:<id>:deleting   require a read if a delete leaves its record
+ *   state:persist:<id>:not-deleted   no longer require it, as the delete
+ *                              failed and the resource is still there
  *   state:persist:<id>:observed   the outputs that such a read found
  *   *:unfinished:*             the read of a resource whose last create or
  *                              update was not read back
@@ -181,6 +188,7 @@
  *   notation/resource-state    ID format and records before upgrade
  *   notation/resource-state-v2 one record per live resource
  *   notation/deployment-hold   one hold per deployment
+ *   notation/deployment-target the AWS account and region of a deployment
  */
 import "./errors";
 export { deploy } from "./deploy";
@@ -198,7 +206,10 @@ export { DurableStateBackend } from "./state-backend";
 export {
   deploymentHolder,
   deploymentHoldStore,
+  deploymentTargetStore,
+  legacyResourceStore,
   resourceStateStore,
+  type DeploymentHoldState,
 } from "./stores";
 export {
   type DurableDeployOptions,

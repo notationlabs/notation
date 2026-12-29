@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 
 export type CloudRequest = {
   /** The call, such as `sqs CreateQueue` or `POST /queues`. */
@@ -10,12 +12,24 @@ export type CloudRequest = {
 
 type Reply = { status: number; body: string };
 
-type Interception = {
+/** A request that is not a login check, which comes before the lock. */
+export const beyondLogin = ({ name }: CloudRequest) =>
+  name !== "sts GetCallerIdentity";
+
+export type CloudCut = {
   /** The position of the request, from 0. */
   at: number;
-  /** Whether the cloud makes the change before the reply is lost. */
-  effect: "lost" | "kept";
-  then: () => void;
+  writesOnly?: boolean;
+  effect: "lost" | "kept" | "answered";
+};
+
+type Interception = CloudCut & { then: () => void };
+
+/** A request whose reply waits, as when the machine sleeps. */
+type Stall = {
+  at: number | ((request: CloudRequest) => boolean);
+  reached: () => void;
+  resumed: Promise<void>;
 };
 
 type Database = {
@@ -31,12 +45,24 @@ type Version = {
     name: string;
     service?: string;
     queue_name?: string;
+    namespace_id?: string;
+    class_name?: string;
+    text?: string;
   }[];
   modules: { name: string; content_base64: string }[];
   compatibility_date: string;
 };
-type Worker = { name: string; logpush: boolean; version?: Version };
+type Worker = {
+  id: string;
+  name: string;
+  logpush: boolean;
+  version?: Version;
+  tags?: string[];
+  subdomain?: { enabled: boolean; previews_enabled: boolean };
+};
 type Workflow = {
+  id: string;
+  versions: { id: string }[];
   script_name: string;
   class_name: string;
   schedules?: { cron: string }[];
@@ -51,7 +77,20 @@ type Consumer = {
   dead_letter_queue?: string;
   settings: Record<string, number>;
 };
+type Token = { name: string; policies: unknown[]; value: string };
 type Queue = { queue_name: string; settings: Record<string, unknown> };
+
+function publicVersion(version: Version, includeModules = false) {
+  return result({
+    ...version,
+    modules: includeModules ? version.modules : undefined,
+    bindings: version.bindings.map((binding) =>
+      binding.type === "secret_text"
+        ? { name: binding.name, type: binding.type }
+        : binding,
+    ),
+  });
+}
 
 const json = (value: unknown, status = 200): Reply => ({
   status,
@@ -74,14 +113,21 @@ const awsError = (type: string, message: string) =>
  * their text, so each message here is the one that the real API sends.
  */
 export class FakeCloud {
+  readonly lambdaUploads: Buffer[] = [];
+  #functionName = "";
   readonly sqs = new Map<string, Record<string, string>>();
+  readonly deletedQueueUrls: string[] = [];
+  onQueueLookup?: (url: string) => void;
   readonly buses = new Set<string>();
   readonly workers = new Map<string, Worker>();
+  readonly versions = new Map<string, Version[]>();
+  readonly workerSecrets = new Map<string, Map<string, string>>();
   readonly workflows = new Map<string, Workflow>();
   readonly indexes = new Map<string, { name: string }>();
   readonly artifacts = new Map<string, { namespace: string }>();
   readonly databases = new Map<string, Database>();
   readonly databaseTags = new Map<string, Record<string, string>>();
+  readonly tokens = new Map<string, Token>();
   readonly namespaces = new Map<string, Namespace>();
   /** Already deployed outside the inventory app. */
   readonly externalQueueWorkers = new Set<string>();
@@ -95,14 +141,21 @@ export class FakeCloud {
   readonly unknown: string[] = [];
   /** Delays every answer, so that a deploy is still running when a test looks. */
   delay = 0;
+  /** The account of the credentials, which STS returns. */
+  account = "123456789012";
+  /** Give another region or account its own inventory. */
+  routeTo?: (host: string, request: IncomingMessage) => FakeCloud | undefined;
   /** Set to refuse a call. */
-  refuse: ((request: CloudRequest) => Reply | undefined) | undefined;
+  refuse:
+    ((request: CloudRequest, body: Buffer) => Reply | undefined) | undefined;
+
+  trace?: (index: number, event: string) => void;
 
   #server: Server;
   #ids = 0;
   #paused: Promise<void> | undefined;
   #cut: Interception | undefined;
-  #waiting: { count: number; resolve: () => void }[] = [];
+  #stall: Stall | undefined;
 
   constructor() {
     this.#server = createServer(async (incoming, outgoing) => {
@@ -113,20 +166,15 @@ export class FakeCloud {
         return;
       }
       const host = String(incoming.headers["x-fake-host"]);
+      const url = new URL(incoming.url!, this.url);
+      const params = new URLSearchParams(body.toString());
+      // STS is also a request, because the engines check the AWS target of a
+      // stage with it, and tests set the account that it returns.
       if (
         host.startsWith("sts.") &&
-        new URLSearchParams(body.toString()).get("Action") ===
-          "GetCallerIdentity"
+        params.get("Action") === "GetCallerIdentity"
       ) {
         this.logins.push("sts GetCallerIdentity");
-        outgoing.writeHead(200, { "content-type": "text/xml" });
-        outgoing.end(
-          '<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">' +
-            "<GetCallerIdentityResult><Arn>arn:aws:iam::123456789012:user/test</Arn>" +
-            "<UserId>test</UserId><Account>123456789012</Account></GetCallerIdentityResult>" +
-            "</GetCallerIdentityResponse>",
-        );
-        return;
       }
       if (
         host === "api.cloudflare.com" &&
@@ -137,7 +185,8 @@ export class FakeCloud {
         outgoing.end(result({ id: "test", status: "active" }).body);
         return;
       }
-      const { request, run: answer } = this.#route(incoming, body);
+      const cloud = this.routeTo?.(host, incoming) ?? this;
+      const { request, run: answer } = cloud.#route(incoming, body, host, url);
       const run = () => {
         try {
           return answer();
@@ -148,20 +197,26 @@ export class FakeCloud {
         }
       };
       const index = this.requests.push(request) - 1;
-      this.#waiting = this.#waiting.filter(({ count, resolve }) => {
-        if (this.requests.length < count) return true;
-        resolve();
-        return false;
-      });
-      if (this.#cut?.at === index) {
-        const { effect, then } = this.#cut;
-        if (effect === "kept") run();
+      this.trace?.(index, `received ${body.length} bytes`);
+      const cut = this.#interception(index, request);
+      if (cut && cut.effect !== "answered") {
+        const { effect, then } = cut;
+        const reply = effect === "kept" ? run() : undefined;
+        this.trace?.(index, `cut ${effect} ${reply?.status ?? ""}`);
         then();
         incoming.socket.destroy();
         return;
       }
-      const reply = this.refuse?.(request) ?? run();
-      if (this.#paused) {
+      const reply = this.refuse?.(request, body) ?? run();
+      this.trace?.(index, `processed ${reply.status}`);
+      if (
+        this.#stall?.at === index ||
+        (typeof this.#stall?.at === "function" && this.#stall.at(request))
+      ) {
+        this.#stall.reached();
+        await this.#stall.resumed;
+      }
+      if (this.#paused && beyondLogin(request)) {
         const paused = this.#paused;
         this.#paused = undefined;
         await paused;
@@ -170,7 +225,10 @@ export class FakeCloud {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
       }
       outgoing.writeHead(reply.status, { "content-type": "application/json" });
-      outgoing.end(reply.body);
+      outgoing.end(reply.body, () => {
+        this.trace?.(index, cut ? "cut after reply" : "answered");
+        cut?.then();
+      });
     });
   }
 
@@ -199,11 +257,14 @@ export class FakeCloud {
       sqs: other.sqs,
       buses: other.buses,
       workers: other.workers,
+      versions: other.versions,
+      workerSecrets: other.workerSecrets,
       workflows: other.workflows,
       indexes: other.indexes,
       artifacts: other.artifacts,
       databases: other.databases,
       databaseTags: other.databaseTags,
+      tokens: other.tokens,
       namespaces: other.namespaces,
       queues: other.queues,
       queueTags: other.queueTags,
@@ -213,11 +274,16 @@ export class FakeCloud {
     for (const [url, queue] of from.sqs) this.sqs.set(url, queue);
     for (const name of from.buses) this.buses.add(name);
     for (const [id, item] of from.workers) this.workers.set(id, item);
+    for (const [id, item] of from.versions) this.versions.set(id, item);
+    for (const [id, item] of from.workerSecrets) {
+      this.workerSecrets.set(id, item);
+    }
     for (const [id, item] of from.workflows) this.workflows.set(id, item);
     for (const [id, item] of from.indexes) this.indexes.set(id, item);
     for (const [id, item] of from.artifacts) this.artifacts.set(id, item);
     for (const [id, item] of from.databases) this.databases.set(id, item);
     for (const [id, item] of from.databaseTags) this.databaseTags.set(id, item);
+    for (const [id, item] of from.tokens) this.tokens.set(id, item);
     for (const [id, item] of from.namespaces) this.namespaces.set(id, item);
     for (const [id, item] of from.queueTags) this.queueTags.set(id, item);
     for (const name of other.externalQueueWorkers) {
@@ -229,7 +295,7 @@ export class FakeCloud {
     this.#ids = other.#ids;
   }
 
-  /** Keeps a deploy running until a second CLI has finished logging in. */
+  /** Keeps a deploy running until a second CLI has finished. */
   pauseNextReply(): () => void {
     const { promise, resolve } = Promise.withResolvers<void>();
     this.#paused = promise;
@@ -243,15 +309,34 @@ export class FakeCloud {
     this.#cut = undefined;
   }
 
-  /** Loses the reply to one request, and runs `then` at that moment. */
+  #interception(index: number, request: CloudRequest) {
+    if (this.#cut?.writesOnly) {
+      if (!request.writes) return;
+      index = this.writes.length - 1;
+    }
+    return this.#cut?.at === index ? this.#cut : undefined;
+  }
+
+  /** Runs `then` before the change, after it, or once the reply is sent. */
   intercept(cut: Interception): void {
     this.#cut = cut;
   }
 
-  /** Resolves when the cloud has had this many requests. */
-  received(count: number): Promise<void> {
-    if (this.requests.length >= count) return Promise.resolve();
-    return new Promise((resolve) => this.#waiting.push({ count, resolve }));
+  /** Withholds matching replies until `resume`. */
+  stall(
+    at: Stall["at"],
+    count = 1,
+  ): { reached: Promise<void>; resume: () => void } {
+    const reached = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    this.#stall = {
+      at,
+      reached() {
+        if (--count === 0) reached.resolve();
+      },
+      resumed: resumed.promise,
+    };
+    return { reached: reached.promise, resume: resumed.resolve };
   }
 
   /** Every resource in the cloud, by its kind and its key. */
@@ -259,6 +344,7 @@ export class FakeCloud {
     return [
       ...[...this.sqs.keys()].map((url) => `sqs ${url}`),
       ...[...this.buses].map((name) => `bus ${name}`),
+      ...[...this.tokens.keys()].map((id) => `token ${id}`),
       ...[...this.namespaces].flatMap(([id, { keys }]) => [
         `namespace ${id}`,
         ...[...keys.keys()].map((key) => `key ${id} ${key}`),
@@ -279,9 +365,9 @@ export class FakeCloud {
   #route(
     incoming: IncomingMessage,
     body: Buffer,
+    host: string,
+    url: URL,
   ): { request: CloudRequest; run: () => Reply } {
-    const host = String(incoming.headers["x-fake-host"]);
-    const url = new URL(incoming.url!, this.url);
     const method = incoming.method!;
     const target = String(incoming.headers["x-amz-target"] ?? "").split(".")[1];
     if (target) {
@@ -293,16 +379,31 @@ export class FakeCloud {
           const input = JSON.parse(body.toString());
           return (
             (service === "sqs"
-              ? this.#sqsCall(target, input)
+              ? this.#sqsCall(host, target, input)
               : service === "events"
-                ? this.#eventsCall(target, input)
+                ? this.#eventsCall(host, target, input)
                 : undefined) ?? this.#missing(name)
           );
         },
       };
     }
+    if (host.startsWith("sts.")) {
+      return {
+        request: { name: "sts GetCallerIdentity", writes: false },
+        run: () => ({
+          status: 200,
+          body: `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::${this.account}:user/test</Arn><UserId>test</UserId><Account>${this.account}</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+        }),
+      };
+    }
     const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
     const name = `${method} ${path}`;
+    if (host.startsWith("lambda.")) {
+      return {
+        request: { name, writes: method !== "GET" },
+        run: () => this.#lambda(name, body) ?? this.#missing(name),
+      };
+    }
     return {
       request: { name, writes: method !== "GET" },
       run: () =>
@@ -312,22 +413,76 @@ export class FakeCloud {
     };
   }
 
+  #lambda(name: string, body: Buffer): Reply | undefined {
+    switch (name) {
+      case "POST /2015-03-31/functions":
+      case `PUT /2015-03-31/functions/${this.#functionName}/code`: {
+        const input = JSON.parse(body.toString());
+        if (input.FunctionName) {
+          this.#functionName = input.FunctionName;
+        }
+        const code = (input.Code ?? input).ZipFile;
+        this.lambdaUploads.push(Buffer.from(code, "base64"));
+        return json({});
+      }
+      case `GET /2015-03-31/functions/${this.#functionName}`: {
+        const bytes = this.lambdaUploads.at(-1);
+        if (!bytes) {
+          return json({ __type: "ResourceNotFoundException" }, 404);
+        }
+        return json({
+          Configuration: {
+            FunctionName: this.#functionName,
+            FunctionArn: `arn:aws:lambda:eu-west-2:123456789012:function:${this.#functionName}`,
+            Role: "arn:aws:iam::123456789012:role/example",
+            Handler: "bootstrap",
+            PackageType: "Zip",
+            Runtime: "provided.al2023",
+            Architectures: ["arm64"],
+            RevisionId: String(this.lambdaUploads.length),
+            State: "Active",
+            CodeSha256: createHash("sha256").update(bytes).digest("base64"),
+          },
+        });
+      }
+      case `GET /2020-06-30/functions/${this.#functionName}/code-signing-config`:
+        return json({});
+    }
+  }
+
   #missing(name: string): Reply {
     this.unknown.push(name);
     return json({ message: `The fake cloud has no ${name}` }, 501);
   }
 
-  #sqsCall(target: string, input: any): Reply | undefined {
+  #sqsCall(host: string, target: string, input: any): Reply | undefined {
     const absent = () =>
       awsError(
         "com.amazonaws.sqs#QueueDoesNotExist",
         "The specified queue does not exist.",
       );
+    const region = host.split(".")[1];
     const address = (name: string) =>
-      `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
+      `https://sqs.${region}.amazonaws.com/${this.account}/${name}`;
+    if (target === "ListQueues") {
+      return json({
+        QueueUrls: [...this.sqs.keys()].filter((url) =>
+          url
+            .split("/")
+            .at(-1)!
+            .startsWith(input.QueueNamePrefix ?? ""),
+        ),
+      });
+    }
     if (target === "CreateQueue") {
       const url = address(input.QueueName);
-      if (this.sqs.has(url)) {
+      const existing = this.sqs.get(url);
+      if (existing) {
+        // SQS returns the existing URL on an identical create. Both engines
+        // must check GetQueueUrl before claiming it.
+        if (isDeepStrictEqual(existing, input.Attributes ?? {})) {
+          return json({ QueueUrl: url });
+        }
         return awsError(
           "com.amazonaws.sqs#QueueNameExists",
           "A queue already exists with the same name and a different value.",
@@ -338,6 +493,7 @@ export class FakeCloud {
     }
     if (target === "GetQueueUrl") {
       const url = address(input.QueueName);
+      this.onQueueLookup?.(url);
       return this.sqs.has(url) ? json({ QueueUrl: url }) : absent();
     }
     const attributes = this.sqs.get(input.QueueUrl);
@@ -352,20 +508,25 @@ export class FakeCloud {
             ReceiveMessageWaitTimeSeconds: "0",
             MaximumMessageSize: "1048576",
             ...attributes,
-            QueueArn: `arn:aws:sqs:eu-west-2:123456789012:${input.QueueUrl.split("/").at(-1)}`,
+            QueueArn: `arn:aws:sqs:${region}:${this.account}:${input.QueueUrl.split("/").at(-1)}`,
           },
         });
       case "SetQueueAttributes":
         Object.assign(attributes, input.Attributes);
         return json({});
       case "DeleteQueue":
+        this.deletedQueueUrls.push(input.QueueUrl);
         this.sqs.delete(input.QueueUrl);
         return json({});
     }
     return undefined;
   }
 
-  #eventsCall(target: string, { Name: name }: any): Reply | undefined {
+  #eventsCall(
+    host: string,
+    target: string,
+    { Name: name }: any,
+  ): Reply | undefined {
     const known = this.buses.has(name);
     switch (target) {
       case "CreateEventBus":
@@ -381,7 +542,7 @@ export class FakeCloud {
         return known
           ? json({
               Name: name,
-              Arn: `arn:aws:events:eu-west-2:123456789012:event-bus/${name}`,
+              Arn: `arn:aws:events:${host.split(".")[1]}:${this.account}:event-bus/${name}`,
             })
           : awsError(
               "ResourceNotFoundException",
@@ -409,6 +570,9 @@ export class FakeCloud {
     if (parts[0] === "workers") {
       return this.#workerCall(method, parts.slice(1), query, input);
     }
+    if (path === "/workflows" && method === "GET") {
+      return result([...this.workflows.keys()].map((name) => ({ name })));
+    }
     if (parts[0] === "workflows" && parts[1]) {
       const name = parts[1];
       if (method === "PUT") {
@@ -421,9 +585,21 @@ export class FakeCloud {
           );
         }
         // The workflow keeps running this version until the next PUT.
-        this.workflows.set(name, { ...input, scriptVersion: version.id });
+        const old = this.workflows.get(name);
+        const id = old?.id ?? `flow-${++this.#ids}`;
+        const versions = [
+          { id: `revision-${++this.#ids}` },
+          ...(old?.versions ?? []),
+        ];
+        this.workflows.set(name, {
+          ...input,
+          id,
+          versions,
+          scriptVersion: version.id,
+        });
         return result({
           name,
+          id,
           script_name: input.script_name,
           class_name: input.class_name,
         });
@@ -441,9 +617,11 @@ export class FakeCloud {
         return result({ status: "ok", success: true });
       }
       if (method === "GET") {
+        if (parts[2] === "versions") return result(flow.versions);
         const { script_name, class_name, schedules } = flow;
         return result({
           name,
+          id: flow.id,
           script_name,
           class_name,
           schedules: schedules?.length
@@ -501,6 +679,16 @@ export class FakeCloud {
         return { status: 204, body: "" };
       }
     }
+    if (parts[0] === "tokens") {
+      return this.#tokenCall(method, parts.slice(1), input);
+    }
+    if (path === "/d1/database" && method === "GET") {
+      return result(
+        [...this.databases.values()].filter((db) =>
+          db.name.includes(query.get("name") ?? ""),
+        ),
+      );
+    }
     if (path.startsWith("/d1/database")) {
       return this.#databaseCall(method, parts[2], input);
     }
@@ -550,6 +738,29 @@ export class FakeCloud {
     query: URLSearchParams,
     input: any,
   ): Reply | undefined {
+    if (api === "scripts" && !name && method === "GET") {
+      return result([...this.workers.keys()].map((id) => ({ id })));
+    }
+    if (
+      api === "durable_objects" &&
+      name === "namespaces" &&
+      method === "GET"
+    ) {
+      return result(
+        [...this.workers.values()].flatMap((worker) =>
+          (worker.version?.bindings ?? [])
+            .filter((b) => b.type === "durable_object_namespace")
+            .map((b) => ({
+              id: b.namespace_id,
+              script: worker.name,
+              class: b.class_name,
+            })),
+        ),
+      );
+    }
+    if (api === "subdomain" && method === "GET") {
+      return result({ subdomain: "team" });
+    }
     if (api === "tails" && name === "by-consumer" && method === "GET") {
       return result([]);
     }
@@ -561,8 +772,13 @@ export class FakeCloud {
           `A Worker with the name '${input.name}' already exists. Choose a different name.`,
         );
       }
-      this.workers.set(input.name, input);
-      return result(input);
+      const id = `worker-${++this.#ids}`;
+      this.workers.set(input.name, {
+        id,
+        subdomain: { enabled: false, previews_enabled: true },
+        ...input,
+      });
+      return result({ ...input, id });
     }
     if (!name) return undefined;
     const worker = this.workers.get(name);
@@ -582,7 +798,21 @@ export class FakeCloud {
       });
     }
     if (api === "workers" && part === "versions") {
-      if (method === "GET" && id && id === version?.id) return result(version);
+      // A new deployment leaves the older versions addressable. Code is
+      // returned only when the caller asks for the modules.
+      const history = this.versions.get(name) ?? [];
+      if (method === "GET" && !id) {
+        return result(history.map(({ id }) => ({ id })));
+      }
+      if (method === "GET" && id) {
+        const found = history.find((item) => item.id === id);
+        return found
+          ? publicVersion(
+              found,
+              query.get("include")?.split(",").includes("modules"),
+            )
+          : cloudflareError(404, 10071, "Version not found");
+      }
       if (method === "POST" && !id && query.get("deploy") === "true") {
         for (const binding of input.bindings) {
           if (
@@ -608,8 +838,31 @@ export class FakeCloud {
             );
           }
         }
+        const secrets = new Map<string, string>();
+        for (const binding of input.bindings) {
+          if (
+            binding.type === "durable_object_namespace" &&
+            !binding.script_name
+          ) {
+            binding.namespace_id = `ns-${binding.class_name}`;
+          }
+          if (binding.type !== "secret_text" && binding.type !== "inherit") {
+            continue;
+          }
+          const value =
+            binding.type === "inherit"
+              ? this.workerSecrets.get(binding.version_id)?.get(binding.name)
+              : binding.text;
+          if (!value) return cloudflareError(400, 10021, "Invalid secret");
+          secrets.set(binding.name, value);
+          binding.type = "secret_text";
+          binding.text = value;
+          delete binding.version_id;
+        }
         worker.version = { ...input, id: `version-${++this.#ids}` };
-        return result(worker.version);
+        this.versions.set(name, [worker.version!, ...history]);
+        this.workerSecrets.set(worker.version!.id, secrets);
+        return publicVersion(worker.version!);
       }
     }
     const incoming = [...this.workers.values()]
@@ -647,10 +900,48 @@ export class FakeCloud {
           `Cannot delete service '${name}' because it is still referenced by service bindings in Workers '${incoming.map((w) => w.service).join(", ")}'. Please remove bindings pointing to it and try again.`,
         );
       }
+      for (const item of this.versions.get(name) ?? []) {
+        this.workerSecrets.delete(item.id);
+      }
+      this.versions.delete(name);
       this.workers.delete(name);
       return json({ success: true });
     }
     return undefined;
+  }
+
+  #tokenCall(
+    method: string,
+    [id, part]: string[],
+    input: any,
+  ): Reply | undefined {
+    if (id === "permission_groups") {
+      return result([
+        {
+          id: "queues-read",
+          name: "Queues Read",
+          scopes: ["com.cloudflare.api.account"],
+          is_selectable: true,
+        },
+      ]);
+    }
+    const issue = () => `token-value-${++this.#ids}`;
+    if (!id) {
+      const created = `token-${++this.#ids}`;
+      const token = { ...input, value: issue() };
+      this.tokens.set(created, token);
+      return result({ ...token, id: created });
+    }
+    const token = this.tokens.get(id);
+    if (!token) return cloudflareError(404, 1003, "Token not found");
+    if (method === "PUT" && part === "value") {
+      token.value = issue();
+      return result(token.value);
+    }
+    if (method === "PUT") Object.assign(token, input);
+    if (method === "DELETE") this.tokens.delete(id);
+    const { value, ...shown } = token;
+    return result({ ...shown, id });
   }
 
   #databaseCall(
@@ -713,7 +1004,10 @@ export class FakeCloud {
       list().some((item) => item.title === title && item.id !== id);
     if (!id) {
       if (method === "GET") return result(list());
-      const { title } = JSON.parse(body.toString());
+      const title = JSON.parse(body.toString())?.title;
+      if (typeof title !== "string" || !title.trim()) {
+        return cloudflareError(400, 10000, "Missing namespace title");
+      }
       if (taken(title)) {
         return cloudflareError(
           400,
@@ -836,7 +1130,10 @@ export class FakeCloud {
       },
     };
     this.consumers.set(queueId, consumer);
-    return result(consumer);
+    // Blueprint observations T5 and T6 distinguish the write response
+    // from GET. PUT echoes even a script change that did not take effect.
+    const { script, ...stored } = consumer;
+    return result({ ...stored, script_name: input.script_name });
   }
 
   #queueCall(
@@ -855,6 +1152,11 @@ export class FakeCloud {
         ...settings,
       },
     });
+    if (!id && method === "POST") {
+      if (typeof input?.queue_name !== "string" || !input.queue_name.trim()) {
+        return cloudflareError(400, 10000, "Missing queue name");
+      }
+    }
     const taken = [...this.queues].some(
       ([other, { queue_name }]) =>
         other !== id && queue_name === input.queue_name,
@@ -863,7 +1165,11 @@ export class FakeCloud {
       if (method === "GET") {
         return result(
           [...this.queues]
-            .filter(([, q]) => q.queue_name === query.get("name"))
+            .filter(
+              ([, q]) =>
+                !query.has("name") ||
+                query.getAll("name").includes(q.queue_name),
+            )
             .map(([id, q]) => show(id, q)),
         );
       }
@@ -912,6 +1218,9 @@ export class FakeCloud {
     input: any,
   ): Reply | undefined {
     if (!name) {
+      if (typeof input?.name !== "string" || !input.name.trim()) {
+        return cloudflareError(400, 10000, "Missing bucket name");
+      }
       if (this.buckets.has(input.name)) {
         return cloudflareError(
           409,

@@ -32,7 +32,7 @@ test "parallel workers keep to the order of the dependencies" (seed: u64, mut t:
 test "parallel workers leave the current value of a token with every consumer" (seed: u64, mut t: std.Tape) {
     provide { ParallelSimulation } {
         Lab.put(World { latency: 50, drawn: seed })
-        let app = with_token(mut t, drawn_app(mut t, 5))
+        let app = with_tokens(mut t, drawn_app(mut t, 5), false)
         let next = change_takers(mut t, drawn_change(mut t, app))
         let workers = 2 + t.pick(3)
         t.show("app", drawn_text(app))
@@ -67,6 +67,17 @@ test "workers that need a new value at the same time all get the last one" (seed
         t.show("calls", std.text.join(Lab.world().calls, ", "))
         assert end == ""
         assert Lab.world().calls.filter({ call => call == "rotate token" }).len() == 1
+    }
+}
+
+test "parallel consumers receive the new value of each shared token" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 50, drawn: seed })
+        let app = shared_tokens()
+        assert deploy_at_once(app, 3) == ""
+        app[2].path = 1
+        assert deploy_at_once(app, 3) == ""
+        assert differences(Lab.world(), app).is_empty()
     }
 }
 
@@ -129,4 +140,251 @@ test "a deploy that lost its lease starts nothing new" (seed: u64, mut t: std.Ta
         assert damage(app, failure) == ""
         assert deploy_at_once(app, workers) == ""
     }
+}
+
+priv fn queue_tags_resource(id: str, queue: str, target: std.json.Value) -> notation.Resource {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("AccountId", notation.value("acct"))
+    params.insert("QueueId", target.clone())
+    notation.Resource {
+        id: id.clone(),
+        kind: "cloudflare/queues/QueueTags",
+        params,
+        depends_on: if queue.is_empty() { [] } else { [queue.clone()] },
+    }
+}
+
+priv fn queue_record(id: str, queue_id: str) -> Record {
+    let output: Map<str, std.json.Value> = Map.new()
+    output.insert("QueueId", notation.value(queue_id))
+    Record {
+        id: id.clone(),
+        kind: "cloudflare/queues/Queue",
+        provider: "@notation/cloudflare/resources",
+        group: .None,
+        config: Map.new(),
+        params: Map.new(),
+        output,
+    }
+}
+
+priv fn tags_record(id: str, queue_id: str) -> Record {
+    let params: Map<str, std.json.Value> = Map.new()
+    params.insert("QueueId", notation.value(queue_id))
+    Record {
+        id: id.clone(),
+        kind: "cloudflare/queues/QueueTags",
+        provider: "@notation/cloudflare/resources",
+        group: .None,
+        config: Map.new(),
+        params,
+    }
+}
+
+priv fn job_index(jobs: Vec<Job>, name: str) -> u64 {
+    jobs.find_index({ j => j.id == name }) ?? 999
+}
+
+test "SettingChanges runs tags for distinct queues in parallel and serializes shared targets" {
+    provide { Cloud.Fake } {
+        let q0 = notation.Resource { id: "q0", kind: "cloudflare/queues/Queue", params: Map.new() }
+        let q1 = notation.Resource { id: "q1", kind: "cloudflare/queues/Queue", params: Map.new() }
+        let t0 = queue_tags_resource("t0", "q0", notation.value(notation.output("q0", "QueueId")))
+        let t1 = queue_tags_resource("t1", "q1", notation.value(notation.output("q1", "QueueId")))
+        let t0_dup = queue_tags_resource("t0-dup", "q0", notation.value(notation.output("q0", "QueueId")))
+        let t_lit = queue_tags_resource("t-lit", "", notation.value("uuid-0"))
+        let wanted = notation.Manifest { app: "app", stage: "dev", resources: [q0, q1, t0, t1, t0_dup, t_lit] }
+        let units = deploy_units(wanted)?
+
+        // Until the IDs are assigned, either reference could match the literal.
+        let fresh = apply_jobs(units, wanted, [], Map.new())?
+        assert !fresh[job_index(fresh, "t1")].after.contains(job_index(fresh, "t0"))
+        assert fresh[job_index(fresh, "t0-dup")].after.contains(job_index(fresh, "t0"))
+        assert fresh[job_index(fresh, "t0")].after.contains(job_index(fresh, "t-lit"))
+        assert fresh[job_index(fresh, "t1")].after.contains(job_index(fresh, "t-lit"))
+
+        // The recorded IDs rule out a conflict between t1 and the literal.
+        let records: Vec<Record> = [
+            queue_record("q0", "uuid-0"),
+            queue_record("q1", "uuid-1"),
+            tags_record("t0", "uuid-0"),
+            tags_record("t1", "uuid-1"),
+        ]
+        let steady = apply_jobs(units, wanted, records, Map.new())?
+        assert !steady[job_index(steady, "t1")].after.contains(job_index(steady, "t0"))
+        assert steady[job_index(steady, "t0-dup")].after.contains(job_index(steady, "t0"))
+        assert steady[job_index(steady, "t0")].after.contains(job_index(steady, "t-lit"))
+        assert !steady[job_index(steady, "t1")].after.contains(job_index(steady, "t-lit"))
+
+        let aliases = apply_jobs(units, wanted, [queue_record("q0", "shared"), queue_record("q1", "shared")], Map.new())?
+        assert aliases[job_index(aliases, "t1")].after.contains(job_index(aliases, "t0"))
+    }
+}
+
+priv struct ReadTracker {
+    priv refuse: bool = false
+    priv busy: u64 = 0
+    priv busiest: u64 = 0
+    priv ids: Vec<str> = []
+}
+
+priv fn release_tracker(move tracker: std.sync.Shared<std.sync.Mutex<ReadTracker>>) {
+    std.sync.Shared.release_mutex(move tracker)
+}
+
+priv fn share_tracker(tracker: std.sync.Shared<std.sync.Mutex<ReadTracker>>) -> std.sync.Shared<std.sync.Mutex<ReadTracker>> {
+    tracker.share()
+}
+
+priv layer TrackedReadCloud(tracker: std.sync.Shared<std.sync.Mutex<ReadTracker>>): Cloud needs {
+    Cloud, std.sys.Clock
+} {
+    let shared: std.sync.Shared<std.sync.Mutex<ReadTracker>> = share_tracker(tracker)
+    defer release_tracker(move shared)
+
+    fn kind(kind: str, params: Map<str, std.json.Value>) -> Option<notation.Kind> { Cloud.kind(kind, params) }
+    fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { Cloud.derive(i)? }
+    fn create(i: notation.Instance) -> Created fails { notation.Fault } { Cloud.create(i)? }
+    fn rotate(i: notation.Instance, name: str) -> notation.Secret fails { notation.Fault } { Cloud.rotate(i, name)? }
+    fn find(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { Cloud.find(i)? }
+    fn update(i: notation.Instance, changed: Vec<str>, previous: Map<str, std.json.Value>) fails { notation.Fault } { Cloud.update(i, changed, previous)? }
+    fn delete(i: notation.Instance, dependents: Vec<notation.Dependent>, retired: bool) fails { notation.Fault } { Cloud.delete(i, dependents, retired)? }
+    fn output(i: notation.Instance, name: str) -> Option<std.json.Value> { Cloud.output(i, name) }
+
+    fn read(i: notation.Instance) -> Observation fails { notation.Fault } {
+        std.sync.Shared.with_mutex(shared) { mut t =>
+            t.busy += 1
+            if t.busy > t.busiest { t.busiest = t.busy }
+            t.ids.push(i.id.clone())
+        }
+        defer std.sync.Shared.with_mutex(shared) { mut t => t.busy -= 1 }
+        std.time.sleep(std.time.millis(if i.id == "r0" { 100 } else { 50 }))
+        if (std.sync.Shared.with_mutex(shared) { mut t => t.refuse }) {
+            fail .Refused("read refused")
+        }
+        Cloud.read(i)?
+    }
+}
+
+test "plan reports all failed reads in order and stops before the next batch" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 100, drawn: seed })
+        let app = separate(3)
+        assert deploy_at_once(app, 2) == ""
+        let tracker = std.sync.Shared.new_mutex(ReadTracker { refuse: true })
+        defer release_tracker(move tracker)
+        provide { TrackedReadCloud(tracker) } {
+            let message = try {
+                let _ = make_plan(State.records()?, code_of(app), DeployOptions { concurrency: 2 }, false)?
+                ""
+            } catch {
+                EngineError { message, .. } => message,
+                PlanError { message } => message,
+            }
+            assert message == "r0 failed: read refused\nr1 failed: read refused"
+        }
+        assert std.sync.Shared.with_mutex(tracker) { mut t => t.ids.len() } == 2
+    }
+}
+
+test "plan reads independent resources at the same time and waits for dependencies" (seed: u64, mut _t: std.Tape) {
+    provide { ParallelSimulation } {
+        Lab.put(World { latency: 100, drawn: seed })
+        let app = separate(6)
+        assert deploy_at_once(app, 3) == ""
+        let tracker = std.sync.Shared.new_mutex(ReadTracker {})
+        defer release_tracker(move tracker)
+        provide { TrackedReadCloud(tracker) } {
+            let plan = make_plan(State.records()?, code_of(app), DeployOptions { concurrency: 3 }, false)?
+            assert plan.nodes.len() == 6
+        }
+        let peak = std.sync.Shared.with_mutex(tracker) { mut t => t.busiest }
+        assert peak == 3
+
+        // When a parent is replaced, a dependent that uses its output is never read before
+        // the parent's decision settles, and parallel plan matches sequential plan.
+        Lab.put(World { latency: 100, drawn: seed })
+        let chain: Vec<Part> = [
+            part("parent", .Given, []),
+            part("child", .Given, [Use { id: "parent", taken: .Serial }]),
+            part("peer", .Given, []),
+        ]
+        assert deploy_at_once(chain, 2) == ""
+        chain[0].path = 1
+        let seq = make_plan(State.records()?, code_of(chain), DeployOptions { concurrency: 1 }, false)?
+        let chain_tracker = std.sync.Shared.new_mutex(ReadTracker {})
+        defer release_tracker(move chain_tracker)
+        let par = provide { TrackedReadCloud(chain_tracker) } {
+            make_plan(State.records()?, code_of(chain), DeployOptions { concurrency: 3 }, false)?
+        }
+        assert seq.nodes.len() == par.nodes.len()
+        for i in 0..seq.nodes.len() {
+            assert seq.nodes[i].id == par.nodes[i].id
+            assert seq.nodes[i].decision == par.nodes[i].decision
+        }
+        // Only unchanged `peer` is read; `parent` is replaced and `child` waits for `parent`.
+        let reads = std.sync.Shared.with_mutex(chain_tracker) { mut t => t.ids.clone() }
+        assert reads.contains("peer") && !reads.contains("parent")
+    }
+}
+
+@derive(Copy)
+priv struct SubdomainCounter {
+    priv calls: u64 = 0
+    priv fail_first: bool = true
+}
+
+priv fn share_sub_counter(
+    c: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>,
+) -> std.sync.Shared<std.sync.Mutex<SubdomainCounter>> {
+    c.share()
+}
+
+priv fn drop_sub_counter(move c: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>) {
+    std.sync.Shared.release_mutex(move c)
+}
+
+priv layer CountingCfClient(counter: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>): notation.cloudflare.Client {
+    let shared: std.sync.Shared<std.sync.Mutex<SubdomainCounter>> = share_sub_counter(counter)
+    defer drop_sub_counter(move shared)
+
+    fn wait(_ms: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn send(_call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+        let should_fail = std.sync.Shared.with_mutex(shared) { mut c =>
+            c.calls += 1
+            let was = c.fail_first
+            c.fail_first = false
+            was
+        }
+        if should_fail {
+            return notation.cloudflare.Answer { status: 403, body: r#"{"success":false,"errors":[{"code":10000,"message":"denied"}]}"# }
+        }
+        notation.cloudflare.Answer { status: 200, body: r#"{"success":true,"result":{"subdomain":"team"}}"# }
+    }
+}
+
+test "only successful account lookups are shared within a command" {
+    let counter = std.sync.Shared.new_mutex(SubdomainCounter {})
+    defer drop_sub_counter(move counter)
+    let call = notation.cloudflare.Call { path: "/accounts/a/workers/subdomain" }
+    provide { CountingCfClient(counter), std.tasks.Tasks.Deterministic } {
+        provide { CachedSubdomain } {
+            assert notation.cloudflare.Client.send(call)?.status == 403
+            let (a, b) = all { notation.cloudflare.Client.send(call)?, notation.cloudflare.Client.send(call)? }
+            assert a.status == 200 && b.status == 200
+            assert notation.cloudflare.Client.send(call)?.status == 200
+            assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 2
+            let other = notation.cloudflare.Call { path: "/accounts/b/workers/subdomain" }
+            let _ = notation.cloudflare.Client.send(other)?
+            // A script named "workers" gives the same path suffix.
+            let script = notation.cloudflare.Call { path: "/accounts/a/workers/scripts/workers/subdomain" }
+            let _ = notation.cloudflare.Client.send(script)?
+            let _ = notation.cloudflare.Client.send(script)?
+        }
+        provide { CachedSubdomain } {
+            let _ = notation.cloudflare.Client.send(call)?
+        }
+    }
+    assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 6
 }

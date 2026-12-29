@@ -1,4 +1,3 @@
-import type { RunReporter } from "../run";
 import type { NodeOutcome } from "./graph";
 import type {
   EmitStep,
@@ -7,6 +6,7 @@ import type {
 } from "../events";
 import type { StepRunner } from "../operations";
 import type { DurableStep } from "./sdk";
+import type { OutcomeReporter } from "./types";
 
 /**
  * The operation seam (`StepRunner`) plus the store handle, which only the
@@ -82,7 +82,7 @@ export function durableEmitter(
  * checkpoint even if a second node also fails. */
 export async function* reportOutcome(
   step: DurableStep,
-  reporter: RunReporter,
+  reporter: OutcomeReporter,
   phase: "apply" | "delete",
   id: string,
   outcome: NodeOutcome,

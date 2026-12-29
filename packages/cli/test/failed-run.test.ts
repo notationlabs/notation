@@ -18,9 +18,12 @@ vi.mock("@notation/core", async (importOriginal) => ({
     accounts: [],
   }),
 }));
+const deployStateStore = vi.hoisted(() => vi.fn());
+vi.mock("../src/state", () => ({ deployStateStore }));
 vi.mock("../src/compile", () => ({ compile: vi.fn(async () => undefined) }));
 
 const { deploy } = await import("../src/deploy");
+const { CliError } = await import("../src/cli-error");
 const { runWithErrorHandling } = await import("../src/run-with-error-handling");
 
 const failed = {
@@ -34,7 +37,11 @@ const failed = {
 };
 
 /** Runs a deploy that sends `events` and then fails. */
-async function deployFailing(events: object[]) {
+async function deployFailing(
+  events: object[],
+  state?: Deployment["state"],
+  error: Error = new Error("The run failed"),
+) {
   deployApp.mockImplementation(async ({ emit }) => {
     for (const event of events) emit(event);
     emit({
@@ -42,14 +49,20 @@ async function deployFailing(events: object[]) {
       status: "failed",
       durationMs: 400,
     });
-    throw new Error("The run failed");
+    throw error;
   });
   const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const exitCode = await runWithErrorHandling(
     () =>
       deploy(
-        { app: "orders", stage: "dev", entryPoint: "infra.ts", files: {} },
+        {
+          app: "orders",
+          stage: "dev",
+          entryPoint: "infra.ts",
+          files: {},
+          state,
+        },
         { logger },
       ),
     { logger, command: "deploy" },
@@ -84,3 +97,45 @@ it("prints the error of a run that fails before it changes a resource", async ()
   expect(stdout).not.toContain("Failed to deploy");
   expect(stderr).toContain("✗ Error: The run failed");
 });
+
+it("says that nothing was changed if the run stopped before its first change", async () => {
+  const started = { event: "reconciler.run.started", total: 1 };
+  const change = {
+    event: "reconciler.operation.lifecycle",
+    resourceId: failed.resourceId,
+    resourceType: failed.resourceType,
+    operation: "create",
+    status: "start",
+  };
+  const stopped = await deployFailing([started]);
+  expect(stopped.exitCode).toBe(2);
+  expect(stopped.stderr).toContain("Nothing was changed");
+  expect((await deployFailing([started, change])).exitCode).toBe(1);
+});
+
+it.each([true, false])(
+  "says that the deploy created the state store before it stopped: %s",
+  async (changed) => {
+    const store = { name: "orders-state", declare: vi.fn() };
+    deployStateStore.mockResolvedValue({
+      changed,
+      runtime: { close: vi.fn() },
+    });
+    const started = { event: "reconciler.run.started", total: 1 };
+    for (const error of [
+      new Error("The run failed"),
+      new CliError("Stopped", { details: ["Nothing was changed"] }),
+    ]) {
+      const { exitCode, stderr } = await deployFailing(
+        [started],
+        store as never,
+        error,
+      );
+      expect(exitCode).toBe(changed ? 1 : 2);
+      expect(stderr.includes("Nothing was changed")).toBe(!changed);
+      expect(stderr.includes("created the state store orders-state")).toBe(
+        changed,
+      );
+    }
+  },
+);

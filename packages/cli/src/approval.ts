@@ -31,6 +31,8 @@ type ApprovalOptions = {
   /** The command with the user's flags, to which `--approve` is added. */
   command: string;
   overrides?: Overrides;
+  /** The AWS account and region that the user confirmed. */
+  confirmTarget?: string;
   runtime?: Parameters<typeof reviewApp>[0]["runtime"];
 };
 
@@ -50,6 +52,7 @@ export async function getApproval(
     reviewApp({
       deployment: app,
       overrides: opts.overrides,
+      confirmTarget: opts.confirmTarget,
       runtime: opts.runtime,
       // The run sends the same warnings again.
       emit: () => {},
