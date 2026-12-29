@@ -9,6 +9,10 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/flagship/flag";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { flagship } from "src/api/flagship";
+import {
+  FlagshipApp,
+  type FlagshipAppInstance,
+} from "src/resources/flagship/flagship-app";
 
 export type FlagshipFlagKey = {
   AccountId: string;
@@ -52,10 +56,13 @@ export type FlagshipFlagSchema = {
   ReadResult: FlagshipFlagReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type FlagshipFlagDependencies = {
+  app: FlagshipAppInstance;
+};
+
 // TODO: A flag has no identifier but its key, which is unique in its app and
 //   case-sensitive.
-// TODO: depend on cloudflare/flagship/app, which has no resource in the package
-//   yet.
 // TODO: rules[].conditions[].attribute: optional, since the validator can't
 //   check that it is required when rules[].conditions[].logical_operator is
 //   unset.
@@ -73,10 +80,11 @@ const flagshipFlag = resource<FlagshipFlagSchema>({
   provider: "@notation/cloudflare/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // Deleting an app deletes its flags and their changelogs.
+  blocksDeleteOf: [FlagshipApp.type],
 });
 
 const flagshipFlagItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the app. It is a path parameter of every call. */
   AccountId: {
     propertyType: "param",
@@ -87,7 +95,6 @@ const flagshipFlagItems = {
   },
   // TODO: when the cloudflare/flagship/app doesn't exist, Cloudflare refuses
   //   the call with status 404 not found.
-  // TODO: derive AppId, or leave it a param that the user sets.
   /** The app that holds the flag. It is a path parameter of every call. */
   AppId: {
     propertyType: "param",
@@ -642,6 +649,11 @@ export const FlagshipFlag = flagshipFlag
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<FlagshipFlagDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.app.output.AccountId,
+    AppId: deps.app.output.AppId,
+  }));
 
 export type FlagshipFlagInstance = InstanceType<typeof FlagshipFlag>;

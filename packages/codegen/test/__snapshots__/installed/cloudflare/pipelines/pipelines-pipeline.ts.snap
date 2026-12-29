@@ -9,6 +9,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/pipelines/pipeline";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { pipelines } from "src/api/pipelines";
+import type { PipelinesStreamInstance } from "src/resources/pipelines/pipelines-stream";
 
 export type PipelinesPipelineKey = {
   AccountId: string;
@@ -39,10 +40,13 @@ export type PipelinesPipelineSchema = {
   ReadResult: PipelinesPipelineReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type PipelinesPipelineDependencies = {
+  stream: PipelinesStreamInstance;
+};
+
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns PipelineId.
-// TODO: depend on cloudflare/pipelines/stream, which has no resource in the
-//   package yet.
 // TODO: depend on cloudflare/pipelines/sink, which has no resource in the
 //   package yet.
 const pipelinesPipeline = resource<PipelinesPipelineSchema>({
@@ -53,7 +57,6 @@ const pipelinesPipeline = resource<PipelinesPipelineSchema>({
 });
 
 const pipelinesPipelineItems = {
-  // TODO: derive AccountId, or leave it a param that the user sets.
   /** The account that owns the pipeline. */
   AccountId: {
     propertyType: "param",
@@ -315,6 +318,10 @@ export const PipelinesPipeline = pipelinesPipeline
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<PipelinesPipelineDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.stream.output.AccountId,
+  }));
 
 export type PipelinesPipelineInstance = InstanceType<typeof PipelinesPipeline>;
