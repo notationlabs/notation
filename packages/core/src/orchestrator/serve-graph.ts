@@ -14,6 +14,7 @@ import {
 } from "@notation/reconciler";
 import type { StateNode } from "@notation/state";
 import type { Deployment } from "src/config/deployment";
+import { customClasses, type CustomClass } from "./custom-classes";
 import { getResourceGraph } from "./graph";
 import { serveRequests, type Channel } from "./line-protocol";
 import { providerSession, type ProviderRequest } from "./serve-providers";
@@ -35,6 +36,8 @@ export type GraphManifest = {
     dependsOn: string[];
     fixedDependencies: string[];
     stateTarget: boolean;
+    /** Only in a session with providers. See `customClasses`. */
+    customClass?: CustomClass;
   }[];
 };
 
@@ -102,6 +105,8 @@ export async function graphSession(
   const { resources } = await getResourceGraph(declare ?? entryPoint, scope, {
     mode: state === false ? "stateless" : "stateful",
   });
+  const custom =
+    providers && state !== false ? await customClasses(resources) : undefined;
   const manifest: GraphManifest = {
     app,
     stage,
@@ -126,6 +131,7 @@ export async function graphSession(
         .getDependencies()
         .map(({ id }) => id)
         .sort(),
+      ...(custom?.has(resource) && { customClass: custom.get(resource) }),
     })),
   };
   const provider =

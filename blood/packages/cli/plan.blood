@@ -620,6 +620,7 @@ pub fn make_plan(
     let deployment = "${wanted.app}:${wanted.stage}"
     Cloud.prepare(records)?
     check_records(records)?
+    check_record_classes(records, wanted)?
     let evaluation = snapshot(wanted, records, false)?
     check_overrides(options, deployment, records, wanted, applying)?
     if !applying {

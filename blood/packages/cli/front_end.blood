@@ -103,12 +103,21 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
     }
 }
 
+/// What the engine will ask the app for.
+@derive(Copy, Eq)
+pub enum AppSession {
+    /// The declarations, for a command that doesn't use provider classes.
+    Graph
+    Plan
+    Apply
+}
+
 const NOTATION_JS: str = "node_modules/.bin/notation"
 
 /// An app in TypeScript. Its params can come from any function, so the app keeps
 /// running, and works them out when the engine asks.
-pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, deploy: bool): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
-    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, deploy)?
+pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move config: str, session: AppSession): FrontEnd, Provider needs { std.sys.Process, Progress, std.sys.Fs } fails { EngineError } {
+    let program: std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> = open_program(stage, mode, config, session)?
     defer close_program(move program)
 
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
@@ -123,6 +132,7 @@ pub layer FrontEnd.TypeScript(move stage: Option<str>, mode: BuildMode, move con
         if graph.get_view("state").is_none() {
             fail EngineError { message: "The graph did not name a state store. Update the app's @notation/cli package." }
         }
+        check_classes(graph)?
         std.json.decode<notation.Manifest>(line) catch {
             std.json.Bad { .. } => fail EngineError { message: "$NOTATION_JS did not print a graph" },
         }
@@ -295,11 +305,13 @@ priv fn question_for(resource: notation.Resource, known: Map<str, notation.Insta
 }
 
 priv fn open_program(
-    stage: Option<str>, mode: BuildMode, config: str, deploy: bool,
+    stage: Option<str>, mode: BuildMode, config: str, session: AppSession,
 ) -> std.sync.Shared<std.sync.Mutex<std.sys.IoChild>> needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    let args = graph_args(stage, mode, config, deploy)
-    args.push("--providers")
-    args.push(if deploy { "apply" } else { "plan" })
+    let args = graph_args(stage, mode, config, session == .Apply)
+    if session != .Graph {
+        args.push("--providers")
+        args.push(if session == .Apply { "apply" } else { "plan" })
+    }
     start_program(NOTATION_JS, move args)?
 }
 

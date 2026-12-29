@@ -517,6 +517,14 @@ priv fn Request.build_mode(request: Request) -> BuildMode {
     }
 }
 
+priv fn Request.session(request: Request) -> AppSession {
+    match request.command {
+        .Deploy | .Destroy => .Apply,
+        .Plan => .Plan,
+        _ => .Graph,
+    }
+}
+
 // Check the selected tools before watch starts waiting for edits. An edit
 // cannot put Node.js on the watcher's PATH.
 priv fn blood_declarations(request: Request) -> notation.Manifest needs {
@@ -616,7 +624,7 @@ priv fn start(request: Request) needs {
         provide {
             notation.Lock.Unused, notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
             Cloud.Live(notation.cloudflare.container_image.docker_paths()),
-            FrontEnd.TypeScript(move stage, mode, move config, request.command is .Deploy | .Destroy),
+            FrontEnd.TypeScript(move stage, mode, move config, request.session()),
         } {
             once(request, declared()?, true)?
         }

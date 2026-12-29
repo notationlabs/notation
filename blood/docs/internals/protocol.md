@@ -71,6 +71,8 @@ priv struct GraphRequest {
 | `state access` | Sends a TypeScript project’s address and token through a pipe. Refuses terminal output |
 | `dashboard --blood-state` | Serves the local state dashboard UI and SSE stream |
 
+With `--providers`, a resource in the graph has a `customClass` if its type is built in and its class changes a member that an engine uses. `customClasses()` in `packages/core/src/orchestrator/custom-classes.ts` finds them, and `check_classes()` in `custom_classes.blood` refuses the app.
+
 When sending a Blood manifest to the TypeScript engine via `run_typescript()` in `typescript.blood`, the CLI writes `provider_graph(wanted)` to `stdin` and inherits both `stdout` and `stderr`. For a deploy that includes a ZIP it also passes `--blood-cli` so the TypeScript engine can invoke the [Blood packager](./bundle-cache.md#deterministic-archives-and-file-resources).
 
 ## Diagram export

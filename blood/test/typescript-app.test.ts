@@ -1,0 +1,161 @@
+import { describe, expect, test } from "vitest";
+import { Orders, type Engine } from "./helpers/orders";
+
+const decisions = (nodes: { id: string; decision: string }[]) =>
+  Object.fromEntries(
+    nodes
+      .filter(({ decision }) => decision !== "noop")
+      .map(({ id, decision }) => [id, decision]),
+  );
+
+describe.concurrent.each<Engine>(["blood", "typescript"])(
+  "orders on %s",
+  (engine) => {
+    const other = engine === "blood" ? "typescript" : "blood";
+
+    test("deploys, changes and destroys the app, and the other engine agrees", async () => {
+      await using orders = await Orders.create();
+      const { billing, project } = orders;
+
+      const first = await orders.plan(engine);
+      expect(first.every(({ decision }) => decision === "create")).toBe(true);
+      await orders.ok(engine, "deploy");
+
+      const records = project.records();
+      const output = (id: string) => records.find((r) => r.id === id)!.output;
+      expect(records.map(({ id }) => id).sort()).toEqual(
+        first.map(({ id }) => id).sort(),
+      );
+      expect(records.find(({ id }) => id === "settings")!.params.Value).toEqual(
+        {
+          prices: output("store:prices").NamespaceId,
+          receipts: output("store:receipts").NamespaceId,
+        },
+      );
+      expect(output("account").archive).toBe(
+        output("store:receipts").NamespaceId,
+      );
+      const [worker] = [...project.cloud.workers.values()];
+      expect([
+        ...project.cloud.workerSecrets.get(worker!.version!.id)!.values(),
+      ]).toEqual(["sk-billing"]);
+      expect(output("subscription:team").planId).toBe(output("plan:team").id);
+      expect(billing.items.size).toBe(13);
+      expect(decisions(await orders.plan(engine))).toEqual({});
+      expect(decisions(await orders.plan(other))).toEqual({});
+
+      await orders.edit("infra/billing.ts", "seats: 5", "seats: 6");
+      await orders.edit("infra/billing.ts", '"partner"', '"reseller"');
+      const changed = {
+        "plan:partner": "delete-orphan",
+        "subscription:partner": "delete-orphan",
+        "plan:reseller": "create",
+        "subscription:reseller": "create",
+        ...Object.fromEntries(
+          ["free", "starter", "team", "business", "enterprise"].map((name) => [
+            `subscription:${name}`,
+            "update",
+          ]),
+        ),
+      };
+      expect(decisions(await orders.plan(engine))).toEqual(changed);
+      expect(decisions(await orders.plan(other))).toEqual(changed);
+      await orders.ok(engine, "deploy");
+      expect(decisions(await orders.plan(other))).toEqual({});
+
+      // A class of the app refuses the delete.
+      await orders.edit("infra/billing.ts", '"enterprise", ', "");
+      const before = [...billing.items.keys()];
+      const refused = await orders.run(engine, ["deploy"]);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr + refused.stdout).toContain(
+        "Customers still use the enterprise plan",
+      );
+      expect([...billing.items.keys()]).toEqual(before);
+
+      await orders.ok(engine, "destroy");
+      expect(project.records()).toEqual([]);
+      expect(billing.items.size).toBe(0);
+      expect(project.cloud.inventory()).toEqual([]);
+      expect(project.cloud.unknown).toEqual([]);
+    });
+  },
+);
+
+describe.concurrent("a class that changes a built-in type", () => {
+  const custom = `class Mail extends queues.Queue {
+  get rejectChange() {
+    return () => "Mail is never renamed";
+  }
+}
+export const mail = new Mail(`;
+
+  test("stops the Blood engine before it changes or reads anything", async () => {
+    await using orders = await Orders.create();
+    const { billing, project } = orders;
+    await orders.edit(
+      "infra/messages.ts",
+      "export const mail = new queues.Queue(",
+      custom,
+    );
+    await orders.ok("typescript", "deploy");
+    await orders.edit("infra/messages.ts", "orders-mail", "orders-post");
+    const records = project.records();
+    project.cloud.resetRequests();
+    billing.reset();
+
+    for (const command of ["plan", "deploy", "destroy"]) {
+      const { code, stderr } = await orders.run("blood", [command]);
+      expect(code).toBe(1);
+      expect(stderr).toContain(
+        "mail: the class Mail changes rejectChange of the built-in type cloudflare/queues/Queue",
+      );
+      expect(stderr).toContain("messages.ts:");
+      expect(stderr).toContain("--engine typescript");
+    }
+    expect(project.records()).toEqual(records);
+    expect(project.cloud.requests).toEqual([]);
+    expect(billing.requests).toEqual([]);
+
+    // The way out that the message gives.
+    const kept = await orders.run("typescript", ["deploy"]);
+    expect(kept.code).toBe(1);
+    expect(kept.stderr + kept.stdout).toContain("Mail is never renamed");
+  });
+
+  test("stops the Blood engine for a class made with the same type", async () => {
+    await using orders = await Orders.create();
+    await orders.edit(
+      "billing/resources.js",
+      'type: "acme/billing/Plan"',
+      'type: "cloudflare/kv/KVNamespace"',
+    );
+    const { code, stderr } = await orders.run("blood", ["deploy"]);
+    expect(code).toBe(1);
+    expect(stderr).toContain(
+      "plan:free has the type cloudflare/kv/KVNamespace, but doesn't extend the class in the installed package",
+    );
+    expect(orders.project.cloud.requests).toEqual([]);
+  });
+
+  test("stops a destroy after the class has left the code", async () => {
+    await using orders = await Orders.create();
+    const { project } = orders;
+    await orders.ok("blood", "deploy");
+    const mail = project.records().find(({ id }) => id === "mail")!;
+    project.setState("notation/resource-state", "orders%3Adev:mail", {
+      ...mail,
+      provider: "@acme/billing/resources",
+    });
+    await orders.edit("infra/main.ts", 'import "./messages.ts";\n', "");
+    project.cloud.resetRequests();
+    for (const command of ["plan", "deploy", "destroy"]) {
+      const { code, stderr } = await orders.run("blood", [command]);
+      expect(code).toBe(1);
+      expect(stderr).toContain(
+        "mail isn't in the code, and it was deployed with a class of @acme/billing/resources",
+      );
+    }
+    expect(project.cloud.requests.filter(({ writes }) => writes)).toEqual([]);
+  });
+});
