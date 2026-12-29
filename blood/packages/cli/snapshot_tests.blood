@@ -112,3 +112,37 @@ test "a state reference cannot use the output of an interrupted delete" {
         assert !reader.params.contains("Seen")
     }
 }
+
+test "direct readers cannot use a deleted parent's assigned key or immutable outputs" {
+    provide { Simulation } {
+        for shape in [Shape.Found, .Named, .Given] {
+            Lab.put(World {})
+            let app: Vec<Part> = [part("parent", shape, [])]
+            assert run_deploy(app) == ""
+            arm(.Some((2, .StopAfter)))
+            assert !run_deploy([]).is_empty()
+            arm(.None)
+            let records = State.records()?
+            assert records[0].pending_delete
+            let key = records[0].output.get_cloned(key_field(shape))
+            assert key.is_some()
+            app[0].size = 2
+            app.push(part("peer", .Given, []))
+            app.push(part("reader", .Given, [Use { id: "parent", taken: .Serial }]))
+            for drift in [true, false] {
+                let options = DeployOptions { detect_drift: drift, concurrency: 2 }
+                let plan = make_plan(records, code_of(app), options, false)?
+                let reader = plan.nodes[2].params
+                assert has_unknown(reader.get_cloned("Pinned") ?? .Null)
+                let links = reader.get_cloned("Links") ?? .Null
+                if shape == .Found {
+                    assert has_unknown(links)
+                } else {
+                    assert notation.items(links).get_cloned(0) == key
+                }
+            }
+            assert deploy_code(code_of(app), DeployOptions { detect_drift: false }) == ""
+            assert differences(Lab.world(), app).is_empty()
+        }
+    }
+}

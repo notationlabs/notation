@@ -16,6 +16,8 @@ import {
   keepsResource,
   type ResourceAction,
 } from "../plan";
+import type { ReplaceOrder } from "../events";
+import { isRequestedOnly, replaceOrder } from "../physical-names";
 import { loadUnit, planKnownParams } from "../planner";
 import { prefetchSources, type PrefetchedValues } from "../prefetch";
 import { readRecordedOutputs } from "../recorded-outputs";
@@ -41,14 +43,13 @@ export async function* deploy(
   assertDependenciesPresent(opts.resources);
   // A step, so that a redelivery does not run every resource's deriveParams
   // again.
-  yield* step.run("notation:validate", async () => {
+  const changes = yield* step.run("notation:validate", async () => {
     // Before `decideAction`, so that a wrong ID or hash fails with its own
     // message, not a class's refusal of the replace. Outside the hold, this
     // can fail with "not in state" while another deploy is in a delete-first
     // replace of the target. That is accepted.
     await checkOverrides(opts);
-    await validateKnownParams(opts);
-    return null;
+    return validateKnownParams(opts);
   });
   yield* withDeploymentHold(step, opts, async function* (step) {
     // Again inside the hold, so that a deploy that waited for another one
@@ -100,7 +101,7 @@ export async function* deploy(
     // `apply` throws when a resource failed or was blocked, and the cleanup
     // then does not run. A dependent that a failed apply did not move keeps
     // the retired instance that it still uses.
-    yield* apply(step, deployOpts);
+    yield* apply(step, deployOpts, changes);
     yield* cleanup(step, deployOpts);
   });
 }
@@ -140,7 +141,7 @@ async function checkOverrides(opts: DurableDeployOptions): Promise<void> {
  * replace that depends only on such params is not refused here. The decide
  * node checks it again with the values that the read returns.
  */
-async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
+async function validateKnownParams(opts: DurableDeployOptions) {
   const recordedOutputs = await readRecordedOutputs(opts.resources, opts.state);
   const records = new Map(
     (await opts.state.values()).map((node) => [node.id, node]),
@@ -150,7 +151,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   const renewed = new Map<string, readonly string[]>();
   // The resources that deploy creates, or creates again, as in plan. Their
   // outputs change, so a replace that takes one of them is not only possible.
-  const recreated = new Set<string>();
+  const recreated = new Map<string, "create" | ReplaceOrder>();
   const unobtainable: UnobtainableCredential[] = [];
   for (const unit of orderDeployUnits(opts.resources)) {
     const members = await loadUnit(unit, opts.state);
@@ -179,7 +180,14 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
         !afterRecreated &&
         "replaceFields" in action &&
         !action.replaceFields.some(({ known }) => known);
-      if (!keepsResource(decision) && !onlyPossible) recreated.add(resource.id);
+      if (!keepsResource(decision) && !onlyPossible) {
+        recreated.set(
+          resource.id,
+          action.decision === "replace"
+            ? replaceOrder(resource, isRequestedOnly(action.replaceFields))
+            : "create",
+        );
+      }
       renewed.set(
         resource.id,
         stateNode && !isCreatingRecord(stateNode) && keepsResource(decision)
@@ -221,6 +229,7 @@ async function validateKnownParams(opts: DurableDeployOptions): Promise<void> {
   )) {
     assertOrphanDeleteAllowed(registry, stateNode);
   }
+  return [...recreated];
 }
 
 /**

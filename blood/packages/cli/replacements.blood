@@ -271,6 +271,85 @@ priv fn check_cascade(
     check_namespace_loss(record, Map.new(), false)?
 }
 
+// A possible change to an unknown field does not justify loading a
+// secret that an update could inherit.
+priv fn replacement_ids(nodes: Vec<PlanNode>) -> (Vec<str>, Vec<str>) needs { Cloud } {
+    let replaced = [n.id.clone() for n in nodes if n.decision.replaces() && n.replace_fields.any({ f => f.known })]
+    for node in nodes {
+        if node.replaced_dependency is .Some(parent) && replaced.contains(parent) && !replaced.contains(node.id) {
+            replaced.push(node.id.clone())
+        }
+    }
+    let recreated = replaced.clone()
+    for node in nodes {
+        if (node.decision == .Create || node.decision == .DriftRecreate) && !is_source(node.kind) {
+            recreated.push(node.id.clone())
+        }
+    }
+    (move replaced, move recreated)
+}
+
+priv fn deferred_sources(wanted: notation.Manifest, recreated: Vec<str>) -> Vec<str> needs { Cloud } {
+    if recreated.is_empty() { return [] }
+    let edges = declared_edges(wanted)
+    [r.id.clone() for r in wanted.resources if !r.depends_on.is_empty() && is_source(r.kind)
+        && recreated.any({ other => reaches(edges, r.id, other) })]
+}
+
+// A revision can survive a missing value. Check every binding the new
+// instance needs, even when its old marker matches.
+priv fn check_binding(id: str, ref: Credential, source: notation.Instance) needs { Credentials } fails { EngineError } {
+    let marker = source.outputs.get_cloned(ref.name) ?? .Null
+    let _ = Credentials.load(marker) catch {
+        EngineError { message, stop } => fail EngineError {
+            message: "Cannot recreate $id. Could not load ${ref.id}.${ref.name}. $message", stop,
+        },
+    }
+}
+
+// While applying, the planner leaves source outputs unknown. Read the
+// desired sources before any jobs run, and again for a late cascade.
+priv fn check_replacement_sources(
+    wanted: notation.Manifest, records: Vec<Record>, evaluation: Evaluation,
+    consumers: Vec<str>, recreated: Vec<str>,
+) needs { Tools } fails { PlanError, EngineError } {
+    if consumers.is_empty() { return }
+    let sources = [r.clone() for r in wanted.resources if is_source(r.kind) && !evaluation.deferred_sources.contains(r.id)]
+    if sources.is_empty() { return }
+    let known: Map<str, notation.Instance> = Map.new()
+    for record in records {
+        if !recreated.contains(record.id) && record.last_operation != .Creating && record.category != "credential-source" {
+            known.insert(record.id.clone(), planning_instance(record))
+        }
+    }
+    let preview = Evaluation { apply: false, recorded_outputs: evaluation.recorded_outputs.clone() }
+    for id in consumers {
+        let consumer = declaration(wanted, id)?
+        if !sources.any({ s => consumer.depends_on.contains(s.id) }) { continue }
+        for source in sources {
+            if known.contains(source.id) || !consumer.depends_on.contains(source.id) { continue }
+            let params = FrontEnd.params(source, known, preview)?.params
+            if has_unknown(notation.value(params)) { continue }
+            let instance = notation.Instance {
+                id: source.id.clone(), kind: source.kind.clone(), params, outputs: Map.new(),
+            }
+            let change = read_source(wanted, instance, record_of(records, source.id), false) catch {
+                EngineError { message, stop } => fail EngineError {
+                    message: "Cannot recreate $id. Could not read ${source.id}. $message", stop,
+                },
+            }
+            instance.outputs = change.output
+            known.insert(source.id.clone(), move instance)
+        }
+        let params = FrontEnd.params(consumer, known, preview)?.params
+        for ref in tokens_needed(params, Map.new()) {
+            if known.get_view(ref.id) is .Some(source) && is_source(source.kind) {
+                check_binding(id, ref, source)?
+            }
+        }
+    }
+}
+
 /// Recheck the whole cascade before deleting anything. A drift read or a
 /// resolved output can turn a possible replacement into a certain one.
 priv fn delete_blockers(
@@ -317,6 +396,12 @@ priv fn delete_blockers(
         }
         check_cascade(record, kind, params, options)?
     }
+    let children = [b.id.clone() for b in cascade if !b.retired_only && in_code.contains(b.id)]
+    let recreated = children.clone()
+    recreated.push(root.id.clone())
+    preview.deferred_sources = evaluation.deferred_sources.clone()
+    preview.deferred_sources.append_move(deferred_sources(wanted, recreated))
+    check_replacement_sources(wanted, records, preview, children, recreated)?
     for blocker in cascade {
         let record = record_of(records, blocker.id) ?? fail PlanError { message: "Missing state for ${blocker.id}" }
         let reason: Removal = if blocker.retired_only { .Retired } else { .Dependent(root.id.clone()) }

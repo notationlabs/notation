@@ -34,6 +34,7 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../cycles";
+import type { ReplaceOrder } from "../events";
 import { readDriftOperation } from "../operations/operation.read";
 import { requestedIds } from "../overrides";
 import { keepsResource, recordedEdges } from "../plan";
@@ -56,6 +57,7 @@ import {
   withObtainedVersions,
   type Decided,
 } from "./reconcile";
+import { checkReplacementSources } from "./source";
 import { obtainCredentials } from "./credentials";
 import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
@@ -118,6 +120,7 @@ const done: ApplyOutcome = { status: "done" };
 export async function* apply(
   step: DurableStep,
   opts: DeployContext,
+  changes: [string, "create" | ReplaceOrder][],
 ): AsyncGenerator<any, void, any> {
   const units = orderDeployUnits(opts.resources);
   const registry = workflowRegistry(opts);
@@ -154,6 +157,26 @@ export async function* apply(
       (cascades.get(replaced!) ?? new Set()).add(resourceId),
     );
   }
+  const recreated = new Set<string>();
+  const consumers = new Set<string>();
+  for (const [id, order] of changes) {
+    recreated.add(id);
+    if (order !== "create") consumers.add(id);
+    if (order !== "delete-first") continue;
+    for (const child of cascades.get(id) ?? []) {
+      recreated.add(child);
+      consumers.add(child);
+    }
+  }
+  if (consumers.size) {
+    const sources = yield* checkReplacementSources(
+      scopeStep(step, "notation:replacement-sources"),
+      opts,
+      opts.resources.filter((r) => consumers.has(r.id)),
+      recreated,
+    );
+    opts = { ...opts, sources };
+  }
   const run = (node: ApplyGraphNode, results: ApplyOutcome[]) => {
     const earlier = node.after.map((edge, index) => ({
       ...edge,
@@ -180,6 +203,7 @@ export async function* apply(
           cascade: records.filter(({ id }) =>
             cascades.get(node.resourceId)?.has(id),
           ),
+          recreated,
           unorderable: graph.unorderable.get(node.resourceId),
           placeholderUses: graph.placeholderUses.get(node.resourceId),
         });
@@ -401,6 +425,7 @@ async function* decideNode(
     cycle?: DeployUnit;
     placeholder: boolean;
     cascade: StateNode[];
+    recreated: ReadonlySet<string>;
     unorderable?: Error;
     placeholderUses?: readonly PlaceholderUse[];
   },
@@ -483,9 +508,20 @@ async function* decideNode(
   }
   return yield* settle(async function* () {
     const decided = yield* decideResource(step, resource, opts, options);
-    if (!deletesFirst(decided) || !options.placeholderUses || opts.dryRun) {
+    if (!deletesFirst(decided) || opts.dryRun) {
       return { status: "done", decided };
     }
+    // Drift or a resolved output can force a replacement during apply.
+    if (!options.recreated.has(resource.id) && options.cascade.length) {
+      const children = new Set(options.cascade.map(({ id }) => id));
+      yield* checkReplacementSources(
+        step.scope("replace:sources"),
+        opts,
+        opts.resources.filter((r) => children.has(r.id)),
+        new Set([...options.recreated, resource.id, ...children]),
+      );
+    }
+    if (!options.placeholderUses) return { status: "done", decided };
     const uses = yield* remainingUses(step, opts, options.placeholderUses);
     if (uses.length === 0) return { status: "done", decided };
     // A placeholder whose replace failed still uses the record, and can be
