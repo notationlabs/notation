@@ -39,7 +39,7 @@ export default defineConfig({
 2. **Pin the origin:** The CLI saves the verified `url` in a simple inline `stateStore` call like the one above. If it can't edit the config safely, it prints the line to add manually. Commit the URL, not the token. In an interactive terminal the CLI may offer to commit the config change for you.
 3. **Upgrade:** Only `notation state deploy` updates the Worker code. It deploys the runtime bundled with your installed version of `@notation/cloudflare`, so check the package version before running it. Once you pin the URL, app commands connect directly.
 
-When upgrading from a version earlier than 0.38.0, update `@notation/cloudflare` to match the CLI and run `notation state deploy` before your next deploy or destroy. Both commands need the `heap.readHistory` method that Notation 0.38.0 added to the Worker.
+The CLI refuses a store that is too old to check the lock of a deployment. Update `@notation/cloudflare` to match the CLI, let the active deploys of every stage finish, and run `notation state deploy`. Update the CLI on every machine too, because an older one doesn't check the lock before each change in the cloud.
 
 If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
 
@@ -50,6 +50,14 @@ Changing `state` does not migrate your deployment history. If you switch from SQ
 ### Unmanaged store
 
 Set `state` to the coordinator's `url` and a `token` credential reference. Notation never provisions or upgrades this store. Both forms of remote state require an HTTPS origin without a path, credentials, query or fragment. The client adds the encoded deployment ID and connects over WebSocket.
+
+The Worker of an unmanaged store can use the same coordinator as a managed store:
+
+```ts [state-worker.ts]
+export { default, State } from "@notation/cloudflare/coordinator";
+```
+
+It needs a binding `STATE_DO` to the SQLite Durable Object class `State`, a secret `STATE_TOKEN`, a version metadata binding `VERSION`, and the compatibility flag `nodejs_compat`.
 
 ### State token
 

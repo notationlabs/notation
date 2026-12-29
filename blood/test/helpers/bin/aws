@@ -1,0 +1,8 @@
+#!/bin/sh
+# `aws configure export-credentials`, for a profile whose credentials expire so
+# soon that each call to AWS asks for them again. A test makes the command wait.
+if [ -e "$HOME/aws-busy" ]; then
+  : > "$HOME/aws-waits"
+  while [ -e "$HOME/aws-busy" ]; do sleep 0.05; done
+fi
+printf '{"Version":1,"AccessKeyId":"fake","SecretAccessKey":"fake","Expiration":"%s"}' "$AWS_EXPIRES"

@@ -1,3 +1,4 @@
+import { copyFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { defineConfig } from "tsdown";
 
@@ -25,6 +26,10 @@ export default defineConfig({
         platform: "node",
         external: ["cloudflare:*"],
       });
+      await copyFile(
+        "src/services/runtime.d.mts",
+        "dist/services/runtime.d.mts",
+      );
     },
   },
 });

@@ -527,6 +527,16 @@ export type RejectChangeContext = {
 
 `desired` is `undefined` when the resource was removed from code. Return an error message to block the change or `undefined` to allow it; operators can bypass `rejectChange` with `--override-loss-protection <id>` when `context.requested` is `true` (see [CLI Flags](./cli-flags.md)).
 
+### `beforeChange()`
+
+Waits until the deploy has confirmed that it still has the lock of the deployment. It throws when another deploy has taken the lock:
+
+```ts [@notation/resource]
+export function beforeChange(): Promise<void>;
+```
+
+Call it before each request that changes the provider, if the request doesn't go through the global `fetch`. Notation calls it before each `fetch` other than a `GET` or a `HEAD`.
+
 ## Operation errors
 
 `@notation/resource` exports typed error classes used by lifecycle handlers and contribution merging.

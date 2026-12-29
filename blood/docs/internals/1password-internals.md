@@ -16,4 +16,4 @@ A writer checks for an existing item before loading or generating the initial va
 
 Each `op` call runs in its own process group with a 120-second timeout. The CLI discards raw tool output on errors because it may contain other fields of the item.
 
-The TypeScript engine and TypeScript declarations use `@notation/1password`. The shared state client still resolves its token in TypeScript.
+The TypeScript engine and TypeScript declarations use `@notation/1password`. The Blood CLI reads the token of a pinned state store itself. `state deploy` still reads or creates it in TypeScript.

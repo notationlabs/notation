@@ -199,7 +199,7 @@ priv fn obtain_token(ref: Credential) -> std.json.Value needs { Tools } fails { 
             message: "${ref.id}.${ref.name} needs a new value, which would revoke the one that $consumer still uses. Fix $consumer, then deploy again.",
         }
     }
-    State.renew()?
+    State.confirm()?
     let i = record.instance()
     operation(i, "rotate", "start", credential: ref.name.clone())
     // If the reply is lost, the value that the consumers have may be revoked.

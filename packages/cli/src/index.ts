@@ -12,7 +12,7 @@ import { defaultLogger } from "./logger";
 import { runWithErrorHandling } from "./run-with-error-handling";
 import { visualise } from "./visualise";
 import { watch } from "./watch";
-import { connectState, deployStateStore } from "./state";
+import { accessState, deployStateStore } from "./state";
 import { bloodDashboard, dashboard } from "./dashboard";
 import {
   NodeDurableRuntime,
@@ -149,7 +149,7 @@ const stateCommand = program
   .description("Manage the project's state store");
 
 stateCommand
-  .command("connect", { hidden: true })
+  .command("access", { hidden: true })
   .option(...configOption)
   .requiredOption("--app <name>")
   .requiredOption("--stage <stage>")
@@ -157,7 +157,7 @@ stateCommand
   .option("--store <name>")
   .option("--blood-state <descriptor>")
   .option("--deploy")
-  .action(connectState);
+  .action(accessState);
 
 stateCommand
   .command("deploy")

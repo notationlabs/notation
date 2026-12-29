@@ -534,6 +534,8 @@ Network drops, timeouts, and 5xx errors after Cloudflare executes a write surfac
 
 Disabling `PreviewsEnabled` keeps version-prefixed preview URLs off the state coordinator endpoint and allows script names up to 63 characters. The bundled `packages/cloudflare/src/services/runtime.mjs` exposes `VERSION.id` via `/health`.
 
+`State` in `packages/cloudflare/src/services/state.mjs` extends the Durable Object of `@notation/durable`. It refuses a write to a record by an execution that doesn't have the hold of the deployment. The TypeScript engine connects over WebSocket, and the Blood engine sends each operation as a `POST`.
+
 The [managed store](./state-store.md#managed-store-lifecycle) declares `stateCoordinator` with the app as owner and the bundled runtime as code. `WorkerSubdomain.read()` calls `WorkerScript.read()` to verify ownership, the serving version, `STATE_TOKEN` and the local `State` namespace binding. It returns the `workers.dev` URL, serving version and route status. Core checks the pinned origin before deployment. The script inherits `STATE_TOKEN` on upgrades.
 
 For the **standalone** `stateCoordinator` helper, an unchanged token version inherits `STATE_TOKEN` during bundle upgrades. Bumping the version publishes a new secret on the same Durable Object namespace. For dual-slot rotation, compose `workers.WorkerScript` and `workers.WorkerSubdomain` directly with both `STATE_TOKEN` and `STATE_TOKEN_NEXT`.

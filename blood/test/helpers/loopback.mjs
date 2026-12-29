@@ -1,11 +1,26 @@
 // Preloaded into the TypeScript CLI. It sends requests for the cloud to the
-// fake cloud, and refuses a connection to any other machine.
+// fake cloud, its connection to the state store to the test's proxy, and
+// refuses a connection to any other machine.
 import http from "node:http";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 
 const cloud = new URL(process.env.FAKE_CLOUD);
+
+const { STATE_PROXY: stateProxy } = process.env;
+if (stateProxy) {
+  const { WebSocket } = globalThis;
+  globalThis.WebSocket = class extends WebSocket {
+    constructor(url, options) {
+      const { protocol, host, pathname, search } = new URL(url);
+      if (protocol !== "wss:" || host !== "state.fake") {
+        throw new Error(`The test opened a WebSocket to ${url}`);
+      }
+      super(stateProxy + pathname + search, options);
+    }
+  };
+}
 
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
@@ -21,6 +36,10 @@ const fetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input);
   if (url.protocol !== "https:") return fetch(input, init);
+  if (url.host === "state.fake") {
+    const proxy = stateProxy.replace("ws:", "http:");
+    return fetch(new URL(url.pathname, proxy), init);
+  }
   const headers = new Headers(
     init?.headers ?? (input instanceof Request ? input.headers : undefined),
   );

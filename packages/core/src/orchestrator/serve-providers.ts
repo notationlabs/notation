@@ -35,6 +35,7 @@ import {
   decideDriftAction,
   decideRecovery,
   getOperationState,
+  guardChanges,
   omitCredentials,
   paramsWithoutChange,
   PendingAttemptsExhaustedError,
@@ -98,6 +99,7 @@ type Operation = { instance: Instance } & (
 );
 
 export type ProviderRequest =
+  | { op: "resume"; id: string; lost?: string }
   | { op: "register"; records: StateNode[] }
   | { op: "source"; request: SourceRequest }
   | { op: "validate"; records: StateNode[]; targets: CredentialTarget[] }
@@ -142,6 +144,7 @@ export function providerSession(
     if (event.level === "warn") writeNotice(write, event);
   });
   let registry = workflowRegistry({ resources });
+  const { ask, resume } = lockQuestions();
 
   function inCode(id: string) {
     const resource = declared.get(id);
@@ -164,6 +167,7 @@ export function providerSession(
   }
 
   return async (request: ProviderRequest) => {
+    if (request.op === "resume") return resume(request.id, request.lost);
     if (request.op === "register") {
       const { registry: installed, failures } = await loadProviderRegistry(
         stateProviderPackages(request.records, resources),
@@ -309,8 +313,80 @@ export function providerSession(
         }
       }
     }
-    return operation(resource, request, warnings);
+    const run = () => operation(resource, request, warnings);
+    // A plan has no lock.
+    return mode === "plan" ? run() : ask(run);
   };
+}
+
+/**
+ * How old an answer about the lock can be, in milliseconds. The lock is safe
+ * for 30 seconds when Blood answers, but the answer can wait in the pipe for
+ * another operation.
+ */
+const ANSWER_LIFETIME = 15_000;
+
+/**
+ * Blood has the lock of the deployment, so an operation asks it before each
+ * request that changes the provider. `ask` returns the operation's result, or
+ * a question. `resume` answers the question, and returns what comes next.
+ */
+function lockQuestions() {
+  type Reply = object;
+  const paused = new Map<string, (lost?: string) => Promise<Reply>>();
+  let questions = 0;
+
+  function ask(operation: () => Promise<Reply>): Promise<Reply> {
+    let next = Promise.withResolvers<Reply>();
+    let confirming: Promise<void> | undefined;
+
+    const question = () =>
+      new Promise<void>((confirmed, stop) => {
+        const id = String(questions++);
+        paused.set(id, (lost) => {
+          next = Promise.withResolvers();
+          // The operation can have made another change already.
+          if (lost) stop(new ResourceCreationUnknownError(lost));
+          else confirmed();
+          return next.promise;
+        });
+        next.resolve({ confirm: id });
+      });
+
+    async function confirm(): Promise<void> {
+      let age: () => number;
+      do {
+        age = stopwatch();
+        await question();
+      } while (age() > ANSWER_LIFETIME);
+    }
+
+    // Requests that the operation sends at the same time share a question.
+    const check = () =>
+      (confirming ??= confirm().finally(() => (confirming = undefined)));
+
+    guardChanges(check, operation).then(
+      (result) => next.resolve(result),
+      (error) => next.reject(error),
+    );
+    return next.promise;
+  }
+
+  function resume(id: string, lost?: string): Promise<Reply> {
+    const answer = paused.get(id);
+    if (!answer) throw new Error(`No operation waits for ${id}`);
+    paused.delete(id);
+    return answer(lost);
+  }
+
+  return { ask, resume };
+}
+
+/** Measures milliseconds, also if the machine sleeps or its clock is set back. */
+function stopwatch(): () => number {
+  const wall = Date.now();
+  const uptime = performance.now();
+  return () => Math.max(Date.now() - wall, performance.now() - uptime);
 }
 
 function describe(resource: BaseResource, blocks: readonly ResourceType[]) {

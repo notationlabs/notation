@@ -53,7 +53,7 @@ priv layer Sources.Stateless: Sources needs { Sources, Credentials } {
 }
 
 /// An app in Blood. Its manifest has the params, with references to outputs.
-pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std.sys.EnvMap): FrontEnd needs {
+pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std.sys.EnvMap): FrontEnd, Provider needs {
     Cloud, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock
 } {
     fn manifest() -> notation.Manifest fails { EngineError } {

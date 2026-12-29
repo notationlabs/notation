@@ -46,10 +46,12 @@ For either remote mode, `NodeDurableRuntime.open(opts, signal)` connects as foll
 
 1. Rejects immediately if `signal?.aborted` is true or if `opts.databasePath !== undefined`.
 2. Resolves `stateTokenRef(state)` via `statelessRun({ app, stage }).credential()` without deploying the source or consulting a fallback. The runtime rejects blank tokens and registers the value with `recordSecretValue` before connecting.
-3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
+3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}/locked` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
 4. Retries `connectRemoteRuntime({ url, token })` with exponential backoff. The retry budget is seven seconds for `open()` and 90 seconds after provisioning. A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
 
 `NodeDurableRuntime` stores either the SQLite handle or the `RemoteStoreRuntime` in `#connection`, exposes `this.clock = this.#runtime.clock` (so hold leases read store time rather than assuming the host clock matches a remote server), and closes `#connection` on `close()`.
+
+Only a coordinator that checks the lock of a deployment has the path that ends in `/locked`. An older one refuses it, and the CLI asks the user to upgrade the store. A client that connects again during a deploy uses the same path, so it can't send its waiting writes to an older Worker.
 
 ## Store Tables
 
@@ -196,11 +198,17 @@ Every write to the record is conditional, so two runs never both take the hold:
 | Writer | Write |
 | :--- | :--- |
 | `acquireDeploymentHold` (workflow) | `updateFrom` under `notation:hold:acquire:<n>`, when `holder` is `null` or its `expiresAt` has passed |
-| `keepDeploymentHold` (host process) | `updateFrom` every 15 s that extends `expiresAt` to `clock() + 60_000`, only while `holder.executionId` is this execution |
+| `keepDeploymentHold` (host process) | `updateFrom` every 15 s, and before a change in the cloud if the last renewal was sent 30 s ago, that extends `expiresAt` to `clock() + 60_000`, only while `holder.executionId` is this execution |
 | `withDeploymentHold` (workflow) | `update` under `notation:hold:release` that sets `holder` to `null` if it names this execution, on completion or a terminal error |
 | `lease.release()` (host process) | `updateFrom` that sets `holder` to `null` if it names this execution, on `SIGINT` or `SIGTERM` |
 
 `keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. `runHoldingDeployment` passes `clock: runtime.clock` to `keepDeploymentHold` so lease expiry uses the store's clock; with a remote coordinator, a host whose local clock trails the remote store by more than the 60 s lease duration would otherwise write already-expired leases. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
+
+### Lock check
+
+`guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. The AWS clients call it before each method that doesn't read. It throws `DeploymentHoldLostError` when another execution has the hold, so the request isn't sent.
+
+A remote coordinator also checks the hold on each write to a record, in the transaction of the write, and sets `expiresAt` with its own clock. See [State coordinator](./cloudflare-internals.md#state-coordinator).
 
 ## State Backends
 

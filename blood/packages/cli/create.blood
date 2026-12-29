@@ -294,7 +294,7 @@ priv fn create(
                 if existing is .Some(found) {
                     return take_over(kind, found, replaced, .Some(record.clone()))?
                 }
-                State.renew()?
+                State.confirm()?
                 continue
             },
             fault => {
