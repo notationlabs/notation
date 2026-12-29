@@ -45,7 +45,7 @@ Passing `databasePath: ":memory:"` creates an ephemeral in-memory database for t
 For either remote mode, `NodeDurableRuntime.open(opts, signal)` connects as follows:
 
 1. Rejects immediately if `signal?.aborted` is true or if `opts.databasePath !== undefined`.
-2. Resolves `stateTokenRef(state)` via `statelessRun({ app, stage }).credential()` without deploying the source or consulting a fallback. The runtime rejects blank tokens and registers the value with `recordSecretValue` before connecting.
+2. Resolves `stateTokenRef(state)` via `statelessRun({ app, stage }).credential()` without deploying the source or consulting a fallback. The runtime rejects blank or multiline tokens and registers the value with `recordSecretValue` before connecting.
 3. Builds the deployment-scoped endpoint `${state.url}/${encodeURIComponent(resolveDeploymentId(opts.deployment))}/locked` (the config parser already validated that `state.url` is an HTTPS origin with no path, credentials, or query string).
 4. Retries `connectRemoteRuntime({ url, token })` with exponential backoff. The retry budget is seven seconds for `open()` and 90 seconds after provisioning. A newly deployed Worker can answer HTTP before accepting WebSockets, and `@notation/durable` only handles reconnects after the first handshake succeeds. If `signal` aborts while a handshake is resolving, `open()` closes the new connection and throws `signal.reason`.
 
@@ -202,11 +202,11 @@ Every write to the record is conditional, so two runs never both take the hold:
 | `withDeploymentHold` (workflow) | `update` under `notation:hold:release` that sets `holder` to `null` if it names this execution, on completion or a terminal error |
 | `lease.release()` (host process) | `updateFrom` that sets `holder` to `null` if it names this execution, on `SIGINT` or `SIGTERM` |
 
-`keepDeploymentHold` and `lease.release()` write through the `StoreClient` directly, not as workflow steps. `runHoldingDeployment` passes `clock: runtime.clock` to `keepDeploymentHold` so lease expiry uses the store's clock; with a remote coordinator, a host whose local clock trails the remote store by more than the 60 s lease duration would otherwise write already-expired leases. While another execution holds a live lease, `acquireDeploymentHold` emits `reconciler.hold.waiting` and waits with `hold.when` until the holder changes or the lease it read expires. `withDeploymentHold` keeps the hold on `InfrastructureError`, so the dispatcher redelivers under the same hold. A crashed process keeps it until the lease expires. See [Durable Execution](./durable-execution.md#deployment-hold).
+The host uses `runtime.clock` to compare lease times. The shared coordinator sets the expiry itself. For acquisition, renewal and release on failure, see [Durable execution](./durable-execution.md#deployment-hold).
 
 ### Lock check
 
-`guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. The AWS clients call it before each method that doesn't read. It throws `DeploymentHoldLostError` when another execution has the hold, so the request isn't sent.
+`guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. AWS clients check before mutating methods and, with the Smithy Node transport hook, before each non-GET, non-HEAD attempt. When the hook is unavailable they pass an abort signal instead. Docker commands other than `info` and 1Password item creation call the same hook. Outside a guarded operation, including ordinary stateless deploys, the hook does nothing. If the check throws `DeploymentHoldLostError`, the client skips the request.
 
 A remote coordinator also checks the hold on each write to a record, in the transaction of the write, and sets `expiresAt` with its own clock. See [State coordinator](./cloudflare-internals.md#state-coordinator).
 

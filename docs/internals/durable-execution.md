@@ -603,20 +603,18 @@ The workflow can't renew its own lease. The runtime replays workflow code on eac
 
 `withDeploymentHold` gives `body` a step wrapped by `guardStep`, which calls `lease.assertHeld()` inside every `step.run` and inside the `perform` of every `step.effect`, except event delivery. This covers each step inside the hold, not only cloud operations. Because the check runs inside the step, a step that replays its recorded result skips it. `guardStep` also requires a string key on every `step.run`, because a step without a key is keyed by its call site, which would be inside `guardStep`.
 
-`assertHeld()` resolves when the lease that this process last wrote has not expired by `lease.clock()`. Otherwise it renews, and throws `DeploymentHoldLostError` if the record no longer names this execution. A `null` holder counts as lost too: another execution took the hold and released it, and this run would otherwise apply the resource graph it loaded before that execution deployed. The lease records the loss, so later checks throw without a read.
+After half a lease duration, `assertHeld()` renews before proceeding. It measures time from when the process sent the last confirmed renewal, using the greater of elapsed wall time and process uptime. If the hold no longer names this execution, the run fails with `DeploymentHoldLostError`.
 
-`DeploymentHoldLostError` is registered with `registerErrorClass` and is terminal. In a `step.effect`, the check throws from `perform`, and the effect's own `failsOn` decides whether the runtime looks up its outcome. The create effect (`operation.create.ts`) fails on any error other than `ResourceCreationUnknownError`, so a lost hold fails it without a lookup.
-
-`assertHeld()` runs before a step, not during it. A cloud call that is in flight when the lease is lost completes, and its state write is checked only by the record's version (`VersionConflict`).
+Inside the step, `guardChanges` repeats the [check before provider writes](./state-store.md#lock-check). A request already sent may still succeed. Resource writes check the record version and local `lease.lost` flag. The shared coordinator also checks ownership in the write transaction.
 
 ### Hold Release
 
 `withDeploymentHold` releases the hold under `notation:hold:release` when `body()` completes. When `body()` throws a terminal error, it calls `lease.release()` outside a step, because durable refuses a new step while recorded steps have not been replayed. The release clears `holder` only if it still names this execution, so a run that failed with `DeploymentHoldLostError` leaves the new holder alone. Two cases keep the hold:
 
-- **Infrastructure error** – When `InfrastructureError.is(error)` is true, `withDeploymentHold` rethrows without releasing so the dispatcher can redeliver under the same hold.
+- **Infrastructure error** – On an infrastructure error the host tries to renew. A confirmed loss ends the execution. Otherwise the dispatcher can redeliver under the same hold.
 - **Process stops** – A crashed process never reaches the release step. Its renewals stop, and the lease expires within 60 seconds.
 
-On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which cancels any in-progress remote handshake in `NodeDurableRuntime.open()` or calls `lease.release()` if the hold is active. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The CLI exits after the release, so the execution stays unfinished in the state store (`.notation/workflows.db` or the remote coordinator). In a long-lived host the runtime goes on running the execution until it fails with `DeploymentHoldLostError`, at its next `assertHeld()` or, if it was still waiting for the hold, at its next `notation:hold:now:<n>` step, and a runtime that the host supplied stays busy until then.
+On `SIGINT` or `SIGTERM`, the CLI aborts the `signal` passed to `deployApp` or `destroyApp`, which stops handshake retries in `NodeDurableRuntime.open()` or calls `lease.release()` if the hold is active. `release()` stops the renewal, marks the lease as lost so the next `assertHeld()` throws, and clears the record with a conditional write if this execution holds it. A re-run then starts at once. The CLI exits after the release, so the execution stays unfinished in the state store (`.notation/workflows.db` or the remote coordinator). In a long-lived host the runtime goes on running the execution until it fails with `DeploymentHoldLostError`, at its next `assertHeld()` or, if it was still waiting for the hold, at its next `notation:hold:now:<n>` step, and a runtime that the host supplied stays busy until then.
 
 ## Stateless Deployment Execution
 

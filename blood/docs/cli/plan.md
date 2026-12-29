@@ -11,9 +11,9 @@ notation plan --live
 notation plan --stage prod --live
 ```
 
-A live plan compiles your artifacts, evaluates the resource graph, reads unchanged resources for drift detection, and checks credential source revisions. Unlike [`notation deploy`](./deploy.md), `plan` always compiles on `--live` and never skips drift checks.
+A live plan compiles the artifacts, evaluates the graph and checks credential revisions. It checks unchanged resources for drift when the provider supports reads. If a previous deploy stopped before it could read back a change, outputs that depend on that read remain unknown until [deploy](./deploy.md) completes it.
 
-When using a [managed shared state store](../core/state.md#managed-cloudflare-store), `plan` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) first before planning a new app. `plan` rejects `stateless: true`.
+When using a [managed shared state store](../core/state.md#managed-cloudflare-store), `plan --live` requires the store URL to be pinned in `main.blood`. Run [`notation state deploy --live`](./state-deploy.md) before planning a new app. `plan` rejects `stateless: true`.
 
 Without `--live`, Blood apps preview against local records in `.notation/fake/<app>--<stage>.json` with no cloud calls. Plans that include credential sources or installed provider classes require `--live`.
 
@@ -191,10 +191,4 @@ When a replacement-forcing field may have changed since the interrupted create, 
 
 ## Exit codes
 
-`notation plan` exits with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | Planning succeeded, even when changes are pending |
-| `1` | Compilation, validation, cycle, credential, missing store URL, or provider read error |
-| `2` | Usage error such as invalid flag syntax or `--credential` without `--live` |
+A successful plan exits with code `0` even when it shows pending changes. See [CLI exit codes](../reference/cli-flags.md#exit-codes).

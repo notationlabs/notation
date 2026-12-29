@@ -291,19 +291,19 @@ that file. Prefix matches alone do not establish ownership.
 
 ## Publishing Packages
 
-Create a changeset, when a change should result in a version bump:
+Record user-visible Blood changes in the [Blood release notes](blood/CHANGELOG.md). For user-visible npm changes, create a changeset with the following command.
 
 ```
 pok changeset
 ```
 
-From the main branch, consolidate changesets, bumping the versions of affected packages:
+Before a framework release, give the unreleased Blood notes the version in the release plan and commit them so they ship in the tag. On the main branch, consolidate changesets and bump the package versions.
 
 ```
 pok version
 ```
 
-The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the CLI version, the tags in the Blood docs and the example in `blood/install.sh`.
 
 Then publish every version that isn't on the NPM registry yet:
 

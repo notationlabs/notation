@@ -1,10 +1,10 @@
 # CLI overview
 
-Notation Deploy ships a native `notation` binary that builds, previews, deploys, and inspects Blood applications – and can also run TypeScript projects configured with `notation.config.ts`. Every command isolates state per stage and chooses human-readable or JSON output automatically.
+The Blood CLI can run a Blood project or a TypeScript project. The default engine is Blood. The project language determines which tools evaluate your declarations.
 
 ## Install
 
-The install script builds `notation` and [`sim`](./sim.md) from source and installs them with `notation-coordinator.mjs` in `~/.notation/bin`.
+Install Blood 0.0.23, a C compiler and Git. The install script builds `notation` and [`sim`](./sim.md) from source and installs them with `notation-coordinator.mjs` in `~/.notation/bin`.
 
 ```sh [Terminal]
 curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
@@ -12,14 +12,16 @@ sh install.sh
 export PATH="$HOME/.notation/bin:$PATH"
 ```
 
-Pass a version to install a specific release, such as `sh install.sh v0.40.0`. Use the same version for the package `notation` in your `package.blood`. `notation new` does this for you:
+By default the installer selects the latest stable Git tag. To choose a release, pass its tag to `sh install.sh`. For an existing project, change the `notation` dependency’s `.Git` tag in `package.blood` to the same tag, run `blood pkg lock` in the project and commit both `package.blood` and `package.lock`. If you use the [TypeScript CLI](#nodejs-companion-features), update it and the framework packages to match. For shared state, follow the [coordinator upgrade](./state-deploy.md#upgrade-the-runtime) before running a live plan.
+
+`notation new` pins the dependency for a new project.
 
 ```sh [Terminal]
 notation new orders
 cd orders
 ```
 
-If your app has a [shared state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
+If you want to create a [managed state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
 
 For shared state, AWS, Cloudflare and Infisical, install [curl 8.3.0 or newer](https://curl.se/docs/optionsall.html) with HTTPS support. Blood uses curl’s `--variable` and `--expand-*` options to keep credentials out of command arguments. You can compile a Blood app and package single files offline.
 
@@ -45,7 +47,7 @@ With `stateless: true`, only `compile`, `graph`, `viz`, `deploy --live`, and `wa
 
 ## Live cloud safety gate
 
-Real cloud operations always require `--live`. Without `--live`, Blood commands run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
+Real cloud operations always require `--live`. Without `--live`, `plan`, `deploy`, `destroy` and `watch` in a stateful Blood app run a local dry preview backed by `.notation/fake/<app>--<stage>.json`, make no cloud calls, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end of `deploy`, `destroy`, and `watch`.
 
 Several commands and features require `--live` and exit with an error if it is omitted:
 
@@ -80,7 +82,7 @@ Value flags accept either a space or `=` as separator, for example `--stage=prod
 
 ### `--config`
 
-Without `--config`, the CLI searches upward from your working directory for `notation.config.ts` or `package.blood`, stopping at `package.json` if neither is found first. When both project files exist in the same directory, the CLI selects `notation.config.ts`. Pass `--config package.blood` to target the Blood project explicitly.
+Without `--config`, the CLI searches upward from your working directory for `notation.config.ts` or `package.blood`, stopping at `package.json` if neither is found first. When both project files exist in the same directory, the CLI selects `notation.config.ts`. Pass `--config ./package.blood` to target the Blood project explicitly.
 
 Pass `--config` to target an app outside your current directory:
 
@@ -112,13 +114,15 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood handles built-in credential sources and writers, SQLite and shared state, coordinator installation and upgrades, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. Blood also packages single files and Lambda executables without external archiving tools. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+With Blood declarations and the default engine, you can use SQLite, shared state, built-in credentials, AWS and Cloudflare without Node.js. This includes installing the coordinator and deploying stateless Workers. Blood packages single files and Lambda executables for either engine without a system `zip` command.
+
+For the features below, install Node.js 22.13 or newer and add `@notation/cli` to your app. Include the provider packages your TypeScript code or engine uses. For example, for both AWS and Cloudflare run
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
 ```
 
-The `@notation` packages and the `notation` command have to be the same version. If they differ, the command stops before it uses the packages, and prints the command that updates the older of the two.
+Match the CLI and provider versions to the native command. When the native command finds a different `@notation/cli` version, it prints an update command. Include `@notation/1password` or `@notation/infisical` when using those sources with the TypeScript engine.
 
 pnpm links packages into `node_modules`, and Blood refuses links beside its source files. With pnpm, [put the Blood files in a folder of their own](../core/project-config.md#keep-both-languages-in-the-same-project).
 
@@ -127,7 +131,7 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | TypeScript declarations | Evaluates `notation.config.ts` and answers graph requests |
 | TypeScript engine | Runs the TypeScript reconciler for live commands |
 | Custom credential sources | Runs the TypeScript source class |
-| External bundles | Builds JavaScript bundles and reads external Worker exports |
+| External bundles | Builds JavaScript bundles and inspects external Worker exports for Durable Object and Workflow bindings |
 | Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |
 | Dashboard | Serves the local inspection UI |
 
@@ -143,7 +147,7 @@ stdout is not a terminal, so the output is JSON. Pass --pretty for readable outp
 
 Pass `--json` for structured output (`Plan` JSON for `plan`, `{ "url": ... }` for `state deploy`, NDJSON events for `deploy` and `destroy`) or `--pretty` to keep readable lines when piping.
 
-In JSON mode, banners and warnings go to `stderr` so `stdout` stays valid JSON. Invoke the binary directly from `app/` so package manager output does not mix into `stdout`:
+In JSON mode, build logs and banners go to `stderr`. Deploy and destroy include warnings in the event stream on `stdout`. Invoke the binary directly from `app/` so package manager output does not mix into `stdout`:
 
 ```sh [Terminal]
 notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
@@ -157,10 +161,4 @@ During `deploy --json` and `destroy --json`, each event line on `stdout` carries
 
 ## Exit codes
 
-Commands exit with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | Success, including `plan` with pending changes and `--help` |
-| `1` | Operation failure such as compilation, validation, credential, lock, or provider error |
-| `2` | Usage error such as unknown command, invalid flag value, or incompatible flag combination |
+See [CLI exit codes](../reference/cli-flags.md#exit-codes).

@@ -108,10 +108,4 @@ If a retired instance refuses deletion during `destroy`, Deploy still deletes th
 
 ## Exit codes
 
-`notation destroy` exits with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | All tracked resources and state records removed |
-| `1` | Lock, credential, missing store URL, or provider failure |
-| `2` | Usage error such as invalid flag syntax or unsupported flag |
+See [CLI exit codes](../reference/cli-flags.md#exit-codes).

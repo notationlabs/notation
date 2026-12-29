@@ -47,7 +47,7 @@ For a Blood project, `watch` tracks the app directory and every workspace depend
 > [!CAUTION]
 > **Saving a file can delete a resource**
 >
-> When watching with `--live`, removing or commenting out a resource and saving deletes that resource and its data. Use an isolated development stage.
+> When watching a stateful app with `--live`, removing or commenting out a resource and saving deletes that resource and its data. Use an isolated development stage.
 
 ### Coalesced edits
 
@@ -57,18 +57,7 @@ File changes are coalesced over a 50 ms window. If you save edits while a deploy
 
 `watch` does not hot-reload package definitions or top-level deployment settings. If `package.blood` changes, `watch` prints `package.blood changed. Restart watch to use the new package.` and exits with code 1. If the app name, stage, state store, or stateless mode changes, `watch` prints `The app, stage or state store changed. Restart watch to deploy the new config.` and exits with code 1.
 
-## Watch deploy behavior
-
-Each deploy triggered by `watch` differs from [`notation deploy`](./deploy.md) in the following ways:
-
-| Aspect | Behavior |
-| :--- | :--- |
-| Default target | Writes local preview records under `.notation/fake` without cloud calls |
-| Drift detection | Skips live reads of unchanged resources during watch deploys |
-| Compilation | Rebuilds declarations and function artifacts on each deploy |
-| Error handling | Exits if the initial declarations fail to compile. After startup it reports build and deploy errors and retries on the next edit |
-
-Run a live [`notation plan`](./plan.md) separately when you need to compare a stage against real provider drift.
+Stateful watch deploys skip drift reads for unchanged resources. Run [`notation plan --live`](./plan.md) to check for drift. Stateless watch deploys inspect the destinations again on each pass.
 
 ## Live stages and TypeScript projects
 

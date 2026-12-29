@@ -80,15 +80,9 @@ The waiting run takes the hold when the holder clears it, or when the lease that
 
 ### A run that loses its hold
 
-A process can stop renewing without dying, for example when a laptop sleeps in the middle of a deploy. If its lease expires and another run takes the hold, the first run must not change resources that the second run has already deployed. So before each step inside the hold, the run checks its lease:
+If a laptop sleeps through a renewal, another run can take the lock after 60 seconds. Before a step or a provider write, Notation renews if the last confirmed renewal started at least 30 seconds ago. The run can continue if it still owns the lock. If another run took it, even briefly, the old run fails with `DeploymentHoldLostError`.
 
-1. If the lease it last wrote has not expired, the step runs.
-2. If the lease has expired but the hold record still names this execution, the run renews the lease and the step runs.
-3. Otherwise the run fails with `DeploymentHoldLostError`, and leaves the hold to the other execution.
-
-This also applies when the other run has already finished and cleared the hold: a run never takes back a hold that it lost, because it would apply the config it loaded before the other run's deploy. Run the command again to deploy from current state.
-
-A cloud call that was already in flight when the lease was lost still completes. The run fails before its next step.
+The shared coordinator also refuses record changes from the old run. A provider can still finish a request it already received. Check the resource and rerun the command with the current configuration.
 
 ## Forced replacements
 

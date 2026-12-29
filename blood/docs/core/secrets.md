@@ -1,6 +1,6 @@
 # Secrets
 
-Notation Deploy wires external secrets and provider-minted credentials into deployed resources without storing plaintext values in state, plans, logs, or errors. Secret values remain in process memory only for the duration of the deploy that writes them.
+Pass a credential reference to a resource. Notation records a version marker in state. A plan can read a secret to check its revision. A deploy loads the value for a consumer when it needs to send it to the provider.
 
 ## External sources
 
@@ -49,7 +49,7 @@ export STRIPE_KEY="sk_test_..."
 notation deploy --live
 ```
 
-Always bind credentials with `.Secret(...)` and pass the reference whole. Plain text or JSON bindings can appear in plans and state, and putting a credential inside `notation.all`, `.map`, or `notation.Joined` fails validation. Reading credential sources requires `--live`.
+Pass the reference whole. Plain text or JSON bindings can appear in plans and state, and putting a credential inside `notation.all`, `.map`, or `notation.Joined` fails validation. Reading credential sources requires `--live`.
 
 ### Change tracking
 
@@ -90,7 +90,9 @@ let webhook_token = notation.env(
 )
 ```
 
-Bump `version` each time the secret value changes so Deploy writes the updated value to its consumers.
+Bump `version` each time the value changes. A plan can use the version without reading the variable. The variable must be available when a consumer needs the value.
+
+If a tracked environment variable or dotenv key is missing, Notation can reuse a recorded revision with a warning. Without a recorded revision the read fails. Restore the value before deploying a new or changed binding.
 
 ### Secret managers and files
 
@@ -111,20 +113,11 @@ let shared_key = notation.one_password(
 )
 ```
 
-`notation.infisical` accepts `id`, `project_id`, `environment`, `path`, `key`, and `track`. Blood reads dotenv files directly, calls `op` for 1Password and uses `curl` for Infisical. These built-in sources work without Node.js. Keep local secret files out of Git. The starter ignores `.env`, so add `.env.local` to `.gitignore` if you use the path above. Run `notation plan --live` to check the source before deploying. A failed source read stops the deployment before changing consumers.
+The Blood engine reads dotenv files directly, calls `op` for 1Password and uses curl for Infisical. The starter ignores `.env`. Add `.env.local` to `.gitignore` if you use the path above.
 
 ### Writable credentials
 
-In a stateless app, use `notation.dotenv_secret`, `notation.api_credential`, or `notation.infisical_secret` to create a missing secret or synchronize an existing one. Pass a `notation.SecretInput` as the first argument:
-
-| Input | On deploy |
-| :--- | :--- |
-| `.Initial(ref)` | Copies a credential reference only when the destination is absent |
-| `.Random(bytes)` | Generates random bytes as hex only when the destination is absent |
-| `.Value(ref)` | Copies a credential reference on each deploy when the value differs |
-| `.Deferred` | Lets a managed service supply an initializer before deployment |
-
-Only `notation.dotenv_secret` supports `.Value(ref)`. Generate a webhook key in `.env.local` only if it does not exist yet:
+Use a [stateless writer](../authoring/credential-sources.md#initialize-secrets-in-stateless-apps) to save a secret in a dotenv file, 1Password or Infisical. Generate a webhook key in `.env.local` only if it does not exist yet:
 
 ```blood [infra/secrets.blood]
 let webhook = notation.dotenv_secret(
@@ -135,7 +128,7 @@ let webhook = notation.dotenv_secret(
 )
 ```
 
-Keep destination files untracked and ignored by Git. For stateless Workers, bind writable credentials with `.InitialSecret(ref)` or `.GenerateSecret { destination, bytes }`.
+Keep destination files untracked and ignored by Git. Run `git init` if the project is outside a repository. Use a regular file without symlinks or hard links. See [stateless Worker secrets](../providers/cloudflare/secrets.md#initialize-a-stateless-worker) for initial bindings.
 
 ## Minted credentials
 
@@ -177,4 +170,4 @@ Check planned rotations carefully because external systems using an older rotate
 | Cloudflare R2 catalog | The catalog `Token` field |
 | Cloudflare Secrets Store secret | The secret `Value` field |
 
-Passing a credential reference into any other field fails validation. Deploy also scrubs any loaded or minted secret value to `[redacted]` if a provider echoes it inside an error message.
+The Blood engine rejects credential references in other fields of built-in resources. Installed providers declare their own credential fields.

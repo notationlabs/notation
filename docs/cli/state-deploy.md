@@ -26,7 +26,7 @@ When upgrading from v0.40.0, even `notation plan` needs the new coordinator. App
 
 1. Pause CI and stop watchers. Let deployments and destroys in every stage finish.
 2. Update the CLI and the app’s Notation packages together on all machines. Include `@notation/cloudflare`, which supplies the coordinator.
-3. Check the Worker name and keep the same URL and token. Run `notation state deploy` once. For an unmanaged store, ask the operator to upgrade the coordinator instead.
+3. Check the Worker name and keep the same URL and token. Run `notation state deploy` once. For an unmanaged store, ask the operator to [update the Worker bundle](../providers/cloudflare/workers.md#state-coordinator).
 4. Run `notation plan` before restarting CI and watchers.
 
 The v0.40.0 TypeScript CLI can still write to the new coordinator. It lacks the new checks before provider calls. Running `state deploy` with the old packages can also reinstall the old coordinator for every stage. If that happens, pause deployments again and repeat the upgrade with the updated packages.

@@ -181,7 +181,7 @@ Two safety guards prevent a takeover from corrupting replacements or adopting th
 
 During a delete-first replacement (`params.replaces` is set), `refuseReplaced(params, key)` compares `resource.keyOf({ ...resourceParams, ...key })` against `resource.keyOf(replaces.output)` across all three takeover paths:
 
-- **Identical key refusal** – If `changedKeys` is empty, the existing resource may be the replaced instance still lingering in provider listings. `refuseReplaced` restores `params.replaces` via `restoreRecord` and throws `ResourceAlreadyExistsError` so the next deploy deletes and recreates cleanly.
+- **Identical key refusal** – If the keys match, lookup may have found the old instance. `refuseReplaced` restores its record and throws `ResourceAlreadyExistsError`. If the replacement may have succeeded, `pendingUpdate` keeps the changed fields and possible new dependencies. Destroy respects both sets of dependencies until reconciliation succeeds.
 - **Scope limit** – `refuseReplaced` runs only inside the immediate delete-first replacement. Later deploys that recover `"creating"` records, or `blocksDeleteOf` dependents recreated later in the same run, have `params.replaces === undefined`.
 
 ### Uniqueness Guard
@@ -212,7 +212,7 @@ After a create error, `createResourceOperation` either leaves the `"creating"` r
 | Replacement takeover guard failure | Restores `params.replaces ?? params.prior` so the next deploy replaces |
 | Other create failure | Restores `params.prior` or clears the `"creating"` record to `null` |
 
-`restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`). A provider sets `callbackContext` on a create's pending error only once its call has applied, as `R2CustomDomain` does after the attach and `WorkerScript` after the deploy, so `appliedPendingError` turns the `PendingAttemptsExhaustedError` of such a create into `ResourceCreationUnknownError`. Its message says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy then reads the key (`create:creating-read`) or runs `find`, and takes the resource over. Replacement takeover guard failures occur in `existingKey`, `refuseReplaced`, or `refuseUnreadable`.
+`restoreRecord` preserves `retired: record.retired ?? []` when writing a record, or writes `null` if `record` is `undefined`. Unknown outcomes match `isOutcomeUnknown(error)` (`ResourceCreationUnknownError` or `WorkflowEffectError` with `code === "EFFECT_OUTCOME_UNKNOWN"`). A provider sets `callbackContext` on a create's pending error only once its call has applied, as `R2CustomDomain` does after the attach and `WorkerScript` after the deploy, so `appliedPendingError` turns the `PendingAttemptsExhaustedError` of such a create into `ResourceCreationUnknownError`. Its message says that the create remained pending, that the resource may exist, and that the next deploy checks for it. The next deploy then reads the key (`create:creating-read`) or runs `find`, and takes the resource over.
 
 ### Deferred Validation Checks
 

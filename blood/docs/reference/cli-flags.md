@@ -4,7 +4,7 @@
 
 ## Commands
 
-Every command except `compile` resolves an `<app>:<stage>` deployment from `package.blood` (or `notation.config.ts` when present):
+Run `notation new <dir>` from the parent directory. It takes exactly one directory name and no flags. The commands below run in an existing project.
 
 | Command | Description |
 | :--- | :--- |
@@ -14,11 +14,11 @@ Every command except `compile` resolves an `<app>:<stage>` deployment from `pack
 | `notation watch` | Watches project files and redeploys on each edit |
 | `notation dashboard` | Starts the local state viewer via `@notation/cli` |
 | `notation plan` | Previews pending creates, updates, replacements, and deletions |
-| `notation deploy` | Acquires the deployment lock and reconciles resources to match code |
+| `notation deploy` | Reconciles resources, taking the deployment lock for stateful apps |
 | `notation destroy` | Deletes persisted resources in reverse dependency order |
 | `notation state deploy --live` | Provisions or upgrades the managed Cloudflare state store Worker |
 
-Flags and commands may appear in any order. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
+For these project commands, flags can come before or after the command. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
 
 ## Shared flags
 
@@ -33,7 +33,7 @@ Shared flags apply across multiple commands:
 | `--json` | Forces machine-readable JSON output on `stdout` |
 | `--pretty` | Forces human-readable terminal formatting |
 
-`--config` works on all commands and runs in the directory containing the named file. Passing `package.blood` selects a Blood project; any other filename selects a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
+`--config` selects the project directory containing the named file. A path ending in a file named `package.blood`, including `./package.blood`, selects a Blood project. Other filenames select a TypeScript config. Without `--config`, Deploy searches upward for `notation.config.ts` or `package.blood`, stopping at a directory with `package.json`, and prefers TypeScript when both exist in the same directory.
 
 `--stage` must satisfy name-safety rules: `1` to `32` characters from `a-z`, `0-9`, and `-` with no leading, trailing, or consecutive `--`. When omitted, Deploy uses `default_stage` from `notation.App` and fails if empty.
 
@@ -58,7 +58,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 
 `--no-compile` works on `graph` and `deploy --live`.
 
-`--no-drift-detection` works only on `deploy` and is automatically disabled when running without `--live` or under `watch`. New resources, parameter updates, and credential sources still run.
+`--no-drift-detection` works only on `deploy`. Dry runs and `watch` skip drift checks automatically. New resources, parameter updates, and credential sources still run.
 
 `--concurrency` works on `deploy` and `destroy`, requires a positive integer of at least `1`, and defaults to `10`.
 
@@ -66,7 +66,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 
 `--override-loss-protection` is repeatable on `plan` and `deploy`. Every `<id>` must also appear in `--replace` on the same command.
 
-`--credential` is repeatable on `plan --live` and `deploy --live`. It reads the named environment variable so secret values never appear on the command line. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
+`--credential` is repeatable on `plan --live` and `deploy --live`. Pass the variable name on the command line. Plan checks the target. Deploy reads the secret from the environment. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
 
 ## Execution mode behavior
 
@@ -80,7 +80,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 
-Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan`, `destroy`, or `watch`. On an interactive terminal outside CI, `deploy --live` prompts before creating or connecting to an unpinned managed store.
+Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan --live`, `destroy --live`, or `watch --live`. On an interactive terminal outside CI, `deploy --live` in pretty mode prompts before creating or connecting to an unpinned managed store.
 
 Stateless apps reject `--credential`, `--replace`, `--override-loss-protection`, `--no-drift-detection`, and `--concurrency`.
 
@@ -141,8 +141,8 @@ Deploy separates structured output from diagnostics across `stdout` and `stderr`
 
 | Mode | Routing |
 | :--- | :--- |
-| Pretty mode | Plan summaries, event lines, and notices go to `stdout`; build progress and warnings go to `stderr` |
-| JSON deploy and destroy | `version: 1` NDJSON events go to `stdout`; banners, build logs, and warnings go to `stderr` |
+| Pretty mode | Plan summaries and progress events go to `stdout`. Build logs, source notices and warnings go to `stderr` |
+| JSON deploy and destroy | `version: 1` NDJSON events, including warnings, go to `stdout`. Banners and build logs go to `stderr` |
 | JSON plan | Single `Plan` JSON object goes to `stdout`; build logs and warnings go to `stderr` |
 | JSON state deploy | Verifies the serving version and token, then prints `{ "url": "https://…" }` on `stdout` |
 | Graph mode | Protocol JSON messages go to `stdout`; diagnostics go to `stderr` |
@@ -151,13 +151,13 @@ The CLI ignores `SIGPIPE` so a closed log reader does not interrupt a process be
 
 ## Exit codes
 
-The `notation` binary returns one of three exit codes:
-
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Command completed without error |
 | `1` | Build failure, plan error, override rejection, lock conflict, or provider error |
 | `2` | Invalid flag, missing flag value, conflicting options, or unknown command |
+| `130` | Live deploy, destroy or watch interrupted by `SIGINT` (Ctrl-C) |
+| `143` | Live deploy, destroy or watch interrupted by `SIGTERM` |
 
 `notation plan` exits `0` when changes are pending. Usage errors print the offending message and command summary to `stderr` before exiting `2`.
 
@@ -192,7 +192,7 @@ Live `deploy` and `destroy` output formats events by type and status:
 | `✓` | `reconciler.operation.lifecycle` success on `stdout` |
 | `!` | Warning event on `stderr` |
 
-`noop` decisions are omitted from pretty output. Error lifecycle lines are suppressed in the event stream because the command prints the full error message on exit.
+`noop` decisions are omitted from pretty output. Pretty output leaves out lifecycle errors and prints the full error on exit. The JSON stream includes lifecycle errors.
 
 ## NDJSON event types
 

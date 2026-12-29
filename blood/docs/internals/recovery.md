@@ -38,7 +38,7 @@ When recovery is possible, `create()` calls `lookup()` before retrying. If `look
 | Matching instance found | Take over the instance and compare observed params against desired params |
 | Lookup error | Stop immediately because a failed lookup does not prove absence |
 | Create reports exists | Attempt lookup and takeover when recoverable, otherwise restore the prior record and fail |
-| Create outcome unknown | Sleep 1 second, look up, renew the lease, and retry up to 10 attempts if recoverable |
+| Create outcome unknown | Sleep 1 second, look up, check the lock, and retry up to 10 attempts if recoverable |
 | Post-create validation error | Persist the create record with returned keys and fail so the next run inspects it |
 
 `cloudflare/tokens/AccountToken` never retries automatically on `Fault.Unknown` because Cloudflare allows duplicate token names. `unknown_create()` returns a message asking the operator to check for an untracked token before redeploying.
@@ -63,7 +63,7 @@ Graph providers delegate observation to `op: "observe"`, returning observed `par
 
 `take_over()` enforces two safety guards:
 
-- **Replacement key guard** – Fails with `Fault.Exists` if the observed resource shares the same key via `same_key()` as the instance being replaced, restoring the old record instead of adopting the old instance as its own replacement.
+- **Replacement key guard** – If `same_key()` finds the old key, `take_over()` restores the old record and fails with `Fault.Exists`. After a lost reply, `pending_update` also keeps the changed fields and possible new dependencies until deploy can tell which instance survived.
 - **Retired deduplication** – Drops any `retired` entry whose key matches the recovered output via `Retired.has_key()`.
 
 On a hard refusal (`Fault.Refused` or a failed `FrontEnd.write_file()`), `restore()` writes back `prior` or removes the record when none existed. On `Fault.Unknown` or post-create validation failures, the record stays in state with its key intact.

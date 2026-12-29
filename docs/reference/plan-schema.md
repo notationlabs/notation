@@ -116,7 +116,7 @@ Field rules and defaults:
 - **`id`** – Shares the owning resource's ID for `delete-retired` nodes.
 - **`diff`** – Normalises `undefined` leaf values to `null`; present on `update`, `replace`, `drift-update`, `drift-replace`, and credential source `update`, and omitted on cascade-only `replace`.
 - **`replaceFields`** – Omitted on cascade-only replacements. Parameter-triggered entries carry `{ name, known }`, and `--replace` entries carry `{ requested: true, known: true }`.
-- **`replaceOrder`** – Defaults to `"create-first"` when the resource has a `physicalName` param or `replaceCreatesFirst: true`, and `"delete-first"` otherwise or when forced by `replacedDependency`.
+- **`replaceOrder`** – `"create-first"` for a generated physical name or a parameter change that forces replacement on a class with `replaceCreatesFirst`. Otherwise `"delete-first"`. A cascade forces delete-first. See [Physical names](./physical-names.md).
 - **`retiredAt` and `retiredIndex`** – Present only on `delete-retired` nodes.
 - **`instanceHash`** – Absent on `"creating"` records, orphans, and retired instances.
 - **`params`** – Holds persisted parameters on `delete-orphan`, `keep-orphan`, and `delete-retired` nodes.
