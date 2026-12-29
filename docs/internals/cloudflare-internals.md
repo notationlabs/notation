@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, DNS, Access, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, DNS, Zones, Access, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,flagship,dns,zones,access,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `Workflow`, and `AccessPolicy` block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
 ## Workers
 
@@ -334,6 +334,16 @@ A repository blocks the delete of its namespace (`blocksDeleteOf`), so a replace
 `getRepository` ignores case, unlike `getNamespace`, so the check at the start of `create` finds each repository that has the name. When the check finds none and `createRepository` still fails with `10201`, the name belongs to a deleted repository that Cloudflare is cleaning up. `create` then throws a `ResourceOperationPendingError` without a callback context, because the call made nothing. The next attempt, 5 seconds later, starts with the check again. The namespace doesn't have to wait for the cleanup, as Cloudflare deletes it at once.
 
 `DefaultBranch` refuses names such as `a//b`, `a.lock` and `HEAD`. Cloudflare accepts them and points the repository's HEAD at them, but Git refuses to create such a branch.
+
+## Flagship
+
+`FlagshipApp` (`packages/cloudflare/src/resources/flagship/flagship-app.ts`) has no `find`, because names aren't unique, and an app with the same name can belong to something else. After a create with an unknown outcome, deploy creates the app again.
+
+`create` doesn't look for the app that a lost create may have made. The list of apps shows a new app only after about 30 seconds, and couldn't tell it from another app with the name. `read` and `update` use the app's ID, and Cloudflare answers those calls with current data.
+
+`read` leaves out `updated_at` and `updated_by`. Writes to the app's flags also change `updated_at`.
+
+Cloudflare answers a delete with `409` while the latest uploaded version of a Worker binds the app. `delete` throws a `ResourceDeletionRefusedError` with Cloudflare's message, which names the Worker.
 
 ## Workers routes
 

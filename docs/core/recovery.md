@@ -36,7 +36,7 @@ How deploy looks depends on where the resource's key comes from:
 | :--- | :--- | :--- |
 | A param, such as a name | Reads the resource at that key | `LambdaIamRole`, keyed by `RoleName` |
 | Assigned by the provider, and the class has a `find` | Calls `find`, which matches on something unique that deploy chose, such as a name | `Api`, found by its `Name` |
-| Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken`, `AccessPolicy` |
+| Assigned by the provider, and the class has no `find` | Can't look. Creates the resource again, with a warning | `LambdaIntegration`, `AccountToken`, `AccessPolicy`, `FlagshipApp` |
 
 `D1Database`, `DNSRecord`, `KVNamespace`, `Queue` of `@notation/cloudflare`, `QueueConsumer` and `WorkersRoute` don't create a second resource. Their create fails when the record, the title, the name, the queue's consumer or the pattern already exists. Check the account and the resource first. Remove it at Cloudflare and deploy again only if you can confirm the interrupted run created it and it is safe to remove. `notation destroy` can't delete it, because its ID was never saved.
 

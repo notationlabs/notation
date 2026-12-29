@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
+import {
+  createResourceRegistry,
+  type ReconcilerEvent,
+} from "@notation/reconciler";
+import { collectResourceGraph } from "@notation/resource";
+import { FlagshipApp } from "src/resources/flagship";
+import { calls, mockFetch, ok } from "../mock-api";
+
+// These tests run whole deploys, because deploy decides what to do with an app
+// that already exists before it calls the resource's `create`.
+
+const scope = { app: "shop", stage: "dev" };
+const AppName = "checkout";
+
+type App = { id: string; name: string };
+
+let runtime: NodeDurableRuntime;
+/** The apps of the fake account, by ID. */
+let apps: Map<string, App>;
+let losePostReply: boolean;
+let executions: number;
+
+beforeEach(() => {
+  vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+  runtime = new NodeDurableRuntime({
+    deployment: scope,
+    databasePath: ":memory:",
+  });
+  apps = new Map();
+  losePostReply = false;
+  executions = 0;
+  calls.length = 0;
+
+  mockFetch(({ method, url, body }) => {
+    const id = url.split("/flagship/apps")[1]!.slice(1);
+    if (id && !apps.has(id)) {
+      return Response.json(
+        { success: false, errors: [{ message: "App not found" }] },
+        { status: 404 },
+      );
+    }
+    if (method === "POST" || method === "PUT") {
+      const { name } = JSON.parse(body as string);
+      const app = { id: id || `app-${apps.size + 1}`, name };
+      apps.set(app.id, app);
+      if (method === "POST" && losePostReply) {
+        losePostReply = false;
+        throw new TypeError("lost response");
+      }
+      return ok(app);
+    }
+    const app = apps.get(id);
+    if (method === "DELETE") apps.delete(id);
+    return ok(app);
+  });
+});
+
+afterEach(() => {
+  runtime.close();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+async function run(workflowId: "deploy" | "destroy", name = AppName) {
+  const { resources } = await collectResourceGraph(
+    () => {
+      new FlagshipApp("app:checkout", { config: { AppName: name } });
+    },
+    { scope },
+  );
+  const events: ReconcilerEvent[] = [];
+  const options = {
+    runtime,
+    resources,
+    registry: createResourceRegistry([FlagshipApp]),
+    emit: (event: ReconcilerEvent) => void events.push(event),
+    executionId: `${workflowId}-${++executions}`,
+  };
+  await (workflowId === "deploy"
+    ? runHoldingDeployment({ ...options, workflowId })
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
+  return events.map(({ event }) => event);
+}
+
+const writes = () =>
+  calls.map(({ method }) => method).filter((method) => method !== "GET");
+
+const theirs: App = { id: "theirs", name: AppName };
+
+it("creates an app, changes nothing on the next deploy, renames it and deletes it", async () => {
+  await run("deploy");
+  await run("deploy");
+  expect(writes()).toEqual(["POST"]);
+
+  await run("deploy", "payments");
+  expect(writes()).toEqual(["POST", "PUT"]);
+  expect([...apps.values()]).toEqual([{ id: "app-1", name: "payments" }]);
+
+  await run("destroy");
+  expect(apps.size).toBe(0);
+});
+
+it("doesn't take over an app with the same name", async () => {
+  apps.set(theirs.id, theirs);
+
+  await run("deploy");
+  expect(apps.size).toBe(2);
+
+  await run("destroy");
+  expect([...apps.values()]).toEqual([theirs]);
+});
+
+it("creates the app again after a lost answer, and warns", async () => {
+  losePostReply = true;
+  await run("deploy").catch(() => undefined);
+  const events = await run("deploy");
+
+  expect(events).toContain("reconciler.create.repeated");
+  expect(apps.size).toBe(2);
+});
+
+it("refuses to move the app to another account", async () => {
+  await run("deploy");
+  vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "other");
+
+  await expect(run("deploy")).rejects.toThrow(
+    "An app can't move to another account",
+  );
+  expect(writes()).toEqual(["POST"]);
+});
