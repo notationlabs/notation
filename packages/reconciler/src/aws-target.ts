@@ -1,0 +1,298 @@
+import { hasTag } from "@notation/resource";
+import type { StateBackend, StateNode } from "@notation/state";
+
+// The same rule in Blood: blood/packages/cli/aws_target.blood
+
+/** The account and the region that a stage deploys its AWS resources to. */
+export type AwsTarget = { accountId: string; region: string };
+
+/** Where the AWS calls of this process go. */
+export type AwsSession = {
+  region(): string;
+  accountId(): Promise<string>;
+};
+
+export type AwsOperation = "plan" | "deploy" | "destroy";
+
+/** A global resource, such as a role, has an account and no region. */
+type Place = { accountId: string; region?: string };
+
+/**
+ * The AWS types, each with the output that holds the resource's own ARN. An
+ * ARN of another resource, such as the target of a rule, proves nothing.
+ */
+const AWS_TYPES: Record<string, { arn?: string; global?: true }> = {
+  "aws/apiGateway/Api": { arn: "ExecuteApiSourceArn" },
+  "aws/apiGateway/Authorizer": {},
+  "aws/apiGateway/LambdaIntegration": {},
+  "aws/apiGateway/Route": {},
+  "aws/apiGateway/Stage": {},
+  "aws/eventBridge/DefaultEventBus": { arn: "Arn" },
+  "aws/eventBridge/EventBus": { arn: "Arn" },
+  "aws/eventBridge/rule": { arn: "Arn" },
+  "aws/lambda/LambdaEventSourceMapping": { arn: "EventSourceMappingArn" },
+  "aws/lambda/LambdaFunction": { arn: "FunctionArn" },
+  "aws/lambda/LambdaFunctionConcurrency": {},
+  "aws/lambda/LambdaIamRole": { arn: "Arn", global: true },
+  "aws/lambda/LambdaLogGroup": {},
+  "aws/lambda/LambdaPermission": {},
+  "aws/lambda/LambdaRolePolicy": { global: true },
+  "aws/lambda/LambdaRolePolicyAttachment": { global: true },
+  "aws/sqs/Queue": { arn: "QueueArn" },
+};
+
+export function isAwsType(type: string): boolean {
+  return Object.hasOwn(AWS_TYPES, type);
+}
+
+/** Thrown when a command would work on AWS resources in the wrong place. */
+export class AwsTargetError extends Error {
+  readonly _tag = "AwsTargetError" as const;
+  /**
+   * The target that the user can confirm, such as `123456789012/eu-west-2`.
+   * Set only when state doesn't say where the resources are.
+   */
+  readonly confirm?: string;
+
+  constructor(message: string, options: { confirm?: string } = {}) {
+    super(message);
+    this.name = "AwsTargetError";
+    if (options.confirm) this.confirm = options.confirm;
+  }
+
+  static is(error: unknown): error is AwsTargetError {
+    return hasTag(error, "AwsTargetError");
+  }
+}
+
+export type AwsTargetCheck = {
+  deploymentId: string;
+  operation: AwsOperation;
+  /** The records of the stage. Those of other providers are ignored. */
+  records: StateNode[];
+  /** What an earlier deploy saved. It counts only for the AWS records. */
+  saved?: AwsTarget;
+  /** The account is left out until AWS has been asked for it. */
+  current: { region: string; accountId?: string };
+  /** What the user passed as `--confirm-target`. */
+  confirmed?: string;
+};
+
+/**
+ * Throws unless the AWS records of a stage are at the current target.
+ *
+ * A record is where its own ARN or queue URL says, and otherwise at the saved
+ * target. When a record has neither, the other records of the stage say where
+ * it is. When they can't either, the user has to confirm the target.
+ *
+ * A stage whose records are in several places can only be destroyed, one
+ * place at a time. The result has the IDs of the records that destroy must
+ * then keep.
+ */
+export function checkAwsTarget(check: AwsTargetCheck): { keep: string[] } {
+  const { records, current, operation } = check;
+  const aws = records.filter(({ type }) => isAwsType(type));
+  if (current.accountId !== undefined) assertConfirmedTarget(check);
+
+  const placesById = new Map(
+    aws.map((node) => [node.id, placesOf(node, check.saved)]),
+  );
+  const places = [...placesById.values()].flat();
+  const regions = new Set(places.filter(({ region }) => region).map(format));
+  const accounts = new Set(places.map(({ accountId }) => accountId));
+  const split = regions.size > 1 || accounts.size > 1;
+
+  const elsewhere = places.filter((place) => !isAt(place, current));
+  if (elsewhere.length > 0 && !split) {
+    const regional = elsewhere.find(({ region }) => region);
+    throw wrongTarget(check, regional ?? elsewhere[0]!);
+  }
+  const here = aws.filter(({ id }) => {
+    const own = placesById.get(id)!;
+    return own.length > 0 && own.every((at) => at.region && isAt(at, current));
+  });
+  if (split && (operation !== "destroy" || here.length === 0)) {
+    throw splitStage(check, placesById);
+  }
+
+  const unknown = aws.filter(({ id, type }) => {
+    if (placesById.get(id)!.length > 0) return false;
+    if (isGlobal(type)) return accounts.size === 0;
+    return split || regions.size === 0;
+  });
+  if (unknown.length > 0 && current.accountId && !check.confirmed) {
+    throw unknownTarget(check, unknown);
+  }
+  if (!split) return { keep: [] };
+
+  const deleted = new Set([...here, ...unknown].map(({ id }) => id));
+  return {
+    keep: records.map(({ id }) => id).filter((id) => !deleted.has(id)),
+  };
+}
+
+export type AwsStageOptions = {
+  deploymentId: string;
+  resources: { type: string }[];
+  records: StateNode[];
+  state: SavedTargetBackend;
+  aws?: () => Promise<AwsSession>;
+  confirmTarget?: string;
+};
+
+export type SavedTargetBackend = Pick<StateBackend, "values"> & {
+  /** What the last deploy saved, if the backend keeps it. */
+  awsTarget?(): Promise<AwsTarget | undefined>;
+};
+
+/**
+ * Checks a stage with `checkAwsTarget` against the current region, and then
+ * against the current account, which takes a request to AWS. A stage without
+ * AWS needs neither.
+ *
+ * `save` is the target to save before a change, if it isn't saved yet.
+ */
+export async function checkAwsStage(
+  opts: AwsStageOptions,
+  operation: AwsOperation,
+): Promise<{ keep: string[]; save: AwsTarget | null }> {
+  const { records, deploymentId, confirmTarget: confirmed } = opts;
+  const recorded = records.some(({ type }) => isAwsType(type));
+  const declared = opts.resources.some(({ type }) => isAwsType(type));
+  if (!recorded && !(declared && operation === "deploy")) {
+    return { keep: [], save: null };
+  }
+  if (!opts.aws) {
+    throw new Error(
+      `${deploymentId} has AWS resources, but this host gives no AWS session to check their account and region with.`,
+    );
+  }
+  const session = await opts.aws();
+  const region = session.region();
+  // Without a record, no resource depends on the saved target. The first
+  // deploy can have failed in the wrong region.
+  const saved = recorded ? await opts.state.awsTarget?.() : undefined;
+  const check = { deploymentId, operation, records, saved, confirmed };
+  checkAwsTarget({ ...check, current: { region } });
+  const current = { accountId: await session.accountId(), region };
+  const { keep } = checkAwsTarget({ ...check, current });
+  const isSaved = saved && format(saved) === format(current);
+  return { keep, save: isSaved || keep.length > 0 ? null : current };
+}
+
+/** The error of a destroy that deleted one place of a split stage. */
+export function keptElsewhere(
+  deploymentId: string,
+  kept: StateNode[],
+  saved: AwsTarget | undefined,
+) {
+  const placesById = new Map(
+    kept
+      .filter(({ type }) => isAwsType(type))
+      .map((node) => [node.id, placesOf(node, saved)]),
+  );
+  return new AwsTargetError(
+    `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(placesById)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
+  );
+}
+
+function placesOf(node: StateNode, saved: AwsTarget | undefined): Place[] {
+  const instances = [node, ...(node.retired ?? [])];
+  const own = instances.flatMap(({ output }) => ownPlace(node.type, output));
+  if (own.length > 0 || !saved) return own;
+  return [isGlobal(node.type) ? { accountId: saved.accountId } : saved];
+}
+
+function ownPlace(type: string, output: Record<string, unknown>): Place[] {
+  const { arn } = AWS_TYPES[type]!;
+  const place =
+    (arn && parseArn(output[arn], isGlobal(type))) ??
+    (type === "aws/sqs/Queue" ? parseQueueUrl(output.QueueUrl) : undefined);
+  return place ? [place] : [];
+}
+
+function parseArn(value: unknown, global: boolean): Place | undefined {
+  const [prefix, , , region, accountId] = String(value).split(":");
+  if (prefix !== "arn" || !isAccountId(accountId)) return undefined;
+  if (global) return { accountId };
+  return region ? { accountId, region } : undefined;
+}
+
+function parseQueueUrl(value: unknown): Place | undefined {
+  const [, region, accountId] =
+    /^https:\/\/sqs\.([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?\/(\d{12})\//.exec(
+      String(value),
+    ) ?? [];
+  return region && accountId ? { accountId, region } : undefined;
+}
+
+function isAccountId(value: string | undefined): value is string {
+  return /^\d{12}$/.test(value ?? "");
+}
+
+function isGlobal(type: string): boolean {
+  return AWS_TYPES[type]?.global === true;
+}
+
+function isAt(place: Place, current: AwsTargetCheck["current"]): boolean {
+  return (
+    (!place.region || place.region === current.region) &&
+    (!current.accountId || place.accountId === current.accountId)
+  );
+}
+
+function format({ accountId, region }: Partial<AwsTarget>): string {
+  return [accountId, region].filter(Boolean).join("/");
+}
+
+function assertConfirmedTarget({ confirmed, current }: AwsTargetCheck) {
+  if (!confirmed || confirmed === format(current)) return;
+  throw new AwsTargetError(
+    `--confirm-target is ${confirmed}, but the current AWS target is ${format(current)}. Notation has changed nothing.`,
+  );
+}
+
+function wrongTarget(check: AwsTargetCheck, place: Place) {
+  const { deploymentId, current } = check;
+  const wrongRegion = place.region && place.region !== current.region;
+  const deployed = `${deploymentId} is deployed to AWS account ${place.accountId}${place.region ? ` in ${place.region}` : ""}`;
+  return new AwsTargetError(
+    wrongRegion
+      ? `${deployed}, but AWS_REGION is ${current.region}. Notation has changed nothing. Set AWS_REGION to ${place.region} and run the command again.`
+      : `${deployed}, but the current AWS credentials belong to account ${current.accountId}. Notation has changed nothing. Use credentials for account ${place.accountId} and run the command again.`,
+  );
+}
+
+function splitStage(check: AwsTargetCheck, placesById: Map<string, Place[]>) {
+  const { deploymentId, operation, current } = check;
+  const problem =
+    operation === "destroy"
+      ? `None of them can be deleted from ${format(current)}. Run notation destroy once in each place that has a region.`
+      : `Notation can't ${operation} it. Run notation destroy once in each place that has a region, and then deploy again.`;
+  return new AwsTargetError(
+    `${deploymentId} has AWS resources in more than one place.\n${listPlaces(placesById)}\n${problem} Set AWS_REGION and the credentials for that place. Each run deletes only the resources that are there.`,
+  );
+}
+
+function unknownTarget(check: AwsTargetCheck, unknown: StateNode[]) {
+  const target = format(check.current);
+  const ids = unknown.map(({ id }) => id).join(", ");
+  return new AwsTargetError(
+    `Notation can't tell which AWS account and region these resources of ${check.deploymentId} are in: ${ids}.\nThe current target is ${target}. If they are in another place, a deploy or destroy from here leaves them behind.\nIf all of them are there, run the command again with --confirm-target ${target}.`,
+    { confirm: target },
+  );
+}
+
+function listPlaces(placesById: Map<string, Place[]>): string {
+  const idsByPlace = new Map<string, string[]>();
+  for (const [id, places] of placesById) {
+    const names = places.length > 0 ? places.map(format) : ["unknown"];
+    for (const name of new Set(names)) {
+      idsByPlace.set(name, [...(idsByPlace.get(name) ?? []), id]);
+    }
+  }
+  return [...idsByPlace.keys()]
+    .sort()
+    .map((place) => `  ${place}: ${idsByPlace.get(place)!.sort().join(", ")}`)
+    .join("\n");
+}
