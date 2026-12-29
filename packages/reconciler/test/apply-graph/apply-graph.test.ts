@@ -961,10 +961,12 @@ describe("credentials of producers that share a consumer", () => {
         expect(world.revokedHeld(code, new Set())).toEqual([
           "c holds s#earlier",
         ]);
+        const record = (await state.get("c"))!;
         await runtime.stores
           .store(resourceStateStore, state.storeId("c"))
-          .update((record) => ({
-            ...record!,
+          .update(() => ({
+            ...record,
+            group: null,
             pendingUpdate: { dependsOn: [], fields: ["secrets"] },
           }));
 
