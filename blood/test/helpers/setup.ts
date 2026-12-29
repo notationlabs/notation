@@ -16,6 +16,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     notation: string;
     clockCli: string;
+    compare: string;
     sim: string;
     fixture: string;
     curl: string;
@@ -95,6 +96,15 @@ export default function setup(project: TestProject): void {
       "inventory.main",
       "inventory",
       [sdk, "blood/test/app/**/*.blood"],
+      ["--dev"],
+    ),
+  );
+  project.provide(
+    "compare",
+    build(
+      "compare.main",
+      "compare",
+      [sdk, "blood/packages/cli/**/*.blood", "blood/test/compare/**/*.blood"],
       ["--dev"],
     ),
   );
