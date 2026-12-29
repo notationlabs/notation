@@ -359,7 +359,7 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
             .Graph => serve_graph(FrontEnd.build(wanted)?)?,
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
-            .DeployState => provision(wanted, request.pretty)?,
+            .DeployState => fail .Usage("App '${wanted.app}' has no managed state store. Declare SharedState with a Worker name before running state deploy."),
             .Plan => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
                 if request.json {
@@ -436,7 +436,7 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         declared_app.clone()
     }
     if request.command is .Deploy && request.pretty && wanted.state is .Some(store) && store.url.is_empty() {
-        confirm_store(store.name)?
+        confirm_store(store.name, false)?
     }
     if request.typescript is .Some(args) {
         run_typescript(wanted, args, request.command is .Watch)?
@@ -447,9 +447,13 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         FrontEnd.deploy_stateless(wanted)?
         return
     }
-    if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard | .DeployState) {
+    if request.command is .DeployState && wanted.state is .Some(shared) {
+        provision(wanted, shared, request.pretty)?
+        return
+    }
+    if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard) {
         if shared.url.is_empty() && !(request.command is .Deploy) {
-            fail .Failed("State store has no URL. Run notation state deploy --live first.")
+            fail .Failed("State Worker '${shared.name}' has no URL. Run notation state deploy --live and add the printed URL to SharedState.")
         }
         let store = open_store(access_state(wanted, shared, request)?, "${wanted.app}:${wanted.stage}")
         provide { State.Shared(move store) } {

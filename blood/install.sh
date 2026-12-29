@@ -42,6 +42,11 @@ else
 fi
 mkdir -p "$home/bin"
 mv "$temp/notation" "$temp/sim" "$home/bin/"
+# Releases up to v0.40 have no coordinator of their own.
+rm -f "$home/bin/notation-coordinator.mjs"
+if [ -f blood/notation-coordinator.mjs ]; then
+  mv blood/notation-coordinator.mjs "$home/bin/"
+fi
 printf 'url: "%s", %s\n' "$repo" "$pin" > "$home/source"
 
 echo "Installed notation and sim in $home/bin."

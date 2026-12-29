@@ -18,7 +18,7 @@ notation plan
 
 `sim` and `notation plan` run on your machine without a cloud account. The app has one dependency, the package `notation`, which Blood fetches from this repository. The [quickstart](docs/core/quickstart.md) explains the files and deploys the app to AWS.
 
-You can deploy a Blood app with local SQLite or an existing shared store without Node.js. The dashboard, JavaScript bundler and [other TypeScript features](docs/cli/overview.md#nodejs-companion-features) need Node.js.
+Blood apps don't need Node.js. Some [optional features](docs/cli/overview.md#nodejs-companion-features), such as JavaScript bundling and the dashboard, use the TypeScript packages.
 
 ## Work on this checkout
 
@@ -28,6 +28,7 @@ From the root of the repository, build the commands and try the orders example:
 blood pkg fetch
 mkdir -p blood/.out
 blood build notation.cli.main -o blood/.out/notation
+cp blood/notation-coordinator.mjs blood/.out/
 blood build notation.sim.main -o blood/.out/sim
 export PATH="$PWD/blood/.out:$PATH"
 cd blood/examples/orders

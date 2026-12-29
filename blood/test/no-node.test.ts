@@ -302,12 +302,6 @@ test("the CLI explains which features need Node.js", async () => {
   expect(installed.code).toBe(1);
   expect(installed.stderr).toContain("put node on PATH");
   expect(installed.stderr).not.toContain("npm install");
-  await writeApp(
-    project,
-    "",
-    'state: .Some(notation.SharedState { name: "inventory", token: .Env("STATE_TOKEN") })',
-  );
-  await needsNode(project, options, ["deploy", "--live"], "SharedState.url");
   await project.write("notation.config.ts", "");
   await needsNode(project, options, ["compile"], "notation.config.ts");
   expect(project.cloud.requests).toEqual([]);

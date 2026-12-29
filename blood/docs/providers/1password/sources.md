@@ -4,7 +4,7 @@ Read fields from 1Password items into Blood infrastructure during `--live` plans
 
 ## Install the client
 
-Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op`) on every machine and CI runner that executes `plan` or `deploy`. Blood calls `op` directly. Install `@notation/1password` alongside `@notation/cli` when a TypeScript project uses this provider. Blood can read the token for an existing shared store directly.
+Install the [1Password CLI](https://developer.1password.com/docs/cli/get-started/) (`op`) on every machine and CI runner that executes `plan` or `deploy`. Blood calls `op` directly. Install `@notation/1password` alongside `@notation/cli` when a TypeScript project uses this provider.
 
 ## Bind a vault field
 
