@@ -6,7 +6,8 @@ import {
   onTestFailed,
   test,
 } from "vitest";
-import { expectSettled, forEach, type Engine } from "./helpers/checks";
+import { expectSettled, forEach, using, type Engine } from "./helpers/checks";
+import { cloudflareError } from "./helpers/cloud";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
 import {
@@ -47,6 +48,41 @@ beforeAll(async () => {
   coordinator = await Coordinator.start();
 });
 afterAll(() => coordinator[Symbol.asyncDispose]());
+
+test.each(directions)(
+  "$first cannot clear a delete mark after $second takes over",
+  async ({ first, second }) => {
+    await using project = await Project.create(coordinator);
+    const app = "without=jobs without=audit without=settings without=mail";
+    await project.deploy(app, ...using(second));
+    const { cloud } = project;
+    cloud.resetRequests();
+    cloud.refuse = ({ name }) =>
+      name === "DELETE /r2/buckets/inventory-photos"
+        ? cloudflareError(
+            409,
+            10008,
+            "The bucket you tried to delete (inventory-photos) is not empty (account acc).",
+          )
+        : undefined;
+    await using sleeper = await sleepAt(
+      project,
+      { from: app, command: "destroy", app },
+      first,
+      { name: "photos", write: 1, effect: "lost" },
+    );
+    expect(cloud.requests.map(({ name }) => name)).toContain(
+      "GET /r2/buckets/inventory-photos",
+    );
+    expect(project.records()[0]?.pendingDelete).toBe(true);
+    cloud.refuse = undefined;
+    await project.destroy(app, ...using(second));
+    const late = await sleeper.wake();
+    expect(late.writes).toEqual([]);
+    expect(late.cloudCalls).toEqual([]);
+    expectGone(project);
+  },
+);
 
 const handler = 'export default {fetch() {return new Response("ok")}}';
 
