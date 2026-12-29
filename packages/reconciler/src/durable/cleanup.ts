@@ -24,7 +24,7 @@ import {
   instantiateRecord,
   warnUnregistered,
 } from "./reconcile";
-import { scopeStep } from "./step";
+import { scopeStep, reportOutcome } from "./step";
 import type { DurableWorkflowOptions } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -36,7 +36,7 @@ import type { DurableStep } from "./sdk";
  */
 export async function* runDeleteGraph(
   step: DurableStep,
-  opts: Pick<DurableWorkflowOptions, "concurrency">,
+  opts: Pick<DurableWorkflowOptions, "concurrency" | "reporter">,
   graph: DeleteGraphNode[],
   deleteRecord: (id: string) => AsyncGenerator<any, void, any>,
 ): AsyncGenerator<any, Map<string, NodeOutcome>, any> {
@@ -67,6 +67,9 @@ export async function* runDeleteGraph(
                   return { status: "done" } as const;
                 });
           outcomes.set(id, outcome);
+          if (opts.reporter) {
+            yield* reportOutcome(step, opts.reporter, "delete", id, outcome);
+          }
           return outcome;
         };
         nodes.set(id, node(id, deps, run));
@@ -77,6 +80,7 @@ export async function* runDeleteGraph(
     },
     { concurrency: opts.concurrency ?? DEFAULT_CONCURRENCY },
   );
+  for (const [id, outcome] of outcomes) opts.reporter?.record(id, outcome);
   // In the order of the graph, not the order in which the nodes finished.
   return new Map(graph.map(({ id }) => [id, outcomes.get(id)!]));
 }

@@ -57,6 +57,8 @@ export type QueuesQueueDependencies = {
 const queuesQueue = resource<QueuesQueueSchema>({
   type: "cloudflare/queues/QueuesQueue",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const queuesQueueItems = {

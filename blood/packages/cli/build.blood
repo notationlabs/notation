@@ -236,7 +236,12 @@ priv fn command(program: str, args: Vec<str>) -> str needs { std.sys.Process } f
                     message: "Blood can't find the programs that notation writes. Add the app's folder, followed by /.notation/*, to members in workspace.blood",
                 }
             }
-            fail EngineError { message: notation.host.failure_message(program, output) }
+            let message = notation.host.failure_message(program, output)
+            if program == "blood" && args.get_cloned(0) == .Some("build") {
+                let lines = ["  $line" for line in message.lines() if !line.trim().is_empty()]
+                fail EngineError { message: "The build failed\n${std.text.join(lines, "\n")}" }
+            }
+            fail EngineError { message }
         },
         std.sys.IoError { .. } => fail EngineError { message: "could not run $program" },
     }

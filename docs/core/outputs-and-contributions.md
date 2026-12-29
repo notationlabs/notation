@@ -66,7 +66,7 @@ Always pass an `OutputRef` whole. A template literal, `String(ref)` or `JSON.str
 
 ```ts [infra/callbacks.ts]
 export const callbackUrl = `${ordersApi.api.outputRef("ApiEndpoint")}/orders`;
-//                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^! OutputRefStringError: Output api:orders-api.ApiEndpoint: an output ref can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().
+//                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^! OutputRefStringError: Output aws:api:orders-api.ApiEndpoint: an output ref can't be turned into a string. Place it whole, join it with text`…`, or compute with it in map().
 ```
 
 ::

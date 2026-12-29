@@ -106,7 +106,7 @@ type JsonSchemaCheck<S extends JsonInputSchema> =
 
 export type KVJsonConfig<S extends JsonInputSchema = JsonInputSchema> = {
   /**
-   * Keys the document in state. The resource's id is `kv-json:<id>`.
+   * Keys the document in state. The resource's id is `cloudflare:kv-json:<id>`.
    * Cloudflare never sees it. Must be name-safe: 1 to 64 letters, digits,
    * hyphens or underscores. A new id is a new resource, so keep it stable.
    */

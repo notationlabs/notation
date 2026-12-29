@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { engines, expectSettled } from "./helpers/checks";
 import { Coordinator, token } from "./helpers/coordinator";
+import { beyondLogin } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 import { args, change, LEASE, setClock, small } from "./helpers/sleep";
 import { deliver, StateProxy } from "./helpers/state-proxy";
@@ -37,16 +38,34 @@ test("an unsupported curl option stops the state request without retrying", asyn
   await using project = await Project.create(coordinator);
   await project.write(
     "curl",
-    '#!/bin/sh\nexec 0<&-\necho "curl: option --variable: is unknown" >&2\nexit 2\n',
+    `#!/bin/sh
+# The checks of the logins, which come first, still work.
+case "$*" in
+  *state.fake*) ;;
+  *) PATH="\${PATH#*:}" exec curl "$@" ;;
+esac
+exec 0<&-
+echo "curl: option --variable: is unknown" >&2
+exit 2
+`,
   );
   await chmod(join(project.dir, "curl"), 0o700);
   const result = await project.run(["deploy", "--live", "--no-compile"], {
     app: small,
-    env: { PATH: project.dir },
+    env: { PATH: `${project.dir}:${project.env().PATH}` },
   });
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(2);
   expect(result.stderr).toContain("curl 8.3.0 or newer");
   expect(project.shared!.proxy.posts).toEqual([]);
+});
+
+test("provider discovery, login and review share a single read before the lock", async () => {
+  await using project = await Project.create(coordinator);
+  await project.deploy(small);
+  const { posts } = project.shared!.proxy;
+  posts.length = 0;
+  await project.ok(["deploy", "--live", "--no-compile"], { app: small });
+  expect(posts).toEqual(["records", "lock", "unlock"]);
 });
 
 test("Blood sends few requests, and needs no TypeScript CLI", async () => {
@@ -58,13 +77,28 @@ test("Blood sends few requests, and needs no TypeScript CLI", async () => {
     destroy: await requests(project, "destroy", change.app),
   };
   expect(counts).toEqual({
-    // Before each create, after it, and after the read that completes it.
-    create: { lock: 1, target: 1, write: 3 * 5, unlock: 1 },
-    unchanged: { lock: 1, unlock: 1 },
+    // The review reads the records before the lock. A write comes before each
+    // create, after it, and after the read that completes it.
+    create: {
+      records: 1,
+      lock: 1,
+      target: 1,
+      upgrade: 1,
+      write: 3 * 5,
+      unlock: 1,
+    },
+    unchanged: { records: 1, lock: 1, unlock: 1 },
     // Each delete first writes that it has started. If it is interrupted, the
     // next run can check whether the resource still exists.
-    change: { lock: 1, write: 10, pendingDelete: 1, remove: 1, unlock: 1 },
-    destroy: { lock: 1, pendingDelete: 5, remove: 5, unlock: 1 },
+    change: {
+      records: 1,
+      lock: 1,
+      write: 10,
+      pendingDelete: 1,
+      remove: 1,
+      unlock: 1,
+    },
+    destroy: { records: 1, lock: 1, pendingDelete: 5, remove: 5, unlock: 1 },
   });
 });
 
@@ -97,7 +131,7 @@ describe.each(engines)("an old coordinator, with %s", (engine) => {
       const { code, stderr } = await project.run(args(command, engine), {
         app: change.app,
       });
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toMatch(/The state store is too old.*store operator/);
     }
     expect(project.cloud.writes).toEqual([]);
@@ -110,7 +144,7 @@ test("Blood checks the coordinator before binding the first AWS resource", async
   project.shared!.proxy.omitsTarget = true;
   const result = await project.run(args("deploy", "blood"), { app: small });
   expect(result.stderr).toMatch(/The state store is too old.*store operator/);
-  expect(project.cloud.requests).toEqual([]);
+  expect(project.cloud.requests.filter(beyondLogin)).toEqual([]);
   expect(project.records()).toEqual([]);
 });
 
@@ -124,10 +158,10 @@ test("Blood asks for an upgrade when the store doesn't return the AWS target", a
     const { code, stderr } = await project.run(args(command, "blood"), {
       app: small,
     });
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(stderr).toMatch(/The state store is too old.*store operator/);
   }
-  expect(project.cloud.requests).toEqual([]);
+  expect(project.cloud.requests.filter(beyondLogin)).toEqual([]);
   expect(project.records()).toEqual(before);
 });
 
@@ -141,11 +175,11 @@ test("Blood stops when someone publishes an old coordinator during a deploy", as
     await write.send();
     write.answer();
   };
-  const { code, stderr } = await project.run(args("deploy", "blood"), {
+  const { code, stdout } = await project.run(args("deploy", "blood"), {
     app: change.app,
   });
   expect(code).toBe(1);
-  expect(stderr).toMatch(/The state store is too old.*store operator/);
+  expect(stdout).toMatch(/The state store is too old.*store operator/);
   expect(project.cloud.writes).toEqual([]);
 
   proxy.old = false;
@@ -189,10 +223,10 @@ test("Blood checks the lock after it waited for AWS credentials", async () => {
   await proxy.wake();
   await rm(busy);
 
-  const { code, stderr } = await run.done;
+  const { code, stdout } = await run.done;
   await proxy.stop();
   expect(code).toBe(1);
-  expect(stderr).toMatch(/took the lock/);
+  expect(stdout).toMatch(/took the lock/);
   expect(project.cloud.writes).toEqual([]);
   await expectSettled(project, change.app);
 });

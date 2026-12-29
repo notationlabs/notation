@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, type BaseResource } from "@notation/resource";
+import { resource, type BaseResource } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { instanceHash, type Overrides } from "../../src/overrides";
@@ -14,7 +14,11 @@ describe("requested replace", () => {
    */
   function defineQueues(beforeUpdate?: () => Promise<void>) {
     const calls: string[] = [];
-    const Queue = resource({ type: "test/durable/requested", provider: "test" })
+    const Queue = resource({
+      type: "test/durable/requested",
+      deletes: false,
+      provider: "test",
+    })
       // Cast: a resource declared without API types constrains every schema
       // key to be a key of an `any` API schema, which no named key satisfies.
       .defineSchema({
@@ -124,6 +128,7 @@ describe("requested replace", () => {
   it("fails a wrong hash with its own message on a class that refuses the replace", async () => {
     const Bucket = resource({
       type: "test/durable/protected",
+      deletes: false,
       provider: "test",
     })
       // Cast: as in `defineQueues`.
@@ -279,6 +284,7 @@ describe("requested replace", () => {
       context.replace ? "Replacing this deletes data." : undefined;
     const Bucket = resource({
       type: "test/durable/requested-bucket",
+      deletes: false,
       provider: "test",
     })
       // Cast: as in `defineQueues`.
@@ -301,6 +307,7 @@ describe("requested replace", () => {
       });
     const Binding = resource({
       type: "test/durable/requested-binding",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Bucket.type],
     })
@@ -407,6 +414,7 @@ describe("requested replace", () => {
     const live = new Set<string>();
     const Entry = resource({
       type: "test/durable/requested-entry",
+      deletes: false,
       provider: "test",
       replaceCreatesFirst: true,
     })
@@ -436,6 +444,7 @@ describe("requested replace", () => {
       });
     const Reader = resource({
       type: "test/durable/requested-reader",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Entry.type],
     })

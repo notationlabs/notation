@@ -8,6 +8,9 @@ namespace notation.cli
 pub bundle Tools = { Cloud, FrontEnd, State, Credentials, Progress, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
 
 pub struct DeployOptions {
+    pub approval: str = ""
+    pub accounts: Vec<Account> = []
+    pub missing_store: str = ""
     /// Whether to read each unchanged resource, and put back what was changed
     /// outside the code.
     pub detect_drift: bool = true
@@ -20,8 +23,9 @@ pub struct DeployOptions {
 }
 
 priv fn failed(i: notation.Instance, op: str, fault: notation.Fault) -> EngineError needs { Progress } {
-    operation(i, op, "error", error: fault.message())
-    EngineError { message: "${i.id} failed: ${fault.message()}" }
+    let message = scrub_fault(fault, i).message()
+    operation(i, op, "error", error: message.clone())
+    EngineError { message: "${i.id} failed: $message" }
 }
 
 priv fn now() -> str needs { std.sys.Clock } {
@@ -79,8 +83,47 @@ pub fn deploy(
     }?
 }
 
-priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>) needs { Tools } fails { EngineError, PlanError } {
-    let plan = make_plan(records, wanted, options, true)?
+/// Deploy and destroy decide everything, and check the approval, before they
+/// write anything. `stage` says which AWS resources are in another place.
+priv fn deploy_locked(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage = AwsStage {},
+) needs { Tools } fails { EngineError, PlanError } {
+    execute_locked(wanted, options, records, stage, false)?
+}
+
+priv fn execute_locked(
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage, destroying: bool,
+) needs { Tools } fails { EngineError, PlanError } {
+    let plan = if destroying { destruction(wanted, records, options, stage.keep)? } else { make_plan(records, wanted, options, true)? }
+    let checked = reviewed(wanted, options, destroying, records, move plan)
+    check_approval(checked, options)?
+    if stage.save is .Some(target) { State.save_aws_target(target)? }
+    provide { Execution.Recording(wanted.clone(), records.clone(), destroying, checked.copies.clone(), options.approval.clone()) } {
+        Execution.start()
+        try {
+            State.upgrade()?
+            if destroying {
+                destroy_records(records, wanted, options.concurrency, stage.keep)?
+            } else {
+                deploy_changes(wanted, options, records, checked.plan)?
+            }
+            Execution.finish("", State.records()?)
+        } catch {
+            EngineError { message, stop, .. } => {
+                Execution.finish(message, State.records() ?? records.clone())
+                fail EngineError { message, stop, changed: Execution.changed() }
+            },
+            PlanError { message } => {
+                Execution.finish(message, State.records() ?? records.clone())
+                fail EngineError { message, changed: Execution.changed() }
+            },
+        }
+    }
+}
+
+priv fn deploy_changes(wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, plan: Plan) needs {
+    Tools, Execution
+} fails { EngineError, PlanError } {
     let rotate: Map<str, Vec<str>> = Map.new()
     for node in plan.nodes {
         if !node.rotates.is_empty() {
@@ -105,31 +148,37 @@ priv fn deploy_locked(wanted: notation.Manifest, options: DeployOptions, records
 }
 
 /// Deletes everything in the deployment.
-pub fn destroy(wanted: notation.Manifest, limit: u64 = 10) needs { Tools } fails { EngineError, PlanError } {
+pub fn destroy(wanted: notation.Manifest, limit: u64 = 10, options: DeployOptions = DeployOptions {}) needs { Tools } fails { EngineError, PlanError } {
+    let request = options.clone()
+    request.concurrency = limit
     with_lock() {
         provide { State.Cached } {
-            destroy_locked(wanted, limit, State.records()?, Map.new())?
+            destroy_locked(wanted, request, State.records()?)?
         }
     }?
 }
 
 priv fn destroy_locked(
-    wanted: notation.Manifest, limit: u64, records: Vec<Record>, keep: Map<str, Vec<u64>>,
+    wanted: notation.Manifest, options: DeployOptions, records: Vec<Record>, stage: AwsStage = AwsStage {},
 ) needs { Tools } fails { EngineError, PlanError } {
-    if keep.is_empty() { return destroy_records(records, wanted, limit)? }
+    execute_locked(wanted, options, records, stage, true)?
+}
+
+/// `keep` has the records in another AWS account or region, and their retired
+/// instances that are here.
+priv fn destroy_records(
+    records: Vec<Record>, wanted: notation.Manifest, limit: u64, keep: Map<str, Vec<u64>>,
+) needs { Tools, Execution } fails { EngineError, PlanError } {
     let local = [record.clone() for record in records if !keep.contains(record.id)]
-    destroy_records(local, wanted, limit)?
+    cleanup(local, wanted, true, limit)?
+    if keep.is_empty() { return }
     for record in records {
         let .Some(indexes) = keep.get_view(record.id) else { continue }
         if !indexes.is_empty() { delete_local_retired(record, wanted, indexes)? }
     }
-}
-
-priv fn destroy_records(records: Vec<Record>, wanted: notation.Manifest, limit: u64) needs { Tools } fails { EngineError, PlanError } {
-    Cloud.prepare(records)?
-    check_records(records)?
-    check_record_classes(records, wanted)?
-    cleanup(records, wanted, true, limit)?
+    let kept = [record.clone() for record in State.records()? if keep.contains(record.id)]
+    for record in kept { Execution.done(record.id, "kept", "", []) }
+    fail EngineError { message: kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?).message }
 }
 
 /// Reads a resource that may not be there. It is `.None` for one that
@@ -234,7 +283,7 @@ priv fn apply(
     options: DeployOptions,
     evaluation: Evaluation,
     pass: ApplyPass = .First,
-) -> bool needs { Tools } fails { EngineError, PlanError } {
+) -> bool needs { Tools, Execution } fails { EngineError, PlanError } {
     let full = pass is .Full(_)
     let just_created = pass is .Full(true)
     let repair = pass is .Repair
@@ -315,11 +364,11 @@ priv fn apply(
                 event: "reconciler.drift.detected",
                 resource_id: resource.id.clone(),
                 resource_type: resource.kind.clone(),
-                diff: .Some(change.diff.clone()),
+                diff: .Some(display_diff(change.diff, sensitive_fields(resource.kind, params))),
             })
         }
         if change.decision != .Noop || !just_created {
-            decision(resource, change.decision, change.replace_fields, change.order, placeholder)
+            decision(resource, change.decision, change.replace_fields, change.order, placeholder, change.ignored_drift)
         }
         if change.decision == .Noop {
             if !missing_outputs(record, kind).is_empty() {
@@ -328,10 +377,12 @@ priv fn apply(
                 record = move finished
             }
             let provider = provider_of(resource.kind)
-            if !same_ids(record.depends_on, resource.depends_on)
+            let urls = public_urls(record)?
+            if urls != record.urls || !same_ids(record.depends_on, resource.depends_on)
                 || record.provider != provider
                 || record.group != resource.group {
                 record.depends_on = .Some(resource.depends_on.clone())
+                record.urls = move urls
                 record.provider = move provider
                 record.group = resource.group.clone()
                 State.write(record)?
@@ -375,8 +426,9 @@ priv fn replace(
     resource: notation.Resource, wanted: notation.Manifest, record: Record,
     config: Map<str, std.json.Value>, params: Map<str, std.json.Value>, order: ReplaceOrder, late: bool,
     options: DeployOptions, evaluation: Evaluation,
-) -> Option<Record> needs { Tools } fails { EngineError, PlanError } {
+) -> Option<Record> needs { Tools, Execution } fails { EngineError, PlanError } {
     if order == .CreateFirst {
+        approve_copy(record, .None, record, true)?
         let retired = [r.clone() for r in record.retired]
         retired.push(Retired {
             config: record.config.clone(),
@@ -384,9 +436,17 @@ priv fn replace(
             output: record.output.clone(),
             depends_on: record.current_edges(declared_edges(wanted)),
             retired_at: now(),
+            may_lose: record.possible_loss(),
         })
+        if !Execution.all() {
+            let loss = copy_loss(record, .None)?
+            if !loss.is_empty() {
+                Execution.grant(copy_hash(record, retired.get_cloned(retired.len() - 1), notation.value(loss)))
+            }
+        }
         return create(resource, config, params, retired, .Some(record.clone()), .Some(record.clone()))?
     }
+    approve_removal(record, record, false, false)?
     // A source can supply its revision even when it can't supply the value.
     let fields = obtain_credentials(resource.kind, config, params, Map.new())?
     let next = record.instance()
@@ -494,6 +554,7 @@ priv fn read_outputs(
         tries += 1
         let outputs = Cloud.read(i) catch {
             notation.Fault.NotFound(_) if retry && tries < READS_AFTER_CREATE => {
+                waiting(i.id, i.kind, "read", tries, "the provider to find the new resource")
                 std.time.sleep(std.time.millis(2000))
                 continue
             },
@@ -559,6 +620,7 @@ priv fn finish_read(
     assert_outputs(next, kind)?
     next.needs_read = false
     next.pending_delete = false
+    next.urls = public_urls(next)?
     State.write(next)?
     if record.last_operation == .Update {
         for name in kind.stable {
@@ -599,6 +661,7 @@ priv fn update(
     before.pending_update = .Some(PendingUpdate {
         depends_on: united(pending.depends_on, resource.depends_on),
         fields: united(pending.fields, changed),
+        deletes: pending_loss(record, params)?,
     })
     let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
     let output = saved(resource.kind, fields.params)
@@ -650,9 +713,10 @@ priv fn update(
             if fault is .NotFound(_) && kind.reads && look(record.instance())?.is_none() {
                 return false
             }
-            fail failed(i, "update", fault)
+            fail failed(i, "update", scrub_fault(fault, sent))
         },
     }
+    next.recent_updates = recent_updates(kind, record, change, next.params, now_millis())
     State.write(next)?
     let _ = finish_read(next)?
     operation(i, "update", "success")

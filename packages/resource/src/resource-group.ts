@@ -127,18 +127,23 @@ export abstract class ResourceGroup<
    * returns the one the group holds. Use it for resources that bind two
    * others, such as an API integration, which several call sites may create.
    */
-  addOnce<T extends new (id: string, ...args: any[]) => BaseResource>(
+  addOnce<
+    T extends (new (id: string, ...args: any[]) => BaseResource) & {
+      resourceId(id: string): string;
+    },
+  >(
     ResourceClass: T,
     id: string,
     ...args: T extends new (id: string, ...args: infer A) => any ? A : never
   ): InstanceType<T> {
-    const existing = this.resources.find((r) => r.id === id);
+    const resourceId = ResourceClass.resourceId(id);
+    const existing = this.resources.find((r) => r.id === resourceId);
     if (!existing) {
       return this.add(new ResourceClass(id, ...args) as InstanceType<T>);
     }
     if (existing.constructor !== ResourceClass) {
       throw new Error(
-        `Resource ${id} already exists as ${existing.type} in group ${this.type}.`,
+        `Resource ${resourceId} already exists as ${existing.type} in group ${this.type}.`,
       );
     }
     return existing as InstanceType<T>;

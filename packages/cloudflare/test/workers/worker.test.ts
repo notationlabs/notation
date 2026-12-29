@@ -174,6 +174,7 @@ describe("$worker", () => {
       inWorker($worker({ id: "api", compatibilityDate }), "runtime/api.ts");
     });
     const api = group(graph, "api");
+    expect(api.script.declaredAt).toBe("runtime/api.ts");
 
     expect(api.code.config).toEqual({
       filePath: "dist/runtime/api/index.mjs",
@@ -798,13 +799,13 @@ describe("$worker", () => {
     const [{ image, application }] = api.containers as [
       WorkerGroup["containers"][number],
     ];
-    expect(image.id).toBe("container:rooms:image");
+    expect(image.id).toBe("cloudflare:container:rooms:image");
     expect(image.config).toEqual({
       Repository: "shop--dev--rooms",
       Context: "containers/sandbox",
       BuildArgs: { VERSION: "1" },
     });
-    expect(application.id).toBe("container:rooms");
+    expect(application.id).toBe("cloudflare:container:rooms");
     expect(application.config).toEqual({
       Name: await containerApplicationName("shop", "dev", "rooms"),
       HostedNamespaceId: "rooms",
@@ -929,7 +930,7 @@ describe("$worker", () => {
       const hosting = group(graph, host);
       expect(
         hosting.containers.map(({ application }) => application.id),
-      ).toEqual(["container:rooms"]);
+      ).toEqual(["cloudflare:container:rooms"]);
       expect(hosting.containers[0]!.application.dependencies).toEqual({
         script: hosting.script,
       });
@@ -1323,7 +1324,7 @@ describe("$worker", () => {
     });
     const generated = generatedPhysicalName(
       { app: "shop", stage: "dev" },
-      `worker:${id}`,
+      `cloudflare:worker:${id}`,
       "1a2b3c4d",
       workerNameRule,
       {},
@@ -1515,7 +1516,7 @@ describe("scriptName", () => {
         "runtime/api.ts",
       );
       expect(api.scriptName).toBe(api.scriptName);
-      expect(api.scriptName.resourceId).toBe("worker:api");
+      expect(api.scriptName.resourceId).toBe("cloudflare:worker:api");
       expect(api.scriptName.path).toEqual(["ScriptName"]);
       held = new kv.KVNamespace("names", {
         config: { Title: api.scriptName },
@@ -1531,7 +1532,7 @@ describe("scriptName", () => {
         $worker({ id: "api", compatibilityDate, url: false }),
         "runtime/api.ts",
       );
-      expect(api.scriptName.resourceId).toBe("worker:api");
+      expect(api.scriptName.resourceId).toBe("cloudflare:worker:api");
       expect(Object.keys(api)).toEqual(["id"]);
     });
   });
@@ -2155,7 +2156,7 @@ describe("worker()", () => {
     const router = group(graph, "router");
 
     expect(router.code).toBe(code);
-    expect(router.script.id).toBe("worker:router");
+    expect(router.script.id).toBe("cloudflare:worker:router");
     expect(router.script.dependencies.code).toBe(code);
     expect(router.resources).not.toContain(code);
     expect(code.group).toBeNull();
@@ -2234,7 +2235,7 @@ describe("worker()", () => {
       { id: "rooms", className: "Room", container: true },
     ]);
     expect(router.containers.map(({ application }) => application.id)).toEqual([
-      "container:rooms",
+      "cloudflare:container:rooms",
     ]);
   });
 
@@ -2341,7 +2342,7 @@ describe("worker()", () => {
         }),
       ),
     ).rejects.toThrow(
-      'worker({ id: "router" }) takes bundle:router as its code, which is built for node. Build the bundle with platform: "workerd".',
+      'worker({ id: "router" }) takes build:bundle:router as its code, which is built for node. Build the bundle with platform: "workerd".',
     );
   });
 

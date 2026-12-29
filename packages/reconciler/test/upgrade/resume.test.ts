@@ -126,6 +126,90 @@ describe("a deploy that the last release started", () => {
     });
   });
 
+  it("stops before a delete that would lose data, as v0.40 did not ask", async () => {
+    const journal = journals.find(
+      ({ name }) => name === "delete-first-source/before-decide",
+    )!;
+    const result = await continueJournal(journal, { deletes: "rows" });
+    expect(result.outcome).toBe("failed");
+    expect(result.error).toContain("Run notation deploy again to review");
+    expect(changes(await inspect())).toEqual([]);
+  });
+
+  it("stops before a delete if an interrupted update may have added data", async () => {
+    const journal = structuredClone(
+      journals.find(({ name }) => name === "delete-destroy/b-removed")!,
+    );
+    Object.assign(journal.cloud.live.a!, { size: 2 });
+    const saved = '"id":"a","lastOperation"';
+    const pending =
+      '"id":"a","pendingUpdate":{"fields":["size"],"dependsOn":[]},"lastOperation"';
+    // Both the record and the list of records that the release read.
+    const changed = journal.store.filter((row) => row.includes(saved));
+    expect(changed.length).toBeGreaterThan(1);
+    journal.store = journal.store.map((row) => row.replace(saved, pending));
+    const result = await continueJournal(journal, {
+      deletes: ({ size }: { size: number }) => (size > 1 ? "rows" : false),
+    });
+    expect(result.outcome).toBe("failed");
+    expect(result.error).toContain("Run notation destroy again to review");
+    expect(changes(await inspect())).toEqual([]);
+  });
+
+  it.each(["delete-first/a-removed", "delete-orphan/b-removed"])(
+    "does not ask about data that the release has deleted, after %s",
+    async (name) => {
+      const journal = journals.find((journal) => journal.name === name)!;
+      const result = await continueJournal(journal, { deletes: "rows" });
+      expect(result).toMatchObject({ outcome: "completed" });
+    },
+  );
+
+  it("keeps the old IDs until the next deploy", async () => {
+    const journal = journals.find(
+      ({ name }) => name === "create/effect-recorded",
+    )!;
+    const ids = () => {
+      const db = sqlite.createSqliteDb({
+        path: path.join(dir, "durable.sqlite"),
+      });
+      const rows = db
+        .query("SELECT state->>'id' AS id FROM stores WHERE state->>'id' > ''")
+        .all() as { id: string }[];
+      db.close();
+      return rows.map(({ id }) => id).sort();
+    };
+    await continueJournal(journal);
+    expect(ids()).toEqual(["a", "b"]);
+    const next = { dir, label: "next", decl: journal.decl };
+    await runDeployment({ ...next, executionId: "e2" }, modules);
+    expect(ids()).toEqual([
+      "Notation state v2 (upgrade the CLI)",
+      "test:item:a",
+      "test:item:b",
+    ]);
+    const { cloud } = await inspect();
+    expect(cloud.calls.filter((call) => call.startsWith("next "))).toEqual([]);
+  });
+
+  it("stops when a later deploy has upgraded the IDs", async () => {
+    const journal = journals.find(
+      ({ name }) => name === "delete-first-source/before-decide",
+    )!;
+    restoreJournal(journal, dir);
+    const later = { dir, label: "later", decl: journal.decl };
+    expect(
+      await runDeployment({ ...later, executionId: "e2" }, modules),
+    ).toMatchObject({ outcome: "completed" });
+    const result = await runDeployment(
+      { dir, label: "new", executionId: "e1", decl: journal.decl },
+      modules,
+    );
+    expect(result.outcome).toBe("failed");
+    expect(result.error).toContain("no longer holds");
+    expect(changes(await inspect())).toEqual([]);
+  });
+
   it("reports the failure of a graph that the release had finished", async () => {
     const journal = journals.find(({ name }) => name === FAILED)!;
     const result = await continueJournal(journal);

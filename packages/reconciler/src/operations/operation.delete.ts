@@ -8,7 +8,7 @@ import {
   emitLifecycleEvent,
   emitErrorEvent,
 } from "./operation.types";
-import { runPendingOperation } from "./operation.pending";
+import { runPendingOperation, reportWait } from "./operation.pending";
 import { findResourceKey } from "./operation.read";
 import { getOperationState } from "../credentials";
 import { mustPropagate } from "../durable/graph";
@@ -49,6 +49,8 @@ export async function* deleteResourceOperation(
             params.deletion,
           ),
         params.maxOperationAttempts,
+        undefined,
+        reportWait(params, "delete"),
       );
     } catch (error) {
       // Absence is delete's goal state, so a delete that finds the resource

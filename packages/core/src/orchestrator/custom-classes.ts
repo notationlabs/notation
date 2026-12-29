@@ -42,6 +42,7 @@ const members: Record<keyof BaseResource, "engine" | "app"> = {
   delete: "engine",
   deleteTakesDependents: "engine",
   replaceCreatesFirst: "engine",
+  readLag: "engine",
   readLagsCreate: "engine",
   rejectChange: "engine",
   toState: "engine",
@@ -54,9 +55,13 @@ const members: Record<keyof BaseResource, "engine" | "app"> = {
   config: "app",
   checks: "app",
   id: "app",
+  declaredId: "app",
+  qualifiedId: "app",
+  useId: "app",
   declaredAt: "app",
   group: "app",
   output: "app",
+  publicUrls: "app",
   dependencies: "app",
   getParams: "app",
   planParams: "app",
@@ -75,7 +80,7 @@ const members: Record<keyof BaseResource, "engine" | "app"> = {
 const engineMembers = Object.entries(members)
   .filter(([, user]) => user === "engine")
   .map(([name]) => name);
-const engineStatics = ["blocksDeleteOf", "rejectChange"];
+const engineStatics = ["blocksDeleteOf", "deletes", "rejectChange"];
 
 /**
  * Finds the resources of a built-in type whose class isn't the one in the

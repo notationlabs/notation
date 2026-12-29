@@ -120,9 +120,9 @@ describe("LambdaRolePolicy drift detection", () => {
       stage: "test",
       resources: [role, policy],
       state: new MemoryStateBackend({
-        "app-role-policy": {
+        "aws:lambda-role-policy:app-role-policy": {
           version: 1,
-          id: "app-role-policy",
+          id: "aws:lambda-role-policy:app-role-policy",
           type: LambdaRolePolicy.type,
           provider: "test",
           config: { RoleName: "app-role", PolicyName: "app-role-policy" },
@@ -133,7 +133,9 @@ describe("LambdaRolePolicy drift detection", () => {
         },
       }),
     });
-    return plan.nodes.find((node) => node.id === "app-role-policy");
+    return plan.nodes.find(
+      (node) => node.id === "aws:lambda-role-policy:app-role-policy",
+    );
   }
 
   it("does not report an unchanged document as drifted", async () => {
@@ -182,7 +184,7 @@ describe("LambdaRolePolicy drift detection", () => {
     expect(events).toContainEqual(
       expect.objectContaining({
         event: "reconciler.read.invalid-value",
-        resourceId: "app-role-policy",
+        resourceId: "aws:lambda-role-policy:app-role-policy",
         field: "PolicyDocument",
       }),
     );

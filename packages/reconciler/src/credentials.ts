@@ -10,6 +10,7 @@ import {
   isCredentialSource,
   isPlainObject,
   mapCredentialMarkers,
+  resourceName,
   toComparableParams,
   validateValues,
   type BaseResource,
@@ -71,15 +72,28 @@ export function computeSourceCredentialVersion(
   params: Record<string, unknown>,
   revision: unknown,
 ): string {
-  return createHash("sha256")
+  const previous = createHash("sha256")
     .update(
       sortedJson.encode([
-        source.id,
+        resourceName(source.qualifiedId),
         name,
         toComparableParams(source.schema, params),
         revision,
       ]),
     )
+    .digest("hex");
+  // A run of v0.40 recorded `previous`. The ID upgrade qualifies it later.
+  return source.id === source.qualifiedId
+    ? qualifySourceVersion(source.id, previous)
+    : previous;
+}
+
+// Two products can now share a declaration ID. They must not share a slot
+// in the credential cache. The upgrade can compute this from the old marker
+// without loading any secrets.
+export function qualifySourceVersion(id: string, previous: string): string {
+  return createHash("sha256")
+    .update(sortedJson.encode([id, previous]))
     .digest("hex");
 }
 

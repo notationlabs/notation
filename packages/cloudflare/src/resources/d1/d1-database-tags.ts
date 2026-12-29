@@ -23,6 +23,7 @@ export type D1DatabaseTagsSchema = {
 const d1DatabaseTags = resource<D1DatabaseTagsSchema>({
   type: "cloudflare/d1/D1DatabaseTags",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare keeps the tags of a deleted database.
   blocksDeleteOf: [D1Database.type],
 });

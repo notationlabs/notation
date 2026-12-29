@@ -579,7 +579,11 @@ function draftOperation(
     );
   }
 
-  if (operation.readLag && operation.readLag.seconds > 0) {
+  if (
+    operation.name !== "update" &&
+    operation.readLag &&
+    operation.readLag.seconds > 0
+  ) {
     todos.push(
       `the read can show the old state for ${operation.readLag.seconds} seconds after the ${operation.name}`,
     );
@@ -2093,7 +2097,11 @@ function resourceMeta(context: Context, dependencies: Dependency[]): string[] {
   const meta = [
     `  type: ${JSON.stringify(`${paths.packageName}/${paths.service}/${name}`)},`,
     `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources`)},`,
+    "  // TODO: Name the data a delete loses, or set deletes to false if it loses none.",
+    '  deletes: "data",',
   ];
+  const lag = context.operations.get("update")?.readLag;
+  if (lag && lag.seconds > 0) meta.push(`  readLag: ${lag.seconds},`);
   if (blocks.length > 0) {
     const reasons = blocks
       .map((dependency) =>

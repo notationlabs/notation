@@ -23,7 +23,7 @@ const Worker = resource<{
   };
   UpdateParams: { Label?: string; Sources?: string[]; Bindings?: Statement[] };
   ReadResult: { Id: string; Etag: string; Arn: string; Token: string };
-}>({ type: "test/refs/worker", provider: "test" })
+}>({ type: "test/refs/worker", deletes: false, provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",
@@ -105,10 +105,10 @@ describe("~state refs", () => {
   it("throws for an output that an update can change", () => {
     const binder = new Worker("binder", { config: { Path: "/" } });
     expect(() => binder["~state"].outputRef("Label")).toThrow(
-      "Cannot read Label of binder from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey",
+      "Cannot read Label of test:worker:binder from state: ~state can read only an output that only a replace changes, which is a param that is immutable, primaryKey or secondaryKey, or that has physicalName, or a computed output that is immutable or primaryKey",
     );
     expect(() => binder["~state"].outputRef("Etag")).toThrow(
-      "Cannot read Etag of binder from state",
+      "Cannot read Etag of test:worker:binder from state",
     );
   });
 
@@ -122,7 +122,7 @@ describe("~state refs", () => {
   it("throws for a hidden param, which the state record does not hold", () => {
     const binder = new Worker("binder", { config: { Path: "/" } });
     expect(() => binder["~state"].outputRef("Secret")).toThrow(
-      "Cannot read Secret of binder from state: it is a hidden param, which the state record does not hold",
+      "Cannot read Secret of test:worker:binder from state: it is a hidden param, which the state record does not hold",
     );
     expect(binder.isStateRefTarget()).toBe(false);
   });
@@ -130,7 +130,7 @@ describe("~state refs", () => {
   it("throws for a hidden output, which the state record does not hold", () => {
     const binder = new Worker("binder", { config: { Path: "/" } });
     expect(() => binder["~state"].outputRef("Token")).toThrow(
-      "Cannot read Token of binder from state: it is a hidden output, which the state record does not hold",
+      "Cannot read Token of test:worker:binder from state: it is a hidden output, which the state record does not hold",
     );
   });
 
@@ -147,8 +147,8 @@ describe("~state refs", () => {
 
     expect(host.getDependencies()).toEqual([]);
     const recordedOutputs = {
-      binder: { outputs: { Name: "binder-1" } },
-      absent: null,
+      "test:worker:binder": { outputs: { Name: "binder-1" } },
+      "test:worker:absent": null,
     };
     expect(await host.getParams({ recordedOutputs })).toMatchObject({
       Sources: ["binder-1", undefined],
@@ -184,7 +184,7 @@ describe("~state refs", () => {
     });
 
     expect(() => host.getDependencies()).toThrow(
-      "The config of host holds a ~state ref to binder. A ~state ref can only be placed in a contribution.",
+      "The config of test:worker:host holds a ~state ref to test:worker:binder. A ~state ref can only be placed in a contribution.",
     );
   });
 
@@ -194,7 +194,7 @@ describe("~state refs", () => {
     host.contribute({ Sources: [binder["~state"].outputRef("Name")] });
 
     await expect(host.getParams({ recordedOutputs: {} })).rejects.toThrow(
-      "Output binder.Name is read from state, but the outputs in state were not read for binder.",
+      "Output test:worker:binder.Name is read from state, but the outputs in state were not read for test:worker:binder.",
     );
   });
 

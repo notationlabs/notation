@@ -7,6 +7,7 @@ import {
 } from "@notation/resource";
 import { VersionConflict } from "@notation/state";
 import { AwsTargetError } from "../aws-target";
+import { ApprovalRequiredError, UnapprovedLoss } from "../approval";
 import { ResourceCycleError } from "../cycles";
 import { SourcePrefetchError } from "../prefetch";
 import { ResourceTypeChangedError } from "../resource-type";
@@ -31,3 +32,5 @@ registerErrorClass("SourcePrefetchError", SourcePrefetchError);
 registerErrorClass("DeploymentHoldLostError", DeploymentHoldLostError);
 registerErrorClass("ResourcesFailedError", ResourcesFailedError);
 registerErrorClass("AwsTargetError", AwsTargetError);
+registerErrorClass("ApprovalRequiredError", ApprovalRequiredError);
+registerErrorClass("UnapprovedLoss", UnapprovedLoss);

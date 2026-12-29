@@ -43,6 +43,7 @@ export type R2CatalogDependencies = {
 const r2Catalog = resource<R2CatalogSchema>({
   type: "cloudflare/r2/R2Catalog",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare keeps the catalog of a deleted bucket, and a bucket created
   // again under the same name gets it.
   blocksDeleteOf: [R2Bucket.type],

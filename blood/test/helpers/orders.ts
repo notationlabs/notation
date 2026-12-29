@@ -7,6 +7,7 @@ import {
   type PlanNode,
   type Result,
   type RunOptions,
+  planNodes,
 } from "./project";
 
 const workspace = join(import.meta.dirname, "../orders");
@@ -34,7 +35,9 @@ export class Orders implements AsyncDisposable {
   /** Runs a command on the app with one of the engines. */
   run(engine: Engine, command: string[], env: RunOptions["env"] = {}) {
     const [name, ...flags] = command;
-    const args = [name!, "--live", "--config", "notation.config.ts", ...flags];
+    const yes = name === "plan" ? [] : ["--yes"];
+    const args = [name!, "--live", "--config", "notation.config.ts", ...yes];
+    args.push(...flags);
     return this.project.run([...args, "--engine", engine], {
       env: { BILLING_URL: this.billing.url, BILLING_KEY: "sk-billing", ...env },
     });
@@ -53,7 +56,7 @@ export class Orders implements AsyncDisposable {
 
   async plan(engine: Engine, ...flags: string[]): Promise<PlanNode[]> {
     const { stdout } = await this.ok(engine, "plan", "--json", ...flags);
-    return JSON.parse(stdout).nodes;
+    return planNodes(stdout);
   }
 
   /** Changes the text of a file in the workspace. */

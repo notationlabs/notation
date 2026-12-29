@@ -35,12 +35,9 @@ When `watch` starts, it compiles your infrastructure `entry` first. If the initi
 
 `watch` monitors your infrastructure entrypoint, `files.runtime` modules, and files imported by resource bundles (including linked workspace packages). On Linux, creating a directory and a matching runtime file together triggers a rebuild without a second save. `node_modules/` and dot-directories such as `.notation/` are ignored so state writes never trigger rebuild loops.
 
-### Removed resources
+### Changes that delete data
 
-> [!CAUTION]
-> **Saving a file can delete a resource**
->
-> If you remove or comment out a resource and save, `watch` deletes it and its data. Use a development stage.
+`watch` never deletes data. If you save a change that would, such as removing a queue from your code, that deploy stops before it changes anything. `watch` prints what would be deleted, and continues to watch your files. To approve the change, run `notation deploy` in another terminal, which asks first. Or undo the change.
 
 ### Coalesced redeploys
 
@@ -50,16 +47,31 @@ Watch waits 500 ms after the last build or bundle change before starting a deplo
 
 `watch` loads configuration once at startup and does not hot-reload config changes. If the config file changes, `watch` prints `<configFile> changed. Restart watch to use the new config.`, finishes any active deploy, and exits with code `1`.
 
+## Output
+
+Each deploy starts with the time and the files that you saved. If nothing changed, it takes a single line:
+
+```text [Terminal]
+12:20:31  runtime/worker.ts
+~ aws:lambda:worker  0.4s
+
+✓ Deployed orders:dev in 1.2s
+  ~ 1 resource updated
+  · 8 resources unchanged
+12:21:07  infra/main.ts  No changes
+
+Watching orders:dev, Ctrl-C to stop
+```
+
 ## Watch deploy behaviour
 
-Each rebuild runs a fresh deploy with a new execution ID and differs from [`notation deploy`](./deploy.md) in four ways:
+Each deploy differs from [`notation deploy`](./deploy.md) in three ways:
 
 | Aspect | Behaviour |
 | :--- | :--- |
-| Compilation | Reuses the `dist/` build maintained by `watch` without rebuilding |
-| Drift detection | Skips routine drift checks for stateful projects. Recovery reads still run after an interrupted write or delete. Stateless drivers inspect their destinations on each pass |
-| Output formatting | Streams `pretty` events to the terminal with non-interactive `stdin` |
-| Signal handling | Forwards `SIGINT` and `SIGTERM` to an active deploy, and exits once the deploy has exited |
+| Compilation | Uses the build in `dist/` that `watch` keeps up to date |
+| Drift detection | Doesn't look for changes made outside Notation, so deploys are fast. It still reads a resource after an interrupted write or delete. With `state: false`, it reads each resource from the provider |
+| Ctrl-C | Passes the signal on to a deploy that is running, and exits once the deploy has stopped |
 
 Run [`notation plan`](./plan.md) when you need to check remote drift.
 

@@ -76,9 +76,9 @@ async function planUnchangedRole(config: DurableObject) {
     stage: "test",
     resources: [role],
     state: new MemoryStateBackend({
-      role: {
+      "aws:lambda-role:role": {
         version: 1,
-        id: "role",
+        id: "aws:lambda-role:role",
         type: LambdaIamRole.type,
         provider: "test",
         config,
@@ -189,9 +189,9 @@ describe("LambdaIamRole config change", () => {
       stage: "test",
       resources: [role],
       state: new MemoryStateBackend({
-        role: {
+        "aws:lambda-role:role": {
           version: 1,
-          id: "role",
+          id: "aws:lambda-role:role",
           type: LambdaIamRole.type,
           provider: "test",
           config: previous,

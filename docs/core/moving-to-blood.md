@@ -8,6 +8,8 @@ You can [keep both languages in the same project](../../blood/docs/core/project-
 
 ## Try the other engine
 
+If the deployment is from v0.40.0, [upgrade it](./state.md#upgrading-from-v0400) before you compare the engines. Use the same release for both, because an older CLI refuses a stage that a newer one has deployed.
+
 [Install the native CLI](../../blood/docs/cli/overview.md#install) at the same version as your TypeScript packages. Keep Node.js and the matching TypeScript CLI installed. Blood looks in the app and then in parent directories, so a workspace root install works. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
 
 If you use shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before either plan. From a TypeScript project, save two plans for the same stage.
@@ -31,7 +33,7 @@ Independent operations can overlap in Node.js. Keep request-specific data local 
 
 ## Move a declaration
 
-The shop calls its queue `orders`. It has the resource ID `sqs-queue:orders` in either language.
+The shop calls its queue `orders`. It has the resource ID `aws:sqs-queue:orders` in either language.
 
 ::code-group
 

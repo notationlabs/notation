@@ -8,7 +8,7 @@ Declare compiled ESM bundles with `bundle(options)` from `@notation/build/resour
 
 ### `bundle`
 
-`bundle(options)` is a `@resource`-marked factory returning a `Bundle` resource (`type: "build/bundle/Bundle"`, `provider: "@notation/build/resources"`) keyed in state as `bundle:<id>`:
+`bundle(options)` is a `@resource`-marked factory returning a `Bundle` resource (`type: "build/bundle/Bundle"`, `provider: "@notation/build/resources"`) keyed in state as `build:bundle:<id>`:
 
 ```ts [@notation/build/resources]
 /** @resource */

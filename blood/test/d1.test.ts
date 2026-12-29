@@ -8,7 +8,15 @@ test.each(engines)(
     await using project = await Project.create();
     const { cloud } = project;
     const second = first === "blood" ? "typescript" : "blood";
+    const plan = await project.plan("d1 eu weur", ...using(first));
+    const database = plan.find(
+      (node) => node.id === "cloudflare:d1-database:orders",
+    );
+    expect(database?.params.PrimaryLocationHint).toBe("weur");
     await project.deploy("d1 eu weur", ...using(first));
+    expect(
+      project.records().find((row) => row.id === database!.id)?.params,
+    ).not.toHaveProperty("PrimaryLocationHint");
     await expectSettled(project, "d1 eu");
     const [db] = cloud.databases.values();
     expect(db!.jurisdiction).toBe("eu");
@@ -32,7 +40,29 @@ test.each(engines)(
     await project.deploy("d1 eu", ...using(second));
     expect(db!.read_replication.mode).toBe("disabled");
     expect(cloud.databases.has(db!.uuid)).toBe(true);
-    await project.destroy("d1 eu", ...using(first));
+    const destroy = ["destroy", "--live", "--json"];
+    const preview = await project.run([...destroy, ...using(second)], {
+      app: "d1 eu",
+    });
+    expect(preview.code, preview.stderr).toBe(3);
+    const review = JSON.parse(preview.stdout.trim().split("\n").at(-1)!);
+    expect(review).toMatchObject({
+      event: "approval.required",
+      deletes: expect.arrayContaining([
+        expect.objectContaining({
+          id: "cloudflare:d1-database:orders",
+          data: "tables and data",
+        }),
+        expect.objectContaining({
+          id: "cloudflare:d1-database-tags:tags:orders",
+          data: false,
+        }),
+      ]),
+    });
+    expect(cloud.databases.has(db!.uuid)).toBe(true);
+    await project.ok([...destroy, "--approve", review.code, ...using(first)], {
+      app: "d1 eu",
+    });
     expect(cloud.writes.slice(-2)).toEqual([
       "DELETE /tags",
       `DELETE /d1/database/${db!.uuid}`,
@@ -46,7 +76,7 @@ test("D1 replacement protects the data and moves the tags to the new ID", async 
   const { cloud } = project;
   await project.deploy("d1");
   const [id] = cloud.databases.keys();
-  const replace = ["--replace", "database:orders"];
+  const replace = ["--replace", "cloudflare:d1-database:orders"];
   await expect(project.plan("d1 eu")).rejects.toThrow(/Jurisdiction/);
   await expect(project.plan("d1 database=renamed")).rejects.toThrow(
     /DatabaseName/,
@@ -54,19 +84,26 @@ test("D1 replacement protects the data and moves the tags to the new ID", async 
   await expect(project.plan("d1", ...replace)).rejects.toThrow(
     /override-loss-protection/,
   );
-  const override = ["--override-loss-protection", "database:orders"];
+  const override = [
+    "--override-loss-protection",
+    "cloudflare:d1-database:orders",
+  ];
   const plan = await project.plan(
     "d1",
     ...using("typescript"),
     ...replace,
     ...override,
   );
-  const hash = plan.find((node) => node.id === "database:orders")!.instanceHash;
+  const replacement = plan.find(
+    (node) => node.id === "cloudflare:d1-database:orders",
+  )!;
+  expect(replacement.deletes).toBe("tables and data");
+  const hash = replacement.instanceHash;
   cloud.resetRequests();
   await project.deploy(
     "d1",
     "--replace",
-    `database:orders@${hash}`,
+    `cloudflare:d1-database:orders@${hash}`,
     ...override,
   );
   expect(cloud.writes).toEqual([

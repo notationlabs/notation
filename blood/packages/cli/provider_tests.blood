@@ -18,6 +18,8 @@ priv layer Provider.TwoChanges(log: std.sync.Shared<std.sync.Mutex<Exchanges>>):
 }
 
 priv layer State.LostAfter(log: std.sync.Shared<std.sync.Mutex<Exchanges>>): State {
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { "" }
     fn records() -> Vec<Record> fails { EngineError } { [] }
     fn write(_record: Record) fails { EngineError } {}
     fn remove(_id: str) fails { EngineError } {}
@@ -57,4 +59,43 @@ test "a provider class makes no change after the run lost the lock" {
     let resume = "{\"op\":\"resume\",\"id\":\"question\"}"
     let lost = "{\"op\":\"resume\",\"id\":\"question\",\"lost\":\"lost the lock\"}"
     assert exchanges(1) == ["\"create\"", resume, lost, "lost the lock"]
+}
+
+priv layer Provider.CountLoss(count: std.sync.Shared<std.sync.Mutex<u64>>): Provider {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
+        let op = notation.at(request, "op").as_str() ?? ""
+        if op == "loss" {
+            std.sync.Shared.with_mutex(count) { mut n => n += 1 }
+            return std.json.Value.parse(r#"{"deletes":false,"varies":true}"#) ?? .Null
+        }
+        if op == "register" {
+            return std.json.Value.parse(r#"{"kinds":{"custom/Thing":{"provider":"custom","primary":"id","primaryKeys":["id"],"reads":true,"updatable":["size"]}},"warnings":[]}"#) ?? .Null
+        }
+        .Null
+    }
+}
+
+test "a pending update without a saved loss asks the provider once" {
+    let calls: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(0u64)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { Simulation, Provider.CountLoss(calls) } {
+        provide { Cloud.Fake } {
+            provide { Cloud.Providers(true) } {
+                let record = Record {
+                    id: "custom:thing:a",
+                    kind: "custom/Thing",
+                    provider: "custom",
+                    group: .None,
+                    config: Map.new(),
+                    params: Map.new(),
+                    pending_update: .Some(PendingUpdate { depends_on: [], fields: ["size"] }),
+                }
+                Cloud.prepare([record.clone()])?
+                let loss = copy_loss(record, .None)?
+                assert loss == "data (if any)"
+                let n = std.sync.Shared.with_mutex(calls) { mut c => c }
+                assert n == 1
+            }
+        }
+    }
 }

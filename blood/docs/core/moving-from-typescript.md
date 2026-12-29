@@ -4,11 +4,13 @@ Compare plans before you switch to Blood. Check every proposed replacement. Depl
 
 ## Start with the original app
 
+If the deployment is from v0.40.0, [upgrade it](./state.md#upgrading-from-v0400) first. Use the same release for both engines, because an older CLI refuses a stage that a newer one has deployed.
+
 Before porting any declarations, verify that the native CLI reads the existing TypeScript project and produces the expected plan. Keep Node.js, `@notation/cli` and your provider packages installed in the app or its workspace, and [install the native CLI](../cli/overview.md#install) at the same version. If you use shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before either plan. Then run both plans from the TypeScript project root.
 
 ```sh [Terminal]
-pnpm exec notation plan --stage dev --json > old-plan.json
-notation plan --live --config notation.config.ts --stage dev --json > new-plan.json
+pnpm exec notation plan --stage dev --json > old-plan.ndjson
+notation plan --live --config notation.config.ts --stage dev --json > new-plan.ndjson
 ```
 
 The first command runs the TypeScript CLI. The second runs the native Blood CLI, which asks the TypeScript CLI for the graph and computes parameter values when outputs resolve. This lets you validate the reconciler engine before rewriting any declarations.
@@ -48,11 +50,11 @@ By default, a Blood handler takes its ID from its function path after `runtime`.
 
 | Resource ID | Blood declaration |
 | :--- | :--- |
-| `api:shop` | `notation.aws.api(id: "shop")` |
-| `lambda:checkout` | `runtime.checkout.lambda()` |
-| `sqs-queue:orders` | `@notation.aws.Queue(id: "orders")` |
-| `worker:views-count` | `runtime.views.count.worker(options)` |
-| `view-counts` | `@notation.cloudflare.Kv(id: "view-counts")` |
+| `aws:api:shop` | `notation.aws.api(id: "shop")` |
+| `aws:lambda:checkout` | `runtime.checkout.lambda()` |
+| `aws:sqs-queue:orders` | `@notation.aws.Queue(id: "orders")` |
+| `cloudflare:worker:views-count` | `runtime.views.count.worker(options)` |
+| `cloudflare:kv-namespace:view-counts` | `@notation.cloudflare.Kv(id: "view-counts")` |
 
 Match the JSON wire format for queued messages, KV values, and RPC payloads. Existing queues can still contain messages produced by the old TypeScript handler when the new consumer starts. Use `@std.Json(rename_all: "camelCase")` on Blood structs whose TypeScript shapes use camel case.
 

@@ -74,9 +74,9 @@ priv fn TargetTable.record(table: TargetTable, id: str, unrelated: bool = false,
 
 priv layer Cloud.Regional(move target: AwsTarget, move local: bool): Cloud needs { Cloud } {
     fn aws_region() -> Option<str> { .Some(target.home.clone()) }
-    fn aws_account() -> str fails { notation.Fault } {
+    fn aws_identity() -> notation.aws.Identity fails { notation.Fault } {
         if local { fail .Refused("unexpected account lookup") }
-        target.account_id.clone()
+        notation.aws.Identity { account: target.account_id.clone(), arn: "" }
     }
     ..
 }

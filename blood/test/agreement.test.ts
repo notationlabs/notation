@@ -22,7 +22,12 @@ const edits: [string, string][] = [
  */
 function meaning(records: StateRecord[]): unknown[] {
   const text = JSON.stringify(records, (name, value) => {
-    if (name === "lastOperationAt" || value?.$type === "undefined") return;
+    if (
+      name === "at" ||
+      name === "lastOperationAt" ||
+      value?.$type === "undefined"
+    )
+      return;
     if ((name === "needsRead" || name === "pendingDelete") && value === false) {
       return;
     }
@@ -68,14 +73,19 @@ describe.concurrent("both engines", () => {
   test("plan the same for a requested replacement", async () => {
     await using project = await Project.create();
     await project.deploy(start);
-    const replace = ["--replace", "mail", "--override-loss-protection", "mail"];
+    const replace = [
+      "--replace",
+      "cloudflare:queue:mail",
+      "--override-loss-protection",
+      "cloudflare:queue:mail",
+    ];
     const plans = await Promise.all(
       engines.map((engine) =>
         project.plan(start, ...replace, ...using(engine)),
       ),
     );
     const [native, typescript] = plans.map((nodes) =>
-      nodes.find(({ id }) => id === "mail"),
+      nodes.find(({ id }) => id === "cloudflare:queue:mail"),
     );
     expect(native!.instanceHash).toMatch(/^[0-9a-f]{8}$/);
     expect(native).toEqual(typescript);
@@ -117,12 +127,12 @@ describe.concurrent("both engines", () => {
           .sort(),
         engine,
       ).toEqual([
-        "eventbridge-bus:audit",
-        "greeting",
-        "limit",
-        "mail",
-        "photos",
-        "settings",
+        "aws:eventbridge-bus:audit",
+        "cloudflare:kv-namespace:settings",
+        "cloudflare:kv-value:greeting",
+        "cloudflare:kv-value:limit",
+        "cloudflare:queue:mail",
+        "cloudflare:r2-bucket:photos",
       ]);
       cloud.refuse = undefined;
       const other = engines.find((name) => name !== engine)!;

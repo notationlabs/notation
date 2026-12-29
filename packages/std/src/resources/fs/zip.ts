@@ -24,6 +24,7 @@ export type ZipSchema = {
 const zipResource = resource<ZipSchema>({
   type: "std/fs/Zip",
   provider: "@notation/std/resources",
+  deletes: false,
 });
 
 export const zipSchema = zipResource.defineSchema({

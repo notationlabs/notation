@@ -3,7 +3,10 @@ import { awsPartition } from "@notation/utils";
 import { region } from "./config";
 
 type Credentials = Awaited<ReturnType<STSClient["config"]["credentials"]>>;
-type Session = { credentials: Credentials; accountId: string };
+type Session = { credentials: Credentials; accountId: string; arn: string };
+
+/** The credentials work, but not for the region or the account of this run. */
+export class AwsIdentityError extends Error {}
 
 let source: STSClient | undefined;
 let verified: Session | undefined;
@@ -30,23 +33,26 @@ async function resolveSession(): Promise<Session> {
     );
     // Even a successful response must identify the caller before we bind a stage.
     if (!accountId || !/^\d{12}$/.test(accountId)) {
-      throw new Error("AWS STS did not return a valid account ID.");
+      throw new AwsIdentityError("AWS STS did not return a valid account ID.");
     }
     const caller = Arn?.split(":");
     if (
+      !Arn ||
       caller?.[0] !== "arn" ||
       !caller[5] ||
       caller[1] !== awsPartition(home) ||
       caller[4] !== accountId
     ) {
-      throw new Error(`AWS STS returned an inconsistent identity for ${home}.`);
+      throw new AwsIdentityError(
+        `AWS STS returned an inconsistent identity for ${home}.`,
+      );
     }
     if (verified && verified.accountId !== accountId) {
-      throw new Error(
+      throw new AwsIdentityError(
         `AWS credentials changed from account ${verified.accountId} to ${accountId}. Restore credentials for ${verified.accountId} and retry.`,
       );
     }
-    return (verified = { credentials, accountId });
+    return (verified = { credentials, accountId, arn: Arn });
   } finally {
     client.destroy();
   }
@@ -64,4 +70,10 @@ export async function verifiedCredentials(): Promise<Credentials> {
 
 export async function getAwsAccountId() {
   return (await session()).accountId;
+}
+
+/** Who the credentials of this run belong to. */
+export async function getAwsIdentity() {
+  const { accountId, arn } = await session();
+  return { accountId, arn };
 }

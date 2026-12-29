@@ -184,7 +184,7 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
   });
 
   it("plans no change after the deploy, so the read matches the config", async () => {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     const decisions = Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -192,12 +192,12 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
       ]),
     );
     expect(decisions).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:archive": "noop",
-      "rule:expire": "noop",
-      "rule:archive": "noop",
-      "rule:eu": "noop",
-      "bucket:uploads:public": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:archive": "noop",
+      "cloudflare:r2-lifecycle-rule:rule:expire": "noop",
+      "cloudflare:r2-lifecycle-rule:rule:archive": "noop",
+      "cloudflare:r2-lifecycle-rule:rule:eu": "noop",
+      "cloudflare:r2-public-access:bucket:uploads:public": "noop",
     });
   });
 

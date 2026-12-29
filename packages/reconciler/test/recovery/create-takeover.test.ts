@@ -7,7 +7,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";
@@ -36,7 +36,7 @@ describe("recoverable creates", () => {
       /** The params that read does not return. */
       unread?: string[];
     } = {};
-    const Named = resource({ type, provider: "test" })
+    const Named = resource({ type, deletes: false, provider: "test" })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {
@@ -123,7 +123,7 @@ describe("recoverable creates", () => {
       unread?: string[];
     } = {};
     let next = 0;
-    const Computed = resource({ type, provider: "test" })
+    const Computed = resource({ type, deletes: false, provider: "test" })
       .defineSchema({
         url: {
           presence: "required",
@@ -209,7 +209,7 @@ describe("recoverable creates", () => {
    */
   function defineAssigned(type: ResourceType) {
     const calls: string[] = [];
-    const Assigned = resource({ type, provider: "test" })
+    const Assigned = resource({ type, deletes: false, provider: "test" })
       .defineSchema({
         remoteId: {
           value: v.string(),
@@ -236,7 +236,7 @@ describe("recoverable creates", () => {
    */
   function defineRefused(type: ResourceType, find?: () => Promise<unknown>) {
     const read = vi.fn(async () => ({ remoteId: "remote-1" }));
-    const Refused = resource({ type, provider: "test" })
+    const Refused = resource({ type, deletes: false, provider: "test" })
       .defineSchema({
         remoteId: {
           value: v.string(),
@@ -353,6 +353,7 @@ describe("recoverable creates", () => {
     const calls: string[] = [];
     const Retained = resource({
       type: "test/durable/takeover-default",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1081,6 +1082,7 @@ describe("recoverable creates", () => {
       .mockResolvedValue({ name: "app" });
     const TestResource = resource({
       type: "test/durable/effect-already-exists",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1114,6 +1116,7 @@ describe("recoverable creates", () => {
   it("fails the takeover of a resource whose class has no read", async () => {
     const TestResource = resource({
       type: "test/durable/takeover-no-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1149,6 +1152,7 @@ describe("recoverable creates", () => {
     let made = false;
     const TestResource = resource({
       type: "test/durable/lookup-no-read",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1215,6 +1219,7 @@ describe("recoverable creates", () => {
   it("clears the creating record when create fails", async () => {
     const TestResource = resource({
       type: "test/durable/create-fails",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -1462,6 +1467,7 @@ describe("recoverable creates", () => {
     });
     const Assigned = resource({
       type: "test/durable/record-without-key",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({

@@ -2,6 +2,8 @@
 
 After an interruption, keep the [same store](./state.md), app and stage. Check any create whose outcome is uncertain before retrying. Both engines plan the next run from the saved resource records.
 
+Use [`notation status --live`](../cli/status.md) to see unfinished work. A retry that deletes data needs approval for the remaining list, which can differ from the first list.
+
 ## Re-running an interrupted run
 
 Re-run the same command for the same stage after fixing any underlying error:
@@ -85,13 +87,13 @@ Run [`notation plan`](../cli/plan.md) without `@<hash>` first to print the ready
 ::code-group
 
 ```sh [AWS]
-notation plan --stage prod --live --replace sqs-queue:orders
-notation deploy --stage prod --live --replace sqs-queue:orders@3a7f9c12
+notation plan --stage prod --live --replace aws:sqs-queue:orders
+notation deploy --stage prod --live --replace aws:sqs-queue:orders@3a7f9c12
 ```
 
 ```sh [Cloudflare (protected resource)]
-notation plan --stage prod --live --replace kv:orders-kv
-notation deploy --stage prod --live --replace kv:orders-kv@8e4d1b20 --override-loss-protection kv:orders-kv
+notation plan --stage prod --live --replace cloudflare:kv-namespace:orders-kv
+notation deploy --stage prod --live --replace cloudflare:kv-namespace:orders-kv@8e4d1b20 --override-loss-protection cloudflare:kv-namespace:orders-kv
 ```
 
 ::

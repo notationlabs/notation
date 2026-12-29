@@ -61,8 +61,8 @@ reader.contribute(() => ({
     await project.ok(["deploy", ...flags]);
 
     const records = project.records();
-    const sourceRecord = records.find((r) => r.id === "source")!;
-    const readerRecord = records.find((r) => r.id === "reader")!;
+    const sourceRecord = records.find((r) => r.id.endsWith(":source"))!;
+    const readerRecord = records.find((r) => r.id.endsWith(":reader"))!;
     const expectedId = sourceRecord.output.NamespaceId;
     expect(typeof expectedId).toBe("string");
     expect(readerRecord.params.Value).toEqual({ sourceId: expectedId });

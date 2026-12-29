@@ -9,7 +9,7 @@ import {
   type BaseCredentialSource,
   type BaseResource,
   type CredentialSourceReadContext,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
@@ -85,6 +85,7 @@ function defineResources(outside: Outside) {
     ReadResult: {};
   }>({
     type: "test/sources/Secret",
+    deletes: false,
     provider: "test",
     blocksDeleteOf: ["test/sources/Secret"],
   })
@@ -120,7 +121,7 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Values: Record<string, string> };
     UpdateParams: { Values: Record<string, string> };
     ReadResult: {};
-  }>({ type: "test/sources/Bundle", provider: "test" })
+  }>({ type: "test/sources/Bundle", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -503,6 +504,7 @@ describe("a source", () => {
 
     expect(runtime.events).toContainEqual({
       level: "warn",
+      at: expect.any(String),
       event: "reconciler.source.warning",
       resourceId: "stripe-key",
       resourceType: "test/sources/Stored",

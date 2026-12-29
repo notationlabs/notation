@@ -163,7 +163,7 @@ notation deploy --live --pretty
 
 ### Call the Worker
 
-Copy the URL for `worker:status:subdomain` from the end of `notation deploy --live --pretty`. Append `/?id=1042` to that URL. For example,
+Copy the URL of the `status` Worker from the end of `notation deploy --live`. Append `/?id=1042` to that URL. For example,
 
 ```sh [Terminal]
 curl "https://<script-name>.<your-subdomain>.workers.dev/?id=1042"

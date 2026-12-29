@@ -3,6 +3,9 @@ import {
   credentialMarker,
   credentialNames,
   diffParams,
+  paramChanges,
+  type ParamChange,
+  displayValue,
   validateValues,
   type BaseCredentialSource,
   type CredentialSourceContext,
@@ -16,7 +19,8 @@ import {
   omitCredentials,
   recordSecretStrings,
 } from "./credentials";
-import type { EmitStep } from "./events";
+import { messageScrubber } from "./sensitive";
+import { eventContext, type EmitStep } from "./events";
 import {
   emitLifecycleEvent,
   emitErrorEvent,
@@ -131,7 +135,12 @@ export async function* readAndDecideSource(
   getContext: () => Promise<CredentialSourceContext>,
   record: StateNode | undefined,
 ): AsyncGenerator<unknown, ReturnType<typeof decideSource>, unknown> {
-  const event = { resource: source, emit: emit(step) };
+  const event = {
+    resource: source,
+    emit: emit(step),
+    resourceParams: params,
+    persistedOutput: record?.output,
+  };
   yield* emitLifecycleEvent(event, "read", "start");
   let read: SourceRead;
   try {
@@ -156,9 +165,15 @@ export async function* readAndDecideSource(
     yield* emit(step.scope(`warning:${index}`))({
       level: "warn",
       event: "reconciler.source.warning",
+      ...eventContext(source.group),
       resourceId: source.id,
       resourceType: source.type,
-      message,
+      message: messageScrubber(
+        source.schema,
+        params,
+        record?.output,
+        read.result,
+      )(message),
     });
   }
   return decideSource(source, record, params, read.result);
@@ -180,6 +195,7 @@ export function decideSource(
   decision: SourceDecision;
   output: Record<string, unknown>;
   diff?: ParamsDiffDisplay;
+  changes?: ParamChange[];
 } {
   const output: Record<string, unknown> = { ...params, ...result };
   for (const name of credentialNames(source.schema)) {
@@ -207,10 +223,18 @@ export function decideSource(
   for (const [key, value] of Object.entries(computed)) {
     const previous = record.output[key];
     if (isDeepStrictEqual(previous, value)) continue;
-    if (previous === undefined) diff.added[key] = value;
-    else diff.updated[key] = value;
+    const fields = previous === undefined ? diff.added : diff.updated;
+    fields[key] = displayValue(source.schema[key]!, value);
     patch[key] = value;
   }
   const decision = Object.keys(patch).length > 0 ? "update" : "noop";
-  return { decision, output, ...(decision === "update" ? { diff } : {}) };
+  if (decision === "noop") return { decision, output };
+  const changes = paramChanges(
+    source.schema,
+    { ...record.output, ...record.params },
+    output,
+    Object.keys(patch),
+    "state",
+  );
+  return { decision, output, diff, changes };
 }

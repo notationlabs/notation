@@ -26,6 +26,18 @@ async function projectWithStore() {
   return project;
 }
 
+test("a local copy stops deploy before it creates a managed store", async () => {
+  await using project = await projectWithStore();
+  const deploy = ["deploy", "--live", "--no-compile", "--yes"];
+  await project.ok(deploy, { env: { INVENTORY: small } });
+  project.cloud.resetRequests();
+  const result = await project.run(deploy, { app, env });
+  expect(result.code, result.stderr).toBe(2);
+  expect(result.stderr).toContain("local database");
+  expect(project.cloud.writes).toEqual([]);
+  expect(project.cloud.workers.has(name)).toBe(false);
+});
+
 async function install(project: Project, engine: Engine) {
   if (engine === "blood") {
     return project.ok(state, { app, env });
@@ -92,7 +104,7 @@ test("upgrade a store that refuses deploy without losing records or the token", 
     app,
     env,
   });
-  expect(blocked.code).toBe(1);
+  expect(blocked.code).toBe(2);
   expect(blocked.stderr).toMatch(/too old.*notation state deploy --live/);
   expect(cloud.writes).toEqual([]);
   const pinned = app + " url=" + url;
@@ -100,7 +112,7 @@ test("upgrade a store that refuses deploy without losing records or the token", 
     app: pinned,
     env: { ...env, STATE_TOKEN: "rejected" },
   });
-  expect(wrong.code).toBe(1);
+  expect(wrong.code).toBe(2);
   expect(wrong.stderr).toContain("refused the token");
   expect(wrong.stderr).not.toContain("rejected");
   expect(cloud.writes).toEqual([]);
@@ -172,7 +184,7 @@ test("generate once and never replace a missing or rejected token", async () => 
   for (const contents of ["", "TOKEN=incorrect\n"]) {
     await writeFile(file, contents);
     const result = await project.run(state, options);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain(".env");
     expect(result.stderr).not.toContain("incorrect");
     expect(await readFile(file, "utf8")).toBe(contents);
@@ -184,7 +196,7 @@ test("pinned missing, moved or disabled stores fail before writes", async () => 
   await using project = await projectWithStore();
   const pinned = { app: app + " url=" + url, env };
   const { cloud } = project;
-  expect((await project.run(state, pinned)).code).toBe(1);
+  expect((await project.run(state, pinned)).code).toBe(2);
   expect(cloud.writes).toEqual([]);
   await install(project, "blood");
   cloud.resetRequests();
@@ -192,21 +204,21 @@ test("pinned missing, moved or disabled stores fail before writes", async () => 
     app: app + " url=https://different.test",
     env,
   });
-  expect(moved.code).toBe(1);
+  expect(moved.code).toBe(2);
   expect(moved.stderr).toContain("pinned URL");
   const worker = cloud.workers.get(name)!;
   worker.subdomain!.enabled = false;
-  expect((await project.run(state, pinned)).code).toBe(1);
+  expect((await project.run(state, pinned)).code).toBe(2);
   const deploy = await project.run(["deploy", "--live", "--no-compile"], {
     app,
     env,
   });
-  expect(deploy.code).toBe(1);
+  expect(deploy.code).toBe(2);
   expect(deploy.stderr).toContain("state deploy --live");
   const part = worker.version!.modules[0];
   const bytes = part.content_base64;
   part.content_base64 = "b2xk";
-  expect((await project.run(state, { app, env })).code).toBe(1);
+  expect((await project.run(state, { app, env })).code).toBe(2);
   expect(cloud.writes).toEqual([]);
   part.content_base64 = bytes;
   await install(project, "blood");
@@ -251,7 +263,7 @@ test("refuse a missing or mismatched coordinator before contacting Cloudflare", 
       env: project.env({ app, env }),
     });
     await expect(result).rejects.toMatchObject({
-      code: 1,
+      code: 2,
       stderr: expect.stringContaining(error),
     });
     await expect(result).rejects.toMatchObject({
@@ -261,12 +273,11 @@ test("refuse a missing or mismatched coordinator before contacting Cloudflare", 
   }
 });
 
-test("show the verified URL to pin and require it for a live plan", async () => {
+test("a live plan says that the store is missing, and a deploy shows the URL to pin", async () => {
   await using project = await projectWithStore();
-  const blocked = await project.run(["plan", "--live"], { app, env });
-  expect(blocked.code).toBe(1);
-  expect(blocked.stderr).toContain(name);
-  expect(project.cloud.requests).toEqual([]);
+  const plan = await project.ok(["plan", "--live"], { app, env });
+  expect(plan.stdout).toContain(`The state store ${name} doesn't exist yet`);
+  expect(project.cloud.writes).toEqual([]);
   const result = await project.ok(["state", "deploy", "--live", "--pretty"], {
     app,
     env,

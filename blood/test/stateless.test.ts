@@ -68,7 +68,7 @@ test.each(engines)(
       app: app + " owner=other",
       env: native,
     });
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain("Worker 'orders'");
     expect(result.stderr).toContain("notation:owner:other");
     expect(result.stderr).toContain("choose an unused Worker name");
@@ -199,12 +199,12 @@ test("identify the missing script file and the secret source before creating a W
       env: { ...native, CANDIDATE: undefined },
     });
   const file = await deploy();
-  expect(file.code).toBe(1);
+  expect(file.code).toBe(2);
   expect(file.stderr).toContain("api.mjs");
   expect(file.stderr).toContain("read permissions");
   await project.write("api.mjs", code);
   const source = await deploy();
-  expect(source.code).toBe(1);
+  expect(source.code).toBe(2);
   expect(source.stderr).toContain("Worker 'orders'");
   expect(source.stderr).toContain("Secret 'KEY'");
   expect(source.stderr).toContain("environment variable 'CANDIDATE'");
@@ -223,7 +223,7 @@ test("identify a KV lookup error before creating a namespace", async () => {
     app: app + " kv",
     env: native,
   });
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(2);
   expect(result.stderr).toContain("KV namespace 'cache'");
   expect(result.stderr).toContain("CLOUDFLARE_API_TOKEN");
   expect(result.stderr).toContain("permission denied");

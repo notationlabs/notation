@@ -16,7 +16,7 @@ priv fn require_typescript(program: str, feature: str) needs { std.sys.Env, std.
             message.push(" Set typescript_cli to the installed executable.")
         }
     }
-    fail EngineError { message }
+    fail EngineError { message, stop: true }
 }
 
 /// The inverse of FrontEnd.TypeScript. The TypeScript CLI collects this
@@ -24,13 +24,14 @@ priv fn require_typescript(program: str, feature: str) needs { std.sys.Env, std.
 priv fn run_typescript(
     wanted: notation.Manifest,
     options: Vec<str>,
-    watching: bool,
-) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+    request: Request,
+) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Progress } fails { EngineError, CliError } {
     check_version(wanted.typescript_cli)?
+    let watching = request.command is .Watch
     let args = options.clone()
     if watching {
         args[0] = "deploy"
-        args.push("--pretty")
+        args.push("--json")
         if !wanted.stateless {
             args.push("--no-drift-detection")
         }
@@ -42,30 +43,84 @@ priv fn run_typescript(
     }
     args.push("--blood-manifest")
     let cli = wanted.typescript_cli.clone()
+    let pipes = std.sys.SpawnOptions.piped()
+    pipes.own_group = false
+    if !watching {
+        pipes.stdout = .Inherit
+        pipes.stderr = .Inherit
+    }
     let child = std.sys.spawn_io(std.sys.Command {
         program: cli.clone(),
         args: move args,
         cwd: "",
-        stdout: .Inherit,
-        stderr: .Inherit,
+        stdout: if watching { .Capture } else { .Inherit },
+        stderr: if watching { .Capture } else { .Inherit },
         timeout_ns: 0,
-    }, std.sys.SpawnOptions {
-        stdin: .Pipe,
-        stdout: .Inherit,
-        stderr: .Inherit,
-        own_group: false,
-        reset_sigpipe: true,
-    }) catch {
+    }, pipes) catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not start $cli from @notation/cli" },
     }
     if !(try child.write_all(std.bytes.of_str(std.json.encode(provider_graph(wanted))))).is_ok() {
         std.sys.IoChild.abort(move child)
         fail EngineError { message: "could not send the graph to $cli" }
     }
+    if watching {
+        let output = std.sys.IoChild.close(move child) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not read the deploy from $cli" },
+        }
+        watch_result(wanted, request, output)
+        child_status(output.status)?
+        return
+    }
     let status = std.sys.IoChild.close_exit(move child) catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not wait for $cli" },
     }
-    if !(status is .Code(0)) {
-        fail EngineError { message: "TypeScript ${options[0]} failed" }
+    child_status(status)?
+}
+
+priv fn child_status(status: std.sys.Exit) fails { CliError } {
+    if status is .Code(0) { return }
+    let code = match status {
+        .Code { code } => code,
+        .Signal { number } => 128 + number,
+        .Unknown => 1,
     }
+    fail .Interrupted { status: code, message: "" }
+}
+
+priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { EngineError, CliError } {
+    check_version(program)?
+    let status = foreground(std.sys.Command {
+        program: program.clone(), args: args.clone(), cwd: "",
+        stdout: .Inherit, stderr: .Inherit, timeout_ns: 0,
+    }) catch {
+        std.sys.IoError { .. } => fail EngineError { message: "could not run $program from @notation/cli" },
+    }
+    child_status(status)?
+}
+
+priv fn watch_result(wanted: notation.Manifest, request: Request, output: std.sys.Output) needs { Progress, std.sys.Stdio } {
+    Progress.begin("${wanted.app}:${wanted.stage}", "deploy", retry_command(request, wanted.stage))
+    defer Progress.close_view()
+    for line in output.stdout.lines() {
+        if line.trim().is_empty() { continue }
+        if line.contains("approval.required") {
+            let value = std.json.Value.parse(line) ?? .Null
+            if notation.at(value, "event").as_str() == .Some("approval.required") {
+                let losses: Vec<(str, str)> = []
+                for item in notation.items(notation.at(value, "deletes")) {
+                    losses.push((notation.at(item, "id").as_str() ?? "", notation.at(item, "data").as_str() ?? ""))
+                }
+                watch_refusal(request, wanted.stage, losses)
+                return
+            }
+        }
+        let event = std.json.decode<Event>(line) catch {
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("Could not read a deploy event from @notation/cli")
+                continue
+            },
+        }
+        Progress.event(event)
+    }
+    if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr.trim()) }
 }

@@ -273,15 +273,19 @@ async function destroy(executionId: string) {
   });
 }
 
-async function decisions() {
+async function plan() {
   const { resources } = await collect();
-  const planned = await createPlan({
+  return createPlan({
     resources,
     state: runtime.state,
     registry,
     app: scope.app,
     stage: scope.stage,
   });
+}
+
+async function decisions() {
+  const planned = await plan();
   return Object.fromEntries(
     planned.nodes.map((node) => [node.id, node.decision]),
   );
@@ -354,18 +358,18 @@ describe("a Worker with secrets", () => {
         ["ADMIN", "hunter2"],
       ]),
     );
-    const record = await runtime.state.get("worker:api");
+    const record = await runtime.state.get("cloudflare:worker:api");
     expect(record?.params.Secrets).toEqual({
       ADMIN: {
         $credential: {
-          resource: "admin",
+          resource: "test:test-source:admin",
           name: "value",
           version: expect.any(String),
         },
       },
       API_KEY: {
         $credential: {
-          resource: "api-key",
+          resource: "test:test-source:api-key",
           name: "value",
           version: expect.any(String),
         },
@@ -374,7 +378,17 @@ describe("a Worker with secrets", () => {
     const values = await runtime.state.values();
     expect(JSON.stringify(values)).not.toMatch(/sk_live|hunter2/);
 
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
+  });
+
+  it("shows the names of secrets and which changed, without their values or versions", async () => {
+    await deploy("first");
+    setValue("API_KEY", "new-key");
+    const { nodes } = await plan();
+    const worker = nodes.find((node) => node.id === "cloudflare:worker:api");
+    const hidden = { $hidden: true };
+    expect(worker?.params?.Secrets).toEqual({ ADMIN: hidden, API_KEY: hidden });
+    expect(worker?.diff?.updated.Secrets).toEqual({ API_KEY: hidden });
   });
 
   it("keeps the name of a live Worker that gains its first secret", async () => {
@@ -384,7 +398,7 @@ describe("a Worker with secrets", () => {
     log = [];
 
     bindings = "apiKey";
-    expect((await decisions())["worker:api"]).toBe("update");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("update");
     await deploy("second");
 
     expect(onlyWorker()).toBe(name);
@@ -401,7 +415,7 @@ describe("a Worker with secrets", () => {
     expect(log).toEqual([`upload ${name}`]);
 
     setValue("API_KEY", "sk_rotated");
-    expect((await decisions())["worker:api"]).toBe("update");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("update");
     loads.length = 0;
     await deploy("third");
 
@@ -425,7 +439,7 @@ describe("a Worker with secrets", () => {
     versions.push({ ...versions.at(-1)!, id: "outside", secrets });
     log = [];
 
-    expect((await decisions())["worker:api"]).toBe("drift-update");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("drift-update");
     await deploy("second");
 
     expect(log).toEqual([`upload ${name} with ADMIN`]);
@@ -568,10 +582,10 @@ describe("reads that lag behind a deploy", () => {
     ]);
     expect(lagging.get("v1")).toEqual([]);
     expect(errors()).toEqual([]);
-    const record = await runtime.state.get("worker:api");
+    const record = await runtime.state.get("cloudflare:worker:api");
     expect(record?.params.ScriptName).toBe(name);
     expect(record?.output?.CompatibilityDate).toBe(compatibilityDate);
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 
   it("updates the Worker when the deployed version and then the new one aren't found at first", async () => {
@@ -596,7 +610,7 @@ describe("reads that lag behind a deploy", () => {
         ["ADMIN", "hunter2"],
       ]),
     );
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 
   // The blueprint doesn't record this lag of a new Worker. Soak tests saw it.
@@ -612,9 +626,9 @@ describe("reads that lag behind a deploy", () => {
     ]);
     expect(lagging.get("v1")).toEqual([]);
     expect(errors()).toEqual([]);
-    const record = await runtime.state.get("worker:api");
+    const record = await runtime.state.get("cloudflare:worker:api");
     expect(record?.lastOperation).toBe("create");
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
     // Deploy waits 1 and then 2 seconds.
   }, 15_000);
 
@@ -636,11 +650,11 @@ describe("reads that lag behind a deploy", () => {
     expect(errors()).toEqual([]);
     // The wait after the create reads v1, and so does the read after it.
     expect(versionReads).toEqual(["v1", "v1"]);
-    const record = await runtime.state.get("worker:api");
+    const record = await runtime.state.get("cloudflare:worker:api");
     expect(record?.lastOperation).toBe("create");
     expect(record?.output?.CompatibilityDate).toBe(compatibilityDate);
     expect(record?.output?.Secrets).toEqual(record?.params.Secrets);
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
     // Deploy waits 1, 2 and then 4 seconds.
   }, 15_000);
 
@@ -666,7 +680,7 @@ describe("reads that lag behind a deploy", () => {
     // The update reads v1 for the secret that it keeps, and the read after
     // it reads v2.
     expect(versionReads).toEqual(["v1", "v2"]);
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 
   it("reports a Worker that is gone as not found in a later drift check", async () => {
@@ -674,7 +688,7 @@ describe("reads that lag behind a deploy", () => {
     const name = onlyWorker();
     workers.delete(name);
 
-    expect((await decisions())["worker:api"]).toBe("drift-recreate");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("drift-recreate");
   });
 });
 
@@ -683,7 +697,7 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
     const refused = () => fail(403, 10000, "Authentication error");
     lagging.set("v1", [refused, refused]);
     await expect(deploy("first")).rejects.toThrow("Authentication error");
-    expect(await runtime.state.get("worker:api")).toMatchObject({
+    expect(await runtime.state.get("cloudflare:worker:api")).toMatchObject({
       lastOperation: "create",
       needsRead: true,
     });
@@ -694,8 +708,10 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
 
     expect(log).toEqual([]);
     expect(onlyWorker()).toBe(name);
-    expect((await runtime.state.get("worker:api"))!.needsRead).toBeUndefined();
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect(
+      (await runtime.state.get("cloudflare:worker:api"))!.needsRead,
+    ).toBeUndefined();
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 
   it("takes the Worker over on the next deploy if the create was not recorded, and updates it, though Cloudflare refuses to create it again", async () => {
@@ -710,10 +726,10 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
       `create ${name}`,
       `upload ${name} with ADMIN,API_KEY`,
     ]);
-    expect(await runtime.state.get("worker:api")).toMatchObject({
+    expect(await runtime.state.get("cloudflare:worker:api")).toMatchObject({
       params: { ScriptName: name },
     });
-    await forgetCreate(runtime, "worker:api");
+    await forgetCreate(runtime, "cloudflare:worker:api");
     log = [];
 
     await deploy("second");
@@ -732,16 +748,16 @@ describe("a create that stopped after Cloudflare made the Worker", () => {
     );
     expect(events).toContainEqual(
       expect.objectContaining({
-        resourceId: "worker:api",
+        resourceId: "cloudflare:worker:api",
         operation: "create",
         status: "success",
         reason: "taken-over",
       }),
     );
-    expect(await runtime.state.get("worker:api")).toMatchObject({
+    expect(await runtime.state.get("cloudflare:worker:api")).toMatchObject({
       lastOperation: "update",
     });
-    expect((await decisions())["worker:api"]).toBe("noop");
+    expect((await decisions())["cloudflare:worker:api"]).toBe("noop");
   });
 });
 
@@ -751,7 +767,7 @@ describe("a takeover after a secret's source value changed", () => {
     lagging.set("v1", [refused, refused]);
     await expect(deploy("first")).rejects.toThrow("Authentication error");
     const name = onlyWorker();
-    await forgetCreate(runtime, "worker:api");
+    await forgetCreate(runtime, "cloudflare:worker:api");
     setValue("API_KEY", "sk_rotated");
 
     await deploy("second");

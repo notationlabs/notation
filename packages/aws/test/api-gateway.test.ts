@@ -43,8 +43,8 @@ test("two routes on one api to one lambda share its integration and permission",
 
   expect(fn.resources.map((r) => r.id)).toEqual(
     expect.arrayContaining([
-      "api-integration:api:handler",
-      "api-permission:api:handler",
+      "aws:api-integration:api:handler",
+      "aws:api-permission:api:handler",
     ]),
   );
   expect(fn.resources).toHaveLength(7);
@@ -59,7 +59,7 @@ test("a route's permission lets the api invoke the lambda", async () => {
     route(todoApi, "GET", "/todos", undefined, fn);
   });
   const permission = fn.resources.find(
-    (r) => r.id === "api-permission:todo-api:handler",
+    (r) => r.id === "aws:api-permission:todo-api:handler",
   )!;
   fn.fn.setOutput({ FunctionName: "orders" } as any);
   todoApi.api.setOutput({ ExecuteApiSourceArn: "arn:api/*/*" } as any);
@@ -131,8 +131,8 @@ test("a lambda routed from two apis gets an integration per api", async () => {
   const integrationB = routeGroup(graph, "api-route:b:GET /x").route
     .dependencies.lambdaIntegration;
 
-  expect(integrationA.dependencies.api.id).toBe("api:a");
-  expect(integrationB.dependencies.api.id).toBe("api:b");
+  expect(integrationA.dependencies.api.id).toBe("aws:api:a");
+  expect(integrationB.dependencies.api.id).toBe("aws:api:b");
 });
 
 test("routes of one authorizer share its RouteAuth, which the authorizer owns", async () => {
@@ -168,7 +168,7 @@ test("routes of one authorizer share its RouteAuth, which the authorizer owns", 
     id: "api-authorizer:user-api:user-auth",
     parents: [],
   });
-  expect(authA?.id).toBe("api-authorizer:user-api:user-auth");
+  expect(authA?.id).toBe("aws:api-authorizer:user-api:user-auth");
   expect(authA?.config.Name).toBe("user-auth");
   expect(routeOf("api-route:user-api:GET /a").config).toMatchObject({
     AuthorizationType: "JWT",
@@ -191,8 +191,8 @@ test("two authorizers with the same issuer and audience on one api are allowed w
     .map((r) => r.id);
 
   expect(ids).toEqual([
-    "api-authorizer:user-api:first-auth",
-    "api-authorizer:user-api:second-auth",
+    "aws:api-authorizer:user-api:first-auth",
+    "aws:api-authorizer:user-api:second-auth",
   ]);
 });
 
@@ -261,8 +261,8 @@ test("two apis can each have an authorizer with the id users", async () => {
     "api-authorizer:b:users",
   ]);
   expect(authorizers.map((g) => g.resources[0]?.id)).toEqual([
-    "api-authorizer:a:users",
-    "api-authorizer:b:users",
+    "aws:api-authorizer:a:users",
+    "aws:api-authorizer:b:users",
   ]);
 });
 
@@ -304,7 +304,7 @@ test("an authorizer's name overrides its AWS name", async () => {
     (r) => r.group?.type === "API Gateway/JWT Authorizer",
   )!;
 
-  expect(auth.id).toBe("api-authorizer:user-api:user-auth");
+  expect(auth.id).toBe("aws:api-authorizer:user-api:user-auth");
   expect(auth.config.Name).toBe("users");
 });
 

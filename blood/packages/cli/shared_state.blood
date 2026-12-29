@@ -14,12 +14,17 @@ priv struct StoreRequest {
     priv expected: u64 = 0
     @std.Json(omit_empty)
     priv state: str = ""
+    /// The rows with the old IDs that `copies` replaces.
+    priv from: Vec<StoreRow> = []
+    priv copies: Vec<StoreCopy> = []
 }
 
 @derive(std.Json)
 priv struct StoreReply {
     priv lock: str = ""
-    priv records: Vec<Row> = []
+    priv records: Vec<StoreRow> = []
+    /// The rows of an older version of Notation.
+    priv legacy: Option<Vec<StoreRow>> = .None
     /// The row of the AWS target, or `null`. An older store leaves it out.
     priv target: Option<str> = .None
     /// Why the store refused the operation.
@@ -27,10 +32,20 @@ priv struct StoreReply {
 }
 
 @derive(std.Json)
-priv struct Row {
+priv struct StoreRow {
     priv id: str
+    @std.Json(omit_empty)
+    priv instance: str = ""
     priv version: u64
     /// The record as Durable encodes it, or `null` for one that is gone.
+    @std.Json(omit_empty)
+    priv state: str = ""
+}
+
+@derive(std.Json)
+priv struct StoreCopy {
+    priv id: str
+    priv expected: u64
     priv state: str
 }
 
@@ -52,7 +67,9 @@ priv struct Session {
     /// When the last request that renewed the lease was sent.
     priv renewed: Moment = Moment { wall: 0, uptime: 0 }
     /// Only this run writes while it has the lock, so it reads them once.
-    priv rows: Map<str, Row> = Map.new()
+    priv rows: Map<str, StoreRow> = Map.new()
+    /// The records of an older version, and how far the upgrade of their IDs is.
+    priv legacy: Vec<StoreRow> = []
     /// The AWS target from the reply that had the records.
     priv target: Option<str> = .None
 }
@@ -79,6 +96,25 @@ const FIRST_ANSWER_MILLIS: i64 = 10_000
 const ANSWER_MILLIS: i64 = 60_000
 const ATTEMPT_MILLIS: i64 = 20_000
 
+/// A managed store that `plan` didn't find. The first deploy creates it.
+pub layer State.Missing(move name: str): State {
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { name.clone() }
+    fn records() -> Vec<Record> fails { EngineError } { [] }
+    fn write(_record: Record) fails { EngineError } { fail no_store(name) }
+    fn remove(_id: str) fails { EngineError } { fail no_store(name) }
+    fn aws_target() -> Option<AwsTarget> fails { EngineError } { .None }
+    fn save_aws_target(_target: AwsTarget) fails { EngineError } { fail no_store(name) }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } { fail no_store(name) }
+    fn renew() fails { EngineError } { fail no_store(name) }
+    fn confirm() fails { EngineError } { fail no_store(name) }
+    fn unlock() {}
+}
+
+priv fn no_store(name: str) -> EngineError {
+    EngineError { stop: true, message: "The state store $name doesn't exist yet. Run notation deploy --live to create it." }
+}
+
 /// Keeps the records in the project's own Worker, which checks the lock on each
 /// write.
 pub layer State.Shared(move store: Store): State needs {
@@ -87,28 +123,43 @@ pub layer State.Shared(move store: Store): State needs {
     let session: std.sync.Shared<std.sync.Mutex<Session>> = std.sync.Shared.new_mutex(Session {})
     defer close_session(move session)
 
+    fn upgrade() fails { EngineError } {
+        let (lock, legacy, rows) = std.sync.Shared.with_mutex(session) { mut now =>
+            (now.lock.clone(), now.legacy.clone(), now.stored(store.deployment))
+        }
+        let plan = renaming(rows, store.deployment)?
+        if plan.done { return }
+        report_renaming(plan.count)
+        let first = store_id(store.deployment, "").len()
+        let request = StoreRequest { op: "upgrade", lock }
+        request.from = [StoreRow { id: row.id.clone(), version: row.version } for row in legacy]
+        request.copies = [StoreCopy {
+            id: copy.key[first..copy.key.len()].clone(), expected: copy.version, state: copy.state.clone(),
+        } for copy in plan.copies]
+        // TypeScript may have copied every row but left the marker at "copying".
+        let after = store.opened(ask_store(store, session, request)?)?
+        std.sync.Shared.with_mutex(session) { mut now =>
+            now.rows = after.rows.clone()
+            now.legacy = after.legacy.clone()
+        }
+    }
+
+    fn missing_store() -> str { "" }
+
     fn records() -> Vec<Record> fails { EngineError } {
-        let known: Option<Map<str, Row>> = std.sync.Shared.with_mutex(session) { mut now =>
-            if now.lock.is_empty() { Option<Map<str, Row>>.None } else { .Some(now.rows.clone()) }
+        let known: Option<Vec<Row>> = std.sync.Shared.with_mutex(session) { mut now =>
+            if now.lock.is_empty() { Option<Vec<Row>>.None } else { .Some(now.stored(store.deployment)) }
         }
         let rows = known ?? {
             let reply = ask_store(store, session, StoreRequest { op: "records" })?
             std.sync.Shared.with_mutex(session) { mut now => now.target = reply.target.clone() }
-            by_id(reply.records)
+            store.opened(reply)?.stored(store.deployment)
         }
-        let ids = [id.clone() for id in rows.keys_view()]
-        ids.sort()
-        let out: Vec<Record> = []
-        for id in ids {
-            if rows.get_cloned(id) is .Some(row) && row.state != "null" {
-                out.push(read_record(row.state)?)
-            }
-        }
-        out
+        projected_records(rows, store.deployment)?
     }
 
     fn write(record: Record) fails { EngineError } {
-        put(store, session, "write", record.id, to_durable(record_value(record)).encode())?
+        put(store, session, "write", record.id, to_durable(record_value(persisted(record))).encode())?
     }
 
     fn remove(id: str) fails { EngineError } {
@@ -133,9 +184,10 @@ pub layer State.Shared(move store: Store): State needs {
     fn lock() -> Option<std.time.Duration> fails { EngineError } {
         let sent = moment()
         let reply = ask_store(store, session, StoreRequest { op: "lock", run: new_id()? })?
-        std.sync.Shared.with_mutex(session) { mut now =>
-            now = Session { lock: reply.lock, renewed: sent, rows: by_id(reply.records), target: reply.target }
-        }
+        let next = store.opened(reply)?
+        next.lock = reply.lock.clone()
+        next.renewed = sent
+        std.sync.Shared.with_mutex(session) { mut now => now = next.clone() }
         .Some(std.time.millis(RENEW_MILLIS))
     }
 
@@ -186,12 +238,28 @@ priv fn curl_environment() -> Vec<str> needs { std.sys.Env } {
     ["$name=$value" for (name, value) in std.sys.Env.vars()]
 }
 
-priv fn by_id(rows: Vec<Row>) -> Map<str, Row> {
-    let out: Map<str, Row> = Map.new()
-    for row in rows {
-        out.insert(row.id.clone(), row.clone())
+priv fn Store.opened(store: Store, reply: StoreReply) -> Session fails { EngineError } {
+    let legacy = reply.legacy.clone() ?? fail EngineError { stop: true, message: store.too_old() }
+    let out = Session { legacy, target: reply.target.clone() }
+    for row in reply.records {
+        out.rows.insert(row.id.clone(), row.clone())
     }
     out
+}
+
+priv fn Session.stored(now: Session, deployment: str) -> Vec<Row> {
+    let out = [row.stored(LEGACY, deployment) for row in now.legacy]
+    for id in now.rows.keys_view() {
+        if now.rows.get_view(id) is .Some(row) { out.push(row.stored(RECORDS, deployment)) }
+    }
+    out
+}
+
+priv fn StoreRow.stored(row: StoreRow, store: str, deployment: str) -> Row {
+    Row {
+        store: store.clone(), key: store_id(deployment, row.id), state: row.state.clone(),
+        version: row.version, instance_id: row.instance.clone(),
+    }
 }
 
 priv fn put(
@@ -203,7 +271,7 @@ priv fn put(
     let request = StoreRequest { op: op.clone(), lock, id: id.clone(), expected, state: state.clone() }
     let _ = ask_store(store, session, request)?
     std.sync.Shared.with_mutex(session) { mut now =>
-        now.rows.insert(id.clone(), Row { id: id.clone(), version: expected + 1, state: state.clone() })
+        now.rows.insert(id.clone(), StoreRow { id: id.clone(), version: expected + 1, state: state.clone() })
     }
 }
 
@@ -260,6 +328,7 @@ priv fn refusal(deployment: str, id: str, reason: str) -> str {
     match reason {
         "busy" => "Another deploy of $deployment is running. Run the command again when it has finished.",
         "lost" => "Another deploy of $deployment took the lock, so this one stopped before its next change. Run the command again.",
+        "changed" if id.is_empty() => "The state of $deployment changed during upgrade. Run the command again.",
         "changed" => "The record of $id changed outside this deploy, so the deploy stopped. Run the command again.",
         _ => "The state store refused the request: $reason",
     }

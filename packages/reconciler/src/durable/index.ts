@@ -9,6 +9,8 @@
  *                              packages to load
  *   notation:providers:<package>:emit   warning for a package that
  *                              fails to load
+ *   notation:approval          deploy checks the list of losses under the hold
+ *   notation:resource-ids      upgrade after the approval check
  *   notation:validate          deploy's check of known params, before
  *                              any change
  *   notation:target            the check of the AWS account and region,
@@ -86,8 +88,9 @@
  *                              delete-first replace that a takeover
  *                              decided inside the apply node, or that a
  *                              refresh or repair node decided
- *   *:drift-read:*             the drift read of a placeholder in its
- *                              first node
+ *   *:drift-read:*             the read that checks for drift
+ *   *:read:time                when the read was checked against the
+ *                              provider's update lag
  *   *:physical-names           the names that deploy generates for a
  *                              resource, or for its replacement
  *   *:create:remote:effect:<n> one create attempt, as a step.effect
@@ -182,7 +185,8 @@
  * prefix so they cannot collide with an application's stores on a shared
  * store client. This driver owns:
  *
- *   notation/resource-state    one record per live resource
+ *   notation/resource-state    ID format and records before upgrade
+ *   notation/resource-state-v2 one record per live resource
  *   notation/deployment-hold   one hold per deployment
  *   notation/deployment-target the AWS account and region of a deployment
  */
@@ -200,9 +204,12 @@ export {
 } from "./deployment-hold";
 export { DurableStateBackend } from "./state-backend";
 export {
+  deploymentHolder,
   deploymentHoldStore,
   deploymentTargetStore,
+  legacyResourceStore,
   resourceStateStore,
+  type DeploymentHoldState,
 } from "./stores";
 export {
   type DurableDeployOptions,

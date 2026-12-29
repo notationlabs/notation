@@ -187,9 +187,7 @@ describeE2e("Managed state with an Infisical token", () => {
       expect(await lookup()).toEqual(saved);
       project.write(checkout, project.read(checkout).replace(writer, reader));
       expect(project.read(checkout)).toContain(reader);
-      const plan = JSON.parse(
-        await project.notation(["plan", "--json"], options),
-      );
+      const plan = await project.plan([], options);
       expect(plan.nodes.length).toBeGreaterThan(0);
       expect(
         plan.nodes.every(

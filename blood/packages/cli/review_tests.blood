@@ -492,6 +492,10 @@ test "a member of a cycle comes back if a replacement in the cycle fails" {
 /// Another deploy finishes between the first look at the state and the lock, and
 /// leaves a resource whose type comes from an installed package.
 priv layer LateOrphan: State needs { State, Lab } {
+    fn upgrade() fails { EngineError } { State.upgrade()? }
+
+    fn missing_store() -> str { State.missing_store() }
+
     fn records() -> Vec<Record> fails { EngineError } { State.records()? }
     fn write(record: Record) fails { EngineError } { State.write(record)? }
     fn remove(id: str) fails { EngineError } { State.remove(id)? }
@@ -520,27 +524,29 @@ priv fn custom_record() -> Record {
 }
 
 priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
-    Tools, Sources, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Env
+    Tools, Sources, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Env
 } {
     let request = Request {
         command, stage: .None, config: .None, json: true, pretty: false, options: DeployOptions { concurrency: 1 },
-        live: true, concurrent: false,
+        live: true, concurrent: false, yes: true,
     }
     try { run(request, wanted)?; "" } catch {
         EngineError { message, .. } => message,
         CliError.Failed(message) | CliError.Usage(message) => message,
-        _ => "another failure",
+        CliError.Interrupted { message, .. } => message,
     }
 }
 
 /// Knows the type `acme/Database`, and writes down what it deletes.
 const PACKAGE: str = """
     #!/bin/sh
+    if [ "$$2" = "--blood-accounts" ]; then echo '{"accounts":[]}'; exit 0; fi
     call=0
     while read -r line; do
         call=$$((call + 1))
         case "$$line" in
             *'"op":"register"'*) answer='{"kinds":{"acme/Database":{"primary":"Id","provider":"@acme/provider","primaryKeys":["Id"]}}}' ;;
+            *'"op":"loss"'*) answer='{"deletes":"rows"}' ;;
             *'"op":"delete"'*) echo "$$line" >> "$$0.deleted"; answer='{"output":{}}' ;;
             *'"op":'*) answer='{}' ;;
             *) answer='{"app":"shop","stage":"dev","resources":[]}' ;;
@@ -565,7 +571,7 @@ test "deploy and destroy delete a custom resource that another deploy adds just 
                 let app: Vec<Part> = [part("a", .Worker, [])]
                 let wanted = code_of(app)
                 wanted.typescript_cli = tool.clone()
-                assert run_deploy(app) == ""
+                assert deploy_code(qualify(wanted)) == ""
                 let run_as: Command = if destroying { .Destroy } else { .Deploy }
                 let failure = if late {
                     provide { LateOrphan } { run_command(run_as, wanted) }
@@ -575,7 +581,7 @@ test "deploy and destroy delete a custom resource that another deploy adds just 
                 }
                 assert failure == ""
                 let left = [r.id.clone() for r in Lab.world().records]
-                assert left == (if destroying { [] } else { ["a"] })
+                assert left == (if destroying { [] } else { ["cloudflare:worker:a"] })
             }
         }
         let deleted = std.sys.Fs.read_text("$tool.deleted")?
@@ -631,7 +637,7 @@ test "plan shows both the drift of a resource in a cycle and the change that a r
 }
 
 test "a notice that the CLI doesn't know is shown, and each question still gets its own reply" {
-    provide { std.sys.Host } { provide { std.sys.Stdio.Capture, Progress.Stdio(false, true) } {
+    provide { std.sys.Host } { provide { std.sys.Stdio.Capture, Progress.Stdio(false, true, Screen {}, false, false) } {
         // A newer package can send a notice that this CLI doesn't know.
         let program = start_program("sh", ["-c", """
             read question
@@ -697,10 +703,10 @@ test "after a line that isn't a reply, no question gets the reply to another" {
 }
 
 test "a skipped delete with no key warns about the possible resource at the provider" {
-    let line = pretty_event(Event {
+    let text = std.text.join(notice(Screen {}, Event {
         event: "reconciler.operation.lifecycle", resource_id: "db", resource_type: "test/table",
         operation: "delete", status: "skip", reason: "key-unknown",
-    }) ?? ""
-    assert line.starts_with("! Skipped delete of db test/table")
-    assert line.contains("untracked resource")
+    }), " ")
+    assert text.contains("db")
+    assert text.contains("Look for it at the provider")
 }

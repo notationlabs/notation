@@ -15,10 +15,12 @@ flowchart TD
 
 ## State service and record format
 
-The `State` service exposes these operations used by the planner, scheduler, and recovery code:
+The `State` service exposes the operations used by the planner, scheduler, and recovery code:
 
 | Operation | Behavior |
 | :--- | :--- |
+| `missing_store()` | Reports the missing managed store name to a live plan |
+| `upgrade()` | Upgrades resource IDs under the hold after approval |
 | `records()` | Loads all resource records for the active deployment |
 | `record(id)` | Returns a single record if present |
 | `dependents(id, in_code, retired)` | Finds records that can block deletion |
@@ -44,6 +46,8 @@ During deploy and destroy, `State.Cached` in `state_cache.blood` loads records u
 | `params` | Resolved input parameters sent to the provider |
 | `output` | Outputs and credential markers returned by the provider |
 | `dependsOn` | Optional dependency list distinguishing legacy omission from an explicit empty array |
+| `recentUpdates` | Previous values and timestamps used to recognize delayed reads |
+| `urls` | Public URLs that `status` can show without a provider call |
 | `pendingUpdate` | Active update's target `dependsOn` list and modified `fields` |
 | `pendingDelete` | The current instance may have been deleted. Check before reusing its outputs |
 | `needsRead` | True after a create or update until a read completes |
@@ -68,13 +72,15 @@ An absent `dependsOn` field in an older record tells `Record.current_edges()` to
 
 | Store name | Example store ID |
 | :--- | :--- |
-| `notation/resource-state` | `shop%3Adev:lambda:checkout` |
+| `notation/resource-state-v2` | `shop%3Adev:aws:lambda:checkout` |
 | `notation/deployment-hold` | `shop:dev` |
 | `notation/deployment-target` | `shop:dev` |
 
 Only the colon inside the deployment prefix of a resource row is URL-encoded; the resource ID retains its colons. `record_states()` scans rows using a half-open range from `<prefix>:` to `<prefix>;` because `;` immediately follows `:` in ASCII, and ignores rows whose JSON state is `"null"`, which TypeScript inserts when reading an absent resource.
 
 Connections open via `bsqlite.Database.open_rw()` with a 5,000 ms busy timeout. `lock()` creates parent directories, ensures `stores` exists, and acquires the hold inside `transaction_immediate()`.
+
+State stored with older IDs is projected to the current IDs on read. A deploy or destroy upgrades it under the hold after approval. The new hold envelope contains `version: 2` and `lease`.
 
 The local lease uses a 60-second duration (`LEASE_MILLIS = 60_000`) and a 15-second renewal interval (`RENEW_MILLIS = 15_000`). The Blood CLI stamps execution IDs with the `blood:` prefix.
 

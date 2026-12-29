@@ -7,7 +7,7 @@ import {
   ResourceOperationPendingError,
   stateless,
   type BaseResource,
-} from "@notation/resource";
+} from "./helpers/resources";
 import { deployStateless, ResourceCycleError } from "../src";
 import { createRuntime } from "./helpers/deployment-runtime";
 import { rng } from "./helpers/random-scenarios";
@@ -43,7 +43,7 @@ function provider(interruptAt?: number) {
     CreateParams: { name: string; inputs: number[] };
     UpdateParams: { inputs: number[] };
     ReadResult: { total: number };
-  }>({ type: "test/graph/Sum", provider: "test" })
+  }>({ type: "test/graph/Sum", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",

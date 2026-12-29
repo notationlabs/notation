@@ -13,7 +13,7 @@ Notation Deploy uses `notation state deploy --live` to provision or upgrade the 
 
 ## Create the store
 
-Run the command once before your first `plan --live`:
+Run this command to provision the store separately. A live plan can look up the store by name before you create it.
 
 ```sh [Terminal]
 notation state deploy --live --stage dev
@@ -33,9 +33,9 @@ Before upgrading from v0.40.0, pause CI and stop watchers. Let deploys and destr
 notation state deploy --live --stage dev
 ```
 
-Run `notation plan --live` before restarting CI and watchers. Even a plan needs the new coordinator. An app deploy never upgrades the Worker. If you only configured a URL and token, ask the operator to upgrade the coordinator.
+Run `notation plan --live` for each stage, deploy each stage, and then restart CI and watchers. The first deploy or destroy of a stage [renames its resource IDs](../core/state.md#upgrading-from-v0400). Even a plan needs the new coordinator. An app deploy never upgrades the Worker. If you only configured a URL and token, ask the operator to upgrade the coordinator.
 
-The v0.40.0 Blood engine can still plan against the upgraded Worker but cannot deploy or destroy. The old TypeScript engine can still write and lacks the new checks before provider requests. If you upgraded during a deploy, the provider may have accepted a change before the coordinator refused the record. Check the resources and rerun the interrupted command with the updated CLI. Never run `state deploy` from the old checkout to fix this. That would reinstall the old coordinator for every stage.
+Until a stage has had its first deploy with the new CLI, the v0.40.0 Blood engine can plan it but cannot deploy or destroy it. The v0.40.0 TypeScript engine can still change it, without the new checks before provider requests. If you upgraded during a deploy, the provider may have accepted a change before the coordinator refused the record. Check the resources and rerun the interrupted command with the updated CLI. Never run `state deploy` from the old checkout to fix this. That would reinstall the old coordinator for every stage.
 
 **Run only one store deployment at a time.** The stage lock cannot protect installation of the coordinator. Two publishers can pass the checks before either writes. The last upload can replace the first, even after one reports success. On a first install they can also save different tokens. Stop other deploys, check which version serves traffic in Cloudflare, restore the token used by that version from the winning installer’s secure copy and rerun `notation state deploy --live`. Keep the Worker and its namespace intact.
 
@@ -49,7 +49,7 @@ The v0.40.0 Blood engine can still plan against the upgraded Worker but cannot d
 | `--stage <stage>` | Selects the project stage settings |
 | `--live` | Provisions or upgrades the real Cloudflare Worker |
 | `--json` | Emits a JSON object containing the verified `url` |
-| `--pretty` | Forces readable terminal lines |
+| `--pretty` | Leaves the default text output unchanged |
 
 For automation, run the native binary directly from `app/` with `--json` to capture the verified `{ "url": "..." }` object cleanly.
 
@@ -59,4 +59,10 @@ A configured `url` identifies an existing store. Verify the Cloudflare account, 
 
 ## Exit codes
 
-See [CLI exit codes](../reference/cli-flags.md#exit-codes).
+`notation state deploy` exits with one of three status codes:
+
+| Code | Meaning |
+| :--- | :--- |
+| `0` | Store provisioned or upgraded and endpoint verified |
+| `1` | Provisioning failed and may have changed the store |
+| `2` | Missing `--live`, missing `SharedState`, invalid options or failed login |

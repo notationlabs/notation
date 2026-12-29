@@ -19,12 +19,16 @@ priv struct DriverReply {
     priv failure: Option<str> = .None
 }
 
-priv fn driver_reply(response: std.json.Value) -> DriverReply needs { Progress } fails { EngineError } {
+/// Sets `changed` if a class of the app has started to change its resource.
+priv fn driver_reply(response: std.json.Value, mut changed: bool) -> DriverReply needs { Progress } fails { EngineError } {
     let reply = std.json.decode<DriverReply>(from_durable(response).encode()) catch {
         std.json.Bad { .. } => fail EngineError { message: "The stateless driver returned an invalid reply. Check that the TypeScript CLI and Blood CLI versions match." },
     }
-    for event in reply.events { Progress.event(event) }
-    if reply.failure is .Some(message) { fail EngineError { message: message.clone() } }
+    for event in reply.events {
+        if event.event == "reconciler.operation.lifecycle" && event.operation != "read" { changed = true }
+        Progress.event(event)
+    }
+    if reply.failure is .Some(message) { fail EngineError { message: message.clone(), changed } }
     reply
 }
 
@@ -32,11 +36,12 @@ priv fn run_stateless(
     manifest: Option<notation.Manifest>, exchange: std.json.Value -> std.json.Value fails E,
 ) needs { Progress } fails { EngineError, E } {
     let prepare = DriverRequest { op: "prepare", manifest: manifest.clone() }
-    let reply = driver_reply(exchange(literal(notation.value(prepare)))?)?
+    let changed = false
+    let reply = driver_reply(exchange(literal(notation.value(prepare)))?, mut changed)?
     let order = reply.order ?? fail EngineError { message: "The stateless driver returned no deployment order. Check that the TypeScript CLI and Blood CLI versions match." }
     for id in order {
         let request = DriverRequest { op: "apply", id: id.clone() }
-        let _ = driver_reply(exchange(notation.value(request))?)?
+        let _ = driver_reply(exchange(notation.value(request))?, mut changed)?
     }
 }
 

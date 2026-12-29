@@ -43,6 +43,7 @@ const operations = (collection) => ({
 export const Account = defineResource({
   type: "acme/billing/Account",
   provider,
+  deletes: false,
 })
   .defineSchema({
     id,
@@ -51,7 +52,11 @@ export const Account = defineResource({
   })
   .defineOperations(operations("accounts"));
 
-export const Plan = defineResource({ type: "acme/billing/Plan", provider })
+export const Plan = defineResource({
+  type: "acme/billing/Plan",
+  provider,
+  deletes: false,
+})
   .defineSchema({
     id,
     name: param(v.string(), { immutable: true }),
@@ -68,6 +73,7 @@ export const Plan = defineResource({ type: "acme/billing/Plan", provider })
 export const Subscription = defineResource({
   type: "acme/billing/Subscription",
   provider,
+  deletes: false,
 })
   .defineSchema({
     id,
@@ -96,7 +102,11 @@ function rateBody({ name, price, links, detail, note }) {
   };
 }
 
-export const Rate = defineResource({ type: "acme/billing/Rate", provider })
+export const Rate = defineResource({
+  type: "acme/billing/Rate",
+  provider,
+  deletes: false,
+})
   .defineSchema({
     id,
     name: param(v.string(), { immutable: true }),

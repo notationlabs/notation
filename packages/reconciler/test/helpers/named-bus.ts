@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "./resources";
 import type { ReconcilerEvent } from "../../src/events";
 import type { createRuntime } from "./deployment-runtime";
 
@@ -96,7 +96,11 @@ export function defineNamedWorld() {
   };
   // Cast: a resource declared without API types constrains every schema
   // key to be a key of an `any` API schema, which no named key satisfies.
-  const Bus = resource({ type: "test/durable/named-bus", provider: "test" })
+  const Bus = resource({
+    type: "test/durable/named-bus",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({ name: name(true), path } as any)
     .defineOperations(operations(false) as any);
   const defineChild = (
@@ -107,7 +111,12 @@ export function defineNamedWorld() {
       blocksDeleteOf?: ResourceType[];
     },
   ) =>
-    resource({ type, provider: "test", blocksDeleteOf: opts.blocksDeleteOf })
+    resource({
+      type,
+      deletes: false,
+      provider: "test",
+      blocksDeleteOf: opts.blocksDeleteOf,
+    })
       .defineSchema({
         name: name(opts.generated),
         path,
@@ -140,7 +149,11 @@ export function defineNamedWorld() {
   });
   // The bus class after it has lost its physicalName param. Its name
   // comes from config, so a replace of it deletes first.
-  const PlainBus = resource({ type: Bus.type, provider: "test" })
+  const PlainBus = resource({
+    type: Bus.type,
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema({ name: name(false), path } as any)
     .defineOperations(operations(false) as any);
   return { calls, live, label, control, Bus, PlainBus, Rule, Permission, Fn };

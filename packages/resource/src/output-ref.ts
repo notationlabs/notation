@@ -164,9 +164,9 @@ abstract class Unstringable {
 abstract class RefBase extends Unstringable {
   readonly [outputRefBrand] = true as const;
   abstract readonly resource: BaseResource;
+  abstract readonly resourceId: string;
 
   constructor(
-    readonly resourceId: string,
     readonly path: readonly string[],
     readonly kind: RefKind,
   ) {
@@ -192,7 +192,12 @@ class OutputRefClass extends RefBase {
     path: readonly string[],
     kind: RefKind = "output",
   ) {
-    super(resource.id, path, kind);
+    super(path, kind);
+  }
+
+  // A run of v0.40 that this version continues changes the ID for a time.
+  get resourceId(): string {
+    return this.resource.id;
   }
 }
 
@@ -200,6 +205,7 @@ class OutputRefClass extends RefBase {
 class DeferredOutputRef extends RefBase {
   #resource: BaseResource | undefined;
   #resolve: () => BaseResource | undefined;
+  #declaredFor: string;
   // The collection that was active when the ref was made, if any.
   #collection: ResourceCollection | undefined;
 
@@ -208,9 +214,14 @@ class DeferredOutputRef extends RefBase {
     key: string;
     resolve: () => BaseResource | undefined;
   }) {
-    super(options.resourceId, [options.key], "output");
+    super([options.key], "output");
+    this.#declaredFor = options.resourceId;
     this.#resolve = options.resolve;
     this.#collection = getActiveResourceCollection();
+  }
+
+  get resourceId(): string {
+    return this.#resource?.id ?? this.#declaredFor;
   }
 
   get resource(): BaseResource {
@@ -221,7 +232,7 @@ class DeferredOutputRef extends RefBase {
       );
     }
     const resource = this.#resolve();
-    if (resource?.id !== this.resourceId) {
+    if (resource?.qualifiedId !== this.#declaredFor) {
       throw new Error(
         `Output ${describeOutputRef(this)} resolved to ${resource ? `resource ${resource.id}` : "no resource"}, not to resource ${this.resourceId}. Return the resource whose id is resourceId from resolve.`,
       );

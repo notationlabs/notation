@@ -235,7 +235,7 @@ it("keeps the catalog when the id changes", async () => {
 
 it("refuses a bucket outside the default and fedramp jurisdictions before it creates the bucket", async () => {
   await expect(run("deploy", { Jurisdiction: "eu" })).rejects.toThrow(
-    "bucket:lake is in the eu jurisdiction, and Cloudflare allows a catalog only for a bucket in the default or fedramp jurisdiction.",
+    "cloudflare:r2-bucket:bucket:lake is in the eu jurisdiction, and Cloudflare allows a catalog only for a bucket in the default or fedramp jurisdiction.",
   );
 
   expect(bucketExists).toBe(false);
@@ -246,7 +246,7 @@ it("refuses a fedramp bucket without a token before it creates the bucket", asyn
     await expect(
       run("deploy", { Jurisdiction: "fedramp", nullToken }),
     ).rejects.toThrow(
-      "bucket:lake is in the fedramp jurisdiction, and Cloudflare enables a catalog there only with an API token. Set Token in the config of bucket:lake:catalog.",
+      "cloudflare:r2-bucket:bucket:lake is in the fedramp jurisdiction, and Cloudflare enables a catalog there only with an API token. Set Token in the config of cloudflare:r2-catalog:bucket:lake:catalog.",
     );
   }
 

@@ -1,16 +1,17 @@
 import {
   createLoggerReconcilerSubscriber,
+  reportRun,
   type ReconcilerEventEmitter,
   type ResourceRegistry,
 } from "@notation/reconciler";
 import type { Deployment } from "src/config/deployment";
-import { getResourceGraph } from "src/orchestrator/graph";
+import { prepareApp, type PreparedApp } from "../prepare-app";
 import type { NodeDurableRuntime } from "../durable-runtime";
 import { resolveRunOptions, type NotationRunOptions } from "../router";
 import { runHoldingDeployment } from "./hold-deployment";
 
 export type DestroyAppOptions = NotationRunOptions & {
-  deployment: Deployment;
+  deployment: Deployment | PreparedApp;
   /** Extra classes for deleting orphans. */
   registry?: ResourceRegistry;
   runtime?: NodeDurableRuntime;
@@ -26,44 +27,44 @@ export type DestroyAppOptions = NotationRunOptions & {
 };
 
 export async function destroyApp({
-  deployment,
+  deployment: input,
   registry,
   runtime,
   executionId,
   databasePath,
   signal,
   emit = createLoggerReconcilerSubscriber(),
+  approval,
   dryRun,
   maxOperationAttempts,
   concurrency,
   confirmTarget,
 }: DestroyAppOptions) {
-  if (deployment.state === false) {
-    throw new Error(
-      "Destroy requires stored resource IDs and is unavailable with state: false.",
+  return reportRun("destroy", emit, async (reporter) => {
+    const { deployment, resources, accounts } = await prepareApp(
+      input,
+      "destroy",
     );
-  }
-  const graph = await getResourceGraph(
-    deployment.declare ?? deployment.entryPoint,
-    { app: deployment.app, stage: deployment.stage },
-    { declarationChecks: false },
-  );
-  const options: NotationRunOptions = {
-    dryRun,
-    maxOperationAttempts,
-    concurrency,
-    confirmTarget,
-  };
-  await runHoldingDeployment({
-    deployment,
-    runtime,
-    databasePath,
-    executionId,
-    signal,
-    resources: graph.resources,
-    registry,
-    emit,
-    workflowId: "destroy",
-    params: resolveRunOptions(options),
+    const options: NotationRunOptions = {
+      approval,
+      dryRun,
+      maxOperationAttempts,
+      concurrency,
+      confirmTarget,
+    };
+    await runHoldingDeployment({
+      deployment,
+      runtime,
+      databasePath,
+      executionId,
+      signal,
+      resources,
+      accounts,
+      registry,
+      emit: reporter.emit,
+      reporter,
+      workflowId: "destroy",
+      params: resolveRunOptions(options),
+    });
   });
 }

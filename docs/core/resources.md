@@ -65,7 +65,7 @@ export const orderSettings = kvJson({
 >
 > The next `deploy`, or the next save in `watch`, deletes the resource and its data without asking. Changing its `id` deletes it too, and creates a new, empty one. The exceptions are Durable Objects, which are [protected by default](../providers/cloudflare/durable-objects.md#deletion-protection), and R2 buckets with objects in them and R2 catalogs with tables in them, which Cloudflare refuses to delete.
 >
-> Run [`notation plan`](../cli/plan.md) first, and look for lines that start with `-`, `-/+` or `+/-`.
+> Run [`notation plan`](../cli/plan.md) first, and look for rows that start with `-` or `±`.
 
 Reusing an `id` with a different resource type or declaring duplicate IDs fails validation before deployment.
 

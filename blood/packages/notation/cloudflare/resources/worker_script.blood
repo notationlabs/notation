@@ -375,9 +375,11 @@ pub fn create(
 /// traffic has. It leaves out the code and the bindings, as TypeScript does.
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
     let request = notation.cloudflare.Call { path: path(i, "workers")? }
-    let (settings, rollout) = all {
-        try notation.cloudflare.api(request),
-        try deployments(i),
+    // Blood 0.0.23 can't compile `all` here for a program with its own clock.
+    let (settings, rollout) = scope {
+        let first = fork { try notation.cloudflare.api(request) }
+        let other = try deployments(i)
+        (std.tasks.Task.join_ok(move first), move other)
     }
     let worker = match settings {
         .Ok(value) => value,

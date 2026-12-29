@@ -2,10 +2,6 @@ namespace notation.cli
 
 // TypeScript: packages/cli/src/plan.ts
 
-priv fn count(plan: Plan, decision: Decision) -> u64 {
-    [n.id.len() for n in plan.nodes if n.decision == decision].len()
-}
-
 pub fn order_name(order: ReplaceOrder) -> str {
     match order {
         .CreateFirst => "create, then delete",
@@ -26,108 +22,4 @@ pub fn decision_name(decision: Decision) -> str {
         .DeleteRetired => "delete-retired",
         .Noop => "noop",
     }
-}
-
-priv fn certain_replace(plan: Plan, id: str) -> bool {
-    plan.nodes.any { n => n.id == id && n.replace_fields.any({ f => f.known }) }
-}
-
-priv fn retired_delete_time(plan: Plan, id: str) -> str {
-    let replacement = plan.nodes.find({ n => n.id == id && n.replace_order == .Some(.DeleteFirst) })
-        ?? return "deleted at the end of the deploy"
-    if certain_replace(plan, replacement.replaced_dependency.clone() ?? id.clone()) {
-        "deleted before the resource is replaced"
-    } else {
-        "deleted before the resource is replaced, or at the end of the deploy if it is kept"
-    }
-}
-
-/// Prints a plan as TypeScript does.
-pub fn show_plan(plan: Plan, credentials: Vec<CredentialTarget> = []) -> str {
-    let out = ""
-    for node in plan.nodes {
-        if node.decision == .Noop && node.rotates.is_empty() {
-            continue
-        }
-        let symbol = match node.decision {
-            .Create => "+",
-            .Update | .DriftUpdate => "~",
-            .Replace | .DriftReplace => if node.replace_order == .Some(.CreateFirst) { "+/-" } else { "-/+" },
-            .DriftRecreate => "±",
-            .DeleteOrphan | .DeleteRetired => "-",
-            .KeepOrphan => "!",
-            .Noop => "~",
-        }
-        let order = match node.replace_order {
-            .Some(order) => " (${order_name(order)})",
-            .None => "",
-        }
-        let passed = [name.clone() for name in node.rotates
-            if credentials.any({ t => t.id == node.id && t.name == name })]
-        let label = if node.decision != .Noop {
-            decision_name(node.decision)
-        } else if node.rotates.len() == passed.len() {
-            "pass"
-        } else { "rotate" }
-        out.push("$symbol $label ${node.kind} ${node.id}$order\n")
-        if node.decision == .KeepOrphan {
-            out.push("    This resource or one of its dependents has no registered provider.\n")
-        }
-        for name in node.rotates {
-            if passed.contains(name) {
-                out.push("    $name gets the value that --credential passes\n")
-            } else {
-                out.push("    $name gets a new value for its consumers\n")
-            }
-        }
-        if node.retired_at is .Some(at) {
-            out.push("    retired at $at, ${retired_delete_time(plan, node.id)}\n")
-        }
-        for field in node.replace_fields {
-            if field.requested.is_some() {
-                out.push("    replaced by --replace\n")
-                continue
-            }
-            let reason = if field.known {
-                "forces replacement"
-            } else if node.decision == .DriftReplace {
-                "changed outside Notation, may force replacement"
-            } else if node.may_take_over.is_some() {
-                "may force replacement"
-            } else {
-                "unknown, may force replacement"
-            }
-            out.push("    ${field.name} $reason\n")
-        }
-        if !node.broken_dependents.is_empty() {
-            let condition = if certain_replace(plan, node.id) { "" } else { ", if it is replaced" }
-            out.push("    the references from ${std.text.join(node.broken_dependents, ", ")} are broken until deploy updates them$condition\n")
-        }
-        if node.may_take_over.is_some() {
-            out.push("    recovers a create that an earlier deploy did not finish")
-            if node.decision == .Replace {
-                out.push(". Deploy replaces an instance it recovers only if the fields above differ")
-            }
-            out.push("\n")
-        }
-        if node.placeholder.is_some() {
-            out.push("    created first without the contributions that refer to ${std.text.join(node.cycle.clone() ?? [], ", ")}\n")
-        }
-        if node.replaced_dependency is .Some(id) {
-            let when = if certain_replace(plan, id) { "before" } else { "if" }
-            out.push("    deleted $when $id is replaced\n")
-        }
-    }
-    if !out.is_empty() {
-        out.push("\n")
-    }
-    out.push("Plan: ${count(plan, .Create)} to create, ${count(plan, .Update) + count(plan, .DriftUpdate)} to update, ")
-    out.push("${count(plan, .Replace) + count(plan, .DriftReplace)} to replace, ${count(plan, .DriftRecreate)} to recreate, ")
-    out.push("${count(plan, .DeleteOrphan) + count(plan, .DeleteRetired)} to delete, ")
-    let kept = count(plan, .KeepOrphan)
-    if kept > 0 {
-        out.push("$kept to leave in place, ")
-    }
-    out.push("${count(plan, .Noop)} unchanged.")
-    out
 }

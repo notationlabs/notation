@@ -1,6 +1,6 @@
 # Plan Schema
 
-`notation plan --json`, `planApp`, and `createPlan` return a `Plan` object describing every planned resource action in execution order.
+`planApp` and `createPlan` return a `Plan` object with a node for each resource, in the order that deploy works on them. `notation plan --json` prints the same nodes, each as a `plan.resource` event on its own line, and then a `plan.finished` event with `createdAt` and the number of resources for each decision.
 
 ## Core types
 
@@ -10,6 +10,7 @@
 export type Plan = {
   createdAt: string;
   nodes: PlanNode[];
+  urls?: Record<string, string[]>;
 };
 
 export type PlanDecision =
@@ -42,10 +43,21 @@ export type PlanDiff = {
   updated: Record<string, unknown>;
 };
 
+export type ParamChange = {
+  field: string;
+  before?: unknown;
+  after?: unknown;
+  beforeFrom: "state" | "cloud";
+};
+
 export type PlanNode = {
   id: string;
   type: string;
+  group?: { type: string; id: string };
   decision: PlanDecision;
+  deletes?: string | false;
+  changes?: ParamChange[];
+  ignoredDrift?: string[];
   diff?: PlanDiff;
   replaceFields?: ReplaceField[];
   replaceOrder?: ReplaceOrder;
@@ -58,12 +70,12 @@ export type PlanNode = {
   placeholder?: true;
   mayTakeOver?: true;
   instanceHash?: string;
-  params: Record<string, unknown>;
+  params?: Record<string, unknown>;
   dependsOn: string[];
 };
 ```
 
-`Plan.createdAt` is an ISO-8601 timestamp, and `Plan.nodes` lists planned actions in reconciliation order:
+`Plan.createdAt` is an ISO-8601 timestamp, and `Plan.nodes` lists planned actions in reconciliation order. `Plan.urls` has the public URLs that the last deploy saved, by resource ID:
 
 - **Deployment units** – Declared resources appear in topological unit order, with `delete-retired` nodes placed immediately before any `delete-first` replacement of the same resource.
 - **Sweep nodes** – Remaining `delete-retired` instances and `delete-orphan` records appear at the end in deletion sweep order, with a `keep-orphan` node for each orphan that the sweep leaves in place.
@@ -93,9 +105,13 @@ Optional fields are omitted from JSON output unless applicable to the node:
 
 | Field | Description |
 | :--- | :--- |
-| `id` | Resource ID from code or persisted state |
+| `id` | Resource ID from code or persisted state, such as `aws:sqs-queue:orders` |
 | `type` | Resource type identifier such as `"aws/sqs/Queue"` |
 | `decision` | Planned action for this node |
+| `group` | The construct that declares the resource with others, such as a Lambda function and its role |
+| `changes` | One entry for each field that changes, in the order of the schema |
+| `deletes` | The name of the data that this change deletes, such as `"messages"`, or `false` if it deletes none. Set on nodes that delete a copy |
+| `ignoredDrift` | Fields that were updated a short time ago, and that the provider still returns with their old value |
 | `diff` | Added, deleted, and updated comparable parameters |
 | `replaceFields` | Triggering fields on `replace` and `drift-replace` nodes |
 | `replaceOrder` | Replacement ordering on `replace` and `drift-replace` |
@@ -108,12 +124,13 @@ Optional fields are omitted from JSON output unless applicable to the node:
 | `placeholder` | Marks a cycle placeholder created before cross-cycle contributions |
 | `mayTakeOver` | Marks `create` or `replace` when an unfinished `"creating"` record exists |
 | `instanceHash` | 8-character lowercase hex hash for declared resources with a completed record |
-| `params` | Resolved parameters with post-apply unknowns marked as `{ "$unknown": "after-apply" }` |
+| `params` | Resolved parameters, with secrets as `{ "$hidden": true }` and post-apply unknowns as `{ "$unknown": "after-apply" }`. Absent if Notation can't load the class of the resource, because it can't tell which values are secret |
 | `dependsOn` | Sorted, deduplicated dependency IDs |
 
 Field rules and defaults:
 
 - **`id`** – Shares the owning resource's ID for `delete-retired` nodes.
+- **`changes`** – A nested field has a path with dots, such as `Environment.Variables.LOG_LEVEL`. `before` or `after` is absent if the field isn't set on that side. `beforeFrom` is `"cloud"` if the field drifted, and `before` is then the value at the provider.
 - **`diff`** – Normalises `undefined` leaf values to `null`; present on `update`, `replace`, `drift-update`, `drift-replace`, and credential source `update`, and omitted on cascade-only `replace`.
 - **`replaceFields`** – Omitted on cascade-only replacements. Parameter-triggered entries carry `{ name, known }`, and `--replace` entries carry `{ requested: true, known: true }`.
 - **`replaceOrder`** – `"create-first"` for a generated physical name or a parameter change that forces replacement on a class with `replaceCreatesFirst`. Otherwise `"delete-first"`. A cascade forces delete-first. See [Physical names](./physical-names.md).

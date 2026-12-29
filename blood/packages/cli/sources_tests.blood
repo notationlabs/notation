@@ -177,18 +177,47 @@ test "a late cascade defers a source that needs a different new resource" {
         let edges = declared_edges(wanted)
         let options = DeployOptions {}
         let evaluation = Evaluation { apply: true }
-        // The simulation refuses any source read.
-        let failure = try {
+        provide { Execution.Recording(wanted.clone(), State.records()?, false, [], "all") } {
+            // The simulation refuses any source read.
+            let failure = try {
+                delete_blockers(parent, wanted, edges, options, evaluation, false)?
+                ""
+            } catch {
+                EngineError { message, .. } => message,
+                _ => ?
+            }
+            assert failure.contains("Cannot recreate child. Could not read source")
+            assert State.record("child")?.is_some()
+            evaluation.deferred_sources = deferred_sources(wanted, ["new"])
             delete_blockers(parent, wanted, edges, options, evaluation, false)?
-            ""
-        } catch {
-            EngineError { message, .. } => message,
-            _ => ?
+            assert State.record("child")?.is_none()
         }
-        assert failure.contains("Cannot recreate child. Could not read source")
-        assert State.record("child")?.is_some()
-        evaluation.deferred_sources = deferred_sources(wanted, ["new"])
-        delete_blockers(parent, wanted, edges, options, evaluation, false)?
-        assert State.record("child")?.is_none()
+    }
+}
+
+test "an unchanged source revision in a fixed field needs no replacement approval" {
+    provide { std.sys.Host } {
+        provide { Simulation } {
+            provide { Cloud.Fake, SimulatedFrontEnd, Sources.Live(std.sys.Env.snapshot()) } {
+                provide { Credentials.Session([], true) } {
+                    let source = notation.Resource {
+                        id: "std:env:cfg", kind: "std/sources/Env",
+                        params: source_params([("key", "MY_SECRET"), ("version", "v1")]),
+                    }
+                    let db = notation.Resource {
+                        id: "cloudflare:d1-database:db", kind: "cloudflare/d1/D1Database",
+                        params: one_param("AccountId", .Str("acct-1")), depends_on: [source.id.clone()],
+                    }
+                    db.params.insert("DatabaseName", notation.value(notation.output(source.id, "revision")))
+                    let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [source, db] }
+                    deploy(wanted, DeployOptions { approval: "all" })?
+                    let before = State.records()?
+                    let result = review(wanted, DeployOptions {}, false)?
+                    assert !result.losses && result.plan.nodes.all({ node => node.decision == .Noop })
+                    deploy(wanted, DeployOptions {})?
+                    assert std.json.encode(State.records()?) == std.json.encode(before)
+                }
+            }
+        }
     }
 }

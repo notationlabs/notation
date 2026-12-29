@@ -48,7 +48,7 @@ priv fn delete_instance(
         if kind.finds {
             let key = Cloud.find(i) catch {
                 notation.Fault.NotFound(_) => return .Skipped("not-created"),
-                fault => return .Refused(fault.message()),
+                fault => return .Refused(scrub_fault(fault, i).message()),
             }
             for (name, value) in entries(key) {
                 target.outputs.insert(name.clone(), value.clone())
@@ -61,13 +61,14 @@ priv fn delete_instance(
     State.confirm()?
     let .Err(fault) = try Cloud.delete(target, dependents, instance is .Retired) else { return .Deleted }
     if fault is .NotFound(_) { return .Deleted }
+    let message = scrub_fault(fault, target).message()
     // A stale 404 can orphan a live instance. A positive read cannot
     // rule out a delete that the provider will finish later.
     if instance is .Current && kind.reads && fault is .Refused(_) {
         State.confirm()?
-        if (try Cloud.read(target)).is_ok() { return .Refused(fault.message()) }
+        if (try Cloud.read(target)).is_ok() { return .Refused(message) }
     }
-    .Unsure(fault.message())
+    .Unsure(message)
 }
 
 priv struct Refusals {
@@ -146,17 +147,20 @@ priv fn promote(record: Record, kind: notation.Kind, remaining: Vec<Retired>) ->
     next.depends_on = .Some(oldest.depends_on.clone())
     next.needs_read = false
     next.pending_delete = false
+    next.recent_updates = Map.new()
+    next.urls = []
     next.last_operation = .Create
     next.retired = remaining.slice(1, remaining.len())
     next.pending_update = if kind.updatable.is_empty() { .None } else {
-        .Some(PendingUpdate { depends_on: oldest.depends_on.clone(), fields: kind.updatable.clone() })
+        .Some(PendingUpdate { depends_on: oldest.depends_on.clone(), fields: kind.updatable.clone(), deletes: oldest.may_lose.clone() })
     }
     next
 }
 
 priv fn delete_record(
     record: Record, in_code: Map<str, Vec<str>>, removal: Removal,
-) needs { Cloud, State, Progress } fails { EngineError } {
+) needs { Cloud, State, Progress, Execution } fails { EngineError, PlanError } {
+    approve_removal(record, record, removal is .Retired, true)?
     if record.category == "credential-source" {
         State.remove(record.id)?
         return
@@ -222,8 +226,11 @@ priv fn delete_record(
 
 /// The replacement is elsewhere. Only remove the selected old instances.
 priv fn delete_local_retired(record: Record, wanted: notation.Manifest, indexes: Vec<u64>) needs {
-    Cloud, State, Progress
-} fails { EngineError } {
+    Cloud, State, Progress, Execution
+} fails { EngineError, PlanError } {
+    for index in indexes {
+        approve_copy(record, record.retired.get_cloned(index), record, true)?
+    }
     let kind = Cloud.kind(record.kind, record.params) ?? fail EngineError { message: "Unknown type ${record.kind}" }
     let result = delete_retired(record, kind, declared_edges(wanted), .Some(indexes.clone()))?
     if !result.reasons.is_empty() { fail EngineError { message: result.message(record.id) } }

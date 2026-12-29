@@ -88,6 +88,8 @@ priv layer FlakyState(store: std.sync.Shared<std.sync.Mutex<FlakyStore>>): State
     let shared: std.sync.Shared<std.sync.Mutex<FlakyStore>> = share_flaky(store)
     defer close_flaky(move shared)
 
+    fn upgrade() fails { EngineError } {}
+    fn missing_store() -> str { "" }
     fn records() -> Vec<Record> fails { EngineError } {
         std.sync.Shared.with_mutex(shared) { mut s =>
             s.reads += 1

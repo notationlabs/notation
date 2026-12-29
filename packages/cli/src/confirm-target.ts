@@ -1,5 +1,6 @@
 import { AwsTargetError } from "@notation/core";
 import { createInterface } from "node:readline/promises";
+import { CliError } from "./cli-error";
 
 /**
  * Runs `run`, and once more with the target that the user types if state
@@ -18,7 +19,9 @@ export async function withConfirmedTarget<T>(
     process.stderr.write(`${error.message}\n`);
     const answer = await ask(`To confirm it now, type ${error.confirm}: `);
     if (answer !== error.confirm) {
-      throw new Error("The target was not confirmed. Nothing has changed.");
+      throw new CliError("The target was not confirmed", {
+        details: ["Nothing was changed"],
+      });
     }
     return run(answer);
   }

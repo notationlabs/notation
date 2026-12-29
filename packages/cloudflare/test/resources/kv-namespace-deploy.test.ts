@@ -69,7 +69,11 @@ async function run(workflowId: "deploy" | "destroy") {
   };
   await (workflowId === "deploy"
     ? runHoldingDeployment({ ...options, workflowId })
-    : runHoldingDeployment({ ...options, workflowId }));
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 it("doesn't take over a namespace that it didn't create, and destroy keeps it", async () => {

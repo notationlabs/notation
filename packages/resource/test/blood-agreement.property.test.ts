@@ -127,20 +127,19 @@ function declared(value: any): any {
 
 function names() {
   const ids = [
-    "lambda:orders:role",
-    "worker:a--b",
-    "sqs-queue:Orders_New",
-    "x",
-    "x:-",
-    "worker:É!!",
-    `lambda:${"long-name-".repeat(8)}`,
+    "aws:lambda:orders:role",
+    "cloudflare:worker:a--b",
+    "aws:sqs-queue:Orders_New",
+    "cloudflare:account-token:x",
+    "aws:api:x:-",
+    "cloudflare:worker:É!!",
+    `aws:lambda:${"long-name-".repeat(8)}`,
   ];
   const rules = [
     { prefix: "", max: 64, ending: "" },
     { prefix: "", max: 80, ending: ".fifo" },
     { prefix: "/aws/lambda/", max: 512, ending: "" },
-    // The names of Secrets Store secrets and tokens keep the type prefix.
-    { prefix: "", max: 120, ending: "", whole_id: true },
+    { prefix: "", max: 120, ending: "" },
     { prefix: "", max: 30, ending: "" },
   ];
   return ids.flatMap((id) =>
@@ -153,9 +152,6 @@ function names() {
         {
           maxLength: rule.max,
           prefix: rule.prefix,
-          base: rule.whole_id
-            ? undefined
-            : (full) => full.slice(full.indexOf(":") + 1),
         },
         9 + rule.ending.length,
       ),

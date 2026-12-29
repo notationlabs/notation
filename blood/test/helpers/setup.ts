@@ -130,24 +130,49 @@ function build(entry: string, name: string, sources: string[]) {
   return program;
 }
 
-/** Builds what the tests run. The compiler runs once at a time. */
-export default function setup(project: TestProject): void {
+const sdk = "blood/packages/notation/**/*.blood";
+const cli = [sdk, "blood/packages/cli/**/*.blood"];
+
+/** Provides what needs no Blood build. */
+function prepare(project: TestProject): void {
   const typescriptCli = join(root, "packages/cli/dist/index.js");
   if (!existsSync(typescriptCli)) {
     throw new Error("Run pok build first. These tests use the TypeScript CLI.");
   }
   mkdirSync(out, { recursive: true });
   execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
-  const sdk = "blood/packages/notation/**/*.blood";
   project.provide("typescriptCli", typescriptCli);
   project.provide(
     "curl",
     execFileSync("sh", ["-c", "command -v curl"], { encoding: "utf8" }).trim(),
   );
+}
+
+function buildFixture(project: TestProject): void {
+  project.provide(
+    "fixture",
+    build("inventory.main", "inventory", [sdk, "blood/test/app/**/*.blood"]),
+  );
+}
+
+/** Builds only what the live cases and their rehearsal run. */
+export function setupLive(project: TestProject): void {
+  prepare(project);
+  // The CLI reads the coordinator beside its binary.
+  copyFileSync(
+    join(root, "blood/notation-coordinator.mjs"),
+    join(out, "notation-coordinator.mjs"),
+  );
+  project.provide("notation", build("notation.cli.main", "notation", cli));
+  buildFixture(project);
+}
+
+/** Builds what the tests run. The compiler runs once at a time. */
+export default function setup(project: TestProject): void {
+  prepare(project);
   if (project.vite.config.mode === "compare") {
     const compare = build("compare.main", "compare", [
-      sdk,
-      "blood/packages/cli/**/*.blood",
+      ...cli,
       "blood/test/compare/**/*.blood",
     ]);
     project.provide("compare", compare);
@@ -163,14 +188,7 @@ export default function setup(project: TestProject): void {
   );
   project.provide(
     "clockCli",
-    build("clock_cli.main", "clock", [
-      sdk,
-      "blood/packages/cli/**/*.blood",
-      "blood/test/cli/**/*.blood",
-    ]),
+    build("clock_cli.main", "clock", [...cli, "blood/test/cli/**/*.blood"]),
   );
-  project.provide(
-    "fixture",
-    build("inventory.main", "inventory", [sdk, "blood/test/app/**/*.blood"]),
-  );
+  buildFixture(project);
 }

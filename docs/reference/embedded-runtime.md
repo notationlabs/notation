@@ -397,6 +397,7 @@ An execution that can't continue ends in one of these ways. In each case, start 
 
 | Outcome | Cause |
 | :--- | :--- |
+| An error that says that nothing was changed | The rest of the run would delete data, which version 0.40 never asked about, AWS resources are in another account or region, or another run has renamed the resource IDs. The error names the command to run |
 | `VersionConflict` or `DeploymentHoldLostError` | The old version had done a step that this version does in another way, or had released the hold |
 | `diverged`, from `@notation/durable` | The journal has steps that this version doesn't repeat, as in most journals from before 0.33. The error names the step. The hold can stay taken for up to 60 seconds |
 

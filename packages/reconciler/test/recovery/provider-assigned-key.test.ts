@@ -8,7 +8,7 @@ import {
   resource,
   ResourceNotFoundError,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -43,6 +43,7 @@ function createWorld({ rotates = true, lags = false, createFirst = false }) {
   });
   const Token = resource({
     type: "test/acknowledged/token",
+    deletes: false,
     provider: "test",
     readLagsCreate: lags,
     replaceCreatesFirst: createFirst,
@@ -102,6 +103,7 @@ function createWorld({ rotates = true, lags = false, createFirst = false }) {
     } as any);
   const Secret = resource({
     type: "test/acknowledged/secret",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({

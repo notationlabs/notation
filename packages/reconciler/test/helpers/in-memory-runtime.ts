@@ -13,6 +13,7 @@ import pino from "pino";
 import { clearHeldCredentials } from "../../src/credentials";
 import * as durable from "../../src/durable";
 import type { ReconcilerEvent } from "../../src/events";
+import type { RunApproval } from "../../src/approval";
 import type { Overrides } from "../../src/overrides";
 import type { ResourceRegistry } from "../../src/resource-registry";
 
@@ -127,6 +128,7 @@ export function createRuntime(
     driftDetection?: boolean;
     deploymentId?: string;
     registry?: ResourceRegistry;
+    approval?: RunApproval;
     /** The limit of nodes with a live step, as `--concurrency` sets it. */
     concurrency?: number;
   } = {},
@@ -194,6 +196,7 @@ export function createRuntime(
         state,
         lease: leaseOf(event.executionId),
         registry: options.registry,
+        approval: options.approval,
         driftDetection: options.driftDetection ?? false,
         concurrency: options.concurrency,
         app: "shop",
@@ -211,6 +214,7 @@ export function createRuntime(
         state,
         lease: leaseOf(event.executionId),
         registry: options.registry,
+        approval: options.approval,
         emit: (event) => {
           events.push(event);
         },

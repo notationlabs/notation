@@ -14,7 +14,8 @@ pub layer Progress.Redacted: Progress needs { Progress, Credentials } {
     fn building(id: str) { Progress.building(id) }
     fn line(text: str) { Progress.line(Credentials.scrub(text)) }
     fn event(change: Event) {
-        if change.message.is_empty() && change.error_message.is_empty() && change.issues.is_empty() {
+        if change.message.is_empty() && change.error_message.is_empty() && change.issues.is_empty()
+            && change.cause.is_empty() && change.error.is_none() && change.error_call.is_none() && change.resources.is_none() {
             Progress.event(change)
             return
         }
@@ -22,7 +23,39 @@ pub layer Progress.Redacted: Progress needs { Progress, Credentials } {
         safe.message = Credentials.scrub(change.message)
         safe.error_message = Credentials.scrub(change.error_message)
         safe.issues = [Credentials.scrub(issue) for issue in change.issues]
+        safe.cause = Credentials.scrub(change.cause)
+        if change.error_call is .Some(call) { safe.error_call = .Some(scrubbed(call)) }
+        if change.error is .Some(error) { safe.error = .Some(scrubbed_error(error)) }
+        if change.resources is .Some(given) {
+            let rows = given.clone()
+            for row in mut rows {
+                if row.error.clone() is .Some(error) { row.error = .Some(scrubbed_error(error)) }
+            }
+            safe.resources = .Some(move rows)
+        }
         Progress.event(safe)
+    }
+    fn begin(id: str, workflow: str, again: str) { Progress.begin(id, workflow, again) }
+    fn tick() { Progress.tick() }
+    fn shown() -> bool { Progress.shown() }
+    fn close_view() { Progress.close_view() }
+}
+
+priv fn scrubbed_error(error: RunError) -> RunError needs { Credentials } {
+    RunError {
+        message: Credentials.scrub(error.message), cause: Credentials.scrub(error.cause), advice: Credentials.scrub(error.advice),
+        call: if error.call is .Some(call) { .Some(scrubbed(call)) } else { .None },
+    }
+}
+
+priv fn scrubbed(value: std.json.Value) -> std.json.Value needs { Credentials } {
+    match value {
+        .Object { .. } => {
+            let out: Map<str, std.json.Value> = Map.new()
+            for (name, item) in entries(notation.members(value)) { out.insert(name.clone(), scrubbed(item)) }
+            notation.value(out)
+        },
+        _ => if value.as_str() is .Some(text) { notation.value(Credentials.scrub(text)) } else { value.clone() },
     }
 }
 

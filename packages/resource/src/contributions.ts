@@ -11,6 +11,8 @@ import {
 export type CollectContext = {
   resourceId: string;
   param: string;
+  /** Omits the conflicting values from the error. */
+  sensitive?: boolean;
   /**
    * Returns the contributor of each item, in the same order as the items.
    * Each call can format a stack, so call one only when a message needs it.
@@ -47,10 +49,11 @@ export class ContributionConflictError extends Error {
     readonly resourceId: string,
     readonly path: string,
     readonly contributors: [string, string],
-    values: [unknown, unknown],
+    values?: [unknown, unknown],
   ) {
     super(
-      `Conflicting contributions to ${resourceId}: ${contributors[0]} and ${contributors[1]} both set ${path}, to ${display(values[0])} and ${display(values[1])}`,
+      `Conflicting contributions to ${resourceId}: ${contributors[0]} and ${contributors[1]} both set ${path}` +
+        (values ? `, to ${display(values[0])} and ${display(values[1])}` : ""),
     );
     this.name = "ContributionConflictError";
   }
@@ -256,7 +259,7 @@ export function mergeContributions<T>(
         context.resourceId,
         entryPath.join("."),
         [ownerOf(entryPath), contributorAt(contributor)],
-        [existing, value],
+        context.sensitive ? undefined : [existing, value],
       );
     }
   };

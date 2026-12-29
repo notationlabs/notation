@@ -14,6 +14,12 @@ pub struct Record {
     pub category: str = ""
     /// The package that has the type.
     pub provider: str
+    @std.Json(omit_empty)
+    pub urls: Vec<str> = []
+    @std.Json(omit_empty)
+    pub version: Option<u64> = .None
+    @std.Json(omit_empty)
+    pub instance_id: str = ""
     pub group: Option<notation.Group>
     /// The params that the code gives, without a generated name. TypeScript
     /// makes the resource from this when the code no longer has it.
@@ -31,6 +37,8 @@ pub struct Record {
     pub pending_update: Option<PendingUpdate> = .None
     /// A delete started and may have removed the resource.
     pub pending_delete: bool = false
+    @std.Json(omit_empty)
+    pub recent_updates: Map<str, RecentUpdate> = Map.new()
     /// The resource was made or changed, but not read after that.
     pub needs_read: bool = false
     pub last_operation: Operation = .Create
@@ -63,6 +71,10 @@ pub struct PendingUpdate {
     pub depends_on: Vec<str>
     /// The params that change.
     pub fields: Vec<str>
+    /// The data that the resource has if the update arrived, or `false`. Absent
+    /// in a record from v0.40, which didn't know.
+    @std.Json(omit_empty)
+    pub deletes: Option<std.json.Value> = .None
 }
 
 @derive(std.Json)
@@ -73,6 +85,10 @@ pub struct Retired {
     pub output: Map<str, std.json.Value>
     pub depends_on: Vec<str>
     pub retired_at: str
+    /// The `deletes` of the record's pending update when it was retired, or
+    /// `false` if it had none. Absent if v0.40 retired it.
+    @std.Json(omit_empty)
+    pub may_lose: Option<std.json.Value> = .None
     @std.Json(omit_empty)
     pub extra: Map<str, std.json.Value> = Map.new()
 }
@@ -98,6 +114,11 @@ pub fn Retired.has_key(
 
 /// The records of a deployment.
 pub shareable service State {
+    /// Gives the records of an older version their new IDs. The lock comes
+    /// first. `records` returns the new IDs already before this.
+    fn upgrade() fails { EngineError }
+    /// The name of a store that `plan` didn't find, or empty text.
+    fn missing_store() -> str
     fn records() -> Vec<Record> fails { EngineError }
     /// The record with `id`, if it exists.
     fn record(id: str) -> Option<Record> fails { EngineError } {
@@ -125,6 +146,11 @@ pub shareable service State {
 }
 
 pub struct EngineError {
+    pub approval: bool = false
+    /// Whether the run had started to change the cloud.
+    pub changed: bool = false
+    pub fix: str = ""
+    pub command: str = ""
     /// Empty if the TypeScript CLI ended the command and has printed why.
     pub message: str
     /// Losing the state store stops every branch of a deployment.
@@ -227,4 +253,11 @@ priv fn dependents_in(
         append_dependents(record, target, in_code, retired, mut out)
     }
     out
+}
+
+priv fn persisted(record: Record) -> Record {
+    let copy = record.clone()
+    copy.version = .None
+    copy.instance_id = ""
+    copy
 }

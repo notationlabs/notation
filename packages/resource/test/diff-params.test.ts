@@ -3,6 +3,8 @@ import {
   UNKNOWN_AFTER_APPLY,
   changedKeys,
   diffParams,
+  paramChanges,
+  displayParams,
   withDefaults,
   type Schema,
 } from "src";
@@ -61,6 +63,60 @@ const previous = {
 };
 
 describe("diffParams", () => {
+  test("compares secrets before hiding them on either side of a change", () => {
+    const fields: Schema = {
+      token: {
+        propertyType: "param",
+        presence: "optional",
+        value: string(),
+        sensitive: true,
+      },
+      env: {
+        propertyType: "param",
+        presence: "optional",
+        value: object(),
+        sensitive: { path: ["*"] },
+      },
+    };
+    const before = {
+      token: "before",
+      env: { KEPT: "same", TOKEN: "old", GONE: "removed" },
+    };
+    const after = {
+      token: "after",
+      env: { KEPT: "same", TOKEN: "new", ADD: "added" },
+    };
+    const hidden = { $hidden: true };
+    const change = diffParams(fields, before, after, { canUpdate: true });
+    expect(change.changed).toEqual(["token", "env"]);
+    expect(change.patch).toEqual(after);
+    expect(change.diff).toEqual({
+      added: { env: { ADD: hidden } },
+      deleted: { env: { GONE: null } },
+      updated: { token: hidden, env: { TOKEN: hidden } },
+    });
+    expect(displayParams(fields, before)).toEqual({
+      token: hidden,
+      env: { KEPT: hidden, TOKEN: hidden, GONE: hidden },
+    });
+    expect(displayParams(fields, after)).toEqual({
+      token: hidden,
+      env: { KEPT: hidden, TOKEN: hidden, ADD: hidden },
+    });
+    expect(
+      displayParams(fields, {
+        token: null,
+        env: { TOKEN: UNKNOWN_AFTER_APPLY },
+      }),
+    ).toEqual({
+      token: null,
+      env: { TOKEN: UNKNOWN_AFTER_APPLY },
+    });
+    expect(
+      diffParams(fields, before, before, { canUpdate: true }).changed,
+    ).toEqual([]);
+  });
+
   test("reports no change for equal params", () => {
     expect(diffParams(schema, previous, previous, { canUpdate: true })).toEqual(
       {
@@ -524,4 +580,27 @@ describe("withDefaults", () => {
       ).changed,
     ).toEqual([]);
   });
+});
+
+test("lists just the changed leaves in schema order and preserves unset, null and unknown", () => {
+  const before = {
+    tags: { same: "ok", removed: null, counts: [1, 2] },
+    description: "known",
+  };
+  const after = {
+    tags: { same: "ok", added: null, counts: [1, 3] },
+    description: UNKNOWN_AFTER_APPLY,
+  };
+  const { changed } = diffParams(schema, before, after, { canUpdate: true });
+  expect(paramChanges(schema, before, after, changed, "state")).toStrictEqual([
+    {
+      field: "description",
+      before: "known",
+      after: UNKNOWN_AFTER_APPLY,
+      beforeFrom: "state",
+    },
+    { field: "tags.removed", before: null, beforeFrom: "state" },
+    { field: "tags.counts.1", before: 2, after: 3, beforeFrom: "state" },
+    { field: "tags.added", after: null, beforeFrom: "state" },
+  ]);
 });

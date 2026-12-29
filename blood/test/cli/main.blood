@@ -3,7 +3,7 @@ namespace clock_cli
 /// The CLI, with clocks that a test moves. `CLOCK_FILE` has the milliseconds
 /// that the uptime and the wall clock are ahead.
 pub fn main() -> u8 needs {
-    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, std.os.Libc
 } {
     let file = std.sys.Env.var("CLOCK_FILE") ?? ""
     let args = std.os.args()

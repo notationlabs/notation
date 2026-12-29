@@ -3,6 +3,7 @@ export * from "./before-change";
 export * from "./durable-value";
 export * from "./resource.schema";
 export * from "./resource";
+export * from "./resource-id";
 export * from "./diff-params";
 export * from "./resource-operation";
 export * from "./resource-group";

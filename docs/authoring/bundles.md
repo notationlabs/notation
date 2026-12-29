@@ -62,7 +62,7 @@ export const api = worker({
 
 Keep three constraints in mind when calling `bundle()`:
 
-- **Keep `id` stable** – `bundle()` keys the resource in state as `bundle:<id>`, so changing `id` replaces the bundle instead of updating it.
+- **Keep `id` stable** – `bundle()` keys the resource in state as `build:bundle:<id>`, so changing `id` replaces the bundle instead of updating it.
 - **Use bare specifiers in `modules`** – Virtual module keys cannot start with `"."` or `"/"` and compile according to their extension (`.ts`, `.tsx`, `.jsx`, or JS).
 - **Avoid unsupported `"workerd"` exports** – `bundle()` parses entry exports synchronously and rejects non-`default` primitive `const` exports and `export * as ns` on `"workerd"` immediately.
 

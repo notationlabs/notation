@@ -65,9 +65,11 @@ pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } 
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
     let name = i.text("ScriptName")
     let request = notation.cloudflare.Call { path: path(i)? }
-    let (settings, address) = all {
-        try notation.cloudflare.api(request),
-        try origin(i),
+    // Blood 0.0.23 can't compile `all` here for a program with its own clock.
+    let (settings, address) = scope {
+        let first = fork { try notation.cloudflare.api(request) }
+        let other = try origin(i)
+        (std.tasks.Task.join_ok(move first), move other)
     }
     let worker = match settings {
         .Ok(value) => value,

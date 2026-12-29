@@ -318,6 +318,17 @@ This version continues a deploy or destroy that version 0.40 started. Durable se
 - **Outside a graph**, a new step stops the execution as `diverged` while the journal still has steps that the replay has not reached. `step.patched` returns false in that case, so a new step can go behind it.
 - **Inside a graph node**, a new step runs, also when the old version has finished the work after it. A state write then fails with `VersionConflict`, because the record has moved on. Once the graph's result is recorded, it takes no new step at all.
 
+**The execution keeps the old resource IDs.** Version 0.40 had IDs without the provider, and they are part of its step keys, effect IDs and records. `durable/old-run.ts` runs the rest of the execution with those IDs, and the next deploy renames them. Events and results already show the new ones.
+
+It stops before it changes anything, and says which command to run, when it can't go on safely:
+
+| When it stops | Why |
+| :--- | :--- |
+| AWS resources of the stage are in another account or region, or none of them has a known place | Version 0.40 didn't check the place, and this execution can't leave out the resources that are elsewhere |
+| The rest of the execution would delete data | Version 0.40 never asked for approval |
+| Another run has renamed the IDs in state | The old step keys no longer match the records |
+| Two resources in the code now have the same old ID | The old ID doesn't say which one a step was for |
+
 So this version leaves out a check that it added when the old version may have passed it:
 
 | Check | How deploy knows that the old version may have passed it | Then |
@@ -339,7 +350,7 @@ From v0.40.0, `last->new` has the outcomes of `new->new` in every case below, ex
 
 | Case | last->new and new->new resume | last->new and new->new fresh / stale |
 | :--- | :--- | :--- |
-| delete-first, delete-orphan and delete-destroy, before or after each delete, record removed, before the result | completed | completed / failed, or completed when nothing was left to do |
+| delete-first, delete-orphan and delete-destroy, before or after each delete, record removed, before the result | completed | completed / failed. In `new->new`, stale is completed when nothing was left to do |
 | delete-first, replacement accepted but not recorded | failed, explicit | completed / failed |
 | delete of a dependent failed | failed, with the error of the delete | completed / failed |
 

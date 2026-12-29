@@ -6,7 +6,8 @@ import {
   recordedInventory,
   using,
 } from "./helpers/checks";
-import { Project } from "./helpers/project";
+import { beyondLogin } from "./helpers/cloud";
+import { Project, planNodes } from "./helpers/project";
 import { during } from "./helpers/sleep";
 
 const deploy = ["deploy", "--live", "--no-compile"];
@@ -17,17 +18,18 @@ describe.concurrent("two runs at once", () => {
     "a %s is refused while a deploy runs, and changes nothing",
     async (command) => {
       await using project = await Project.create();
-      const pause = project.cloud.stall(0);
+      const pause = project.cloud.stall(beyondLogin);
       await using first = project.start(deploy);
       await during(first, pause.reached);
 
-      const args = command === "deploy" ? deploy : ["destroy", "--live"];
+      const args =
+        command === "deploy" ? deploy : ["destroy", "--live", "--yes"];
       const second = await project.run(args);
-      expect(second.code).toBe(1);
+      expect(second.code).toBe(2);
       expect(second.stderr).toContain(
         "Another deploy of inventory:dev is running",
       );
-      expect(second.stdout).toBe("");
+      expect(second.stdout).toContain("inventory:dev");
 
       pause.resume();
       const result = await first.done;
@@ -64,12 +66,12 @@ describe.concurrent("two runs at once", () => {
 
   test("the native engine is refused while the TypeScript engine deploys", async () => {
     await using project = await Project.create();
-    // TypeScript checks the AWS account before taking the lock.
-    const pause = project.cloud.stall(1);
+    // Both engines check the logins before they take the lock.
+    const pause = project.cloud.stall(beyondLogin);
     await using first = project.start([...deploy, ...using("typescript")]);
     await during(first, pause.reached);
     const second = await project.run(deploy);
-    expect(second.code).toBe(1);
+    expect(second.code).toBe(2);
     expect(second.stderr).toMatch(running);
     pause.resume();
     const result = await first.done;
@@ -79,7 +81,7 @@ describe.concurrent("two runs at once", () => {
 
   test("the TypeScript engine waits for the native engine to finish", async () => {
     await using project = await Project.create();
-    const pause = project.cloud.stall(0);
+    const pause = project.cloud.stall(beyondLogin);
     await using first = project.start(deploy);
     await during(first, pause.reached);
     const holder = project.holder()!.executionId;
@@ -100,7 +102,11 @@ describe.concurrent("two runs at once", () => {
   test("different stages deploy at the same time", async () => {
     await using project = await Project.create();
     const prod = "title=prod mail=prod photos=prod-photos";
-    const pause = project.cloud.stall(0);
+    let stalled = false;
+    const pause = project.cloud.stall((request) => {
+      if (stalled || !beyondLogin(request)) return false;
+      return (stalled = true);
+    });
     await using first = project.start(deploy);
     await during(first, pause.reached);
     const second = await project.run([...deploy, "--stage", "prod"], {
@@ -126,7 +132,7 @@ describe.concurrent("two runs at once", () => {
     }
     expect(results.map(({ code }) => code)).toContain(0);
     const { stdout } = await project.ok(["plan", "--json"]);
-    expect(changes(JSON.parse(stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(stdout))).toEqual([]);
   });
 });
 
@@ -134,7 +140,7 @@ describe.concurrent("the lease of a killed deploy", () => {
   test("blocks the next deploy for at most a minute", async () => {
     await using project = await Project.create();
     project.cloud.intercept({
-      at: 0,
+      at: 1, // After the login check, and with the lock.
       effect: "lost",
       then: () => first.signal("SIGKILL"),
     });
@@ -146,7 +152,7 @@ describe.concurrent("the lease of a killed deploy", () => {
     expect(expiresAt).toBeGreaterThanOrEqual(started + 60_000);
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
     const blocked = await project.run(deploy);
-    expect(blocked.code).toBe(1);
+    expect(blocked.code).toBe(2);
     expect(blocked.stderr).toContain(
       "Another deploy of inventory:dev is running",
     );
@@ -164,13 +170,14 @@ describe.concurrent("the lease of a killed deploy", () => {
     await during(first, pause.reached);
     // As if the laptop slept for a minute, and another machine deployed.
     project.setState("notation/deployment-hold", "inventory:dev", {
-      holder: { executionId: "another", expiresAt: Date.now() + 60_000 },
+      version: 2,
+      lease: { executionId: "another", expiresAt: Date.now() + 60_000 },
     });
     const writes = cloud.writes.length;
     pause.resume();
     const stopped = await first.done;
     expect(stopped.code).toBe(1);
-    expect(stopped.stderr).toMatch(running);
+    expect(stopped.stdout + stopped.stderr).toMatch(running);
     // One call can already be on its way.
     expect(cloud.writes.length - writes).toBeLessThanOrEqual(1);
     expect(project.holder()!.executionId).toBe("another");
@@ -190,14 +197,11 @@ describe.concurrent("Ctrl-C", () => {
       await using first = project.start(deploy);
       await during(first, pause.reached);
       first.signal(signal);
-      await first.waitForOutput(
-        "Stopping when the running cloud calls finish",
-        "stderr",
-      );
+      await first.waitForOutput("Stopping when the running cloud calls finish");
       pause.resume();
-      const { code, stderr } = await first.done;
+      const { code, stderr, stdout } = await first.done;
       expect(code, stderr).toBe(status);
-      expect(stderr).toContain("Stopping when the running cloud calls finish");
+      expect(stdout).toContain("Stopping when the running cloud calls finish");
       expect(project.holder()).toBeNull();
 
       const { length } = cloud.requests;
@@ -216,19 +220,17 @@ describe.concurrent("Ctrl-C", () => {
     const { cloud } = project;
     await project.deploy();
     cloud.resetRequests();
-    const pause = project.cloud.stall(0);
+    const pause = project.cloud.stall(beyondLogin);
     await using first = project.start([
       "destroy",
       "--live",
+      "--yes",
       "--concurrency",
       "2",
     ]);
     await during(first, pause.reached);
     first.signal("SIGINT");
-    await first.waitForOutput(
-      "Stopping when the running cloud calls finish",
-      "stderr",
-    );
+    await first.waitForOutput("Stopping when the running cloud calls finish");
     pause.resume();
     expect((await first.done).code).toBe(130);
     expect(project.holder()).toBeNull();
@@ -240,14 +242,11 @@ describe.concurrent("Ctrl-C", () => {
 
   test("a second one exits at once, and the lease has to run out", async () => {
     await using project = await Project.create();
-    const pause = project.cloud.stall(0);
+    const pause = project.cloud.stall(beyondLogin);
     await using first = project.start(deploy);
     await during(first, pause.reached);
     first.signal("SIGINT");
-    await first.waitForOutput(
-      "Stopping when the running cloud calls finish",
-      "stderr",
-    );
+    await first.waitForOutput("Stopping when the running cloud calls finish");
     // The CLI treats signals within a second as the same Ctrl-C forwarded by a parent.
     await setTimeout(1001);
     const pressed = performance.now();

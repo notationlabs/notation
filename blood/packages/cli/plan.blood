@@ -45,7 +45,25 @@ pub struct ReplaceField {
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
+pub struct ParamChange {
+    pub field: str
+    pub before_from: str
+    @std.Json(omit_empty)
+    pub before: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub after: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct PlanNode {
+    pub changes: Vec<ParamChange> = []
+    @std.Json(omit_empty)
+    pub group: Option<notation.GroupId> = .None
+    @std.Json(omit_empty)
+    pub deletes: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub ignored_drift: Vec<str> = []
     pub id: str
     @std.Json(rename: "type")
     pub kind: str
@@ -84,6 +102,9 @@ pub struct PlanNode {
 pub struct Plan {
     pub created_at: str
     pub nodes: Vec<PlanNode>
+    pub urls: Map<str, Vec<str>> = Map.new()
+    @std.Json(omit_empty)
+    pub missing_store: str = ""
 }
 
 pub struct PlanError {
@@ -94,6 +115,7 @@ pub struct PlanError {
 /// the first one found, unless deploy is sure to make another change, which
 /// leaves the drift to the next deploy.
 priv fn add_first_drift(mut change: Change, first: PlanNode, params: Map<str, std.json.Value>) {
+    change.ignored_drift = united(change.ignored_drift, first.ignored_drift)
     if first.decision != .DriftUpdate || !(change.decision == .Noop || (change.decision == .Update && may_disappear(change, params))) {
         return
     }
@@ -353,7 +375,7 @@ priv fn read_step(
     deployment: str,
     evaluation: Evaluation,
     applying: bool,
-) -> StepResult needs { Cloud, FrontEnd, Progress, Credentials } fails { PlanError, EngineError } {
+) -> StepResult needs { Cloud, FrontEnd, Progress, Credentials, std.sys.Clock } fails { PlanError, EngineError } {
     let replacing: Option<u64> = if step.full { replan_index(step, state.nodes) } else { .None }
     if step.full && replacing.is_none() { return .Reuse }
     let resource = state.decls_by_id.get_cloned(step.id) ?? fail PlanError { message: "No declaration for ${step.id}" }
@@ -378,7 +400,9 @@ priv fn read_step(
     }
     validate_params(instance)?
     if is_source(resource.kind) {
-        if applying || has_unknown(notation.value(node.params)) {
+        // Review and the locked plan must compare the same source outputs.
+        // With --yes the source can wait until its apply step.
+        if (applying && options.approval == "all") || has_unknown(notation.value(node.params)) {
             if previous.is_some() { node.decision = .Update }
             return .Source(move node, .None)
         }
@@ -420,10 +444,12 @@ priv fn read_step(
             check_change(resource, kind, change, record, node.params, options, false)?
         }
         node.decision = change.decision
+        node.ignored_drift = change.ignored_drift.clone()
         if !recovering && (change.decision == .Noop || change.decision.updates() || applying) {
             before = before_write(record, change)
         }
         if change.decision.updates() || change.decision.replaces() {
+            node.changes = changes_of(resource, wanted, record, change, node.params)
             node.diff = .Some(change.diff)
             node.replace_fields = change.replace_fields
             node.replace_order = change.order
@@ -653,7 +679,7 @@ pub fn make_plan(
         state.decls_by_id.insert(resource.id.clone(), resource.clone())
     }
     let ordered = steps(wanted, records)?
-    let parallel = !applying && options.detect_drift && options.concurrency > 1
+    let parallel = !applying && options.concurrency > 1
     let dynamic = wanted.resources.any({ r => FrontEnd.dynamic_refs(r) })
     let start: u64 = 0
     while start < ordered.len() {
@@ -726,5 +752,5 @@ pub fn make_plan(
             depends_on: record.depends_on.clone() ?? [],
         })
     }
-    Plan { created_at: now(), nodes: move nodes }
+    finish_plan(move nodes, records, wanted, options)?
 }

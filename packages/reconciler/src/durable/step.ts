@@ -1,3 +1,4 @@
+import type { NodeOutcome } from "./graph";
 import type {
   EmitStep,
   ReconcilerEvent,
@@ -5,6 +6,7 @@ import type {
 } from "../events";
 import type { StepRunner } from "../operations";
 import type { DurableStep } from "./sdk";
+import type { OutcomeReporter } from "./types";
 
 /**
  * The operation seam (`StepRunner`) plus the store handle, which only the
@@ -70,10 +72,32 @@ export function durableEmitter(
 ): EmitStep {
   return async function* (event) {
     if (!emit) return;
-    const deliver = () => emit(event);
+    const deliver = () => emit({ ...event, at: new Date().toISOString() });
     emitSteps.add(deliver);
     yield* step.run(emitKey(event), deliver);
   };
+}
+
+/** Each graph node may be the first failure of its resource. Give it a distinct
+ * checkpoint even if a second node also fails. */
+export async function* reportOutcome(
+  step: DurableStep,
+  reporter: OutcomeReporter,
+  phase: "apply" | "delete",
+  id: string,
+  outcome: NodeOutcome,
+  nodeId = id,
+) {
+  if (outcome.status === "blocked") return;
+  const deliver = () =>
+    outcome.status === "failed"
+      ? reporter.fail(id, outcome.error)
+      : reporter.done(id, phase === "delete");
+  emitSteps.add(deliver);
+  yield* step.run(
+    "notation:finished:" + phase + ":" + encodeURIComponent(nodeId),
+    deliver,
+  );
 }
 
 // The step functions that deliver an event, which the deployment hold's
@@ -87,6 +111,8 @@ export function isEmitStep(fn: unknown): boolean {
 
 function emitKey(event: ReconcilerEvent): string {
   switch (event.event) {
+    case "reconciler.operation.waiting":
+      return `emit:${event.event}:${event.operation}:${event.attempt}`;
     case "reconciler.operation.lifecycle":
       return `emit:${event.event}:${event.operation}:${event.status}`;
     // A read can warn about several of its fields.

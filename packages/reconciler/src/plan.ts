@@ -2,16 +2,28 @@ import {
   UNKNOWN_AFTER_APPLY,
   containsUnknownAfterApply,
   diffParams,
+  paramChanges,
+  sameValue,
+  type ParamChange,
+  type ResourceGroupId,
   forcesReplacement,
   type BaseResource,
+  type Deletes,
   type ParamReplaceField,
   type ParamsDiffDisplay,
   type RejectChange,
   type RejectChangeContext,
   type ReplaceField,
+  type Schema,
   withDefaults,
 } from "@notation/resource";
-import { isCreatingRecord, type StateNode } from "@notation/state";
+import {
+  isCreatingRecord,
+  type RetiredInstance,
+  type StateNode,
+} from "@notation/state";
+import { isLaggingRead } from "./read-lag";
+import { messageScrubber } from "./sensitive";
 import type { ReplaceOrder } from "./events";
 import type { ReplaceOverride } from "./overrides";
 import { resolveRecordClass, type ResourceRegistry } from "./resource-registry";
@@ -46,11 +58,81 @@ export function keepsResource(decision: PlanDecision): boolean {
 
 export type PlanDiff = ParamsDiffDisplay;
 
+/** Evaluate the class against the copy being removed, before hiding sensitive params. */
+export function deletionLoss(
+  Resource:
+    { readonly type: string; readonly deletes: Deletes<any> } | undefined,
+  deletedParams: Record<string, unknown>,
+): string | false {
+  if (!Resource) return "data (if any)";
+  const { deletes } = Resource;
+  const loss = typeof deletes === "function" ? deletes(deletedParams) : deletes;
+  if (loss !== false && (typeof loss !== "string" || !loss.trim())) {
+    const problem =
+      deletes === undefined ? "has no deletes" : "has an invalid deletes value";
+    throw new Error(
+      `The resource class ${Resource.type} ${problem}. Set it to the name of the data that a delete loses, such as "messages", or to false.`,
+    );
+  }
+  return loss;
+}
+
+/**
+ * What deleting a saved copy loses. An update that was interrupted can have
+ * given the copy data that its saved params don't show, such as a new Durable
+ * Object class of a Worker.
+ */
+export function copyLoss(
+  Resource: Parameters<typeof deletionLoss>[0],
+  node: StateNode,
+  retired?: RetiredInstance,
+): string | false {
+  const loss = deletionLoss(Resource, (retired ?? node).params);
+  if (loss || !Resource) return loss;
+  const mayLose = possibleLoss(node, retired);
+  if (mayLose !== undefined) return mayLose;
+  return typeof Resource.deletes === "function" ? "data (if any)" : false;
+}
+
+/**
+ * What an unfinished update can have added to a copy. `undefined` means that
+ * v0.40 wrote the record, which kept only the fields of such an update.
+ */
+function possibleLoss(
+  node: StateNode,
+  retired?: RetiredInstance,
+): string | false | undefined {
+  if (retired) return retired.mayLose;
+  return node.pendingUpdate ? node.pendingUpdate.deletes : false;
+}
+
+/** The `deletes` to record before an update of `node` that sends `params`. */
+export function pendingLoss(
+  Resource: Parameters<typeof deletionLoss>[0],
+  node: StateNode,
+  params: Record<string, unknown>,
+): { deletes?: string | false } {
+  const deletes = deletionLoss(Resource, params) || possibleLoss(node);
+  return deletes === undefined ? {} : { deletes };
+}
+
+/** The `mayLose` of a copy that a replacement retires. */
+export function retiredLoss(node: StateNode): { mayLose?: string | false } {
+  const mayLose = possibleLoss(node);
+  return mayLose === undefined ? {} : { mayLose };
+}
+
 export type PlanNode = {
+  /** What deleting this copy loses. Absent when the plan keeps it. */
+  deletes?: string | false;
+  /** Fields that still read as their value before a recent update. */
+  ignoredDrift?: string[];
   id: string;
   type: string;
   decision: PlanDecision;
   diff?: PlanDiff;
+  group?: ResourceGroupId;
+  changes?: ParamChange[];
   /**
    * Set with the decisions `replace` and `drift-replace`: why deploy replaces
    * the resource. If each field has `known: false`, deploy may find that it
@@ -129,33 +211,44 @@ export type PlanNode = {
    * code that has a record.
    */
   instanceHash?: string;
-  params: Record<string, unknown>;
+  /** Omitted when the class of a resource in state could not be loaded. */
+  params?: Record<string, unknown>;
   dependsOn: string[];
 };
 
 export type Plan = {
   createdAt: string;
   nodes: PlanNode[];
+  urls?: Record<string, string[]>;
 };
 
 export type DriftRead =
   | {
       kind: "present";
+      readAt?: number;
       output: Record<string, unknown>;
       /** The fields of the read that failed their validator. */
       invalidFields: string[];
     }
   | { kind: "absent" };
 
-export type ResourceAction =
+export type ResourceAction = Action & { ignoredDrift?: string[] };
+
+type Action =
   | { decision: "create" }
   | { decision: "noop" }
   | { decision: "drift-recreate" }
-  | { decision: "update"; patch: Record<string, unknown>; diff: PlanDiff }
+  | {
+      decision: "update";
+      patch: Record<string, unknown>;
+      diff: PlanDiff;
+      changes: ParamChange[];
+    }
   | {
       decision: "drift-update";
       patch: Record<string, unknown>;
       diff: PlanDiff;
+      changes: ParamChange[];
       /**
        * The read of the remote, which the update compares credentials with:
        * it receives the value of each credential whose marker the read
@@ -174,12 +267,14 @@ export type ResourceAction =
       decision: "replace";
       patch: Record<string, unknown>;
       diff: PlanDiff;
+      changes: ParamChange[];
       replaceFields: ReplaceField[];
     }
   | {
       decision: "drift-replace";
       patch: Record<string, unknown>;
       diff: PlanDiff;
+      changes: ParamChange[];
       replaceFields: ReplaceField[];
     };
 
@@ -218,9 +313,10 @@ export function decideAction(opts: {
     return { decision: "create" };
   }
 
-  const { patch, diff, replaceFields } = diffParams(
+  const previous = previousParams(stateNode);
+  const { patch, diff, replaceFields, changed } = diffParams(
     resource.schema,
-    previousParams(stateNode),
+    previous,
     params,
     { canUpdate: Boolean(resource.update) },
   );
@@ -252,21 +348,30 @@ export function decideAction(opts: {
       replaceOverride
         ? `To replace it, pass --override-loss-protection ${resource.id} with --replace.`
         : undefined,
+      resource.schema,
     );
   }
 
+  const changes = paramChanges(
+    resource.schema,
+    previous,
+    params,
+    changed,
+    "state",
+  );
   if (replaceOverride || replaceFields.length > 0) {
     return {
       decision: "replace",
       patch,
       diff,
+      changes,
       replaceFields: replaceOverride
         ? [...replaceFields, { requested: true, known: true }]
         : replaceFields,
     };
   }
   if (Object.keys(patch).length > 0) {
-    return { decision: "update", patch, diff };
+    return { decision: "update", patch, diff, changes };
   }
 
   return { decision: "noop" };
@@ -287,7 +392,7 @@ export function decideRecovery(
   stateNode: StateNode,
   params: Record<string, unknown>,
 ): ResourceAction {
-  const { patch, diff, replaceFields } = diffParams(
+  const { patch, diff, replaceFields, changed } = diffParams(
     resource.schema,
     stateNode.params,
     params,
@@ -298,6 +403,13 @@ export function decideRecovery(
     decision: "replace",
     patch,
     diff,
+    changes: paramChanges(
+      resource.schema,
+      stateNode.params,
+      params,
+      changed,
+      "state",
+    ),
     replaceFields: replaceFields.map((field) => ({ ...field, known: false })),
   };
 }
@@ -395,7 +507,19 @@ export function withDrift(
     ...drift,
     patch: { ...drift.patch, ...update.patch },
     diff: mergeDiffs(drift.diff, update.diff),
+    changes: mergeChanges(drift.changes, update.changes),
   };
+}
+
+export function mergeChanges(
+  first: ParamChange[] = [],
+  second: ParamChange[] = [],
+) {
+  return [
+    ...new Map(
+      [...first, ...second].map((change) => [change.field, change]),
+    ).values(),
+  ];
 }
 
 /** Both diffs, with the fields of `second` in place of those of `first`. */
@@ -422,9 +546,9 @@ function assertReplaceAllowed(
     if (!known || item?.propertyType !== "param" || !item.rejectReplace) {
       continue;
     }
-    throw new Error(
-      `${resource.id}: ${item.rejectReplace(previous[name], desired[name])}`,
-    );
+    const message = item.rejectReplace(previous[name], desired[name]);
+    const scrub = messageScrubber(resource.schema, previous, desired);
+    throw new Error(`${resource.id}: ${scrub(message)}`);
   }
 }
 
@@ -439,9 +563,11 @@ export function assertChangeAllowed(
   desired: Record<string, unknown> | undefined,
   context: RejectChangeContext,
   hint?: string,
+  schema?: Schema,
 ): void {
-  const message = rejectChange?.(previous, desired, context);
-  if (message === undefined) return;
+  const rejection = rejectChange?.(previous, desired, context);
+  if (rejection === undefined) return;
+  const message = messageScrubber(schema ?? {}, previous, desired)(rejection);
   throw new Error(hint ? `${id}: ${message} ${hint}` : `${id}: ${message}`);
 }
 
@@ -453,12 +579,15 @@ export function assertOrphanDeleteAllowed(
   registry: ResourceRegistry,
   stateNode: StateNode,
 ): void {
+  const Resource = resolveRecordClass(registry, stateNode);
   assertChangeAllowed(
     stateNode.id,
-    resolveRecordClass(registry, stateNode)?.rejectChange,
+    Resource?.rejectChange,
     stateNode.params,
     undefined,
     { replace: false },
+    undefined,
+    Resource?.schema,
   );
 }
 
@@ -471,6 +600,7 @@ export function decideDriftAction(opts: {
   resource: BaseResource;
   params: Record<string, unknown>;
   driftRead: DriftRead;
+  recentUpdates?: StateNode["recentUpdates"];
 }): ResourceAction {
   const { resource, params, driftRead } = opts;
   if (driftRead.kind === "absent") {
@@ -491,22 +621,55 @@ export function decideDriftAction(opts: {
   // The defaults fill the params before `pick`, so that a field that the
   // read returns is compared with the default when config leaves it unset.
   const desired = withDefaults(resource.schema, params);
+  const ignored: string[] = [];
+  if (opts.recentUpdates && driftRead.readAt !== undefined) {
+    for (const [field, entry] of Object.entries(opts.recentUpdates)) {
+      if (
+        output[field] !== undefined &&
+        desired[field] !== undefined &&
+        !driftRead.invalidFields.includes(field) &&
+        !containsUnknownAfterApply(desired[field]) &&
+        !sameValue(output[field], desired[field]) &&
+        isLaggingRead(resource, field, output[field], entry, driftRead.readAt)
+      ) {
+        ignored.push(field);
+        delete output[field];
+      }
+    }
+  }
+  const lag = ignored.length ? { ignoredDrift: ignored } : {};
   const remote = pick(output, desired);
-  const { patch, diff, replaceFields } = diffParams(
+  const { patch, diff, replaceFields, changed } = diffParams(
     resource.schema,
     remote,
     pick(desired, output),
     { canUpdate },
   );
 
+  const changes = paramChanges(
+    resource.schema,
+    remote,
+    desired,
+    changed,
+    "cloud",
+  );
   if (replaceFields.length > 0) {
-    return { decision: "drift-replace", patch, diff, replaceFields };
+    return {
+      decision: "drift-replace",
+      patch,
+      diff,
+      changes,
+      replaceFields,
+      ...lag,
+    };
   }
   if (Object.keys(patch).length > 0) {
     return {
       decision: "drift-update",
+      ...lag,
       patch,
       diff,
+      changes,
       remote,
       // A field that failed its validator falls back to the record.
       observed: Object.fromEntries(
@@ -517,7 +680,7 @@ export function decideDriftAction(opts: {
     };
   }
 
-  return { decision: "noop" };
+  return { decision: "noop", ...lag };
 }
 
 /**

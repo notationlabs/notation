@@ -1,0 +1,341 @@
+namespace notation.cli
+
+test "the provider and product qualify declarations, dependencies and references but not literal values" {
+    let input = std.json.Value.parse(r#"{"from":{"$output":{"resource":"sqs-queue:orders","name":"QueueUrl"}},"name":"sqs-queue:orders"}"#) ?? .Null
+    let wanted = qualify(notation.Manifest {
+        app: "shop", stage: "dev", resources: [
+            notation.Resource { id: "sqs-queue:orders", kind: "aws/sqs/Queue", params: Map.new() },
+            notation.Resource { id: "lambda:orders:zip", kind: "std/fs/Zip", params: notation.members(input), depends_on: ["sqs-queue:orders"] },
+        ],
+    })
+    let zip = wanted.resources[1]
+    assert zip.id == "std:lambda:orders:zip"
+    assert zip.depends_on[0] == "aws:sqs-queue:orders"
+    assert zip.refs(false)[0].resource == "aws:sqs-queue:orders"
+    assert zip.params.get_cloned("name") == .Some(notation.value("sqs-queue:orders"))
+    assert qualified_id("@notation/cloudflare/resources", "cloudflare/kv/KVNamespace", "orders") == "cloudflare:kv-namespace:orders"
+    assert qualified_id("@acme/data/v1", "data/HTTPProxy", "svc:v1") == "@acme/data:http-proxy:svc:v1"
+}
+
+priv fn orders_record() -> Record {
+    Record {
+        id: "aws:sqs-queue:orders", provider: "@notation/aws/resources", kind: "aws/sqs/Queue",
+        group: .None, config: Map.new(), params: one_param("QueueName", .Str("orders")),
+        output: one_param("QueueUrl", .Str("orders")), version: .Some(4), instance_id: "instance-1",
+        last_operation_at: "2026-10-10T10:10:00.000Z",
+    }
+}
+
+priv fn refused_destroy(wanted: notation.Manifest, options: DeployOptions) -> bool needs { Tools } {
+    try { destroy(wanted, 1, options)?; false } catch {
+        EngineError { approval, .. } => approval,
+        PlanError { .. } => false,
+    }
+}
+
+test "a destroy review matches the TypeScript digest and cannot authorize a different store instance" {
+    provide { Simulation } {
+        provide { Cloud.Fake } {
+            let record = orders_record()
+            Lab.put(World { records: [record.clone()] })
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let options = DeployOptions { accounts: [Account { name: "AWS", account: "123", r#region: "us-east-1" }] }
+            let result = review(wanted, options, true)?
+            assert result.plan.nodes[0].deletes == .Some(.Str("messages"))
+            assert result.approval == "0a596058f3ef78bdc5dbb2e2d3a4fced00c0630b66ab89631bc654bb0045b03f"
+            assert refused_destroy(wanted, DeployOptions {})
+            record.instance_id = "instance-2"
+            Lab.put(World { records: [record.clone()] })
+            options.approval = result.approval
+            assert refused_destroy(wanted, options)
+            assert State.records()?.len() == 1
+            options.approval = review(wanted, options, true)?.approval
+            destroy(wanted, 1, options)?
+            assert State.records()?.is_empty()
+        }
+    }
+}
+
+test "the old value of each updated field is ignored only during its own read lag" {
+    let record = orders_record()
+    record.params.insert("VisibilityTimeout", notation.value(30u64))
+    record.params.insert("MessageRetentionPeriod", notation.value(900u64))
+    let params = record.params.clone()
+    params.insert("VisibilityTimeout", notation.value(35u64))
+    params.insert("MessageRetentionPeriod", notation.value(1000u64))
+    let kind = notation.aws.sqs_queue.kind(params)
+    let change = compare(kind, record, params, false)
+    record.recent_updates = recent_updates(kind, record, change, params, 100)
+    assert lagging(record, kind, "VisibilityTimeout", notation.value(30u64), notation.value(35u64), 60099)
+    assert !lagging(record, kind, "VisibilityTimeout", notation.value(30u64), notation.value(35u64), 60100)
+    assert !lagging(record, kind, "VisibilityTimeout", notation.value(31u64), notation.value(35u64), 101)
+    assert lagging(record, kind, "MessageRetentionPeriod", notation.value(900u64), notation.value(1000u64), 60100)
+    assert !lagging(record, kind, "MessageRetentionPeriod", notation.value(900u64), notation.value(1000u64), 900100)
+}
+
+test "changing two secrets reports the changed paths and hides both sides" {
+    let prior = std.json.Value.parse(r#"{"Variables":{"A":"first","B":"second"}}"#) ?? .Null
+    let after = std.json.Value.parse(r#"{"Variables":{"A":"third","B":"fourth"}}"#) ?? .Null
+    let changes: Vec<ParamChange> = []
+    change_at(mut changes, "Environment", "cloud", .Some(prior), .Some(after), .Some(["Variables", "*"]))
+    assert changes.len() == 2
+    assert changes[0].field == "Environment.Variables.A"
+    for change in changes {
+        assert notation.at(change.before.clone() ?? .Null, "$$hidden").as_bool() == .Some(true)
+        assert change.after == change.before
+    }
+}
+
+test "a completed wait cannot explain a later unrelated failure" {
+    provide { std.sys.Clock.Test } {
+        let entry = Entry { row: ResourceResult { id: "a", resource_type: "example" } }
+        track(mut entry, Event { event: "reconciler.operation.waiting", cause: "quota", advice: "try later" })
+        assert entry.cause == "quota"
+        track(mut entry, Event { event: "reconciler.operation.lifecycle", status: "success" })
+        track(mut entry, Event { event: "reconciler.operation.lifecycle", status: "error", error_message: "missing" })
+        assert entry.cause.is_empty()
+        assert entry.advice.is_empty()
+    }
+}
+
+test "SQLite projects legacy rows before approval and switches both engines atomically" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.sys.Random.Live, SilentProgress } {
+        provide { State.Sqlite(STORE.clone(), "shop:dev", "run") } {
+            let _ = State.lock()?
+            defer State.unlock()
+            let record = persisted(orders_record())
+            record.id = "orders"
+            record.depends_on = .Some(["key"])
+            record.pending_update = .Some(PendingUpdate { depends_on: ["key"], fields: ["Name"] })
+            record.config = one_param("literal", .Str("key"))
+            record.output.insert("token", std.json.Value.parse(r#"{"$credential":{"resource":"key","name":"value","version":"v"}}"#) ?? .Null)
+            record.retired.push(Retired {
+                params: record.params.clone(), config: record.config.clone(), output: record.output.clone(),
+                depends_on: ["key"], retired_at: "then",
+            })
+            let key = Record {
+                id: "key", kind: "std/sources/Env", provider: "@notation/std/resources", category: "credential-source",
+                group: .None, params: Map.new(), config: Map.new(),
+            }
+            let held = Vec.new_linear<bsqlite.Database>()
+            defer Vec.drain_with(move held) { move db => db.close() }
+            for row in [record.clone(), key.clone()] {
+                commit(mut held, STORE, "shop:dev", "run", UPSERT, [
+                    text(new_id()?), text(LEGACY), text(store_id("shop:dev", row.id)), text(std.json.encode(row)),
+                ])?
+            }
+            let projected = State.records()?
+            let .Some(queue) = record_of(projected, "aws:sqs-queue:orders") else { assert false; return }
+            assert queue.config.get_cloned("literal") == .Some(.Str("key"))
+            assert queue.depends_on is .Some(edges) && edges[0] == "std:env:key"
+            assert queue.pending_update is .Some(pending) && pending.depends_on[0] == "std:env:key"
+            assert queue.retired[0].depends_on[0] == "std:env:key"
+            let marker = queue.retired[0].output.get_cloned("token") ?? .Null
+            assert notation.at(marker, "$$credential.resource").as_str() == .Some("std:env:key")
+            assert (notation.at(marker, "$$credential.version").as_str() ?? "").len() == 64
+            let old = with_database(mut held, STORE) { db => try record_states(mut db, "shop:dev") }?
+            assert old.len() == 2 && old.all({ row => row.store == LEGACY })
+            State.upgrade()?
+            State.upgrade()?
+            let rows = with_database(mut held, STORE) { db => try record_states(mut db, "shop:dev") }?
+            assert rows.len() == 3
+            assert rows.any({ row => row.store == LEGACY && row.state == READY })
+            assert rows.any({ row => row.store == RECORDS && row.key == "shop%3Adev:aws:sqs-queue:orders" })
+            assert State.records()?.len() == 2
+        }
+    }
+}
+
+priv shareable service Notices {
+    fn observed() -> Vec<Event>
+}
+
+priv fn new_notices() -> std.sync.Shared<std.sync.Mutex<Vec<Event>>> {
+    std.sync.Shared.new_mutex<Vec<Event>>([])
+}
+
+priv fn release_notices(move events: std.sync.Shared<std.sync.Mutex<Vec<Event>>>) {
+    std.sync.Shared.release_mutex(move events)
+}
+
+priv layer CaptureNotices: Notices, Progress {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<Event>>> = new_notices()
+    defer release_notices(move events)
+    fn line(_text: str) {}
+    fn building(_id: str) {}
+    fn event(change: Event) {
+        std.sync.Shared.with_mutex(events) { mut log => log.push(change.clone()) }
+    }
+    fn observed() -> Vec<Event> {
+        std.sync.Shared.with_mutex(events) { mut log => log.clone() }
+    }
+}
+
+test "waits carry full messages and advice, and a final failure is published immediately" {
+    provide { Simulation } {
+        provide { CaptureNotices } {
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let record = orders_record()
+            let id = record.id.clone()
+            provide { Execution.Recording(move wanted, [record.clone()], false, [], "") } {
+                Execution.start()
+                let count = attempts()
+                defer release_attempts(move count)
+                let cause = "The role defined for the function cannot be assumed by Lambda."
+                std.sync.Shared.with_mutex(count) { mut state => state.role_problem = cause.clone() }
+                retry_notice(count, id, "aws/lambda/LambdaFunction", "create")
+                let event = Notices.observed()[1].clone()
+                assert event.message == "Waiting for Lambda to accept the role"
+                assert event.cause == cause
+                assert event.advice == "Check that lambda.amazonaws.com can assume the execution role."
+                Execution.done(id, "failed", "provider failed", [])
+                let events = Notices.observed()
+                assert events.len() == 3 && events[2].event == "reconciler.resource.finished"
+                assert events[2].error is .Some(error) && error.advice == event.advice
+                Execution.finish("provider failed", [])
+                assert Notices.observed().len() == 4
+            }
+        }
+    }
+}
+
+test "an interrupted create cannot approve a different queue at takeover" {
+    provide { Simulation } {
+        provide { Cloud.Fake } {
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let prior = orders_record()
+            prior.last_operation = .Creating
+            let found = orders_record()
+            found.output.insert("QueueUrl", .Str("other"))
+            let loss = notation.value("messages")
+            let copy = copy_hash(prior, .None, loss)
+            provide { Execution.Recording(move wanted, [prior.clone()], false, [copy.clone()], "approved") } {
+                approve_takeover(notation.aws.sqs_queue.kind(prior.params), prior, found)?
+                assert !Execution.allows(copy_hash(found, .None, loss), true)
+                assert Execution.allows(copy, true)
+            }
+        }
+    }
+}
+
+test "a loss discovered after review keeps the resource and fails the run" {
+    provide { Simulation } {
+        provide { Cloud.Fake, CaptureNotices } {
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let record = orders_record()
+            provide { Execution.Recording(move wanted, [record.clone()], false, [], "") } {
+                Execution.start()
+                let refused = try { approve_copy(record, .None, record, true)?; false } catch {
+                    EngineError { .. } => true, PlanError { .. } => false,
+                }
+                assert refused
+                Execution.done(record.id, "failed", "loss", [])
+                Execution.finish("loss", [record.clone()])
+                let events = Notices.observed()
+                assert events[1].outcome == "needs-approval"
+                assert events[1].deletes == "messages"
+                assert events[2].status == "failed" && events[2].needs_approval == .Some(1)
+            }
+        }
+    }
+}
+
+test "a preview projects old IDs without rewriting the file until upgrade" {
+    provide { std.sys.MemFs, SilentProgress } {
+        let path = "/preview/state.json"
+        std.sys.Fs.make_dir_all("/preview")?
+        let record = orders_record()
+        record.id = "orders"
+        let legacy = std.json.encode(StateFile { resources: [record_value(record)] })
+        std.sys.write_text(path, legacy)?
+        provide { State.File(path.clone()) } {
+            assert State.records()?[0].id == "aws:sqs-queue:orders"
+            assert std.sys.Fs.read_text(path)? == legacy
+            State.upgrade()?
+            let upgraded = std.json.decode<StateFile>(std.sys.Fs.read_text(path)?)?
+            assert upgraded.format == 2
+            assert notation.at(upgraded.resources[0], "id").as_str() == .Some("aws:sqs-queue:orders")
+            assert State.records()?[0].id == "aws:sqs-queue:orders"
+        }
+    }
+}
+
+test "a format marker from a newer CLI is refused before reading the records" {
+    let marker = Row {
+        key: store_id("app:dev", MARKER), store: LEGACY, version: 1, instance_id: "instance",
+        state: r#"{"format":3,"phase":"ready","id":"Notation state v3 (upgrade the CLI)"}"#,
+    }
+    let refused = try { let _ = project([move marker], "app:dev")?; false } catch {
+        EngineError { stop, .. } => stop,
+    }
+    assert refused
+}
+
+test "data that an interrupted update may have added needs approval" {
+    provide { Simulation } {
+        provide { Cloud.Fake, CaptureNotices } {
+            let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+            let worker = Record {
+                id: "cloudflare:worker:api", kind: "cloudflare/workers/WorkerScript",
+                provider: "@notation/cloudflare/resources", group: .None, params: Map.new(), config: Map.new(),
+            }
+            assert copy_loss(worker, .None)?.is_empty()
+            let safe = std.json.encode(PendingUpdate { depends_on: [], fields: [] })
+            assert !safe.contains("deletes")
+            // v0.40 recorded an update without the data that it can add.
+            worker.pending_update = .Some(PendingUpdate { depends_on: [], fields: ["DurableObjectNamespaces"] })
+            assert copy_loss(worker, .None)? == "data (if any)"
+            worker.pending_update = .Some(PendingUpdate { depends_on: [], fields: [], deletes: .Some(notation.value(false)) })
+            assert copy_loss(worker, .None)?.is_empty()
+            worker.pending_update = .Some(PendingUpdate {
+                depends_on: [], fields: ["DurableObjectNamespaces"], deletes: .Some(.Str("Durable Object data")),
+            })
+            assert copy_loss(worker, .None)? == "Durable Object data"
+            let old = Retired {
+                params: Map.new(), config: Map.new(), output: Map.new(), depends_on: [], retired_at: "then",
+                may_lose: worker.possible_loss(),
+            }
+            assert std.json.encode(old).contains("\"mayLose\":\"Durable Object data\"")
+            assert copy_loss(worker, .Some(old))? == "Durable Object data"
+            provide { Execution.Recording(move wanted, [worker.clone()], false, [], "") } {
+                let refused = try { approve_removal(worker, worker, false, true)?; false } catch {
+                    EngineError { .. } => true, PlanError { .. } => false,
+                }
+                assert refused
+            }
+        }
+    }
+}
+
+test "ID upgrade keeps undefined lists when TypeScript already copied the record" {
+    let raw = r#"{"config":{},"dependsOn":{"$type":"undefined"},"group":null,"id":"orders","lastOperation":"create","lastOperationAt":"2026-10-10T10:10:00.000Z","needsRead":false,"output":{"QueueUrl":"orders"},"params":{"QueueName":"orders"},"pendingDelete":false,"provider":"@notation/aws/resources","retired":{"$type":"undefined"},"type":"aws/sqs/Queue"}"#
+    let legacy_row = Row {
+        store: LEGACY.clone(),
+        key: store_id("shop:dev", "orders"),
+        state: raw.clone(),
+        version: 1,
+        instance_id: "inst-1",
+    }
+    let projected = project([legacy_row.clone()], "shop:dev")?
+    let record = read_record(projected.records[0].state)?
+    assert record.depends_on.is_none()
+    assert notation.at(std.json.Value.parse(projected.records[0].state) ?? .Null, "retired") == absent_value()
+
+    let ts_copied = raw.replace("\"id\":\"orders\"", "\"id\":\"aws:sqs-queue:orders\"")
+    let marker = Row {
+        store: LEGACY.clone(),
+        key: store_id("shop:dev", MARKER),
+        state: r#"{"format":2,"id":"Notation state v2 (upgrade the CLI)","phase":"copying"}"#,
+        version: 1,
+        instance_id: "inst-m",
+    }
+    let v2_row = Row {
+        store: RECORDS.clone(),
+        key: store_id("shop:dev", "aws:sqs-queue:orders"),
+        state: ts_copied,
+        version: 1,
+        instance_id: "inst-2",
+    }
+    let plan = renaming([legacy_row, marker, v2_row], "shop:dev")?
+    assert !plan.done && plan.copies.is_empty()
+}

@@ -12,7 +12,7 @@ Call `notation.cloudflare.queue` inside an infrastructure function that `needs {
 pub fn declare_uploads() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let upload_events = notation.cloudflare.queue(
-        id: "queue:uploads",
+        id: "uploads",
         name: "$prefix--uploads",
         message_retention_period: .Some(86_400),
     )
@@ -50,7 +50,7 @@ pub fn process_jobs(batch: notation.cloudflare.QueueBatch<Job>) needs { notation
 
 pub fn jobs_infra() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
-    let jobs = notation.cloudflare.queue(id: "queue:jobs", name: "$prefix--jobs")
+    let jobs = notation.cloudflare.queue(id: "jobs", name: "$prefix--jobs")
     let status = notation.cloudflare.kv_namespace(id: "status", title: "$prefix--status")
     let api = submit.worker(
         compatibility_date: .{ year: 2026, month: 10, day: 12 },
@@ -91,7 +91,7 @@ Give the Cloudflare token **D1: Edit**. Put `PAYMENT` in the ignored `.env` file
 A queue can have one consumer. To move jobs that exhaust their retries to a dead-letter queue, replace the consumer declaration above with the following.
 
 ```blood [main.blood]
-let failed = notation.cloudflare.queue(id: "queue:failed", name: "$prefix--failed")
+let failed = notation.cloudflare.queue(id: "failed", name: "$prefix--failed")
 let _ = jobs.consumer("consumer:jobs", .{
     target: .Worker(api.script_name()),
     dead_letter_queue: .Some(.Queue(failed)),
@@ -135,7 +135,7 @@ Pass `.Queue(upload_events)` to a bucket's [event notification](./r2.md#event-no
 pub fn declare_uploads() needs { notation.cloudflare.Infra } {
     let prefix = "${notation.Infra.app()}--${notation.Infra.stage()}"
     let upload_events = notation.cloudflare.queue(
-        id: "queue:uploads",
+        id: "uploads",
         name: "$prefix--uploads",
         message_retention_period: .Some(86_400),
     )
@@ -157,7 +157,7 @@ Set `delivery_paused: true` to stop delivering messages to consumers while inves
 
 ```blood [infra/uploads.blood]
 let upload_events = notation.cloudflare.queue(
-    id: "queue:uploads",
+    id: "uploads",
     name: "$prefix--uploads",
     message_retention_period: .Some(86_400),
     delivery_paused: true,
@@ -173,10 +173,10 @@ Renaming a queue or changing its delay, pause flag, or retention period updates 
 Cloudflare sets the account and jurisdiction only when creating a queue. `notation plan --live` and `notation deploy --live` block changes to `jurisdiction` or `CLOUDFLARE_ACCOUNT_ID` because replacing the queue would delete its messages. To replace a queue deliberately in the same account and jurisdiction, pass `--replace` and `--override-loss-protection` (see [`notation deploy`](../../cli/deploy.md)):
 
 ```sh [Terminal]
-notation plan --live --replace queue:uploads --override-loss-protection queue:uploads
+notation plan --live --replace cloudflare:queue:uploads --override-loss-protection cloudflare:queue:uploads
 ```
 
-Replacement protection does not cover deletions. Removing the declaration from code and deploying, or running `notation destroy --live`, deletes the queue and its messages directly.
+The deploy command printed by plan identifies the queue by its instance hash. Deploy asks for approval to delete the messages. Removing the queue from code and deploying or running `notation destroy --live` also requires approval. Deleting only a consumer or a set of tags leaves the queue and its messages intact.
 
 Cloudflare refuses to delete a queue when any of these references exist:
 

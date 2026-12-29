@@ -162,6 +162,7 @@ priv fn take_over(
             restored.pending_update = .Some(PendingUpdate {
                 depends_on: united(pending.depends_on, sent.depends_on.clone() ?? []),
                 fields: united(pending.fields, compare(kind, old, sent.params, false).names),
+                deletes: pending_loss(old, sent.params)?,
             })
         }
         State.write(restored)?
@@ -170,6 +171,7 @@ priv fn take_over(
     let next = observed.clone()
     next.last_operation = .Create
     next.last_operation_at = now()
+    next.urls = public_urls(next)?
     next.retired = [old.clone() for old in observed.retired if !old.has_key(kind, observed.output)]
     State.write(next)?
     operation(i, "create", "success", reason: "taken-over")
@@ -204,7 +206,7 @@ priv fn create(
     retired: Vec<Retired>,
     prior: Option<Record>,
     replaced: Option<Record> = .None,
-) -> Option<Record> needs { Tools } fails { EngineError } {
+) -> Option<Record> needs { Tools, Execution } fails { EngineError } {
     let kind = Cloud.kind(resource.kind, params) ?? fail EngineError { message: "Unknown type ${resource.kind}" }
     let record = Record {
         id: resource.id.clone(),
@@ -227,7 +229,9 @@ priv fn create(
         if can_recover(kind, old) {
             let previous = lookup(kind, old, false) catch { fault => fail failed(i, "create", fault) }
             if previous is .Some(found) {
-                return take_over(kind, found, replaced)?
+                let next = take_over(kind, found, replaced)?
+                if next is .Some(record) { approve_takeover(kind, old, record)? }
+                return next
             }
             if notation.same(notation.value(record.params), notation.value(old.params)) {
                 search = false
@@ -282,13 +286,14 @@ priv fn create(
                     }
                 }
                 if attempts == 1 { restore(i.id, restore_to)? }
-                fail failed(i, "create", .Exists("$text. Cannot take over the existing resource."))
+                fail failed(i, "create", scrub_fault(.Exists("$text. Cannot take over the existing resource."), sent))
             },
             notation.Fault.Unknown(text) => {
                 let possible = can_recover(kind, record)
                 if !possible || attempts >= CREATE_ATTEMPTS {
-                    fail failed(i, "create", unknown_create(i, text, possible))
+                    fail failed(i, "create", scrub_fault(unknown_create(i, text, possible), sent))
                 }
+                waiting(i.id, i.kind, "create", attempts, "the provider to confirm the create")
                 std.time.sleep(std.time.millis(1000))
                 let existing = lookup(kind, record, true) catch { fault => fail failed(i, "create", fault) }
                 if existing is .Some(found) {
@@ -299,7 +304,7 @@ priv fn create(
             },
             fault => {
                 if attempts == 1 { restore(i.id, prior)? }
-                fail failed(i, "create", fault)
+                fail failed(i, "create", scrub_fault(fault, sent))
             },
         }
         let key = recorded_key(kind, result.output)
@@ -311,7 +316,7 @@ priv fn create(
                 if lost { made.last_operation = .Create }
                 State.write(made)?
                 if lost { fault = .Refused(key_unknown(record)) }
-                fail failed(i, "create", fault)
+                fail failed(i, "create", scrub_fault(fault, sent))
             },
         }
         for (name, value) in entries(record.params) {

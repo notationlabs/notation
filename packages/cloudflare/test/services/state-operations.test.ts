@@ -3,8 +3,12 @@ import {
   type RemoteStoreRuntime,
 } from "@notation/durable/remote";
 import {
+  deploymentHolder,
   deploymentHoldStore,
   DurableStateBackend,
+  keepDeploymentHold,
+  legacyResourceStore,
+  type DeploymentHoldState,
 } from "@notation/reconciler/durable";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { startCoordinator, token } from "./coordinator";
@@ -38,15 +42,23 @@ async function lock(run = "one"): Promise<string> {
 const state = (count: number) =>
   JSON.stringify({ id: "db", output: { count }, unknown: { $$type: "date" } });
 
+const row = (version: number, state: string) => ({
+  id: "db",
+  instance: expect.any(String),
+  version,
+  state,
+});
+
 const write = (lock: string, expected: number, count: number) =>
   ask({ op: "write", lock, id: "db", expected, state: state(count) });
 
 /** Lets the lease of the holder run out. */
 async function expire(): Promise<void> {
   const runtime = await connect();
-  const { holder } = await readHold(runtime);
+  const holder = deploymentHolder(await readHold(runtime));
   await runtime.stores.store(deploymentHoldStore, deployment).update(() => ({
-    holder: null,
+    version: 2,
+    lease: null,
   }));
   expect(holder).not.toBeNull();
 }
@@ -69,6 +81,7 @@ describe("the lock", () => {
     expect(one).toEqual({
       lock: expect.stringMatching(/^blood:one:/),
       records: [],
+      legacy: [],
       target: "null",
     });
     expect(await ask({ op: "lock", run: "two" })).toEqual({ refused: "busy" });
@@ -95,7 +108,8 @@ describe("the lock", () => {
     }
     expect(await write(first, 2, 3)).toEqual({ refused: "lost" });
     expect(await ask({ op: "records" })).toEqual({
-      records: [{ id: "db", version: 2, state: state(2) }],
+      records: [row(2, state(2))],
+      legacy: [],
       target: "null",
     });
   });
@@ -103,9 +117,11 @@ describe("the lock", () => {
   it("keeps the lease that a renewal extends", async () => {
     const runtime = await connect();
     const held = await lock();
-    const before = (await readHold(runtime)).holder as { expiresAt: number };
+    const lease = async () =>
+      deploymentHolder(await readHold(runtime)) as { expiresAt: number };
+    const before = await lease();
     await ask({ op: "renew", lock: held });
-    const after = (await readHold(runtime)).holder as { expiresAt: number };
+    const after = await lease();
     expect(after.expiresAt).toBeGreaterThanOrEqual(before.expiresAt);
     expect(after.expiresAt - Date.now()).toBeGreaterThan(50_000);
   });
@@ -117,6 +133,7 @@ describe("a write", () => {
     expect(await write("", 0, 1)).toEqual({ refused: "lost" });
     expect(await ask({ op: "records" })).toEqual({
       records: [],
+      legacy: [],
       target: "null",
     });
   });
@@ -132,7 +149,8 @@ describe("a write", () => {
     expect(await ask(remove)).toEqual({});
     expect(await write(held, 0, 1)).toEqual({ refused: "changed" });
     expect(await ask({ op: "records" })).toEqual({
-      records: [{ id: "db", version: 3, state: "null" }],
+      records: [row(3, "null")],
+      legacy: [],
       target: "null",
     });
   });
@@ -144,6 +162,89 @@ describe("a write", () => {
       deployment,
     );
     expect(await backend.values()).toHaveLength(1);
+  });
+});
+
+describe("the upgrade of the IDs", () => {
+  const old = {
+    id: "orders",
+    type: "aws/sqs/Queue",
+    provider: "@notation/aws/resources",
+    group: null,
+    config: {},
+    params: {},
+    output: {},
+    lastOperation: "create" as const,
+    lastOperationAt: "2026-12-28T00:00:00.000Z",
+    pendingDelete: true,
+  };
+  const id = "aws:sqs-queue:orders";
+
+  /** Leaves a record as a deploy of v0.40 does. */
+  async function seed() {
+    const { stores } = await connect();
+    const step = { executionId: "old", stepKey: "lock" };
+    await stores.updateStore({
+      definition: deploymentHoldStore,
+      id: deployment,
+      updater: () => ({ holder: { executionId: "old", expiresAt: 0 } }),
+      stepId: step,
+    });
+    await stores.updateStore({
+      definition: legacyResourceStore,
+      id: `${path}:orders`,
+      updater: () => old,
+      stepId: { ...step, stepKey: "write" },
+    });
+    await stores
+      .store(deploymentHoldStore, deployment)
+      .update(() => ({ holder: null }));
+    return stores;
+  }
+
+  it("moves every record at once, for the holder of the lock", async () => {
+    const backend = new DurableStateBackend(await seed(), deployment);
+    const { lock: held, legacy } = await ask({ op: "lock", run: "one" });
+    const from = legacy.map(({ id, version }: any) => ({ id, version }));
+    const copy = { id, expected: 0, state: JSON.stringify({ ...old, id }) };
+    const upgrade = { op: "upgrade", lock: held, from, copies: [copy] };
+    expect(await ask({ ...upgrade, lock: "blood:one:x" })).toEqual({
+      refused: "lost",
+    });
+    expect(await ask({ ...upgrade, from: [] })).toEqual({ refused: "changed" });
+    expect((await ask({ op: "records" })).records).toEqual([]);
+
+    const after = await ask(upgrade);
+    expect(await ask(upgrade)).toEqual(after);
+    expect(await ask({ op: "records" })).toEqual(after);
+    expect(after.records).toMatchObject([{ id, version: 1 }]);
+    expect(after.legacy).toMatchObject([{ id: ":notation:resource-ids" }]);
+    expect(await backend.values()).toMatchObject([{ id, pendingDelete: true }]);
+  });
+
+  it("is open to TypeScript, and shuts v0.40 out", async () => {
+    const stores = await seed();
+    const backend = new DurableStateBackend(stores, deployment);
+    const executionId = "new";
+    const lock = (state: DeploymentHoldState) =>
+      stores.updateStore({
+        definition: deploymentHoldStore,
+        id: deployment,
+        updater: () => state,
+        stepId: { executionId, stepKey: crypto.randomUUID() },
+      });
+    const lease = { executionId, expiresAt: 0 };
+    await lock({ holder: lease });
+    const kept = keepDeploymentHold({
+      storeClient: stores,
+      deploymentId: deployment,
+      executionId,
+    });
+    await backend.upgrade(kept);
+    expect(await backend.values()).toMatchObject([{ id, pendingDelete: true }]);
+    await kept.release();
+    await expect(lock({ holder: lease })).rejects.toThrow("Update Notation");
+    await lock({ version: 2, lease });
   });
 });
 

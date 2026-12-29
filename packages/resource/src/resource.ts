@@ -1,3 +1,5 @@
+import { getDeclaredIn } from "./declared-in";
+import { productName, resourceIdFor } from "./resource-id";
 import type {
   Schema,
   SchemaItem,
@@ -213,6 +215,11 @@ export type ResourceGroupRef = ResourceGroupId & {
  */
 export type ResourceKind = "resource" | "credential-source";
 
+type PublicUrls<T extends ResourceTypes> = (input: {
+  params: T["params"];
+  output: T["output"];
+}) => string[];
+
 export interface BaseResource {
   readonly kind: ResourceKind;
   readonly type: ResourceType;
@@ -222,11 +229,18 @@ export interface BaseResource {
   /** See `ParamChecks`. */
   readonly checks?: ParamChecks;
   id: string;
+  /** The ID without its provider and product, as v0.40 recorded it. */
+  readonly declaredId: string;
+  /** `id`, also while `useId` has another ID in its place. */
+  readonly qualifiedId: string;
+  /** Puts `id` in place of the ID, until the function that it returns runs. */
+  useId(id: string): () => void;
   /** `file:line` of the code that declared the resource, when known. */
   readonly declaredAt?: string;
   /** The group the resource was added to, or null if it is in none. */
   group: ResourceGroupRef | null;
   readonly output: {};
+  readonly publicUrls?: (input: { params: any; output: any }) => string[];
   readonly dependencies: Record<string, BaseResource | void>;
   readonly key: {};
   keyOf(output: {}): {};
@@ -264,6 +278,8 @@ export interface BaseResource {
   readonly deleteTakesDependents?: boolean;
   /** See `DefineResourceMeta.replaceCreatesFirst`. */
   readonly replaceCreatesFirst?: boolean;
+  /** See `DefineResourceMeta.readLag`. */
+  readonly readLag?: DefineResourceMeta["readLag"];
   /** See `DefineResourceMeta.readLagsCreate`. */
   readonly readLagsCreate?: boolean;
   /** See `ResourceOperationsOptions.rejectChange`. */
@@ -369,9 +385,12 @@ export abstract class Resource<
   config: ConfigInput<C>;
   readonly checks: ParamChecks;
   id: string;
+  declaredId: string;
+  #qualifiedId: string | undefined;
   declare readonly declaredAt?: string;
   group: ResourceGroupRef | null = null;
   output = null as any as T["output"];
+  publicUrls?: PublicUrls<T>;
   dependencies = {} as NoInfer<D>;
   #collection = getActiveResourceCollection();
   #contributions: Contribution[] = [];
@@ -384,6 +403,7 @@ export abstract class Resource<
   abstract provider: string;
   declare readonly deleteTakesDependents?: boolean;
   declare readonly replaceCreatesFirst?: boolean;
+  declare readonly readLag?: DefineResourceMeta["readLag"];
   declare readonly readLagsCreate?: boolean;
   abstract schema: Schema;
   abstract create: (
@@ -435,14 +455,17 @@ export abstract class Resource<
     } = {},
   ) {
     this.id = id;
+    this.declaredId = id;
     this.config = config || ({} as ConfigInput<C>);
     this.checks = (checks ?? {}) as ParamChecks;
     this.dependencies = dependencies || ({} as D);
     // ResourceGroup.add() sets the group later, and does not push it again.
     this.#collection?.graph.resources.push(this);
-    const declaredAt = captureCallSiteLazily(new.target, {
-      skipLibraryFrames: true,
-    });
+    const declaredAt =
+      declarationSite ??
+      captureCallSiteLazily(new.target, {
+        skipLibraryFrames: true,
+      });
     // An own enumerable getter, so that a copy made with spread syntax keeps
     // the call site, as it would with a plain field.
     Object.defineProperty(this, "declaredAt", {
@@ -450,6 +473,19 @@ export abstract class Resource<
       enumerable: true,
     });
     return this;
+  }
+
+  get qualifiedId() {
+    return this.#qualifiedId ?? this.id;
+  }
+
+  useId(id: string) {
+    const previous = [this.id, this.#qualifiedId] as const;
+    this.#qualifiedId = this.qualifiedId;
+    this.id = id;
+    return () => {
+      [this.id, this.#qualifiedId] = previous;
+    };
   }
 
   /**
@@ -717,10 +753,11 @@ export abstract class Resource<
     onOutputRead?: OutputReadListener;
   } = {}): Promise<T["params"]> {
     this.#sealed = true;
+    this.#protectSensitiveRefs();
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, false, reads);
     const derivedParams = await this.deriveParams({
-      id: this.id,
+      id: this.qualifiedId,
       config: deriveParamsConfigView(this, config) as C,
       deps: deployViews(
         this.dependencies,
@@ -757,12 +794,13 @@ export abstract class Resource<
     onOutputRead?: OutputReadListener;
   } = {}): Promise<Record<string, unknown>> {
     this.#sealed = true;
+    this.#protectSensitiveRefs();
     const reads = { recordedOutputs, onOutputRead };
     const config = this.#resolveRefs(this.config, true, reads);
     const views = createPlanViews(onOutputRead);
     const derivedParams = await tryAtPlan(views, () =>
       this.deriveParams({
-        id: this.id,
+        id: this.qualifiedId,
         config: deriveParamsConfigView(this, config, views.pending) as C,
         deps: views.of(this.dependencies) as ResolvedDependencies<D>,
       }),
@@ -778,6 +816,21 @@ export abstract class Resource<
       string,
       unknown
     >;
+  }
+
+  // An output ref can copy a sensitive value into an otherwise public
+  // param. A derived ref can embed it in a longer string. Mark only this
+  // instance, since other instances of the class have different inputs.
+  #protectSensitiveRefs(): void {
+    const sensitive = (ref: AnyOutputRef) =>
+      Boolean(ref.resource.schema[ref.path[0]!]?.sensitive);
+    if (!this.getOutputRefs().some(sensitive)) return;
+    for (const [param, item] of Object.entries(this.schema)) {
+      if (item.propertyType !== "param" || item.sensitive) continue;
+      if (this.getOutputRefs({ param }).some(sensitive)) {
+        this.schema = { ...this.schema, [param]: { ...item, sensitive: true } };
+      }
+    }
   }
 
   async #cautiousPlanParams(
@@ -945,6 +998,7 @@ export abstract class Resource<
       {
         resourceId: this.id,
         param: key,
+        sensitive: Boolean(this.schema[key]?.sensitive),
         contributors: items.map((item) => item.contributor),
       },
     );
@@ -1040,7 +1094,12 @@ function withoutUndefined(
   return defined;
 }
 
-export type DefineResourceMeta = {
+/** The data lost when deleting a copy, given that copy's saved params. */
+export type Deletes<Params> =
+  string | false | ((deleted: Params) => string | false);
+
+export type DefineResourceMeta<Params = any> = {
+  deletes: Deletes<Params>;
   type: ResourceType;
   /**
    * The types of dependency that a resource of this type must be deleted
@@ -1084,6 +1143,8 @@ export type DefineResourceMeta = {
    * that is about a minute. Without the flag, that read fails the create.
    */
   readLagsCreate?: boolean;
+  /** Seconds after an update that a read can still return a field's previous value. */
+  readLag?: number | ((field: string) => number);
   /**
    * The package or package subpath that exports this class, such as
    * `@notation/aws/resources`. Stored in state, so the class can be loaded
@@ -1135,6 +1196,14 @@ export type ResourceOperationsOptions<
   T extends ResourceTypes,
   IntrinsicParams extends Partial<T["params"]>,
 > = {
+  /**
+   * The public addresses to save after a successful read.
+   */
+  publicUrls?: (input: {
+    params: T["params"];
+    output: T["output"];
+    dependencies: BaseResource["dependencies"];
+  }) => string[];
   /**
    * Creates the resource, and returns the part of its key that the provider
    * assigns, and its credentials. Throws `ResourceAlreadyExistsError` when
@@ -1260,7 +1329,12 @@ export type ResourceClass<
   Operations = {},
 > = {
   new (id: string, ...args: ResourceArgs<C, D>): Resource<T, D, C> & Operations;
+  readonly deletes: Deletes<T["params"]>;
+  readonly product: string;
+  resourceId(id: string): string;
   readonly type: ResourceType;
+  /** Lets plan hide sensitive fields of resources declared only in state. */
+  readonly schema: Schema;
   /** See `DefineResourceMeta.blocksDeleteOf`. */
   readonly blocksDeleteOf: readonly ResourceType[];
   readonly provider: string;
@@ -1318,7 +1392,7 @@ export type ResourceBuilder<ApiSchema extends DefineResourceApiSchema> = {
 };
 
 export function defineResource<ApiSchema extends DefineResourceApiSchema>(
-  meta: DefineResourceMeta,
+  meta: DefineResourceMeta<ApiSchema["CreateParams"]>,
 ): ResourceBuilder<ApiSchema> {
   return {
     defineSchema<
@@ -1359,11 +1433,18 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             >,
           > extends Resource<T, NoInfer<D>, NoInfer<C>> {
             static type = meta.type;
+            static deletes = meta.deletes;
+            static product = productName(meta);
+            static resourceId(id: string) {
+              return resourceIdFor(meta, id);
+            }
+            static schema = schema;
             static provider = meta.provider;
             type = meta.type;
             static blocksDeleteOf = meta.blocksDeleteOf ?? [];
             deleteTakesDependents = meta.deleteTakesDependents ?? false;
             replaceCreatesFirst = meta.replaceCreatesFirst ?? false;
+            readLag = meta.readLag;
             readLagsCreate = meta.readLagsCreate ?? false;
             static rejectChange = opts.rejectChange;
             get rejectChange() {
@@ -1372,6 +1453,13 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             provider = meta.provider;
             schema = schema;
             create = opts.create;
+            publicUrls: PublicUrls<T> | undefined =
+              opts.publicUrls &&
+              ((input) =>
+                opts.publicUrls!({
+                  ...input,
+                  dependencies: this.dependencies,
+                }));
             find = opts.find;
             rotate = opts.rotate;
             rotateManually = opts.rotateManually;
@@ -1387,7 +1475,8 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
                 checks?: { [K in keyof C]?: StandardSchemaV1 };
               },
             ) {
-              super(id, args);
+              super(new.target.resourceId(id), args);
+              this.declaredId = id;
               this.checkDeclaration();
             }
 
@@ -1432,7 +1521,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
                       return {
                         ...superParams,
                         ...(await deriveParams({
-                          id: this.id,
+                          id: input.id,
                           config: input.config as T["params"],
                           deps: input.deps,
                         })),
@@ -1465,4 +1554,25 @@ export function isResourceClass(
     typeof (value as { type?: unknown }).type === "string" &&
     typeof (value as { provider?: unknown }).provider === "string"
   );
+}
+
+let declarationSite: (() => string | undefined) | undefined;
+
+/** Capture the caller now, before evaluation defers construction of the group. */
+export function deferredDeclaration(below: Function, declaration: unknown) {
+  const caller = captureCallSiteLazily(below, { skipLibraryFrames: true });
+  return <T>(build: () => T) => {
+    const previous = declarationSite;
+    declarationSite = () => {
+      const path = getDeclaredIn(declaration)?.path;
+      const site = caller();
+      if (!path || site?.includes(path + ":")) return site;
+      return path;
+    };
+    try {
+      return build();
+    } finally {
+      declarationSite = previous;
+    }
+  };
 }

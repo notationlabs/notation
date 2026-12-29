@@ -1,13 +1,8 @@
 # notation destroy
 
-`notation destroy` removes all Notation-managed cloud resources in a stage in reverse dependency order and deletes their state records. If a destroy stops partway, running it again deletes the resources that are left.
+`notation destroy` deletes every resource that Notation created in a stage, and the data in them. If a destroy stops partway, run it again to delete the rest.
 
 ## Usage
-
-> [!CAUTION]
-> **`destroy` deletes the stage without asking**
->
-> It deletes the stage's resources and the data in them, including KV namespaces and protected Durable Objects. Without `--stage`, it deletes `defaultStage`.
 
 Name the stage to delete:
 
@@ -15,64 +10,68 @@ Name the stage to delete:
 @pm.run("notation", "destroy --stage dev")
 ```
 
-Pass `--config` to target a project in another folder:
-
-```sh [Terminal]
-@pm.run("notation", "destroy --config apps/orders/notation.config.ts --stage staging")
-```
-
-Before deleting resources, `destroy` compiles your entry file and evaluates the graph without declaration checks so validation errors never block teardown.
-
-It then prints `<app>:<stage>` and an execution UUID:
+`destroy` lists what it deletes, with the resources that lose data last, and then asks:
 
 ```text [Terminal]
-Compiling infrastructure /project/infra/orders.ts
-Compiling runtime modules
 Destroying orders:dev
+AWS 123456789012, eu-west-1
 
-Execution ID 7f3e9b1a-4c2d-4a8e-9b1c-2d5e6f7a8b9c
-… delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
-✓ delete lambda:create-order:role-policy aws/lambda/LambdaRolePolicy
-… delete lambda:create-order aws/lambda/LambdaFunction
-✓ delete lambda:create-order aws/lambda/LambdaFunction
-… delete sqs-queue:orders aws/sqs/Queue
-✓ delete sqs-queue:orders aws/sqs/Queue
+- aws:sqs-mapping:orders:worker
+- aws:lambda:worker
+- aws:lambda:worker:role
+
+With data loss:
+
+- aws:lambda:worker:log-group  and its logs
+- aws:sqs-queue:orders  and its messages
+
+? Destroy orders:dev and delete the data in 2 resources?
+  ○ Yes / ● No
 ```
 
-Unlike [`notation deploy`](./deploy.md), `notation destroy` always compiles first and skips the loss-protection checks of resources (`rejectChange` and `rejectReplace`).
+> [!CAUTION]
+> **Check the stage and the account before you say yes**
+>
+> Without `--stage`, `destroy` deletes `defaultStage`. The loss protection that classes have against a replace doesn't stop a destroy, so it also deletes protected resources such as Durable Objects.
 
-`destroy` uses the store URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token) to look up the stage's resource IDs. **Destroying an app never deletes its state store.** There is no `notation state destroy` command. `destroy` rejects `state: false` because stateless deployments don't record resource IDs.
+`destroy` never deletes your state store, and there is no command that does. `destroy` doesn't work with `state: false`, because those deployments don't save what they create.
+
+## Approving a destroy without a terminal
+
+In CI, or when a coding agent runs it, `destroy` can't ask. It stops with the exit code `3`, changes nothing, and prints a command that approves exactly this list:
+
+```text [stderr]
+✗ This destroy needs approval
+  Nothing was changed
+
+To approve the data loss, run:
+  notation destroy --stage dev --approve 91b04e2d
+```
+
+The code stops working if the list changes. Scripts that may delete everything, such as one that removes the stage of a closed pull request, can pass `--yes` instead:
+
+```sh [Terminal]
+@pm.run("notation", "destroy --stage pr-12 --yes")
+```
 
 ## Options
 
-`notation destroy` accepts project and output flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
-
 | Flag | Purpose |
 | :--- | :--- |
+| `--stage <stage>` | Uses a specific stage instead of `defaultStage` |
 | `--config <path>` | Loads a specific config file instead of the nearest `notation.config.ts` |
-| `--stage <stage>` | Targets a specific stage instead of `defaultStage` |
-| `--json` | Emits versioned NDJSON events on `stdout` |
-| `--pretty` | Forces readable terminal lines |
+| `--approve <code>` | Approves the list that an earlier destroy printed |
+| `--yes` | Destroys without asking, for scripts that run unattended |
+| `--json` | Prints one JSON event on each line |
 | `--concurrency <count>` | Sets how many resources destroy deletes at once (default `10`) |
 | `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
-If neither `--stage` nor `defaultStage` is set, the command exits with an error before compiling or acquiring a stage hold.
-
 ## JSON output
 
-In JSON mode, `destroy` emits `"version": 1` NDJSON events to `stdout` and sends banners to `stderr`.
-
-Stream structured deletion events in CI or scripts with `--json`:
-
-```sh [Terminal]
-./node_modules/.bin/notation destroy --stage dev --json
-```
-
-Each line on `stdout` represents one reconciler event:
+With `--json`, `destroy` prints the same events as [`notation deploy`](./deploy.md#json-output). `reconciler.run.finished` is the last event of a run. If the destroy needs approval, the only event is `approval.required`:
 
 ```json [stdout (NDJSON)]
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"delete","status":"start","resourceId":"lambda:create-order","resourceType":"aws/lambda/LambdaFunction"}
-{"version":1,"level":"info","event":"reconciler.operation.lifecycle","operation":"delete","status":"success","resourceId":"lambda:create-order","resourceType":"aws/lambda/LambdaFunction"}
+{"version":1,"event":"approval.required","workflow":"destroy","deploymentId":"orders:dev","code":"91b04e2d","command":"notation destroy --stage dev --approve 91b04e2d","deletes":[{"id":"aws:sqs-queue:orders","type":"aws/sqs/Queue","decision":"delete-orphan","data":"messages"}]}
 ```
 
 ## Deletion order
@@ -118,4 +117,9 @@ The new destroy deletes the resources whose state records are left. After Ctrl-C
 
 ## Exit codes
 
-`notation destroy` exits with `0` when all tracked resources and state records are removed and `1` on compilation, admission, credential, or provider errors.
+| Code | Meaning |
+| :--- | :--- |
+| `0` | The stage is empty |
+| `1` | The destroy failed, and may have deleted something |
+| `2` | The destroy stopped before it deleted anything |
+| `3` | The destroy needs approval, and deleted nothing |

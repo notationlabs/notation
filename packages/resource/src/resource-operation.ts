@@ -76,12 +76,19 @@ export class ResourceOperationPendingError extends Error {
    */
   readonly throttled: boolean;
 
+  /**
+   * What the user can check if the wait takes long, as a sentence that
+   * starts with "Check".
+   */
+  readonly advice?: string;
+
   constructor(
     message: string,
     options: ErrorOptions & {
       retryAfterMs: number;
       callbackContext?: ResourceOperationContext;
       throttled?: boolean;
+      advice?: string;
     },
   ) {
     super(message, options);
@@ -89,6 +96,7 @@ export class ResourceOperationPendingError extends Error {
     this.retryAfterMs = options.retryAfterMs;
     this.callbackContext = options.callbackContext;
     this.throttled = options.throttled ?? false;
+    this.advice = options.advice;
 
     if (!Number.isFinite(options.retryAfterMs) || options.retryAfterMs < 0) {
       throw new RangeError("retryAfterMs must be a non-negative number");

@@ -8,7 +8,11 @@ import type { ReconcilerEventEmitter } from "../events";
 import { guardChanges } from "../guard-changes";
 import type { DurableStateBackend } from "./state-backend";
 import { durableEmitter, isEmitStep, scopeStep } from "./step";
-import { deploymentHoldStore, type DeploymentHoldState } from "./stores";
+import {
+  deploymentHolder,
+  deploymentHoldStore,
+  type DeploymentHoldState,
+} from "./stores";
 import {
   InfrastructureError,
   type DurableStep,
@@ -22,7 +26,14 @@ export const DEPLOYMENT_HOLD_LEASE_DURATION = 60_000;
 /** How often the process that holds a deployment renews its lease. */
 export const DEPLOYMENT_HOLD_RENEW_INTERVAL = 15_000;
 
-type Holder = DeploymentHoldState["holder"];
+type Holder = ReturnType<typeof deploymentHolder>;
+
+function withHolder(
+  state: DeploymentHoldState,
+  lease: Exclude<Holder, string>,
+): DeploymentHoldState {
+  return "holder" in state ? { holder: lease } : { version: 2, lease };
+}
 
 /**
  * The lease of one execution on the hold of a deployment, kept by the process
@@ -49,6 +60,8 @@ export type DeploymentHoldLease = {
   changeSignal(): AbortSignal;
   /** Renews the lease now, and throws as `assertHeld` does. */
   renew(): Promise<void>;
+  /** Renews the lease in a format that v0.40 can't take over. */
+  shutOutOldVersions(): Promise<void>;
   /**
    * True after stop, release or a renewal that found another holder.
    * It does not read the hold, so a takeover can go unnoticed until renewal.
@@ -129,6 +142,7 @@ export function keepDeploymentHold(params: {
   let renewedAt = { clock: 0, uptime: 0 };
   let renewing: Promise<void> | undefined;
   let released = false;
+  let shutOut = false;
   let changes: AbortController | undefined;
   let expiry: NodeJS.Timeout | undefined;
   // A function, so that TypeScript doesn't narrow `status` across an await.
@@ -171,14 +185,17 @@ export function keepDeploymentHold(params: {
     for (;;) {
       if (isLost()) return;
       const snapshot = await hold.get();
-      if (!isHolder(snapshot.state.holder, executionId)) {
+      if (!isHolder(deploymentHolder(snapshot.state), executionId)) {
         if (status === "held") lose();
         return;
       }
       const sentAt = { clock: clock(), uptime: performance.now() };
-      const result = await hold.updateFrom(snapshot, (draft) => {
-        draft.holder = { executionId, expiresAt: sentAt.clock + duration };
-      });
+      const next = { executionId, expiresAt: sentAt.clock + duration };
+      const result = await hold.updateFrom(snapshot, () =>
+        shutOut
+          ? { version: 2, lease: next }
+          : withHolder(snapshot.state, next),
+      );
       if (!result.updated) continue;
       // `release` may have run while the write was in flight.
       if (isLost()) return;
@@ -243,6 +260,12 @@ export function keepDeploymentHold(params: {
       while (!isFresh()) await renew();
     },
     renew,
+    async shutOutOldVersions() {
+      shutOut = true;
+      // A renewal in flight can have built its write before this.
+      await renewing?.catch(() => {});
+      await renew();
+    },
     changeSignal,
     async stop() {
       clearInterval(timer);
@@ -262,10 +285,10 @@ export function keepDeploymentHold(params: {
       lose();
       for (;;) {
         const snapshot = await hold.get();
-        if (!isHolder(snapshot.state.holder, executionId)) return;
-        const result = await hold.updateFrom(snapshot, (draft) => {
-          draft.holder = null;
-        });
+        if (!isHolder(deploymentHolder(snapshot.state), executionId)) return;
+        const result = await hold.updateFrom(snapshot, () =>
+          withHolder(snapshot.state, null),
+        );
         if (result.updated) return;
       }
     },
@@ -274,7 +297,8 @@ export function keepDeploymentHold(params: {
 
 type DeploymentHoldOptions = {
   /** Deployment identity comes from the state backend. */
-  state: Pick<DurableStateBackend, "deploymentId" | "checkLocalCopy">;
+  state: DurableStateBackend;
+  dryRun?: boolean;
   executionId: string;
   lease: DeploymentHoldLease;
   emit?: ReconcilerEventEmitter;
@@ -308,12 +332,12 @@ async function* acquireDeploymentHold(
       }
       return lease.clock();
     });
-    const { holder } = snapshot.state;
+    const holder = deploymentHolder(snapshot.state);
     if (holder === null || leaseEnd(holder) <= now) {
       const result = yield* hold.updateFrom(
         `notation:hold:acquire:${attempt}`,
         snapshot,
-        (draft) => {
+        () => {
           // Checked again here, as a release between the clock read and this
           // write would otherwise find nothing to clear.
           if (lease.released) {
@@ -322,7 +346,9 @@ async function* acquireDeploymentHold(
               executionId,
             );
           }
-          draft.holder = { executionId, expiresAt: now + lease.duration };
+          const next = { executionId, expiresAt: now + lease.duration };
+          if (opts.dryRun) return withHolder(snapshot.state, next);
+          return { version: 2, lease: next };
         },
       );
       if (result.updated) return hold;
@@ -351,7 +377,7 @@ async function* acquireDeploymentHold(
       : leaseEnd(holder);
     yield* hold.when(
       `notation:hold:wait:${attempt}`,
-      (state) => holderId(state.holder) !== holderExecutionId,
+      (state) => holderId(deploymentHolder(state)) !== holderExecutionId,
       { deadline },
     );
   }
@@ -416,13 +442,13 @@ export async function* withDeploymentHold(
     yield* hold.update("notation:hold:release", (draft) => {
       // Returning the unchanged draft would commit a new lease for the
       // next holder. Throwing cancels the update, also on a conflict retry.
-      if (!isHolder(draft.holder, opts.executionId)) {
+      if (!isHolder(deploymentHolder(draft), opts.executionId)) {
         throw new DeploymentHoldLostError(
           opts.state.deploymentId,
           opts.executionId,
         );
       }
-      draft.holder = null;
+      return withHolder(draft, null);
     });
   } catch (error) {
     if (!DeploymentHoldLostError.is(error)) throw error;
@@ -510,4 +536,17 @@ function holderId(holder: Holder): string | null {
 // A holder in the format before leases reads as expired.
 function leaseEnd(holder: Exclude<Holder, null>): number {
   return typeof holder === "string" ? 0 : holder.expiresAt;
+}
+
+/** Called inside the hold, after checking the approval against the projected IDs. */
+export async function* upgradeResourceIds(
+  step: DurableStep,
+  opts: DeploymentHoldOptions,
+) {
+  if (!opts.dryRun) {
+    yield* step.run("notation:resource-ids", async () => {
+      await opts.state.upgrade(opts.lease, opts.emit);
+      return null;
+    });
+  }
 }

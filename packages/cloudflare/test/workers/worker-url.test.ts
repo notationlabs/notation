@@ -93,7 +93,7 @@ const Webhook = resource<{
   CreateParams: { Url: string };
   UpdateParams: { Url: string };
   ReadResult: { Id: string };
-}>({ type: "test/worker-url/webhook", provider: "test" })
+}>({ type: "test/worker-url/webhook", deletes: false, provider: "test" })
   .defineSchema({
     Id: {
       propertyType: "computed",
@@ -154,7 +154,7 @@ describe("url", () => {
         "runtime/api.ts",
       );
       expect(api.url).toBe(api.url);
-      expect(api.url.resourceId).toBe("worker:api:subdomain");
+      expect(api.url.resourceId).toBe("cloudflare:worker:api:subdomain");
       expect(api.url.path).toEqual(["Url"]);
     });
   });
@@ -224,7 +224,7 @@ describe("url", () => {
       }
       expect(error).toBeInstanceOf(OutputRefStringError);
       expect((error as Error).message).toMatch(
-        /^Output worker:api:subdomain\.Url:/,
+        /^Output cloudflare:worker:api:subdomain\.Url:/,
       );
       expect(() => api.url.resource).toThrow(
         /was read while the infra modules load/,

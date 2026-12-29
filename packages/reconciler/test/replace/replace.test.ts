@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { resource, type ResourceType } from "@notation/resource";
+import { resource, type ResourceType } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createRuntime } from "../helpers/deployment-runtime";
@@ -12,7 +12,7 @@ describe("replacement", () => {
     opts: { update?: boolean; read?: () => Promise<object> } = {},
   ) {
     return (
-      resource({ type, provider: "test" })
+      resource({ type, deletes: false, provider: "test" })
         // Cast: a resource declared without API types constrains every schema
         // key to be a key of an `any` API schema, which no named key satisfies.
         .defineSchema({
@@ -152,6 +152,7 @@ describe("replacement", () => {
     let failCreate = false;
     const Role = resource({
       type: "test/durable/replace-failed",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -199,7 +200,12 @@ describe("replacement", () => {
   /** A key-value entry whose key can't change, and that replaces create-first. */
   function defineEntry(type: ResourceType, calls: string[], live: Set<string>) {
     return (
-      resource({ type, provider: "test", replaceCreatesFirst: true })
+      resource({
+        type,
+        deletes: false,
+        provider: "test",
+        replaceCreatesFirst: true,
+      })
         // Cast: as for defineReplaceable.
         .defineSchema({
           key: {

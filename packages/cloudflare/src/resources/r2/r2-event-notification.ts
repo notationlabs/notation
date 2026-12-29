@@ -109,6 +109,7 @@ export type R2EventNotificationDependencies = {
 const r2EventNotification = resource<R2EventNotificationSchema>({
   type: "cloudflare/r2/R2EventNotification",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare refuses to delete a bucket that has event notification rules,
   // and a queue that a bucket has rules for.
   blocksDeleteOf: [R2Bucket.type, Queue.type],

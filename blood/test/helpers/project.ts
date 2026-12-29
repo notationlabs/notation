@@ -45,12 +45,22 @@ export type PlanNode = {
   id: string;
   type: string;
   decision: string;
+  deletes?: string | false;
+  group?: { type: string; id: string };
   params: Record<string, unknown>;
   dependsOn: string[];
   replaceFields?: { name?: string }[];
   replaceOrder?: string;
   instanceHash?: string;
 };
+
+export function planNodes(stdout: string): PlanNode[] {
+  return stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter(({ event }) => event === "plan.resource");
+}
 
 export type RunOptions = {
   /** Edits to the app, as `test/app/main.blood` reads them. */
@@ -69,18 +79,18 @@ export class Running {
   /** Resolves before `done` if the CLI leaves a curl behind. */
   readonly exited: Promise<void>;
   #child: ChildProcess;
-  #stdout = "";
-  #stderr = "";
+  stdout = "";
+  stderr = "";
 
   constructor(child: ChildProcess) {
     this.#child = child;
-    child.stdout!.on("data", (chunk) => (this.#stdout += chunk));
-    child.stderr!.on("data", (chunk) => (this.#stderr += chunk));
+    child.stdout!.on("data", (chunk) => (this.stdout += chunk));
+    child.stderr!.on("data", (chunk) => (this.stderr += chunk));
     this.exited = new Promise((resolve) => child.on("exit", () => resolve()));
     this.done = new Promise((resolve, reject) => {
       child.on("error", reject);
       child.on("close", (code) =>
-        resolve({ code, stdout: this.#stdout, stderr: this.#stderr }),
+        resolve({ code, stdout: this.stdout, stderr: this.stderr }),
       );
     });
   }
@@ -93,7 +103,7 @@ export class Running {
     const output = this.#child[stream]!;
     const found = Promise.withResolvers<void>();
     const check = () => {
-      const log = stream === "stdout" ? this.#stdout : this.#stderr;
+      const log = stream === "stdout" ? this.stdout : this.stderr;
       if (log.includes(text)) found.resolve();
     };
     output.on("data", check);
@@ -266,18 +276,20 @@ export class Project {
   }
 
   deploy(app = "", ...flags: string[]): Promise<Result> {
-    return this.ok(["deploy", "--live", "--no-compile", ...flags], { app });
+    return this.ok(["deploy", "--live", "--no-compile", "--yes", ...flags], {
+      app,
+    });
   }
 
   destroy(app = "", ...flags: string[]): Promise<Result> {
-    return this.ok(["destroy", "--live", ...flags], { app });
+    return this.ok(["destroy", "--live", "--yes", ...flags], { app });
   }
 
   async plan(app = "", ...flags: string[]): Promise<PlanNode[]> {
     const { stdout } = await this.ok(["plan", "--live", "--json", ...flags], {
       app,
     });
-    return JSON.parse(stdout).nodes;
+    return planNodes(stdout);
   }
 
   get database(): string {
@@ -287,18 +299,18 @@ export class Project {
   }
 
   /** What the state says about each resource. */
-  records = (): StateRecord[] => {
+  records = (store = "notation/resource-state-v2"): StateRecord[] => {
     return this.query(
-      "SELECT state FROM stores WHERE store_name = 'notation/resource-state' AND state <> 'null' ORDER BY store_id",
+      `SELECT state FROM stores WHERE store_name = '${store}' AND json_extract(state, '$.id') IS NOT NULL ORDER BY store_id`,
     );
   };
 
   /** Who holds the deployment, or null. */
   holder(): { executionId: string; expiresAt: number } | null {
     return (
-      this.query<{ holder: any }>(
+      this.query<{ lease: any }>(
         "SELECT state FROM stores WHERE store_name = 'notation/deployment-hold'",
-      )[0]?.holder ?? null
+      )[0]?.lease ?? null
     );
   }
 
@@ -307,7 +319,8 @@ export class Project {
     const holder = this.holder();
     if (!holder) return;
     this.setState("notation/deployment-hold", deployment, {
-      holder: { ...holder, expiresAt: 0 },
+      version: 2,
+      lease: { ...holder, expiresAt: 0 },
     });
   }
 
@@ -320,6 +333,9 @@ export class Project {
 
   query<T = StateRecord>(sql: string): T[] {
     using db = new DatabaseSync(this.database, { timeout: 5000 });
+    const table = "SELECT 1 FROM sqlite_master WHERE name = 'stores'";
+    // A run that stops at the login check has made no tables.
+    if (!db.prepare(table).get()) return [];
     return db
       .prepare(sql)
       .all()

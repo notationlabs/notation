@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  diffParams,
+  displayParams,
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
@@ -85,6 +87,32 @@ describe("ContainerApplication", () => {
       return ok(call.url.includes("page=1&") ? namespaces : []);
     });
   }
+
+  it("hides container environment values and shows the rest of the configuration", () => {
+    const config = (value: string) => ({
+      Configuration: {
+        ...params.Configuration,
+        environment_variables: [{ name: "API_KEY", value }],
+      },
+    });
+    const desired = config("private-new");
+    const hidden = { $hidden: true };
+    expect(displayParams(application.schema, desired)).toEqual({
+      Configuration: {
+        ...params.Configuration,
+        environment_variables: [{ name: "API_KEY", value: hidden }],
+      },
+    });
+    const { diff } = diffParams(
+      application.schema,
+      config("private-old"),
+      desired,
+      { canUpdate: true },
+    );
+    expect(diff.updated).toEqual({
+      Configuration: { environment_variables: { 0: { value: hidden } } },
+    });
+  });
 
   it("creates the application for the namespace that Cloudflare lists for the class, and returns its id", async () => {
     mockApi(() => ok({ id: "app1", name: params.Name }));

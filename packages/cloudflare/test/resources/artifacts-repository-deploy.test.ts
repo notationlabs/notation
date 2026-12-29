@@ -109,7 +109,11 @@ async function run(workflowId: "deploy" | "destroy") {
   };
   await (workflowId === "deploy"
     ? runHoldingDeployment({ ...options, workflowId })
-    : runHoldingDeployment({ ...options, workflowId }));
+    : runHoldingDeployment({
+        ...options,
+        workflowId,
+        params: { approval: "all" },
+      }));
 }
 
 it.each([RepositoryName, "Memory"])(

@@ -1,3 +1,4 @@
+import { eventContext } from "../events";
 import {
   ResourceAlreadyExistsError,
   ResourceCreationUnknownError,
@@ -27,6 +28,7 @@ import {
 import { WorkflowEffectError, type EffectLookup } from "@notation/durable";
 import { scrubError } from "@notation/utils";
 import { DeploymentHoldLostError } from "../durable/deployment-hold";
+import { pendingLoss } from "../plan";
 import {
   type CreateResourceParams,
   type PersistedResourceState,
@@ -42,6 +44,7 @@ import {
   markSentVersions,
   retryPending,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import {
   findResourceKey,
@@ -185,6 +188,7 @@ export async function* createResourceOperation(
         (attempt, context) => createAttempt(step, params, attempt, context),
         params.maxOperationAttempts,
         versions.pending,
+        reportWait(params, "create"),
       );
       created = { ...created, sent: versions.sent(created.sent) };
       if (created.repeated) yield* emitCreateRepeated(params);
@@ -396,6 +400,8 @@ async function* existsAtParamsKey(
       }
     },
     params.maxOperationAttempts,
+    undefined,
+    reportWait(params, "read"),
   );
   return Boolean(found?.exists);
 }
@@ -514,11 +520,15 @@ async function* refuseReplaced(
       { canUpdate: Boolean(resource.update) },
     );
     const pending = replaces.pendingUpdate;
+    const Resource = resource.constructor as unknown as Parameters<
+      typeof pendingLoss
+    >[0];
     restored.pendingUpdate = {
       dependsOn: [
         ...new Set([...(pending?.dependsOn ?? []), ...params.dependsOn]),
       ],
       fields: [...new Set([...(pending?.fields ?? []), ...changed])],
+      ...pendingLoss(Resource, replaces, resourceParams),
     };
   }
   yield* restoreRecord(params, restored);
@@ -904,6 +914,7 @@ async function* emitCreateRepeated(
   yield* params.emit({
     level: "warn",
     event: "reconciler.create.repeated",
+    ...eventContext(params.resource.group),
     resourceId: params.resource.id,
     resourceType: params.resource.type,
   });

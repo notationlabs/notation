@@ -55,11 +55,12 @@ export function mapCredentialMarkers(
     return value.map((entry) => mapCredentialMarkers(entry, onMarker));
   }
   if (isPlainObject(value)) {
-    const mapped: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      mapped[key] = mapCredentialMarkers(entry, onMarker);
-    }
-    return mapped;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        mapCredentialMarkers(entry, onMarker),
+      ]),
+    );
   }
   return value;
 }

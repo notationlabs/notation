@@ -346,7 +346,8 @@ const EXPECTED: Record<
     return [
       name,
       {
-        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
+        // The fresh run gave the records their new IDs, so the old one stops.
+        "last->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "old->new": `resume=${oldResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "chain->new": `resume=${chainResumeFails ? "failed" : "completed"} fresh=completed stale=failed`,
         "new->new": `resume=${resumeFails ? "failed" : "completed"} fresh=completed stale=${newStaleCompletes ? "completed" : "failed"}`,
@@ -364,12 +365,15 @@ const EXPECTED: Record<
  *   the create and before its result was recorded. No build can know the
  *   key. Both resume and fresh create again.
  * - `effect-recorded`: the key is in the result of the old execution's
- *   effect, which only that execution reads. Resume recovers it; a fresh
- *   execution creates again.
+ *   effect, which only that execution reads. Resume by the same build
+ *   recovers it; a fresh execution creates again.
  * - `during-read`, `old->new` only: the old build recorded the key only after
  *   the read, so the record of a fresh execution has none. The new build
  *   records the key before the read.
  */
+const unowned = (type: string) => [
+  `LOST id-1 (test/upgrade/${type}) is live, no record owns it`,
+];
 const lost = [
   "LOST id-1 (test/upgrade/blind) is live, no record owns it",
   "DUPLICATE ba live twice",
@@ -421,7 +425,7 @@ const CHANGES_BEFORE_FAILURE: Record<string, string[]> = {
 
 /** The errors with which a process may fail. Any other is a finding. */
 const EXPLICIT =
-  /^(VersionConflict: State version conflict for \w+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: |ResourcesFailedError: The deploy failed\.\nThese resources failed:\n  (r: delete r|a: Cannot create the replacement of a))/;
+  /^(VersionConflict: State version conflict for [\w:-]+: expected \d+, got \d+|DeploymentHoldLostError: |Diverged: |ResourcesFailedError: The deploy failed\.\nThese resources failed:\n  (\S*r: delete \S*r|\S*a: Cannot create the replacement of \S*a))/;
 
 type Result = {
   outcome: string;

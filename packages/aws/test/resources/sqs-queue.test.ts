@@ -466,6 +466,34 @@ describe("SQS queue", () => {
     });
   });
 
+  it("allows longer for a retention update than for a timeout update", () => {
+    const check = (readAt: number) =>
+      decideDriftAction({
+        resource: queue,
+        params: { VisibilityTimeout: 45, MessageRetentionPeriod: 600 },
+        recentUpdates: {
+          VisibilityTimeout: { previous: 30, at: 0 },
+          MessageRetentionPeriod: { previous: 300, at: 0 },
+        },
+        driftRead: {
+          kind: "present",
+          output: { VisibilityTimeout: 30, MessageRetentionPeriod: 300 },
+          invalidFields: [],
+          readAt,
+        },
+      });
+    expect(check(23_000)).toEqual({
+      decision: "noop",
+      ignoredDrift: ["VisibilityTimeout", "MessageRetentionPeriod"],
+    });
+    expect(check(60_000)).toMatchObject({
+      decision: "drift-update",
+      ignoredDrift: ["MessageRetentionPeriod"],
+      patch: { VisibilityTimeout: 45 },
+    });
+    expect(check(900_000)).not.toHaveProperty("ignoredDrift");
+  });
+
   it("finds drift when the dead-letter queue was removed outside Notation", async () => {
     const withDlq = new Queue("orders-with-dlq", {
       config: {

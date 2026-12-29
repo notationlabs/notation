@@ -2,12 +2,12 @@
 
 Use a managed Cloudflare store so your teammates and CI can update the same resources. Notation records what it deployed and where each run stopped, separately for each `<app>:<stage>`. The machine running Notation still makes the cloud API calls.
 
-| Mode | Behaviour |
-| :--- | :--- |
+| Mode                                     | Behaviour                                             |
+| :--------------------------------------- | :---------------------------------------------------- |
 | `cloudflare.stateStore({ name, token })` | Let Notation create and manage the store for your app |
-| `{ url, token }` | Connect to a store you manage separately |
-| `sqlite()` | Keep an isolated database for local tests |
-| `false` | Deploy from live provider reads without storing state |
+| `{ url, token }`                         | Connect to a store you manage separately              |
+| `sqlite()`                               | Keep an isolated database for local tests             |
+| `false`                                  | Deploy from live provider reads without storing state |
 
 ## Remote state
 
@@ -106,6 +106,19 @@ For isolated tests, import `sqlite` from `@notation/core/config` and set `state:
 
 Set `NOTATION_DATABASE_PATH` to use a separate database for a test run. Keep it until you've destroyed the test resources. Other machines can't update or remove those resources without access to the same database.
 
+## Upgrading from v0.40.0
+
+The first deploy or destroy with a newer CLI renames the resource IDs in the state, such as `sqs-queue:orders` to `aws:sqs-queue:orders`. It doesn't change or replace a cloud resource. `plan` and `status` leave the state as it is.
+
+After the rename, v0.40.0 refuses to work with that stage, and you can't go back. Its error names a record called `Notation state v2 (upgrade the CLI)`. The TypeScript CLI also tells you to destroy the stack. **Don't destroy it.** Upgrade the CLI on that machine.
+
+1. Pause CI and stop watchers. Let deploys and destroys finish in every stage that shares the store.
+2. Update the CLI and the Notation packages together on every machine and CI job.
+3. For a shared store, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) once. A local database needs no upgrade.
+4. Run `notation plan --stage <stage>` for each stage. If it asks for `--confirm-target`, check where the resources are and pass the AWS account and region.
+5. Run `notation deploy --stage <stage>` for each stage.
+6. Update your scripts and CI jobs, then start them again. Use the new IDs, pass `--json` where a script reads the output, and pass `--yes` where a job [deletes data](../cli/deploy.md#approving-data-loss) without a person to approve it.
+
 ## Stateless deployments
 
 Use `state: false` for standalone bootstrap infrastructure, such as a [custom Cloudflare coordinator](../providers/cloudflare/workers.md#state-coordinator). A managed store needs no separate bootstrap project.
@@ -146,13 +159,13 @@ Because Notation reads live provider state directly and writes no database, stat
 
 Local and remote stores keep one record per deployed resource or credential source, keyed by its logical `id`:
 
-| Category | Stored data |
-| :--- | :--- |
-| Identity | Logical `id`, resource `type`, `provider` package, and `group` membership |
-| Configuration | Desired inputs, last applied parameters, and provider outputs |
-| Dependencies | Sorted `dependsOn` IDs for orphan sweeps and teardown order |
-| Lifecycle status | Current operation state and last update timestamp |
-| Retired instances | Older instances kept after create-first replacement until deleted |
+| Category          | Stored data                                                               |
+| :---------------- | :------------------------------------------------------------------------ |
+| Identity          | Logical `id`, resource `type`, `provider` package, and `group` membership |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs             |
+| Dependencies      | Sorted `dependsOn` IDs for orphan sweeps and teardown order               |
+| Lifecycle status  | Current operation state and last update timestamp                         |
+| Retired instances | Older instances kept after create-first replacement until deleted         |
 
 The persisted `provider` package lets Notation load resource classes during orphan cleanup even after declarations are removed. Deleting a resource removes its record once any retired instances finish deleting.
 

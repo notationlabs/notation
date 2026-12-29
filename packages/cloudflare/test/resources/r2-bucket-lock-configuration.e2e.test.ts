@@ -93,7 +93,7 @@ describeE2e("R2BucketLockConfiguration", () => {
     });
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -144,17 +144,19 @@ describeE2e("R2BucketLockConfiguration", () => {
 
   it("plans no change after the deploy, so the read matches the config", async () => {
     expect(await decisions()).toEqual({
-      "bucket:uploads": "noop",
-      "bucket:archive": "noop",
-      "bucket:theirs": "noop",
-      "lock:uploads": "noop",
-      "lock:archive": "noop",
+      "cloudflare:r2-bucket:bucket:uploads": "noop",
+      "cloudflare:r2-bucket:bucket:archive": "noop",
+      "cloudflare:r2-bucket:bucket:theirs": "noop",
+      "cloudflare:r2-bucket-lock-configuration:lock:uploads": "noop",
+      "cloudflare:r2-bucket-lock-configuration:lock:archive": "noop",
     });
   });
 
   it("replaces the rules in place, and deletes the rules of a removed resource", async () => {
     writeProject({ rules: simple, withArchiveLock: false });
-    expect(await decisions()).toMatchObject({ "lock:uploads": "update" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:r2-bucket-lock-configuration:lock:uploads": "update",
+    });
     await project.notation("deploy");
 
     expect((await lockOf("GET", uploads)).result.rules).toEqual(simpleStored);

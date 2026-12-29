@@ -56,6 +56,8 @@ export type R2CustomDomainDependencies = {
 const r2CustomDomain = resource<R2CustomDomainSchema>({
   type: "cloudflare/r2/R2CustomDomain",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
+  readLag: 5.75,
   // Deleting the bucket detaches its custom domains, and a bucket created
   // again under the same name has none.
   blocksDeleteOf: [R2Bucket.type],
@@ -237,6 +239,7 @@ async function checkActive(
     `The certificate of the custom domain ${key.Domain} is ${ssl}. Cloudflare activates it within 8 minutes of the attach.`,
     {
       retryAfterMs: ACTIVE_CHECK_INTERVAL_MS,
+      advice: "Check the certificate status for this domain in Cloudflare.",
       callbackContext: { AttachedAt: attachedAt },
     },
   );
@@ -262,6 +265,8 @@ const readParams = (domain: GetCustomDomainOutput) => ({
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
   .defineOperations({
+    publicUrls: ({ params }) =>
+      params.Enabled ? ["https://" + params.Domain] : [],
     // A pending attempt records the time of the attach in its callback
     // context. An attempt with that context doesn't attach again, because
     // Cloudflare would refuse a domain that is already attached. A 10006,

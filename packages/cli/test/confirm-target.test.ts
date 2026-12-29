@@ -38,7 +38,7 @@ it("stops on any other answer", async () => {
   question.mockResolvedValue("yes");
   const run = unconfirmed();
   await expect(withConfirmedTarget(undefined, run)).rejects.toThrow(
-    "The target was not confirmed. Nothing has changed.",
+    "The target was not confirmed",
   );
   expect(run).toHaveBeenCalledOnce();
 });

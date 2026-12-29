@@ -3,7 +3,7 @@ import {
   resource,
   type BaseResource,
   type ResourceType,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { describe, expect, it, vi } from "vitest";
 import { createResourceRegistry } from "../../src/resource-registry";
 import { createRuntime } from "../helpers/deployment-runtime";
@@ -13,6 +13,7 @@ describe("dependency ordering", () => {
     const order: string[] = [];
     const Dependency = resource({
       type: "test/durable/dependency",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -22,6 +23,7 @@ describe("dependency ordering", () => {
       });
     const Dependent = resource({
       type: "test/durable/dependent",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -48,6 +50,7 @@ describe("orphan deletion", () => {
     const deleteSpy = vi.fn(async () => undefined);
     const OrphanResource = resource({
       type: "test/durable/orphan",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -72,7 +75,7 @@ describe("orphan deletion", () => {
   it("deletes orphans through the registry and the classes of the graph together", async () => {
     const deleted: string[] = [];
     const define = (type: string) =>
-      resource({ type: type as ResourceType, provider: "test" })
+      resource({ type: type as ResourceType, deletes: false, provider: "test" })
         .defineSchema({})
         .defineOperations({
           create: async () => undefined,
@@ -112,7 +115,11 @@ describe("the cleanup graph", () => {
   function defineNodes(type = "test/durable/cleanup-node") {
     const deleted: string[] = [];
     const failing = new Set<string>();
-    const Node = resource({ type: type as ResourceType, provider: "test" })
+    const Node = resource({
+      type: type as ResourceType,
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           propertyType: "param",
@@ -227,6 +234,7 @@ describe("the cleanup graph", () => {
     const { Node, node, deleted } = defineNodes();
     const Failing = resource({
       type: "test/durable/cleanup-failing-create",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

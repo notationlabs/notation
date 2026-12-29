@@ -29,6 +29,7 @@ class BenchState {
   #server;
   #records = new Map();
   #holder = null;
+  #target = JSON.stringify({ aws: null });
   #delayMs;
   #inflight = 0;
   maxInflight = 0;
@@ -100,21 +101,29 @@ class BenchState {
   }
 
   #run(op, params) {
-    if (op === "records") return { records: this.#list() };
+    if (op === "records") return this.#contents();
     if (op === "lock") return this.#lock(params.run);
-    if (!["write", "remove", "renew", "unlock"].includes(op)) {
+    if (
+      !["upgrade", "write", "remove", "target", "renew", "unlock"].includes(op)
+    ) {
       throw new Error("unknown");
     }
     if (!params.lock || this.#holder?.executionId !== params.lock) {
       throw new Error("lost");
     }
+    // The benchmark starts with an empty store, so an upgrade has no records.
     if (op === "write") this.#write(params);
     if (op === "remove") this.#write({ ...params, state: "null" });
+    if (op === "target") this.#target = params.state;
     this.#holder =
       op === "unlock"
         ? null
         : { executionId: params.lock, expiresAt: Date.now() + LEASE_MS };
-    return {};
+    return op === "upgrade" ? this.#contents() : {};
+  }
+
+  #contents() {
+    return { records: this.#list(), legacy: [], target: this.#target };
   }
 
   #list() {
@@ -131,7 +140,7 @@ class BenchState {
     }
     const lock = repeated ? this.#holder.executionId : mine + randomUUID();
     this.#holder = { executionId: lock, expiresAt: Date.now() + LEASE_MS };
-    return { lock, records: this.#list() };
+    return { lock, ...this.#contents() };
   }
 
   #write({ id, expected, state }) {
@@ -353,6 +362,7 @@ async function runOnce(opts, appDir, baseEnv) {
         args: [
           "deploy",
           "--live",
+          "--yes",
           "--json",
           "--concurrency",
           String(opts.concurrency),
@@ -365,6 +375,7 @@ async function runOnce(opts, appDir, baseEnv) {
         args: [
           "deploy",
           "--live",
+          "--yes",
           "--json",
           "--concurrency",
           String(opts.concurrency),
@@ -376,6 +387,7 @@ async function runOnce(opts, appDir, baseEnv) {
         args: [
           "deploy",
           "--live",
+          "--yes",
           "--json",
           "--concurrency",
           String(opts.concurrency),

@@ -14,9 +14,10 @@ priv fn drop_loaders(move loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loade
 priv fn source_change(
     request: SourceRead, kind: SourceKind, loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>,
 ) -> SourceChange needs { Sources } fails { EngineError } {
+    let name = resource_name(request.id)
     let source = Source {
         id: request.id.clone(), kind, params: request.params.clone(),
-        salt: track_salt(request.app, request.stage, request.id),
+        salt: track_salt(request.app, request.stage, name),
     }
     let previous: Option<str> = .None
     if request.record is .Some(old) && old.last_operation != .Creating {
@@ -29,7 +30,7 @@ priv fn source_change(
     } else {
         Sources.read(source, previous)?
     }
-    let version = source_version(request.id, request.params, revision.text)
+    let version = qualified_version(request.id, source_version(name, request.params, revision.text))
     let output = request.params.clone()
     output.insert("revision", notation.value(revision.text))
     output.insert("value", token_marker(request.id, "value", .Some(version.clone())))

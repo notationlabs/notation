@@ -301,7 +301,7 @@ If Cloudflare rate limits a create, Notation checks the key again before retryin
 
 ### `kvJson`
 
-`kvJson(config)` from `@notation/cloudflare/kv` returns a `KVJsonGroup` wrapping a `KVJsonValue` resource (`kv-json:<id>`).
+`kvJson(config)` from `@notation/cloudflare/kv` returns a `KVJsonGroup` wrapping a `KVJsonValue` resource (`cloudflare:kv-json:<id>`).
 
 `KVJsonConfig<S>` accepts five parameters:
 

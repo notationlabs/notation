@@ -21,7 +21,7 @@ import {
   UNKNOWN_AFTER_APPLY,
 } from "@notation/resource";
 import * as std from "@notation/std/resources";
-import { decideAction } from "@notation/reconciler";
+import { decideAction, deletionLoss } from "@notation/reconciler";
 import {
   WorkerScript,
   type WorkerScriptInstance,
@@ -171,6 +171,19 @@ afterEach(() => {
 });
 
 describe("WorkerScript", () => {
+  it("only loses Durable Object data for namespaces the deleted Worker hosts", () => {
+    expect(deletionLoss(WorkerScript, params)).toBe("Durable Object data");
+    expect(
+      deletionLoss(WorkerScript, { ...params, DurableObjectNamespaces: [] }),
+    ).toBe(false);
+    expect(
+      deletionLoss(WorkerScript, {
+        ...params,
+        DurableObjectNamespaces: undefined,
+      }),
+    ).toBe(false);
+  });
+
   it("plans a Worker whose bundle deploy builds again", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
     const bundle = new std.fs.File("code", {
@@ -1625,7 +1638,7 @@ describe("rejectChange", () => {
           UnprotectedDurableObjects: ["rooms"],
         }),
       ).toThrow(
-        /^worker:api: Deploy would delete the Durable Object namespaces "rooms"/,
+        /^cloudflare:worker:api: Deploy would delete the Durable Object namespaces "rooms"/,
       );
     });
   });

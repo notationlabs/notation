@@ -5,7 +5,8 @@ priv fn instance_field(name: str, retired: bool) -> bool {
         "config" | "params" | "output" | "dependsOn" => true,
         "retiredAt" => retired,
         "id" | "type" | "kind" | "provider" | "group" | "pendingUpdate" | "pendingDelete" | "needsRead"
-            | "lastOperation" | "lastOperationAt" | "retired" => !retired,
+            | "lastOperation" | "lastOperationAt" | "retired" | "urls" | "recentUpdates" | "version" | "instanceId" => !retired,
+        "mayLose" => retired,
         _ => false,
     }
 }

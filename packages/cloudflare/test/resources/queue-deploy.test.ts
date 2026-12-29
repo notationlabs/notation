@@ -187,10 +187,14 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...options, workflowId });
+    await runHoldingDeployment({
+      ...options,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
-  const id = "queue:jobs";
+  const id = "cloudflare:queue:queue:jobs";
   const overrides = { replace: [{ id }], overrideLossProtection: [id] };
   // Deploy needs the instance hash that a plan of the replace prints.
   const instanceHash = async () => {
@@ -209,6 +213,7 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             ...overrides,
             replace: [{ id, instanceHash: await instanceHash() }],

@@ -34,7 +34,13 @@ export type SchemaItem<T = any> = {
    * in for an optional property is not applied either.
    */
   value: StandardSchemaV1<T, T>;
-  sensitive?: true;
+  /**
+   * Hides the value in plans and events. To hide only part of the field,
+   * give its path. A `*` matches each map key or list index. For example,
+   * `{ path: ["Variables", "*"] }` shows the variable names. State keeps
+   * the values.
+   */
+  sensitive?: true | { path: readonly string[] };
   hidden?: true;
   volatile?: true;
 } & (

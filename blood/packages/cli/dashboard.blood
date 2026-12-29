@@ -2,7 +2,7 @@ namespace notation.cli
 
 // TypeScript: packages/cli/src/dashboard.ts and packages/dashboard/server
 
-priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
+priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process, std.sys.Fs } fails { EngineError, CliError } {
     let args: Vec<str> = ["dashboard", "--app", wanted.app.clone(), "--stage", wanted.stage.clone()]
     if !live {
         args.push("--fake")
@@ -11,28 +11,4 @@ priv fn dashboard(wanted: notation.Manifest, live: bool) needs { std.sys.Process
         args.push(std.json.encode(shared))
     }
     run_tool(wanted.typescript_cli, args)?
-}
-
-/// The watcher and dashboard print while they run. Give them the terminal
-/// instead of collecting their output until they exit.
-priv fn run_tool(program: str, args: Vec<str>) needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
-    check_version(program)?
-    try {
-        let result = foreground(std.sys.Command {
-            program: program.clone(),
-            args: args.clone(),
-            cwd: "",
-            stdout: .Inherit,
-            stderr: .Inherit,
-            timeout_ns: 0,
-        })?
-        match result {
-            .Code(0) => (),
-            .Code(_) => fail EngineError { message: "" },
-            _ => fail EngineError { message: "${args[0]} stopped" },
-        }
-    } catch {
-        std.sys.IoError { .. } => fail EngineError { message: "could not run $program from @notation/cli" },
-        _ => ?,
-    }
 }

@@ -4,31 +4,39 @@ namespace notation.cli
 
 /// Where the shared state is, and what opens it.
 pub struct StateAccess {
+    /// The name of a managed store that doesn't exist yet, or empty text.
+    pub missing: str = ""
     pub url: str
     pub token: notation.Secret
 }
 
 /// What `notation state access` prints.
 @derive(std.Json)
+@std.Json(rename_all: "camelCase")
 priv struct AccessReply {
-    priv url: str
-    priv token: str
+    priv missing_store: str = ""
+    priv url: str = ""
+    priv token: str = ""
 }
 
 priv fn access_state(
-    wanted: notation.Manifest, state: notation.SharedState, request: Request,
+    wanted: notation.Manifest, state: notation.SharedState, request: Request, local: bool,
 ) -> StateAccess needs {
     Cloud, Sources, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio,
 } fails { EngineError } {
+    // With local records, a missing store would be refused before the first deploy.
+    let find = request.command is .Plan || local
     if state.token is .Project {
-        let access = ask_access(wanted.typescript_cli, access_args(wanted, state, request))?
+        let access = ask_access(wanted.typescript_cli, access_args(wanted, state, request, find))?
+        if !access.missing.is_empty() { return access }
         if access.token.is_blank() {
             fail EngineError { message: "The token for '${wanted.app}' is blank. Set it in the source declared by the TypeScript project." }
         }
         return StateAccess { url: state_origin(access.url)?, token: access.token }
     }
     if state.url.is_empty() {
-        let access = managed_store(wanted, state, false)?
+        let access = managed_store(wanted, state, if find { .Find } else { .Connect })?
+        if !access.missing.is_empty() { return access }
         std.sys.Stdio.eprintln(pin_store(access.url))
         return access
     }
@@ -90,7 +98,7 @@ priv fn state_origin(url: str) -> str fails { EngineError } {
     origin
 }
 
-priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, request: Request) -> Vec<str> {
+priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, request: Request, find: bool) -> Vec<str> {
     let args: Vec<str> = [
         "state", "access", "--app", wanted.app.clone(), "--stage", wanted.stage.clone(),
     ]
@@ -105,8 +113,8 @@ priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, requ
         args.push("--config")
         args.push(path.clone())
     }
-    if request.command is .Deploy && state.url.is_empty() {
-        args.push("--deploy")
+    if state.url.is_empty() {
+        args.push(if find { "--find" } else { "--deploy" })
     }
     args
 }
@@ -124,7 +132,7 @@ priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.
     let reply = std.json.decode<AccessReply>(output.stdout.trim()) catch {
         std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store" },
     }
-    StateAccess { url: reply.url.clone(), token: notation.Secret.new(reply.token) }
+    StateAccess { missing: reply.missing_store.clone(), url: reply.url.clone(), token: notation.Secret.new(reply.token) }
 }
 
 /// Whether someone is at the terminal to answer a question.
@@ -139,19 +147,9 @@ priv fn ask(question: str) -> str needs { std.sys.Stdio } fails { std.sys.IoErro
     (reply.to_str() ?? "").trim()
 }
 
-/// Asks before a deploy makes a store, as `notation state deploy` does.
-priv fn confirm_store(name: str, upgrade: bool) needs { std.sys.Env, std.sys.Stdio } fails { CliError } {
-    if !can_ask() { return }
-    let prompt = if upgrade {
-        "Deploy state Worker '$name' and enable its endpoint? [y/N] "
-    } else {
-        "Connect to state Worker '$name' or create it if missing? [y/N] "
-    }
-    let reply = ask(prompt) catch {
-        std.sys.IoError { .. } => fail .Failed("Notation could not read the confirmation for state Worker '$name'. Retry in an interactive terminal."),
-    }
-    let answer = std.text.lower(reply)
-    if answer != "yes" && answer != "y" {
-        fail .Failed("Deployment of state Worker '$name' was cancelled.")
+/// Asks before a command makes a store or changes one.
+priv fn confirm_store(s: Screen, question: str) needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Tty } fails { CliError } {
+    if s.interactive && !confirm(s, question) {
+        fail .Interrupted { status: 3, message: "✗ Stopped\n  Nothing was changed" }
     }
 }

@@ -68,6 +68,8 @@ export type DNSRecordSchema = {
 const dnsRecord = resource<DNSRecordSchema>({
   type: "cloudflare/dns/DNSRecord",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const dnsRecordItems = {

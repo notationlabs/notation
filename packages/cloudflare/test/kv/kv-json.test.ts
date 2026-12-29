@@ -108,7 +108,7 @@ async function plan(declare: Declare, driftDetection = false) {
     driftDetection,
     ...scope,
   });
-  return planned.nodes.find((node) => node.id === "kv-json:flags")!;
+  return planned.nodes.find((node) => node.id === "cloudflare:kv-json:flags")!;
 }
 
 const twoContributions: Declare = (namespace) => {
@@ -148,7 +148,9 @@ describe("kvJson()", () => {
     expect(values.get("flags")).toBe(
       '{"features":{"invoices":true,"uploads":true},"limits":{"uploadMb":50}}',
     );
-    expect((await runtime.state.get("kv-json:flags"))?.params).toMatchObject({
+    expect(
+      (await runtime.state.get("cloudflare:kv-json:flags"))?.params,
+    ).toMatchObject({
       Key: "flags",
       Value: {
         features: { invoices: true, uploads: true },
@@ -212,10 +214,10 @@ describe("kvJson()", () => {
     };
 
     await expect(plan(invalid)).rejects.toThrow(
-      /Invalid Value for kv-json:flags \(cloudflare\/kv\/KVJsonValue\) at plan, declared at \S*test\/kv\/kv-json\.test\.ts:\d+: features\.invoices: Invalid type: Expected boolean but received "yes"/,
+      /Invalid Value for cloudflare:kv-json:flags \(cloudflare\/kv\/KVJsonValue\) at plan, declared at \S*test\/kv\/kv-json\.test\.ts:\d+: features\.invoices: Invalid type: Expected boolean but received "yes"/,
     );
     await expect(deploy("first", invalid)).rejects.toThrow(
-      "Invalid Value for kv-json:flags",
+      "Invalid Value for cloudflare:kv-json:flags",
     );
     expect(values.size).toBe(0);
   });
@@ -262,7 +264,7 @@ describe("kvJson()", () => {
     }).catch((e) => e);
 
     expect(error.message).toMatch(
-      /^Conflicting contributions to kv-json:flags: \S*test\/kv\/kv-json\.test\.ts:(\d+) and \S*test\/kv\/kv-json\.test\.ts:(\d+) both set Value\.features\.invoices/,
+      /^Conflicting contributions to cloudflare:kv-json:flags: \S*test\/kv\/kv-json\.test\.ts:(\d+) and \S*test\/kv\/kv-json\.test\.ts:(\d+) both set Value\.features\.invoices/,
     );
     const [, first, second] = error.message.match(/:(\d+) and .*?:(\d+)/);
     expect(first).not.toBe(second);
@@ -281,7 +283,7 @@ describe("kvJson()", () => {
         flags.contribute({ features: { invoices: false } });
       }),
     ).rejects.toThrow(
-      /the config of kv-json:flags and \S*test\/kv\/kv-json\.test\.ts:\d+ both set Value\.features\.invoices/,
+      /the config of cloudflare:kv-json:flags and \S*test\/kv\/kv-json\.test\.ts:\d+ both set Value\.features\.invoices/,
     );
   });
 
@@ -391,7 +393,7 @@ describe("kvJson()", () => {
         kvJson({ id: `${id}.config`, namespace, key: "k", schema: Flags }),
       ).toThrow(`Invalid kvJson() id "router.config"`);
     });
-    expect(group.value.id).toBe("kv-json:router-config");
+    expect(group.value.id).toBe("cloudflare:kv-json:router-config");
   });
 
   it("nests in a group that adds it, and records the ancestry in state", async () => {
@@ -428,7 +430,9 @@ describe("kvJson()", () => {
 
     await deploy("first", declare);
     expect(values.get("routes")).toBe('{"features":{"home":true}}');
-    expect((await runtime.state.get("kv-json:routes"))?.group).toEqual(ref);
+    expect(
+      (await runtime.state.get("cloudflare:kv-json:routes"))?.group,
+    ).toEqual(ref);
   });
 
   it("keeps the schema on the group", async () => {

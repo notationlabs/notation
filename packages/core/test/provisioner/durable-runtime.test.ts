@@ -261,6 +261,7 @@ describe("NodeDurableRuntime", () => {
     });
     let attempts = 0;
     const PendingResource = resource({
+      deletes: false,
       type: "test/runtime/pending",
       provider: "test",
     })
@@ -301,7 +302,9 @@ describe("NodeDurableRuntime", () => {
         executionId: "resident-execution",
       });
       expect(attempts).toBe(2);
-      await expect(runtime.state.get("pending")).resolves.toMatchObject({
+      await expect(
+        runtime.state.get("test:pending:pending"),
+      ).resolves.toMatchObject({
         lastOperation: "create",
       });
     } finally {

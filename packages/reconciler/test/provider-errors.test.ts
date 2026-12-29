@@ -1,4 +1,4 @@
-import { resource } from "@notation/resource";
+import { resource } from "./helpers/resources";
 import { describe, expect, it } from "vitest";
 import { markError } from "@notation/blueprints-core/internal";
 import type { ReconcilerEvent } from "../src/events";
@@ -26,7 +26,11 @@ describe("errors of Blueprints clients", () => {
   // The error event reads the error that the step recorded, which is a copy of
   // the error's own enumerable properties.
   it("reports the call that failed with the error event after a step records the error", async () => {
-    const Bucket = resource({ type: "test/durable/bucket", provider: "test" })
+    const Bucket = resource({
+      type: "test/durable/bucket",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => {

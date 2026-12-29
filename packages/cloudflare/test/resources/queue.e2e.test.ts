@@ -54,7 +54,7 @@ describeE2e("Queue", () => {
   }
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -94,8 +94,8 @@ describeE2e("Queue", () => {
 
   it("plans no change after the deploy, also when the code sets the defaults", async () => {
     expect(await decisions()).toEqual({
-      "queue:jobs": "noop",
-      "queue:eu": "noop",
+      "cloudflare:queue:queue:jobs": "noop",
+      "cloudflare:queue:queue:eu": "noop",
     });
 
     writeProject({
@@ -107,8 +107,8 @@ describeE2e("Queue", () => {
       eu,
     });
     expect(await decisions()).toEqual({
-      "queue:jobs": "noop",
-      "queue:eu": "noop",
+      "cloudflare:queue:queue:jobs": "noop",
+      "cloudflare:queue:queue:eu": "noop",
     });
   });
 
@@ -136,8 +136,8 @@ describeE2e("Queue", () => {
     });
     expect(after.settings).toEqual(defaults);
     expect(await decisions()).toEqual({
-      "queue:jobs": "noop",
-      "queue:eu": "noop",
+      "cloudflare:queue:queue:jobs": "noop",
+      "cloudflare:queue:queue:eu": "noop",
     });
   });
 
@@ -149,8 +149,8 @@ describeE2e("Queue", () => {
     expect(changed.errors).toEqual([]);
     expect((await api("DELETE", `/queues/${euId}`)).errors).toEqual([]);
     expect(await decisions()).toEqual({
-      "queue:jobs": "drift-update",
-      "queue:eu": "drift-recreate",
+      "cloudflare:queue:queue:jobs": "drift-update",
+      "cloudflare:queue:queue:eu": "drift-recreate",
     });
 
     await project.notation("deploy");
@@ -209,15 +209,22 @@ describeE2e("Queue", () => {
       errors: [{ code: 11017 }],
     });
 
-    const override = ["--override-loss-protection", "queue:jobs"];
-    const { nodes } = JSON.parse(
-      await project.notation(["plan", "--replace", "queue:jobs", ...override]),
-    ) as { nodes: { id: string; instanceHash: string }[] };
-    const { instanceHash } = nodes.find(({ id }) => id === "queue:jobs")!;
+    const override = [
+      "--override-loss-protection",
+      "cloudflare:queue:queue:jobs",
+    ];
+    const { nodes } = (await project.plan([
+      "--replace",
+      "cloudflare:queue:queue:jobs",
+      ...override,
+    ])) as { nodes: { id: string; instanceHash: string }[] };
+    const { instanceHash } = nodes.find(
+      ({ id }) => id === "cloudflare:queue:queue:jobs",
+    )!;
     await project.notation([
       "deploy",
       "--replace",
-      `queue:jobs@${instanceHash}`,
+      `cloudflare:queue:queue:jobs@${instanceHash}`,
       ...override,
     ]);
 

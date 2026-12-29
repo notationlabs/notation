@@ -84,8 +84,9 @@ priv fn resolve(
         if mapping.index.is_none() {
             return .Some(move resolved)
         }
+        mapping.input = renamed_refs(mapping.input, Map.new(), [], .Declaration)
         let query = notation.CheckInput {
-            id: resource.id.clone(), param: field.name.clone(), value: plain(resolved), mapping: .Some(move mapping),
+            id: resource.declaration_id.clone(), param: field.name.clone(), value: plain(resolved), mapping: .Some(move mapping),
         }
         let result = ask_check(query, field.stage, field.mode)?
         if !result.problem.is_empty() {

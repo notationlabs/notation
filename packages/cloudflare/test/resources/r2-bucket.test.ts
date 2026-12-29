@@ -384,10 +384,12 @@ describe("R2Bucket", () => {
           state: stateWith(bucket, params),
           driftDetection: false,
           deploymentId: "app:prod",
-          overrides: { replace: [{ id: "bucket:uploads" }] },
+          overrides: {
+            replace: [{ id: "cloudflare:r2-bucket:bucket:uploads" }],
+          },
         }),
       ).rejects.toThrow(
-        "bucket:uploads: Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects. Delete its objects first. To replace it, pass --override-loss-protection bucket:uploads with --replace.",
+        "cloudflare:r2-bucket:bucket:uploads: Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects. Delete its objects first. To replace it, pass --override-loss-protection cloudflare:r2-bucket:bucket:uploads with --replace.",
       );
     });
 
@@ -400,13 +402,13 @@ describe("R2Bucket", () => {
         driftDetection: false,
         deploymentId: "app:prod",
         overrides: {
-          replace: [{ id: "bucket:uploads" }],
-          overrideLossProtection: ["bucket:uploads"],
+          replace: [{ id: "cloudflare:r2-bucket:bucket:uploads" }],
+          overrideLossProtection: ["cloudflare:r2-bucket:bucket:uploads"],
         },
       });
 
       expect(plan.nodes[0]).toMatchObject({
-        id: "bucket:uploads",
+        id: "cloudflare:r2-bucket:bucket:uploads",
         decision: "replace",
         replaceFields: [{ requested: true, known: true }],
       });
@@ -523,7 +525,9 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
 
   it("finishes the read on the next deploy, and does not create or take over the bucket", async () => {
     await deployWithFailedRead();
-    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
+    expect(
+      await runtime.state.get("cloudflare:r2-bucket:bucket:uploads"),
+    ).toMatchObject({
       lastOperation: "create",
       needsRead: true,
     });
@@ -535,7 +539,9 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
     expect(events).not.toContainEqual(
       expect.objectContaining({ operation: "create" }),
     );
-    const record = await runtime.state.get("bucket:uploads");
+    const record = await runtime.state.get(
+      "cloudflare:r2-bucket:bucket:uploads",
+    );
     expect(record).toMatchObject({
       lastOperation: "create",
       params: { BucketName: params.BucketName, StorageClass: "Standard" },
@@ -545,7 +551,7 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
 
   it("takes the bucket over on the next deploy if the create was not recorded, though the create refuses an existing bucket", async () => {
     await deployWithFailedRead();
-    await forgetCreate(runtime, "bucket:uploads");
+    await forgetCreate(runtime, "cloudflare:r2-bucket:bucket:uploads");
 
     const events: ReconcilerEvent[] = [];
     await deploy("second", events);
@@ -554,13 +560,15 @@ describe("an R2Bucket create that stopped after Cloudflare made the bucket", () 
     expect(calls.map((call) => call.method)).not.toContain("POST");
     expect(events).toContainEqual(
       expect.objectContaining({
-        resourceId: "bucket:uploads",
+        resourceId: "cloudflare:r2-bucket:bucket:uploads",
         operation: "create",
         status: "success",
         reason: "taken-over",
       }),
     );
-    expect(await runtime.state.get("bucket:uploads")).toMatchObject({
+    expect(
+      await runtime.state.get("cloudflare:r2-bucket:bucket:uploads"),
+    ).toMatchObject({
       lastOperation: "create",
       params: { BucketName: params.BucketName, StorageClass: "Standard" },
     });

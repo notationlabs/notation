@@ -6,7 +6,7 @@ import {
   ResourceOperationPendingError,
   resource,
   type BaseResource,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { isCreatingRecord } from "@notation/state";
 import { clearSecretValues } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -68,6 +68,7 @@ function defineResources(
 
   const Token = resource<TokenSchema>({
     type: rotate ? "test/credentials/RotatableToken" : "test/credentials/Token",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -111,6 +112,7 @@ function defineResources(
 
   const Secret = resource<SecretSchema>({
     type: "test/credentials/Secret",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -735,7 +737,11 @@ describe("a create that returns a credential its validator rejects", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: {};
-    }>({ type: "test/credentials/InvalidToken", provider: "test" })
+    }>({
+      type: "test/credentials/InvalidToken",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         id: {
           propertyType: "computed",
@@ -886,6 +892,7 @@ function defineFoundSecret(
     type: replaceOnly
       ? "test/credentials/ReplaceOnlyFoundSecret"
       : "test/credentials/FoundSecret",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -1084,6 +1091,7 @@ function definePendingSecret(provider: Provider) {
     });
   return resource<SecretSchema>({
     type: "test/credentials/PendingSecret",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -1411,6 +1419,7 @@ describe("a credential in a param that only a replace changes", () => {
   ) =>
     resource<HolderSchema>({
       type: "test/credentials/Holder",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1585,6 +1594,7 @@ describe("an update that moves a credential to another binding", () => {
   const defineWorker = (workers: Map<string, Record<string, string>>) =>
     resource<WorkerSchema>({
       type: "test/credentials/Worker",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1724,7 +1734,11 @@ describe("an update that rotates a credential that the resource takes in two fie
   // marker of each field that the remote still stores, and an empty value
   // for a field that it lost.
   const definePair = (provider: Provider, lost: Set<string>) =>
-    resource<PairSchema>({ type: "test/credentials/Pair", provider: "test" })
+    resource<PairSchema>({
+      type: "test/credentials/Pair",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           propertyType: "param",
@@ -1949,6 +1963,7 @@ describe("--credential", () => {
     const provider = createProvider();
     const Token = resource<any>({
       type: "test/credentials/LinkedToken",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -2055,6 +2070,7 @@ describe("a placeholder of a cycle that produces a credential, taken by a new re
     const issue = () => `cycle-token-value-${(issued += 1)}`;
     const Token = resource<CycleSchema>({
       type: "test/credentials/CycleToken",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -2082,6 +2098,7 @@ describe("a placeholder of a cycle that produces a credential, taken by a new re
       });
     const Peer = resource<CycleSchema>({
       type: "test/credentials/CyclePeer",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({ name, bindings } as const)

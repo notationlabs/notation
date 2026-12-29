@@ -88,80 +88,96 @@ priv fn watch_signals(asked: std.sync.Shared<std.sync.Mutex<Asked>>) needs {
 priv fn run_locked(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
     Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
 } fails { CliError, TargetError } {
-    let failure = ""
-    let confirm = ""
+    let deployment = "${wanted.app}:${wanted.stage}"
+    let options = request.options
+    let failure = EngineError { message: "" }
     let unloaded = false
     Interrupts.hold()
     defer Interrupts.release()
     try {
         with_lock() {
-            provide { State.Cached } {
-                provide { State.UntilSignal } {
-                    let records = State.records()?
-                    if can_load && needs_packages(records) {
-                        unloaded = true
-                        return
-                    }
-                    // Refuse a local copy before asking for an AWS target or saving it in the empty store.
-                    if request.live && wanted.state.is_some() {
-                        check_local_copy("${wanted.app}:${wanted.stage}", local_database())?
-                    }
-                    let operation: AwsOperation = if request.command is .Destroy { .Destroy } else { .Deploy }
-                    let stage = check_aws_stage(records, wanted, operation, request.options.confirm_target)?
-                    if stage.save is .Some(target) { State.save_aws_target(target)? }
-                    if request.command is .Destroy {
-                        destroy_locked(wanted, request.options.concurrency, records, stage.keep)?
-                        if !stage.keep.is_empty() {
-                            let kept = [record.clone() for record in State.records()? if stage.keep.contains(record.id)]
-                            fail kept_elsewhere("${wanted.app}:${wanted.stage}", kept, State.aws_target()?)
-                        }
-                    } else {
-                        deploy_locked(wanted, request.options, records)?
-                        if request.live && request.pretty {
-                            show_worker_urls(wanted)?
-                        }
-                    }
+            provide { State.UntilSignal } {
+                let records = State.records()?
+                if can_load && needs_packages(records) {
+                    unloaded = true
+                    return
                 }
+                // Refuse a local copy before asking for an AWS target or saving it in the empty store.
+                if request.live && wanted.state.is_some() {
+                    let file = local_database()
+                    check_local_copy(deployment, file, stored_records(file, deployment)?.len(), false)?
+                }
+                let destroying = request.command is .Destroy
+                let operation: AwsOperation = if destroying { .Destroy } else { .Deploy }
+                let stage = check_aws_stage(records, wanted, operation, options.confirm_target)?
+                execute_locked(wanted, options, records, stage, destroying)?
             }
         }?
     } catch {
-        PlanError { message } | EngineError { message, .. } => { failure = message.clone() },
-        TargetError { message, confirm: target } => {
-            failure = message.clone()
-            confirm = target.clone()
+        PlanError { message } => { failure.message = message.clone() },
+        EngineError { message, approval, changed, .. } => {
+            failure = EngineError { message: message.clone(), approval, changed }
+        },
+        TargetError { message, confirm } => {
+            if Interrupts.status() == 0 { fail TargetError { message: message.clone(), confirm: confirm.clone() } }
+            failure.message = message.clone()
         },
     }
     let status = Interrupts.status()
     if status != 0 {
-        fail .Interrupted { status, message: failure }
+        fail .Interrupted { status, message: failure.message }
     }
-    if !confirm.is_empty() {
-        fail TargetError { message: failure, confirm }
+    if failure.approval {
+        fail .Interrupted { status: 3, message: "✗ The list of deletes changed after it was approved\n  Nothing was changed\n\nTo review the new list, run:\n  ${retry_command(request, wanted.stage)}" }
     }
-    if !failure.is_empty() {
-        fail .Failed(failure)
+    if !failure.message.is_empty() {
+        fail .Interrupted {
+            status: if failure.changed { 1 } else { 2 }, message: if Progress.shown() { "" } else { "✗ ${failure.message}" },
+        }
     }
     unloaded
 }
 
-/// Calls `run_locked`, and once more with the target that the user types if
+/// Asks for the approval that the run needs, and then calls `run_locked`.
+priv fn run_reviewed(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty
+} fails { CliError, EngineError, PlanError, TargetError } {
+    let deployment = "${wanted.app}:${wanted.stage}"
+    let approved = request.clone()
+    if request.yes {
+        approved.options.approval = "all"
+    } else {
+        let result = review(wanted, request.options, request.command is .Destroy)?
+        approved.options.approval = ask_approval(request, wanted.stage, deployment, result)?
+    }
+    Progress.begin(deployment, workflow_name(request.command), retry_command(request, wanted.stage))
+    defer Progress.close_view()
+    if request.json { return run_locked(approved, wanted, can_load)? }
+    scope {
+        let timer = fork { tick_until_done() }
+        defer std.tasks.Task.cancel(move timer)
+        return run_locked(approved, wanted, can_load)?
+    }
+}
+
+/// Calls `run_reviewed`, and once more with the target that the user types if
 /// state doesn't say where the AWS resources are. The question comes after the
 /// first call released the lock, and the second call checks everything again.
 /// TypeScript: packages/cli/src/confirm-target.ts
 priv fn run_confirmed(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio
-} fails { CliError } {
-    run_locked(request, wanted, can_load) catch {
+    Tools, Interrupts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Tty
+} fails { CliError, EngineError, PlanError } {
+    run_reviewed(request, wanted, can_load) catch {
         TargetError { message, confirm } => {
-            if request.command is .Watch || !can_ask() { fail .Failed(message) }
+            if confirm.is_empty() || request.command is .Watch || !can_ask() { fail .Failed(message) }
             std.sys.Stdio.eprintln(message)
             let answer = ask("To confirm it now, type $confirm: ") catch {
                 std.sys.IoError { .. } => fail .Failed("Notation could not read the confirmation. Pass --confirm-target $confirm instead."),
             }
-            if answer != confirm { fail .Failed("The target was not confirmed. Nothing has changed.") }
+            if answer != confirm { fail .Failed("The target was not confirmed\n  Nothing was changed") }
             let again = request.clone()
             again.options.confirm_target = move answer
-            run_locked(again, wanted, can_load) catch {
+            run_reviewed(again, wanted, can_load) catch {
                 TargetError { message, .. } => fail .Failed(message),
                 _ => ?,
             }
@@ -173,6 +189,13 @@ priv fn run_confirmed(request: Request, wanted: notation.Manifest, can_load: boo
 /// Refuses each step that comes before a new cloud call once a signal has
 /// arrived, but still records the results of the calls that are running.
 priv layer State.UntilSignal: State needs { State, Interrupts } {
+    fn upgrade() fails { EngineError } {
+        go_on()?
+        State.upgrade()?
+    }
+
+    fn missing_store() -> str { State.missing_store() }
+
     fn records() -> Vec<Record> fails { EngineError } {
         go_on()?
         State.records()?

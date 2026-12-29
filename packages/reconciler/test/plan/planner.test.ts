@@ -7,17 +7,19 @@ import {
   resource,
   type BaseResource,
   type DurableObject,
-} from "@notation/resource";
+} from "../helpers/resources";
 import { MemoryStateBackend } from "@notation/state";
 import { describe, expect, it } from "vitest";
 import type { ReconcilerEvent } from "../../src/events";
 import { createPlan } from "../../src/planner";
+import { deletionLoss } from "../../src/plan";
 import { ResourceTypeChangedError } from "../../src/resource-type";
 
 describe("createPlan", () => {
   it("plans desired creates and persisted orphans without mutation execution", async () => {
     const TestResource = resource({
       type: "test/planner/resource",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -53,13 +55,18 @@ describe("createPlan", () => {
       expect.objectContaining({
         id: "orphan",
         decision: "delete-orphan",
+        deletes: false,
         dependsOn: ["orphan-role"],
       }),
     ]);
   });
 
   it("fails when a resource has the ID of a state record of another type", async () => {
-    const NewResource = resource({ type: "test/planner/new", provider: "test" })
+    const NewResource = resource({
+      type: "test/planner/new",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => undefined,
@@ -97,7 +104,11 @@ describe("createPlan", () => {
   });
 
   it("plans the record of an old type under another ID as an orphan", async () => {
-    const NewResource = resource({ type: "test/planner/new", provider: "test" })
+    const NewResource = resource({
+      type: "test/planner/new",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => undefined,
@@ -125,15 +136,29 @@ describe("createPlan", () => {
       driftDetection: false,
     });
 
+    expect(deletionLoss(undefined, {})).toBe("data (if any)");
+    expect(plan.nodes[1]).not.toHaveProperty("deletes");
     expect(plan.nodes).toMatchObject([
       { id: "invoke-permission", decision: "create" },
-      { id: "permission", type: "test/planner/old", decision: "keep-orphan" },
+      {
+        id: "permission",
+        type: "test/planner/old",
+        decision: "keep-orphan",
+      },
     ]);
+  });
+
+  it("tells authors of older classes which resource needs deletes", () => {
+    // @ts-expect-error Classes built before deletes was required lack it.
+    expect(() => deletionLoss({ type: "acme/webhooks/Webhook" }, {})).toThrow(
+      'The resource class acme/webhooks/Webhook has no deletes. Set it to the name of the data that a delete loses, such as "messages", or to false.',
+    );
   });
 
   it("propagates unexpected read failures", async () => {
     const TestResource = resource({
       type: "test/planner/read-failure",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -171,6 +196,7 @@ describe("createPlan", () => {
   it("plans recreation when the resource reports absence", async () => {
     const TestResource = resource({
       type: "test/planner/absent",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -211,6 +237,7 @@ describe("createPlan", () => {
   it("plans a create for a creating record without a read, and notes that it may take over an existing resource", async () => {
     const TestResource = resource({
       type: "test/planner/creating",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -256,6 +283,7 @@ describe("createPlan", () => {
     let attempts = 0;
     const TestResource = resource({
       type: "test/planner/pending",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -304,7 +332,11 @@ describe("createPlan", () => {
   it("plans a replacement, and its cascade to dependents, from the schema", async () => {
     // Casts: a resource declared without API types constrains every schema
     // key to be a key of an `any` API schema, which no named key satisfies.
-    const Role = resource({ type: "test/planner/role", provider: "test" })
+    const Role = resource({
+      type: "test/planner/role",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -327,6 +359,7 @@ describe("createPlan", () => {
     // No update: any change replaces it.
     const Attachment = resource({
       type: "test/planner/attachment",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -399,7 +432,11 @@ describe("createPlan", () => {
   });
 
   it("fails when a changed param rejects replacement", async () => {
-    const Store = resource({ type: "test/planner/store", provider: "test" })
+    const Store = resource({
+      type: "test/planner/store",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -457,7 +494,7 @@ describe("createPlan", () => {
       CreateParams: { name: string; tables: string[] };
       UpdateParams: { tables: string[] };
       ReadResult: {};
-    }>({ type: "test/planner/guarded", provider: "test" })
+    }>({ type: "test/planner/guarded", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           presence: "required",
@@ -574,7 +611,11 @@ describe("createPlan", () => {
         CreateParams: { name: string; region: string };
         UpdateParams: {};
         ReadResult: {};
-      }>({ type: "test/planner/guarded-parent", provider: "test" })
+      }>({
+        type: "test/planner/guarded-parent",
+        deletes: false,
+        provider: "test",
+      })
         .defineSchema({
           name,
           region: {
@@ -599,6 +640,7 @@ describe("createPlan", () => {
         ReadResult: {};
       }>({
         type: "test/planner/guarded-child",
+        deletes: false,
         provider: "test",
         blocksDeleteOf: [Parent.type],
       })
@@ -692,17 +734,26 @@ describe("createPlan", () => {
       update: async () => undefined,
       delete: async () => undefined,
     };
-    const Bus = resource({ type: "test/planner/bus", provider: "test" })
+    const Bus = resource({
+      type: "test/planner/bus",
+      deletes: false,
+      provider: "test",
+    })
       // Cast: see above.
       .defineSchema({ name } as any)
       .defineOperations(operations);
     // A bus whose name comes from a zone, so that it is unknown while the
     // zone is replaced.
-    const Zone = resource({ type: "test/planner/zone", provider: "test" })
+    const Zone = resource({
+      type: "test/planner/zone",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({ name } as any)
       .defineOperations(operations);
     const ZoneBus = resource({
       type: "test/planner/zone-bus",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({ name } as any)
@@ -717,7 +768,7 @@ describe("createPlan", () => {
       type: `${string}/${string}/${string}`,
       blocksDeleteOf?: `${string}/${string}/${string}`[],
     ) =>
-      resource({ type, provider: "test", blocksDeleteOf })
+      resource({ type, deletes: false, provider: "test", blocksDeleteOf })
         .defineSchema({
           name,
           parent: {
@@ -1037,6 +1088,7 @@ describe("createPlan", () => {
     // Cast: see above.
     const Role = resource({
       type: "test/planner/role-fields",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1107,6 +1159,7 @@ describe("createPlan", () => {
       const result = await plan({ name: "app", boundary: "arn:boundary" });
       expect(result.nodes[0]).toMatchObject({
         decision: "drift-replace",
+        deletes: false,
         replaceFields: [{ name: "boundary", known: true }],
       });
     });
@@ -1115,7 +1168,7 @@ describe("createPlan", () => {
   describe("output refs", () => {
     // Cast: see above.
     const defineQueue = (read?: () => Promise<{}>) =>
-      resource({ type: "test/planner/queue", provider: "test" })
+      resource({ type: "test/planner/queue", deletes: false, provider: "test" })
         .defineSchema({
           name: {
             presence: "required",
@@ -1135,7 +1188,11 @@ describe("createPlan", () => {
           delete: async () => undefined,
         });
     const Queue = defineQueue(async () => ({}));
-    const Fn = resource({ type: "test/planner/function", provider: "test" })
+    const Fn = resource({
+      type: "test/planner/function",
+      deletes: false,
+      provider: "test",
+    })
       .defineSchema({
         name: {
           presence: "required",
@@ -1305,6 +1362,7 @@ describe("createPlan", () => {
     // Cast: see above.
     const Queue = resource({
       type: "test/planner/unread-queue",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({
@@ -1335,6 +1393,7 @@ describe("createPlan", () => {
     // the queue.
     const Subscription = resource({
       type: "test/planner/unread-subscription",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Queue.type],
     })
@@ -1450,6 +1509,7 @@ describe("createPlan", () => {
       // A type with no read, whose `target` is immutable.
       const Attachment = resource({
         type: "test/planner/unread-attachment",
+        deletes: false,
         provider: "test",
       })
         .defineSchema({
@@ -1522,7 +1582,7 @@ describe("createPlan", () => {
       CreateParams: { name: string; memory: number };
       UpdateParams: { memory: number };
       ReadResult: {};
-    }>({ type: "test/planner/validated-fn", provider: "test" })
+    }>({ type: "test/planner/validated-fn", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           presence: "required",
@@ -1581,6 +1641,7 @@ describe("createPlan", () => {
       // Cast: see above.
       const Queue = resource({
         type: "test/planner/validated-queue",
+        deletes: false,
         provider: "test",
       })
         .defineSchema({
@@ -1602,6 +1663,7 @@ describe("createPlan", () => {
         });
       const Env = resource({
         type: "test/planner/validated-env",
+        deletes: false,
         provider: "test",
       })
         .defineSchema({
@@ -1658,6 +1720,7 @@ describe("createPlan", () => {
       });
       expect(events).toContainEqual({
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         resourceType: Fn.type,
@@ -1682,6 +1745,7 @@ describe("createPlan", () => {
       });
       expect(events).toContainEqual({
         level: "warn",
+        at: expect.any(String),
         event: "reconciler.read.invalid-value",
         resourceId: "fn",
         resourceType: Fn.type,
@@ -1745,7 +1809,11 @@ describe("dependency cycles", () => {
       collect: (items: string[][]) => items.flat(),
     },
   } as any;
-  const Worker = resource({ type: "test/planner/worker", provider: "test" })
+  const Worker = resource({
+    type: "test/planner/worker",
+    deletes: false,
+    provider: "test",
+  })
     .defineSchema(schema)
     .defineOperations({
       create: async () => undefined,
@@ -1803,6 +1871,7 @@ describe("dependency cycles", () => {
   it("marks a placeholder that no longer exists, as deploy creates it again without its contributions", async () => {
     const Gone = resource({
       type: "test/planner/gone-worker",
+      deletes: false,
       provider: "test",
     })
       .defineSchema(schema)
@@ -1877,6 +1946,7 @@ describe("dependency cycles", () => {
   it("names the dependents whose references a replacement breaks, for a type that takes dependents in its delete", async () => {
     const Forced = resource({
       type: "test/planner/forced-worker",
+      deletes: false,
       provider: "test",
       deleteTakesDependents: true,
     })
@@ -1941,7 +2011,12 @@ describe("dependency cycles", () => {
 });
 
 describe("createPlan with a generated physical name", () => {
-  const Queue = resource({ type: "test/planner/named", provider: "test" })
+  const Queue = resource({
+    type: "test/planner/named",
+    deletes: (deleted) =>
+      deleted.path === "/" ? `messages in ${deleted.name}` : false,
+    provider: "test",
+  })
     // Cast: a resource declared without API types constrains every schema
     // key to be a key of an `any` API schema, which no named key satisfies.
     .defineSchema({
@@ -2009,7 +2084,11 @@ describe("createPlan with a generated physical name", () => {
   });
 
   it("throws when deriveParams supplies the name", async () => {
-    const Derived = resource({ type: "test/planner/derived", provider: "test" })
+    const Derived = resource({
+      type: "test/planner/derived",
+      deletes: false,
+      provider: "test",
+    })
       // Cast: as for Queue.
       .defineSchema({
         name: {
@@ -2114,6 +2193,7 @@ describe("createPlan with a generated physical name", () => {
         id: "orders",
         decision: "replace",
         replaceOrder: "create-first",
+        deletes: `messages in ${name}`,
         params: { name: UNKNOWN_AFTER_APPLY, path: "/new/" },
       }),
       expect.objectContaining({
@@ -2127,6 +2207,7 @@ describe("createPlan with a generated physical name", () => {
   it("does not plan the delete of a dependent that blocks the delete of a resource that it replaces create-first", async () => {
     const Rule = resource({
       type: "test/planner/named-rule",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Queue.type],
     })
@@ -2225,28 +2306,37 @@ describe("createPlan with a generated physical name", () => {
       driftDetection: false,
     });
 
+    expect(plan.nodes[0]).not.toHaveProperty("deletes");
     expect(plan.nodes).toEqual([
       expect.objectContaining({ id: "orders", decision: "noop" }),
       {
         id: "old",
         type: Queue.type,
         decision: "delete-retired",
+        changes: [],
         retiredIndex: 0,
+        deletes: `messages in ${old.params.name}`,
         retiredAt: old.retiredAt,
         params: old.params,
         dependsOn: ["role"],
       },
-      expect.objectContaining({ id: "old", decision: "delete-orphan" }),
+      expect.objectContaining({
+        id: "old",
+        decision: "delete-orphan",
+        deletes: "messages in shop--prod--old-00000004",
+      }),
       expect.objectContaining({
         id: "orders",
         decision: "delete-retired",
         retiredIndex: 0,
+        deletes: `messages in ${first.params.name}`,
         params: first.params,
       }),
       expect.objectContaining({
         id: "orders",
         decision: "delete-retired",
         retiredIndex: 1,
+        deletes: `messages in ${second.params.name}`,
         params: second.params,
       }),
     ]);
@@ -2321,7 +2411,11 @@ describe("createPlan with a generated physical name", () => {
   describe("for a class with no generated name", () => {
     // The type of Queue, without a physicalName param, as for a class that
     // has lost it.
-    const Fixed = resource({ type: Queue.type, provider: "test" })
+    const Fixed = resource({
+      type: Queue.type,
+      deletes: false,
+      provider: "test",
+    })
       // Cast: as for Queue.
       .defineSchema({
         name: {
@@ -2344,6 +2438,7 @@ describe("createPlan with a generated physical name", () => {
       });
     const Rule = resource({
       type: "test/planner/fixed-rule",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: [Queue.type],
     })
@@ -2443,7 +2538,11 @@ describe("createPlan with a generated physical name", () => {
   });
 
   it("plans an update with the recorded name when a dependency has no output yet", async () => {
-    const Fn = resource({ type: "test/planner/named-fn", provider: "test" })
+    const Fn = resource({
+      type: "test/planner/named-fn",
+      deletes: false,
+      provider: "test",
+    })
       // Cast: as for Queue.
       .defineSchema({
         name: {
@@ -2504,7 +2603,11 @@ describe("createPlan with a generated physical name", () => {
 });
 
 describe("createPlan with refs that add no dependency", () => {
-  const Worker = resource({ type: "test/planner/worker", provider: "test" })
+  const Worker = resource({
+    type: "test/planner/worker",
+    deletes: false,
+    provider: "test",
+  })
     // Cast: as for Queue in "createPlan with a generated physical name".
     .defineSchema({
       name: {
@@ -2582,6 +2685,7 @@ describe("createPlan with refs that add no dependency", () => {
           id: "host",
           type: Worker.type,
           decision: "create",
+          changes: [],
           params: {
             name: UNKNOWN_AFTER_APPLY,
             path: "/",

@@ -1,0 +1,163 @@
+namespace notation.cli
+
+// packages/resource/src/resource-id.ts
+
+priv fn product(kind: str) -> (str, Vec<str>) {
+    match kind {
+        "aws/sqs/Queue" => ("sqs-queue", ["sqs-queue"]),
+        "aws/lambda/LambdaFunction" => ("lambda", ["lambda"]),
+        "aws/lambda/LambdaEventSourceMapping" => ("sqs-mapping", ["sqs-mapping"]),
+        "aws/lambda/LambdaIamRole" => ("lambda-role", ["lambda"]),
+        "aws/lambda/LambdaLogGroup" => ("lambda-log-group", ["lambda"]),
+        "aws/lambda/LambdaRolePolicy" => ("lambda-role-policy", ["lambda"]),
+        "aws/lambda/LambdaFunctionConcurrency" => ("lambda-concurrency", ["lambda"]),
+        "aws/lambda/LambdaPermission" => ("lambda-permission", ["api-permission", "eventbridge-permission", "eventbridge-pattern-permission"]),
+        "aws/apiGateway/Api" => ("api", ["api"]),
+        "aws/apiGateway/Stage" => ("api-stage", ["api"]),
+        "aws/apiGateway/Route" => ("api-route", ["api-route"]),
+        "aws/apiGateway/Authorizer" => ("api-authorizer", ["api-authorizer"]),
+        "aws/apiGateway/LambdaIntegration" => ("api-integration", ["api-integration"]),
+        "aws/eventBridge/EventBus" => ("eventbridge-bus", ["eventbridge-bus"]),
+        "aws/eventBridge/rule" => ("eventbridge-rule", ["eventbridge-rule", "eventbridge-pattern-rule"]),
+        "cloudflare/workers/WorkerScript" => ("worker", ["worker"]),
+        "cloudflare/workers/WorkerSubdomain" => ("worker-subdomain", ["worker"]),
+        "cloudflare/containers/ContainerApplication" => ("container", ["container"]),
+        "cloudflare/containers/ContainerImage" => ("container-image", ["container"]),
+        "cloudflare/workflows/Workflow" => ("workflow", ["workflow"]),
+        "cloudflare/kv/KVJsonValue" => ("kv-json", ["kv-json"]),
+        "std/fs/File" => ("file", ["worker", "lambda"]),
+        "std/fs/Zip" => ("zip", ["lambda"]),
+        "build/bundle/Bundle" => ("bundle", ["bundle"]),
+        "1password/secrets/OnePasswordSecret" => ("secret", []),
+        "infisical/secrets/InfisicalSecret" => ("secret", []),
+        _ => {
+            let parts = kind.split("/")
+            let name = parts[parts.len() - 1]
+            let chars = [c for c in name.chars()]
+            let out = ""
+            for i in 0..chars.len() {
+                if i > 0 && upper_ascii(chars[i]) && (lower_ascii(chars[i - 1])
+                    || (chars[i - 1] >= '0' && chars[i - 1] <= '9')
+                    || (upper_ascii(chars[i - 1]) && i + 1 < chars.len() && lower_ascii(chars[i + 1]))) {
+                    out.push_char(std.text.Char('-'))
+                }
+                out.push_char(chars[i])
+            }
+            (std.text.lower(out), [])
+        },
+    }
+}
+
+priv fn upper_ascii(c: std.text.Char) -> bool { c >= 'A' && c <= 'Z' }
+priv fn lower_ascii(c: std.text.Char) -> bool { c >= 'a' && c <= 'z' }
+
+priv fn qualified_id(provider: str, kind: str, id: str) -> str {
+    let parts = provider.split("/")
+    let name = if parts[0].starts_with("@") && parts.len() > 1 {
+        let short = parts[1]
+        let known: Vec<str> = ["aws", "cloudflare", "std", "build", "1password", "infisical"]
+        if parts[0] == "@notation" && known.contains(short) {
+            short.clone()
+        } else {
+            "${parts[0]}/$short"
+        }
+    } else { parts[0].clone() }
+    let (base, prefixes) = product(kind)
+    if prefixes.any({ prefix => id.starts_with("$prefix:") }) {
+        return "$name:$id"
+    }
+    "$name:$base:$id"
+}
+
+/// Removes the provider and the product. A colon in the declared ID stays.
+priv fn resource_name(id: str) -> str {
+    let parts = std.text.splitn(id, ":", 3)
+    if parts.len() == 3 { parts[2].clone() } else { id.clone() }
+}
+
+/// The version of a source's value for a qualified ID. The upgrade of the IDs
+/// can work it out from the old version, without loading the value.
+priv fn qualified_version(id: str, version: str) -> str {
+    let pair: Vec<str> = [id.clone(), version.clone()]
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(pair))))
+}
+
+priv fn mapped(ids: Map<str, str>, id: str) -> str {
+    ids.get_cloned(id) ?? id.clone()
+}
+
+@derive(Copy, Eq)
+priv enum RefNames {
+    Stored
+    Manifest
+    Mapping
+    Declaration
+}
+
+priv fn renamed_refs(value: std.json.Value, ids: Map<str, str>, sources: Vec<str>, names: RefNames) -> std.json.Value {
+    if value is .List { items } {
+        let out = [renamed_refs(items[i], ids, sources, names) for i in 0..items.len()]
+        return .List { items: out.items }
+    }
+    if !(value is .Object { .. }) { return value.clone() }
+    let fields = notation.members(value)
+    for (key, item) in entries(fields) {
+        if (key == "$$credential" || (names != .Stored && (key == "$$state" || key == "$$output")))
+            && notation.at(item, "resource").as_str() is .Some(old) {
+            let ref = notation.members(item)
+            let id = mapped(ids, old)
+            // The engine resolves qualified IDs, but the app checks the exact
+            // inputs it declared, including the inputs of nested callbacks.
+            if names == .Mapping {
+                ref.insert("declaration", notation.value(old))
+            } else if names == .Declaration && ref.remove("declaration") is .Some(original) {
+                id = original.as_str() ?? old.clone()
+            }
+            ref.insert("resource", notation.value(id))
+            if sources.contains(old) && notation.at(item, "version").as_str() is .Some(version) {
+                ref.insert("version", notation.value(qualified_version(id, version)))
+            }
+            fields.insert(key.clone(), notation.value(ref))
+        } else {
+            let nested = if names == .Manifest && key == "$$derived" { RefNames.Mapping } else { names }
+            fields.insert(key.clone(), renamed_refs(item, ids, sources, nested))
+        }
+    }
+    notation.value(fields)
+}
+
+pub fn qualify(wanted: notation.Manifest) -> notation.Manifest {
+    let ids: Map<str, str> = Map.new()
+    for r in wanted.resources {
+        if !r.declaration_id.is_empty() { return wanted.clone() }
+        let provider = if r.provider.is_empty() { "@notation/${r.kind.split("/")[0]}" } else { r.provider.clone() }
+        ids.insert(r.id.clone(), qualified_id(provider, r.kind, r.id))
+    }
+    let graph = wanted.clone()
+    graph.resources = [qualified_resource(r, ids) for r in wanted.resources]
+    for f in mut graph.functions { f.resource = mapped(ids, f.resource) }
+    graph
+}
+
+priv fn qualified_resource(resource: notation.Resource, ids: Map<str, str>) -> notation.Resource {
+    let r = resource.clone()
+    r.declaration_id = r.id.clone()
+    r.id = mapped(ids, r.id)
+    r.depends_on = [mapped(ids, id) for id in resource.depends_on]
+    if resource.fixed_dependencies is .Some(edges) {
+        r.fixed_dependencies = .Some([mapped(ids, id) for id in edges])
+    }
+    for key in resource.dependencies.keys_view() {
+        let old = r.dependencies.get_cloned(key) ?? ""
+        r.dependencies.insert(key.clone(), mapped(ids, old))
+    }
+    r.params = notation.members(renamed_refs(notation.value(r.params), ids, [], .Manifest))
+    for key in resource.collected.keys_view() {
+        let .Some(parts) = r.collected.get_cloned(key) else { continue }
+        parts.parts = [renamed_refs(item, ids, [], .Manifest) for item in parts.parts]
+        if parts.base is .Some(base) { parts.base = .Some(renamed_refs(base, ids, [], .Manifest)) }
+        if parts.together is .Some(v) { parts.together = .Some(renamed_refs(v, ids, [], .Manifest)) }
+        r.collected.insert(key.clone(), move parts)
+    }
+    r
+}

@@ -5,7 +5,7 @@ import {
   resource,
   ResourceOperationPendingError,
   type BaseResource,
-} from "@notation/resource";
+} from "./helpers/resources";
 import { clearSecretValues, recordSecretValue } from "@notation/utils";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearHeldCredentials } from "../src/credentials";
@@ -101,7 +101,7 @@ function defineResources(outside: Outside) {
     CreateParams: { name: string; Value: string };
     UpdateParams: { Value: string };
     ReadResult: {};
-  }>({ type: "test/prefetch/Secret", provider: "test" })
+  }>({ type: "test/prefetch/Secret", deletes: false, provider: "test" })
     .defineSchema({
       name: {
         propertyType: "param",
@@ -449,6 +449,7 @@ describe("prefetch", () => {
     let attempts = 0;
     const Pending = resource({
       type: "test/prefetch/Pending",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -735,7 +736,7 @@ describe("prefetch", () => {
       CreateParams: { name: string; keep: boolean };
       UpdateParams: { keep: boolean };
       ReadResult: {};
-    }>({ type: "test/prefetch/Guarded", provider: "test" })
+    }>({ type: "test/prefetch/Guarded", deletes: false, provider: "test" })
       .defineSchema({
         name: {
           propertyType: "param",
@@ -873,12 +874,14 @@ describe("prefetch", () => {
     ).toEqual([
       {
         level: "info",
+        at: expect.any(String),
         event: "reconciler.source.notice",
         resourceType: "test/prefetch/Alpha",
         message: "Waiting for the vault.",
       },
       {
         level: "info",
+        at: expect.any(String),
         event: "reconciler.source.notice",
         resourceType: "test/prefetch/Beta",
         message: "Waiting for the vault.",

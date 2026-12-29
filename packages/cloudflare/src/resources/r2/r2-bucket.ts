@@ -56,6 +56,7 @@ export type R2BucketSchema = {
 const r2Bucket = resource<R2BucketSchema>({
   type: "cloudflare/r2/R2Bucket",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const r2BucketSchema = r2Bucket.defineSchema({

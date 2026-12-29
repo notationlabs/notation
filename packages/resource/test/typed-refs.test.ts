@@ -37,7 +37,7 @@ const Bucket = resource<{
     Target?: { Kind: "queue"; Url: string } | { Kind: "topic"; Arn: string };
   };
   ReadResult: { Arn: string; Alias?: string; Size: number };
-}>({ type: "test/typed-refs/bucket", provider: "test" })
+}>({ type: "test/typed-refs/bucket", deletes: false, provider: "test" })
   .defineSchema({
     Name: {
       propertyType: "param",
@@ -79,7 +79,7 @@ const Optional = resource<{
   CreateParams: { Label?: string };
   UpdateParams: { Label?: string };
   ReadResult: { Id: string };
-}>({ type: "test/typed-refs/optional", provider: "test" })
+}>({ type: "test/typed-refs/optional", deletes: false, provider: "test" })
   .defineSchema({
     Id: {
       propertyType: "computed",

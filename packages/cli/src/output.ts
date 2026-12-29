@@ -1,59 +1,41 @@
 import {
-  createLoggerReconcilerSubscriber,
   createNdjsonEventEmitter,
   type ReconcilerEventEmitter,
 } from "@notation/core";
-import { styleText } from "node:util";
-import type { Logger } from "./logger";
 import { redirectStdoutToStderr } from "./stdio";
 
-export type OutputMode = "pretty" | "json";
+/** `json-indented` prints the same events as `json`, on more than one line. */
+export type OutputMode = "text" | "json" | "json-indented";
 
-/**
- * `--json` gives JSON and `--pretty` gives pretty output. Without either
- * flag, the output is pretty on a terminal or in CI, and JSON otherwise.
- */
-export function resolveOutputMode(
-  flags: { json?: boolean; pretty?: boolean },
-  stdout: { isTTY?: boolean } = process.stdout,
-  env: { CI?: string } = process.env,
-): OutputMode {
-  if (flags.json) return "json";
-  if (flags.pretty) return "pretty";
-  const ci = Boolean(env.CI) && env.CI !== "false" && env.CI !== "0";
-  return stdout.isTTY || ci ? "pretty" : "json";
+/** Without `--json`, `--pretty` is still accepted and has no effect. */
+export function resolveOutputMode(flags: {
+  json?: boolean;
+  pretty?: boolean;
+}): OutputMode {
+  if (!flags.json) return "text";
+  return flags.pretty ? "json-indented" : "json";
 }
 
-/**
- * In JSON mode, events go to stdout as NDJSON, and all other output moves to
- * stderr.
- */
-export function createEventRenderer(
-  mode: OutputMode,
-  logger: Logger,
-): ReconcilerEventEmitter {
-  if (mode === "json") {
-    return createNdjsonEventEmitter(redirectStdoutToStderr().write);
-  }
-  return createPrettyRenderer(logger);
-}
+export type JsonOutput = {
+  /** Prints one of the reconciler's events. */
+  emit: ReconcilerEventEmitter;
+  /** Prints an event of the CLI itself, such as `plan.finished`. */
+  print: (event: { event: string } & Record<string, unknown>) => void;
+  restore: () => void;
+};
 
-/**
- * Logs each event as one pretty line at the event's level. The colours of a
- * line follow the stream it is written to: `infoStream` for info lines and
- * stderr for warnings and errors. styleText drops the colours when that
- * stream is not a terminal or NO_COLOR is set.
- */
-export function createPrettyRenderer(
-  logger: Logger,
-  // Set it to stderr when stdout has been redirected there.
-  infoStream: NodeJS.WriteStream = process.stdout,
-): ReconcilerEventEmitter {
-  return createLoggerReconcilerSubscriber({
-    logger,
-    style: (format, text, level) =>
-      styleText(format, text, {
-        stream: level === "info" ? infoStream : process.stderr,
-      }),
-  });
+/** Prints events on stdout, and moves all other output to stderr. */
+export function createJsonOutput(
+  mode: Exclude<OutputMode, "text">,
+): JsonOutput {
+  const { write, restore } = redirectStdoutToStderr();
+  const print = (line: string) =>
+    write(
+      mode === "json" ? line : `${JSON.stringify(JSON.parse(line), null, 2)}\n`,
+    );
+  return {
+    emit: createNdjsonEventEmitter(print),
+    print: (event) => print(`${JSON.stringify({ version: 1, ...event })}\n`),
+    restore,
+  };
 }

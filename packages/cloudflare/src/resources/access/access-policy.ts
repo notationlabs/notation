@@ -169,6 +169,7 @@ export type AccessPolicySchema = {
 const accessPolicy = resource<AccessPolicySchema>({
   type: "cloudflare/access/AccessPolicy",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 // Each optional param has a `default`, so that deploy notices when someone

@@ -9,7 +9,7 @@
  * a param that forces a replace.
  */
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import { resource, ResourceNotFoundError } from "../helpers/resources";
 import { expect, it } from "vitest";
 import { clearHeldCredentials } from "../../src/credentials";
 import { createPlan } from "../../src/planner";
@@ -29,7 +29,11 @@ function createWorld({ moves = false } = {}) {
   const reads: string[] = [];
   let made = 0;
   let issued = 0;
-  const Item = resource({ type: "test/possible-drift/item", provider: "test" })
+  const Item = resource({
+    type: "test/possible-drift/item",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {
@@ -95,6 +99,7 @@ function createWorld({ moves = false } = {}) {
     } as any);
   const Token = resource<any>({
     type: "test/possible-drift/token",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({
@@ -210,6 +215,20 @@ it.each([
     expect(nodes.a).toMatchObject({ decision: "update" });
     expect(nodes.b).toMatchObject({
       decision: "drift-replace",
+      changes: [
+        {
+          field: "label",
+          before: "r1",
+          after: { $unknown: "after-apply" },
+          beforeFrom: "state",
+        },
+        {
+          field: "from",
+          before: "changed",
+          after: "constant",
+          beforeFrom: "cloud",
+        },
+      ],
       replaceFields: [{ name: "from", known: false }],
       replaceOrder: "delete-first",
       diff: {

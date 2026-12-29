@@ -111,10 +111,15 @@ priv fn check_aws_stage(
     }
     let locations = locate_stage(records, saved)?
     if !home.is_empty() { check_local(check, records, locations)? }
-    let account_id = Cloud.aws_account() catch {
-        fault => fail EngineError { message: "Notation could not ask AWS which account the credentials belong to. ${fault.message()}" },
+    // The client that makes the changes answers from the check of the login.
+    let caller = Cloud.aws_identity() catch {
+        fault => {
+            let text = fault.message()
+            if text.contains("credentials changed from account") { fail EngineError { message: move text } }
+            fail EngineError { message: "Notation could not ask AWS which account the credentials belong to. $text" }
+        },
     }
-    let target = AwsTarget { account_id, home }
+    let target = AwsTarget { account_id: caller.account.clone(), home }
     let stage = check_account(check, records, move locations, target)?
     let is_saved = saved == .Some(target.clone())
     // After a partial destroy, only foreign ARNs may remain beside a
@@ -165,7 +170,7 @@ priv fn check_account(
     let confirmed = !check.confirmed.is_empty()
     if confirmed && check.confirmed != target {
         fail TargetError {
-            message: "--confirm-target is ${check.confirmed}, but the current AWS target is $target. Notation has changed nothing.",
+            message: "--confirm-target is ${check.confirmed}, but the current AWS target is $target. Nothing was changed.",
         }
     }
     if confirmed && locations.located.any({ record => record.retired.any({ old => old.is_none() }) }) {
@@ -344,14 +349,14 @@ priv fn wrong_region(check: AwsCheck, place: Place) -> TargetError {
         return TargetError { message: "${check.deployment} uses AWS partition ${place.partition}, but AWS_REGION is ${check.home}. Use credentials and a region in ${place.partition}." }
     }
     TargetError {
-        message: "${check.deployment} is deployed to AWS account ${place.account_id} in ${place.home}, but AWS_REGION is ${check.home}. Notation has changed nothing. Set AWS_REGION to ${place.home} and run the command again.",
+        message: "${check.deployment} is deployed to AWS account ${place.account_id} in ${place.home}, but AWS_REGION is ${check.home}. Nothing was changed. Set AWS_REGION to ${place.home} and run the command again.",
     }
 }
 
 priv fn wrong_account(check: AwsCheck, place: Place, account_id: str) -> TargetError {
     let at = if place.home.is_empty() { "" } else { " in ${place.home}" }
     TargetError {
-        message: "${check.deployment} is deployed to AWS account ${place.account_id}$at, but the current AWS credentials belong to account $account_id. Notation has changed nothing. Use credentials for account ${place.account_id} and run the command again.",
+        message: "${check.deployment} is deployed to AWS account ${place.account_id}$at, but the current AWS credentials belong to account $account_id. Nothing was changed. Use credentials for account ${place.account_id} and run the command again.",
     }
 }
 

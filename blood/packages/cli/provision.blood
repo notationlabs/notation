@@ -7,20 +7,24 @@ priv fn pin_store(url: str) -> str {
 }
 
 priv fn provision(
-    wanted: notation.Manifest, state: notation.SharedState, pretty: bool,
+    wanted: notation.Manifest, state: notation.SharedState, request: Request,
 ) needs {
-    Cloud, Sources, Progress, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Cloud, Sources, Progress, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random,
 } fails { CliError, EngineError } {
     if state.name.is_empty() {
         fail .Usage("App '${wanted.app}' has no managed Worker name. Set SharedState.name to the Worker you want to deploy.")
     }
-    if pretty && state.url.is_empty() { confirm_store(state.name, true)? }
+    let _ = check_packages(wanted, ["@notation/cloudflare/resources"])?
+    let pretty = !request.json
+    if pretty && state.url.is_empty() {
+        confirm_store(request.screen, "Deploy the state store ${state.name} and enable its endpoint?")?
+    }
     if pretty {
         Progress.line("Checking state Worker '${state.name}' in Cloudflare. After an interrupted setup, allow time for an earlier upload to appear.")
     }
-    let access = managed_store(wanted, state, true)?
+    let access = managed_store(wanted, state, .Upgrade)?
     if !pretty {
-        Progress.line(notation.cloudflare.object([("url", notation.value(access.url))]).encode())
+        print_line(notation.cloudflare.object([("url", notation.value(access.url))]).encode())
         return
     }
     Progress.line("Verified state store '${state.name}' at ${access.url}.")
@@ -45,8 +49,18 @@ priv fn coordinator(name: str) -> notation.Instance needs { std.sys.Env } fails 
     notation.Instance { id: "state", kind: SCRIPT, params, outputs: Map.new() }
 }
 
+@derive(Copy, Eq)
+priv enum StoreAction {
+    /// Only looks for the store.
+    Find
+    /// Also creates it if it is missing.
+    Connect
+    /// Also publishes the coordinator of this version.
+    Upgrade
+}
+
 priv fn managed_store(
-    wanted: notation.Manifest, state: notation.SharedState, upgrade: bool,
+    wanted: notation.Manifest, state: notation.SharedState, action: StoreAction,
 ) -> StateAccess needs {
     Cloud, Sources, Progress, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
 } fails { EngineError } {
@@ -54,13 +68,15 @@ priv fn managed_store(
     let script = coordinator(state.name)?
     let identity = notation.Identity { name: state.name.clone(), owner: wanted.app.clone(), service: .Some("state-store") }
     let deployment = "${wanted.app}:${wanted.stage}"
+    let changes = new_changes()
+    defer release_changes(move changes)
     provide {
-        notation.Lock.Unused, notation.cloudflare.Client.Curl(notation.cloudflare.has_token()), Credentials.Session([], true),
+        ChangeWatch(changes), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()), Credentials.Session([], true),
     } {
-        install_store(script, identity, state, source, deployment, upgrade) catch {
+        install_store(script, identity, state, source, deployment, action) catch {
             notation.Fault.Unknown(message) | notation.Fault.NotFound(message) | notation.Fault.Exists(message) | notation.Fault.Refused(message) =>
-                fail EngineError { message: "Notation could not deploy state Worker '${state.name}'. ${Credentials.scrub(message)} ${recovery(source)}" },
-            EngineError { message, stop } => fail EngineError { message: "Notation could not set up state Worker '${state.name}'. ${Credentials.scrub(message)}", stop },
+                fail EngineError { message: "Notation could not deploy state Worker '${state.name}'. ${Credentials.scrub(message)} ${recovery(source)}", changed: has_changed(changes) },
+            EngineError { message, stop } => fail EngineError { message: "Notation could not set up state Worker '${state.name}'. ${Credentials.scrub(message)}", stop, changed: has_changed(changes) },
         }
     }
 }
@@ -111,7 +127,7 @@ priv fn check_store(
 
 priv fn install_store(
     script: notation.Instance, identity: notation.Identity, state: notation.SharedState, source: Source,
-    deployment: str, upgrade: bool,
+    deployment: str, action: StoreAction,
 ) -> StateAccess needs {
     notation.cloudflare.Client, Sources, Credentials, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env,
 } fails { EngineError, notation.Fault } {
@@ -123,6 +139,10 @@ priv fn install_store(
     let live = before.serving
     let enabled = notation.at(before.worker, "subdomain.enabled").as_bool() ?? false
     let origin = notation.cloudflare.worker_subdomain.origin(script)?
+    let upgrade = action == .Upgrade
+    if action == .Find && live.id.is_empty() {
+        return StateAccess { missing: state.name.clone(), url: "", token: notation.Secret.new("") }
+    }
     check_store(state, origin, live, enabled, upgrade)?
     let expected = identity.clone()
     let token = notation.Secret.new("")

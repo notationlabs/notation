@@ -131,7 +131,7 @@ priv fn find(
 pub fn read_api(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.aws.Client } fails { notation.Fault } {
     let id = i.text("ApiId")
     let out = api_settings("/$id")?
-    let account = notation.aws.account_id()?
+    let account = notation.aws.identity()?.account
     out.insert(
         "ExecuteApiSourceArn",
         notation.value("arn:${notation.aws.partition(notation.aws.Client.aws_region())}:execute-api:${notation.aws.Client.aws_region()}:$account:$id/*/*"),

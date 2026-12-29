@@ -27,6 +27,7 @@ export type LambdaFunctionConcurrencyDependencies = {
 const lambdaFunctionConcurrency = resource<LambdaFunctionConcurrencySchema>({
   type: "aws/lambda/LambdaFunctionConcurrency",
   provider: "@notation/aws/resources",
+  deletes: false,
   // A function replaced under the same name has no reservation, so deploy
   // deletes this resource first and creates it again after the function.
   blocksDeleteOf: [LambdaFunction.type],

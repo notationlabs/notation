@@ -56,6 +56,8 @@ Dot-path exclusion covers `.notation`, preventing state-database writes and comp
 
 Each iteration executes `once(request, wanted)` to completion before reading the next batch, guaranteeing that two deploys never overlap. Errors from `once()` are printed without stopping the watcher. Buffer overflows reported by `take_overflow()` break out of the wait loop and trigger re-evaluation just like ordinary file events.
 
+Each batch gets a heading with the time and up to three filenames. The native engine reviews the changes before applying them. If a change would lose data, the CLI prints the affected IDs and a separate `notation deploy` command, then waits for the next batch. The watcher never approves the change itself.
+
 ## Restart boundaries
 
 Whether watch continues depends on what changed and when the build failed.
@@ -74,8 +76,8 @@ Deploy routes watch commands based on the active project config and `--engine` f
 | Mode | Command behavior |
 | :--- | :--- |
 | TypeScript config with the TypeScript engine | The TypeScript CLI watches, builds and deploys |
-| TypeScript config with the Blood engine | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
-| Blood on TypeScript engine | `run_typescript()` pipes `provider_graph` output into `deploy --pretty --blood-manifest` when `--engine typescript` is set |
+| TypeScript config | `watch_typescript()` invokes the TypeScript CLI with `watch --blood-cli <self_path> --config <config>` |
+| Blood on TypeScript engine | `run_typescript()` pipes `provider_graph` output into `deploy --json --blood-manifest` when `--engine typescript` is set |
 | Native Blood stateful | Runs `once()` directly with `detect_drift` forced to `false` |
 | Native Blood stateless | Reads the destinations again on each change without opening state |
 

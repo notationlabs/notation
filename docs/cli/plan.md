@@ -1,216 +1,216 @@
 # notation plan
 
-`notation plan` compiles your project and previews every create, update, replace, delete, and credential change without modifying cloud infrastructure or state.
+`notation plan` compares your code with what is deployed, and shows what `notation deploy` would create, update, replace and delete. It doesn't change anything.
 
 ## Usage
 
-Run `notation plan` in your project root to preview `defaultStage`, or pass `--stage` to target another stage:
+Preview the changes to a stage:
 
 ```sh [Terminal]
-@pm.run("notation", "plan")
 @pm.run("notation", "plan --stage prod")
 ```
 
-During a run, `plan` compiles your project into `dist/`, evaluates the resource graph, and runs provider `read` calls for drift detection and credential sources. Unlike [`notation deploy`](./deploy.md), `plan` always compiles and checks drift.
+Here, the code of an orders app has a new queue, a longer timeout for the queue `orders`, and no longer has the queue `refunds`:
 
-`plan` reads the [state store](../core/state.md#remote-state-managed-cloudflare-store) using the URL in `notation.config.ts` and your [state token](../core/state.md#remote-state-state-token). To preview changes before the first app deploy, run `notation state deploy` once to create the store and save its URL. `plan` rejects `state: false`.
+```text [Terminal]
+Planning orders:prod
+AWS 123456789012, eu-west-1
 
-## Options
++ aws:sqs-queue:invoices
+~ aws:sqs-queue:orders
+  ························
+  - VisibilityTimeout: 30
+  + VisibilityTimeout: 60
+  ························
 
-`notation plan` accepts project, output, and override flags (see [CLI Flags](../reference/cli-flags.md) for syntax and validation rules):
+With data loss:
 
-| Flag | Purpose |
-| :--- | :--- |
-| `--config <path>` | Loads a specific config file instead of the nearest `notation.config.ts` |
-| `--stage <stage>` | Targets a specific stage instead of `defaultStage` |
-| `--json` | Emits a single `Plan` JSON object on `stdout` |
-| `--pretty` | Forces readable terminal lines |
-| `--replace <id>[@<hash>]` | Previews replacing a recorded resource with unchanged parameters |
-| `--override-loss-protection <id>` | Bypasses class-level `rejectChange` guards for a replaced resource |
-| `--credential <id>.<credential>[@<hash>]=<var>` | Previews a manual credential update using `<var>` |
-| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
+- aws:sqs-queue:refunds  and its messages
 
-Unlike `deploy`, `@<hash>` is optional on `--replace` and `--credential` during `plan`.
-
-## Output formats
-
-By default, `plan` prints human-readable lines on a TTY or in CI and switches to JSON on non-TTY streams outside CI. In `--json` mode, logs and progress events redirect to `stderr`, leaving a single `Plan` JSON object on `stdout`.
-
-Compare the same plan where the queue `sqs-queue:orders` is created and the function `lambda:create-order` is updated to use its URL:
-
-::code-group
-
-```text [pretty]
-Compiling infrastructure infra/orders.ts
-Compiling runtime modules
-Planning orders-app:prod
-
-… read lambda:create-order aws/lambda/LambdaFunction
-✓ read lambda:create-order aws/lambda/LambdaFunction
-+ create aws/sqs/Queue sqs-queue:orders
-~ update aws/lambda/LambdaFunction lambda:create-order
-
-Plan: 1 to create, 1 to update, 0 to replace, 0 to recreate, 0 to delete, 0 unchanged.
+Plan for orders:prod
+  + 1 to create
+  ~ 1 to update
+  - 1 to delete
+  · 6 unchanged
 ```
 
-```json [--json]
-{
-  "createdAt": "2026-11-16T12:00:00.000Z",
-  "nodes": [
-    {
-      "id": "sqs-queue:orders",
-      "type": "aws/sqs/Queue",
-      "decision": "create",
-      "params": { "QueueName": { "$unknown": "after-apply" }, "VisibilityTimeout": 30 },
-      "dependsOn": []
-    },
-    {
-      "id": "lambda:create-order",
-      "type": "aws/lambda/LambdaFunction",
-      "decision": "update",
-      "instanceHash": "9e04b7d1",
-      "diff": { "added": { "Environment": { "Variables": { "ORDER_QUEUE_URL": { "$unknown": "after-apply" } } } }, "deleted": {}, "updated": {} },
-      "params": { "FunctionName": "orders-app--prod--create-order-a1b2c3d4" },
-      "dependsOn": ["sqs-queue:orders"]
-    }
-  ]
-}
-```
-
-::
-
-To pipe the output to a tool such as `jq`, run the CLI directly, because `npm run` adds its own lines to `stdout`:
-
-```sh [Terminal]
-./node_modules/.bin/notation plan --stage prod --json | jq '.nodes[] | {id, decision}'
-```
-
-## Reading plan output
-
-Pretty output prefixes each changed resource line with a decision symbol and omits unchanged `noop` nodes:
+The first lines name the stage and the account that Notation is logged in to. Each row after that is a resource that would change:
 
 | Symbol | Meaning |
 | :--- | :--- |
-| `+` | Creates a missing resource |
-| `~` | Updates a resource, applies drift updates, or rotates or passes credentials |
-| `+/-` | Replaces a resource create-first |
-| `-/+` | Replaces a resource delete-first |
-| `±` | Recreates a resource deleted outside Notation |
-| `-` | Deletes an orphan or retired instance |
-| `!` | Leaves an orphan in place, because its class, or that of an orphan that depends on it, is not available |
+| `+` | Deploy creates the resource |
+| `~` | Deploy updates the resource |
+| `±` | Deploy replaces the resource with a new copy |
+| `-` | Deploy deletes the resource |
+| `!` | Deploy leaves the resource in place, because Notation can't load its class |
 
-When a kept resource mints or receives credentials without other changes, `plan` prints `~ rotate` or `~ pass`.
+Changes that delete data come last, under `With data loss:`.
 
-## Unknown post-apply values
+A resource ID starts with the provider and the product, so you can tell the resources of different providers apart. In `aws:sqs-queue:orders`, `orders` is the name in your code.
 
-After an [interrupted delete](../core/recovery.md#interrupted-deletes), a resource can still have a record even though the provider deleted it. Plan treats its provider-assigned ID and computed outputs as unknown for direct readers. A dependent replacement can therefore be conditional. References to the previous state also stay unknown until deploy checks the resource.
+## Options
 
-Values determined only during `notation deploy` – such as generated physical names, outputs of uncreated or replaced dependencies, and rotated credentials – appear in `params` and `diff` as `{ "$unknown": "after-apply" }`.
+| Flag | Purpose |
+| :--- | :--- |
+| `--stage <stage>` | Uses a specific stage instead of `defaultStage` |
+| `--config <path>` | Loads a specific config file instead of the nearest `notation.config.ts` |
+| `--json` | Prints one JSON event on each line |
+| `--replace <id>[@<hash>]` | Previews replacing a resource whose code hasn't changed |
+| `--override-loss-protection <id>` | Allows a replace that the resource's class refuses |
+| `--credential <id>.<credential>[@<hash>]=<var>` | Previews passing a credential from the environment variable `<var>` |
+| `--confirm-target <account>/<region>` | Confirms where AWS resources are when the state doesn't say it (see [Account and region of a stage](../providers/aws/overview.md#account-and-region-of-a-stage)) |
 
-When a replacement-forcing field is unknown before apply, pretty mode warns that replacement is conditional:
+[CLI Flags](../reference/cli-flags.md) has the exact syntax of `--replace`, `--override-loss-protection` and `--credential`.
 
-```text [pretty]
--/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
-    EventBusName unknown, may force replacement
+## Before the first deploy
+
+You can run `plan` before the [state store](../core/state.md#remote-state-managed-cloudflare-store) exists. Every resource is then new:
+
+```text [Terminal]
+Planning orders:prod
+AWS 123456789012, eu-west-1
+
+The state store orders-state doesn't exist yet.
+Deploy will create it.
+
++ aws:sqs-queue:orders
 ```
 
-A resource can also have drift in such a field while its other changes are unknown before apply. Deploy then replaces the resource only if those values turn out not to change, and updates it if they do:
+`plan` never creates the store. If it can't find out whether the store exists, for example because the network is down, it stops with an error.
 
-```text [pretty]
--/+ drift-replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
-    EventBusName changed outside notation, may force replacement
+`plan` doesn't work with `state: false`.
+
+## Reading a change
+
+The lines below a row show each field that changes, with its old value after `-` and its new value after `+`.
+
+**Values that aren't known yet.** Some values only exist after deploy, such as the URL of a queue that doesn't exist yet:
+
+```text [Terminal]
+~ aws:lambda:create-order
+  ·····························································
+  + Environment.Variables.ORDER_QUEUE_URL: (known after deploy)
+  ·····························································
 ```
 
-If an earlier deploy stopped during a create, the resource may or may not exist. When a replacement-forcing field may have changed since then, deploy replaces the resource only if it finds it and the field differs from what it finds. A value that is unknown before apply can turn out the same, and then deploy keeps the resource:
+**After an interrupted delete.** A resource can still have a record even though the provider deleted it (see [Interrupted deletes](../core/recovery.md#interrupted-deletes)). `plan` shows its ID from the provider and its other computed outputs as not known yet to the resources that use them. A replace of one of those resources can therefore be uncertain until deploy checks the resource.
 
-```text [pretty]
--/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
-    Name may force replacement
-    recovers a create that an earlier deploy did not finish. If that create made the resource, deploy replaces it only when the fields above differ from what deploy finds
+**Secrets.** Notation shows that a secret changes, but not its value:
+
+```text [Terminal]
+~ cloudflare:worker:orders
+  ······································
+  SecretBindings.API_KEY: secret changed
+  ······································
 ```
 
-## Replacement previews
+**Drift.** A resource drifts when someone changes it outside Notation. `plan` reads each resource from the provider to find this out, and deploy sets the value back to the one in your code:
 
-For a definite replacement, plan can load [credential values](../core/secrets.md#credentials-for-replacements) even if the revision has not changed. This includes credentials for dependents that must be recreated. A possible replacement alone does not trigger that check.
-
-`plan` shows whether each replacement runs `create-first` (`+/- ... (create, then delete)`) or `delete-first` (`-/+ ... (delete, then create)`), along with any retired instances (`delete-retired`) and cascaded dependent replacements.
-
-This pretty output shows retired instance cleanup, a `delete-first` replacement, and a cascaded dependent replacement:
-
-```text [pretty]
-- delete-retired aws/eventBridge/EventBus eventbridge-bus:orders
-    the instance that a replace retired at 2026-11-13T00:00:00.000Z, deleted before the resource is replaced
--/+ replace aws/eventBridge/EventBus eventbridge-bus:orders (delete, then create)
-    Name forces replacement
--/+ replace aws/eventBridge/rule eventbridge-pattern-rule:orders (delete, then create)
-    deleted before eventbridge-bus:orders is replaced
+```text [Terminal]
+~ aws:sqs-queue:orders
+  ········································
+  Drift: changed outside Notation
+  ········································
+  - VisibilityTimeout: 5  # in AWS
+  + VisibilityTimeout: 60  # in your code
+  ········································
 ```
 
-## Dependency cycles
+If the resource was deleted outside Notation, its row is `+` with `deleted outside Notation`.
 
-When resources form a dependency cycle, `plan` marks placeholder members created first without cross-cycle contributions:
+## Reading a replace
 
-```text [pretty]
-+ create aws/lambda/LambdaFunction lambda:create-order
-    created first without the contributions that refer to order-events, the other members of its cycle
+Some fields can't change on an existing resource, so deploy has to replace the resource. The field that causes the replace says `forces replacement`, and the last line says what happens to the old copy:
+
+```text [Terminal]
+With data loss:
+
+± aws:sqs-queue:invoices
+  ······························································
+  - FifoQueue: false
+  + FifoQueue: true  # forces replacement
+  ······························································
+  Creates a new queue, then deletes the old one and its messages
+  ······························································
 ```
 
-If no cycle member can act as a placeholder, `plan` fails with `ResourceCycleError`.
+Other resources need the old copy to be deleted before the new one is created, for example because both would have the same name. The last line then says so, and the resource doesn't exist for a short time while you deploy.
 
-## Forced replacements
+A value that isn't known yet `may force replacement`. Deploy replaces the resource only if the value turns out to be different.
 
-Pass `--replace <id>` to preview replacing a recorded resource with unchanged parameters.
+A replace can affect other resources. They can have these notes:
 
-Add `--override-loss-protection <id>` if the resource class sets `rejectChange`:
+| Note | Meaning |
+| :--- | :--- |
+| `Deleted first, because <id> is replaced` | The provider doesn't delete `<id>` while this resource uses it, so deploy replaces both |
+| `Only replaced if <id> is replaced` | The same, but it depends on a value that isn't known yet |
+| `Not usable from <id> until deploy has updated them` | `<id>` refers to the old copy until deploy reaches it |
+| `left by a replace at <time>` | An old copy that an earlier deploy hasn't deleted yet |
+
+For a replace that is certain, `plan` can load [credential values](../core/secrets.md#credentials-for-replacements) even if the revision hasn't changed. This includes the credentials of the resources that deploy has to create again. A replace that only may happen doesn't load them.
+
+## Replacing a resource yourself
+
+Pass `--replace` to preview a new copy of a resource whose code hasn't changed:
 
 ```sh [Terminal]
-@pm.run("notation", "plan --stage prod --replace lambda:orders:role --override-loss-protection lambda:orders:role")
+@pm.run("notation", "plan --stage prod --replace aws:sqs-queue:orders")
 ```
 
-When any override flag is passed, `plan` prints a ready-to-run `notation deploy` command with the resolved `@<instanceHash>` values:
+`plan` then prints the deploy command to run. The command has a hash of the copy that you saw in the plan, so deploy can't replace a different copy by mistake:
 
-```text [pretty]
-+/- replace aws/lambda/LambdaIamRole lambda:orders:role (create, then delete)
-    replaced by --replace
-~ update aws/lambda/LambdaFunction lambda:orders
-
-Plan: 0 to create, 1 to update, 1 to replace, 0 to recreate, 0 to delete, 0 unchanged.
-
-To deploy this plan:
-  notation deploy --stage prod --replace lambda:orders:role@3c1f9a02 --override-loss-protection lambda:orders:role
+```text [Terminal]
+To deploy this plan, run:
+  notation deploy --stage prod --replace aws:sqs-queue:orders@3c1f9a02
 ```
 
-`plan` rejects `--replace` when the resource is missing from code or state, has an unfinished create, or is a credential source.
+Some classes refuse a change that loses data. Add `--override-loss-protection <id>` to allow it for a resource that you replace.
 
-## Manual credentials
+`--replace` doesn't work for a resource that isn't in both your code and the state, for one whose create didn't finish, or for a credential source.
 
-Notation never persists raw secrets in state. When a new, replaced, or updated consumer needs a non-rotatable credential, `plan` fails with `UnobtainableCredentialError` and prints `--credential` and `--replace` commands.
+## Credentials that Notation can't get again
 
-Pass `--credential <id>.<credential>=<VARIABLE>` to preview downstream diffs before exporting the secret or looking up `@<hash>`:
+Notation doesn't save secrets in state. If a new resource needs a credential that the provider only shows once, `plan` stops with an error that explains your options. Pass the credential in an environment variable to preview the plan. The variable doesn't have to be set yet:
 
 ```sh [Terminal]
 @pm.run("notation", "plan --stage prod --credential webhook-app.signingSecret=WEBHOOK_APP_SIGNING_SECRET")
 ```
 
-During `plan`, `@<hash>` is optional and the environment variable need not be set, and `plan` prints the resolved `notation deploy` command with `@<instanceHash>`.
+## Creates that didn't finish
 
-## Credential source warnings
+If an earlier deploy stopped while it created a resource, the resource may or may not exist. The next deploy looks for it and continues:
 
-`plan` reads each credential source with known parameters and surfaces any warnings with `!` in pretty mode or on `stderr` in `--json` mode:
-
-```text [stderr]
-! stripe-key example/EnvSecret STRIPE_KEY is not set.
+```text [Terminal]
++ aws:sqs-queue:orders  continues a create that didn't finish
 ```
 
-## Unfinished creates
+## Dependency cycles
 
-If a previous deploy crashed mid-create, `plan` skips drift detection, preserves any generated physical name, and flags the node for recovery:
+Two resources can need each other. Deploy creates one of them without its links, and adds the links after the other exists:
 
-```text [pretty]
-+ create aws/sqs/Queue sqs-queue:orders
-    recovers a create that an earlier deploy did not finish
+```text [Terminal]
++ aws:lambda:create-order  created without its links to aws:sqs-queue:orders, and then updated with them
+```
+
+If that isn't possible for any resource in the cycle, `plan` stops with a `ResourceCycleError`.
+
+## JSON output
+
+With `--json`, `plan` prints a `plan.resource` event for each resource, including the ones that don't change, and then `plan.finished`:
+
+```json [stdout (NDJSON)]
+{"version":1,"event":"plan.resource","id":"aws:sqs-queue:orders","type":"aws/sqs/Queue","decision":"update","changes":[{"field":"VisibilityTimeout","before":30,"after":60,"beforeFrom":"state"}],"dependsOn":[]}
+{"version":1,"event":"plan.finished","status":"ok","createdAt":"2026-12-01T12:00:00.000Z","counts":{"update":1}}
+```
+
+If `plan` fails, the last event is still `plan.finished`, with `"status": "failed"` and the error. If the state store doesn't exist yet, the event has its name in `missingStore`. [Plan Schema](../reference/plan-schema.md) describes every field.
+
+List the resources that change:
+
+```sh [Terminal]
+./node_modules/.bin/notation plan --stage prod --json | jq -r 'select(.event == "plan.resource" and .decision != "noop") | "\(.decision) \(.id)"'
 ```
 
 ## Exit codes
 
-`notation plan` exits with `0` whenever planning succeeds, even when changes are pending. It exits with `1` on compilation errors, validation errors, `ResourceCycleError`, `UnobtainableCredentialError`, or unexpected provider `read` errors.
+`plan` exits with `0` when it succeeds, also if there are changes to deploy. It exits with `2` for any error, because `plan` never changes anything. See [Exit codes](./overview.md#exit-codes).

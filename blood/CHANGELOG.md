@@ -4,21 +4,53 @@
 
 ### Upgrading from v0.40.0
 
-**If you share state, pause CI and watchers first.** Let deploys and destroys finish in every stage on the coordinator. Even a live plan with the new CLI requires the updated Worker.
+This release renames the resource IDs in the state. The first deploy or destroy of a stage does the rename, without changing or replacing a cloud resource. `plan` and `status` leave the state as it is. After the rename, v0.40.0 refuses to work with that stage, and you can't go back.
 
-1. [Update the commands and the project](docs/cli/overview.md#install) on every machine. Run the installer for the new Git tag. Set the same tag for `notation` in `package.blood`, run `blood pkg lock` and commit `package.blood` and `package.lock`. If you use the TypeScript CLI, update it and the framework packages to match. If you copy the binary, keep its matching `notation-coordinator.mjs` beside it.
-2. Keep the app, stage, resource IDs, secret destinations and `NOTATION_TRACK_KEY` unchanged. Apply the [queue migration](#cloudflare-queues) below if needed.
-3. Follow the instructions for your store before restarting jobs.
+The v0.40.0 error names a record called `Notation state v2 (upgrade the CLI)`. The TypeScript CLI also tells you to destroy the stack. **Don't destroy it.** Upgrade the CLI on that machine.
 
-| Store | What to do |
-| --- | --- |
-| Shared | Keep the Worker, namespace, URL and original single-line token. Run [`notation state deploy --live`](docs/cli/state-deploy.md#upgrade-the-runtime) once for a managed store. For an external store, ask its operator to update the coordinator in place. Run `notation plan --live` for each stage. |
-| Local SQLite | Keep `.notation/workflows.db` or your existing `NOTATION_DATABASE_PATH`. Run `notation plan --live`. No store upgrade is needed. |
-| Stateless | Keep the same Worker identity and generated credentials. Check the serving version and bindings, then run `notation deploy --live` with one writer. There is no plan or destroy. |
+**If you share state, upgrade every machine and CI job together.**
+
+1. Pause CI and stop watchers. Let deploys and destroys finish in every stage that shares the store.
+2. [Update the commands and the project](docs/cli/overview.md#install) on every machine. Run the installer for the new Git tag. Set the same tag for `notation` in `package.blood`, run `blood pkg lock` and commit `package.blood` and `package.lock`. If you use the TypeScript CLI, update it and the framework packages to match. If you copy the binary, keep its matching `notation-coordinator.mjs` beside it.
+3. Keep the app name, stage, secret destinations, `NOTATION_TRACK_KEY` and the IDs in your code unchanged. Apply the [queue migration](#cloudflare-queues) below if it applies to you. If you have your own TypeScript resource classes, set [`deletes`](#deletes-need-approval) on each of them.
+4. Follow the instructions for your store.
+5. Run `notation plan --live` for each stage. If it asks for `--confirm-target`, see [AWS account and region](#aws-account-and-region).
+6. Deploy each stage.
+7. [Update your scripts and CI jobs](#commands-scripts-and-ci), then start them again.
+
+| Store        | What to do                                                                                                                                                                                                                                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Shared       | Keep the Worker, namespace, URL and original token. The token must be a single line. Run [`notation state deploy --live`](docs/cli/state-deploy.md#upgrade-the-runtime) once for a managed store. For an external store, ask its operator to update the coordinator in place. Do this before the first plan. |
+| Local SQLite | Keep `.notation/workflows.db` or your existing `NOTATION_DATABASE_PATH`. No store upgrade is needed.                                                                                                                                                                                                         |
+| Stateless    | Keep the same Worker identity and generated credentials. Check the serving version and bindings, then run `notation deploy --live` with one writer. There is no plan or destroy.                                                                                                                             |
+
+A new CLI refuses the v0.40.0 coordinator. Until a stage has had its first deploy with this release, a v0.40.0 TypeScript CLI can still change it, without the new checks. The v0.40.0 Blood engine can only plan such a stage. Running `state deploy` from a v0.40.0 checkout puts the old coordinator back for every stage.
 
 Changing stores does not move records. If you select shared state and only your local database has records for the stage, the CLI stops. [Keep using that database](docs/core/state.md#before-sharing-a-stage) to keep the resources. If both stores have records, the CLI warns and uses the shared store.
 
-The old Blood engine can plan against the new coordinator but cannot deploy or destroy. The old TypeScript engine can still write without the new checks. Running the old state command can downgrade the coordinator for all stages.
+### Resource IDs
+
+Every resource ID now starts with its provider and product. `sqs-queue:orders` is now `aws:sqs-queue:orders`, and a KV namespace that you declare with the ID `orders` is `cloudflare:kv-namespace:orders`. Use the full IDs with `--replace`, `--credential` and `--override-loss-protection`, and in scripts that read JSON output.
+
+### Deletes need approval
+
+`deploy` lists the data that it would delete, such as the messages in a queue, and asks before it goes on. `destroy` asks before it deletes anything. If Notation can't ask, such as in CI or when a coding agent runs it, it changes nothing, exits with code 3 and prints the command that approves the list. `watch` never deletes data.
+
+Each TypeScript resource class of your own has to set `deletes`, to the name of the data that a delete loses or to `false`.
+
+### AWS account and region
+
+Notation now saves the AWS account and region of a stage. `plan`, `deploy` and `destroy` stop before they read or change a resource if `AWS_REGION` or your credentials point to another place.
+
+A stage from v0.40.0 gets its account and region from the ARNs in its state. If that is not enough, check where the resource is and pass `--confirm-target <account>/<region>`. If v0.40.0 deployed a stage in several regions, run `destroy` in each account and region that the CLI lists.
+
+### Commands, scripts and CI
+
+- Output is text unless you pass `--json`, also through a pipe. `plan --json` prints one event on each line.
+- The exit code is 0 if the command worked, 1 if it failed and may have changed something, 2 if it stopped before it changed anything and 3 if it needs approval.
+- A job that runs `destroy`, or a deploy that deletes data, needs `--yes`, or `--approve <code>` for one particular list.
+- `plan`, `deploy` and `destroy` check the login of each provider before they make a change.
+- [`notation status`](docs/cli/status.md) lists what is deployed.
 
 ### Cloudflare queues
 

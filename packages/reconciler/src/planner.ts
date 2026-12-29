@@ -3,6 +3,8 @@ import {
   assertRequiredOutputs,
   containsUnknownAfterApply,
   diffParams,
+  paramChanges,
+  displayParams,
   fillPhysicalNames,
   findCredentialMarkers,
   isCredentialMarker,
@@ -13,9 +15,11 @@ import {
   type BaseResource,
   type CredentialMarker,
   type RecordedOutputs,
+  type ResourceType,
 } from "@notation/resource";
 import {
   isCreatingRecord,
+  publicUrlsById,
   type StateBackend,
   type StateNode,
 } from "@notation/state";
@@ -53,10 +57,13 @@ import {
   assertChangeAllowed,
   assertOrphanDeleteAllowed,
   decideAction,
+  copyLoss,
+  deletionLoss,
   decideRecovery,
   getDependencyIds,
   keepsResource,
   mergeDiffs,
+  mergeChanges,
   paramsWithoutChange,
   recordedEdges,
   retiredEdges,
@@ -67,7 +74,11 @@ import {
   type ResourceAction,
   UNKNOWN_AFTER_APPLY,
 } from "./plan";
-import { workflowRegistry, type ResourceRegistry } from "./resource-registry";
+import {
+  resolveRecordClass,
+  workflowRegistry,
+  type ResourceRegistry,
+} from "./resource-registry";
 import {
   assertNamesNotSupplied,
   recordedNames,
@@ -100,6 +111,7 @@ import {
   type UnobtainableCredential,
 } from "./unobtainable-credential";
 import { assertSameType } from "./resource-type";
+import { messageScrubber, scrubFailure } from "./sensitive";
 import { createStepRunner, runOperation } from "./step-runner";
 
 /**
@@ -118,6 +130,8 @@ export function assertOutputsRecoverable(
     "The resource's type has no read, so deploy can't fill them in. Remove the resource from the code, deploy, then add it back, so that it is created again.",
   );
 }
+
+type WorkingNode = PlanNode & { params: Record<string, unknown> };
 
 export type CreatePlanOptions = {
   resources: BaseResource[];
@@ -147,40 +161,49 @@ export type CreatePlanOptions = {
   executionId?: string;
 };
 
-export async function createPlan({
-  resources,
-  state,
-  aws,
-  confirmTarget,
-  driftDetection,
-  emit,
-  maxOperationAttempts,
-  registry,
-  overrides,
-  deploymentId,
-  app,
-  stage,
-  executionId = randomUUID(),
-}: CreatePlanOptions): Promise<Plan> {
-  const resourceById = new Map(
-    resources.map((resource) => [resource.id, resource]),
-  );
-  const emitStep = toEmitStep(emit);
-  const nodes: PlanNode[] = [];
-  assertDependenciesPresent(resources);
-
-  const stateNodes = await state.values();
+export async function createPlan(options: CreatePlanOptions): Promise<Plan> {
+  const { resources, state, aws, confirmTarget, app, stage } = options;
+  const records = await state.values();
   await checkAwsStage(
     {
-      deploymentId: deploymentId ?? `${app}:${stage}`,
+      deploymentId: options.deploymentId ?? `${app}:${stage}`,
       resources,
-      records: stateNodes,
+      records,
       state,
       aws,
       confirmTarget,
     },
     "plan",
   );
+  return planRecords(options, records);
+}
+
+/** Plans against one snapshot of the records. The caller checks the target. */
+export async function planRecords(
+  {
+    resources,
+    driftDetection,
+    emit,
+    maxOperationAttempts,
+    registry,
+    overrides,
+    deploymentId,
+    app,
+    stage,
+    executionId = randomUUID(),
+  }: Omit<CreatePlanOptions, "state" | "aws" | "confirmTarget">,
+  stateNodes: StateNode[],
+): Promise<Plan> {
+  const resourceById = new Map(
+    resources.map((resource) => [resource.id, resource]),
+  );
+  const emitStep = toEmitStep(emit);
+  const nodes: WorkingNode[] = [];
+  assertDependenciesPresent(resources);
+
+  // Use one snapshot throughout the plan, including during an ID upgrade.
+  const stateById = new Map(stateNodes.map((node) => [node.id, node]));
+  const state = { get: async (id: string) => stateById.get(id) };
   if (overrides) {
     if (deploymentId === undefined) {
       throw new Error("createPlan needs deploymentId to plan --replace.");
@@ -227,7 +250,6 @@ export async function createPlan({
   const retiredEdgesById = new Map(
     stateNodes.map((node) => [node.id, retiredEdges(node)]),
   );
-  const stateById = new Map(stateNodes.map((node) => [node.id, node]));
   const classes = workflowRegistry({ resources, registry });
   const units = orderDeployUnits(resources);
   // Loads the outputs of each unit from state, and checks each cycle as
@@ -262,7 +284,7 @@ export async function createPlan({
   // As deploy does in `reconcileSource`: plan reads every source.
   const planSource = async (
     source: BaseCredentialSource,
-  ): Promise<PlanNode> => {
+  ): Promise<WorkingNode> => {
     const { stateNode, params } = await planKnownParams(
       source,
       state,
@@ -282,12 +304,28 @@ export async function createPlan({
       // the version of the credential.
       source.setOutput(null as any);
       if (!record) return { ...node, decision: "create" };
-      const { diff } = diffParams(source.schema, record.params, params, {
-        canUpdate: true,
-      });
-      return { ...node, decision: "update", diff };
+      const { diff, changed } = diffParams(
+        source.schema,
+        record.params,
+        params,
+        {
+          canUpdate: true,
+        },
+      );
+      return {
+        ...node,
+        decision: "update",
+        diff,
+        changes: paramChanges(
+          source.schema,
+          record.params,
+          params,
+          changed,
+          "state",
+        ),
+      };
     }
-    const { decision, output, diff } = await runOperation(
+    const { decision, output, diff, changes } = await runOperation(
       readAndDecideSource(
         createStepRunner(),
         () => emitStep,
@@ -302,9 +340,14 @@ export async function createPlan({
         }),
         record,
       ),
-    );
+    ).catch((error) => {
+      throw scrubFailure(
+        error,
+        messageScrubber(source.schema, params, record?.output),
+      );
+    });
     source.setOutput(output);
-    return { ...node, decision, ...(diff ? { diff } : {}) };
+    return { ...node, decision, ...(diff ? { diff, changes } : {}) };
   };
 
   const lostCredentials = new Map<string, CredentialMarker[]>();
@@ -312,7 +355,7 @@ export async function createPlan({
     resource: BaseResource,
     cycle: DeployUnit | undefined,
     detectDrift = driftDetection,
-  ): Promise<PlanNode> => {
+  ): Promise<WorkingNode> => {
     if (isCredentialSource(resource)) return planSource(resource);
     const known = await planKnownParams(
       resource,
@@ -361,11 +404,22 @@ export async function createPlan({
         driftDetection: replaceOverride ? false : detectDrift,
         resource,
         resourceParams: unchangedParams ?? params,
+        recentUpdates: stateNode?.recentUpdates,
         persistedOutput: stateNode?.output,
         emit: emitStep,
         maxOperationAttempts,
       }),
-    );
+    ).catch((error) => {
+      throw scrubFailure(
+        error,
+        messageScrubber(
+          resource.schema,
+          params,
+          stateNode?.params,
+          stateNode?.output,
+        ),
+      );
+    });
     const replacesPlaceholder =
       updatesPlaceholder && !keepsResource(detected.decision);
     let action: ResourceAction = detected;
@@ -560,6 +614,8 @@ export async function createPlan({
         stateNode.params,
         params,
         { replace: true },
+        undefined,
+        resource.schema,
       );
     }
     const placeholder =
@@ -572,7 +628,10 @@ export async function createPlan({
       id: resource.id,
       type: resource.type,
       decision,
-      ...("diff" in action && !cascadeOnly ? { diff: action.diff } : {}),
+      ...(detected.ignoredDrift ? { ignoredDrift: detected.ignoredDrift } : {}),
+      ...("diff" in action && !cascadeOnly
+        ? { diff: action.diff, changes: action.changes }
+        : {}),
       ...(replaceFields ? { replaceFields } : {}),
       ...(replaced ? { replaceOrder: order } : {}),
       ...(replacedDependency ? { replacedDependency } : {}),
@@ -639,8 +698,10 @@ export async function createPlan({
             ...(keeps ? first : again),
             params: again.params,
             diff: mergeDiffs(first.diff, again.diff),
+            changes: mergeChanges(first.changes, again.changes),
           }
         : again),
+      ...(first.ignoredDrift ? { ignoredDrift: first.ignoredDrift } : {}),
       ...(rotates.length > 0 ? { rotates } : {}),
     });
   };
@@ -714,6 +775,9 @@ export async function createPlan({
     const shown = first.replaceFields ?? [];
     nodeById.set(id, {
       ...first,
+      ...(first.decision === "create" || first.decision === "drift-recreate"
+        ? { deletes: deletionLoss(classes.get(resource.type), first.params) }
+        : {}),
       decision: first.decision === "drift-replace" ? first.decision : "replace",
       replaceOrder: first.replaceOrder ?? replaceOrder(resource, false),
       replaceFields: [
@@ -743,8 +807,8 @@ export async function createPlan({
   // new value earlier in the deploy. Plan holds no value, as deploy holds
   // none for a credential made in an earlier deploy.
   const planLateRotations = async (
-    node: PlanNode,
-    nodeById: Map<string, PlanNode>,
+    node: WorkingNode,
+    nodeById: Map<string, WorkingNode>,
   ) => {
     const lost =
       node.decision === "drift-update"
@@ -832,7 +896,7 @@ export async function createPlan({
   for (const unit of units) {
     for (const member of unit.members) unitOf.set(member, unit);
   }
-  const nodeById = new Map<string, PlanNode>();
+  const nodeById = new Map<string, WorkingNode>();
   // A placeholder is first planned with the outputs of the other members in
   // state. When deploy changes a member, it updates the placeholder with the
   // new outputs, so the placeholder is planned again, before the resources
@@ -863,9 +927,13 @@ export async function createPlan({
           .every((name) => containsUnknownAfterApply(again.params[name])));
     nodeById.set(placeholder.id, {
       ...again,
+      ...(mayDisappear && first.ignoredDrift
+        ? { ignoredDrift: first.ignoredDrift }
+        : {}),
       ...(drifted && mayDisappear
         ? {
             decision: "drift-update",
+            changes: mergeChanges(first.changes, again.changes),
             diff: again.diff ? mergeDiffs(first.diff!, again.diff) : first.diff,
           }
         : {}),
@@ -969,11 +1037,55 @@ export async function createPlan({
     }
   }
 
-  return { createdAt: new Date().toISOString(), nodes };
+  // Repairs and credential rotations still need the original params. Hide
+  // them only after the last decision, including for retired instances.
+  const urls = publicUrlsById(stateNodes);
+  return {
+    createdAt: new Date().toISOString(),
+    ...(Object.keys(urls).length ? { urls } : {}),
+    nodes: nodes.map(({ params, ...node }) => {
+      const schema =
+        resourceById.get(node.id)?.schema ??
+        classes.get(node.type as ResourceType)?.schema;
+      const record = stateById.get(node.id);
+      const live = resourceById.get(node.id);
+      const Resource = record
+        ? resolveRecordClass(classes, record)
+        : classes.get(node.type as ResourceType);
+      const replaces =
+        node.decision === "replace" || node.decision === "drift-replace";
+      const removes =
+        replaces ||
+        node.decision === "delete-retired" ||
+        node.decision === "delete-orphan";
+      // `params` are those of the new copy in a replace, and otherwise those
+      // of the copy that deploy deletes.
+      const loss = () => {
+        if (!record) return deletionLoss(Resource, params);
+        const retired =
+          node.retiredIndex === undefined
+            ? undefined
+            : record.retired?.[node.retiredIndex];
+        return copyLoss(Resource, record, retired);
+      };
+      const group = live ? live.group : record?.group;
+      const fields = Object.keys(schema ?? {});
+      const order = (field: string) => fields.indexOf(field.split(".")[0]!);
+      return {
+        ...node,
+        ...(removes && node.deletes === undefined ? { deletes: loss() } : {}),
+        ...(group ? { group: { type: group.type, id: group.id } } : {}),
+        changes: (node.changes ?? []).sort(
+          (a, b) => order(a.field) - order(b.field),
+        ),
+        ...(schema ? { params: displayParams(schema, params) } : {}),
+      };
+    }),
+  };
 }
 
 /** A `delete-retired` node for each retired instance that `node` lists. */
-function retiredNodes(node: StateNode | undefined): PlanNode[] {
+function retiredNodes(node: StateNode | undefined): WorkingNode[] {
   return (node?.retired ?? []).map((instance, index) => ({
     id: node!.id,
     type: node!.type,

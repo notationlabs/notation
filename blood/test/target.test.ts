@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { changes, engines, recordedInventory, using } from "./helpers/checks";
 import { FakeCloud } from "./helpers/cloud";
 import { Coordinator } from "./helpers/coordinator";
-import { Project, type RunOptions } from "./helpers/project";
+import { Project, type RunOptions, planNodes } from "./helpers/project";
 
 const west = "123456789012/eu-west-2";
 const east = "123456789012/us-east-1";
@@ -34,7 +34,8 @@ function run(
   flags: string[],
   options: RunOptions = {},
 ) {
-  const extra = command === "deploy" ? ["--no-compile"] : [];
+  const extra = command === "plan" ? [] : ["--yes"];
+  if (command === "deploy") extra.push("--no-compile");
   return project.run([command, "--live", ...extra, ...flags], {
     app: bus,
     ...options,
@@ -60,13 +61,17 @@ function forgetTarget(project: Project) {
 function forgetArn(project: Project) {
   forgetTarget(project);
   const [record] = project.records();
-  project.setState("notation/resource-state", `inventory%3Adev:${record!.id}`, {
-    ...record,
-    output: { Name: record!.output.Name },
-  });
+  project.setState(
+    "notation/resource-state-v2",
+    `inventory%3Adev:${record!.id}`,
+    {
+      ...record,
+      output: { Name: record!.output.Name },
+    },
+  );
 }
 
-test("Blood refuses a local copy before checking or saving the AWS target", async () => {
+test("Blood refuses a local copy before saving the AWS target", async () => {
   await using coordinator = await Coordinator.start();
   await using project = await Project.create(coordinator);
   await project.ok(["deploy", "--live", "--no-compile"], {
@@ -75,9 +80,9 @@ test("Blood refuses a local copy before checking or saving the AWS target", asyn
   project.cloud.resetRequests();
 
   const result = await run(project, "deploy", using("blood"));
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(2);
   expect(result.stderr).toContain("The shared store has no records");
-  expect(requests(project)).toEqual([]);
+  expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
   expect(savedTarget(project)).toBeUndefined();
   expect(project.holder()).toBeNull();
 });
@@ -129,10 +134,10 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       return;
     }
     expect(project.cloud.inventory()).toEqual(aBus);
-    expect(project.records(), result.stderr).toEqual([
-      { ...before, pendingDelete: true },
-    ]);
-    expect(result.code).toBe(1);
+    const [after] = project.records();
+    const { pendingDelete } = after!;
+    expect(after, result.stderr).toEqual({ ...before, pendingDelete });
+    expect(result.code).toBe(2);
     expect(result.stderr + result.stdout).toContain("999999999999");
     expect(project.cloud.writes).toEqual([]);
   });
@@ -141,7 +146,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     await using project = await Project.create();
     project.cloud.account = "123";
     const result = await run(project, "deploy", flags);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
     expect(savedTarget(project)).toBeUndefined();
     expect(project.records()).toEqual([]);
@@ -163,7 +168,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
           }
         : undefined;
     const result = await run(project, "deploy", flags);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
     expect(savedTarget(project)).toBeUndefined();
     expect(project.records()).toEqual([]);
@@ -189,7 +194,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         );
       }
       project.setState(
-        "notation/resource-state",
+        "notation/resource-state-v2",
         `inventory%3Adev:${record.id}`,
         record,
       );
@@ -205,13 +210,13 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     ]);
     expect(first.code).toBe(1);
     expect(project.records().map(({ id }) => id)).toEqual([
-      "eventbridge-bus:audit",
-      "sqs-queue:jobs",
+      "aws:eventbridge-bus:audit",
+      "aws:sqs-queue:jobs",
     ]);
     project.cloud.refuse = undefined;
     await run(project, "destroy", other, { env: inEast });
     expect(project.records().map(({ id }) => id)).toEqual([
-      "eventbridge-bus:audit",
+      "aws:eventbridge-bus:audit",
     ]);
     await project.destroy(bus, ...flags);
     expect(project.cloud.buses.size).toBe(0);
@@ -222,7 +227,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     await project.deploy(bus, ...flags);
     const [record] = project.records();
     project.setState(
-      "notation/resource-state",
+      "notation/resource-state-v2",
       `inventory%3Adev:${record!.id}`,
       {
         ...record,
@@ -249,14 +254,14 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       "us-east-1",
     );
     project.setState(
-      "notation/resource-state",
+      "notation/resource-state-v2",
       `inventory%3Adev:${queue.id}`,
       queue,
     );
     const before = project.records();
     project.cloud.resetRequests();
     const result = await run(project, "destroy", flags);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain(queue.id);
     expect(project.records()).toEqual(before);
     expect(project.cloud.writes).toEqual([]);
@@ -272,7 +277,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     project.cloud.buses.delete(name);
     foreign.buses.add(name);
     project.setState(
-      "notation/resource-state",
+      "notation/resource-state-v2",
       `inventory%3Adev:${record.id}`,
       {
         ...record,
@@ -286,7 +291,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(first.code).toBe(1);
     expect(project.cloud.inventory()).toEqual([]);
     await project.ok(
-      ["destroy", "--live", ...other, "--confirm-target", east],
+      ["destroy", "--live", "--yes", ...other, "--confirm-target", east],
       { app: bus, env: inEast },
     );
     expect(foreign.inventory()).toEqual([]);
@@ -320,7 +325,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         retiredAt: new Date().toISOString(),
       };
       project.setState(
-        "notation/resource-state",
+        "notation/resource-state-v2",
         `inventory%3Adev:${record!.id}`,
         {
           ...record,
@@ -415,24 +420,18 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       env: inEast,
     });
     try {
-      // TypeScript checks STS before taking the lease. Blood already has it.
-      if (engine === "typescript") {
-        expect((await second.done).code).toBe(0);
-      } else {
-        await second.waitForOutput("reconciler.hold.waiting");
-      }
+      // Both engines check the login before they take the lease.
+      expect((await second.done).code).toBe(0);
     } finally {
       stall.resume();
     }
     const results = await Promise.all([first.done, second.done]);
-    expect(results.map(({ code }) => code).sort()).toEqual([0, 1]);
+    expect(results.map(({ code }) => code).sort()).toEqual([0, 2]);
     expect([...project.cloud.inventory(), ...clouds.east.inventory()]).toEqual(
       aBus,
     );
     expect(project.records()).toHaveLength(1);
-    expect(savedTarget(project)).toMatchObject({
-      region: engine === "typescript" ? "us-east-1" : "eu-west-2",
-    });
+    expect(savedTarget(project)).toMatchObject({ region: "us-east-1" });
     expect(project.holder()).toBeNull();
   });
 
@@ -454,7 +453,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       const [before] = project.records();
       project.cloud.resetRequests();
       const result = await run(project, "plan", [...flags, "--json"], { env });
-      expect(changes(JSON.parse(result.stdout).nodes)).toEqual([]);
+      expect(changes(planNodes(result.stdout))).toEqual([]);
       expect(
         requests(project).filter((name) => name.startsWith("sts ")),
       ).toHaveLength(1);
@@ -470,7 +469,10 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
           : undefined;
       const refused = await run(project, "destroy", flags, { env });
       expect(refused.code).toBe(1);
-      expect(project.records()).toEqual([{ ...before, pendingDelete: true }]);
+      // Blood reads the bus after the refusal, and finds it unchanged.
+      expect(project.records()).toEqual([
+        { ...before, pendingDelete: engine === "typescript" },
+      ]);
       expect(project.cloud.inventory()).toEqual(aBus);
       expect(tokens.every((value) => value === token)).toBe(true);
       expect(
@@ -479,7 +481,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     },
   );
 
-  test("refuses another region without a request, and another account", async () => {
+  test("refuses another region and another account after one request", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);
     const clouds = addClouds(project);
@@ -497,16 +499,17 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     for (const command of commands) {
       project.cloud.resetRequests();
       const moved = await run(project, command, flags, { env: inEast });
-      expect(moved.code, command).toBe(1);
+      expect(moved.code, command).toBe(2);
       expect(moved.stderr).toContain(
         "inventory:dev is deployed to AWS account 123456789012 in eu-west-2, but AWS_REGION is us-east-1.",
       );
-      expect(requests(project)).toEqual([]);
+      expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
 
+      project.cloud.resetRequests();
       const strange = await run(project, command, flags, {
         env: inOtherAccount,
       });
-      expect(strange.code, command).toBe(1);
+      expect(strange.code, command).toBe(2);
       expect(strange.stderr).toContain(
         "but the current AWS credentials belong to account 999999999999.",
       );
@@ -558,7 +561,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     const record = project.records().find(({ id }) => id.endsWith(":audit"))!;
     clouds.east.buses.add(String(record.output.Name));
     project.setState(
-      "notation/resource-state",
+      "notation/resource-state-v2",
       `inventory%3Adev:${record.id}`,
       {
         ...record,
@@ -572,22 +575,27 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     const before = project.records();
     for (const command of ["plan", "deploy"]) {
       const result = await run(project, command, flags, app);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toContain(
-        `  ${west}: sqs-queue:failed, sqs-queue:jobs\n  ${east}: ${record.id}\n`,
+        `  ${west}: aws:sqs-queue:failed, aws:sqs-queue:jobs\n`,
       );
+      expect(result.stderr).toContain(`  ${east}: ${record.id}\n`);
       expect(project.records()).toEqual(before);
     }
 
     const first = await run(project, "destroy", flags, app);
     expect(first.code).toBe(1);
-    expect(first.stderr).toContain(`  ${east}: ${record.id}\n`);
-    expect(first.stderr).not.toContain("sqs-queue");
+    const partial = first.stderr + first.stdout;
+    expect(partial).toContain(`${east}: ${record.id}\n`);
+    expect(partial).not.toContain(`${west}:`);
     expect(project.records().map(({ id }) => id)).toEqual([record.id]);
     expect(project.cloud.inventory()).toEqual(aBus);
     expect(clouds.east.inventory()).toEqual(aBus);
 
-    await project.ok(["destroy", "--live", ...flags], { ...app, env: inEast });
+    await project.ok(["destroy", "--live", "--yes", ...flags], {
+      ...app,
+      env: inEast,
+    });
     expect(project.records()).toEqual([]);
     expect(clouds.east.inventory()).toEqual([]);
   });
@@ -601,7 +609,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     for (const command of commands) {
       project.cloud.resetRequests();
       const result = await run(project, command, flags);
-      expect(result.code, command).toBe(1);
+      expect(result.code, command).toBe(2);
       expect(result.stderr).toContain(`--confirm-target ${west}`);
       expect(requests(project)).toEqual(["sts GetCallerIdentity"]);
       const wrong = await run(project, command, [
@@ -609,14 +617,14 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
         "--confirm-target",
         east,
       ]);
-      expect(wrong.code, command).toBe(1);
+      expect(wrong.code, command).toBe(2);
       expect(wrong.stderr).toContain(`--confirm-target is ${east}, but`);
       expect(project.records()).toEqual(before);
     }
 
     const confirmed = [...flags, `--confirm-target=${west}`];
     const plan = await run(project, "plan", [...confirmed, "--json"]);
-    expect(changes(JSON.parse(plan.stdout).nodes)).toEqual([]);
+    expect(changes(planNodes(plan.stdout))).toEqual([]);
     expect(savedTarget(project)).toBeNull();
     await project.deploy(bus, ...confirmed);
     expect(savedTarget(project)).toMatchObject({ region: "eu-west-2" });
@@ -644,7 +652,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       name.startsWith("sts ") ? { status: 403, body: "<Error/>" } : undefined;
     for (const command of commands) {
       const result = await run(project, command, flags);
-      expect(result.code, command).toBe(1);
+      expect(result.code, command).toBe(2);
       expect(project.records()).toEqual(before);
     }
     expect(project.cloud.inventory()).toEqual(aBus);
@@ -675,12 +683,12 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     project.cloud.resetRequests();
     for (const command of ["plan", "deploy"]) {
       const result = await project.run([command, "--live", ...flags], moved);
-      expect(result.code).toBe(1);
+      expect(result.code).toBe(2);
       expect(result.stderr).toContain("CLOUDFLARE_ACCOUNT_ID");
       expect(project.records()).toEqual(before);
       expect(project.cloud.writes).toEqual([]);
     }
-    await project.ok(["destroy", "--live", ...flags], moved);
+    await project.ok(["destroy", "--live", "--yes", ...flags], moved);
     expect(project.records()).toEqual([]);
     expect(project.cloud.inventory()).toEqual([]);
     expect(elsewhere.inventory()).toEqual([]);

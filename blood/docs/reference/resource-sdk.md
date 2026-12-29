@@ -6,6 +6,8 @@ Notation Deploy infrastructure programs in Blood declare built-in AWS and Cloudf
 
 Use `notation.ResourceType` to declare any stateful resource class written with the TypeScript `@notation/resource` SDK, and `notation.StatelessType` for stateless drivers.
 
+A stateful provider class must set `deletes` to the name of any data that deletion would lose, or `false` if the code can recreate it. The class can also set `readLag` to the number of seconds that a read might return an old value after an update, or supply a function that returns that interval for a field. Define both on the [TypeScript class](../../../docs/reference/resource-sdk.md).
+
 ### `notation.ResourceType`
 
 ```blood [blood/packages/notation/provider.blood]

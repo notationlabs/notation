@@ -25,7 +25,8 @@ async function retireLocal(project: Project): Promise<string> {
 }
 
 function run(project: Project, command: string, engine: Engine) {
-  const extra = command === "deploy" ? ["--no-compile"] : [];
+  const extra = command === "plan" ? [] : ["--yes"];
+  if (command === "deploy") extra.push("--no-compile");
   return project.run([command, "--live", ...extra, ...using(engine)], { app });
 }
 
@@ -42,8 +43,8 @@ describe.each(engines)("switching to shared state, with %s", (engine) => {
 
     for (const command of commands) {
       const { code, stdout, stderr } = await run(project, command, engine);
-      expect(code, command).toBe(1);
-      expect(stdout, command).not.toContain('"nodes"');
+      expect(code, command).toBe(2);
+      expect(stdout, command).not.toContain("plan.resource");
       expect(stderr).toContain(
         "The shared store has no records of inventory:dev",
       );
@@ -91,6 +92,24 @@ describe.each(engines)("switching to shared state, with %s", (engine) => {
     expect(project.cloud.inventory()).toEqual([]);
   });
 
+  test("warns about a local copy before asking for approval", async () => {
+    await using coordinator = await Coordinator.start();
+    await using project = await Project.create(coordinator);
+    await project.ok(args("deploy", other), local);
+    const old = await retireLocal(project);
+    await project.deploy(app, ...using(other));
+    await rename(old, database(project));
+
+    for (const command of ["deploy", "destroy"]) {
+      const result = await project.run([command, "--live", ...using(engine)], {
+        app: app + " without=settings",
+      });
+      expect(result.code, result.stderr).toBe(3);
+      expect(result.stderr).toContain("local database");
+      expect(result.stderr).toContain("--approve");
+    }
+  });
+
   test("checks again if the other engine destroys before the lock", async () => {
     await using coordinator = await Coordinator.start();
     await using project = await Project.create(coordinator);
@@ -122,7 +141,7 @@ describe.each(engines)("switching to shared state, with %s", (engine) => {
     }
     const result = await deploy;
     expect(result.stderr).toContain("The shared store has no records");
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(project.cloud.writes).toEqual([]);
     expect(project.holder()).toBeNull();
   });

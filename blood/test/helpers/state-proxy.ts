@@ -75,8 +75,8 @@ class SocketWrite implements StateWrite {
     { definition, id, nextState }: Mutation,
     readonly sockets: Sockets,
   ) {
-    this.changesRecord = definition.name === "notation/resource-state";
-    this.takesLock = Boolean(nextState?.holder);
+    this.changesRecord = definition.name === "notation/resource-state-v2";
+    this.takesLock = Boolean(nextState?.lease ?? nextState?.holder);
     this.name = this.changesRecord
       ? `${nextState ? "write" : "remove"} ${decodeURIComponent(id)}`
       : this.takesLock

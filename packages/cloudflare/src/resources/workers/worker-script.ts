@@ -180,6 +180,8 @@ const WORKER_SCRIPT_TYPE = "cloudflare/workers/WorkerScript";
 const workerScript = resource<WorkerScriptSchema>({
   type: WORKER_SCRIPT_TYPE,
   provider: "@notation/cloudflare/resources",
+  deletes: (deleted) =>
+    deleted.DurableObjectNamespaces?.length ? "Durable Object data" : false,
   deleteTakesDependents: true,
   // Under load, Cloudflare can report a new Worker as not found even after
   // a read that found it.
@@ -323,7 +325,7 @@ const workerScriptSchema = workerScript.defineSchema({
   Secrets: {
     propertyType: "param",
     presence: "optional",
-    sensitive: true,
+    sensitive: { path: ["*"] },
     value: v.record(v.string(), v.string()),
   },
   DurableObjectNamespaces: {

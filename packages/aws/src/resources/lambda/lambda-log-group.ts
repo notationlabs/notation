@@ -29,6 +29,7 @@ export type LambdaLogGroupSchema = AwsSchema<{
 const lambdaLogGroup = resource<LambdaLogGroupSchema>({
   type: "aws/lambda/LambdaLogGroup",
   provider: "@notation/aws/resources",
+  deletes: "logs",
 });
 
 const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
@@ -73,79 +74,78 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
  *
  * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 3.0.0.
  */
-export const LambdaLogGroup = lambdaLogGroupSchema
-  .defineOperations({
-    create: async (params) => {
-      const { retentionInDays, ...input } = params;
-      const logs = cloudWatchLogsClient();
-      try {
-        await logs.createLogGroup(input);
-      } catch (error) {
-        throw mapToStandardCreateError(error);
-      }
-      if (retentionInDays == null) return;
-      try {
-        await logs.putRetentionPolicy({
-          logGroupName: input.logGroupName,
-          retentionInDays,
-        });
-      } catch (error) {
-        throw mapToCreatedError(error);
-      }
-    },
-    read: async (key) => {
-      let logGroup: LogGroup | undefined;
-      try {
-        logGroup = await describeLogGroup(key.logGroupName);
-      } catch (error) {
-        throw mapToStandardError(error);
-      }
-      if (!logGroup) {
-        throw new ResourceNotFoundError("Log group was not found");
-      }
-      return {
-        logGroupName: key.logGroupName,
-        retentionInDays: logGroup.retentionInDays ?? null,
-      };
-    },
-    // Each param is set by its own API call, so only the calls for the
-    // params in the patch are made.
-    update: async (key, patch, params) => {
-      const { logGroupName } = key;
-      const logs = cloudWatchLogsClient();
-      try {
-        if ("retentionInDays" in patch) {
-          const { retentionInDays } = params;
-          if (retentionInDays == null) {
-            await logs.deleteRetentionPolicy({ logGroupName });
-          } else {
-            await logs.putRetentionPolicy({ logGroupName, retentionInDays });
-          }
+export const LambdaLogGroup = lambdaLogGroupSchema.defineOperations({
+  create: async (params) => {
+    const { retentionInDays, ...input } = params;
+    const logs = cloudWatchLogsClient();
+    try {
+      await logs.createLogGroup(input);
+    } catch (error) {
+      throw mapToStandardCreateError(error);
+    }
+    if (retentionInDays == null) return;
+    try {
+      await logs.putRetentionPolicy({
+        logGroupName: input.logGroupName,
+        retentionInDays,
+      });
+    } catch (error) {
+      throw mapToCreatedError(error);
+    }
+  },
+  read: async (key) => {
+    let logGroup: LogGroup | undefined;
+    try {
+      logGroup = await describeLogGroup(key.logGroupName);
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+    if (!logGroup) {
+      throw new ResourceNotFoundError("Log group was not found");
+    }
+    return {
+      logGroupName: key.logGroupName,
+      retentionInDays: logGroup.retentionInDays ?? null,
+    };
+  },
+  // Each param is set by its own API call, so only the calls for the
+  // params in the patch are made.
+  update: async (key, patch, params) => {
+    const { logGroupName } = key;
+    const logs = cloudWatchLogsClient();
+    try {
+      if ("retentionInDays" in patch) {
+        const { retentionInDays } = params;
+        if (retentionInDays == null) {
+          await logs.deleteRetentionPolicy({ logGroupName });
+        } else {
+          await logs.putRetentionPolicy({ logGroupName, retentionInDays });
         }
-        if ("kmsKeyId" in patch) {
-          const { kmsKeyId } = params;
-          if (kmsKeyId) {
-            await logs.associateKmsKey({ logGroupName, kmsKeyId });
-          } else {
-            await logs.disassociateKmsKey({ logGroupName });
-          }
+      }
+      if ("kmsKeyId" in patch) {
+        const { kmsKeyId } = params;
+        if (kmsKeyId) {
+          await logs.associateKmsKey({ logGroupName, kmsKeyId });
+        } else {
+          await logs.disassociateKmsKey({ logGroupName });
         }
-        if ("tags" in patch) await setTags(logGroupName, params.tags ?? {});
-      } catch (error) {
-        throw mapToStandardError(error);
       }
-    },
-    delete: async (key) => {
-      const logs = cloudWatchLogsClient();
-      try {
-        await logs.deleteLogGroup(key);
-      } catch (error) {
-        const known = matchError(error, logs.deleteLogGroup);
-        if (known?.kind === "not found") return;
-        throw mapToStandardError(error, { known });
-      }
-    },
-  });
+      if ("tags" in patch) await setTags(logGroupName, params.tags ?? {});
+    } catch (error) {
+      throw mapToStandardError(error);
+    }
+  },
+  delete: async (key) => {
+    const logs = cloudWatchLogsClient();
+    try {
+      await logs.deleteLogGroup(key);
+    } catch (error) {
+      const known = matchError(error, logs.deleteLogGroup);
+      if (known?.kind === "not found") return;
+      throw mapToStandardError(error, { known });
+    }
+  },
+});
 
 type LogGroup = DescribeLogGroupsOutput["logGroups"][number];
 

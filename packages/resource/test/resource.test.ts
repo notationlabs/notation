@@ -37,6 +37,7 @@ it("preserves only guaranteed operations through dependency derivation", () => {
 describe("resource basics", () => {
   const TestResource = resource({
     type: "provider/service/resource",
+    deletes: false,
     provider: "test",
   })
     .defineSchema({})
@@ -52,6 +53,7 @@ describe("resource basics", () => {
   test("blocksDeleteOf", () => {
     const Child = resource({
       type: "provider/service/child",
+      deletes: false,
       provider: "test",
       blocksDeleteOf: ["provider/service/parent"],
     })
@@ -65,6 +67,7 @@ describe("resource basics", () => {
   test("replaceCreatesFirst", () => {
     const Value = resource({
       type: "provider/service/value",
+      deletes: false,
       provider: "test",
       replaceCreatesFirst: true,
     })
@@ -153,7 +156,7 @@ describe("resource dependencies", () => {
     await testResource.getParams();
 
     const [{ id, config, deps }] = deriveParamsMock.mock.calls[0];
-    expect(id).toBe("test-resource-1");
+    expect(id).toBe("test:resource:test-resource-1");
     expect(config).toEqual(testResourceConfig);
     expect(Object.getPrototypeOf(deps.dep1)).toBe(childTestResource);
     expect(deps.dep1.config).toEqual(testResourceConfig);

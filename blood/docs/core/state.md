@@ -2,13 +2,13 @@
 
 Use a managed Cloudflare store so teammates and CI can update the same deployment. Notation Deploy records every resource's keys, parameters, outputs, and dependencies separately for each `<app>:<stage>`, while the machine running the CLI still makes the cloud API calls.
 
-| Configuration | Where state lives |
-| :--- | :--- |
-| Default app | Local SQLite database at `.notation/workflows.db` |
-| Managed store with name | Managed Cloudflare coordinator created for your app |
-| Existing store with URL | Existing coordinator at that HTTPS origin |
-| Stateless mode | No deployment database |
-| Preview without live flag | Local preview file under `.notation/fake/` |
+| Configuration             | Where state lives                                   |
+| :------------------------ | :-------------------------------------------------- |
+| Default app               | Local SQLite database at `.notation/workflows.db`   |
+| Managed store with name   | Managed Cloudflare coordinator created for your app |
+| Existing store with URL   | Existing coordinator at that HTTPS origin           |
+| Stateless mode            | No deployment database                              |
+| Preview without live flag | Local preview file under `.notation/fake/`          |
 
 ## Remote state
 
@@ -58,7 +58,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { notation.cloudflare.N
 
 The Blood CLI includes the Worker bundle and loads the token from its declared source. Only TypeScript projects need the companion packages for provisioning.
 
-1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
+1. **First deploy** – `notation plan --live` looks up the store by name and can preview a new deployment before the store exists. Run [`notation state deploy --live`](../cli/state-deploy.md) to provision the store separately, or run `notation deploy --live` and confirm the prompt.
 2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.
 3. **Upgrade** – App commands connect directly to the pinned URL. Follow the [upgrade instructions](../cli/state-deploy.md#upgrade-the-runtime) before planning with a new release.
 
@@ -85,14 +85,14 @@ let store = notation.SharedState {
 
 Use a nonblank, single-line token for every remote store. Choose the source using `notation.StateToken`:
 
-| Token variant | Source |
-| :--- | :--- |
-| `.Project` | Credential reference supplied by an external TypeScript config |
-| `.Env(name)` | Existing environment variable |
-| `.Dotenv { path, key }` | Existing key in a local dotenv file |
-| `.OnePassword(reference)` | Secret in 1Password |
-| `.Infisical(StateKey)` | Secret in Infisical |
-| `.Generate(StateSecret)` | Generated once when creating a new managed store |
+| Token variant             | Source                                                         |
+| :------------------------ | :------------------------------------------------------------- |
+| `.Project`                | Credential reference supplied by an external TypeScript config |
+| `.Env(name)`              | Existing environment variable                                  |
+| `.Dotenv { path, key }`   | Existing key in a local dotenv file                            |
+| `.OnePassword(reference)` | Secret in 1Password                                            |
+| `.Infisical(StateKey)`    | Secret in Infisical                                            |
+| `.Generate(StateSecret)`  | Generated once when creating a new managed store               |
 
 Back up the generated token securely because it grants access to every deployment on that store. For an existing store, restore the original token on every machine and CI runner – Deploy never generates a replacement for an existing store. See [1Password](../providers/1password/sources.md) and [Infisical](../providers/infisical/sources.md) for secret manager setup.
 
@@ -106,6 +106,19 @@ Set `NOTATION_DATABASE_PATH` to use a different database file. Both the Blood an
 export NOTATION_DATABASE_PATH="$PWD/.notation/orders-dev.db"
 notation plan --stage dev --live
 ```
+
+## Upgrading from v0.40.0
+
+The first deploy or destroy with a newer CLI renames the resource IDs in the state, such as `sqs-queue:orders` to `aws:sqs-queue:orders`. It doesn't change or replace a cloud resource. `plan` and `status` leave the state as it is.
+
+After the rename, v0.40.0 refuses to work with that stage, and you can't go back. Its error names a record called `Notation state v2 (upgrade the CLI)`. The TypeScript CLI also tells you to destroy the stack. **Don't destroy it.** Upgrade the CLI on that machine.
+
+1. Pause CI and stop watchers. Let deploys and destroys finish in every stage that shares the store.
+2. [Update the CLI and the project](../cli/overview.md#install) on every machine and CI job.
+3. For a shared store, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) once. A local database needs no upgrade.
+4. Run `notation plan --live --stage <stage>` for each stage. If it asks for `--confirm-target`, check where the resources are and pass the AWS account and region.
+5. Run `notation deploy --live --stage <stage>` for each stage.
+6. Update your scripts and CI jobs, then start them again. Use the new IDs, pass `--json` where a script reads the output, and pass `--yes` where a job [deletes data](../cli/deploy.md#approving-data-loss) without a person to approve it.
 
 ## Stateless deployments
 
@@ -131,12 +144,12 @@ Stateless deployments inspect destinations directly and write no state database:
 
 Both local and remote stores keep one record per deployed resource or credential source, keyed by its logical ID:
 
-| Category | Stored data |
-| :--- | :--- |
-| Identity | Logical ID, resource type, provider package, and group membership |
-| Configuration | Desired inputs, last applied parameters, and provider outputs |
-| Dependencies | Sorted dependency IDs for orphan sweeps and teardown order |
-| Lifecycle status | Current operation state, pending update metadata, and timestamp |
+| Category          | Stored data                                                           |
+| :---------------- | :-------------------------------------------------------------------- |
+| Identity          | Logical ID, resource type, provider package, and group membership     |
+| Configuration     | Desired inputs, last applied parameters, and provider outputs         |
+| Dependencies      | Sorted dependency IDs for orphan sweeps and teardown order            |
+| Lifecycle status  | Current operation state, pending update metadata, and timestamp       |
 | Retired instances | Older instances retained after create-first replacement until deleted |
 
 The persisted provider package lets Deploy load custom resource providers during orphan cleanup even after declarations are removed.

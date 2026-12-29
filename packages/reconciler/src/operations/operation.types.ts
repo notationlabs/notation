@@ -1,3 +1,5 @@
+import { eventContext } from "../events";
+import { scrubSecretValues } from "@notation/utils";
 import { errorMetadata } from "@notation/blueprints-core";
 import type {
   ResourceDeletion,
@@ -17,6 +19,7 @@ import type {
   OperationLifecycleStatus,
   OperationName,
 } from "../events";
+import { messageScrubber } from "../sensitive";
 import { markReported } from "../reported-error";
 
 export type {
@@ -57,11 +60,12 @@ export type PersistedResourceState = Pick<
   | "output"
   | "lastOperation"
   | "lastOperationAt"
+  | "recentUpdates"
   | "pendingUpdate"
   | "pendingDelete"
   | "needsRead"
+  | "urls"
 > & {
-  // Not on StateNode itself, where it arrives through its index signature.
   group: ResourceGroupRef | null;
   // Required here, though optional on StateNode: every write records edges.
   dependsOn: string[];
@@ -81,7 +85,7 @@ export function toPersistedState(
   const { version: _, ...record } = node;
   return {
     ...record,
-    group: (record.group ?? null) as ResourceGroupRef | null,
+    group: record.group ?? null,
     dependsOn,
   };
 }
@@ -135,7 +139,7 @@ export type ResourceOperationBaseParams = {
   dryRun?: boolean;
   /** Always present: an absent emitter is absorbed where the step is made
    * (`toEmitStep`, `durableEmitter`), not guarded here. */
-  emit: EmitStep<OperationLifecycleEvent>;
+  emit: EmitStep<OperationEvent>;
   maxOperationAttempts?: number;
 };
 
@@ -152,8 +156,6 @@ export type ResolvedResourceParams = ResourceOperationBaseParams & {
    * resource's outputs.
    */
   key?: Record<string, unknown>;
-  /** Also delivers the warnings of a read. */
-  emit: EmitStep<OperationEvent>;
   resourceParams: Record<string, unknown>;
   persistedOutput?: Record<string, unknown>;
 };
@@ -189,6 +191,7 @@ export type CreateResourceParams = ResolvedResourceParams & {
 };
 
 export type UpdateResourceParams = ResolvedResourceParams & {
+  prior?: StateNode;
   patch: Record<string, unknown>;
   /**
    * The params in the resource's record. The update receives the value of a
@@ -226,12 +229,14 @@ export type DeleteResourceParams = ResourceOperationBaseParams & {
 
 export function getErrorDetails(
   err: unknown,
+  scrub: (text: string) => string = scrubSecretValues,
 ): Pick<OperationLifecycleEvent, "errorName" | "errorMessage" | "errorCall"> {
-  const errorCall = errorMetadata(err);
+  const call = errorMetadata(err);
+  const errorCall =
+    call && "path" in call ? { ...call, path: scrub(call.path) } : call;
   return {
-    ...(err instanceof Error
-      ? { errorName: err.name, errorMessage: err.message }
-      : { errorName: "UnknownError", errorMessage: String(err) }),
+    errorName: err instanceof Error ? scrub(err.name) : "UnknownError",
+    errorMessage: scrub(err instanceof Error ? err.message : String(err)),
     ...(errorCall && { errorCall }),
   };
 }
@@ -245,6 +250,7 @@ export async function* emitLifecycleEvent(
   yield* params.emit({
     level: status === "error" ? "error" : "info",
     event: "reconciler.operation.lifecycle",
+    ...eventContext(params.resource.group),
     operation,
     status,
     resourceId: params.resource.id,
@@ -258,7 +264,7 @@ export async function* emitLifecycleEvent(
  * that the CLI does not print it again.
  */
 export async function* emitErrorEvent(
-  params: ResourceOperationBaseParams,
+  params: OperationEventParams,
   operation: OperationName,
   error: unknown,
   extra: Partial<OperationLifecycleEvent> = {},
@@ -268,8 +274,28 @@ export async function* emitErrorEvent(
     resourceId: params.resource.id,
     ...(extra.credential ? { credential: extra.credential } : {}),
   });
+  const scrub = operationScrubber(params);
   yield* emitLifecycleEvent(params, operation, "error", {
     ...extra,
-    ...getErrorDetails(error),
+    ...getErrorDetails(error, scrub),
   });
+}
+
+export type OperationEventParams = ResourceOperationBaseParams &
+  Partial<
+    Pick<
+      UpdateResourceParams & DeleteResourceParams,
+      "resourceParams" | "recordedParams" | "persistedOutput" | "observedOutput"
+    >
+  >;
+
+export function operationScrubber(params: OperationEventParams) {
+  return messageScrubber(
+    params.resource.schema,
+    params.resource.output,
+    params.resourceParams,
+    params.recordedParams,
+    params.persistedOutput,
+    params.observedOutput,
+  );
 }

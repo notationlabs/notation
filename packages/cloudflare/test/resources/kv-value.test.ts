@@ -38,6 +38,10 @@ afterEach(() => {
 });
 
 describe("KVValue", () => {
+  it("reports no data loss because the app can restore the value", () => {
+    expect(KVValue.deletes).toBe(false);
+  });
+
   const kvValue = new KVValue("kv:config", {
     config: { Key: "config", Value: "v2" },
     dependencies: {} as any,
@@ -481,7 +485,9 @@ describe("KVValue in a deploy", () => {
         ["taken", "theirs"],
       ]),
     );
-    expect((await runtime.state.get("config:routes"))?.params).toMatchObject({
+    expect(
+      (await runtime.state.get("cloudflare:kv-value:config:routes"))?.params,
+    ).toMatchObject({
       Key: "routes",
     });
   });

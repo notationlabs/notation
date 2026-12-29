@@ -1,17 +1,15 @@
 # Plan Schema
 
-`notation plan --json` prints a `Plan` JSON object describing every planned resource action in reconciliation order. The native Blood CLI for Notation Deploy uses the exact camelCase wire schema of TypeScript's `@notation/reconciler`.
+`notation plan --json` prints one `plan.resource` event for each node of the plan, followed by `plan.finished` with the result, the time in `createdAt` and the counts by decision. If the managed store is missing, `missingStore` names it.
 
 ## Inspecting a plan
 
-Write the plan output to a file and project the fields you need:
-
 ```sh [Terminal]
-notation plan --json > shop-plan.json
-node -e 'for (const n of require("./shop-plan.json").nodes) if (n.type === "aws/sqs/Queue") console.log(n.id, n.decision, n.dependsOn)'
+notation plan --live --json > shop-plan.ndjson
+jq 'select(.event == "plan.resource" and .type == "aws/sqs/Queue") | {id, decision, dependsOn}' shop-plan.ndjson
 ```
 
-Keep `nodes` as an array when inspecting cleanup steps. Retired instances share the same `id` as their live replacement, so indexing `nodes` into a map keyed only by `id` drops entries.
+Keep events in order when inspecting cleanup. A retired instance and its replacement share an ID.
 
 ## Core types
 
@@ -51,7 +49,25 @@ pub struct ReplaceField {
 
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
+pub struct ParamChange {
+    pub field: str
+    pub before_from: str
+    @std.Json(omit_empty)
+    pub before: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub after: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
 pub struct PlanNode {
+    pub changes: Vec<ParamChange> = []
+    @std.Json(omit_empty)
+    pub group: Option<notation.GroupId> = .None
+    @std.Json(omit_empty)
+    pub deletes: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub ignored_drift: Vec<str> = []
     pub id: str
     @std.Json(rename: "type")
     pub kind: str
@@ -84,15 +100,19 @@ pub struct PlanNode {
     pub depends_on: Vec<str>
 }
 
+/// What deploy will do, in the order it will do it.
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Plan {
     pub created_at: str
     pub nodes: Vec<PlanNode>
+    pub urls: Map<str, Vec<str>> = Map.new()
+    @std.Json(omit_empty)
+    pub missing_store: str = ""
 }
 ```
 
-`Plan.createdAt` is an RFC 3339 timestamp. `Plan.nodes` orders declared resources in display dependency order, places `delete-retired` nodes before any `delete-first` replacement of the same resource, and appends remaining `delete-retired`, `delete-orphan`, and `keep-orphan` nodes in deletion sweep order.
+`Plan.createdAt` is an RFC 3339 timestamp. `Plan.urls` contains saved public URLs by resource ID. `Plan.nodes` orders declared resources in display dependency order, places `delete-retired` nodes before any `delete-first` replacement of the same resource, and appends remaining `delete-retired`, `delete-orphan`, and `keep-orphan` nodes in deletion sweep order.
 
 On `Decision`, helper methods `replaces()` match `.Replace` and `.DriftReplace`, and `updates()` match `.Update` and `.DriftUpdate`.
 
@@ -121,7 +141,11 @@ Optional fields are omitted from JSON when empty or `.None`:
 
 | Field | Description |
 | :--- | :--- |
-| `id` | Resource ID from code or persisted state |
+| `id` | Full ID such as `aws:sqs-queue:orders` |
+| `group` | The construct that owns several resources, such as a Lambda function and its role |
+| `changes` | One entry per changed field in schema order. A nested `field` uses dots. Missing `before` or `after` means the field was unset on that side. `beforeFrom` is `cloud` for drift and `state` otherwise |
+| `deletes` | Name of the data that a deletion loses, such as `messages`, or `false` if it loses none |
+| `ignoredDrift` | Recently updated fields for which the provider still returns the previous value |
 | `type` | Three-segment resource type identifier |
 | `decision` | Planned reconciliation action |
 | `diff` | Added, deleted, and updated comparable parameters |
@@ -136,7 +160,7 @@ Optional fields are omitted from JSON when empty or `.None`:
 | `cycle` | IDs of the other members in the same dependency cycle |
 | `placeholder` | Marks a cycle placeholder created before cross-cycle contributions |
 | `rotates` | Credential names receiving new values on a kept resource |
-| `params` | Resolved parameters with post-apply unknowns marked explicitly |
+| `params` | Resolved parameters. Secrets appear as `{"$hidden":true}` and values known only after deploy as `{"$unknown":"after-apply"}` |
 | `dependsOn` | Sorted, deduplicated dependency IDs |
 
 Field rules and defaults:
@@ -145,7 +169,7 @@ Field rules and defaults:
 - **Replace fields** – Parameter-triggered entries carry `{ "name": "<field>", "known": true \| false }`; `--replace` entries carry `{ "requested": true, "known": true }`. Cascade-only replacements omit `replaceFields`.
 - **Replace order** – Defaults to `create-first` when the resource type defines a generated name rule, or sets `create_first` and a param forces the replace, and `delete-first` otherwise or when forced by `replacedDependency`.
 - **Instance hashes** – Omitted on `creating` records, orphans, and retired instances.
-- **Credential references** – Credential values are never placed in a plan. Plain sensitive inputs can still appear in `params`, so review JSON plans before sharing them.
+- **Credential references** – Credential values are never placed in a plan. Review your provider class’s sensitive field declarations before sharing a plan.
 
 ## Diff structure
 

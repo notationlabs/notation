@@ -320,10 +320,10 @@ describe("KVNamespace", () => {
           state: stateWith(namespace, { ...params, ...key }),
           driftDetection: false,
           deploymentId: "app:prod",
-          overrides: { replace: [{ id: "kv:cache" }] },
+          overrides: { replace: [{ id: "cloudflare:kv-namespace:kv:cache" }] },
         }),
       ).rejects.toThrow(
-        "kv:cache: Replacing this KV namespace would delete it and its keys. To replace it, pass --override-loss-protection kv:cache with --replace.",
+        "cloudflare:kv-namespace:kv:cache: Replacing this KV namespace would delete it and its keys. To replace it, pass --override-loss-protection cloudflare:kv-namespace:kv:cache with --replace.",
       );
     });
 
@@ -336,13 +336,13 @@ describe("KVNamespace", () => {
         driftDetection: false,
         deploymentId: "app:prod",
         overrides: {
-          replace: [{ id: "kv:cache" }],
-          overrideLossProtection: ["kv:cache"],
+          replace: [{ id: "cloudflare:kv-namespace:kv:cache" }],
+          overrideLossProtection: ["cloudflare:kv-namespace:kv:cache"],
         },
       });
 
       expect(plan.nodes[0]).toMatchObject({
-        id: "kv:cache",
+        id: "cloudflare:kv-namespace:kv:cache",
         decision: "replace",
         replaceFields: [{ requested: true, known: true }],
       });

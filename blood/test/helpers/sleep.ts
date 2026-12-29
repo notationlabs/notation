@@ -37,7 +37,7 @@ export const change: Scenario = {
 };
 
 export function args(command: Command, engine: Engine): string[] {
-  const flags = command === "deploy" ? ["--no-compile"] : [];
+  const flags = command === "deploy" ? ["--no-compile", "--yes"] : ["--yes"];
   return [
     ...[command, "--live", ...flags],
     ...[...using(engine), "--concurrency", "1"],

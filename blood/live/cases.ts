@@ -100,10 +100,10 @@ export default { async queue() {} };`,
     (await account.cf("/d1/database/" + original)).read_replication.mode,
   ).toBe("auto");
   await check(7, 1);
-  const id = "database:orders";
+  const id = "cloudflare:d1-database:database:orders";
   const denied = await run.start(["plan", "--live", "--replace", id]).done;
   run.checkOutput(denied);
-  expect(denied.code).toBe(1);
+  expect(denied.code).toBe(2);
   expect(denied.stderr).toContain("override-loss-protection");
   const allow = ["--override-loss-protection", id];
   const plan = await run.plan("typescript", "--replace", id, ...allow);
@@ -260,8 +260,9 @@ async function coordinator(run: Run) {
   const result = await late.done;
   run.checkOutput(result);
   expect(run.read("late-status")).toBe("409");
-  expect(result.code).toBe(1);
-  expect(result.stderr).toContain("took the lock");
+  // It stopped before it changed anything.
+  expect(result.code).toBe(2);
+  expect(result.stderr + result.stdout).toContain("took the lock");
   await run.settled("blood");
 }
 

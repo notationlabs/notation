@@ -52,6 +52,7 @@ export type ContainerRegistrySchema = {
 const containerRegistry = resource<ContainerRegistrySchema>({
   type: "cloudflare/containers/ContainerRegistry",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const containerRegistrySchema = containerRegistry.defineSchema({

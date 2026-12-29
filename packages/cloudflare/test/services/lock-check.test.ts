@@ -3,6 +3,7 @@ import {
   type RemoteStoreRuntime,
 } from "@notation/durable/remote";
 import {
+  deploymentHolder,
   deploymentHoldStore,
   deploymentTargetStore,
   DurableStateBackend,
@@ -154,10 +155,10 @@ it("times the lease with its own clock", async () => {
     InfrastructureError,
   );
   const hold = runtime.stores.store(deploymentHoldStore, deployment);
-  await hold.update((draft) => {
-    draft.holder = { executionId: "a", expiresAt: Date.now() + 3_600_000 };
-  });
-  const { holder } = (await hold.get()).state;
+  await hold.update(() => ({
+    holder: { executionId: "a", expiresAt: Date.now() + 3_600_000 },
+  }));
+  const holder = deploymentHolder((await hold.get()).state);
   expect(holder).toMatchObject({ executionId: "a" });
   const left = (holder as { expiresAt: number }).expiresAt - Date.now();
   expect(left).toBeGreaterThan(50_000);
@@ -179,6 +180,7 @@ it("does not renew the new holder when the previous workflow finishes", async ()
     ...step("a", "notation:hold:release"),
     updater: (draft) => {
       if (
+        "holder" in draft &&
         typeof draft.holder === "object" &&
         draft.holder?.executionId === "a"
       ) {

@@ -4,18 +4,17 @@ import {
   formatOverrides,
   parseCredentialTarget,
   parseReplaceTarget,
-  resolveDeploymentId,
   type Deployment,
   type Overrides,
 } from "@notation/core";
-import { randomUUID } from "node:crypto";
-import { compile } from "./compile";
-import { defaultLogger, type Logger } from "./logger";
-import { runInterruptibly } from "./interrupt";
-import { createEventRenderer, type OutputMode } from "./output";
-import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
-import { deployStateStore } from "./state";
+import { getApproval, withApprovalProblems } from "./approval";
+import { CliError, withoutChanges } from "./cli-error";
 import { withConfirmedTarget } from "./confirm-target";
+import { defaultLogger, type Logger } from "./logger";
+import type { OutputMode } from "./output";
+import { targetFlags, withDeployCommands, type CommandTarget } from "./plan";
+import { showRun, startRun } from "./run";
+import { deployStateStore } from "./state";
 
 export type DeployCommandOptions = CommandTarget & {
   output?: OutputMode;
@@ -27,6 +26,12 @@ export type DeployCommandOptions = CommandTarget & {
   /** From `--confirm-target`. */
   confirmTarget?: string;
   logger?: Logger;
+  /** Loses data without asking. */
+  yes?: boolean;
+  /** Approves the losses that an earlier deploy listed under this code. */
+  approve?: string;
+  /** Also prints the resources that don't change. */
+  verbose?: boolean;
   /**
    * The overrides from `--replace`, `--override-loss-protection` and
    * `--credential`.
@@ -39,8 +44,7 @@ export async function deploy(
   opts: DeployCommandOptions = {},
 ) {
   const logger = opts.logger ?? defaultLogger;
-  const output = opts.output ?? "pretty";
-  const emit = createEventRenderer(output, logger);
+  const output = opts.output ?? "text";
 
   if (
     deployment.state === false &&
@@ -49,49 +53,99 @@ export async function deploy(
       opts.confirmTarget !== undefined ||
       opts.concurrency !== undefined)
   ) {
-    throw new Error(
+    throw new CliError(
       "With state: false, deploy does not support --replace, --override-loss-protection, --credential, --confirm-target, --no-drift-detection or --concurrency.",
     );
   }
-  assertHashesGiven(deployment, opts);
+  await withoutChanges(() => assertHashesGiven(deployment, opts));
 
-  if (opts.compile !== false && !deployment.declare) {
-    await compile(deployment, { logger });
-  }
-  logger.info(`Deploying ${resolveDeploymentId(deployment)}`);
+  const compiled = opts.compile === false;
+  const app = await startRun(deployment, "deploy", output, {
+    logger,
+    compiled,
+  });
 
-  if (deployment.state === false) {
-    return deployStatelessApp({ deployment, emit });
-  }
   const { state } = deployment;
   const store =
     typeof state === "object" && "declare" in state && !state.url
-      ? await deployStateStore(deployment, state, "deploy", output === "pretty")
+      ? await deployStateStore(deployment, state, "deploy", output === "text")
       : undefined;
 
+  const again = `notation deploy ${targetFlags(deployment, opts)}`;
   try {
-    await withDeployCommands(deployment, opts, () =>
-      withConfirmedTarget(opts.confirmTarget, (confirmTarget) => {
-        const executionId = randomUUID();
-        logger.info(`Execution ID ${executionId}`);
-        return runInterruptibly((signal) =>
-          deployApp({
-            deployment,
-            runtime: store?.runtime,
-            emit,
-            executionId,
-            signal,
-            driftDetection: opts.driftDetection,
-            concurrency: opts.concurrency,
-            confirmTarget,
-            overrides: opts.overrides,
+    // A stateless deploy never deletes a resource. The review reads the
+    // cloud, so it can also need the AWS target.
+    let confirmTarget = opts.confirmTarget;
+    const approval =
+      state === false
+        ? undefined
+        : await withConfirmedTarget(confirmTarget, (confirmed) => {
+            confirmTarget = confirmed;
+            return withDeployCommands(deployment, opts, () =>
+              getApproval({
+                app,
+                workflow: "deploy",
+                output,
+                yes: opts.yes,
+                approve: opts.approve,
+                command: [again, ...sameFlags(opts, confirmed)].join(" "),
+                overrides: opts.overrides,
+                confirmTarget: confirmed,
+                runtime: store?.runtime,
+              }),
+            );
+          });
+    await withConfirmedTarget(confirmTarget, (confirmed) =>
+      showRun(
+        {
+          app,
+          workflow: "deploy",
+          output,
+          again,
+          verbose: opts.verbose,
+        },
+        ({ emit, executionId, signal }) =>
+          withDeployCommands(deployment, opts, async () => {
+            if (state === false) {
+              await deployStatelessApp({ deployment: app, emit });
+              return;
+            }
+            await withApprovalProblems(again, () =>
+              deployApp({
+                deployment: app,
+                runtime: store?.runtime,
+                emit,
+                executionId,
+                signal,
+                driftDetection: opts.driftDetection,
+                concurrency: opts.concurrency,
+                confirmTarget: confirmed,
+                overrides: opts.overrides,
+                approval,
+              }),
+            );
           }),
-        );
-      }),
+      ),
     );
   } finally {
     store?.runtime.close();
   }
+}
+
+/** The user's flags that change what deploy does. */
+function sameFlags(
+  opts: DeployCommandOptions,
+  confirmTarget: string | undefined,
+): string[] {
+  return [
+    ...(confirmTarget ? [`--confirm-target ${confirmTarget}`] : []),
+    ...(opts.overrides ? [formatOverrides(opts.overrides)] : []),
+    ...(opts.compile === false ? ["--no-compile"] : []),
+    ...(opts.driftDetection === false ? ["--no-drift-detection"] : []),
+    ...(opts.concurrency === undefined
+      ? []
+      : [`--concurrency ${opts.concurrency}`]),
+  ];
 }
 
 /**

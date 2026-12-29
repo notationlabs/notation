@@ -3,6 +3,7 @@ import {
   checkAwsStage,
   type AwsSelection,
   type AwsStageOptions,
+  type AwsTarget,
 } from "../aws-target";
 import type { DurableStep } from "./sdk";
 import { deploymentTargetStore } from "./stores";
@@ -16,30 +17,32 @@ export function awsStage(
   return { deploymentId, resources, records, state, aws, confirmTarget };
 }
 
-/**
- * Checks the AWS target inside the deployment hold, and saves it before the
- * first change.
- */
-export async function* holdAwsTarget(
+/** Checks the AWS target inside the deployment hold. */
+export function heldAwsTarget(
   step: DurableStep,
   opts: DurableWorkflowOptions,
-  request:
-    { operation: "deploy" } | { operation: "destroy"; records: StateNode[] },
-): AsyncGenerator<any, AwsSelection, any> {
-  const { save, keep } = yield* step.run("notation:target", async () => {
-    const records =
-      request.operation === "destroy"
-        ? request.records
-        : await opts.state.values();
-    return checkAwsStage(awsStage(opts, records), request.operation);
+  operation: "deploy" | "destroy",
+  records?: StateNode[],
+): AsyncGenerator<any, AwsSelection & { save: AwsTarget | null }, any> {
+  return step.run("notation:target", async () =>
+    checkAwsStage(
+      awsStage(opts, records ?? (await opts.state.values())),
+      operation,
+    ),
+  );
+}
+
+/** Saves the target before the first change, and after the last check. */
+export async function* saveAwsTarget(
+  step: DurableStep,
+  opts: DurableWorkflowOptions,
+  target: AwsTarget | null,
+): AsyncGenerator<any, void, any> {
+  if (!target || opts.dryRun) return;
+  const store = step.store(deploymentTargetStore, {
+    id: opts.state.deploymentId,
   });
-  if (save && !opts.dryRun) {
-    const store = step.store(deploymentTargetStore, {
-      id: opts.state.deploymentId,
-    });
-    yield* store.update("notation:target:save", (draft) => {
-      draft.aws = save;
-    });
-  }
-  return { keep };
+  yield* store.update("notation:target:save", (draft) => {
+    draft.aws = target;
+  });
 }

@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { StaticSite } from "../src/static-site";
 import { afterEach, describe, expect, it } from "vitest";
 
 const directories: string[] = [];
@@ -16,6 +17,10 @@ afterEach(async () => {
 });
 
 describe("reconciler example", () => {
+  it("warns that a delete removes the site files", () => {
+    expect(StaticSite.deletes).toBe("site files");
+  });
+
   it("runs as a self-contained program", async () => {
     const workingDirectory = await mkdtemp(
       path.join(tmpdir(), "notation-reconciler-test-"),

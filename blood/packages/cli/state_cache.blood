@@ -78,9 +78,9 @@ priv fn RecordCache.forget(mut cache: RecordCache, id: str) {
     }
 }
 
-/// Reads the records once, for a deploy that has the lock. Each write still goes
-/// straight to the store. After one that failed, the store may have the old or
-/// the new record, so the next read asks it again.
+/// Review and execution each read the records once. Taking or releasing the
+/// lock discards the snapshot. A failed write also forces a fresh read because
+/// the store may have either version.
 pub layer State.Cached: State needs { State } {
     let cache: std.sync.Shared<std.sync.Mutex<RecordCache>> = std.sync.Shared.new_mutex(RecordCache {})
     defer close_cache(move cache)
@@ -146,15 +146,28 @@ pub layer State.Cached: State needs { State } {
         std.sync.Shared.with_mutex(cache) { mut now => now.forget(id) }
     }
 
+    fn upgrade() fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.upgrade()?
+    }
+
+    fn missing_store() -> str { State.missing_store() }
+
     fn aws_target() -> Option<AwsTarget> fails { EngineError } { State.aws_target()? }
 
     fn save_aws_target(target: AwsTarget) fails { EngineError } { State.save_aws_target(target)? }
 
-    fn lock() -> Option<std.time.Duration> fails { EngineError } { State.lock()? }
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.lock()?
+    }
 
     fn renew() fails { EngineError } { State.renew()? }
 
     fn confirm() fails { EngineError } { State.confirm()? }
 
-    fn unlock() { State.unlock() }
+    fn unlock() {
+        std.sync.Shared.with_mutex(cache) { mut now => now = RecordCache {} }
+        State.unlock()
+    }
 }

@@ -1,0 +1,189 @@
+namespace notation.cli
+
+@derive(std.Json)
+pub struct Account {
+    pub name: str
+    pub account: str
+    pub r#region: str = ""
+    @std.Json(rename: "as")
+    pub as_name: str = ""
+}
+
+const AWS: str = "@notation/aws/resources"
+
+priv fn providers_in(wanted: notation.Manifest, workflow: str) -> Vec<str> {
+    let providers: Vec<str> = []
+    if workflow != "destroy" && wanted.state is .Some(state) && state.url.is_empty() {
+        providers.push("@notation/cloudflare/resources")
+    }
+    for resource in wanted.resources {
+        let package = if resource.provider.is_empty() {
+            "@notation/${resource.kind.split("/")[0]}/resources"
+        } else { resource.provider.clone() }
+        if !providers.contains(package) { providers.push(move package) }
+    }
+    providers
+}
+
+/// The logins that a run needs, before it opens the state.
+pub struct Login {
+    pub accounts: Vec<Account> = []
+    /// The AWS client of the run uses these, so that it stays in the account.
+    pub aws: Option<notation.aws.Settings> = .None
+}
+
+pub fn check_accounts(wanted: notation.Manifest, workflow: str, settings: notation.aws.Settings) -> Login needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock
+} fails { EngineError } {
+    let names = providers_in(wanted, workflow)
+    let login = Login {}
+    if names.contains(AWS) {
+        check_region(settings.region())?
+        let bound = provide { notation.Lock.Unused } { try settings.sign_in() }
+        login.accounts.push(aws_account(settings.region(), match bound {
+            .Ok(found) => {
+                login.aws = .Some(found.clone())
+                .Ok(found.identity() ?? notation.aws.Identity { account: "", arn: "" })
+            },
+            .Err(fault) => .Err(fault.clone()),
+        })?)
+    }
+    login.accounts.append_move(check_packages(wanted, names)?)
+    login
+}
+
+/// Checks the logins that only the resources in state need. The client of the
+/// run asks AWS here, so that it stays in the account.
+priv fn check_saved_accounts(wanted: notation.Manifest, workflow: str, records: Vec<Record>) -> Vec<Account> needs {
+    Cloud, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock
+} fails { EngineError } {
+    let checked = providers_in(wanted, workflow)
+    let remaining: Vec<str> = []
+    for record in records {
+        if record.category != "credential-source" && !checked.contains(record.provider) && !remaining.contains(record.provider) {
+            remaining.push(record.provider.clone())
+        }
+    }
+    let accounts: Vec<Account> = []
+    if remaining.contains(AWS) {
+        let home = Cloud.aws_region() ?? ""
+        check_region(home)?
+        accounts.push(aws_account(home, try Cloud.aws_identity())?)
+    }
+    accounts.append_move(check_packages(wanted, remaining)?)
+    accounts
+}
+
+/// Checks the providers other than AWS.
+priv fn check_packages(wanted: notation.Manifest, names: Vec<str>) -> Vec<Account> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { EngineError } {
+    let accounts: Vec<Account> = []
+    if names.contains("@notation/cloudflare/resources") {
+        provide { notation.Lock.Unused, notation.cloudflare.Client.Curl(notation.cloudflare.has_token()) } {
+            accounts.push(check_cloudflare()?)
+        }
+    }
+    let native: Vec<str> = [
+        "@notation/aws/resources", "@notation/cloudflare/resources", "@notation/std/resources",
+        "@notation/build/resources", "@notation/1password/resources", "@notation/infisical/resources",
+    ]
+    let external = [name.clone() for name in names if !native.contains(name)]
+    if external.is_empty() { return accounts }
+    check_version(wanted.typescript_cli)?
+    let raw = command(wanted.typescript_cli, ["graph", "--blood-accounts", std.json.encode(external)])?
+    let answer = std.json.Value.parse(raw) ?? .Null
+    if notation.at(answer, "message").as_str() is .Some(message) {
+        fail EngineError {
+            message, fix: notation.at(answer, "fix.text").as_str() ?? "",
+            command: notation.at(answer, "fix.command").as_str() ?? "",
+        }
+    }
+    let other = std.json.decode<Vec<Account>>(notation.at(answer, "accounts").encode()) ?? fail EngineError {
+        message: "Invalid account information returned by @notation/cli",
+    }
+    accounts.append_move(move other)
+    accounts
+}
+
+priv fn aws_login(message: str) -> EngineError {
+    EngineError { message: message.clone(), fix: "Set AWS_PROFILE to a profile that works, or run:", command: "aws login" }
+}
+
+priv fn check_region(home: str) fails { EngineError } {
+    if home.trim().is_empty() {
+        fail EngineError {
+            message: "AWS_REGION is not set", fix: "Set AWS_REGION to your deployment region, for example:",
+            command: "export AWS_REGION=eu-west-2",
+        }
+    }
+}
+
+priv fn aws_account(home: str, caller: Result<notation.aws.Identity, notation.Fault>) -> Account fails { EngineError } {
+    match caller {
+        .Ok(found) => Account { name: "AWS", account: found.account.clone(), r#region: home.clone(), as_name: found.arn.clone() },
+        .Err(fault) => {
+            let text = fault.message()
+            if text.contains("ExpiredToken") { fail aws_login("AWS credentials expired") }
+            if text.contains("InvalidClientTokenId") || text.contains("SignatureDoesNotMatch") || text.contains("UnrecognizedClientException") {
+                fail aws_login("AWS rejected the credentials")
+            }
+            // The answer named no caller, or another account than before.
+            if text.contains("AWS STS ") || text.contains("credentials changed from account") { fail EngineError { message: move text } }
+            if text.contains("AWS_") || text.contains("profile") || text.contains("credentials") {
+                fail aws_login("No AWS credentials found")
+            }
+            fail EngineError {
+                message: "Could not verify AWS credentials",
+                fix: "Check your connection and AWS_REGION, then test your login with:", command: "aws sts get-caller-identity",
+            }
+        },
+    }
+}
+
+priv fn cloudflare_token(message: str) -> EngineError {
+    EngineError {
+        message: message.clone(), fix: "Run this command, paste an active API token and press Enter:",
+        command: "read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN",
+    }
+}
+
+priv fn verification_failed() -> EngineError {
+    EngineError {
+        message: "Could not verify the Cloudflare API token",
+        fix: "Check your connection and Cloudflare's service status, then retry. To see it, run:",
+        command: "curl https://www.cloudflarestatus.com/api/v2/status.json",
+    }
+}
+
+priv fn check_cloudflare() -> Account needs { notation.cloudflare.Client, std.sys.Env } fails { EngineError } {
+    let account = std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") ?? ""
+    let token = std.sys.Env.var("CLOUDFLARE_API_TOKEN") ?? ""
+    if account.trim().is_empty() {
+        fail EngineError {
+            message: "CLOUDFLARE_ACCOUNT_ID is not set",
+            fix: "Run this command, paste the account ID from the Cloudflare dashboard and press Enter:",
+            command: "read -r CLOUDFLARE_ACCOUNT_ID && export CLOUDFLARE_ACCOUNT_ID",
+        }
+    }
+    if token.trim().is_empty() { fail cloudflare_token("CLOUDFLARE_API_TOKEN is not set") }
+    let paths: Vec<str> = []
+    if !token.starts_with("cfat_") { paths.push("/user/tokens/verify") }
+    if !token.starts_with("cfut_") && !token.starts_with("cfoat_") {
+        paths.push("/accounts/${notation.cloudflare.percent(account)}/tokens/verify")
+    }
+    for path in paths {
+        let reply = notation.cloudflare.Client.send(notation.cloudflare.Call { path: path.clone() }) ?? fail verification_failed()
+        let result = std.json.Value.parse(reply.body) ?? .Null
+        let errors = notation.items(notation.at(result, "errors"))
+        if reply.status == 401 || reply.status == 403 || (reply.status < 500 && errors.any({ e =>
+            let code = notation.at(e, "code").encode()
+            code == "1000" || code == "10000"
+        })) {
+            continue
+        }
+        let status = notation.at(result, "result.status").as_str() ?? ""
+        if reply.status != 200 || status.is_empty() { fail verification_failed() }
+        if status != "active" { fail cloudflare_token("The Cloudflare API token is inactive") }
+        return Account { name: "Cloudflare", account: account.clone() }
+    }
+    fail cloudflare_token("Cloudflare rejected the API token")
+}

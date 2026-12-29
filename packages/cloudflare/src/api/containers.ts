@@ -58,8 +58,7 @@ export const configurationSchema = v.pipe(
       }),
     ),
     /**
-     * Don't put secrets here. The values are stored as plain text in state and
-     * shown in plan output.
+     * Don't put secrets here. Notation stores the values as plain text in state.
      */
     environment_variables: v.optional(
       v.array(v.strictObject({ name: v.string(), value: v.string() })),

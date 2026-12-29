@@ -27,6 +27,7 @@ export type ArtifactsNamespaceSchema = {
 const artifactsNamespace = resource<ArtifactsNamespaceSchema>({
   type: "cloudflare/artifacts/ArtifactsNamespace",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
 });
 
 const artifactsNamespaceSchema = artifactsNamespace.defineSchema({

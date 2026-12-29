@@ -18,7 +18,7 @@ priv fn check_classes(graph: std.json.Value) fails { EngineError } {
         return
     }
     fail EngineError {
-        message: "Notation has changed nothing, because the Blood engine would ignore part of your code:\n\n${std.text.join(lines, "\n")}\n\nThe Blood engine has its own version of each built-in type and doesn't run a class that changes one. To use your classes, add --engine typescript to the command. Otherwise, remove these changes from the code.",
+        message: "Nothing was changed, because the Blood engine would ignore part of your code:\n\n${std.text.join(lines, "\n")}\n\nThe Blood engine has its own version of each built-in type and doesn't run a class that changes one. To use your classes, add --engine typescript to the command. Otherwise, remove these changes from the code.",
     }
 }
 
@@ -47,7 +47,7 @@ priv fn check_record_classes(records: Vec<Record>, wanted: notation.Manifest) fa
             continue
         }
         fail PlanError {
-            message: "${record.id} isn't in the code, and it was deployed with a class of ${record.provider} for the built-in type ${record.kind}. The Blood engine would delete it without that class. To use the class, add --engine typescript to the command. Notation has changed nothing.",
+            message: "${record.id} isn't in the code, and it was deployed with a class of ${record.provider} for the built-in type ${record.kind}. The Blood engine would delete it without that class. To use the class, add --engine typescript to the command. Nothing was changed.",
         }
     }
 }

@@ -1,6 +1,6 @@
 # CLI overview
 
-The Blood CLI can run a Blood project or a TypeScript project. The default engine is Blood. The project language determines which tools evaluate your declarations.
+Notation Deploy ships a native `notation` binary that builds, previews, deploys, and inspects Blood applications – and can also run TypeScript projects configured with `notation.config.ts`. Every command isolates state per stage and prints text unless you pass `--json`.
 
 ## Install
 
@@ -21,7 +21,9 @@ notation new orders
 cd orders
 ```
 
-If you want to create a [managed state store](../core/state.md#managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
+Run `notation --help` for the list of commands, or `notation deploy --help` for one command. Use `notation --version` to check the installed version.
+
+A live plan looks for a [managed state store](../core/state.md#remote-state-managed-cloudflare-store) by name if the app has no store URL yet. The first live deploy can create it.
 
 For shared state, AWS, Cloudflare and Infisical, install [curl 8.3.0 or newer](https://curl.se/docs/optionsall.html) with HTTPS support. Blood uses curl’s `--variable` and `--expand-*` options to keep credentials out of command arguments. You can compile a Blood app and package single files offline.
 
@@ -35,6 +37,7 @@ The native `notation` binary exposes these commands:
 | [`notation deploy`](./deploy.md) | Compiles your app, checks drift, and reconciles resources to match your code |
 | [`notation state deploy`](./state-deploy.md) | Provisions or upgrades a managed shared state Worker without deploying the app |
 | [`notation plan`](./plan.md) | Previews creates, updates, replacements, and deletions without modifying resources |
+| [`notation status`](./status.md) | Lists saved resources, unfinished work and public URLs |
 | [`notation destroy`](./destroy.md) | Deletes all tracked resources for a stage in reverse deployment order |
 | [`notation watch`](./watch.md) | Watches source files and redeploys after each edit |
 | [`notation compile`](./compile.md) | Builds deployment artifacts without deploying the app |
@@ -43,7 +46,7 @@ The native `notation` binary exposes these commands:
 | [`notation dashboard`](./dashboard.md) | Opens the stage in the local Notation dashboard |
 | [`notation viz`](./viz.md) | Prints a Mermaid Live Editor URL for the dependency graph |
 
-With `stateless: true`, only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` are supported. `plan`, `destroy`, `dashboard`, and `state deploy` require a stateful app.
+With `stateless: true`, only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` are supported. `plan`, `status`, `destroy`, `dashboard`, and `state deploy` require a stateful app.
 
 ## Live cloud safety gate
 
@@ -75,10 +78,10 @@ Most commands accept shared flags for targeting a project, selecting a reconcile
 | `--live` | Targets real cloud providers and configured live state |
 | `--engine blood` | Uses the native Blood reconciler |
 | `--engine typescript` | Delegates live reconciliation to `@notation/cli` |
-| `--json` | Forces JSON output on `plan`, `deploy`, `destroy`, and `state deploy` |
-| `--pretty` | Forces human-readable output on `plan`, `deploy`, `destroy`, and `state deploy` |
+| `--json` | Prints JSON on `plan`, `deploy`, `destroy`, `status` and `state deploy` |
+| `--pretty` | Indents each event when combined with `--json` |
 
-Value flags accept either a space or `=` as separator, for example `--stage=prod`. Passing both `--json` and `--pretty` exits with usage error code `2`.
+Value flags accept either a space or `=` between the flag and its value, as in `--stage=prod`.
 
 ### `--config`
 
@@ -110,7 +113,9 @@ The default engine is `blood`. To run a live `plan`, `deploy`, `destroy`, or `wa
 notation plan --stage prod --live --engine typescript
 ```
 
-The project language controls how declarations are evaluated; `--engine` selects which reconciler applies them. See [Moving from TypeScript](../core/moving-from-typescript.md) for parity details.
+For a Blood project, the TypeScript CLI reads the resource graph from standard input. It cannot ask a question on that pipe. If the command exits with code `3`, check the list and run the printed command with its `--approve` code.
+
+The project language controls how declarations are evaluated. `--engine` selects which reconciler applies them. See [Moving from TypeScript](../core/moving-from-typescript.md) for parity details.
 
 ## Node.js companion features
 
@@ -139,26 +144,25 @@ The CLI looks for `node_modules/.bin/notation` in the folder of `package.blood` 
 
 ## Output formatting
 
-For `plan`, `deploy`, `destroy`, and `state deploy`, the CLI selects readable output when `stdout` is a terminal or when `CI` is non-empty and not `false` or `0`. When piped outside CI, the CLI switches to JSON automatically and writes a notice to `stderr`:
+Output is text unless you pass `--json`. A live command names the deployment and the accounts it checked. `deploy` asks before deleting data and `destroy` asks before deleting resources. In a script, review the list and rerun the command with `--approve <code>`. Pass `--yes` only when the script may delete any data.
 
-```text [stderr]
-stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.
-```
+| Output | `stdout` | `stderr` |
+| :--- | :--- | :--- |
+| Text | Progress and results | Errors and warnings |
+| `--json` on `plan`, `deploy`, `destroy`, and `status` | One JSON event on each line | Everything else |
+| `--json` on `state deploy` | One `{ "url": "https://…" }` object | Everything else |
 
-Pass `--json` for structured output (`Plan` JSON for `plan`, `{ "url": ... }` for `state deploy`, NDJSON events for `deploy` and `destroy`) or `--pretty` to keep readable lines when piping.
+Text has colours in a terminal. Set `NO_COLOR` to turn them off. In a terminal, the rows of the resources that Notation is working on also update in place.
 
-In JSON mode, build logs and banners go to `stderr`. Deploy and destroy include warnings in the event stream on `stdout`. Invoke the binary directly from `app/` so package manager output does not mix into `stdout`:
-
-```sh [Terminal]
-notation plan --stage prod --live --json | jq '.nodes[] | { id, decision }'
-```
-
-During `deploy --json` and `destroy --json`, each event line on `stdout` carries `"version": 1`:
-
-```json [stdout (NDJSON)]
-{"version":1,"level":"info","event":"reconciler.deploy.decision","resourceId":"sqs-queue:orders","resourceType":"aws/sqs/Queue","decision":"create"}
-```
+Notation asks questions only when `stdin` and `stdout` are both terminals. It never asks in CI, or when it finds an environment variable that a coding agent sets, such as `CLAUDECODE` or `CODEX_SANDBOX`.
 
 ## Exit codes
 
-See [CLI exit codes](../reference/cli-flags.md#exit-codes).
+| Code | Meaning |
+| :--- | :--- |
+| `0` | The command worked |
+| `1` | The command failed, and may have changed something |
+| `2` | The command stopped before it changed anything, for example because of an invalid flag, an error in your code, or a failed login |
+| `3` | The command needs approval, and changed nothing |
+
+`notation plan` exits with `0` when there are changes to deploy. `notation watch` exits with `1` if `package.blood` or the deployment settings change, after a deploy that is running has finished.

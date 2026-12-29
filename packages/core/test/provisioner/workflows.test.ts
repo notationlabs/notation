@@ -53,7 +53,11 @@ it("destroyApp evaluates infra without declaration checks", async () => {
 });
 
 describe("deployApp run options", () => {
-  const Thing = resource({ type: "test/workflows/thing", provider: "test" })
+  const Thing = resource({
+    deletes: false,
+    type: "test/workflows/thing",
+    provider: "test",
+  })
     .defineSchema({})
     .defineOperations({
       create: async () => undefined,
@@ -99,7 +103,7 @@ describe("deployApp's signal", () => {
       durable.deploymentHoldStore,
       runtime.deploymentId,
     );
-    return (await hold.get()).state.holder;
+    return durable.deploymentHolder((await hold.get()).state);
   };
 
   /**
@@ -112,7 +116,7 @@ describe("deployApp's signal", () => {
     const startedCreate = new Promise<void>((resolve) => (started = resolve));
     let finish!: () => void;
     const finished = new Promise<void>((resolve) => (finish = resolve));
-    const Blocked = resource({ type, provider: "test" })
+    const Blocked = resource({ deletes: false, type, provider: "test" })
       .defineSchema({})
       .defineOperations({
         create: async () => {
@@ -124,7 +128,11 @@ describe("deployApp's signal", () => {
         },
         delete: async () => undefined,
       });
-    const Next = resource({ type: `${type}-next` as const, provider: "test" })
+    const Next = resource({
+      deletes: false,
+      type: `${type}-next` as const,
+      provider: "test",
+    })
       .defineSchema({})
       .defineOperations({
         create: async () => {
@@ -289,4 +297,54 @@ describe("deployApp's signal", () => {
       }),
     ).rejects.toThrow("interrupted");
   });
+});
+
+it("changes nothing if the signal aborts as the run reports its start", async () => {
+  const calls: string[] = [];
+  const Thing = resource({
+    type: "test/workflows/thing",
+    provider: "test",
+    deletes: "rows",
+  })
+    .defineSchema({})
+    .defineOperations({
+      create: async () => undefined,
+      delete: async () => {
+        calls.push("delete");
+      },
+    });
+  getResourceGraph.mockResolvedValue({
+    resources: [new Thing("thing")],
+  } as never);
+  const runtime = new NodeDurableRuntime({
+    deployment,
+    databasePath: ":memory:",
+  });
+  try {
+    await deployApp({
+      deployment,
+      runtime,
+      executionId: "create",
+      emit: () => {},
+    });
+    const controller = new AbortController();
+    const reason = new Error("interrupted");
+    await expect(
+      destroyApp({
+        deployment,
+        runtime,
+        executionId: "stop",
+        approval: "all",
+        signal: controller.signal,
+        emit: (event) => {
+          if (event.event === "reconciler.run.started") {
+            controller.abort(reason);
+          }
+        },
+      }),
+    ).rejects.toBe(reason);
+    expect(calls).toEqual([]);
+  } finally {
+    runtime.close();
+  }
 });

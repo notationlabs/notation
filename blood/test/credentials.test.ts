@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { expect, inject, test } from "vitest";
 import { engines, using } from "./helpers/checks";
 import { cloudflareError } from "./helpers/cloud";
-import { Project } from "./helpers/project";
+import { Project, planNodes } from "./helpers/project";
 import { during } from "./helpers/sleep";
 
 const deploy = ["deploy", "--live", "--no-compile"];
@@ -40,7 +40,8 @@ test.each(engines)(
     const read = await project.ok(args, { app: "op-read", env });
     expect(JSON.stringify(read)).not.toContain(env.OP_SAMPLE);
     const lookups = await readFile(join(project.dir, "calls"), "utf8");
-    expect(lookups.match(/item get/g)).toHaveLength(1);
+    // Blood remembers the item from its review.
+    expect(lookups.match(/item get/g)).toHaveLength(engine === "blood" ? 1 : 2);
     const records = project.records();
     expect(records.map((r) => r.output.revision)).toEqual([
       "version:abc:1",
@@ -215,12 +216,12 @@ test("local failures identify the source and explain how to supply the value", a
     NOTATION_TRACK_KEY: "fake",
   });
   expect(missingFile).toContain(
-    "Resource 'file' uses key 'TOKEN' in dotenv file '.env'.",
+    "Resource 'std:dotenv:file' uses key 'TOKEN' in dotenv file '.env'.",
   );
   expect(missingFile).toContain("Add it to the file");
   const missingKey = await diagnostic(project, "bound", { PAYMENT: "ok" });
   expect(missingKey).toContain(
-    "Resource 'payment' uses environment variable 'PAYMENT'.",
+    "Resource 'std:env:payment' uses environment variable 'PAYMENT'.",
   );
   expect(missingKey).toContain("NOTATION_TRACK_KEY");
   expect(missingKey).toContain("Set the same private key");
@@ -276,7 +277,7 @@ test("1Password identifies missing and ambiguous fields without printing their v
     );
     const message = await diagnostic(project, "op-read", { OP_SAMPLE: value });
     expect(message).toContain(
-      "Resource 'primary' uses 1Password field 'op://test/api/credential'",
+      "Resource '1password:secret:primary' uses 1Password field 'op://test/api/credential'",
     );
     expect(message).toContain(advice);
     expect(message).not.toContain(value);
@@ -310,7 +311,7 @@ test("Infisical failures name the key, folder and identity action without the re
       status = code;
       const message = await diagnostic(project, "inf", env);
       expect(message).toContain(
-        "Resource 'token' uses key 'API' in Infisical project 'project', environment 'dev', folder '/web'",
+        "Resource 'infisical:secret:token' uses key 'API' in Infisical project 'project', environment 'dev', folder '/web'",
       );
       expect(message).toContain(advice);
       expect(message).not.toMatch(/private-response-body|private-access-token/);
@@ -518,9 +519,7 @@ test.each(engines)(
         { app, env },
       );
       expect(
-        JSON.parse(plan.stdout).nodes.map(
-          (n: { decision: string }) => n.decision,
-        ),
+        planNodes(plan.stdout).map((n: { decision: string }) => n.decision),
       ).toEqual(["noop", "noop", "noop"]);
     }
     const before = project.records();
@@ -581,7 +580,7 @@ test("stateless drivers can ask Blood to initialise a writer and copy a credenti
 test("local preview names the credential source and suggests a live plan", async () => {
   await using project = await Project.create();
   const result = await project.run(["plan"], { app: "op-read" });
-  expect(result.code).toBe(1);
+  expect(result.code).toBe(2);
   expect(result.stderr).toMatch(
     /cannot read credential source '.+'. Run notation plan --live/,
   );
@@ -623,12 +622,18 @@ test.each(engines)(
     const plan = await project.plan(
       app,
       "--replace",
-      "catalog",
+      "cloudflare:r2-catalog:catalog",
       ...using(engine),
     );
-    const hash = plan.find(({ id }) => id === "catalog")!.instanceHash;
+    const hash = plan.find(({ id }) => id.endsWith(":catalog"))!.instanceHash;
     const result = await project.run(
-      [...deploy, "--replace", "catalog@" + hash, ...using(engine)],
+      [
+        ...deploy,
+        "--yes",
+        "--replace",
+        "cloudflare:r2-catalog:catalog@" + hash,
+        ...using(engine),
+      ],
       { app },
     );
     expect(result.code, result.stderr).toBe(1);
@@ -643,7 +648,9 @@ test.each(engines)(
 
 test.each(
   engines.flatMap((engine) =>
-    ["catalog", "photos"].map((target) => ({ engine, target })),
+    ["cloudflare:r2-catalog:catalog", "cloudflare:r2-bucket:photos"].map(
+      (target) => ({ engine, target }),
+    ),
   ),
 )(
   "an unavailable token stops $engine before deleting a catalog to replace $target",
@@ -672,27 +679,27 @@ test.each(
     expect(present).toBe(true);
     const flags = [
       ...using(engine),
-      ...(target === "photos" ? ["--override-loss-protection", target] : []),
+      ...(target.endsWith(":photos")
+        ? ["--override-loss-protection", target]
+        : []),
     ];
     const preview = ["plan", "--live", "--json", "--replace", target, ...flags];
     const plan = await project.ok(preview, { app, env });
-    const { nodes } = JSON.parse(plan.stdout);
-    const { instanceHash } = nodes.find(
-      ({ id }: { id: string }) => id === target,
-    );
+    const nodes = planNodes(plan.stdout);
+    const { instanceHash } = nodes.find(({ id }) => id === target)!;
     project.cloud.resetRequests();
     const before = project.records();
     const missing = { app, env: { ...env, PAYMENT: undefined } };
     const failure = await project.run(preview, missing);
     const result = await project.run(
-      [...deploy, "--replace", target + "@" + instanceHash, ...flags],
+      [...deploy, "--yes", "--replace", target + "@" + instanceHash, ...flags],
       missing,
     );
     expect(project.cloud.writes).toEqual([]);
     expect(present).toBe(true);
     expect(project.records()).toEqual(before);
     for (const attempt of [failure, result]) {
-      expect(attempt.code).toBe(1);
+      expect(attempt.code).toBe(2);
       expect(attempt.stderr).toMatch(/catalog.*payment/i);
       expect(attempt.stderr).not.toContain(env.NOTATION_TRACK_KEY);
     }

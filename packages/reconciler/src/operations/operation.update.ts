@@ -17,8 +17,10 @@ import {
   appliedSentVersions,
   markSentVersions,
   runPendingOperation,
+  reportWait,
 } from "./operation.pending";
 import { readResourceOperation } from "./operation.read";
+import { recentUpdates } from "../read-lag";
 import { recordMutation } from "./deferred-checks";
 import {
   getCredentialOutputs,
@@ -71,10 +73,11 @@ export async function* updateResourceOperation(
         } catch (error) {
           throw markSentVersions(error, sent);
         }
-        return { sent };
+        return { sent, updatedAt: Date.now() };
       },
       params.maxOperationAttempts,
       versions.pending,
+      reportWait(params, "update"),
     );
     // On a redelivery, the replayed steps return the versions that the
     // first delivery sent, so the record holds those versions.
@@ -110,6 +113,9 @@ export async function* updateResourceOperation(
         provider: params.resource.provider,
         lastOperation: "update",
         lastOperationAt: new Date().toISOString(),
+        ...(typeof result?.updatedAt === "number"
+          ? recentUpdates(params, result.updatedAt)
+          : {}),
         config: (params.config ??
           resolveOutputRefs(
             params.resource.config,

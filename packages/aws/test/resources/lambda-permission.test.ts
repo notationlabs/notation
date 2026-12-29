@@ -34,8 +34,11 @@ const fn = {
 } as any;
 const key = { FunctionName: "app--prod--orders", StatementId: "events-daily" };
 
-const permission = (config: Record<string, unknown> = {}) =>
-  new LambdaPermission("eventbridge-permission:daily", {
+const permission = (
+  config: Record<string, unknown> = {},
+  id = "eventbridge-permission:daily",
+) =>
+  new LambdaPermission(id, {
     config: {
       Action: "lambda:InvokeFunction",
       Principal: "events.amazonaws.com",
@@ -62,6 +65,17 @@ afterEach(() => {
 });
 
 describe("LambdaPermission", () => {
+  it.each([
+    "orders",
+    "lambda-permission:orders",
+    "api-permission:shop:orders",
+    "eventbridge-pattern-permission:orders",
+  ])("keeps the original StatementId for %s", async (id) => {
+    const declared = permission({}, id);
+    expect(declared.id).toMatch(/^aws:/);
+    expect((await declared.getParams()).StatementId).toBe(statementId(id));
+  });
+
   it("takes the function name from the lambda and lets the service invoke it", async () => {
     expect(await permission().getParams()).toEqual({
       FunctionName: "app--prod--orders",

@@ -146,7 +146,7 @@ function check(orders: Orders, app: Rate[]) {
   );
   assert.deepEqual(JSON.parse(catalog!.keys.get("offers")!), prices);
   assert.deepEqual(
-    records.find((r) => r.id === "prices")!.params.Value,
+    records.find((r) => r.id.endsWith(":prices"))!.params.Value,
     prices,
   );
   assert.deepEqual(orders.project.cloud.unknown, []);

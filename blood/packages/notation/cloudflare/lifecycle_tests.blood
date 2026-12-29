@@ -65,6 +65,16 @@ priv fn route_of(call: Call) -> str {
 priv fn Fake.answer(mut fake: Fake, call: Call) -> Result<Answer, notation.Fault> {
     let route = route_of(call)
     let n = fake.calls.len()
+    // Two reads that are sent at the same time can arrive in either order.
+    if n + 1 < fake.script.len() {
+        let next = fake.script[n].clone()
+        let later = fake.script[n + 1].clone()
+        let name = "${call.method} ${call.path}"
+        if next.route != name && later.route == name && next.route.starts_with("GET ") && call.method == "GET" {
+            fake.script[n] = later
+            fake.script[n + 1] = next
+        }
+    }
     fake.calls.push(if fake.script.is_empty() { route.clone() } else { "${call.method} ${call.path}" })
     let write = call.method != "GET"
     if !fake.script.is_empty() {
@@ -122,6 +132,8 @@ priv struct Run {
     priv message: str = ""
     priv output: Map<str, std.json.Value> = Map.new()
     priv calls: Vec<str>
+    /// The replies in the order that they were sent.
+    priv script: Vec<Route> = []
     priv unknown: Vec<str>
 }
 
@@ -184,6 +196,7 @@ priv fn run(s: Scenario, op: Op, at: u64 = std.u64.MAX, how: Break = .NoAnswer, 
     }
     std.sync.Shared.with_mutex(shared) { mut f =>
         ran.calls = f.calls.clone()
+        ran.script = f.script.clone()
         ran.unknown = f.unknown.clone()
     }
     std.sync.Shared.release_mutex(move shared)
@@ -654,7 +667,7 @@ priv fn check_cases(name: str, cases: Vec<Case>) needs { std.test.Asserts } {
     provide { std.sys.MemFs } {
         for c in cases {
             let ran = run(s, c.op, std.u64.MAX, .NoAnswer, c.replies)
-            let expected = std.text.join([r.route.clone() for r in c.replies], ", ")
+            let expected = std.text.join([r.route.clone() for r in ran.script], ", ")
             let label = "$name $expected (${c.result})"
             std.test.assert_eq(label, std.text.join(ran.calls, ", "), expected)
             std.test.assert_eq("$label ${ran.message}", ran.result, c.result)

@@ -84,7 +84,7 @@ priv fn report_jobs(jobs: Vec<Job>, state: Schedule) fails { EngineError } {
 /// leaves other workers free to start dependents of completed jobs.
 priv fn run_jobs(
     jobs: Vec<Job>, limit: u64, work: Work,
-) needs { Tools } fails { EngineError } {
+) needs { Tools, Execution } fails { EngineError } {
     if limit == 0 {
         fail EngineError { message: "Concurrency must be at least 1" }
     }
@@ -128,6 +128,9 @@ priv fn run_jobs(
                 try { keep_values(units[i].members)? } catch {
                     EngineError { message, .. } => outcome = .Stopped(message),
                 }
+            }
+            if outcome is .Blocked(_) {
+                Execution.done(jobs[i].id, "not-run", "", blocked)
             }
             schedule.with { mut state => state.finish(ready, next[i], i, outcome) }
         }

@@ -218,6 +218,7 @@ async function destroy(executionId: string) {
       events.push(event);
     },
     workflowId: "destroy",
+    params: { approval: "all" },
     executionId,
   });
 }
@@ -283,22 +284,28 @@ describe("a secret that takes a source's value", () => {
     const name = onlySecret();
     expect(name).toMatch(/^shop--dev--stripe-key-secret-[0-9a-f]{8}$/);
     expect(secrets.get(name)?.value).toBe(SENTINEL);
-    expect((await runtime.state.get("stripe-key-secret"))?.params).toEqual({
+    expect(
+      (
+        await runtime.state.get(
+          "cloudflare:secrets-store-secret:stripe-key-secret",
+        )
+      )?.params,
+    ).toEqual({
       AccountId: "acc",
       StoreId: "st",
       Name: name,
       Value: {
         $credential: {
-          resource: "stripe-key",
+          resource: "test:test-source:stripe-key",
           name: "value",
           version: expect.any(String),
         },
       },
     });
     expect(await decisions()).toEqual({
-      store: "noop",
-      "stripe-key": "noop",
-      "stripe-key-secret": "noop",
+      "cloudflare:secrets-store:store": "noop",
+      "test:test-source:stripe-key": "noop",
+      "cloudflare:secrets-store-secret:stripe-key-secret": "noop",
     });
   });
 
@@ -316,14 +323,16 @@ describe("a secret that takes a source's value", () => {
       revision: randomUUID(),
     });
     expect(await decisions()).toMatchObject({
-      "stripe-key": "update",
-      "stripe-key-secret": "update",
+      "test:test-source:stripe-key": "update",
+      "cloudflare:secrets-store-secret:stripe-key-secret": "update",
     });
     await deploy("third");
 
     expect(onlySecret()).toBe(name);
     expect(secrets.get(name)?.value).toBe("sk_rotated");
-    expect(await decisions()).toMatchObject({ "stripe-key-secret": "noop" });
+    expect(await decisions()).toMatchObject({
+      "cloudflare:secrets-store-secret:stripe-key-secret": "noop",
+    });
   });
 
   it("creates a secret deleted outside notation again, with the source's value", async () => {
@@ -365,19 +374,23 @@ describe("a secret that takes an account token's value", () => {
     await deploy("first");
 
     expect(tokens.get("t1")).toBe(`${TOKEN_VALUE}-1`);
-    const token = (await runtime.state.get("deploy-token"))!;
+    const token = (await runtime.state.get(
+      "cloudflare:account-token:deploy-token",
+    ))!;
     expect(token.params.Name).toMatch(/^shop--dev--deploy-token-[0-9a-f]{8}$/);
     expect(secrets.get(onlySecret())?.value).toBe(`${TOKEN_VALUE}-1`);
     const marker = token.output.Value;
     expect(marker).toEqual({
       $credential: {
-        resource: "deploy-token",
+        resource: "cloudflare:account-token:deploy-token",
         name: "Value",
         version: expect.any(String),
       },
     });
     expect(
-      (await runtime.state.get("deploy-token-secret"))!.params.Value,
+      (await runtime.state.get(
+        "cloudflare:secrets-store-secret:deploy-token-secret",
+      ))!.params.Value,
     ).toEqual(marker);
     expect(await recorded()).not.toContain(TOKEN_VALUE);
 
@@ -431,7 +444,9 @@ describe("a secret that takes an account token's value", () => {
       await expect(aborted).rejects.toThrow("aborted");
       clearHeldCredentials();
       expect([...tokens.keys()]).toEqual(["t1"]);
-      expect(await runtime.state.get("deploy-token")).toMatchObject({
+      expect(
+        await runtime.state.get("cloudflare:account-token:deploy-token"),
+      ).toMatchObject({
         needsRead: true,
         output: { AccountId: "acc", TokenId: "t1" },
       });

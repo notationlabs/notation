@@ -3,7 +3,12 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, inject } from "vitest";
-import { Running, type PlanNode, type Result } from "../test/helpers/project";
+import {
+  Running,
+  planNodes,
+  type PlanNode,
+  type Result,
+} from "../test/helpers/project";
 import { changes, type Engine } from "../test/helpers/checks";
 import { Account, type Scenario } from "./account";
 import { receipts } from "./targets";
@@ -112,6 +117,7 @@ export class Run {
         "deploy",
         "--live",
         "--no-compile",
+        "--yes",
         "--engine",
         engine,
         ...(this.destroy ? ["--concurrency", "1"] : []),
@@ -123,9 +129,9 @@ export class Run {
   }
 
   async plan(engine: Engine, ...flags: string[]): Promise<PlanNode[]> {
-    return JSON.parse(
+    return planNodes(
       await this.ok(["plan", "--live", "--json", "--engine", engine, ...flags]),
-    ).nodes;
+    );
   }
 
   async settled(engine: Engine) {
@@ -152,7 +158,7 @@ export class Run {
             await this.account.verify(item);
           }
         }
-        await this.ok(["destroy", "--live", "--engine", "blood"]);
+        await this.ok(["destroy", "--live", "--yes", "--engine", "blood"]);
       });
     }
     // A replacement can create the new database after the Worker. Always

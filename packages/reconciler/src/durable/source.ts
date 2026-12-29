@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { eventContext } from "../events";
 import {
   containsUnknownAfterApply,
   deployLookup,
@@ -40,7 +41,7 @@ async function sourceContext(
   source: BaseCredentialSource,
 ): Promise<CredentialSourceContext> {
   return {
-    id: source.id,
+    id: source.qualifiedId,
     executionId: opts.executionId,
     app: opts.app,
     stage: opts.stage,
@@ -91,6 +92,7 @@ export async function* reconcileSource(
   )({
     level: "info",
     event: "reconciler.deploy.decision",
+    ...eventContext(source.group),
     resourceId: source.id,
     resourceType: source.type,
     decision,

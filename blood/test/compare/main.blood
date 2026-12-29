@@ -65,6 +65,8 @@ priv struct Store {
 }
 
 priv layer State: notation.cli.State needs { Wire } {
+    fn upgrade() fails { notation.cli.EngineError } {}
+    fn missing_store() -> str { "" }
     fn records() -> Vec<notation.cli.Record> fails { notation.cli.EngineError } {
         let reply = Wire.ask(std.json.encode(Store { op: "records" }))?
         std.json.decode<Vec<notation.cli.Record>>(reply) ?? fail notation.cli.EngineError { message: "invalid records" }

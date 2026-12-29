@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { createInterface } from "node:readline/promises";
 import {
+  checkStoreCredentials,
   configPath,
   loadProject,
   loadStateToken,
@@ -11,6 +11,10 @@ import {
   type ManagedStateStore,
   type RemoteStateStore,
 } from "@notation/core";
+import { CliError, ExitCode } from "./cli-error";
+import { confirm } from "./confirm";
+import { isInteractive } from "./environment";
+import { rethrowCredentialProblem } from "./start";
 import { bloodStateFile, saveStateUrl } from "./state-url";
 import { redirectStdoutToStderr } from "./stdio";
 
@@ -19,6 +23,7 @@ type Connection = DeploymentIdentity & {
   store?: string;
   config?: string;
   deploy?: boolean;
+  find?: boolean;
 };
 
 /** Recheck the destination against the graph before sending any credentials. */
@@ -51,6 +56,18 @@ export async function accessState(options: Connection) {
   const { app, stage } = options;
   try {
     const state = await projectState(options);
+    if (options.find && !state.url && "declare" in state) {
+      const found = await NodeDurableRuntime.locateStore({ app, stage }, state);
+      write(
+        JSON.stringify(
+          found ?? {
+            deploymentId: `${app}:${stage}`,
+            missingStore: state.name,
+          },
+        ),
+      );
+      return;
+    }
     if (options.deploy && !state.url && "declare" in state) {
       const { url, getToken, runtime } = await deployStateStore(
         { app, stage },
@@ -73,11 +90,9 @@ export async function deployStateStore(
   deployment: DeploymentIdentity,
   store: ManagedStateStore,
   command: "deploy" | "state deploy",
-  pretty: boolean,
+  text: boolean,
 ) {
-  const interactive = Boolean(
-    pretty && process.stdin.isTTY && process.stderr.isTTY && !process.env.CI,
-  );
+  const interactive = text && isInteractive();
   const config = configPath();
   const file =
     !store.url && config.endsWith(".blood")
@@ -92,24 +107,24 @@ export async function deployStateStore(
           throw error;
         });
 
+  // Deploy has already checked every provider that the app uses.
+  if (command === "state deploy") {
+    await checkStoreCredentials(deployment, store).catch(
+      rethrowCredentialProblem,
+    );
+  }
+
   if (interactive && !store.url) {
-    const prompt = createInterface({
-      input: process.stdin,
-      output: process.stderr,
-    });
-
-    try {
-      const answer = await prompt.question(
-        command === "deploy"
-          ? `Connect to state store ${store.name} or create it if missing? [y/N] `
-          : `Deploy state store ${store.name} and enable its endpoint? [y/N] `,
-      );
-
-      if (!/^y(es)?$/i.test(answer.trim())) {
-        throw new Error("Deployment cancelled");
-      }
-    } finally {
-      prompt.close();
+    const approved = await confirm(
+      command === "deploy"
+        ? `Connect to the state store ${store.name}, or create it if it's missing?`
+        : `Deploy the state store ${store.name} and enable its endpoint?`,
+    );
+    if (!approved) {
+      throw new CliError("Stopped", {
+        exitCode: ExitCode.NeedsApproval,
+        details: ["Nothing was changed"],
+      });
     }
   }
 

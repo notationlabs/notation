@@ -348,9 +348,9 @@ describe("Lambda code", () => {
       stage: "test",
       resources: [lambda],
       state: new MemoryStateBackend({
-        app: {
+        "aws:lambda:app": {
           version: 1,
-          id: "app",
+          id: "aws:lambda:app",
           type: LambdaFunction.type,
           provider: "test",
           config: lambda.config as DurableObject,
@@ -363,6 +363,39 @@ describe("Lambda code", () => {
     });
     return plan.nodes[0];
   }
+
+  it("shows the variable that drifted without either environment value", async () => {
+    const lambda = await createLambda();
+    lambda.contribute({
+      Environment: {
+        Variables: { TOKEN: "desired-token", OTHER: "same-value" },
+      },
+    });
+    const CodeSha256 = await sha256Base64(filePath);
+    mockLambda({
+      getFunction: () =>
+        settled({
+          PackageType: "Zip",
+          Role: "arn:aws:iam::123456789012:role/app",
+          CodeSha256,
+          Environment: {
+            Variables: { TOKEN: "remote-token", OTHER: "same-value" },
+          },
+        }),
+    });
+    const node = await planUnchanged(lambda);
+    const hidden = { $hidden: true };
+    expect(node?.decision).toBe("drift-update");
+    expect(node?.params?.Environment).toEqual({
+      Variables: { TOKEN: hidden, OTHER: hidden },
+    });
+    expect(node?.diff?.updated.Environment).toEqual({
+      Variables: { TOKEN: hidden },
+    });
+    expect(JSON.stringify(node)).not.toMatch(
+      /desired-token|remote-token|same-value/,
+    );
+  });
 
   it("reports no drift when AWS reports the CodeSha256 of the archive", async () => {
     const lambda = await createLambda();
@@ -669,7 +702,9 @@ describe("Lambda environment", () => {
     lambda.contribute({ Environment: { Variables: { ORDERS: "arn:a" } } });
     lambda.contribute({ Environment: { Variables: { ORDERS: "arn:b" } } });
 
-    await expect(lambda.getParams()).rejects.toThrow(
+    const params = lambda.getParams();
+    await expect(params).rejects.not.toThrow(/arn:a|arn:b/);
+    await expect(params).rejects.toThrow(
       /lambda\.test\.ts:\d+ and .*lambda\.test\.ts:\d+ both set Environment\.Variables\.ORDERS/,
     );
   });

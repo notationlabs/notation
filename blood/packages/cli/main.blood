@@ -2,33 +2,6 @@ namespace notation.cli
 
 // TypeScript: packages/cli/src/index.ts
 
-const USAGE: str = """
-notation new <dir> create an app with an API and a Lambda function
-notation compile   build the app without deploying it
-notation graph     print the graph and answer requests for params
-notation viz       print a link to a diagram of the app
-notation watch     deploy on each edit
-notation dashboard show the stage in the Notation dashboard
-notation plan      show what deploy will change
-notation deploy    create, update and delete resources to match the code
-notation destroy   delete every resource in the stage
-notation state deploy --live   provision or upgrade the app's managed store
-
---config <path>  use this TypeScript config or package.blood
---stage <name>   use another stage
---engine blood|typescript   choose the reconciler for a live app
---credential <id.name@hash=variable>   supply a credential that has no rotate operation
---confirm-target <account/region>   confirm where AWS resources are when the state doesn't say it
---concurrency <count>   change up to this many resources at once (default 10)
---pretty         print human-readable output (default on a terminal or in CI)
---json           print the plan or stream deployment events as JSON (default in a pipe)
---live           use the real cloud
---no-compile     deploy or read the graph from the last build
---replace <id>   plan a replacement, then deploy with <id>@<hash>
---override-loss-protection <id>   allow the requested replacement to lose data
---no-drift-detection              skip reads of unchanged resources on deploy
-"""
-
 const FAKE: str = "This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud."
 
 pub enum CliError {
@@ -46,6 +19,7 @@ priv enum Command {
     Dashboard
     DeployState
     Plan
+    Status
     Deploy
     Destroy
 }
@@ -78,8 +52,13 @@ priv struct Request {
     priv command: Command
     priv stage: Option<str>
     priv config: Option<str>
+    priv config_path: str = ""
     priv json: bool
     priv pretty: bool
+    priv screen: Screen = Screen {}
+    priv yes: bool = false
+    priv approve: Option<str> = .None
+    priv verbose: bool = false
     priv options: DeployOptions
     /// Whether to use the real cloud. This is an option while the engine is new,
     /// so that nobody deploys by mistake.
@@ -87,6 +66,8 @@ priv struct Request {
     priv concurrent: bool
     priv reuse: bool = false
     priv typescript: Option<Vec<str>> = .None
+    /// The AWS credentials that the check of the login verified.
+    priv aws: Option<notation.aws.Settings> = .None
 }
 
 /// Split once so the assignment in --credential=id.key@hash=VARIABLE survives.
@@ -96,7 +77,7 @@ priv fn arguments(args: Vec<str>) -> Vec<str> {
     for arg in args {
         if arg.starts_with("--") && arg.contains("=") {
             let pair = std.text.splitn(arg, "=", 2)
-            if pair[0] == "--engine" || pair[0] == "--config" || pair[0] == "--stage"
+            if pair[0] == "--approve" || pair[0] == "--engine" || pair[0] == "--config" || pair[0] == "--stage"
                 || pair[0] == "--concurrency" || pair[0] == "--credential"
                 || pair[0] == "--confirm-target" || pair[0] == "--replace" || pair[0] == "--override-loss-protection" {
                 words.append_move(move pair)
@@ -120,6 +101,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let config: Option<str> = .None
     let json = false
     let pretty = false
+    let yes = false
+    let verbose = false
+    let approve: Option<str> = .None
     let live = false
     let reuse = false
     let options = DeployOptions {}
@@ -165,6 +149,15 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
                 fail .Usage("--config needs one path")
             }
             config = .Some(move file)
+        } else if word == "--yes" {
+            yes = true
+        } else if word == "--verbose" {
+            verbose = true
+        } else if word == "--approve" {
+            i += 1
+            let code = args.get_cloned(i) ?? fail .Usage("--approve needs a code")
+            if code.is_empty() || code.starts_with("-") { fail .Usage("--approve needs a code") }
+            approve = .Some(move code)
         } else if word == "--pretty" {
             pretty = true
         } else if word == "--json" {
@@ -197,7 +190,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
             }
             stage = .Some(move name)
         } else if word.starts_with("-") {
-            fail .Usage("Notation does not recognize the option '$word'. Check the spelling against the options below.")
+            fail .Usage("unknown option '$word'")
         } else {
             words.push(word.clone())
         }
@@ -239,9 +232,10 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         && (!options.replace.is_empty() || !options.override_loss_protection.is_empty()) {
         fail .Usage("only plan and deploy accept replacement options")
     }
-    if json && pretty {
-        fail .Usage("choose one of --pretty and --json")
+    if (yes || approve.is_some()) && name != "deploy" && name != "destroy" {
+        fail .Usage("--yes and --approve need deploy or destroy")
     }
+    if verbose && name != "deploy" { fail .Usage("--verbose needs deploy") }
     if name == "watch" {
         options.detect_drift = false
     }
@@ -250,6 +244,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     }
     let command: Command = match name {
         "plan" => .Plan,
+        "status" => .Status,
         "compile" => .Compile,
         "graph" => .Graph,
         "watch" => .Watch,
@@ -258,25 +253,12 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         "state deploy" => .DeployState,
         "deploy" => .Deploy,
         "destroy" => .Destroy,
-        _ => fail .Usage(if name.is_empty() { "" } else { "Notation does not recognize the command '$name'. Choose a command below." }),
+        _ => fail .Usage(unknown_command(name)),
     }
-    if (json || pretty) && !(command is .Plan | .Deploy | .Destroy | .DeployState) {
-        fail .Usage("--json and --pretty need plan, deploy, destroy or state deploy")
+    if (json || pretty) && !(command is .Plan | .Deploy | .Destroy | .DeployState | .Status) {
+        fail .Usage("--json and --pretty need plan, deploy, destroy, status or state deploy")
     }
-    Request { command, stage, config, json, pretty, live, options, reuse, typescript, concurrent }
-}
-
-/// TypeScript: resolveOutputMode in packages/cli/src/output.ts.
-priv fn choose_output(mut request: Request) needs { std.sys.Stdio, std.sys.Env } {
-    if request.pretty || request.json || !(request.command is .Plan | .Deploy | .Destroy | .DeployState) {
-        return
-    }
-    let ci = std.sys.Env.var("CI") ?? ""
-    request.pretty = std.sys.Stdio.is_tty(1) || (!ci.is_empty() && ci != "false" && ci != "0")
-    request.json = !request.pretty
-    if request.json && request.typescript.is_none() {
-        std.sys.Stdio.eprintln("stdout is not a terminal, so the output is JSON. Pass --pretty for readable output.")
-    }
+    Request { command, stage, config, json, pretty, live, options, reuse, typescript, concurrent, approve, yes, verbose }
 }
 
 /// The deployment that the code declares.
@@ -304,8 +286,8 @@ priv fn needs_packages(records: Vec<Record>) -> bool {
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    Sources, std.sys.Env,
-    std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty,
+    std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
     if Cloud.from_graph() || wanted.stateless || !(request.command is .Deploy | .Watch | .Plan | .Destroy | .Graph) {
@@ -340,23 +322,26 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
 /// See `run_locked` for `can_load` and the result.
 priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool, mixed: bool = false) -> bool needs {
     Sources, std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random,
-    Interrupts, std.sys.Fs
+    Interrupts, std.sys.Fs, std.sys.Tty
 } fails { CliError, EngineError } {
+    let app = if !Cloud.from_graph() && !wanted.stateless && !(request.command is .Compile | .Graph) {
+        qualify(wanted)
+    } else { wanted.clone() }
     let reading = request.command is .Deploy | .Watch | .Plan
     if reading && !request.live && wanted.resources.find({ resource => is_source(resource.kind) }) is .Some(source) {
         fail .Failed("The local preview cannot read credential source '${source.id}'. Run notation plan --live to check it against live state before deploying.")
     }
     provide { Credentials.Session(request.options.credentials.clone(), mixed || !Cloud.from_graph()), Progress.Redacted } {
-        execute(request, wanted, can_load) catch {
+        execute(request, app, can_load) catch {
             CliError.Failed(message) => fail .Failed(Credentials.scrub(message)),
+            CliError.Usage(message) => fail .Usage(Credentials.scrub(message)),
             CliError.Interrupted { status, message } => fail .Interrupted { status, message: Credentials.scrub(message) },
-            _ => ?,
         }
     }
 }
 
 priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, std.sys.Process, std.sys.Stdio, std.sys.Env, Interrupts, std.sys.Fs
+    Tools, std.sys.Process, std.sys.Stdio, std.sys.Env, Interrupts, std.sys.Fs, std.sys.Tty
 } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
@@ -369,46 +354,59 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
                     }
                 }
             },
-            .Graph => serve_graph(FrontEnd.build(wanted)?)?,
+            .Graph => {
+                let built = FrontEnd.build(wanted)?
+                if Cloud.from_graph() || wanted.stateless {
+                    serve_graph(built)?
+                } else {
+                    serve_graph(qualify(built))?
+                }
+            },
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
-            .DeployState => fail .Usage("App '${wanted.app}' has no managed state store. Declare SharedState with a Worker name before running state deploy."),
+            .DeployState => fail .Usage("Give the app a managed SharedState to use state deploy"),
+            .Status => show_status(request, deployment, State.records()?),
             .Plan => {
                 let records = State.records()?
-                let _ = check_aws_stage(records, wanted, .Plan, request.options.confirm_target)?
-                let plan = make_plan(records, wanted, request.options, false)?
+                let options = request.options.clone()
+                let _ = check_aws_stage(records, wanted, .Plan, options.confirm_target)?
+                options.missing_store = State.missing_store()
+                let plan = make_plan(records, wanted, options, false)?
                 if request.json {
-                    for node in mut plan.nodes {
-                        node.params = plain_fields(node.params)
-                    }
-                    Progress.line(std.json.encode(plan))
+                    plan_json(plan, request.pretty)
                 } else {
-                    Progress.line("Planning $deployment\n")
-                    Progress.line(show_plan(plan, request.options.credentials))
-                    if !request.options.replace.is_empty() || !request.options.credentials.is_empty() {
-                        Progress.line("\nTo deploy this plan:\n  ${override_command(request, wanted.stage, .Some(plan.clone()))?}")
+                    show_header(request, deployment)
+                    if !plan.missing_store.is_empty() {
+                        print_line("The state store ${plan.missing_store} doesn't exist yet.\nDeploy will create it.\n")
+                    }
+                    print_line(plan_text(request.screen, plan, deployment, options.credentials))
+                    if !options.replace.is_empty() || !options.credentials.is_empty() {
+                        let command = override_command(request, wanted.stage, .Some(plan.clone()))?
+                        print_line("\nTo deploy this plan, run:\n  ${request.screen.paint("36", command)}")
                     }
                 }
             },
-            .Deploy | .Watch => {
-                Progress.line("Deploying $deployment")
-                return run_confirmed(request, wanted, can_load)?
-            },
-            .Destroy => {
-                Progress.line("Destroying $deployment\n")
-                return run_confirmed(request, wanted, can_load)?
+            .Deploy | .Watch | .Destroy => {
+                let ready = request.clone()
+                if request.live {
+                    let workflow = workflow_name(request.command)
+                    ready.options.accounts.append_move(check_saved_accounts(wanted, workflow, State.records()?)?)
+                }
+                if !request.json && !(request.command is .Watch) { show_header(ready, deployment) }
+                return run_confirmed(ready, wanted, can_load)?
             },
         }
     } catch {
-        PlanError { message } => fail .Failed(message),
-        EngineError { message, .. } | TargetError { message, .. } => fail .Failed(message),
+        PlanError { message } => fail .Usage(message),
+        EngineError { message, fix, command, .. } => fail .Usage(problem(message, fix, command)),
+        TargetError { message, .. } => fail .Usage(message),
         _ => ?,
     }
     false
 }
 
 priv fn once(request: Request, declared_app: notation.Manifest, typescript: bool) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
     provide { Sources.Live(std.sys.Env.snapshot()) } {
@@ -417,9 +415,12 @@ priv fn once(request: Request, declared_app: notation.Manifest, typescript: bool
 }
 
 priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: bool) needs {
-    Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
+    if request.command is .Status && declared_app.stateless {
+        fail .Usage("Status is unavailable with state: false")
+    }
     if declared_app.stateless && !(request.command is .Compile | .Graph | .Viz) {
         if !(request.command is .Deploy | .Watch) {
             fail .Failed("Stateless apps only support compile, graph, viz, deploy and watch")
@@ -439,7 +440,9 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
     if !request.live {
         let file = ".notation/fake/${declared_app.app}--${declared_app.stage}.json"
         provide { State.File(move file) } {
-            run_with_classes(request, declared_app, typescript)?
+            provide { State.Cached } {
+                run_with_classes(request, declared_app, typescript)?
+            }
         }
         if request.command is .Deploy | .Destroy | .Watch {
             Progress.line("\n$FAKE")
@@ -451,52 +454,78 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
     } else {
         declared_app.clone()
     }
-    if request.command is .Deploy && request.pretty && wanted.state is .Some(store) && store.url.is_empty() {
-        confirm_store(store.name, false)?
-    }
     if request.typescript is .Some(args) {
-        run_typescript(wanted, args, request.command is .Watch)?
+        run_typescript(wanted, args, request)?
         return
     }
+    let prepared = request.clone()
+    if request.command is .Plan | .Deploy | .Destroy | .Watch {
+        let login = check_accounts(wanted, workflow_name(request.command), aws_settings(wanted, typescript))?
+        prepared.options.accounts = login.accounts.clone()
+        prepared.aws = login.aws.clone()
+    }
+    if request.command is .Deploy && !request.json && wanted.state is .Some(store) && store.url.is_empty() {
+        confirm_store(request.screen, "Connect to the state store ${store.name}, or create it if it's missing?")?
+    }
     if wanted.stateless && request.command is .Deploy | .Watch {
-        Progress.line("Deploying ${wanted.app}:${wanted.stage}")
+        if !request.json && !(request.command is .Watch) { show_header(prepared, "${wanted.app}:${wanted.stage}") }
         FrontEnd.deploy_stateless(wanted)?
         return
     }
     if request.command is .DeployState && wanted.state is .Some(shared) {
-        provision(wanted, shared, request.pretty)?
+        provision(wanted, shared, request)?
         return
     }
     let deployment = "${wanted.app}:${wanted.stage}"
     let file = local_database()
     if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard) {
-        if shared.url.is_empty() && !(request.command is .Deploy) {
-            fail .Failed("State Worker '${shared.name}' has no URL. Run notation state deploy --live and add the printed URL to SharedState.")
+        if shared.url.is_empty() && !(request.command is .Deploy | .Plan) {
+            fail .Failed("State store has no URL. Run notation state deploy --live first.")
         }
-        let access = access_state(wanted, shared, request)?
+        let local = if request.command is .Plan | .Deploy | .Destroy | .Watch {
+            stored_records(file, deployment)?.len()
+        } else { 0 }
+        let access = access_state(wanted, shared, request, local > 0)?
+        if !access.missing.is_empty() {
+            provide { State.Missing(access.missing.clone()) } {
+                check_local_copy(deployment, file, local)?
+                run_live(prepared, wanted, typescript)?
+            }
+            return
+        }
         let store = open_store(access, deployment, !shared.name.is_empty())
         provide { State.Shared(move store) } {
-            if request.command is .Plan { check_local_copy(deployment, file)? }
-            run_live(request, wanted, typescript)?
+            provide { State.Cached } {
+                check_local_copy(deployment, file, local)?
+                run_live(prepared, wanted, typescript)?
+            }
         }
         return
     }
     // The TypeScript waiter recognises a direct write to the SQLite hold row.
     let id = "blood:${new_id()?}"
+    if request.verbose && !request.json { Progress.line("Execution ID $id") }
     provide { State.Sqlite(move file, move deployment, move id) } {
-        run_live(request, wanted, typescript)?
+        provide { State.Cached } {
+            run_live(prepared, wanted, typescript)?
+        }
     }
+}
+
+/// The AWS SDK of a TypeScript app finds the credentials of that app.
+priv fn aws_settings(wanted: notation.Manifest, typescript: bool) -> notation.aws.Settings needs { std.sys.Env } {
+    if typescript { notation.aws.app_settings(wanted.typescript_cli) } else { notation.aws.settings() }
 }
 
 /// The clients of the clouds are made inside the state here, because they check
 /// its lock before each change.
 priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) needs {
     Sources, std.tasks.Tasks, FrontEnd, Provider, State, Progress,
-    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
     provide {
         DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
-        notation.aws.Client.Curl(if typescript { notation.aws.app_settings(wanted.typescript_cli) } else { notation.aws.settings() }), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
+        notation.aws.Client.Curl(request.aws.clone() ?? aws_settings(wanted, typescript)), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
     } {
         provide { CachedSubdomain } {
             provide { Cloud.Live(notation.cloudflare.container_image.docker_paths()) } {
@@ -509,7 +538,7 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
 /// The provider classes of a TypeScript app come from the app itself.
 priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript: bool) needs {
     Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, State, Progress,
-    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
     if typescript {
         provide { Cloud.Providers(true) } { run(request, wanted)? }
@@ -541,7 +570,7 @@ priv fn Request.session(request: Request) -> AppSession {
 priv fn blood_declarations(request: Request) -> notation.Manifest needs { std.sys.Clock,
     FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
 } fails { EngineError, CliError } {
-    let report = request.command is .Watch || (request.pretty && request.command is .Plan | .Deploy)
+    let report = request.command is .Watch || (request.verbose && request.command is .Deploy)
     if report && !request.reuse && notation.host.package_name() is .Some(package) {
         Progress.building("infrastructure for $package")
     }
@@ -569,7 +598,7 @@ priv fn blood_declarations(request: Request) -> notation.Manifest needs { std.sy
 }
 
 priv fn blood_app(request: Request) needs {
-    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
+    std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
@@ -579,7 +608,7 @@ priv fn blood_app(request: Request) needs {
 }
 
 priv fn start(request: Request) needs {
-    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Progress, Interrupts, std.os.Libc
+    std.tasks.Tasks, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, Progress, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     let stage = request.stage.clone()
     if stage is .Some(name) {
@@ -592,12 +621,20 @@ priv fn start(request: Request) needs {
         let cli = installed_cli()
         require_typescript(cli, "Evaluating TypeScript config '$config'")?
         if request.command is .DeployState {
-            let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
+            let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.json { "--json" } else { "--pretty" }]
             if stage is .Some(name) {
                 provision.push("--stage")
                 provision.push(name.clone())
             }
             run_tool(cli, provision)?
+            return
+        }
+        if request.command is .Status && request.live {
+            let args: Vec<str> = ["status", "--config", config.clone()]
+            if stage is .Some(name) { args.push("--stage"); args.push(name.clone()) }
+            if request.json { args.push("--json") }
+            if request.pretty { args.push("--pretty") }
+            run_tool(cli, args)?
             return
         }
         if request.command is .Graph {
@@ -614,7 +651,7 @@ priv fn start(request: Request) needs {
         }
         if request.typescript is .Some(original) {
             let args = original.clone()
-            if request.command is .Plan | .Deploy {
+            if request.command is .Plan | .Deploy | .Destroy {
                 args.push("--via-blood")
             }
             run_tool(cli, args)?
@@ -657,11 +694,13 @@ priv fn start(request: Request) needs {
 }
 
 pub fn main() -> u8 needs {
-    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
+    std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, std.sys.Signals, std.os.Libc
 } {
     // A closed log reader must not kill a task between a cloud write
     // and the corresponding state write.
     std.sys.Process.ignore_sigpipe()
+    let plan_stream = false
+    let pretty = false
     try {
         let args = arguments(std.os.args())
         if args.len() == 2 && args[0] == "--write-archive" {
@@ -669,8 +708,16 @@ pub fn main() -> u8 needs {
             write_archive(resource, resource.params)?
             return 0
         }
-        if args.contains("--help") || args.contains("-h") || args.get_cloned(0) is .Some("help") {
-            print_line(USAGE.trim())
+        let display = screen()
+        if args.contains("-v") || args.contains("--version") { print_line(VERSION); return 0 }
+        if args.is_empty() || args.contains("--help") || args.contains("-h") || args.get_cloned(0) is .Some("help") || (args.len() == 1 && args[0] == "state") {
+            let words: Vec<str> = []
+            for word in args {
+                if word.starts_with("-") || word == "help" { continue }
+                words.push(word.clone())
+                if word != "state" { break }
+            }
+            print_line(help_text(std.text.join(words, " "), display)?)
             return 0
         }
         if args.get_cloned(0) is .Some("new") {
@@ -681,8 +728,14 @@ pub fn main() -> u8 needs {
             return 0
         }
         let request = parse(args)?
+        plan_stream = request.json && request.command is .Plan
+        pretty = request.pretty
         if project_dir(request.config)? is .Some(root) {
             return in_project(root, args)?
+        }
+        request.screen = display
+        if request.config is .Some(path) {
+            request.config_path = std.path.join(working_directory()?, path)
         }
         if !request.live || !request.changes() {
             provide { std.tasks.PoolTasks } { run_unwatched(request)? }
@@ -697,8 +750,9 @@ pub fn main() -> u8 needs {
         defer { std.sys.Signals.close(move signals) catch { std.sys.IoError { .. } => {} } }
         let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex(Asked {})
         defer std.sync.Shared.release_mutex(move asked)
-        choose_output(mut request)
-        provide { std.tasks.PoolTasks, Progress.Stdio(request.json && request.command is .Deploy | .Destroy, true), Interrupts.Watched(asked) } {
+        provide {
+            std.tasks.PoolTasks, Progress.Stdio(request.json, true, display, request.pretty, request.verbose), Interrupts.Watched(asked),
+        } {
             scope {
                 let watch = fork { watch_signals(asked) }
                 defer std.tasks.Task.cancel(move watch)
@@ -708,12 +762,14 @@ pub fn main() -> u8 needs {
         0
     } catch {
         CliError.Usage(message) => {
-            std.sys.Stdio.eprintln("$message\n\n${USAGE.trim()}".trim())
+            if plan_stream { failed_plan(message, pretty) }
+            print_problem(message)
             2
         },
         CliError.Failed(message) => {
-            std.sys.Stdio.eprintln(message)
-            1
+            if plan_stream { failed_plan(message, pretty) }
+            print_problem(message)
+            2
         },
         CliError.Interrupted { status, message } => {
             if !message.is_empty() {
@@ -721,11 +777,10 @@ pub fn main() -> u8 needs {
             }
             status
         },
-        EngineError { message, .. } => {
-            if !message.is_empty() {
-                std.sys.Stdio.eprintln(message)
-            }
-            1
+        EngineError { message, fix, command, changed, .. } => {
+            if plan_stream { failed_plan(message, pretty) }
+            print_problem(problem(message, fix, command))
+            if changed { 1 } else { 2 }
         },
     }
 }
@@ -736,27 +791,35 @@ priv fn Request.changes(request: Request) -> bool {
 
 /// Runs a command that a signal ends at once.
 priv fn run_unwatched(request: Request) needs {
-    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, std.os.Libc
 } fails { CliError, EngineError } {
-    let chosen = request.clone()
-    choose_output(mut chosen)
-    let stream = chosen.command is .Graph || (chosen.json && chosen.command is .Deploy | .Destroy)
-    provide { Progress.Stdio(stream, chosen.changes()), Interrupts.Unwatched } {
-        start(chosen)?
+    let stream = request.command is .Graph || request.json
+    provide {
+        Progress.Stdio(stream, request.changes(), request.screen, request.pretty, request.verbose), Interrupts.Unwatched,
+    } {
+        start(request)?
     }
 }
 
 /// For a test program that has a clock of its own.
 pub fn run_test(args: Vec<str>) -> u8 needs {
-    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc
+    std.tasks.Tasks, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Random, std.os.Libc
 } {
     try {
         run_unwatched(parse(args)?)?
         0
     } catch {
-        CliError.Usage(message) | CliError.Failed(message) | CliError.Interrupted { message, .. } | EngineError { message, .. } => {
-            std.sys.Stdio.eprintln(message)
-            1
+        CliError.Usage(message) | CliError.Failed(message) => {
+            print_problem(message)
+            2
+        },
+        CliError.Interrupted { status, message } => {
+            if !message.is_empty() { std.sys.Stdio.eprintln(message) }
+            status
+        },
+        EngineError { message, fix, command, changed, .. } => {
+            print_problem(problem(message, fix, command))
+            if changed { 1 } else { 2 }
         },
     }
 }

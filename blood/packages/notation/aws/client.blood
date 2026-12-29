@@ -39,7 +39,7 @@ pub struct Answer {
 /// Sends calls to AWS.
 pub shareable service Client {
     fn aws_region() -> str
-    fn account() -> str fails { notation.Fault } { caller_account()? }
+    fn identity() -> Identity fails { notation.Fault } { caller_identity()? }
     /// A failed credential check stops the call before it reaches the service.
     fn send(call: Call) -> Answer fails { notation.Fault }
     fn wait(milliseconds: u64)
@@ -54,8 +54,9 @@ pub layer Client.Curl(move config: Settings): Client needs { notation.Lock, std.
         config.home.clone()
     }
 
-    fn account() -> str fails { notation.Fault } {
-        signing(config, cache, true)?.account
+    fn identity() -> Identity fails { notation.Fault } {
+        let found = signing(config, cache, true)?
+        Identity { account: found.account.clone(), arn: found.arn.clone() }
     }
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
@@ -208,6 +209,12 @@ priv fn is_not_ready(message: str) -> bool {
     starts.any({ start => message.starts_with(start) })
 }
 
+pub fn role_problem(call: Call, answer: Answer) -> str {
+    if call.service != "lambda" || answer.status < 400 { return "" }
+    let (name, text) = error_of(answer)
+    if name == "InvalidParameterValueException" && is_not_ready(text) { text } else { "" }
+}
+
 // packages/resource/src/standard-errors.ts
 pub const RETRY_AFTER_MS: u64 = 10_000
 
@@ -336,12 +343,12 @@ pub fn form_call(
     })?
 }
 
-/// The account that the credentials belong to.
-pub fn account_id() -> str needs { Client } fails { notation.Fault } {
-    Client.account()?
+/// Who the credentials belong to.
+pub fn identity() -> Identity needs { Client } fails { notation.Fault } {
+    Client.identity()?
 }
 
-priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
+priv fn caller_identity() -> Identity needs { Client } fails { notation.Fault } {
     let xml = form_call("sts", "2011-06-15", "GetCallerIdentity", Map.new())?
     let account = between(xml, "<Account>", "</Account>")
     // Even a successful response must identify the caller before we bind a stage.
@@ -349,13 +356,14 @@ priv fn caller_account() -> str needs { Client } fails { notation.Fault } {
     for digit in account.chars() {
         if digit < '0' || digit > '9' { fail .Unknown("AWS STS did not return a valid account ID") }
     }
-    let caller = between(xml, "<Arn>", "</Arn>").split(":")
+    let arn = between(xml, "<Arn>", "</Arn>")
+    let caller = arn.split(":")
     let home = Client.aws_region()
     if caller.len() < 6 || caller[0] != "arn" || caller[5].is_empty()
         || caller[1] != partition(home) || caller[4] != account {
         fail .Unknown("AWS STS returned an inconsistent identity for $home.")
     }
-    account
+    Identity { account: move account, arn: move arn }
 }
 
 priv fn parsed(body: str) -> std.json.Value {

@@ -283,6 +283,10 @@ repeats the cases with provider refusals, interrupted writes and failed test
 steps. Each repetition uses a new prefix. The normal Blood suite also runs
 the dry run.
 
+These commands build only the Blood CLI and the fixture app. A build uses all
+of your cores. Set `BLOOD_JOBS`, for example to `2`, to limit the number of
+compiler jobs.
+
 The following commands **use real accounts**. Run just a named test with
 `-t secrets`, `-t pipeline`, `-t SQS` or, on the slow command, `-t coordinator`.
 

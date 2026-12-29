@@ -35,7 +35,7 @@ describeE2e("D1Database", () => {
   }
 
   async function decisions(): Promise<Record<string, string>> {
-    const plan = JSON.parse(await project.notation(["plan", "--json"]));
+    const plan = await project.plan();
     return Object.fromEntries(
       plan.nodes.map((node: { id: string; decision: string }) => [
         node.id,
@@ -62,7 +62,10 @@ describeE2e("D1Database", () => {
     PrimaryLocationHint: "weur",
     ReadReplicationMode: "auto",
   };
-  const unchanged = { "database:orders": "noop", "database:eu": "noop" };
+  const unchanged = {
+    "cloudflare:d1-database:database:orders": "noop",
+    "cloudflare:d1-database:database:eu": "noop",
+  };
   let ordersId: string;
   let euId: string;
 
@@ -134,8 +137,8 @@ describeE2e("D1Database", () => {
     expect(changed.errors).toEqual([]);
     expect((await api("DELETE", `/d1/database/${euId}`)).errors).toEqual([]);
     expect(await decisions()).toEqual({
-      "database:orders": "drift-update",
-      "database:eu": "drift-recreate",
+      "cloudflare:d1-database:database:orders": "drift-update",
+      "cloudflare:d1-database:database:eu": "drift-recreate",
     });
 
     await project.notation("deploy");

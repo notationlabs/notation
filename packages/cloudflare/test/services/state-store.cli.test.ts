@@ -171,15 +171,28 @@ async function setup() {
           }),
         },
       },
-    ).finally(() => {
-      expect(
-        existsSync(join(root, ".notation/workflows.db")),
-        `notation ${args.join(" ")} created a local database for shared state`,
-      ).toBe(false);
-    });
+    )
+      .catch((error) => {
+        // The CLI reports a failed deploy in its JSON stream on stdout.
+        throw new Error([error.message, error.stdout].join("\n"), {
+          cause: error,
+        });
+      })
+      .finally(() => {
+        expect(
+          existsSync(join(root, ".notation/workflows.db")),
+          `notation ${args.join(" ")} created a local database for shared state`,
+        ).toBe(false);
+      });
 
   return { cloud, config, file, code, custom, pin, run };
 }
+
+const events = (stdout: string) =>
+  stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
 
 async function deployed() {
   const store = await setup();
@@ -192,7 +205,22 @@ async function deployed() {
 
 it("refuses an unconfigured store, a missing pinned store and a missing custom token", async () => {
   const { config, file, code, custom, pin, run } = await setup();
-  await expect(run(["plan"])).rejects.toThrow(/notation state deploy/);
+  const preview = await run(["plan"], true);
+  const planned = events(preview.stdout);
+  expect(planned).toContainEqual(
+    expect.objectContaining({
+      event: "plan.resource",
+      id: "std:file:manifest",
+      decision: "create",
+    }),
+  );
+  expect(planned.at(-1)).toMatchObject({
+    event: "plan.finished",
+    missingStore: name,
+  });
+  expect(writes()).toEqual([]);
+  expect(existsSync(file)).toBe(false);
+  calls.length = 0;
   await expect(run(["watch"])).rejects.toThrow(/notation state deploy/);
   expect(calls).toHaveLength(0);
   writeFileSync(config, pin(code));
@@ -239,9 +267,9 @@ it("resumes a failed upload with the saved token and plans without Cloudflare ac
   expect(readFileSync(config, "utf8")).toBe(pin(code));
   calls.length = 0;
   const plan = await run(["plan"]);
-  expect(JSON.parse(plan.stdout).nodes).toMatchObject([
-    { id: "manifest", decision: "noop" },
-  ]);
+  expect(
+    events(plan.stdout).filter(({ event }) => event === "plan.resource"),
+  ).toMatchObject([{ id: "std:file:manifest", decision: "noop" }]);
   expect(calls).toHaveLength(0);
 
   rmSync(file);

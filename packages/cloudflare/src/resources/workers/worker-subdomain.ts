@@ -24,6 +24,7 @@ export type WorkerSubdomainDependencies = {
 const workerSubdomain = resource<WorkerSubdomainSchema>({
   type: "cloudflare/workers/WorkerSubdomain",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // Cloudflare can report the subdomain as off for a while after the create
   // turns it on.
   readLagsCreate: true,
@@ -116,6 +117,7 @@ export async function subdomainOutput(key: WorkerSubdomainKey) {
  */
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({
+    publicUrls: ({ output }) => (output.Url ? [output.Url] : []),
     create: (params) => enableSubdomain(params, params.PreviewsEnabled ?? true),
     update: (key, _patch, params) =>
       enableSubdomain(key, params.PreviewsEnabled ?? true),

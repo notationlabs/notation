@@ -8,7 +8,9 @@ import { Project } from "./helpers/project";
 const handler = 'export default {fetch() {return new Response("ok")}}';
 
 function script(project: Project, id: string) {
-  const record = project.records().find((r) => r.id === `worker:${id}`)!;
+  const record = project
+    .records()
+    .find((r) => r.id === `cloudflare:worker:${id}`)!;
   const worker = project.cloud.workers.get(String(record.output.ScriptName))!;
   expect(worker.version?.id).toBeTruthy();
   expect(record.output.VersionId).toBe(worker.version!.id);
@@ -152,14 +154,14 @@ function expectWorkflow(project: Project, host: "api" | "web", cls = "Report") {
     default_retention: { success_retention: "12 hours" },
   });
   expect(
-    project.records().find((r) => r.id === "workflow:report"),
+    project.records().find((r) => r.id === "cloudflare:workflow:report"),
   ).toMatchObject({
     params: {
       ScriptName: owner.name,
       ClassName: cls,
       ScriptVersionId: owner.version!.id,
     },
-    dependsOn: [`worker:${host}`],
+    dependsOn: [`cloudflare:worker:${host}`],
   });
 }
 
@@ -173,6 +175,10 @@ test.each(engines)(
     await project.deploy(app, ...using(first));
     await expectSettled(project, app);
     expectWorkflow(project, "api");
+    const plan = await project.plan(app, ...using(second));
+    expect(
+      plan.find((node) => node.id === "cloudflare:workflow:report")?.group,
+    ).toEqual({ type: "Worker", id: "api" });
 
     cloud.resetRequests();
     await modules(project, "web");
@@ -331,11 +337,11 @@ test.each(engines)(
     await modules(project, "web");
     for (const engine of engines) {
       expect(changes(await project.plan(combined, ...using(engine)))).toEqual([
-        "update worker:api",
-        "update worker:api:code",
-        "update worker:web",
-        "update worker:web:code",
-        "update workflow:report",
+        "update cloudflare:worker:api",
+        "update cloudflare:worker:web",
+        "update cloudflare:workflow:report",
+        "update std:worker:api:code",
+        "update std:worker:web:code",
       ]);
     }
     await project.deploy(combined, ...using(first));
@@ -449,16 +455,16 @@ test.each(engines)(
       app,
       ...using(first),
       "--replace",
-      "worker:processor",
+      "cloudflare:worker:processor",
     );
     const hash = plan.find(
-      (node) => node.id === "worker:processor",
+      (node) => node.id === "cloudflare:worker:processor",
     )!.instanceHash;
     await project.deploy(
       app,
       ...using(second),
       "--replace",
-      `worker:processor@${hash}`,
+      `cloudflare:worker:processor@${hash}`,
     );
     await expectSettled(project, app);
     const moved = await sendJob(project, "inventory-jobs");

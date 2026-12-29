@@ -29,6 +29,7 @@ type WebhookApi = {
 export const WebhookEndpoint = defineResource<WebhookApi>({
   type: "acme/webhooks/WebhookEndpoint",
   provider: "@acme/webhooks/resources",
+  deletes: "delivery history",
 })
   .defineSchema({
     accountId: { propertyType: "param", presence: "required", immutable: true, secondaryKey: true, value: v.string() },
@@ -66,9 +67,10 @@ export const ordersWebhook = new WebhookEndpoint("orders-webhook", {
 
 ::
 
-Keep three rules in mind when defining your schema and metadata:
+Keep these rules in mind when defining your schema and metadata:
 
 - **Use an importable `provider` specifier** – Orphan cleanup imports the resource class from `provider` after it leaves your application code, so never use a relative path.
+- **Say what a delete loses** – Set `deletes` to the name of the data, such as `"delivery history"`. `notation deploy` uses the name when it asks for approval. If your code can bring everything back, set `deletes` to `false`, so that deploy doesn't ask.
 - **Pass `as const` to standalone schemas** – TypeScript needs literal inference on `propertyType`, `presence`, `primaryKey`, and `immutable` so `SchemaFromApi` and instance types stay exact.
 - **Keep validators pure and durable** – Notation validates with `StandardSchemaV1<T, T>` without applying transforms or defaults, and rejects non-serialisable types such as functions or `Buffer`.
 
@@ -194,6 +196,7 @@ type SubscriptionApi = {
 const BaseSubscription = defineResource<SubscriptionApi>({
   type: "acme/webhooks/Subscription",
   provider: "@acme/webhooks/resources",
+  deletes: false,
 })
   .defineSchema({
     endpointId: { propertyType: "param", presence: "required", immutable: true, primaryKey: true, value: v.string() },

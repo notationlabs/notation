@@ -1,8 +1,12 @@
+import { ResourceIdUpgrade } from "./resource-ids";
+import type { DeploymentHoldLease } from "./deployment-hold";
+import type { ReconcilerEventEmitter } from "../events";
 import type { StateNode } from "@notation/state";
 import type { AwsTarget } from "../aws-target";
 import {
   appliedStore,
   deploymentTargetStore,
+  legacyResourceStore,
   resourceStateStore,
   toStateNode,
   type ResourceSnapshot,
@@ -22,17 +26,47 @@ export class DurableStateBackend {
   readonly deploymentId: string;
   readonly #client: StoreClient;
   readonly #prefix: string;
+  readonly #ids: ResourceIdUpgrade | undefined;
 
   constructor(
     client: StoreClient,
     deploymentId: string,
     readonly checkLocalCopy?: () => Promise<void>,
+    /** The store that a workflow writes the records to. */
+    readonly recordStore = resourceStateStore,
   ) {
     this.deploymentId = deploymentId;
     this.#client = client;
     // Keep deployment prefixes disjoint so orphan cleanup cannot delete
     // another deployment's stores.
     this.#prefix = `${encodeURIComponent(deploymentId)}:`;
+    if (recordStore !== legacyResourceStore) {
+      this.#ids = new ResourceIdUpgrade(client, this.#prefix);
+    }
+  }
+
+  /** The ID in state by the new ID, or undefined once an upgrade has begun. */
+  async oldIds() {
+    return this.#ids?.oldIds();
+  }
+
+  /** The same records under their old IDs, for a run that v0.40 started. */
+  withOldIds() {
+    return new DurableStateBackend(
+      this.#client,
+      this.deploymentId,
+      this.checkLocalCopy,
+      legacyResourceStore,
+    );
+  }
+
+  /** Finishes the ID upgrade before the first write under the deployment hold. */
+  upgrade(lease: DeploymentHoldLease, emit?: ReconcilerEventEmitter) {
+    if (lease.deploymentId !== this.deploymentId) {
+      throw new Error("The lease belongs to a different deployment.");
+    }
+    if (!this.#ids) throw new Error("This run keeps the old IDs.");
+    return this.#ids.run(lease, emit);
   }
 
   storeId(resourceId: string) {
@@ -44,18 +78,43 @@ export class DurableStateBackend {
   }
 
   /** The snapshot's state is `null` when the resource has no record. */
-  snapshot(id: string): Promise<ResourceSnapshot> {
+  async snapshot(id: string): Promise<ResourceSnapshot> {
+    const projected = await this.#ids?.projection();
+    const snapshot = projected?.get(id);
+    if (snapshot) return snapshot;
     return this.#read(this.storeId(id));
   }
 
   async values(): Promise<StateNode[]> {
-    const ids = await this.#client.listStores(resourceStateStore);
-    const snapshots = await Promise.all(
+    return (await this.#snapshots())
+      .map(toStateNode)
+      .filter((node) => node !== undefined);
+  }
+
+  /** Read the store identities in the same snapshot as the copies under review. */
+  async reviewSnapshot() {
+    const records: StateNode[] = [];
+    const instances = new Map<string, string>();
+    for (const snapshot of await this.#snapshots()) {
+      const node = toStateNode(snapshot);
+      if (!node) continue;
+      records.push(node);
+      instances.set(node.id, snapshot.instanceId);
+    }
+    return { records, instances };
+  }
+
+  async #snapshots(): Promise<ResourceSnapshot[]> {
+    const projected = await this.#ids?.projection(true);
+    if (projected) {
+      return [...projected.values()];
+    }
+    const ids = await this.#client.listStores(this.recordStore);
+    return Promise.all(
       ids
         .filter((id) => id.startsWith(this.#prefix))
         .map((id) => this.#read(id)),
     );
-    return snapshots.map(toStateNode).filter((node) => node !== undefined);
   }
 
   async awsTarget(): Promise<AwsTarget | undefined> {
@@ -92,6 +151,6 @@ export class DurableStateBackend {
   }
 
   #read(storeId: string): Promise<ResourceSnapshot> {
-    return this.#client.store(resourceStateStore, storeId).get();
+    return this.#client.store(this.recordStore, storeId).get();
   }
 }

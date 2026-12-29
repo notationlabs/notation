@@ -35,11 +35,7 @@ describeE2e("Managed state with a Worker bound to KV", () => {
       const infra = "infra/main.ts";
       const handler = "runtime/api.ts";
       const deploy = () => project.notation("deploy");
-      const plan = async () =>
-        JSON.parse(await project.notation(["plan", "--json"])).nodes as {
-          id: string;
-          decision: string;
-        }[];
+      const plan = async () => (await project.plan()).nodes;
       const namespaces = () => kvNamespacesWithPrefix(runPrefix);
 
       installPreviousRuntime(project);
@@ -127,7 +123,9 @@ describeE2e("Managed state with a Worker bound to KV", () => {
       project.write(infra, fixture(infra).replace('"Hello"', '"Welcome"'));
       expect(
         (await plan()).filter((node) => node.decision !== "noop"),
-      ).toMatchObject([{ id: "welcome", decision: "update" }]);
+      ).toMatchObject([
+        { id: "cloudflare:kv-value:welcome", decision: "update" },
+      ]);
       await deploy();
       await greeting("Welcome, world!");
       expect(await versionIds(app)).toEqual(appVersions);

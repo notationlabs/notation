@@ -50,13 +50,7 @@ function deleteStrays(
   { cloud, records }: Project,
   { stdout, stderr }: Pick<Result, "stdout" | "stderr">,
 ): void {
-  // TypeScript quotes the namespace title inside a JSON event.
-  const errors = stdout
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line).errorMessage);
-  const message = [stderr, ...errors].join("\n");
+  const message = `${stderr}\n${stdout}`;
   const known = recordedInventory(
     records().filter((record) => record.lastOperation !== "creating"),
   );
@@ -81,7 +75,7 @@ function deleteStrays(
 const conflict = 'The account already has a KV namespace titled "taken".';
 test.each([
   { stderr: conflict, stdout: "" },
-  { stderr: "", stdout: JSON.stringify({ errorMessage: conflict }) },
+  { stderr: "", stdout: conflict },
 ])("manual cleanup leaves an unreported resource visible", async (result) => {
   await using project = await deployed("");
   project.cloud.queues.set("extra", { queue_name: "unreported", settings: {} });
@@ -143,7 +137,7 @@ async function killAndRunAgain(
 ): Promise<void> {
   await using project = await before.clone();
   const { cloud, shared } = project;
-  const args = [command, "--live"];
+  const args = [command, "--live", "--yes"];
   if (command === "deploy") args.push("--no-compile");
 
   const { events, snapshot } = traceRestart(project);

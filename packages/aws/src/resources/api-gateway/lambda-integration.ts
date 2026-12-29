@@ -34,6 +34,7 @@ export type LambdaIntegrationDependencies = {
 const integration = resource<LambdaIntegrationSchema>({
   type: "aws/apiGateway/LambdaIntegration",
   provider: "@notation/aws/resources",
+  deletes: false,
   // Deleting the API deletes its integrations, and creating the API again
   // doesn't bring them back.
   blocksDeleteOf: [Api.type],

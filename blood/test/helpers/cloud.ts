@@ -12,6 +12,10 @@ export type CloudRequest = {
 
 type Reply = { status: number; body: string };
 
+/** A request that is not a login check, which comes before the lock. */
+export const beyondLogin = ({ name }: CloudRequest) =>
+  name !== "sts GetCallerIdentity";
+
 export type CloudCut = {
   /** The position of the request, from 0. */
   at: number;
@@ -131,6 +135,7 @@ export class FakeCloud {
   readonly queueTags = new Map<string, Record<string, string>>();
   readonly queues = new Map<string, Queue>();
   readonly buckets = new Map<string, { storage_class: string }>();
+  readonly logins: string[] = [];
   readonly requests: CloudRequest[] = [];
   /** Requests that this fake has no answer for. A test must have none. */
   readonly unknown: string[] = [];
@@ -148,6 +153,7 @@ export class FakeCloud {
 
   #server: Server;
   #ids = 0;
+  #paused: Promise<void> | undefined;
   #cut: Interception | undefined;
   #stall: Stall | undefined;
 
@@ -161,6 +167,24 @@ export class FakeCloud {
       }
       const host = String(incoming.headers["x-fake-host"]);
       const url = new URL(incoming.url!, this.url);
+      const params = new URLSearchParams(body.toString());
+      // STS is also a request, because the engines check the AWS target of a
+      // stage with it, and tests set the account that it returns.
+      if (
+        host.startsWith("sts.") &&
+        params.get("Action") === "GetCallerIdentity"
+      ) {
+        this.logins.push("sts GetCallerIdentity");
+      }
+      if (
+        host === "api.cloudflare.com" &&
+        incoming.url?.endsWith("/tokens/verify")
+      ) {
+        this.logins.push("Cloudflare verify");
+        outgoing.writeHead(200, { "content-type": "application/json" });
+        outgoing.end(result({ id: "test", status: "active" }).body);
+        return;
+      }
       const cloud = this.routeTo?.(host, incoming) ?? this;
       const { request, run: answer } = cloud.#route(incoming, body, host, url);
       const run = () => {
@@ -191,6 +215,11 @@ export class FakeCloud {
       ) {
         this.#stall.reached();
         await this.#stall.resumed;
+      }
+      if (this.#paused && beyondLogin(request)) {
+        const paused = this.#paused;
+        this.#paused = undefined;
+        await paused;
       }
       if (this.delay) {
         await new Promise((resolve) => setTimeout(resolve, this.delay));
@@ -266,8 +295,16 @@ export class FakeCloud {
     this.#ids = other.#ids;
   }
 
+  /** Keeps a deploy running until a second CLI has finished. */
+  pauseNextReply(): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#paused = promise;
+    return resolve;
+  }
+
   /** Forgets the requests so far, so that `intercept` counts from 0. */
   resetRequests(): void {
+    this.logins.length = 0;
     this.requests.length = 0;
     this.#cut = undefined;
   }

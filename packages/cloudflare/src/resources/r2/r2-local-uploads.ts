@@ -29,6 +29,7 @@ export type R2LocalUploadsDependencies = {
 const r2LocalUploads = resource<R2LocalUploadsSchema>({
   type: "cloudflare/r2/R2LocalUploads",
   provider: "@notation/cloudflare/resources",
+  deletes: false,
   // A bucket created again under the same name has local uploads off.
   blocksDeleteOf: [R2Bucket.type],
 });

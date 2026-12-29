@@ -220,7 +220,11 @@ const decisions = async (options: Options = {}) =>
 
 async function run(
   workflowId: "deploy" | "destroy",
-  { replace, ...options }: Options & { replace?: string } = {},
+  {
+    replace,
+    approval,
+    ...options
+  }: Options & { replace?: string; approval?: "all" } = {},
 ) {
   const { resources } = await collect(options);
   const common = {
@@ -231,7 +235,11 @@ async function run(
     executionId: `${workflowId}-${++executions}`,
   };
   if (workflowId === "destroy") {
-    await runHoldingDeployment({ ...common, workflowId });
+    await runHoldingDeployment({
+      ...common,
+      workflowId,
+      params: { approval: "all" },
+    });
     return;
   }
   // Deploy needs the instance hash that a plan of the replace prints.
@@ -244,12 +252,13 @@ async function run(
     workflowId,
     params: replace
       ? {
+          approval: "all",
           overrides: {
             replace: [{ id: replace, instanceHash }],
             overrideLossProtection: [replace],
           },
         }
-      : undefined,
+      : { approval },
   });
 }
 
@@ -271,9 +280,9 @@ const consumerOfJobs = () => consumers.get(queueNamed(jobs))!;
 
 it("plans a consumer of a queue that doesn't exist yet, and refuses a param of the other type", async () => {
   expect(await decisions({ deadLetters: true })).toEqual({
-    "queue:jobs": "create",
-    "queue:failed": "create",
-    "consumer:jobs": "create",
+    "cloudflare:queue:queue:jobs": "create",
+    "cloudflare:queue:queue:failed": "create",
+    "cloudflare:queue-consumer:consumer:jobs": "create",
   });
   await expect(
     decisions({ config: { Type: "http_pull", MaxConcurrency: 1 } }),
@@ -350,7 +359,9 @@ it("sets back what changed outside notation, also what the config leaves out", a
     dead_letter_queue: "theirs",
     settings: { ...before.settings, max_concurrency: 7, max_wait_time_ms: 1 },
   });
-  expect(await decisions()).toMatchObject({ "consumer:jobs": "drift-update" });
+  expect(await decisions()).toMatchObject({
+    "cloudflare:queue-consumer:consumer:jobs": "drift-update",
+  });
 
   await run("deploy");
 
@@ -385,13 +396,13 @@ it("removes the dead-letter queue from the consumer before it deletes that queue
   expect(consumerOfJobs().dead_letter_queue).toBe(failed);
   calls.length = 0;
 
-  await run("deploy");
+  await run("deploy", { approval: "all" });
 
   expect(consumerOfJobs()).not.toHaveProperty("dead_letter_queue");
   expect(writes()).toEqual(["PUT consumer", "DELETE queue"]);
 });
 
-it.each(["queue:jobs", "queue:failed"])(
+it.each(["cloudflare:queue:queue:jobs", "cloudflare:queue:queue:failed"])(
   "deletes the consumer before it replaces %s, and creates it again",
   async (replace) => {
     await run("deploy", { deadLetters: true });

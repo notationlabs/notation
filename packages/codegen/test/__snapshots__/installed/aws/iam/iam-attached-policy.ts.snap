@@ -39,6 +39,8 @@ export type IAMAttachedPolicySchema = {
 const iamAttachedPolicy = resource<IAMAttachedPolicySchema>({
   type: "aws/iam/IAMAttachedPolicy",
   provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const iamAttachedPolicyItems = {

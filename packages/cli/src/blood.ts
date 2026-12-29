@@ -16,6 +16,7 @@ import {
   isCredentialRef,
   isDerived,
   isOutputRef,
+  resourceIdFor,
   StatelessSecret,
   text,
   type BaseResource,
@@ -125,7 +126,8 @@ function isObject(value: unknown): value is Fields {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-type Owner = Pick<BaseResource, "id" | "outputRef" | "credentials">;
+type Owner = Pick<BaseResource, "id" | "outputRef" | "credentials"> &
+  Partial<Pick<BaseResource, "useId">>;
 type Lookup = (id: string) => Owner;
 
 function derivable(value: unknown): OutputRef | Derived {
@@ -241,8 +243,20 @@ function collect<T extends Owner>(
     }
     visiting.add(id);
     const resource = make(node, lookup);
-    if (resource.id !== id) {
-      throw new Error(`Expected ${id}, got ${resource.id}`);
+    // Blood asks for a stateless resource by the ID in the declaration.
+    if (manifest.stateless) resource.useId?.(id);
+    const expected = manifest.stateless
+      ? id
+      : resourceIdFor(
+          {
+            type: node.type,
+            provider:
+              node.provider ?? `@notation/${node.type.split("/")[0]}/resources`,
+          },
+          id,
+        );
+    if (resource.id !== expected) {
+      throw new Error(`Expected ${expected}, got ${resource.id}`);
     }
     visiting.delete(id);
     declared.set(id, resource);

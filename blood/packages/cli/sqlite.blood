@@ -4,8 +4,6 @@ namespace notation.cli
 // tables are those of @notation/durable, which keeps each record as a row of
 // `stores`.
 
-const RECORDS: str = "notation/resource-state"
-
 const HOLDS: str = "notation/deployment-hold"
 
 const TARGETS: str = "notation/deployment-target"
@@ -20,7 +18,8 @@ const BUSY_NANOS: u64 = 5_000_000_000
 /// Who is deploying. TypeScript reads and writes the same row.
 @derive(std.Json)
 priv struct Hold {
-    priv holder: Option<Holder>
+    priv version: u64 = 2
+    priv lease: Option<Holder>
 }
 
 @derive(std.Json)
@@ -44,13 +43,19 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     let pool: std.sync.Shared<std.sync.Mutex<Vec<bsqlite.Database>>> = std.sync.Shared.new_mutex(Vec.new_linear<bsqlite.Database>())
     defer close_pool(move pool)
 
+    fn upgrade() fails { EngineError } {
+        std.sync.Shared.with_mutex(pool) { mut held => upgrade_sqlite(mut held, file, id, execution)? }
+    }
+
+    fn missing_store() -> str { "" }
+
     fn records() -> Vec<Record> fails { EngineError } {
         std.sync.Shared.with_mutex(pool) { mut _held => stored_records(file, id)? }
     }
 
     fn write(record: Record) fails { EngineError } {
         std.sync.Shared.with_mutex(pool) { mut held =>
-            let state = to_durable(record_value(record)).encode()
+            let state = to_durable(record_value(persisted(record))).encode()
             commit(mut held, file, id, execution, UPSERT, [
                 text(new_id()?), text(RECORDS), text(store_id(id, record.id)), text(state),
             ])?
@@ -66,6 +71,8 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     }
 
     fn aws_target() -> Option<AwsTarget> fails { EngineError } {
+        // Before the first deploy there is no database.
+        if !(std.sys.Fs.exists(file) ?? true) { return .None }
         std.sync.Shared.with_mutex(pool) { mut _held =>
             let fresh = Vec.new_linear<bsqlite.Database>()
             defer Vec.drain_with(move fresh) { move db => db.close() }
@@ -122,7 +129,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
         std.sync.Shared.with_mutex(pool) { mut held =>
             try {
                 commit(mut held, file, id, execution, UPSERT, [
-                    text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { holder: .None })),
+                    text(new_id()?), text(HOLDS), text(id), text(std.json.encode(Hold { lease: .None })),
                 ])?
             } catch {
                 EngineError { message, .. } => Progress.line("Could not release the deployment lease. It will expire. $message"),
@@ -224,12 +231,6 @@ priv fn text(value: str) -> bsqlite.OwnedVal {
     .Text(std.bytes.of_str(value))
 }
 
-/// The ID of a record's row. TypeScript encodes the deployment's ID as a part of
-/// a URL, which changes only the colon, because of what a name can contain.
-priv fn store_id(deployment: str, record: str) -> str {
-    "${deployment.replace(":", "%3A")}:$record"
-}
-
 /// The text in the first column of each row.
 priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
     let out: Vec<str> = []
@@ -248,32 +249,67 @@ priv fn stored_records(path: str, deployment: str) -> Vec<Record> needs { std.sy
     }
     let fresh = Vec.new_linear<bsqlite.Database>()
     defer Vec.drain_with(move fresh) { move db => db.close() }
-    let states = with_database(mut fresh, path) { db => try record_states(mut db, deployment) }?
-    let out: Vec<Record> = []
-    for state in states {
-        out.push(read_record(state)?)
-    }
-    out
+    projected_records(with_database(mut fresh, path) { db => try record_states(mut db, deployment) }?, deployment)?
 }
 
 priv fn record_states(
     mut db: bsqlite.Database,
     deployment: str,
-) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
-    // Another deploy can be about to add the table, or was killed before it did.
-    if texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty() {
+) -> Vec<Row> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !has_stores(mut db)? {
         return []
     }
-    // A semicolon comes after a colon, so this finds the IDs that start with the
-    // deployment and a colon.
     let first = store_id(deployment, "")
     let end = "${first[0..first.len() - 1]};"
-    let states = texts(db.query_params(
-        "SELECT state FROM stores WHERE store_name = ? AND store_id >= ? AND store_id < ? ORDER BY store_id",
-        [text(RECORDS), text(first), text(end)],
-    )?)
-    // TypeScript adds a row when it looks for a resource that has no record.
-    [state.clone() for state in states if state != "null"]
+    let rows = db.query_params(
+        "SELECT store_name, store_id, state, CAST(version AS TEXT), instance_id FROM stores WHERE store_name IN (?, ?) AND store_id >= ? AND store_id < ? ORDER BY store_name, store_id",
+        [text(LEGACY), text(RECORDS), text(first), text(end)],
+    )?
+    let result: Vec<Row> = []
+    for i in 0..rows.rows.len() {
+        let fields: Vec<str> = []
+        for j in 0..5 {
+            let .Some(.Text(bytes)) = rows.cell(i, j) else { fail .Corrupt }
+            fields.push(std.text.from_utf8_slice(bytes) ?? fail .Corrupt)
+        }
+        result.push(Row {
+            store: fields[0].clone(), key: fields[1].clone(), state: fields[2].clone(),
+            version: std.num.parse_u64(fields[3]) ?? fail .Corrupt, instance_id: fields[4].clone(),
+        })
+    }
+    result
+}
+
+/// SQLite can copy, switch readers and clean up in one transaction.
+priv fn upgrade_sqlite(
+    mut held: Vec<bsqlite.Database>, file: str, id: str, execution: str,
+) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, Progress } fails { EngineError } {
+    let rows = with_database(mut held, file) { db => try record_states(mut db, id) }?
+    let plan = renaming(rows, id)?
+    if plan.done { return }
+    for copy in mut plan.copies { copy.instance_id = new_id()? }
+    report_renaming(plan.count)
+    let marker = store_id(id, MARKER)
+    let key = new_id()?
+    let hold = new_id()?
+    let kept = with_database(mut held, file) { db =>
+        try { db.transaction_immediate() { db =>
+            let .Some(holder) = read_hold(mut db, id)? else { return false }
+            if holder.execution_id != execution || record_states(mut db, id)? != rows { return false }
+            write_hold(mut db, hold, id, execution)?
+            for copy in plan.copies {
+                let _ = db.exec_params(UPSERT, [text(copy.instance_id), text(RECORDS), text(copy.key), text(copy.state)])?
+            }
+            for row in rows {
+                if row.store == LEGACY && row.key != marker {
+                    let _ = db.exec_params("DELETE FROM stores WHERE store_name = ? AND store_id = ?", [text(LEGACY), text(row.key)])?
+                }
+            }
+            let _ = db.exec_params(UPSERT, [text(key), text(LEGACY), text(marker), text(READY)])?
+            true
+        }? }
+    }?
+    if !kept { fail EngineError { stop: true, message: "The state of $id changed during upgrade." } }
 }
 
 priv fn read_record(state: str) -> Record fails { EngineError } {
@@ -334,7 +370,13 @@ priv fn take_hold(
     }?
 }
 
+/// A first run that stopped early can leave a database without its tables.
+priv fn has_stores(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !texts(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stores'")?).is_empty()
+}
+
 priv fn row_state(mut db: bsqlite.Database, store: str, id: str) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !has_stores(mut db)? { return .None }
     let rows = texts(db.query_params(
         "SELECT state FROM stores WHERE store_name = ? AND store_id = ?", [text(store), text(id)],
     )?)
@@ -366,9 +408,11 @@ priv fn read_hold(
 ) -> Option<Holder> needs { std.sys.Fs } fails { bsqlite.Error } {
     let .Some(state) = row_state(mut db, HOLDS, deployment)? else { return .None }
     let value = std.json.Value.parse(state) catch { std.json.Bad { .. } => fail .Corrupt }
-    let holder = value.get_view("holder") ?? fail .Corrupt
+    let modern = value.get_view("version").is_some()
+    if modern && notation.at(value, "version").encode() != "2" { fail .Corrupt }
+    let holder = value.get_view(if modern { "lease" } else { "holder" }) ?? fail .Corrupt
     // Before leases, the holder was text. TypeScript reads that as expired too.
-    if holder.is_null() || holder.as_str().is_some() {
+    if holder.is_null() || (!modern && holder.as_str().is_some()) {
         return .None
     }
     let held = std.json.decode<Holder>(holder.encode()) catch { std.json.Bad { .. } => fail .Corrupt }
@@ -382,7 +426,7 @@ priv fn write_hold(
     execution: str,
 ) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let hold = Hold {
-        holder: .Some(Holder { execution_id: execution.clone(), expires_at: now_millis() + LEASE_MILLIS }),
+        lease: .Some(Holder { execution_id: execution.clone(), expires_at: now_millis() + LEASE_MILLIS }),
     }
     let _ = db.exec_params(UPSERT, [
         text(row), text(HOLDS), text(deployment), text(std.json.encode(hold)),

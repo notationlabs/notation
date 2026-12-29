@@ -139,7 +139,12 @@ export async function deleteRepository(repository: string): Promise<void> {
     method: "PUT",
     headers: { Authorization: auth, "Content-Type": "application/json" },
   }).catch(() => undefined);
-  const left = await repositoryTags(repository);
+  // For a few seconds after a delete, Cloudflare can still list the tag.
+  let left = await repositoryTags(repository);
+  for (let i = 0; left.length > 0 && i < 15; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    left = await repositoryTags(repository);
+  }
   if (left.length > 0) {
     throw new Error(
       `The repository ${repository} still has the tags ${left.join(", ")}`,

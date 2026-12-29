@@ -1,4 +1,8 @@
-import type { DurableObject, DurableValue } from "@notation/resource";
+import type {
+  DurableObject,
+  DurableValue,
+  ResourceGroupRef,
+} from "@notation/resource";
 
 export type StateNode = {
   /**
@@ -9,6 +13,8 @@ export type StateNode = {
   id: string;
   type: string;
   provider: string;
+  group?: ResourceGroupRef | null;
+  urls?: string[];
   /**
    * `credential-source` marks the record of a source. Deploy and destroy
    * delete such a record without its class. Absent on the record of any
@@ -23,8 +29,18 @@ export type StateNode = {
    * written before edges were recorded.
    */
   dependsOn?: string[];
+  /** Previous non-sensitive values by field, with the update time in Unix milliseconds. */
+  recentUpdates?: Record<string, { at: number; previous: DurableValue }>;
   /** An unacknowledged update may have changed these fields and dependencies. */
-  pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  pendingUpdate?: {
+    dependsOn: string[];
+    fields: string[];
+    /**
+     * The data that the resource has if the update arrived, or `false`. Absent
+     * in a record from v0.40, which didn't know.
+     */
+    deletes?: string | false;
+  };
   /** An interrupted delete may have removed the resource. */
   pendingDelete?: boolean;
   /**
@@ -59,6 +75,11 @@ export type RetiredInstance = {
   dependsOn: string[];
   /** When the replace that retired the instance started. */
   retiredAt: string;
+  /**
+   * The `pendingUpdate.deletes` of the record when it was retired, or `false`
+   * if it had no such update. Absent if v0.40 retired it.
+   */
+  mayLose?: string | false;
 };
 
 // The predicate names the "creating" operation, so that a false result
@@ -118,4 +139,10 @@ function cloneAsPersistedState(
   state: Record<string, StateNode>,
 ): Record<string, StateNode> {
   return structuredClone(state);
+}
+
+export function publicUrlsById(records: StateNode[]): Record<string, string[]> {
+  return Object.fromEntries(
+    records.flatMap(({ id, urls }) => (urls?.length ? [[id, urls]] : [])),
+  );
 }

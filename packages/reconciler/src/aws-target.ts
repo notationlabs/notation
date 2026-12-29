@@ -60,9 +60,15 @@ export class AwsTargetError extends Error {
    * Set only when state doesn't say where the resources are.
    */
   readonly confirm?: string;
+  /** Whether the run may have changed something before it stopped. */
+  readonly changed: boolean;
 
-  constructor(message: string, options: { confirm?: string } = {}) {
+  constructor(
+    message: string,
+    options: { confirm?: string; changed?: boolean } = {},
+  ) {
     super(message);
+    this.changed = options.changed ?? false;
     this.name = "AwsTargetError";
     if (options.confirm) this.confirm = options.confirm;
   }
@@ -127,6 +133,37 @@ export async function checkAwsStage(
   // foreign ARNs. Remember its location before removing any evidence.
   const bind = !Object.keys(selection.keep).length || (!saved && confirmed);
   return { ...selection, save: bind && !isSaved ? current : null };
+}
+
+/**
+ * Checks a run that a version without this check started, before this version
+ * continues it. That run has no `--confirm-target`, and its interrupted create
+ * can have no known place. It goes on if every place that is known is right.
+ */
+export async function checkStartedRun(
+  opts: AwsStageOptions,
+  operation: "deploy" | "destroy",
+): Promise<void> {
+  let keep: AwsSelection["keep"];
+  try {
+    ({ keep } = await checkAwsStage(opts, operation));
+  } catch (error) {
+    if (!AwsTargetError.is(error) || !error.confirm) throw error;
+    const [accountId, region] = error.confirm.split("/") as [string, string];
+    const { places } = locateStage(
+      opts.records,
+      await opts.state.awsTarget?.(),
+    );
+    const here = (place: Place) =>
+      place.accountId === accountId && inRegion(place, region);
+    if (places.length && places.every(here)) return;
+    throw error;
+  }
+  if (Object.keys(keep).length) {
+    throw new AwsTargetError(
+      `An older version of Notation started this destroy of ${opts.deploymentId}, and it can't leave out resources that are in another place. This version has changed nothing. Run notation destroy again.`,
+    );
+  }
 }
 
 type Locations = ReturnType<typeof locateStage>;
@@ -203,7 +240,7 @@ function checkAccount(
   const target = format(current);
   if (confirmed && confirmed !== target) {
     throw new AwsTargetError(
-      `--confirm-target is ${confirmed}, but the current AWS target is ${target}. Notation has changed nothing.`,
+      `--confirm-target is ${confirmed}, but the current AWS target is ${target}. Nothing was changed.`,
     );
   }
   if (
@@ -293,10 +330,12 @@ export function keptElsewhere(
   if (located.some((record) => !record.places.length)) {
     return new AwsTargetError(
       `Check the location of the remaining AWS resources of ${deploymentId} before running destroy again.\n${listPlaces(located)}`,
+      { changed: true },
     );
   }
   return new AwsTargetError(
     `Notation deleted the resources of ${deploymentId} that are in the current AWS account and region. The stage still has resources in another place.\n${listPlaces(located)}\nRun notation destroy again with AWS_REGION and the credentials for that place. The last run also deletes the resources that have no AWS region.`,
+    { changed: true },
   );
 }
 
@@ -410,7 +449,7 @@ function wrongRegion({ deploymentId, region }: AwsCheck, place: Place) {
     );
   }
   return new AwsTargetError(
-    `${deploymentId} is deployed to AWS account ${place.accountId} in ${place.region}, but AWS_REGION is ${region}. Notation has changed nothing. Set AWS_REGION to ${place.region} and run the command again.`,
+    `${deploymentId} is deployed to AWS account ${place.accountId} in ${place.region}, but AWS_REGION is ${region}. Nothing was changed. Set AWS_REGION to ${place.region} and run the command again.`,
   );
 }
 
@@ -421,7 +460,7 @@ function wrongAccount(
 ) {
   const at = place.region ? ` in ${place.region}` : "";
   return new AwsTargetError(
-    `${deploymentId} is deployed to AWS account ${place.accountId}${at}, but the current AWS credentials belong to account ${accountId}. Notation has changed nothing. Use credentials for account ${place.accountId} and run the command again.`,
+    `${deploymentId} is deployed to AWS account ${place.accountId}${at}, but the current AWS credentials belong to account ${accountId}. Nothing was changed. Use credentials for account ${place.accountId} and run the command again.`,
   );
 }
 

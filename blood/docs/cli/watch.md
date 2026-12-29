@@ -28,7 +28,7 @@ notation watch --config package.blood --stage dev
 
 If neither `--stage` nor `default_stage` is set, `watch` exits after reading the declarations. Passing `--engine typescript` requires `--live`. Stateless apps also require `--live`.
 
-`watch` rejects `--no-compile`, `--concurrency`, `--no-drift-detection`, `--credential`, `--replace`, `--override-loss-protection`, `--json`, and `--pretty`.
+`watch` rejects `--no-compile`, `--concurrency`, `--no-drift-detection`, `--credential`, `--replace`, `--override-loss-protection`, `--yes`, `--approve`, `--verbose`, `--json` and `--pretty`.
 
 ## Watch workflow
 
@@ -44,10 +44,18 @@ For a Blood project, `watch` tracks the app directory and every workspace depend
 
 ### Removed resources
 
-> [!CAUTION]
-> **Saving a file can delete a resource**
->
-> When watching a stateful app with `--live`, removing or commenting out a resource and saving deletes that resource and its data. Use an isolated development stage.
+Each deploy starts with the time and the files you saved. When an edit would delete data, `watch` skips the whole deploy and keeps watching.
+
+```text [Terminal]
+12:20:31  infra/orders.blood
+✗ Not deployed, because it would delete data
+  - aws:sqs-queue:orders  and its messages
+
+To review and approve it, run this in another terminal:
+  notation deploy --stage dev --live
+```
+
+Run that command to review the changes, or put the queue back and save again. Removing a resource whose data can be rebuilt from code can still delete it immediately, so use an isolated development stage.
 
 ### Coalesced edits
 

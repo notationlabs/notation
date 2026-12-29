@@ -1,0 +1,187 @@
+namespace notation.cli
+
+priv fn action_of(node: PlanNode) -> str {
+    match node.decision {
+        .Create | .DriftRecreate => "create",
+        .Update | .DriftUpdate => "update",
+        .Replace | .DriftReplace => "replace",
+        .DeleteOrphan | .DeleteRetired => "delete",
+        .KeepOrphan => "kept",
+        .Noop => if node.rotates.is_empty() { "unchanged" } else { "update" },
+    }
+}
+
+priv fn loss(node: PlanNode) -> str {
+    let action = action_of(node)
+    if action != "delete" && action != "replace" { return "" }
+    if node.deletes is .Some(data) { data.as_str() ?? "" } else { "" }
+}
+
+priv fn possible(node: PlanNode) -> bool {
+    !node.replace_fields.is_empty() && !node.replace_fields.any({ field => field.known })
+}
+
+priv fn noun(kind: str) -> str {
+    let parts = kind.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let prefix = if parts.len() > 1 { parts[parts.len() - 2].replace("-", "") } else { "" }
+    let own = if name.len() > prefix.len() && std.text.lower(name).starts_with(prefix) && name.is_char_boundary(prefix.len()) {
+        name[prefix.len()..name.len()].clone()
+    } else { name.clone() }
+    let words: Vec<str> = []
+    let word = ""
+    let lower = false
+    for c in own.chars() {
+        if c >= 'A' && c <= 'Z' && lower {
+            words.push(std.text.lower(word))
+            word = ""
+        }
+        std.text.push_char(mut word, c)
+        lower = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+    }
+    words.push(if word.len() >= 2 && std.text.upper(word) == word { word.clone() } else { std.text.lower(word) })
+    std.text.join(words, " ")
+}
+
+priv fn notices(s: Screen, node: PlanNode, plan: Plan, credentials: Vec<CredentialTarget>) -> Vec<str> {
+    let out: Vec<str> = []
+    let data = loss(node)
+    let lost = if data.is_empty() { "" } else { " and its ${s.paint("31", data)}" }
+    if node.replace_fields.any({ f => f.requested == .Some(true) }) { out.push("Replaced because of --replace") }
+    if node.decision.replaces() {
+        let what = noun(node.kind)
+        let steps = if node.replace_order == .Some(.DeleteFirst) {
+            "deletes the $what$lost, then creates a new one"
+        } else { "creates a new $what, then deletes the old one$lost" }
+        out.push(if possible(node) { "If it's replaced, deploy $steps" }
+            else { "${std.text.upper(steps[0..1])}${steps[1..steps.len()]}" })
+    }
+    if node.decision == .DeleteRetired && node.retired_at is .Some(at) { out.push("left by a replace at $at") }
+    if action_of(node) == "delete" && !data.is_empty() { out.push(lost.trim()) }
+    let passed: Vec<str> = []
+    let rotated: Vec<str> = []
+    for name in node.rotates {
+        if credentials.any({ target => target.id == node.id && target.name == name }) { passed.push(name.clone()) }
+        else { rotated.push(name.clone()) }
+    }
+    if !rotated.is_empty() { out.push("new value for ${std.text.join(rotated, ", ")}") }
+    if !passed.is_empty() { out.push("value from --credential for ${std.text.join(passed, ", ")}") }
+    if node.replaced_dependency is .Some(id) {
+        let certain = plan.nodes.any { n => n.id == id && n.replace_fields.any({ f => f.known }) }
+        out.push(if certain { "Deleted first, because $id is replaced" } else { "Only replaced if $id is replaced" })
+    }
+    if !node.broken_dependents.is_empty() {
+        out.push("Not usable from ${std.text.join(node.broken_dependents, ", ")} until deploy has updated them")
+    }
+    if node.may_take_over == .Some(true) { out.push("continues a create that didn't finish") }
+    if node.placeholder == .Some(true) {
+        out.push("created without its links to ${std.text.join(node.cycle.clone() ?? [], ", ")}, and then updated with them")
+    }
+    out
+}
+
+priv fn node_lines(s: Screen, node: PlanNode, plan: Plan, credentials: Vec<CredentialTarget>) -> Vec<str> {
+    let action = action_of(node)
+    if action == "kept" {
+        return ["${s.mark("kept")} ${s.bold(node.id)}  left in place, because Notation can't load its class"]
+    }
+    let title = s.row(action, node.id)
+    let notes: Vec<str> = []
+    if node.decision == .DriftUpdate || node.decision == .DriftReplace {
+        notes.push("Drift: ${s.paint("33", "changed outside Notation")}")
+    }
+    if node.decision == .DriftRecreate { notes.push(s.paint("33", "deleted outside Notation")) }
+    let after = notices(s, node, plan, credentials)
+    let changes: Vec<Detail> = []
+    if action == "update" || action == "replace" {
+        for change in node.changes { changes.append_move(field_lines(change, node)) }
+    }
+    if changes.is_empty() {
+        notes.append_move(move after)
+        if notes.is_empty() { return [title] }
+        if notes.len() == 1 { return ["$title  ${notes[0]}"] }
+        let out: Vec<str> = [title]
+        for text in notes { out.push("  $text") }
+        return out
+    }
+    let block: Vec<Detail> = [Detail { text: text.clone() } for text in notes]
+    block.append_move(move changes)
+    for text in after { block.push(Detail { text: text.clone() }) }
+    let out: Vec<str> = [title]
+    out.append_move(detail_block(s, block))
+    out
+}
+
+priv fn plan_rows(s: Screen, plan: Plan, credentials: Vec<CredentialTarget>) -> Vec<str> {
+    let safe: Vec<str> = []
+    let losses: Vec<str> = []
+    let groups: Map<str, Vec<u64>> = Map.new()
+    let order: Vec<str> = []
+    for i in 0..plan.nodes.len() {
+        let node = plan.nodes[i]
+        if action_of(node) == "unchanged" { continue }
+        let key = if node.group is .Some(group) { std.json.encode(group) } else { "$i" }
+        if !groups.contains(key) { order.push(key.clone()) }
+        let members = groups.remove(key) ?? []
+        members.push(i)
+        groups.insert(move key, move members)
+    }
+    for key in order {
+        for i in (groups.get(key) ?? []) {
+            let node = plan.nodes[i]
+            let rows = node_lines(s, node, plan, credentials)
+            if loss(node).is_empty() { safe.append_move(move rows) } else { losses.append_move(move rows) }
+        }
+    }
+    if !losses.is_empty() {
+        if !safe.is_empty() { safe.push("") }
+        safe.push(s.bold("With data loss:"))
+        safe.push("")
+        safe.append_move(move losses)
+    }
+    safe
+}
+
+priv fn plan_text(s: Screen, plan: Plan, deployment: str, credentials: Vec<CredentialTarget>) -> str {
+    let out = plan_rows(s, plan, credentials)
+    if out.is_empty() { out.push("${s.paint("32", "✓")} ${s.bold("No changes to $deployment")}") }
+    else { out.push(""); out.push(s.bold("Plan for $deployment")) }
+    for action in ["create", "update", "replace", "delete", "kept", "unchanged"] {
+        let n = [1u64 for node in plan.nodes if action_of(node) == action].len()
+        let label = match action { "kept" => "left in place", "unchanged" => "unchanged", _ => "to $action" }
+        if n > 0 { out.push("  ${s.mark(action)} $n $label") }
+    }
+    let lag = [lag_line(s, node.id, node.ignored_drift) for node in plan.nodes if !node.ignored_drift.is_empty()]
+    if !lag.is_empty() { out.push(""); out.append_move(move lag) }
+    std.text.join(out, "\n")
+}
+
+priv fn plan_json(plan: Plan, pretty: bool) needs { std.sys.Stdio } {
+    let counts: Map<str, u64> = Map.new()
+    for node in plan.nodes {
+        let key = decision_name(node.decision)
+        let n = counts.get(key) ?? 0
+        counts.insert(move key, n + 1)
+        let fields = event_object("plan.resource")
+        for (name, value) in entries(notation.members(notation.value(node))) {
+            fields.insert(name.clone(), value.clone())
+        }
+        fields.insert("params", notation.value(plain_fields(node.params)))
+        print_json(notation.value(fields), pretty)
+    }
+    let done = event_object("plan.finished")
+    done.insert("createdAt", notation.value(plan.created_at))
+    done.insert("status", notation.value("ok"))
+    done.insert("counts", notation.value(counts))
+    if !plan.missing_store.is_empty() { done.insert("missingStore", notation.value(plan.missing_store)) }
+    print_json(notation.value(done), pretty)
+}
+
+priv fn failed_plan(message: str, pretty: bool) needs { std.sys.Stdio } {
+    let done = event_object("plan.finished")
+    done.insert("status", notation.value("failed"))
+    let error: Map<str, str> = Map.new()
+    error.insert("message", message.clone())
+    done.insert("error", notation.value(error))
+    print_json(notation.value(done), pretty)
+}

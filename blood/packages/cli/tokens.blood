@@ -396,7 +396,7 @@ priv fn renew_values(
     if record.pending_update is .Some(pending) {
         let fields = [name.clone() for name in pending.fields if !change.names.contains(name)]
         if !fields.is_empty() {
-            unsettled = .Some(PendingUpdate { depends_on: pending.depends_on.clone(), fields })
+            unsettled = .Some(PendingUpdate { depends_on: pending.depends_on.clone(), fields, deletes: pending.deletes.clone() })
         }
     }
     let resource = declared.clone()
@@ -411,7 +411,7 @@ priv fn renew_values(
 /// readers follow in the same dependency order as the original jobs.
 /// A consumer whose own job didn't finish also gets the value, because it is
 /// still live. A provider can refuse to delete it after the rotation.
-priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) needs { Tools } fails { EngineError } {
+priv fn refresh_consumers(work: Work, jobs: Vec<Job>, mut result: Schedule) needs { Tools, Execution } fails { EngineError } {
     let .Apply { units, wanted, evaluation, .. } = work else { return }
     let records = State.records()?
     let versions: Map<str, std.json.Value> = Map.new()

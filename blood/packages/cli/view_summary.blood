@@ -1,0 +1,68 @@
+namespace notation.cli
+
+priv fn summary_lines(view: RunView, end: Event) -> Vec<str> {
+    let s = view.screen
+    let lines: Vec<str> = []
+    let replacements: Vec<str> = []
+    let lag: Vec<str> = []
+    let failures: Vec<str> = []
+    let last_failed = false
+    for event in view.results {
+        if event.outcome == "failed" { failures.append_move(result_rows(view, event)) }
+        if acted(event) { last_failed = event.outcome == "failed" }
+        if !event.ignored_drift.is_empty() { lag.push(lag_line(s, event.resource_id, event.ignored_drift)) }
+    }
+    if !last_failed && !failures.is_empty() { lines.push(""); lines.append_move(move failures) }
+    for outcome in ["not-run", "needs-approval"] {
+        let first = true
+        for event in view.results {
+            if event.outcome != outcome { continue }
+            if first { lines.push(""); first = false }
+            if outcome == "not-run" {
+                lines.push("${s.mark("not-run")} ${s.paint("${ink(event.action)};1", event.resource_id)}")
+                let needs = event.needs.clone() ?? []
+                let reason = if needs.is_empty() { "not run" } else { "not run because it needs ${std.text.join(needs, ", ")}" }
+                lines.append_move(detail_lines(s, [reason]))
+            } else {
+                lines.push("${s.mark("kept")} ${s.paint("33;1", event.resource_id)}  ${s.dim("not replaced, because it needs approval")}")
+                lines.append_move(detail_lines(s, ["Replacing it also deletes its ${event.deletes}"]))
+                replacements.push("--replace ${event.replace}")
+            }
+        }
+    }
+    if !lines.is_empty() || view.acted { lines.push("") }
+    let time = seconds(end.duration_ms ?? 0)
+    let ok = end.status == "ok"
+    let destroy = view.workflow == "destroy"
+    let mark = if ok { s.paint("32", "✓") } else { s.mark("failed") }
+    let result = if !ok { "Failed to ${view.workflow} ${view.id} after ${time}s" }
+        else if view.changed > 0 { "${if destroy { "Destroyed" } else { "Deployed" }} ${view.id} in ${time}s" }
+        else if destroy { "Nothing to destroy in ${view.id}" }
+        else { "No changes to ${view.id}, checked in ${time}s" }
+    lines.push("$mark ${s.bold(result)}")
+    if end.error is .Some(error) { lines.append_move(detail_lines(s, [error.message.clone()])) }
+    for (key, action, label) in [
+        ("failed", "failed", "failed"), ("not-run", "not-run", "not run"),
+        ("needs-approval", "kept", "not replaced"), ("created", "create", "created"),
+        ("updated", "update", "updated"), ("replaced", "replace", "replaced"),
+        ("deleted", "delete", "deleted"), ("kept", "kept", "left in place"),
+        ("unchanged", "unchanged", "unchanged"),
+    ] {
+        let n = [1u64 for item in view.results if item.outcome == key].len()
+        if n > 0 { lines.push("  ${s.mark(action)} $n ${plural(n)} $label") }
+    }
+    if ok && !lag.is_empty() { lines.push(""); lines.append_move(move lag) }
+    if ok && end.urls is .Some(urls) && !urls.is_empty() {
+        lines.push("")
+        for id in urls.keys_view() {
+            for url in (urls.get(id) ?? []) { lines.push("${id}: ${s.paint("36", url)}") }
+        }
+    }
+    if view.failed > 0 {
+        lines.push("\nFix the error, then run:\n  ${s.paint("36", view.again)}")
+    } else if !replacements.is_empty() {
+        let again = "${view.again} ${std.text.join(replacements, " ")}"
+        lines.push("\nTo approve it, run:\n  ${s.paint("36", again)}")
+    }
+    lines
+}

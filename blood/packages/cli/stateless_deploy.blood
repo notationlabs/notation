@@ -269,7 +269,9 @@ priv fn deploy_stateless(
     Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
 } fails { EngineError } {
     let token = !(env.get("CLOUDFLARE_API_TOKEN") ?? "").is_empty()
-    provide { Sources.Live(env.clone()), notation.Lock.Unused, notation.cloudflare.Client.Curl(token) } {
+    let changes = new_changes()
+    defer release_changes(move changes)
+    provide { Sources.Live(env.clone()), ChangeWatch(changes), notation.cloudflare.Client.Curl(token) } {
         provide { Credentials.Session([], true) } {
             provide { Progress.Redacted, Sources.Remembered } {
                 try {
@@ -279,7 +281,9 @@ priv fn deploy_stateless(
                         deploy_native(wanted, stage, mode)?
                     }
                 } catch {
-                    EngineError { message, stop } => fail EngineError { message: Credentials.scrub(message), stop },
+                    EngineError { message, stop, changed, .. } => fail EngineError {
+                        message: Credentials.scrub(message), stop, changed: changed || has_changed(changes),
+                    },
                 }
             }
         }

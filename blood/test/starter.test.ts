@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { changes } from "./helpers/checks";
 import { nativePath } from "./helpers/native";
-import type { Result } from "./helpers/project";
+import { planNodes, type Result } from "./helpers/project";
 
 const root = join(import.meta.dirname, "../..");
 let dir: string;
@@ -95,13 +95,13 @@ describe("a new app", () => {
         "--json",
       ]);
       expect(code, stderr).toBe(0);
-      return changes(JSON.parse(stdout).nodes);
+      return changes(planNodes(stdout));
     };
     expect((await plan()).length).toBeGreaterThan(5);
     const deployed = await run("notation", ["deploy"]);
     expect(deployed.code, deployed.stderr).toBe(0);
     expect(await plan()).toEqual([]);
-    const destroyed = await run("notation", ["destroy"]);
+    const destroyed = await run("notation", ["destroy", "--yes"]);
     expect(destroyed.code, destroyed.stderr).toBe(0);
     expect((await plan()).length).toBeGreaterThan(5);
   });
@@ -112,7 +112,7 @@ describe("a new app", () => {
     await writeFile(file, code.replace("timeout:", "timeot:"));
     const plan = await run("notation", ["plan"]);
     await writeFile(file, code);
-    expect(plan.code).toBe(1);
+    expect(plan.code).toBe(2);
     expect(plan.stderr).toContain("field 'timeot' here. Check its spelling");
     expect(plan.stderr).toMatch(/infra\/api\.blood:\d+/);
   });
@@ -145,12 +145,12 @@ test("the Cloudflare quickstart replaces the starter and plans without Node", as
   const account = { ...env, CLOUDFLARE_ACCOUNT_ID: "test" };
   const plan = await run("notation", ["plan", "--json"], orders, account);
   expect(plan.code, plan.stderr).toBe(0);
-  expect(changes(JSON.parse(plan.stdout).nodes)).toEqual([
-    "create orders-cache",
-    "create orders-receipts",
-    "create worker:status",
-    "create worker:status:code",
-    "create worker:status:subdomain",
+  expect(changes(planNodes(plan.stdout))).toEqual([
+    "create cloudflare:kv-namespace:orders-cache",
+    "create cloudflare:r2-bucket:orders-receipts",
+    "create cloudflare:worker:status",
+    "create cloudflare:worker:status:subdomain",
+    "create std:worker:status:code",
   ]);
   const sim = await run("sim", ["GET", "status?id=1042"], orders, account);
   expect(sim.code).toBe(1);

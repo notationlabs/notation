@@ -5,7 +5,12 @@ import { expect, inject, test, vi } from "vitest";
 import { changes } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { nativePath } from "./helpers/native";
-import { Project, type PlanNode, type RunOptions } from "./helpers/project";
+import {
+  Project,
+  type PlanNode,
+  type RunOptions,
+  planNodes,
+} from "./helpers/project";
 
 async function setup(
   project: Project,
@@ -80,7 +85,8 @@ function app(project: Project, delay: number) {
 async function watch(project: Project, options: RunOptions, live: boolean) {
   const delay = async () => {
     const records = live ? project.records() : await project.fakeState();
-    return records.find((record) => record.id === "mail")?.params.DeliveryDelay;
+    return records.find((record) => record.id.endsWith(":mail"))?.params
+      .DeliveryDelay;
   };
   await app(project, 2);
   await using watcher = project.start(
@@ -116,7 +122,7 @@ async function needsNode(
 ) {
   await using child = project.start(args, options);
   const result = await child.done;
-  expect(result.code, result.stderr + result.stdout).toBe(1);
+  expect(result.code, result.stderr + result.stdout).toBe(2);
   expect(result.stderr).toContain(feature);
   expect(result.stderr).toContain("Install Node.js and put node on PATH");
   expect(result.stderr).toContain("npm install @notation/cli@");
@@ -125,7 +131,7 @@ async function needsNode(
 async function liveDeployment(project: Project, options: RunOptions) {
   const run = (...args: string[]) => project.ok(args, options);
   const plan = async (...args: string[]): Promise<PlanNode[]> =>
-    JSON.parse((await run("plan", "--live", "--json", ...args)).stdout).nodes;
+    planNodes((await run("plan", "--live", "--json", ...args)).stdout);
   expect(changes(await plan("--engine=blood"))).toHaveLength(3);
   await run("deploy", "--live", "--concurrency=2", "--pretty");
   expect(project.records()).toHaveLength(3);
@@ -136,11 +142,13 @@ async function liveDeployment(project: Project, options: RunOptions) {
   expect(changes(await plan())).toEqual([]);
   const before = [...project.cloud.queues.keys()];
   const replacement = await plan(
-    "--replace=mail",
-    "--override-loss-protection=mail",
+    "--replace=cloudflare:queue:mail",
+    "--override-loss-protection=cloudflare:queue:mail",
   );
-  expect(changes(replacement)).toEqual(["replace mail"]);
-  const hash = replacement.find((node) => node.id === "mail")!.instanceHash;
+  expect(changes(replacement)).toEqual(["replace cloudflare:queue:mail"]);
+  const hash = replacement.find((node) =>
+    node.id.endsWith(":mail"),
+  )!.instanceHash;
   await run(
     "deploy",
     "--live",
@@ -148,9 +156,10 @@ async function liveDeployment(project: Project, options: RunOptions) {
     "--no-drift-detection",
     "--json",
     "--replace",
-    `mail@${hash}`,
+    `cloudflare:queue:mail@${hash}`,
     "--override-loss-protection",
-    "mail",
+    "cloudflare:queue:mail",
+    "--yes",
   );
   expect([...project.cloud.queues.keys()]).not.toEqual(before);
   for (const command of ["plan", "deploy"]) {
@@ -158,14 +167,14 @@ async function liveDeployment(project: Project, options: RunOptions) {
       [command, "--live", `--credential=mail.value@${hash}=VALUE`],
       options,
     );
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(2);
     expect(result.stderr).toContain(
       "No provider in this app accepts --credential",
     );
   }
   await watch(project, options, true);
   expect(changes(await plan())).toEqual([]);
-  await run("destroy", "--live", "--json", "--concurrency", "1");
+  await run("destroy", "--live", "--yes", "--json", "--concurrency", "1");
   expect(project.records()).toEqual([]);
   expect(project.cloud.inventory()).toEqual([]);
   expect(project.cloud.unknown).toEqual([]);
@@ -182,7 +191,7 @@ test.each(["local", "shared"])(
     await app(project, 1);
     await project.write("message.txt", "hello");
     for (const help of ["help", "-h", "--help"]) {
-      expect((await run(help)).stdout).toContain("notation compile");
+      expect((await run(help)).stdout).toMatch(/^ +compile /m);
     }
     await run("compile", "--config", "./package.blood");
     expect(
@@ -192,7 +201,7 @@ test.each(["local", "shared"])(
     ).toBe("PK");
     const graph = await project.ok(["graph", "--stage=blue"], {
       ...options,
-      input: '{"id":"mail","outputs":{}}\n',
+      input: '{"id":"cloudflare:queue:mail","outputs":{}}\n',
     });
     const [header, answer] = graph.stdout
       .trim()
@@ -213,7 +222,9 @@ test.each(["local", "shared"])(
     const unmanaged = await project.run(["state", "deploy", "--live"], options);
     expect(unmanaged.code).toBe(2);
     expect(unmanaged.stderr).toContain(
-      coordinator ? "no managed Worker name" : "no managed state store",
+      coordinator
+        ? "no managed Worker name"
+        : "Give the app a managed SharedState",
     );
     await needsNode(project, options, ["dashboard"], "dashboard");
     await needsNode(project, options, ["dashboard", "--live"], "dashboard");
@@ -229,7 +240,7 @@ test.each(["local", "shared"])(
     await run("plan", "--pretty");
     await run("deploy", "--json");
     await watch(project, options, false);
-    await run("destroy", "--pretty");
+    await run("destroy", "--yes", "--pretty");
     expect(await project.fakeState()).toEqual([]);
     expect(project.cloud.requests).toEqual([]);
     expect(project.shared?.proxy.posts ?? []).toEqual([]);
@@ -264,7 +275,9 @@ test.each(["state deploy", "deploy"])(
     } else {
       const result = await project.ok(["deploy", "--live"], options);
       expect(result.stderr).toContain(url);
-      expect(project.records().map((record) => record.id)).toEqual(["mail"]);
+      expect(project.records().map((record) => record.id)).toEqual([
+        "cloudflare:queue:mail",
+      ]);
       expect(project.holder()).toBeNull();
     }
     expect(project.cloud.workers.get("inventory-state")?.version).toBeDefined();
@@ -341,7 +354,7 @@ test("the CLI explains which features need Node.js", async () => {
     `typescript_cli: ${JSON.stringify(inject("typescriptCli"))}`,
   );
   const installed = await project.run(["dashboard"], options);
-  expect(installed.code).toBe(1);
+  expect(installed.code).toBe(2);
   expect(installed.stderr).toContain("put node on PATH");
   expect(installed.stderr).not.toContain("npm install");
   await project.write("notation.config.ts", "");
@@ -371,7 +384,7 @@ pub fn hello() -> str {
     "hello"
 }`,
   );
-  const deployed = await project.ok(["deploy", "--live", "--pretty"], options);
+  const deployed = await project.ok(["deploy", "--live", "--verbose"], options);
   expect(deployed.stderr).toMatch(
     /^Building infrastructure for inventory\nBuilding hello/,
   );
@@ -382,7 +395,7 @@ pub fn hello() -> str {
   expect(version?.modules.map((mod) => mod.name)).toContain("handler.wasm");
   project.cloud.resetRequests();
   const reused = await project.ok(
-    ["deploy", "--live", "--no-compile", "--pretty"],
+    ["deploy", "--live", "--no-compile", "--verbose"],
     options,
   );
   expect(reused.stderr).not.toContain("Building");
@@ -393,7 +406,7 @@ pub fn hello() -> str {
     source.replace('    "hello"', "    42"),
   );
   const failed = await project.run(["deploy", "--live"], options);
-  expect(failed.code).toBe(1);
+  expect(failed.code).toBe(2);
   expect(failed.stderr).toContain("main.blood");
   expect(project.cloud.writes).toEqual([]);
 
@@ -427,7 +440,7 @@ test("a live deploy shows the public Worker URL without a dashboard", async () =
   const live = await project.ok([...args, "--live"], options);
   const [name] = project.cloud.workers.keys();
   expect(live.stdout).toContain(
-    `The public URL for worker:hello:subdomain is https://${name}.team.workers.dev`,
+    `cloudflare:worker:hello:subdomain: https://${name}.team.workers.dev`,
   );
   const json = await project.ok(["deploy", "--live", "--json"], options);
   for (const line of json.stdout.trim().split("\n")) {

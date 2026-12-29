@@ -89,6 +89,8 @@ export type WorkersVersionDependencies = {
 const workersVersion = resource<WorkersVersionSchema>({
   type: "cloudflare/workers/WorkersVersion",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const workersVersionItems = {

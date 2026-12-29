@@ -123,6 +123,7 @@ export type WorkflowDependencies = {
 const workflow = resource<WorkflowSchema>({
   type: "cloudflare/workflows/Workflow",
   provider: "@notation/cloudflare/resources",
+  deletes: "workflow instances",
 });
 
 const workflowSchema = workflow.defineSchema({

@@ -7,7 +7,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type ResourceType,
-} from "@notation/resource";
+} from "./helpers/resources";
 import type { StateNode } from "@notation/state";
 import {
   createResourceOperation,
@@ -83,7 +83,7 @@ function defineNamed(
     if (!found) throw new ResourceNotFoundError(`${key.name} is absent`);
     return found;
   });
-  const Named = resource({ type, provider: "test" })
+  const Named = resource({ type, deletes: false, provider: "test" })
     .defineSchema({
       name: {
         presence: "required",
@@ -157,7 +157,7 @@ describe("operation workflows", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: { remoteId: string; status: string };
-    }>({ type: "test/service/create", provider: "test" })
+    }>({ type: "test/service/create", deletes: false, provider: "test" })
       .defineSchema({
         remoteId: {
           propertyType: "computed",
@@ -248,7 +248,7 @@ describe("operation workflows", () => {
       CreateParams: {};
       UpdateParams: {};
       ReadResult: { status: string };
-    }>({ type: "test/service/read", provider: "test" })
+    }>({ type: "test/service/read", deletes: false, provider: "test" })
       .defineSchema({
         status: {
           propertyType: "computed",
@@ -305,6 +305,7 @@ describe("operation workflows", () => {
     });
     const TestResource = resource({
       type: "test/service/pending-limit",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -336,6 +337,7 @@ describe("operation workflows", () => {
     });
     const TestResource = resource({
       type: "test/service/eventually-visible",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -385,6 +387,7 @@ describe("operation workflows", () => {
       ReadResult: { status: string };
     }>({
       type: "test/service/lagging",
+      deletes: false,
       provider: "test",
       readLagsCreate: true,
     })
@@ -433,6 +436,7 @@ describe("operation workflows", () => {
     });
     const TestResource = resource({
       type: "test/service/never-visible",
+      deletes: false,
       provider: "test",
       readLagsCreate: true,
     })
@@ -754,7 +758,7 @@ describe("operation workflows", () => {
         CreateParams: { size: string };
         UpdateParams: { size: string };
         ReadResult: { id: string; arn: string; etag: string };
-      }>({ type: "test/service/versioned", provider: "test" })
+      }>({ type: "test/service/versioned", deletes: false, provider: "test" })
         .defineSchema({
           id: {
             propertyType: "computed",
@@ -848,6 +852,7 @@ describe("operation workflows", () => {
 
     const TestResource = resource({
       type: "test/service/delete",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -880,6 +885,7 @@ describe("operation workflows", () => {
 
     const TestResource = resource({
       type: "test/service/delete-absent",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -914,6 +920,7 @@ describe("operation workflows", () => {
 
     const TestResource = resource({
       type: "test/service/delete-miss",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})
@@ -952,6 +959,7 @@ describe("operation workflows", () => {
 
     const TestResource = resource({
       type: "test/service/create-error",
+      deletes: false,
       provider: "test",
     })
       .defineSchema({})

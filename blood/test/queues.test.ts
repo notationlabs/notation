@@ -4,6 +4,44 @@ import { cloudflareError } from "./helpers/cloud";
 import { Project } from "./helpers/project";
 
 test.each(engines)(
+  "reports a wait when a new queue is not yet visible with %s",
+  async (engine) => {
+    await using project = await Project.create();
+    let delayed = false;
+    project.cloud.refuse = ({ name }) => {
+      if (
+        !delayed &&
+        name.startsWith("GET /queues/") &&
+        project.cloud.queues.size
+      ) {
+        delayed = true;
+        return cloudflareError(404, 11000, "Queue not found");
+      }
+    };
+    const { stdout } = await project.deploy(
+      "queues without=consumer without=tags",
+      "--json",
+      ...using(engine),
+    );
+    expect(
+      stdout
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toContainEqual(
+      expect.objectContaining({
+        event: "reconciler.operation.waiting",
+        operation: "read",
+        attempt: 1,
+        resourceId: "cloudflare:queue:jobs",
+        message: "Waiting for the provider to find the new resource",
+      }),
+    );
+    expect(project.cloud.writes).toEqual(["POST /queues"]);
+  },
+);
+
+test.each(engines)(
   "switch engines after creating a queue consumer with %s",
   async (first) => {
     await using project = await Project.create();
@@ -84,19 +122,21 @@ test("queue replacement moves its tags and consumer to the new ID", async () => 
   cloud.externalQueueWorkers.add("inventory-worker");
   await project.deploy("queues", ...using("typescript"));
   const [old] = cloud.queues.keys();
-  const override = ["--override-loss-protection", "queue:jobs"];
+  const override = ["--override-loss-protection", "cloudflare:queue:jobs"];
   const plan = await project.plan(
     "queues",
     ...using("typescript"),
     "--replace",
-    "queue:jobs",
+    "cloudflare:queue:jobs",
     ...override,
   );
-  const hash = plan.find((node) => node.id === "queue:jobs")!.instanceHash;
+  const replacement = plan.find((node) => node.id === "cloudflare:queue:jobs")!;
+  expect(replacement.deletes).toBe("messages");
+  const hash = replacement.instanceHash;
   await project.deploy(
     "queues",
     "--replace",
-    `queue:jobs@${hash}`,
+    `cloudflare:queue:jobs@${hash}`,
     ...override,
   );
   expect(cloud.queues.has(old!)).toBe(false);
@@ -158,11 +198,13 @@ test("a queue in use stays in state for a retry", async () => {
       return cloudflareError(400, 11005, "Queue has a Worker producer");
     }
   };
-  const result = await project.run(["destroy", "--live"], { app });
+  const result = await project.run(["destroy", "--live", "--yes"], {
+    app,
+  });
   expect(result.code).toBe(1);
-  expect(result.stderr).toContain("queue 'orders'. Check its Worker producers");
-  expect(result.stderr).toContain("Queue has a Worker producer");
-  expect(project.records().map((r) => r.id)).toContain("queue:jobs");
+  expect(result.stdout).toContain("queue 'orders'. Check its Worker producers");
+  expect(result.stdout).toContain("Queue has a Worker producer");
+  expect(project.records().map((r) => r.id)).toContain("cloudflare:queue:jobs");
   project.cloud.refuse = undefined;
   await project.destroy(app);
   expect(project.cloud.queues.size).toBe(0);

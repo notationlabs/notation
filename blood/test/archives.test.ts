@@ -170,7 +170,7 @@ test("upload the executable bootstrap only when the ZIP hash changes", async () 
     const result = await project.run(["deploy", "--live", "--no-compile"], {
       app: "bootstrap",
     });
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(limit === 50 ? 1 : 2);
     expect(result.stderr + result.stdout).toContain(`${limit} MiB`);
     expect(await readFile(archive)).toEqual(project.cloud.lambdaUploads[2]);
     expect(project.cloud.lambdaUploads).toHaveLength(3);

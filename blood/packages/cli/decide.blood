@@ -6,6 +6,7 @@ namespace notation.cli
 @derive(std.Json)
 @std.Json(rename_all: "camelCase")
 pub struct Change {
+    pub ignored_drift: Vec<str> = []
     pub decision: Decision
     pub diff: Diff
     /// The names of the params that differ.
@@ -122,7 +123,7 @@ priv fn decide(
     record: Record,
     params: Map<str, std.json.Value>,
     options: Comparison,
-) -> Change needs { Cloud, Progress } fails { PlanError, EngineError } {
+) -> Change needs { Cloud, Progress, std.sys.Clock } fails { PlanError, EngineError } {
     let requested = options.requested
     let detect_drift = options.detect_drift
     let placeholder = options.placeholder
@@ -183,16 +184,22 @@ priv fn decide(
     observed.params = Map.new()
     observed.pending_update = .None
     let desired: Map<str, std.json.Value> = Map.new()
+    let read_at = now_millis()
     for (name, actual) in entries(live) {
         if !settled.contains(name) && !kind.defaults.contains(name) {
             continue
         }
         let expected = settled.get_cloned(name) ?? kind.defaults.get_cloned(name) ?? .Null
+        if lagging(record, kind, name, actual, expected, read_at) {
+            change.ignored_drift.push(name.clone())
+            continue
+        }
         observed.params.insert(name.clone(), without_nulls(actual))
         desired.insert(name.clone(), without_nulls(expected))
     }
     let drift = compare(kind, observed, desired, false)
     drift.observed = live.clone()
+    drift.ignored_drift = change.ignored_drift.clone()
     if drift.decision == .Noop {
         return change
     }

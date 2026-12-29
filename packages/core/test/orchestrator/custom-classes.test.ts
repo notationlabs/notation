@@ -4,7 +4,11 @@ import * as v from "valibot";
 import { expect, it, vi } from "vitest";
 
 const defineHost = () =>
-  resource({ type: "std/test/Host", provider: "@notation/std/resources" })
+  resource({
+    type: "std/test/Host",
+    provider: "@notation/std/resources",
+    deletes: false,
+  })
     .defineSchema({
       Name: {
         propertyType: "param",
@@ -54,6 +58,7 @@ it("accepts the shipped class, and a class that only adds to it", async () => {
 it("names each member that a class changes, also through a class between them", async () => {
   class Kept extends Extendable {
     static blocksDeleteOf = ["std/fs/File" as const];
+    static deletes = "host data";
     get rejectChange() {
       return () => "Never";
     }
@@ -63,7 +68,7 @@ it("names each member that a class changes, also through a class between them", 
   }
   expect(await changesOf(new Logged("host", args))).toMatchObject({
     name: "Logged",
-    changes: ["create", "rejectChange", "blocksDeleteOf"],
+    changes: ["create", "rejectChange", "blocksDeleteOf", "deletes"],
   });
 });
 
@@ -91,7 +96,7 @@ it("ignores the types of other packages", async () => {
     CreateParams: {};
     UpdateParams: {};
     ReadResult: { Name: string };
-  }>({ type: "acme/test/Host", provider: "@acme/host" })
+  }>({ type: "acme/test/Host", provider: "@acme/host", deletes: false })
     .defineSchema({
       Name: {
         propertyType: "computed",

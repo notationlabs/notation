@@ -11,13 +11,13 @@ priv fn local_database() -> str needs { std.sys.Env } {
 ///
 /// The TypeScript CLI has the same check in
 /// packages/core/src/provisioner/local-copy.ts.
-priv fn check_local_copy(deployment: str, database: str) needs {
-    State, std.sys.Fs, std.sys.Clock, std.sys.Stdio
+priv fn check_local_copy(deployment: str, database: str, count: u64, warn: bool = true) needs {
+    State, std.sys.Stdio
 } fails { EngineError } {
-    let count = stored_records(database, deployment)?.len()
     if count == 0 { return }
     let resources = if count == 1 { "1 resource" } else { "$count resources" }
     if !State.records()?.is_empty() {
+        if !warn { return }
         std.sys.Stdio.eprintln("Warning: $deployment has records in the shared store, and $resources in the local database $database. This command uses only the shared store.")
         return
     }

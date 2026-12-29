@@ -7,7 +7,10 @@ const decisions = (nodes: { id: string; decision: string }[]) =>
   Object.fromEntries(
     nodes
       .filter(({ decision }) => decision !== "noop")
-      .map(({ id, decision }) => [id, decision]),
+      .map(({ id, decision }) => [
+        id.replace(/^@acme\/billing:\w+:/, ""),
+        decision,
+      ]),
   );
 
 describe.concurrent.each<Engine>(["blood", "typescript"])(
@@ -24,16 +27,17 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
       await orders.ok(engine, "deploy");
 
       const records = project.records();
-      const output = (id: string) => records.find((r) => r.id === id)!.output;
+      const output = (id: string) =>
+        records.find((r) => r.id.endsWith(`:${id}`))!.output;
       expect(records.map(({ id }) => id).sort()).toEqual(
         first.map(({ id }) => id).sort(),
       );
-      expect(records.find(({ id }) => id === "settings")!.params.Value).toEqual(
-        {
-          prices: output("store:prices").NamespaceId,
-          receipts: output("store:receipts").NamespaceId,
-        },
-      );
+      expect(
+        records.find(({ id }) => id.endsWith(":settings"))!.params.Value,
+      ).toEqual({
+        prices: output("store:prices").NamespaceId,
+        receipts: output("store:receipts").NamespaceId,
+      });
       expect(output("account").archive).toBe(
         output("store:receipts").NamespaceId,
       );
@@ -73,7 +77,7 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
       await orders.edit("apps/orders/infra/billing.ts", '"enterprise", ', "");
       const before = [...billing.items.keys()];
       const refused = await orders.run(engine, ["deploy"]);
-      expect(refused.code).toBe(1);
+      expect(refused.code).toBe(2);
       expect(refused.stderr + refused.stdout).toContain(
         "Customers still use the enterprise plan",
       );
@@ -94,7 +98,7 @@ describe.concurrent.each<Engine>(["blood", "typescript"])(
     test("create and delete independent resources at the same time", async () => {
       await using orders = await Orders.create();
       const { billing } = orders;
-      billing.delay = 300;
+      billing.delay = 1000;
       await orders.ok(engine, "deploy");
       expect(billing.peak).toBeGreaterThan(3);
       billing.reset();
@@ -186,13 +190,11 @@ describe.concurrent("AWS credentials that only the SDK finds", () => {
     }
   });
 
-  test("stop the Blood engine with the SDK's reason if there are none", async () => {
+  test("stop the Blood engine if there are none", async () => {
     await using orders = await Orders.create();
     const { code, stderr } = await orders.run("blood", ["deploy"], noKeys);
-    expect(code).toBe(1);
-    expect(stderr).toContain(
-      "Could not load AWS credentials. Could not load credentials from any providers",
-    );
+    expect(code).toBe(2);
+    expect(stderr).toContain("No AWS credentials found");
   });
 });
 
@@ -209,9 +211,9 @@ describe.concurrent("an error in the declarations", () => {
       );
       for (const command of ["plan", "deploy"]) {
         const { code, stderr } = await orders.run(engine, [command]);
-        expect(code).toBe(1);
+        expect(code).toBe(2);
         expect(stderr.trimEnd()).toMatch(
-          /Error: No billing\n\s+at .*main\.ts:\d+:\d+\)?$/,
+          /Error: No billing\n  Source: infra\/main\.ts:\d+:\d+(\n  Nothing was changed)?$/,
         );
       }
     },
@@ -225,7 +227,7 @@ describe.concurrent("an error in the declarations", () => {
       'import "./billing.ts";\nprocess.kill(process.pid, "SIGKILL");',
     );
     const { code, stderr } = await orders.run("blood", ["plan"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(stderr).toContain(
       "node_modules/.bin/notation ended without a reply",
     );
@@ -260,7 +262,7 @@ export const mail = new Mail(`;
 
     for (const command of ["plan", "deploy", "destroy"]) {
       const { code, stderr } = await orders.run("blood", [command]);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toContain(
         "mail: the class Mail changes rejectChange of the built-in type cloudflare/queues/Queue",
       );
@@ -273,7 +275,7 @@ export const mail = new Mail(`;
 
     // The way out that the message gives.
     const kept = await orders.run("typescript", ["deploy"]);
-    expect(kept.code).toBe(1);
+    expect(kept.code).toBe(2);
     expect(kept.stderr + kept.stdout).toContain("Mail is never renamed");
   });
 
@@ -285,7 +287,7 @@ export const mail = new Mail(`;
       'type: "cloudflare/kv/KVNamespace"',
     );
     const { code, stderr } = await orders.run("blood", ["deploy"]);
-    expect(code).toBe(1);
+    expect(code).toBe(2);
     expect(stderr).toContain(
       "plan:free has the type cloudflare/kv/KVNamespace, but doesn't extend the class in the installed package",
     );
@@ -296,8 +298,8 @@ export const mail = new Mail(`;
     await using orders = await Orders.create();
     const { project } = orders;
     await orders.ok("blood", "deploy");
-    const mail = project.records().find(({ id }) => id === "mail")!;
-    project.setState("notation/resource-state", "orders%3Adev:mail", {
+    const mail = project.records().find(({ id }) => id.endsWith(":mail"))!;
+    project.setState("notation/resource-state-v2", `orders%3Adev:${mail.id}`, {
       ...mail,
       provider: "@acme/billing/resources",
     });
@@ -309,7 +311,7 @@ export const mail = new Mail(`;
     project.cloud.resetRequests();
     for (const command of ["plan", "deploy", "destroy"]) {
       const { code, stderr } = await orders.run("blood", [command]);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(stderr).toContain(
         "mail isn't in the code, and it was deployed with a class of @acme/billing/resources",
       );

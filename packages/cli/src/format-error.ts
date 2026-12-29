@@ -2,12 +2,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 
-// Formats an error as its name and message, followed by the stack frames
-// whose file is in the project at `root` and outside node_modules. Each error
-// in an AggregateError follows, indented, and each cause follows on a line
-// that starts with "Caused by:".
+/**
+ * Formats an error as its name and message, and then the place in the project
+ * at `root` that it came from. The errors in an AggregateError follow, and
+ * each cause follows on a line that starts with `Caused by:`. Every line
+ * after the first is indented by two spaces.
+ */
 export function formatError(error: unknown, root: string): string {
-  return errorLines(error, root, new Set()).join("\n");
+  return errorLines(error, root, new Set())
+    .join("\n")
+    .replaceAll(/\n(?=.)/g, "\n  ");
 }
 
 function errorLines(
@@ -21,12 +25,8 @@ function errorLines(
   const lines = [
     error.message ? `${error.name}: ${error.message}` : error.name,
   ];
-  if (typeof error.stack === "string") {
-    for (const line of error.stack.split("\n")) {
-      const file = framePath(line);
-      if (file !== undefined && isProjectFile(file, root)) lines.push(line);
-    }
-  }
+  const source = sourceOf(error, root);
+  if (source) lines.push(`Source: ${source}`);
   if (error instanceof AggregateError && Array.isArray(error.errors)) {
     for (const inner of error.errors) {
       lines.push(...errorLines(inner, root, seen).map((line) => `  ${line}`));
@@ -40,6 +40,17 @@ function errorLines(
     }
   }
   return lines;
+}
+
+/** The first frame of a file in the project, such as `infra/main.ts:17:43`. */
+function sourceOf(error: Error, root: string): string | undefined {
+  if (typeof error.stack !== "string") return undefined;
+  for (const line of error.stack.split("\n")) {
+    const file = framePath(line);
+    if (file === undefined || !isProjectFile(file, root)) continue;
+    return `${path.relative(root, file)}${line.match(/:\d+:\d+/)![0]}`;
+  }
+  return undefined;
 }
 
 /**

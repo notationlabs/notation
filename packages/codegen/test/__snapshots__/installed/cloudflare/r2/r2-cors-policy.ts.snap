@@ -44,6 +44,8 @@ export type R2CorsPolicyDependencies = {
 const r2CorsPolicy = resource<R2CorsPolicySchema>({
   type: "cloudflare/r2/R2CorsPolicy",
   provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
 });
 
 const r2CorsPolicyItems = {

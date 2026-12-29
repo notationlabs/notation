@@ -38,6 +38,7 @@ type AuthorizerDependencies = {
 const authorizer = resource<AuthorizerSdkSchema>({
   type: "aws/apiGateway/Authorizer",
   provider: "@notation/aws/resources",
+  deletes: false,
   // Deleting the API deletes its authorizers, and creating the API again
   // doesn't bring them back.
   blocksDeleteOf: [Api.type],

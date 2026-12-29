@@ -5,7 +5,7 @@
  * deploy then deletes the resource, so plan must show that as possible.
  */
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import { resource, ResourceNotFoundError } from "../helpers/resources";
 import { describe, expect, it } from "vitest";
 import { createPlan } from "../../src/planner";
 import { createResourceRegistry } from "../../src/resource-registry";
@@ -31,7 +31,11 @@ function createWorld({
   const assigned = key !== "name";
   const nameOf = (given: any): string =>
     assigned ? given.id.slice("id:".length) : given.name;
-  const Item = resource({ type: "test/recovered/item", provider: "test" })
+  const Item = resource({
+    type: "test/recovered/item",
+    deletes: false,
+    provider: "test",
+  })
     // Cast, as a resource without API types accepts no named key.
     .defineSchema({
       name: {

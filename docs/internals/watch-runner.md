@@ -74,15 +74,15 @@ const args = [
 ];
 ```
 
-`spawn` configures `stdio: ["ignore", "pipe", "inherit"]`:
+`spawn` configures `stdio: ["ignore", "pipe", "pipe"]`:
 
 | Stream | Mode |
 | :--- | :--- |
 | `stdin` | `"ignore"` so the child never reads standard input or blocks on prompts |
 | `stdout` | `"pipe"` to stream NDJSON events line by line |
-| `stderr` | `"inherit"` to pass child logs and errors straight to the parent |
+| `stderr` | `"pipe"`, so that the parent can print the child's errors above the rows that it updates in place |
 
-`stdout` reads `EVENT_STREAM_VERSION = 1` NDJSON lines through `readline.createInterface`, strips `version`, and formats events with `createPrettyRenderer(logger)`, falling back to `logger.info(line)` for non-JSON lines.
+The parent reads each line of `stdout` with `readline.createInterface` and passes the event to `createRunView` (`packages/cli/src/render/run-view.ts`), which `notation deploy` also uses. The view gets a `heading` with the time and the files that changed. `compile` reports those files through `onChange`. A line that isn't JSON goes to `logger.info`.
 
 ## Signal Forwarding
 

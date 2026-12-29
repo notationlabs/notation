@@ -1,0 +1,74 @@
+namespace notation.cli
+
+test "plain and coloured rows fit the screen" {
+    let s = Screen {}
+    assert s.row("replace", "item") == "± item"
+    assert s.row("update", "item", "waiting", "1.2") == "! item  updating, 1.2s"
+    assert width(cut(Screen { colour: true }.row("create", "cloudflare:app"), 8)) == 8
+    assert wrapped("one two three", 7).len() == 2
+    assert lag_line(s, "aws:x", ["a"]).contains("AWS still returns the old value")
+    provide { std.sys.Host } {
+        let _ = screen()
+    }
+}
+
+test "help and typos point to commands" {
+    assert help_text("deploy", Screen {})?.contains("Recovery options:")
+    assert unknown_command("deplyo").contains("notation deploy")
+    assert unknown_command("state deply").contains("notation state deploy")
+}
+
+test "plans show drift and losses without revealing hidden fields" {
+    let node = PlanNode {
+        id: "aws:sqs-queue:orders", kind: "aws/sqs/Queue", decision: .DriftReplace,
+        diff: .None, params: Map.new(), depends_on: [], replace_order: .Some(.DeleteFirst),
+        replace_fields: [ReplaceField { name: "Timeout", known: true }],
+        deletes: .Some(notation.value("messages")),
+        changes: [
+            ParamChange { field: "Timeout", before_from: "cloud", before: .Some(notation.value(3u64)), after: .Some(notation.value(4u64)) },
+            ParamChange { field: "Secret", before_from: "state", before: .Some(notation.value("private")), after: .Some(std.json.Value.parse("{\"$$hidden\":true}")?) },
+        ],
+    }
+    let plan = Plan { nodes: [node], created_at: "" }
+    let text = plan_text(Screen {}, plan, "shop:dev", [])
+    assert text.contains("With data loss:")
+    assert text.contains("Deletes the queue and its messages, then creates a new one")
+    assert text.contains("- Timeout: 3  # in AWS")
+    assert text.contains("+ Timeout: 4  # in your code, forces replacement")
+    assert text.contains("Secret: secret changed")
+    assert !text.contains("private")
+    provide { std.sys.Stdio.Capture } {
+        plan_json(plan, false)
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        assert output.contains("plan.resource") && output.contains("plan.finished")
+    }
+}
+
+test "a wait and its last answer read as sentences" {
+    let s = Screen {}
+    let wait = Event {
+        event: "reconciler.operation.waiting", resource_id: "aws:lambda:orders",
+        message: "Waiting for Lambda to accept the role", cause: "Not ready",
+        advice: "Check that the role exists.",
+    }
+    assert wait_lines(s, wait) == ["  Waiting for: Lambda to accept the role", "  AWS: Not ready", "  Check: the role exists"]
+    assert check_advice("Check the policy.") == "Check: the policy"
+    let failed = Event {
+        event: "reconciler.resource.finished", resource_type: "aws/sqs/Queue", old_copy: "kept",
+        error: .Some(RunError { message: "Timed out", cause: "Not ready", call: .Some(std.json.Value.parse(r#"{"provider":"AWS"}"#)?) }),
+    }
+    assert failure_lines(s, failed) == ["  Timed out", "  AWS: Not ready", "  Old queue: still in place"]
+}
+
+test "only use a background if the terminal can show 24-bit colours" {
+    let lines: Vec<Detail> = [Detail { sign: "+", text: "a: b" }]
+    let simple = detail_block(Screen { colour: true }, lines)
+    assert !simple[1].contains("48;2")
+    let rich = detail_block(Screen { colour: true, true_colour: true }, lines)
+    assert rich[1].contains("38;2;225;225;225;48;2;38;59;42")
+}
+
+test "the destroy approval command keeps the confirmed AWS target" {
+    let request = parse(["destroy", "--live", "--confirm-target", "123456789012/eu-west-2"])?
+    assert same_command(request, "dev")?.contains("--confirm-target 123456789012/eu-west-2")
+}

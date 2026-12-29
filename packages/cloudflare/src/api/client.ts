@@ -157,11 +157,12 @@ async function send(
   path: string,
   body?: FormData | object,
   requestHeaders: Record<string, string> = {},
+  token = apiToken(),
 ): Promise<{ request: string; response: Response; text: string }> {
   const request = `${method} ${path}`;
   const headers: Record<string, string> = {
     ...requestHeaders,
-    Authorization: `Bearer ${apiToken()}`,
+    Authorization: `Bearer ${token}`,
   };
   let payload: FormData | string | undefined;
   if (body instanceof FormData) {
@@ -194,6 +195,19 @@ async function send(
       { cause: error },
     );
   }
+}
+
+export async function verifyToken(path: string, token: string) {
+  const { request, response, text } = await send(
+    "GET",
+    path,
+    undefined,
+    {},
+    token,
+  );
+  const envelope = parseEnvelope<{ status: string }>(text);
+  checkResponse(request, response, envelope);
+  return envelope.success === true ? envelope.result?.status : undefined;
 }
 
 function parseEnvelope<T>(text: string): Envelope<T> {

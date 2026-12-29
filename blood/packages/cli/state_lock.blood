@@ -13,3 +13,34 @@ priv layer DeploymentLock(taken: bool): notation.Lock needs { State } {
         }
     }
 }
+
+pub struct Changes {
+    priv started: bool = false
+}
+
+/// Notes whether a command that takes no lock has started to change the cloud.
+/// The clients confirm the lock before each change.
+priv layer ChangeWatch(changes: std.sync.Shared<std.sync.Mutex<Changes>>): notation.Lock {
+    let state: std.sync.Shared<std.sync.Mutex<Changes>> = share_changes(changes)
+    defer release_changes(move state)
+
+    fn confirm() fails { notation.Fault } {
+        std.sync.Shared.with_mutex(state) { mut now => now.started = true }
+    }
+}
+
+priv fn new_changes() -> std.sync.Shared<std.sync.Mutex<Changes>> {
+    std.sync.Shared.new_mutex(Changes {})
+}
+
+priv fn share_changes(changes: std.sync.Shared<std.sync.Mutex<Changes>>) -> std.sync.Shared<std.sync.Mutex<Changes>> {
+    changes.share()
+}
+
+priv fn release_changes(move changes: std.sync.Shared<std.sync.Mutex<Changes>>) {
+    std.sync.Shared.release_mutex(move changes)
+}
+
+priv fn has_changed(changes: std.sync.Shared<std.sync.Mutex<Changes>>) -> bool {
+    std.sync.Shared.with_mutex(changes) { mut now => now.started }
+}
