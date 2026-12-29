@@ -76,7 +76,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | :--- | :--- |
 | Local fake preview | Omits `--live` on Blood apps; writes `.notation/fake/<app>--<stage>.json` |
 | Local SQLite | Uses `NOTATION_DATABASE_PATH` or `.notation/workflows.db` with `--live` |
-| Shared remote state | Connects via `@notation/cli` when `notation.App.state` is set |
+| Shared remote state | Blood connects to `SharedState.url` with `curl` and reads the token from the configured source |
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 
@@ -144,7 +144,7 @@ Deploy separates structured output from diagnostics across `stdout` and `stderr`
 | Pretty mode | Plan summaries, event lines, and notices go to `stdout`; build progress and warnings go to `stderr` |
 | JSON deploy and destroy | `version: 1` NDJSON events go to `stdout`; banners, build logs, and warnings go to `stderr` |
 | JSON plan | Single `Plan` JSON object goes to `stdout`; build logs and warnings go to `stderr` |
-| JSON state deploy | Delegates directly to `@notation/cli`, emitting `{ "url": "https://…" }` on `stdout` |
+| JSON state deploy | Verifies the serving version and token, then prints `{ "url": "https://…" }` on `stdout` |
 | Graph mode | Protocol JSON messages go to `stdout`; diagnostics go to `stderr` |
 
 The CLI ignores `SIGPIPE` so a closed log reader does not interrupt a process between a cloud write and its state record update.

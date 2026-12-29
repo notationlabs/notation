@@ -9,7 +9,7 @@ The quickstart below deploys a Worker, a KV namespace, and an R2 bucket from a n
 | Prerequisite | Requirement |
 | :--- | :--- |
 | Blood | Version 0.0.23 with a C compiler on your `PATH` |
-| Node.js | Version 22.13 or newer |
+| Node.js | Version 22.13 or newer for [TypeScript features](../../cli/overview.md#nodejs-companion-features) |
 | Git | Used during state setup to confirm `.env` is ignored |
 | Subdomain | A `workers.dev` subdomain under **Workers & Pages** in the Cloudflare dashboard |
 | R2 subscription | Enabled under **Storage & databases > R2 > Overview** when deploying R2 buckets |

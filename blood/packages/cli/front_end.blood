@@ -64,7 +64,6 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
             if mode != .Reuse {
                 notation.host.check_functions(wanted, mode != .Compile)?
             }
-            resolve_worker_bindings(mut wanted)?
             if wanted.state is .Some(state) {
                 if state.token is .Project {
                     fail EngineError { message: "Give SharedState a token source, such as .Env(\"STATE_TOKEN\")" }

@@ -339,6 +339,7 @@ function lockQuestions() {
   function ask(operation: () => Promise<Reply>): Promise<Reply> {
     let next = Promise.withResolvers<Reply>();
     let confirming: Promise<void> | undefined;
+    const cancelled = new AbortController();
 
     const question = () =>
       new Promise<void>((confirmed, stop) => {
@@ -346,8 +347,13 @@ function lockQuestions() {
         paused.set(id, (lost) => {
           next = Promise.withResolvers();
           // The operation can have made another change already.
-          if (lost) stop(new ResourceCreationUnknownError(lost));
-          else confirmed();
+          if (lost) {
+            const error = new ResourceCreationUnknownError(lost);
+            cancelled.abort(error);
+            stop(error);
+          } else {
+            confirmed();
+          }
           return next.promise;
         });
         next.resolve({ confirm: id });
@@ -365,7 +371,11 @@ function lockQuestions() {
     const check = () =>
       (confirming ??= confirm().finally(() => (confirming = undefined)));
 
-    guardChanges(check, operation).then(
+    // The answer may already be 15 seconds old. Bound SDK retries by
+    // the remaining 15 seconds, even if no further questions are asked.
+    const signal = () =>
+      AbortSignal.any([cancelled.signal, AbortSignal.timeout(ANSWER_LIFETIME)]);
+    guardChanges(check, operation, signal).then(
       (result) => next.resolve(result),
       (error) => next.reject(error),
     );

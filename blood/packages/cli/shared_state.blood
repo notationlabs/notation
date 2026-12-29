@@ -178,7 +178,7 @@ priv fn put(
     store: Store, session: std.sync.Shared<std.sync.Mutex<Session>>, op: str, id: str, state: str,
 ) needs { std.sys.Process, std.sys.Clock } fails { EngineError } {
     let (lock, expected) = std.sync.Shared.with_mutex(session) { mut now =>
-        (now.lock.clone(), match now.rows.get_cloned(id) { .Some(row) => row.version, .None => 0 })
+        (now.lock.clone(), match now.rows.get_view(id) { .Some(row) => row.version, .None => 0 })
     }
     let request = StoreRequest { op: op.clone(), lock, id: id.clone(), expected, state: state.clone() }
     let _ = ask_store(store, session, request)?
@@ -246,6 +246,7 @@ priv fn refusal(deployment: str, id: str, reason: str) -> str {
 }
 
 priv struct StoreAnswer {
+    priv version: str = ""
     priv status: u64 = 0
     priv body: str = ""
     priv problem: str = ""
@@ -258,20 +259,26 @@ const TOKEN_VARIABLE: str = "NOTATION_STATE_TOKEN"
 /// `curl` gets the token from its environment and the body from its input, so
 /// neither is in the list of processes. It doesn't follow a redirect.
 priv fn post(store: Store, body: str) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
+    store_request(store, .Some(body.clone()))?
+}
+
+priv fn store_request(store: Store, data: Option<str>) -> StoreAnswer needs { std.sys.Process } fails { EngineError } {
     let args: Vec<str> = [
         // Leaves out `~/.curlrc`, which could print the token.
         "--disable",
         "--silent", "--show-error",
         "--connect-timeout", "5",
         "--max-time", "${ATTEMPT_MILLIS / 1000}",
-        "--request", "POST",
         "--variable", "%$TOKEN_VARIABLE",
         "--expand-header", "authorization: Bearer {{$TOKEN_VARIABLE}}",
-        "--header", "content-type: application/json",
-        "--data-binary", "@-",
-        "--write-out", "\n%{http_code}",
-        store.url.clone(),
     ]
+    let body = data ?? ""
+    if data.is_some() {
+        args.append_move(["--request", "POST", "--header", "content-type: application/json", "--data-binary", "@-"])
+    }
+    args.push("--write-out")
+    args.push(if data.is_some() { "\n%{http_code}" } else { "\n%header{x-state-version}\n%{http_code}" })
+    args.push(store.url.clone())
     let output = notation.run_curl(move args, body, .Some(store.env.clone())) catch {
         notation.Fault.Unknown(message) => return StoreAnswer { problem: message, again: true },
         fault => fail EngineError { stop: true, message: fault.message() },
@@ -281,12 +288,15 @@ priv fn post(store: Store, body: str) -> StoreAnswer needs { std.sys.Process } f
     }
     let end = output.stdout.rfind("\n") ?? 0
     let status = std.num.parse_u64(output.stdout[end..output.stdout.len()].trim()) ?? 0
+    let text = output.stdout[0..end].clone()
+    let start = text.rfind("\n") ?? 0
     StoreAnswer {
         status,
-        body: output.stdout[0..end].clone(),
+        version: if data.is_none() { text[start..text.len()].trim() } else { "" },
+        body: text,
         problem: match status {
             401 => "The state store refused the token. Check the URL and the token.",
-            426 => "The state store is too old for this version of Notation. Update @notation/cloudflare, let the active deploys finish, and run notation state deploy --live.",
+            426 => "The state store is too old for this version of Notation. Let active deploys in all stages finish, then run notation state deploy --live with the updated CLI.",
             _ => "The state store answered with HTTP $status",
         },
         again: status >= 500 || status == 429,

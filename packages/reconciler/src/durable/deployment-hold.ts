@@ -45,6 +45,8 @@ export type DeploymentHoldLease = {
    * if that execution has released it again.
    */
   assertHeld(): Promise<void>;
+  /** Aborts outstanding requests on loss or when the last confirmation goes stale. */
+  changeSignal(): AbortSignal;
   /** Renews the lease now, and throws as `assertHeld` does. */
   renew(): Promise<void>;
   /**
@@ -129,15 +131,50 @@ export function keepDeploymentHold(params: {
   let renewedAt = { clock: 0, uptime: 0 };
   let renewing: Promise<void> | undefined;
   let released = false;
+  let changes: AbortController | undefined;
+  let expiry: NodeJS.Timeout | undefined;
   // A function, so that TypeScript doesn't narrow `status` across an await.
   const isLost = () => status === "lost";
+
+  function abortChanges() {
+    clearTimeout(expiry);
+    const pending = changes;
+    changes = undefined;
+    pending?.abort(new DeploymentHoldLostError(deploymentId, executionId));
+  }
+
+  function lose() {
+    status = "lost";
+    abortChanges();
+  }
+
+  // Start a timer only for clients that need a signal. A heartbeat can
+  // extend the deadline while a long upload is in progress.
+  function checkExpiry() {
+    const left = freshFor();
+    if (left <= 0) {
+      abortChanges();
+    } else {
+      expiry = setTimeout(checkExpiry, Math.ceil(left));
+      expiry.unref();
+    }
+  }
+
+  function changeSignal(): AbortSignal {
+    if (changes && !isFresh()) abortChanges();
+    if (changes) return changes.signal;
+    const controller = new AbortController();
+    changes = controller;
+    checkExpiry();
+    return controller.signal;
+  }
 
   async function writeRenewal(): Promise<void> {
     for (;;) {
       if (isLost()) return;
       const snapshot = await hold.get();
       if (!isHolder(snapshot.state.holder, executionId)) {
-        if (status === "held") status = "lost";
+        if (status === "held") lose();
         return;
       }
       const sentAt = { clock: clock(), uptime: performance.now() };
@@ -147,6 +184,7 @@ export function keepDeploymentHold(params: {
       if (!result.updated) continue;
       // `release` may have run while the write was in flight.
       if (isLost()) return;
+      if (changes && !isFresh()) abortChanges();
       status = "held";
       renewedAt = sentAt;
       return;
@@ -161,23 +199,33 @@ export function keepDeploymentHold(params: {
   }
 
   async function renew(): Promise<void> {
+    // A timer read can have started before acquisition. If it saw the
+    // previous holder, only a new read can tell us whether we lost the hold.
+    if (status === "waiting" && renewing) {
+      await renewing.catch(() => {});
+      if (isFresh()) return;
+    }
     if (!isLost()) await renewOnce();
     // The workflow has acquired the hold before it calls this, so a
     // record that doesn't name this execution means the hold was lost.
     if (status !== "held") {
-      status = "lost";
+      lose();
       throw new DeploymentHoldLostError(deploymentId, executionId);
     }
   }
 
-  function isFresh(): boolean {
+  function freshFor(): number {
     // The clock can be set back, and the uptime can stand still while the
     // machine sleeps.
     const age = Math.max(
       clock() - renewedAt.clock,
       performance.now() - renewedAt.uptime,
     );
-    return status === "held" && age < duration / 2;
+    return status === "held" ? duration / 2 - age : 0;
+  }
+
+  function isFresh(): boolean {
+    return freshFor() > 0;
   }
 
   const timer = setInterval(() => {
@@ -197,8 +245,10 @@ export function keepDeploymentHold(params: {
       while (!isFresh()) await renew();
     },
     renew,
+    changeSignal,
     async stop() {
       clearInterval(timer);
+      abortChanges();
       await renewing?.catch(() => {});
     },
     get released() {
@@ -210,7 +260,7 @@ export function keepDeploymentHold(params: {
     async release() {
       clearInterval(timer);
       released = true;
-      status = "lost";
+      lose();
       for (;;) {
         const snapshot = await hold.get();
         if (!isHolder(snapshot.state.holder, executionId)) return;
@@ -308,15 +358,6 @@ async function* acquireDeploymentHold(
   }
 }
 
-function releaseDeploymentHold(
-  hold: WorkflowStore<DeploymentHoldState>,
-  executionId: string,
-) {
-  return hold.update("notation:hold:release", (draft) => {
-    if (isHolder(draft.holder, executionId)) draft.holder = null;
-  });
-}
-
 /**
  * Runs `body` while holding the deployment, and releases the hold when `body`
  * completes or throws. `body` gets a step that calls `lease.assertHeld()`
@@ -357,7 +398,23 @@ export async function* withDeploymentHold(
     await lease.release();
     throw error;
   }
-  yield* releaseDeploymentHold(hold, opts.executionId);
+  // Durable records the step kind as well as its key. Keep store.update
+  // so a host can replay the release of a workflow from v0.39.1.
+  try {
+    yield* hold.update("notation:hold:release", (draft) => {
+      // Returning the unchanged draft would commit a new lease for the
+      // next holder. Throwing cancels the update, also on a conflict retry.
+      if (!isHolder(draft.holder, opts.executionId)) {
+        throw new DeploymentHoldLostError(
+          opts.state.deploymentId,
+          opts.executionId,
+        );
+      }
+      draft.holder = null;
+    });
+  } catch (error) {
+    if (!DeploymentHoldLostError.is(error)) throw error;
+  }
 }
 
 async function lostHold(
@@ -390,7 +447,7 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
       ? fn
       : async () => {
           await lease.assertHeld();
-          return guardChanges(lease.assertHeld, fn);
+          return guardChanges(lease.assertHeld, fn, lease.changeSignal);
         };
     return (step.run as (...args: unknown[]) => any)(key, guarded, ...rest);
   }) as DurableStep["run"];
@@ -400,8 +457,10 @@ function guardStep(step: DurableStep, lease: DeploymentHoldLease): DurableStep {
       ...descriptor,
       perform: async (effectId) => {
         await lease.assertHeld();
-        return guardChanges(lease.assertHeld, () =>
-          descriptor.perform(effectId),
+        return guardChanges(
+          lease.assertHeld,
+          () => descriptor.perform(effectId),
+          lease.changeSignal,
         );
       },
       lookup: async (effectId) => {

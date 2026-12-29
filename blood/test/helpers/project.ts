@@ -56,6 +56,7 @@ export type RunOptions = {
   app?: string;
   env?: Record<string, string | undefined>;
   cwd?: string;
+  input?: string;
   /** The way to the coordinator, if not the project's own. */
   proxy?: StateProxy;
   /** A file with the time of the machine's clocks, which `setClock` writes. */
@@ -115,7 +116,7 @@ export class Project {
     readonly shared: SharedState | undefined,
   ) {}
 
-  static async create(coordinator?: Coordinator): Promise<Project> {
+  static async empty(coordinator?: Coordinator): Promise<Project> {
     const dir = await mkdtemp(join(tmpdir(), "notation-"));
     const object = await coordinator?.createObject();
     const project = new Project(
@@ -128,6 +129,11 @@ export class Project {
         },
     );
     await project.cloud.start();
+    return project;
+  }
+
+  static async create(coordinator?: Coordinator): Promise<Project> {
+    const project = await Project.empty(coordinator);
     const build = join(project.dir, ".notation/build");
     await mkdir(build, { recursive: true });
     await writeFile(
@@ -142,6 +148,18 @@ export class Project {
       await symlink(join(packages, name), join(modules, name));
     }
     return project;
+  }
+
+  serveStore(name: string): void {
+    const cloud = this.cloud;
+    this.shared!.proxy.serving = () => {
+      const version = cloud.workers.get(name)!.version!;
+      return {
+        id: version.id,
+        token: cloud.workerSecrets.get(version.id)!.get("STATE_TOKEN")!,
+        old: version.modules[0].content_base64 === "b2xk",
+      };
+    };
   }
 
   /** A project with the same modules and state, and the same resources. */
@@ -196,14 +214,14 @@ export class Project {
   }
 
   start(args: string[], options: RunOptions = {}): Running {
-    return new Running(
-      spawn(inject(options.clock ? "clockCli" : "notation"), args, {
-        cwd: options.cwd ?? this.dir,
-        env: this.env(options) as NodeJS.ProcessEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: true,
-      }),
-    );
+    const child = spawn(inject(options.clock ? "clockCli" : "notation"), args, {
+      cwd: options.cwd ?? this.dir,
+      env: this.env(options) as NodeJS.ProcessEnv,
+      stdio: [options.input ? "pipe" : "ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    child.stdin?.end(options.input);
+    return new Running(child);
   }
 
   run(args: string[], options?: RunOptions): Promise<Result> {

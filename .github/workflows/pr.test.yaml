@@ -97,5 +97,12 @@ jobs:
       - name: Install local bin scripts
         run: pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 
+      - name: Install tools for Blood archives and WebAssembly
+        run: |
+          if ! command -v wasm-ld || ! command -v zip; then
+            sudo apt-get update
+            sudo apt-get install -y lld zip
+          fi
+
       - name: Test the built CLI
         run: pnpm exec pok test blood

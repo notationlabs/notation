@@ -1,5 +1,6 @@
 import { REDELIVERY_DELAY_BASE } from "@notation/durable/runtime";
 import {
+  changeSignal,
   resource,
   ResourceOperationPendingError,
   type ResourceType,
@@ -52,6 +53,62 @@ describe("deployment hold", () => {
     expect(create).toHaveBeenCalledOnce();
     expect(await runtime.state.values()).toHaveLength(1);
     runtime.close();
+  });
+
+  it("does not commit a release when the next execution already holds the deployment", async () => {
+    const runtime = createRuntime([], "late-release");
+    const hold = runtime.storeClient.store(
+      durable.deploymentHoldStore,
+      "late-release",
+    );
+    const update = runtime.storeClient.updateStore;
+    let second: Awaited<ReturnType<typeof hold.get>> | undefined;
+    vi.spyOn(runtime.storeClient, "updateStore").mockImplementation(
+      async (params) => {
+        if (params.stepId?.stepKey === "notation:hold:release") {
+          await hold.update(() => ({
+            holder: { executionId: "second", expiresAt: Date.now() + 60_000 },
+          }));
+          second = await hold.get();
+        }
+        return update(params);
+      },
+    );
+    try {
+      expect((await runtime.run("first")).status).toBe("completed");
+      expect(await hold.get()).toEqual(second);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("keeps the released journal format and replays without releasing a successor", async () => {
+    const stepKey = "notation:hold:release";
+    const runtime = createRuntime([], "replay", { crashAfterStep: stepKey });
+    try {
+      await expect(runtime.run("first")).rejects.toThrow(
+        "simulated process crash",
+      );
+      await runtime.abandon("first");
+      const recorded = await runtime.runtime.heap.readStep({
+        executionId: "first",
+        stepKey,
+      });
+      expect(recorded?.meta.kind).toBe("store.update");
+
+      const hold = runtime.storeClient.store(
+        durable.deploymentHoldStore,
+        "replay",
+      );
+      await hold.update(() => ({
+        holder: { executionId: "second", expiresAt: Date.now() + 60_000 },
+      }));
+      const second = await hold.get();
+      expect((await runtime.run("first")).status).toBe("completed");
+      expect(await hold.get()).toEqual(second);
+    } finally {
+      runtime.close();
+    }
   });
 
   it("releases the deployment hold when the workflow throws", async () => {
@@ -433,6 +490,116 @@ describe("deployment hold lease", () => {
       lastOperation: "creating",
     });
     runtime.close();
+  });
+
+  it("does not let fetch repeat a change on a redirect without a check", async () => {
+    const requests: string[] = [];
+    const server = createServer((request, response) => {
+      requests.push(request.url!);
+      if (request.url === "/first") {
+        response.writeHead(307, { location: "/second" });
+      }
+      response.end();
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
+    const create = vi.fn(async () => {
+      await fetch(`http://127.0.0.1:${port}/first`, { method: "PUT" });
+    });
+    const { Resource } = defineCounted("test/durable/redirect", create);
+    const runtime = createRuntime([new Resource("held")], "redirect");
+    onTestFinished(() => runtime.close());
+    await expect(runtime.run("redirected")).rejects.toThrow("fetch failed");
+    expect(requests).toEqual(["/first"]);
+  });
+
+  it("aborts SDK calls on a stale confirmation and on a confirmed takeover", async () => {
+    vi.useFakeTimers();
+    const runtime = createRuntime([], "abort", {
+      leaseDuration: 60_000,
+      renewInterval: 90_000,
+    });
+    try {
+      const hold = holdOf(runtime, "abort");
+      await hold.update(() => ({
+        holder: { executionId: "a", expiresAt: Date.now() + 60_000 },
+      }));
+      const lease = runtime.lease("a");
+      await lease.assertHeld();
+      const first = lease.changeSignal();
+      vi.advanceTimersByTime(15_000);
+      await lease.renew();
+      vi.advanceTimersByTime(15_000);
+      expect(first.aborted).toBe(false);
+      vi.advanceTimersByTime(15_000);
+      expect(first.aborted).toBe(true);
+
+      await lease.assertHeld();
+      const second = lease.changeSignal();
+      expect(second.aborted).toBe(false);
+      await hold.update(() => ({
+        holder: { executionId: "b", expiresAt: Date.now() + 60_000 },
+      }));
+      await expect(lease.renew()).rejects.toThrow("no longer holds");
+      expect(second.aborted).toBe(true);
+    } finally {
+      runtime.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a provider's signal when the deployment releases the hold", async () => {
+    const create = vi.fn(async () => {
+      const signal = changeSignal();
+      expect(signal?.aborted).toBe(false);
+      await runtime.lease("first").release();
+      expect(signal?.aborted).toBe(true);
+    });
+    const { Resource } = defineCounted("test/durable/abort", create);
+    const runtime = createRuntime([new Resource("held")], "abort");
+    try {
+      await expect(runtime.run("first")).rejects.toThrow("no longer holds");
+      expect(create).toHaveBeenCalledOnce();
+      expect(changeSignal()).toBeUndefined();
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("checks the acquired hold after joining a timer read from before acquisition", async () => {
+    const deploymentId = "lease-waiting";
+    const runtime = createRuntime([], deploymentId);
+    const hold = holdOf(runtime, deploymentId);
+    const empty = await hold.get();
+    const pending = Promise.withResolvers<typeof empty>();
+    const get = vi.spyOn(hold, "get").mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const lease = durable.keepDeploymentHold({
+      storeClient: {
+        store: () => hold,
+      } as unknown as typeof runtime.storeClient,
+      deploymentId,
+      executionId: "a",
+      renewInterval: 15_000,
+    });
+
+    try {
+      vi.advanceTimersByTime(15_000);
+      expect(get).toHaveBeenCalledOnce();
+      await hold.update(() => ({
+        holder: { executionId: "a", expiresAt: Date.now() + 60_000 },
+      }));
+      const check = lease.assertHeld();
+      pending.resolve(empty);
+      await expect(check).resolves.toBeUndefined();
+      expect(lease.lost).toBe(false);
+    } finally {
+      pending.resolve(empty);
+      await lease.stop();
+      vi.useRealTimers();
+      runtime.close();
+    }
   });
 
   it("renews the lease again when the renewal took longer than half of it", async () => {

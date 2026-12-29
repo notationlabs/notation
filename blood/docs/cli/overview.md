@@ -4,7 +4,7 @@ Notation Deploy ships a native `notation` binary that builds, previews, deploys,
 
 ## Install
 
-The install script builds `notation` and [`sim`](./sim.md) from source, and puts them in `~/.notation/bin`:
+The install script builds `notation` and [`sim`](./sim.md) from source and installs them with `notation-coordinator.mjs` in `~/.notation/bin`.
 
 ```sh [Terminal]
 curl -fsSL https://raw.githubusercontent.com/notationlabs/notation/HEAD/blood/install.sh -o install.sh
@@ -19,7 +19,7 @@ notation new orders
 cd orders
 ```
 
-If your app has a [shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first live plan so that `main.blood` has the URL of the store.
+If your app has a [shared state store](../core/state.md#remote-state-managed-cloudflare-store), run `notation state deploy --live` before your first live plan. Add the printed URL to `SharedState` in `main.blood`.
 
 ## Commands
 
@@ -110,7 +110,7 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood handles built-in credential sources and writers, local SQLite state, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+Blood handles built-in credential sources and writers, SQLite and shared state, coordinator installation and upgrades, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
@@ -124,7 +124,6 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | :--- | :--- |
 | TypeScript declarations | Evaluates `notation.config.ts` and answers graph requests |
 | TypeScript engine | Runs the TypeScript reconciler for live commands |
-| Shared state | Resolves the state token, deploys the coordinator, connects and holds the lease |
 | Custom credential sources | Runs the TypeScript source class |
 | External bundles | Builds JavaScript bundles and reads external Worker exports |
 | Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |

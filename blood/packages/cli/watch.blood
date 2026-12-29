@@ -77,7 +77,7 @@ priv fn watch_app(request: Request) needs {
             fail .Failed("Could not watch $path")
         }
     }
-    let initial = declared()?
+    let initial = blood_declarations(request)?
     let scope = "${initial.app}:${initial.stage}"
     Progress.line("Watching $scope")
     let wanted = initial.clone()
@@ -103,7 +103,7 @@ priv fn watch_app(request: Request) needs {
             if events.any({ e => e.path.ends_with("/package.blood") }) {
                 fail .Failed("package.blood changed. Restart watch to use the new package.")
             }
-            wanted = declared() catch {
+            wanted = blood_declarations(request) catch {
                 CliError.Failed(message) | CliError.Usage(message) | EngineError { message, .. } => {
                     Progress.line(message)
                     continue

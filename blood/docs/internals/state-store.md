@@ -92,7 +92,7 @@ If `kept` is false, `commit()` raises `EngineError { stop: true }` so the engine
 
 ## Shared state and fake file store
 
-When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. With a pinned `url` it loads the token with the `Sources` service. For a TypeScript project, and to create a managed store during `deploy`, it runs the TypeScript CLI with `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker separately via `provision()`.
+When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. Blood loads the token with `Sources` and connects directly to a pinned URL. With no URL, `deploy` looks up the Worker and can create it. Only TypeScript projects use `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker through the stateless Worker driver in `provision.blood`. Before upgrading, the CLI authenticates `/health` against the serving version. This also works with coordinators that refuse the new records API.
 
 Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The token is in the environment of `curl` and the body in its input, so neither is in the list of processes.
 
@@ -111,6 +111,10 @@ A lease that ended doesn't stop a run when no other run took the lock. The next 
 A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
 
 `State.File` in `state.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
+
+## Shipping the coordinator
+
+After changing the coordinator or its dependencies, run `pnpm --filter @notation/cloudflare generate:coordinator` and commit `blood/notation-coordinator.mjs` and `blood/packages/cli/coordinator_bundle.blood` together. The Cloudflare package build compares the file byte for byte with `dist/services/runtime.mjs` and verifies the digest in the Blood source. Both engines compare those bytes with the modules of the serving Worker.
 
 ## Lock check before each change in the cloud
 

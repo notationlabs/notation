@@ -107,6 +107,12 @@ priv fn arguments(args: Vec<str>) -> Vec<str> {
     words
 }
 
+// A config in "." keeps its original path because project_dir skips the
+// child process that would otherwise strip the directory.
+priv fn blood_config(path: str) -> bool {
+    (std.path.file_name(path) ?? "") == "package.blood"
+}
+
 priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     let words: Vec<str> = []
     let stage: Option<str> = .None
@@ -187,7 +193,7 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
         } else {
             words.push(word.clone())
         }
-        let package_file = word == "--config" && config is .Some("package.blood")
+        let package_file = word == "--config" && config is .Some(path) && blood_config(path)
         if word.starts_with("-") && word != "--engine" && word != "--live" && !package_file {
             for j in first..i + 1 {
                 forwarded.push(args[j].clone())
@@ -284,7 +290,7 @@ priv fn needs_packages(records: Vec<Record>) -> bool {
 }
 
 priv fn run(request: Request, wanted: notation.Manifest) needs {
-    Sources,
+    Sources, std.sys.Env,
     std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     Interrupts
 } fails { CliError, EngineError } {
@@ -304,6 +310,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
             if !run_with_credentials(request, wanted, can_load)? { return }
             Progress.line("Another command has just added a resource from an installed package. Starting again with that package.\n")
         }
+        require_typescript(wanted.typescript_cli, "Loading TypeScript provider classes for resources in state")?
     }
     let app = if request.command is .Graph { FrontEnd.build(wanted)? } else { wanted.clone() }
     let writes = request.command is .Deploy | .Watch | .Destroy
@@ -352,7 +359,7 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
             .Graph => serve_graph(FrontEnd.build(wanted)?)?,
             .Viz => Progress.line(diagram_url(wanted)),
             .Dashboard => dashboard(wanted, request.live)?,
-            .DeployState => provision(wanted, request.pretty)?,
+            .DeployState => fail .Usage("App '${wanted.app}' has no managed state store. Declare SharedState with a Worker name before running state deploy."),
             .Plan => {
                 let plan = make_plan(State.records()?, wanted, request.options, false)?
                 if request.json {
@@ -429,7 +436,7 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         declared_app.clone()
     }
     if request.command is .Deploy && request.pretty && wanted.state is .Some(store) && store.url.is_empty() {
-        confirm_store(store.name)?
+        confirm_store(store.name, false)?
     }
     if request.typescript is .Some(args) {
         run_typescript(wanted, args, request.command is .Watch)?
@@ -440,9 +447,13 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         FrontEnd.deploy_stateless(wanted)?
         return
     }
-    if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard | .DeployState) {
+    if request.command is .DeployState && wanted.state is .Some(shared) {
+        provision(wanted, shared, request.pretty)?
+        return
+    }
+    if wanted.state is .Some(shared) && !(request.command is .Compile | .Graph | .Viz | .Dashboard) {
         if shared.url.is_empty() && !(request.command is .Deploy) {
-            fail .Failed("State store has no URL. Run notation state deploy --live first.")
+            fail .Failed("State Worker '${shared.name}' has no URL. Run notation state deploy --live and add the printed URL to SharedState.")
         }
         let store = open_store(access_state(wanted, shared, request)?, "${wanted.app}:${wanted.stage}")
         provide { State.Shared(move store) } {
@@ -478,7 +489,7 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
 /// The provider classes of a TypeScript app come from the app itself.
 priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript: bool) needs {
     Sources, std.tasks.Tasks, Cloud, FrontEnd, Provider, State, Progress,
-    std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
+    std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
     if typescript {
         provide { Cloud.Providers(true) } { run(request, wanted)? }
@@ -487,13 +498,51 @@ priv fn run_with_classes(request: Request, wanted: notation.Manifest, typescript
     }
 }
 
+priv fn Request.build_mode(request: Request) -> BuildMode {
+    if request.reuse {
+        .Reuse
+    } else if request.command is .Compile | .Graph || (request.live && request.command is .Plan | .Deploy | .Watch) {
+        .Compile
+    } else {
+        .Inspect
+    }
+}
+
+// Check the selected tools before watch starts waiting for edits. An edit
+// cannot put Node.js on the watcher's PATH.
+priv fn blood_declarations(request: Request) -> notation.Manifest needs {
+    FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
+} fails { EngineError, CliError } {
+    let wanted = declared()?
+    resolve_worker_bindings(mut wanted)?
+    let cli = wanted.typescript_cli
+    if request.command is .Dashboard && !wanted.stateless {
+        require_typescript(cli, "Opening the dashboard")?
+    }
+    if request.typescript.is_some() {
+        require_typescript(cli, "Using --engine typescript")?
+    }
+    if request.build_mode() != .Inspect && wanted.resources.find({ r => is_bundle(r.kind) }) is .Some(bundle) {
+        require_typescript(cli, "Building JavaScript bundle '${bundle.id}'")?
+    }
+    let providers = if wanted.stateless {
+        request.live && request.command is .Deploy | .Watch
+    } else {
+        request.command is .Graph || (request.live && request.command is .Plan | .Deploy | .Destroy | .Watch)
+    }
+    if providers && wanted.resources.find({ r => !r.provider.is_empty() }) is .Some(resource) {
+        require_typescript(cli, "Loading TypeScript provider '${resource.provider}' for '${resource.id}'")?
+    }
+    wanted
+}
+
 priv fn blood_app(request: Request) needs {
     std.tasks.Tasks, Cloud, FrontEnd, Provider, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts, std.os.Libc
 } fails { CliError, EngineError } {
     if request.command is .Watch {
         watch_app(request)?
     } else {
-        once(request, declared()?, false)?
+        once(request, blood_declarations(request)?, false)?
     }
 }
 
@@ -505,24 +554,19 @@ priv fn start(request: Request) needs {
         check_name(name, "stage")?
     }
     let config = request.config.clone() ?? "notation.config.ts"
-    let ts = config != "package.blood" && (std.sys.Fs.exists(config) ?? false)
-    if request.command is .DeployState && ts {
-        let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
-        if stage is .Some(name) {
-            provision.push("--stage")
-            provision.push(name.clone())
-        }
-        run_tool(NOTATION_JS, provision)?
-        return
-    }
-    let mode: BuildMode = if request.reuse {
-        .Reuse
-    } else if request.command is .Compile | .Graph || (request.live && request.command is .Plan | .Deploy | .Watch) {
-        .Compile
-    } else {
-        .Inspect
-    }
+    let ts = !blood_config(config) && (std.sys.Fs.exists(config) ?? false)
+    let mode = request.build_mode()
     if ts {
+        require_typescript(NOTATION_JS, "Evaluating TypeScript config '$config'")?
+        if request.command is .DeployState {
+            let provision: Vec<str> = ["state", "deploy", "--config", config.clone(), if request.pretty { "--pretty" } else { "--json" }]
+            if stage is .Some(name) {
+                provision.push("--stage")
+                provision.push(name.clone())
+            }
+            run_tool(NOTATION_JS, provision)?
+            return
+        }
         if request.command is .Graph {
             run_tool(NOTATION_JS, graph_args(stage, mode, config, false))?
             return

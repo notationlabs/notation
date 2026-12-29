@@ -1,5 +1,6 @@
 import {
   beforeChange,
+  changeSignal,
   resource,
   UNKNOWN_AFTER_APPLY,
 } from "@notation/resource";
@@ -108,12 +109,14 @@ it.each([
 /** A session with a resource whose create makes two changes. */
 function twoChanges() {
   const sent: string[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   const Pair = resource({ type: "test/host/Pair", provider: "test" })
     .defineSchema({})
     .defineOperations({
       create: async () => {
         for (const change of ["first", "second"]) {
           await beforeChange();
+          signals.push(changeSignal());
           sent.push(change);
         }
       },
@@ -138,7 +141,7 @@ function twoChanges() {
     }) as Promise<Reply>;
   const resume = (id: string, lost?: string) =>
     ask({ op: "resume", id, lost }) as Promise<Reply>;
-  return { sent, create, resume };
+  return { sent, signals, create, resume };
 }
 
 it("asks whether the deploy still has the lock before each change", async () => {
@@ -156,6 +159,15 @@ it("asks whether the deploy still has the lock before each change", async () => 
     message: "Lost the lock",
   });
   expect(sent).toHaveLength(2);
+});
+
+it("cancels outstanding requests when a provider loses the lock", async () => {
+  const { signals, create, resume } = twoChanges();
+  const first = await create();
+  const second = await resume(first.confirm);
+  expect(signals[0]?.aborted).toBe(false);
+  await resume(second.confirm, "Lost the lock");
+  expect(signals[0]?.aborted).toBe(true);
 });
 
 it("asks again when the answer about the lock took too long", async () => {

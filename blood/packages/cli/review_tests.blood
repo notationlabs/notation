@@ -492,7 +492,7 @@ priv fn custom_record() -> Record {
 }
 
 priv fn run_command(command: Command, wanted: notation.Manifest) -> str needs {
-    Tools, Sources, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs
+    Tools, Sources, Interrupts, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Env
 } {
     let request = Request {
         command, stage: .None, config: .None, json: true, pretty: false, options: DeployOptions { concurrency: 1 },

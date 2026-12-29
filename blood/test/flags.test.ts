@@ -62,6 +62,19 @@ describe.concurrent("flags", () => {
     },
   );
 
+  test("a relative path to package.blood selects Blood even beside a TypeScript config", async () => {
+    await using project = await Project.create();
+    await project.write("notation.config.ts", "");
+    for (const config of ["package.blood", "./package.blood"]) {
+      const graph = await project.ok([
+        "graph",
+        "--no-compile",
+        `--config=${config}`,
+      ]);
+      expect(JSON.parse(graph.stdout).app).toBe("inventory");
+    }
+  });
+
   test("--stage=name is the same as --stage name", async () => {
     await using project = await Project.create();
     await project.deploy("", "--stage=blue");
