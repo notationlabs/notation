@@ -1,0 +1,111 @@
+namespace compare
+
+// Vitest runs the same provider and state store for both engines. At
+// concurrency one, each request has its reply before the next can start.
+priv fn receive() -> str needs { std.sys.Stdio } fails { notation.cli.EngineError } {
+    let bytes = std.bytes.Bytes.new()
+    while true {
+        let count = std.sys.Stdio.read_in(mut bytes) ?? fail notation.cli.EngineError { message: "read failed" }
+        if count == 0 { return "" }
+        if bytes.view_of()[bytes.len() - 1] == 10 { break }
+    }
+    bytes.to_str() ?? fail notation.cli.EngineError { message: "invalid UTF-8" }
+}
+
+priv fn send<T: std.Json>(message: T) needs { std.sys.Stdio } fails { notation.cli.EngineError } {
+    std.sys.Stdio.write_out("${std.json.encode(message)}\n") ?? fail notation.cli.EngineError { message: "write failed" }
+}
+
+priv layer Provider: notation.cli.Provider needs { std.sys.Stdio } {
+    fn exchange(request: std.json.Value) -> std.json.Value fails { notation.cli.EngineError } {
+        send(request)?
+        std.json.Value.parse(receive()?) ?? fail notation.cli.EngineError { message: "invalid provider reply" }
+    }
+}
+
+@derive(std.Json)
+priv struct Store {
+    priv op: str
+    priv id: str = ""
+    priv record: Option<notation.cli.Record> = .None
+}
+
+priv layer State: notation.cli.State needs { std.sys.Stdio } {
+    fn records() -> Vec<notation.cli.Record> fails { notation.cli.EngineError } {
+        send(Store { op: "records" })?
+        std.json.decode<Vec<notation.cli.Record>>(receive()?) ?? fail notation.cli.EngineError { message: "invalid records" }
+    }
+    fn write(record: notation.cli.Record) fails { notation.cli.EngineError } {
+        send(Store { op: "write", id: record.id.clone(), record: .Some(record.clone()) })?
+        let _ = receive()?
+    }
+    fn remove(id: str) fails { notation.cli.EngineError } {
+        send(Store { op: "remove", id: id.clone() })?
+        let _ = receive()?
+    }
+    fn lock() -> Option<std.time.Duration> fails { notation.cli.EngineError } { .None }
+    fn renew() fails { notation.cli.EngineError } {}
+    fn confirm() fails { notation.cli.EngineError } {}
+    fn unlock() {}
+}
+
+@derive(std.Json)
+priv struct Request {
+    priv manifest: notation.Manifest
+    priv plan: bool
+    priv replace: str = ""
+    priv hash: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct Reply {
+    priv op: str = "done"
+    priv error: str = ""
+    priv nodes: Vec<notation.cli.PlanNode> = []
+}
+
+priv fn run(request: Request) -> Reply needs { notation.cli.Tools } fails { notation.cli.EngineError, notation.cli.PlanError } {
+    let options = notation.cli.DeployOptions { concurrency: 1 }
+    if !request.replace.is_empty() {
+        options.replace.push(notation.cli.ReplaceTarget { id: request.replace.clone(), hash: request.hash.clone() })
+    }
+    if request.plan {
+        let plan = notation.cli.make_plan(notation.cli.State.records()?, request.manifest, options, false)?
+        return Reply { nodes: plan.nodes }
+    }
+    notation.cli.deploy(request.manifest, options)?
+    Reply {}
+}
+
+priv fn serve() needs { std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.tasks.Tasks } fails { notation.cli.EngineError } {
+    provide {
+        State, notation.cli.Progress.Stdio(false, false), notation.cli.Cloud.Fake,
+        notation.cli.FrontEnd = notation.cli.FrontEnd.Blood(.None, .Inspect, std.sys.Env.snapshot()), Provider,
+        notation.cli.Sources.Live(std.sys.Env.snapshot())
+    } {
+        while true {
+            let line = receive()?
+            if line.is_empty() { return }
+            let request = std.json.decode<Request>(line) ?? fail notation.cli.EngineError { message: "invalid request" }
+            provide { notation.cli.Cloud.Providers(false), notation.cli.Credentials.Session([], true) } {
+                let reply = run(request) catch {
+                    notation.cli.EngineError { message, .. } => Reply { error: message },
+                    notation.cli.PlanError { message } => Reply { error: message },
+                }
+                send(reply)?
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        serve() catch {
+            notation.cli.EngineError { message, .. } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+        }
+    }
+    0
+}

@@ -5,4 +5,4 @@
 "@notation/cloudflare": patch
 ---
 
-`--replace` now works on a `KVValue` or `KVJsonValue`. It failed because deploy created the new key before it deleted the old one, although they are the same key. Deploy now deletes the key first when no param changed. This applies to every class with `replaceCreatesFirst`.
+`--replace` now deletes a `KVValue` or `KVJsonValue` before recreating it at the same key. Previously the create failed because the key still existed. For classes with `replaceCreatesFirst` and no generated physical name, deploy deletes first when only `--replace` requires replacement, even if a mutable field changed.

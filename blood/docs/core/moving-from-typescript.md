@@ -1,10 +1,10 @@
 # Moving from TypeScript
 
-Notation Deploy can migrate an existing TypeScript deployment to Blood without recreating its cloud resources. Deploy identifies each deployment by its **store, app name, and stage**, and tracks each resource by its **ID and type**. Keep those values identical across both implementations.
+Compare plans before you switch to Blood. Check every proposed replacement. Deploy identifies each deployment by its **store, app name, and stage**, and tracks each resource by its **ID and type**. Keep those values identical across both implementations.
 
 ## Start with the original app
 
-Before porting any declarations, verify that the native CLI reads the existing TypeScript project and produces the expected plan. Keep `@notation/cli` and your provider packages installed in the project, and [install the native CLI](../cli/overview.md#install) at the same version. Then run both plans from the TypeScript project root:
+Before porting any declarations, verify that the native CLI reads the existing TypeScript project and produces the expected plan. Keep `@notation/cli` and your provider packages installed in the project, and [install the native CLI](../cli/overview.md#install) at the same version. If you use shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before either plan. Then run both plans from the TypeScript project root.
 
 ```sh [Terminal]
 pnpm exec notation plan --stage dev --json > old-plan.json

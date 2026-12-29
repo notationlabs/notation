@@ -28,7 +28,7 @@ sequenceDiagram
 
 A credential marker carries `resource`, `name`, and `version` inside a `$$credential` object. `check_records()` rejects malformed markers stored in state before planning or applying. `validate_secrets()` restricts credential references to accepted binding fields: `WorkerScript.Secrets`, `R2Catalog.Token`, `SecretsStoreSecret.Value`, and `LambdaFunction.Environment.Variables`.
 
-For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. For built-in sources in Blood, `Sources.Live` in `sources.blood` reads the environment, dotenv files, 1Password and Infisical. TypeScript declarations and custom source classes use the provider session.
+For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an in-memory `Held` map keyed by JSON-encoded `[id, name]`, recording the active `version` and an optional native plaintext `value`. For built-in sources in Blood apps on the Blood engine, `Sources.Live` in `sources.blood` reads the environment, dotenv files, 1Password and Infisical. TypeScript declarations and custom source classes use the provider session.
 
 | Request | Purpose |
 | :--- | :--- |
@@ -41,7 +41,7 @@ For one-time credentials, `Credentials.Session` in `credentials.blood` keeps an 
 
 The CLI creates a fresh execution ID for each session. In `source_change.blood`, a deploy registers loaders by resource ID, checks the marker name and version, and caches a value only after the first successful load. If several resources need the same source at the same time, one load runs and all of them get its result. Loads of different sources run at the same time. Plans cannot register loaders. The TypeScript provider session keeps its own loaders for source classes.
 
-`apply_source()` renews the lease before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
+`apply_source()` checks the lock before calling `read_source()`, writes the record with `category: "credential-source"`, and skips the write on `Noop` when `group`, `provider`, and `depends_on` are unchanged.
 
 `prefetch_sources()` skips sources with non-empty `depends_on` or unresolved params in native mode. The provider process receives the IDs of its sources and the recorded outputs for prefetch.
 
@@ -79,7 +79,7 @@ priv fn changed_tokens(value: std.json.Value, old: std.json.Value, mut out: Vec<
 
 `plan_rotations()` runs after `display_order()`, updates `rotates` on producers, and rewrites affected consumer params to `{"$$unknown": "after-apply"}` – including consumers that appear earlier in declaration order. Missing rotation handlers without `--credential` fail with exact `--credential` or `--replace` commands carrying the instance hash.
 
-During apply, `obtain_token()` returns the existing marker when `Credentials.held()` is true or the producer is a credential source. Otherwise it calls `State.renew()`, invokes `issue()`, immediately writes the updated marker to state, and emits rotate lifecycle events. `obtain_credentials()` binds native token values into graph providers via `op: "bind"` when a graph resource consumes a native token.
+During apply, `obtain_token()` returns the existing marker when `Credentials.held()` is true or the producer is a credential source. Otherwise it calls `State.confirm()`, invokes `issue()`, immediately writes the updated marker to state, and emits rotate lifecycle events. `obtain_credentials()` binds native token values into graph providers via `op: "bind"` when a graph resource consumes a native token.
 
 A late drift read can trigger a rotation after an earlier consumer job has already finished. At the end of `run_jobs()`, if `state.stopped` is unset, `refresh_consumers()` scans current records for held versions, finds completed units whose `record.params` differ after `set_versions()`, and re-applies those units with `detect_drift: false` – even when the job that triggered the rotation failed.
 

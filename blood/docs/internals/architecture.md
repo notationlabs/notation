@@ -102,6 +102,6 @@ Both engines exchange state and declarations through four shared contracts rathe
 | `provider_graph` | Strips derived fields and maps output refs into named `dependencies` for TypeScript classes |
 | `Hold` | Coordinates exclusive deploys in `notation/deployment-hold` with a 60s lease and 15s renewal |
 
-In `config.blood`, `provider_config()` uses `dependency_fields()` to pull output targets out of fields such as `Role`, `CodeFilePath`, and `BucketName`, then removes derived fields such as `CodeSha256`, `MainModule`, and `AccountId` so TypeScript `deriveParams` receives the original input config. `State.Sqlite` writes `blood:<id>` execution IDs into the same `notation/resource-state` and `notation/deployment-hold` rows that TypeScript reads (see [State Store](./state-store.md)).
+In `config.blood`, `provider_config()` uses `dependency_fields()` to pull output targets out of fields such as `Role`, `CodeFilePath`, and `BucketName`, then removes derived fields such as `CodeSha256`, `MainModule`, and `AccountId` so TypeScript `deriveParams` receives the original input config. The `blood:` execution ID is in the deployment hold. Both engines use the same [resource keys](./state-store.md#local-sqlite-store).
 
 To verify parity after changing normalization or planning, plan the same declarations with both engines, apply with one, confirm a live plan with the other shows no unexpected changes, then edit one mutable field and repeat in reverse.

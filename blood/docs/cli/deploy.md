@@ -1,6 +1,6 @@
 # notation deploy
 
-Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. If a deploy stops partway through, running it again skips resources that already finished.
+Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. After an interruption, a stateful deploy plans again from the saved records. Check [unfinished creates](../core/recovery.md#unfinished-creates) before retrying.
 
 ## Usage
 
@@ -11,17 +11,11 @@ notation plan --stage prod --live
 notation deploy --stage prod --live
 ```
 
-Without `--live`, Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
+Without `--live`, stateful Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
 
-On a first live deploy with a [managed shared state store](../core/state.md#managed-cloudflare-store) whose URL is not yet pinned, the CLI connects to or creates the Worker. In an interactive terminal outside CI, it prompts first:
+For an unpinned [managed store](../core/state.md#managed-cloudflare-store), `deploy --live` can create the Worker. In an interactive terminal outside CI, pretty mode asks for confirmation. Pin the printed URL in `SharedState`. Only [`state deploy --live`](./state-deploy.md#upgrade-the-runtime) upgrades the coordinator.
 
-```text [stderr]
-Connect to state store orders-state or create it if missing? [y/N]
-```
-
-Add the printed URL to `SharedState` in `main.blood` and commit it so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
-
-Deploy builds function artifacts, acquires an exclusive hold on `<app>:<stage>`, and prints progress lines for each resource:
+For a stateful app, Deploy builds function artifacts, acquires an exclusive hold on `<app>:<stage>`, and prints progress lines for each resource:
 
 ```text [Terminal]
 Deploying orders-app:prod
@@ -33,9 +27,9 @@ Deploying orders-app:prod
 ✓ create lambda:create-order aws/lambda/LambdaFunction
 ```
 
-For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds while cloud calls run. For shared state, Blood sends requests with `curl`. The coordinator checks the lock on every write and renews the lease.
+After a successful stateful `deploy --live --pretty`, the Blood engine prints the public URL for each enabled `workers.dev` route.
 
-**Deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
+**A stateful deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
 
 ## Options
 
@@ -89,15 +83,7 @@ If a deploy stops partway through, run the same command again:
 notation deploy --stage prod --live
 ```
 
-The new deploy skips finished resources and attempts to recover interrupted creates when the provider supports lookup. How soon a re-run can acquire the stage lock depends on how the previous run ended:
-
-| How the deploy stopped | When a re-run starts |
-| :--- | :--- |
-| Ctrl-C or `SIGTERM` | Immediately once the process releases the hold on exit |
-| Crash or power loss | Within 60 seconds when the hold lease expires |
-| Failed with an error | Immediately after resolving the cause |
-
-With SQLite state, if another process still holds the lock, Deploy exits immediately with code `1` and reports `Another deploy of <app>:<stage> is running. Run the command again when it has finished.` Never delete the state database to clear a lock – doing so erases recovery records. See [Recovery](../core/recovery.md) for how unfinished creates and updates are handled.
+If another run still owns the [deployment lock](../core/recovery.md#deployment-holds), the Blood engine exits with code `1`. After a crash, allow up to 60 seconds for the lease to expire. Check [unfinished creates](../core/recovery.md#unfinished-creates) before retrying.
 
 ## Request a replacement
 
@@ -181,7 +167,7 @@ Compare the same resource creation in `pretty` and `json` modes:
 
 ::
 
-Warnings such as failed provider loads, repeated creates, invalid read values, or missing orphan providers are written to `stderr` prefixed with `! `. In `--json` mode, banners also go to `stderr`.
+In pretty mode, warnings start with `! ` on `stderr`. With `--json`, read warning events from `stdout`. Banners and build logs go to `stderr`.
 
 ## Stateless deploys
 
@@ -191,22 +177,10 @@ When `notation.App` sets `stateless: true`, `notation deploy --live` runs each s
 notation deploy --stage prod --live
 ```
 
-Blood deploys built-in files, credentials, KV namespaces and values, Workers and their `workers.dev` routes directly. JavaScript builds, inspection of external module exports and installed TypeScript drivers still need Node.js.
+The Blood engine supports files, bundles, credential sources and writers, KV namespaces and string values, [Workers](../providers/cloudflare/workers.md#stateless-workers) and their `workers.dev` routes. See [when Node.js is needed](./overview.md#nodejs-companion-features).
 
-Give each Worker an explicit `identity` with a name and owner. Deploy checks the owner tag before changing an existing Worker. It refuses split traffic and waits for the newest upload to serve all traffic. On a retry after interruption, deploy waits at least 20 seconds before treating an existing Worker as empty. If a published version already matches, deploy can finish the route without publishing again.
-
-Stateless deploys have these limits.
-
-- **No state store or lock** – Deploy writes no SQLite database and takes no stage hold. Run only one deploy at a time against the same targets.
-- **Removed resources stay live** – Removing a declaration from code does not delete the resource at the provider.
-- **Unsupported flags** – Passing `--replace`, `--override-loss-protection`, `--credential`, `--no-drift-detection`, or `--concurrency` exits with usage error code `2`.
+Run a single writer per destination. Removing a declaration leaves the resource in place. See [stateless mode](../reference/project-config.md#stateless-mode) for supported commands and flags.
 
 ## Exit codes
 
-`notation deploy` exits with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | All planned changes applied cleanly |
-| `1` | Compilation, validation, credential, lock, missing `@<hash>`, or provider failure |
-| `2` | Usage error such as unknown command, invalid flag syntax, or incompatible flags |
+See [CLI exit codes](../reference/cli-flags.md#exit-codes).

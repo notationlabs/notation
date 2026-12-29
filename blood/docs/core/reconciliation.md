@@ -133,4 +133,4 @@ When `notation.App` sets `stateless: true`, Deploy skips the deployment state st
 | Supports plan, destroy, orphan cleanup, and placeholder cycles | Rejects plan, destroy, and cycles and leaves removed resources in place |
 | Runs independent resources concurrently up to `--concurrency`  | Rejects `--concurrency`, `--replace`, and `--credential`                |
 
-Every resource in a stateless app must use a stateless declaration. Mixing stateful and stateless declarations fails validation before any cloud call runs (see [State](./state.md#stateless-deployments)).
+See [Stateless deployments](./state.md#stateless-deployments) for the resources you can use without a store.

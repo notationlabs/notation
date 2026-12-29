@@ -14,7 +14,7 @@ sh install.sh
 export PATH="$HOME/.notation/bin:$PATH"
 ```
 
-Add the `export` line to your shell profile. Run the script again to update the commands.
+Add the `export` line to your shell profile. When [upgrading](../cli/overview.md#install), update the commands and the project dependency together.
 
 ## Create an app
 

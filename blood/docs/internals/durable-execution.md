@@ -32,9 +32,9 @@ priv fn with_lock(body: () -> () fails E) needs { State, std.tasks.Tasks } fails
 }
 ```
 
-When `State.lock()` returns a renewal duration (15 seconds for local SQLite), `with_lock()` spawns `maintain_lease()` inside a structured `scope`. The inner `defer` cancels and joins the renewal task before `State.unlock()` runs so a background tick can never race with lease release. If a heartbeat fails, `maintain_lease()` retries on the next tick.
+When `State.lock()` returns a renewal duration (15 seconds for SQLite and shared state), `with_lock()` spawns `maintain_lease()` inside a structured `scope`. The inner `defer` cancels and joins the renewal task before `State.unlock()` runs so a background tick can never race with lease release. If a heartbeat fails, `maintain_lease()` retries on the next tick.
 
-`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads a fresh snapshot from `State.records()` so retired instances are deleted only after every dependent has switched away.
+`deploy_locked()` reads current records, replans with `applying: true` under the lock, captures the `~state` snapshot, completes unfinished reads for state-reference targets, prefetches independent credential sources, builds the job graph, and executes `run_jobs()`. After all apply jobs finish, `cleanup()` reads the updated [record cache](./state-store.md#state-service-and-record-format) so retired instances are deleted only after every dependent has switched away.
 
 `destroy_locked()` skips planning, runs `Cloud.prepare()` and `check_records()`, and passes `destroying: true` to `cleanup()`.
 

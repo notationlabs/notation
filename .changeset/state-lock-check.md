@@ -1,14 +1,13 @@
 ---
-"@notation/cloudflare": minor
-"@notation/core": minor
 "@notation/cli": minor
-"@notation/reconciler": minor
-"@notation/resource": minor
-"@notation/aws": minor
+"@notation/core": minor
+"@notation/cloudflare": minor
 ---
 
-A deploy that has lost the lock of its deployment makes no more changes. The Cloudflare state store checks the lock on each write, and Notation checks it before each request that changes a provider. `@notation/resource` exports `beforeChange()` for a resource that sends such a request without the global `fetch`.
+**Upgrade shared state before the first plan.** The Cloudflare coordinator now checks the deployment lock in the same transaction as each resource write. The new clients refuse the v0.40.0 coordinator. Local SQLite needs no upgrade.
 
-This version refuses a state store that doesn't check the lock. Update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
+Pause CI and watchers and let deployments finish across all stages that share the Worker. Update the CLI and the app’s Notation packages together on every machine. Keep the same account, Worker, Durable Object namespace, URL and token. The token must be a single nonblank line.
 
-`@notation/cloudflare/coordinator` exports the coordinator for a Worker of your own.
+Run `notation state deploy` once with the updated TypeScript CLI. For a store you manage yourself, update the Worker in place with `@notation/cloudflare/coordinator`, which exports the default handler, `State` and the `StateEnv` type. Then check `notation plan` before restarting jobs.
+
+The old TypeScript CLI can still write without checking the lock before provider requests. Its `state deploy` can downgrade the Worker for everyone.

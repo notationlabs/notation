@@ -38,6 +38,15 @@ blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.
 
 A failure prints the app, the change and what went wrong, with a command that replays it.
 
+After `pok build`, run `pok test compare` to compare the Blood and TypeScript engines on the same fake cloud and SQLite records. CI runs seeds 0 through 23. Each seed runs twice, starting with opposite engines. The test compares plans before and after each change and before retrying a failed deploy. It checks the live instances, their links and their records independently of the plans.
+
+For a longer run, set `COMPARE_COUNT`. On failure the test prints a replay command and removes steps, resources and dependencies while the same check still fails. To replay a single history, set only `COMPARE_SEED`.
+
+```sh
+COMPARE_COUNT=1000 pnpm exec pok test compare
+COMPARE_SEED=835 pnpm exec pok test compare
+```
+
 Then test the built programs as a user runs them:
 
 ```sh
@@ -282,19 +291,19 @@ that file. Prefix matches alone do not establish ownership.
 
 ## Publishing Packages
 
-Create a changeset, when a change should result in a version bump:
+Record user-visible Blood changes in the [Blood release notes](blood/CHANGELOG.md). For user-visible npm changes, create a changeset with the following command.
 
 ```
 pok changeset
 ```
 
-From the main branch, consolidate changesets, bumping the versions of affected packages:
+Before a framework release, give the unreleased Blood notes the version in the release plan and commit them so they ship in the tag. On the main branch, consolidate changesets and bump the package versions.
 
 ```
 pok version
 ```
 
-The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the tag in the Blood docs and the example in `blood/install.sh`.
+The Blood packages have the same version as the `@notation/*` packages. Blood users install them from the Git tag, so they need no publish step. When the version of `@notation/*` changes, `pok version` also updates `blood/packages/*/package.blood`, the CLI version, the tags in the Blood docs and the example in `blood/install.sh`.
 
 Then publish every version that isn't on the NPM registry yet:
 

@@ -2,6 +2,8 @@
 
 Declare an app in Blood or TypeScript. The Blood CLI can plan and deploy either one. Both engines use the same stage, resource IDs and state. Read [Moving from TypeScript](docs/core/moving-from-typescript.md) before moving an existing deployment.
 
+Upgrading an existing app? Read the [Blood release notes](CHANGELOG.md) before the first live plan, especially if you share state or use Cloudflare queues.
+
 ## Create an app
 
 Install Blood 0.0.23, a C compiler and Git. Then build the commands `notation` and `sim`, and create an app:

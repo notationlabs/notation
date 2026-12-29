@@ -20,7 +20,7 @@ flowchart TD
 
 `Collected` in `blood/packages/notation/manifest.blood` separates the original configuration from contributed additions:
 
-```blood [packages/notation/manifest.blood]
+```blood [blood/packages/notation/manifest.blood]
 @derive(std.Json)
 pub struct Collected {
     @std.Json(omit_empty)

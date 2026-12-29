@@ -4,7 +4,7 @@ Read shared secrets from Infisical into Blood infrastructure during `--live` pla
 
 ## Install the client
 
-Blood uses `curl` to reach Infisical. Install `@notation/infisical` alongside `@notation/cli` when a TypeScript project uses this provider.
+Blood uses `curl` to reach Infisical. Install `@notation/infisical` alongside `@notation/cli` for TypeScript declarations or `--engine typescript`.
 
 ## Bind a shared secret
 
@@ -151,7 +151,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 }
 ```
 
-Run [`notation state deploy --live`](../../cli/state-deploy.md) to initialize the store. When both the store and secret are missing, Deploy creates the secret before deploying the state Worker. If Infisical requires approval for the new secret, **wait for approval before re-running the command**.
+Run [`notation state deploy --live`](../../cli/state-deploy.md) to initialize the store. When both the store and secret are missing, Blood creates the secret after confirming the empty Worker and before publishing the first version. If Infisical requires approval for the new secret, **wait for approval before re-running the command**.
 
 To require an existing secret from the first deploy, set `token: .Infisical(location)` instead of `.Generate(.Infisical(location))`. Once the store exists, both forms require the original token.
 
@@ -221,7 +221,7 @@ Deploy queries Infisical live on every `--live` plan and deploy, updating consum
 | `.Some(.Hmac)` | Compares a keyed HMAC-SHA256 digest using `NOTATION_TRACK_KEY` |
 | `.Some(.Scrypt)` | Compares a salted scrypt digest with no external key |
 
-Use `.Some(.Hmac)` for arbitrary secrets, `${...}` references, and imported secrets. Use `.Some(.Scrypt)` only for high-entropy generated secrets. Leaving `track` unset on `${...}` references re-fetches the live value during retries, which can deliver different values if the secret changes mid-deploy. If an expanded value or `track` mode changes mid-deploy, Deploy aborts and prompts you to re-run.
+Use `.Some(.Hmac)` for arbitrary secrets, `${...}` references, and imported secrets. Use `.Some(.Scrypt)` only for high-entropy generated secrets. Leaving `track` unset on `${...}` references re-fetches the live value during retries, which can deliver different values if the secret changes mid-deploy. With tracking, a different digest at load time stops the write.
 
 ### Errors
 

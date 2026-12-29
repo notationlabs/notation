@@ -87,7 +87,7 @@ export class Running {
     await this.exited;
   }
 
-  /** Signals the CLI and every program it started, as a terminal does. */
+  /** Signals the CLI's process group. A curl in its own group can outlive it. */
   signal(signal: NodeJS.Signals): void {
     try {
       process.kill(-this.#child.pid!, signal);

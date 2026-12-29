@@ -104,7 +104,7 @@ export type CredentialSourceReadContext<
 };
 ```
 
-`state` holds previously recorded params and computed outputs (excluding `hidden` params and credentials), or `undefined` when no state record exists. Call `warn(message)` to display a warning for the source during `plan` and `deploy`.
+`state` holds previously recorded params and computed outputs (excluding `hidden` params and credentials), or `undefined` when no state record exists. Call `warn(message)` to display a warning during `plan` and `deploy`. Keep values out of warnings and prefetch notices. Notation can only redact secrets it already knows.
 
 ### `prefetch`
 
