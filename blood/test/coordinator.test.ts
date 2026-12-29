@@ -59,7 +59,7 @@ test("Blood sends few requests, and needs no TypeScript CLI", async () => {
   };
   expect(counts).toEqual({
     // Before each create, after it, and after the read that completes it.
-    create: { lock: 1, write: 3 * 5, unlock: 1 },
+    create: { lock: 1, target: 1, write: 3 * 5, unlock: 1 },
     unchanged: { lock: 1, unlock: 1 },
     change: { lock: 1, write: 10, remove: 1, unlock: 1 },
     destroy: { lock: 1, remove: 5, unlock: 1 },
@@ -101,6 +101,23 @@ describe.each(engines)("an old coordinator, with %s", (engine) => {
     expect(project.cloud.writes).toEqual([]);
     expect(project.records()).toEqual(before);
   });
+});
+
+test("Blood asks for an upgrade when the store doesn't return the AWS target", async () => {
+  await using project = await Project.create(coordinator);
+  await project.deploy(small);
+  const before = project.records();
+  project.shared!.proxy.omitsTarget = true;
+  project.cloud.resetRequests();
+  for (const command of ["deploy", "destroy"] as const) {
+    const { code, stderr } = await project.run(args(command, "blood"), {
+      app: small,
+    });
+    expect(code).toBe(1);
+    expect(stderr).toMatch(/The state store is too old.*store operator/);
+  }
+  expect(project.cloud.requests).toEqual([]);
+  expect(project.records()).toEqual(before);
 });
 
 test("Blood stops when someone publishes an old coordinator during a deploy", async () => {

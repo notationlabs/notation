@@ -63,7 +63,8 @@ describe.concurrent("two runs at once", () => {
     await using project = await Project.create();
     project.cloud.delay = 300;
     const first = project.start([...deploy, ...using("typescript")]);
-    await project.cloud.received(1);
+    // It asks for the AWS account before it takes the lock.
+    await project.cloud.received(2);
     const second = await project.run(deploy);
     expect(second.code).toBe(1);
     expect(second.stderr).toMatch(running);

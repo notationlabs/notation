@@ -130,6 +130,8 @@ export class FakeCloud {
   readonly unknown: string[] = [];
   /** Delays every answer, so that a deploy is still running when a test looks. */
   delay = 0;
+  /** The account of the credentials, which STS returns. */
+  account = "123456789012";
   /** Give another region or account its own inventory. */
   routeTo?: (host: string, request: IncomingMessage) => FakeCloud | undefined;
   /** Set to refuse a call. */
@@ -316,12 +318,21 @@ export class FakeCloud {
           const input = JSON.parse(body.toString());
           return (
             (service === "sqs"
-              ? this.#sqsCall(target, input)
+              ? this.#sqsCall(host, target, input)
               : service === "events"
                 ? this.#eventsCall(host, target, input)
                 : undefined) ?? this.#missing(name)
           );
         },
+      };
+    }
+    if (host.startsWith("sts.")) {
+      return {
+        request: { name: "sts GetCallerIdentity", writes: false },
+        run: () => ({
+          status: 200,
+          body: `<GetCallerIdentityResponse><GetCallerIdentityResult><Arn>arn:aws:iam::${this.account}:user/test</Arn><UserId>test</UserId><Account>${this.account}</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+        }),
       };
     }
     const path = url.pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, "");
@@ -383,14 +394,15 @@ export class FakeCloud {
     return json({ message: `The fake cloud has no ${name}` }, 501);
   }
 
-  #sqsCall(target: string, input: any): Reply | undefined {
+  #sqsCall(host: string, target: string, input: any): Reply | undefined {
     const absent = () =>
       awsError(
         "com.amazonaws.sqs#QueueDoesNotExist",
         "The specified queue does not exist.",
       );
+    const region = host.split(".")[1];
     const address = (name: string) =>
-      `https://sqs.eu-west-2.amazonaws.com/123456789012/${name}`;
+      `https://sqs.${region}.amazonaws.com/${this.account}/${name}`;
     if (target === "ListQueues") {
       return json({
         QueueUrls: [...this.sqs.keys()].filter((url) =>
@@ -434,7 +446,7 @@ export class FakeCloud {
             ReceiveMessageWaitTimeSeconds: "0",
             MaximumMessageSize: "1048576",
             ...attributes,
-            QueueArn: `arn:aws:sqs:eu-west-2:123456789012:${input.QueueUrl.split("/").at(-1)}`,
+            QueueArn: `arn:aws:sqs:${region}:${this.account}:${input.QueueUrl.split("/").at(-1)}`,
           },
         });
       case "SetQueueAttributes":
@@ -468,7 +480,7 @@ export class FakeCloud {
         return known
           ? json({
               Name: name,
-              Arn: `arn:aws:events:${host.split(".")[1]}:123456789012:event-bus/${name}`,
+              Arn: `arn:aws:events:${host.split(".")[1]}:${this.account}:event-bus/${name}`,
             })
           : awsError(
               "ResourceNotFoundException",
