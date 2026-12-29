@@ -137,6 +137,9 @@ export class Blood {
         if (message.error) throw new Error(message.error);
         return message.nodes;
       }
+      if (plan && (message.op === "write" || message.op === "remove")) {
+        throw new Error("Plan changed the record of " + message.id);
+      }
       const reply = await answer(deployment, message);
       if (!this.session) throw new Error("simulated process crash");
       send(reply);
