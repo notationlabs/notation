@@ -96,22 +96,14 @@ var WORKER_EXITED=Symbol.for("@notation/durable.workerExited");var WorkerExitedE
       ON executions(workflow_id);
       CREATE INDEX IF NOT EXISTS idx_executions_terminal_status
       ON executions(status) WHERE ${UNPRUNED_TERMINAL};
-    `)}migrateStandardLayout(){const columns=this.columnNames("executions");if(columns.length===0)return;const earlier=this.db.query(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name COLLATE NOCASE IN
-           ('idx_executions_status', 'idx_executions_next_claim_at', 'idx_executions_parent')`).get();if(columns.includes("cold")&&!earlier)return;runTransaction(this.db,()=>{addMissingColumns(this.db,"executions",[...ADDED_COLUMNS,"cold INTEGER NOT NULL DEFAULT 0"]);this.db.run(`
-        UPDATE executions SET cold = 1
-        WHERE cold = 0 AND ${OPEN} AND rowid <= (
-          SELECT rowid FROM executions ORDER BY rowid DESC LIMIT 1 OFFSET ${WINDOW}
-        );
-      `);if(this.columnNames("step_responses").length>0){addMissingColumns(this.db,"step_responses",["workflow_version INTEGER"]);this.db.run(`
-          UPDATE executions SET workflow_version = COALESCE(${STEP_WORKFLOW_VERSION}, 1)
-          WHERE workflow_version IS NULL AND ${OPEN} AND EXISTS (
-            SELECT 1 FROM step_responses AS step
-            WHERE step.execution_id = executions.execution_id
-          );
-        `)}this.dropIndex("executions","idx_executions_next_claim_at");this.dropIndex("executions","idx_executions_parent");this.dropIndex("executions","idx_executions_unpruned_terminal");this.dropIndex("executions","idx_executions_status");this.dropIndex("stores","idx_stores_store_id");const[firstKey]=this.db.query(`SELECT name FROM pragma_table_info('store_applied_steps') WHERE pk = 1`).all();if(firstKey?.name==="store_name"){this.db.run(`
-          CREATE INDEX IF NOT EXISTS idx_store_applied_steps_execution
-          ON store_applied_steps(execution_id)
-        `)}else{this.dropIndex("store_applied_steps","idx_store_applied_steps_execution")}})}dropIndex(table,name){const index=this.db.query(`SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = $name AND tbl_name = $table`).get({$name:name,$table:table});if(index)this.db.run(`DROP INDEX ${name}`)}columnNames(table){return this.db.query(`PRAGMA table_info(${table})`).all().map(column=>column.name)}setupDb(){if(this.compact){this.migrateStandardLayout();this.setupCompactDb();this.setupAddedColumns();return}this.db.run(`
+    `)}refuseStandardLayout(){const{tables,cold,earlier}=this.db.query(`SELECT
+           (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'executions') AS tables,
+           (SELECT COUNT(*) FROM pragma_table_info('executions') WHERE name = 'cold') AS cold,
+           (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND (
+             (tbl_name = 'executions' AND name IN
+               ('idx_executions_status', 'idx_executions_next_claim_at', 'idx_executions_parent'))
+             OR (tbl_name = 'stores' AND name = 'idx_stores_store_id')
+           )) AS earlier`).get();if(Number(tables)===0||Number(cold)>0&&Number(earlier)===0)return;throw new Error("@notation/durable 0.12 or earlier last opened the database of this Durable Object. Deploy version 0.13, which migrates the database when the object starts, and let the object start before you deploy this version again.")}setupDb(){if(this.compact){this.refuseStandardLayout();this.setupCompactDb();this.setupAddedColumns();return}this.db.run(`
       CREATE TABLE IF NOT EXISTS executions (
         execution_id TEXT PRIMARY KEY,
         workflow_id TEXT NOT NULL,

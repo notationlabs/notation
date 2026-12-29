@@ -24,6 +24,8 @@ Commit the URL and keep the token in the configured secret source. Another machi
 
 When upgrading from v0.40.0, even `notation plan` needs the new coordinator. App commands never upgrade the Worker.
 
+**From v0.40.0 or earlier, upgrade to v0.41.0 before a later version.** Later versions can't open a store that v0.40.0 or earlier used last. Follow the steps below with v0.41.0, and run `notation plan` for every stage that shares the store. If you skipped v0.41.0, the store stops with an error and its data stays as it was. Run `notation state deploy` with v0.41.0 to go on.
+
 1. Pause CI and stop watchers. Let deployments and destroys in every stage finish.
 2. Update the CLI and the app’s Notation packages together on all machines. Include `@notation/cloudflare`, which supplies the coordinator.
 3. Check the Worker name and keep the same URL and token. Run `notation state deploy` once. For an unmanaged store, ask the operator to [update the Worker bundle](../providers/cloudflare/workers.md#state-coordinator).
