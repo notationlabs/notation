@@ -7,49 +7,37 @@ namespace notation.cli
 /// name could match any earlier one, so its write waits for all of them.
 priv struct SettingChanges {
     priv field: str
-    priv owner_kind: str = ""
-    priv owners: Set<str> = Set.new()
-    /// Recorded or literal value of `field` for each owner resource, when known.
-    priv known_values: Map<str, str> = Map.new()
-    /// Reverse map from known `field` value to owner resource ID.
-    priv known_owners: Map<str, str> = Map.new()
+    priv targets: Map<str, str> = Map.new()
+    priv unassigned: Set<str> = Set.new()
     priv last: Map<str, u64> = Map.new()
     priv refs: Map<str, u64> = Map.new()
     priv computed: Option<u64> = .None
 }
 
-priv fn string_field(fields: Map<str, std.json.Value>, name: str) -> Option<str> {
-    if fields.get_view(name) is .Some(value) { value.as_str() } else { .None }
-}
-
-priv fn setting_changes(
+/// Only Cloudflare assigns queue and database IDs. Separate creates get
+/// distinct IDs, but two existing records can refer to the same target.
+priv fn assigned_ids(
     field: str, owner_kind: str, wanted: notation.Manifest, by_id: Map<str, Record>,
 ) -> SettingChanges {
-    let queue = SettingChanges { field: field.clone(), owner_kind: owner_kind.clone() }
+    let queue = SettingChanges { field: field.clone() }
     for resource in wanted.resources {
         if resource.kind != owner_kind { continue }
-        let _ = queue.owners.insert(resource.id.clone())
-        let value: Option<str> = match by_id.get_view(resource.id) {
-            .Some(record) if record.last_operation != .Creating => {
-                let recorded: Option<str> = match string_field(record.output, field) {
-                    .Some(v) => .Some(v),
-                    .None => string_field(record.params, field),
-                }
-                let declared = string_field(resource.params, field)
-                if declared is .Some(d) && recorded is .Some(r) && d != r {
-                    .None
-                } else {
-                    recorded
-                }
-            },
-            _ => string_field(resource.params, field),
-        }
-        if value is .Some(name) {
-            queue.known_values.insert(resource.id.clone(), name.clone())
-            queue.known_owners.insert(name, resource.id.clone())
+        if by_id.get_view(resource.id) is .Some(record) && record.last_operation != .Creating
+            && record.output.get_view(field) is .Some(value) && value.as_str() is .Some(id) {
+            queue.targets.insert(resource.id.clone(), id.clone())
+        } else {
+            queue.unassigned.insert(resource.id.clone())
         }
     }
     queue
+}
+
+priv fn wait_for_settings(mut job: Job, index: u64, changes: Map<str, u64>) {
+    for key in changes.keys_view() {
+        if changes.get_cloned(key) is .Some(earlier) && earlier != index {
+            wait_for_job(mut job, earlier, false)
+        }
+    }
 }
 
 priv fn SettingChanges.chain(
@@ -58,61 +46,29 @@ priv fn SettingChanges.chain(
     if queue.computed is .Some(earlier) && earlier != index {
         wait_for_job(mut job, earlier, false)
     }
-    if params.get_view(queue.field) is .Some(value) {
-        if value.as_str() is .Some(name) {
-            if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
+    let value = params.get_cloned(queue.field) ?? .Null
+    let target = value.as_str()
+    if value.get_view("$$output") is .Some(ref) && notation.at(ref, "name").as_str() == .Some(queue.field.clone()) {
+        let owner = notation.at(ref, "resource").as_str() ?? ""
+        if queue.unassigned.contains(owner) {
+            wait_for_settings(mut job, index, queue.last)
+            if queue.refs.get_cloned(owner) is .Some(earlier) && earlier != index {
                 wait_for_job(mut job, earlier, false)
             }
-            for res in queue.refs.keys_view() {
-                if queue.refs.get_cloned(res) is .Some(earlier) && earlier != index {
-                    if queue.known_values.get_view(res) is .Some(known) && known != name {
-                        continue
-                    }
-                    if queue.known_owners.get_view(name) is .Some(owner) && owner != res {
-                        continue
-                    }
-                    wait_for_job(mut job, earlier, false)
-                }
-            }
-            queue.last.insert(name, index)
+            queue.refs.insert(owner, index)
             return
         }
-        if !queue.owner_kind.is_empty() && value.get_view("$$output") is .Some(of) {
-            let res = notation.at(of, "resource").as_str() ?? ""
-            let target_field = notation.at(of, "name").as_str() ?? ""
-            if target_field == queue.field && queue.owners.contains(res) {
-                if queue.refs.get_cloned(res) is .Some(earlier) && earlier != index {
-                    wait_for_job(mut job, earlier, false)
-                }
-                if queue.known_values.get_view(res) is .Some(known) {
-                    if queue.last.get_cloned(known) is .Some(earlier) && earlier != index {
-                        wait_for_job(mut job, earlier, false)
-                    }
-                } else {
-                    for name in queue.last.keys_view() {
-                        if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
-                            if queue.known_owners.get_view(name) is .Some(owner) && owner != res {
-                                continue
-                            }
-                            wait_for_job(mut job, earlier, false)
-                        }
-                    }
-                }
-                queue.refs.insert(res, index)
-                return
-            }
-        }
+        target = queue.targets.get_cloned(owner)
     }
-    for name in queue.last.keys_view() {
+    wait_for_settings(mut job, index, queue.refs)
+    if target is .Some(name) {
         if queue.last.get_cloned(name) is .Some(earlier) && earlier != index {
             wait_for_job(mut job, earlier, false)
         }
+        queue.last.insert(name, index)
+        return
     }
-    for res in queue.refs.keys_view() {
-        if queue.refs.get_cloned(res) is .Some(earlier) && earlier != index {
-            wait_for_job(mut job, earlier, false)
-        }
-    }
+    wait_for_settings(mut job, index, queue.last)
     queue.last = Map.new()
     queue.refs = Map.new()
     queue.computed = .Some(index)
@@ -134,10 +90,10 @@ priv fn apply_jobs(
     }
     let index: Map<str, u64> = Map.new()
     let jobs: Vec<Job> = []
-    let queues = setting_changes("QueueId", "cloudflare/queues/Queue", wanted, by_id)
-    let databases = setting_changes("DatabaseId", "cloudflare/d1/D1Database", wanted, by_id)
-    let buckets = setting_changes("BucketName", "cloudflare/r2/R2Bucket", wanted, by_id)
-    let triggers = setting_changes("ScriptName", "cloudflare/workers/WorkerScript", wanted, by_id)
+    let queues = assigned_ids("QueueId", "cloudflare/queues/Queue", wanted, by_id)
+    let databases = assigned_ids("DatabaseId", "cloudflare/d1/D1Database", wanted, by_id)
+    let buckets = SettingChanges { field: "BucketName" }
+    let triggers = SettingChanges { field: "ScriptName" }
     let changes: Map<str, u64> = Map.new()
     let tokens: Set<str> = Set.new()
     for resource in wanted.resources {
