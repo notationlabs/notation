@@ -46,6 +46,19 @@ priv fn settings(i: notation.Instance) -> Map<str, std.json.Value> {
     out
 }
 
+priv fn secret_binding(name: str, value: std.json.Value) -> std.json.Value {
+    notation.cloudflare.object([
+        ("type", notation.value("secret_text")), ("name", notation.value(name)), ("text", value.clone()),
+    ])
+}
+
+/// The binding that the version `from` has.
+priv fn inherited_binding(name: str, from: str) -> std.json.Value {
+    notation.cloudflare.object([
+        ("type", notation.value("inherit")), ("name", notation.value(name)), ("version_id", notation.value(from)),
+    ])
+}
+
 /// The secrets that a new version gets. The engine gives `null` for a secret
 /// whose value didn't change and that it doesn't have. The new version inherits
 /// such a secret from the version `from`, if that has it.
@@ -62,11 +75,7 @@ priv fn secret_bindings(
             kept.push(name.clone())
             continue
         }
-        out.push(notation.cloudflare.object([
-            ("type", notation.value("secret_text")),
-            ("name", notation.value(name)),
-            ("text", value),
-        ]))
+        out.push(secret_binding(name, value))
     }
     if kept.is_empty() || from.is_empty() {
         return out
@@ -76,11 +85,7 @@ priv fn secret_bindings(
         // Cloudflare refuses to inherit a secret that isn't there. The next read
         // shows that it is missing.
         if there.contains(name) {
-            out.push(notation.cloudflare.object([
-                ("type", notation.value("inherit")),
-                ("name", notation.value(name)),
-                ("version_id", notation.value(from)),
-            ]))
+            out.push(inherited_binding(name, from))
         }
     }
     out

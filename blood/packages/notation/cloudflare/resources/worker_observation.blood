@@ -1,5 +1,7 @@
 namespace notation.cloudflare.worker_script
 
+// TypeScript: packages/cloudflare/src/resources/workers/worker-script.stateless.ts
+
 priv fn owned(i: notation.Instance, identity: notation.Identity) -> std.json.Value needs { notation.cloudflare.Client } fails { notation.Fault } {
     if !notation.cloudflare.valid_dns_label(identity.name) || identity.name.len() > 63
         || identity.name != i.text("ScriptName") || identity.owner.trim().is_empty() {
@@ -20,13 +22,9 @@ priv fn owned(i: notation.Instance, identity: notation.Identity) -> std.json.Val
     worker
 }
 
-priv fn enabled(worker: std.json.Value) -> bool {
-    notation.at(worker, "subdomain.enabled").as_bool() ?? false
-}
-
 priv fn check_empty(worker: std.json.Value, identity: notation.Identity) fails { notation.Fault } {
     if identity.service is .Some(service) {
-        if enabled(worker) || !notation.items(notation.at(worker, "tags")).contains(notation.value("notation:service:$service")) {
+        if notation.cloudflare.worker_subdomain.enabled(worker) || !notation.items(notation.at(worker, "tags")).contains(notation.value("notation:service:$service")) {
             fail .Refused("Worker '${identity.name}' has no deployment and either serves a route or lacks 'notation:service:$service'. Check its tags and route in Cloudflare before resuming installation.")
         }
     }

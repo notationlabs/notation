@@ -29,12 +29,17 @@ priv fn turn_on(i: notation.Instance) needs { notation.cloudflare.Client } fails
     })?
 }
 
+/// Whether the Worker, as the API returns it, has its workers.dev address.
+pub fn enabled(worker: std.json.Value) -> bool {
+    notation.at(worker, "subdomain.enabled").as_bool() ?? false
+}
+
 pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     turn_on(i)?
     // Cloudflare can report the address as off for a while.
     for _ in 0..15 {
         let worker = (try notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })).ok() ?? .Null
-        if notation.at(worker, "subdomain.enabled").as_bool() == .Some(true) {
+        if enabled(worker) {
             break
         }
         notation.cloudflare.Client.wait(2000)
@@ -60,7 +65,7 @@ pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } 
 pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
     let name = i.text("ScriptName")
     let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
-    if notation.at(worker, "subdomain.enabled").as_bool() != .Some(true) {
+    if !enabled(worker) {
         fail .NotFound("Worker '$name' is disabled on workers.dev. Check the route settings and enable it before connecting.")
     }
     let url = origin(i)?
@@ -93,8 +98,8 @@ pub fn deploy(
 ) -> (str, bool, bool) needs { notation.cloudflare.Client } fails { notation.Fault } {
     let worker = notation.cloudflare.worker_script.verify(i, identity, version)?
     let previews = notation.cloudflare.param(i, "PreviewsEnabled").as_bool() ?? true
-    let enabled = notation.at(worker, "subdomain.enabled").as_bool() == .Some(true)
-    let changed = !enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
+    let was_enabled = enabled(worker)
+    let changed = !was_enabled || notation.at(worker, "subdomain.previews_enabled").as_bool() != .Some(previews)
     if changed {
         let failure = match (try turn_on(i)) {
             .Ok(_) => notation.Fault.Refused("Cloudflare did not confirm the workers.dev settings for '${identity.name}'. Check the route and preview URL settings in Cloudflare before retrying."),
@@ -104,13 +109,13 @@ pub fn deploy(
         for attempt in 0..30 {
             if attempt > 0 { notation.cloudflare.Client.wait(1000) }
             let route = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
-            if notation.at(route, "subdomain.enabled").as_bool() == .Some(true)
+            if enabled(route)
                 && notation.at(route, "subdomain.previews_enabled").as_bool() == .Some(previews) {
                 let _ = notation.cloudflare.worker_script.verify(i, identity, version)?
-                return (origin(i)?, enabled, true)
+                return (origin(i)?, was_enabled, true)
             }
         }
         fail failure
     }
-    (origin(i)?, enabled, false)
+    (origin(i)?, was_enabled, false)
 }
