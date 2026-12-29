@@ -171,7 +171,12 @@ async function setup() {
           }),
         },
       },
-    );
+    ).finally(() => {
+      expect(
+        existsSync(join(root, ".notation/workflows.db")),
+        `notation ${args.join(" ")} created a local database for shared state`,
+      ).toBe(false);
+    });
 
   return { cloud, config, file, code, custom, pin, run };
 }
@@ -329,5 +334,4 @@ it("refuses an incompatible coordinator and retries a dropped handshake during u
   expect(writes()).toEqual(["POST"]);
   expect(cloud.versions[1].modules[0].content_base64).toBe(uploaded);
   await run(["deploy"]);
-  expect(existsSync(join(root, ".notation/workflows.db"))).toBe(false);
 }, 60000);
