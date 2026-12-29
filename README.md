@@ -69,6 +69,10 @@ A walkthrough of the key features of Notation.
 - **[Discord](https://discord.gg/mGzDWShPzm)<sup>↗</sup>**: ask for advice, share your projects,
   discuss contributions
 
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
 ## License
 
 [Apache 2.0](https://choosealicense.com/licenses/apache-2.0/)
