@@ -1,4 +1,5 @@
 import type { RunReporter } from "./run";
+import type { ReconcilerEvent } from "./events";
 import { randomUUID } from "node:crypto";
 import {
   isCredentialSource,
@@ -29,6 +30,16 @@ import {
 import { retryPending, runPendingOperation, reportWait } from "./operations";
 import { canPrefetch, prefetchedFor, prefetchSources } from "./prefetch";
 import { createStepRunner, runOperation } from "./step-runner";
+
+/**
+ * Whether a stateless deploy is about to change something. It decides on each
+ * change just before it makes it. A deploy with state decides much earlier.
+ */
+export function isStatelessChange(event: ReconcilerEvent): boolean {
+  return (
+    event.event === "reconciler.deploy.decision" && event.decision !== "noop"
+  );
+}
 
 export async function deployStateless(
   resources: BaseResource[],

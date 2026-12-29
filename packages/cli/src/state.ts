@@ -11,7 +11,7 @@ import {
   type ManagedStateStore,
   type RemoteStateStore,
 } from "@notation/core";
-import { CliError, ExitCode } from "./cli-error";
+import { CliError, ExitCode, markUnchanged } from "./cli-error";
 import { confirm } from "./confirm";
 import { isInteractive } from "./environment";
 import { rethrowCredentialProblem } from "./start";
@@ -69,14 +69,20 @@ export async function accessState(options: Connection) {
       return;
     }
     if (options.deploy && !state.url && "declare" in state) {
-      const { url, getToken, runtime } = await deployStateStore(
+      const { url, getToken, runtime, changed } = await deployStateStore(
         { app, stage },
         state,
         "deploy",
         false,
       );
       runtime.close();
-      write(JSON.stringify({ url, token: getToken() }));
+      write(
+        JSON.stringify({
+          url,
+          token: getToken(),
+          ...(changed && { created: true }),
+        }),
+      );
       return;
     }
     const token = await loadStateToken({ app, stage }, state);
@@ -128,11 +134,16 @@ export async function deployStateStore(
     }
   }
 
+  let changed = false;
   const deployed = await NodeDurableRuntime.deployStore(
     deployment,
     store,
     command,
-  );
+    () => (changed = true),
+  ).catch((error) => {
+    if (!changed) markUnchanged(error);
+    throw error;
+  });
   const { url, runtime } = deployed;
 
   if (!store.url) {
@@ -155,5 +166,5 @@ export async function deployStateStore(
     }
   }
 
-  return deployed;
+  return { ...deployed, changed };
 }

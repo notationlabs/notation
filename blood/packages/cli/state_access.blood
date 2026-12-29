@@ -6,6 +6,8 @@ namespace notation.cli
 pub struct StateAccess {
     /// The name of a managed store that doesn't exist yet, or empty text.
     pub missing: str = ""
+    /// Whether this command has created the store.
+    pub created: bool = false
     pub url: str
     pub token: notation.Secret
 }
@@ -15,6 +17,7 @@ pub struct StateAccess {
 @std.Json(rename_all: "camelCase")
 priv struct AccessReply {
     priv missing_store: str = ""
+    priv created: bool = false
     priv url: str = ""
     priv token: str = ""
 }
@@ -30,9 +33,9 @@ priv fn access_state(
         let access = ask_access(wanted.typescript_cli, access_args(wanted, state, request, find))?
         if !access.missing.is_empty() { return access }
         if access.token.is_blank() {
-            fail EngineError { message: "The token for '${wanted.app}' is blank. Set it in the source declared by the TypeScript project." }
+            fail EngineError { changed: access.created, message: "The token for '${wanted.app}' is blank. Set it in the source declared by the TypeScript project." }
         }
-        return StateAccess { url: state_origin(access.url)?, token: access.token }
+        return StateAccess { created: access.created, url: state_origin(access.url)?, token: access.token }
     }
     if state.url.is_empty() {
         let access = managed_store(wanted, state, if find { .Find } else { .Connect })?
@@ -121,18 +124,19 @@ priv fn access_args(wanted: notation.Manifest, state: notation.SharedState, requ
 
 priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.sys.Process, std.sys.Fs } fails { EngineError } {
     check_version(client)?
+    let creates = args.contains("--deploy")
     let output = std.sys.Process.run_status(std.sys.Command {
         program: client.clone(), args: move args, cwd: "", stdout: .Capture, stderr: .Inherit, timeout_ns: 0,
     }) catch {
         std.sys.IoError { .. } => fail EngineError { message: "could not run $client from @notation/cli" },
     }
     if !(output.status is .Code(0)) {
-        fail EngineError { message: "Could not open the state store" }
+        fail EngineError { message: "Could not open the state store", changed: creates && output.status is .Code(1) }
     }
     let reply = std.json.decode<AccessReply>(output.stdout.trim()) catch {
-        std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store" },
+        std.json.Bad { .. } => fail EngineError { message: "$client did not print the address of the state store", changed: creates },
     }
-    StateAccess { missing: reply.missing_store.clone(), url: reply.url.clone(), token: notation.Secret.new(reply.token) }
+    StateAccess { missing: reply.missing_store.clone(), created: reply.created, url: reply.url.clone(), token: notation.Secret.new(reply.token) }
 }
 
 /// Whether someone is at the terminal to answer a question.

@@ -10,6 +10,10 @@ priv struct DriverRequest {
     priv manifest: Option<notation.Manifest> = .None
     @std.Json(omit_empty)
     priv id: str = ""
+    /// The classes look up the AWS credentials again, and refuse those of any
+    /// other account.
+    @std.Json(omit_empty, rename: "awsAccount")
+    priv aws_account: str = ""
 }
 
 @derive(std.Json)
@@ -25,7 +29,8 @@ priv fn driver_reply(response: std.json.Value, mut changed: bool) -> DriverReply
         std.json.Bad { .. } => fail EngineError { message: "The stateless driver returned an invalid reply. Check that the TypeScript CLI and Blood CLI versions match." },
     }
     for event in reply.events {
-        if event.event == "reconciler.operation.lifecycle" && event.operation != "read" { changed = true }
+        // The driver decides on each change just before it makes it.
+        if event.event == "reconciler.deploy.decision" && event.decision != .Some(.Noop) { changed = true }
         Progress.event(event)
     }
     if reply.failure is .Some(message) { fail EngineError { message: message.clone(), changed } }
@@ -33,9 +38,9 @@ priv fn driver_reply(response: std.json.Value, mut changed: bool) -> DriverReply
 }
 
 priv fn run_stateless(
-    manifest: Option<notation.Manifest>, exchange: std.json.Value -> std.json.Value fails E,
+    manifest: Option<notation.Manifest>, account: str, exchange: std.json.Value -> std.json.Value fails E,
 ) needs { Progress } fails { EngineError, E } {
-    let prepare = DriverRequest { op: "prepare", manifest: manifest.clone() }
+    let prepare = DriverRequest { op: "prepare", manifest: manifest.clone(), aws_account: account.clone() }
     let changed = false
     let reply = driver_reply(exchange(literal(notation.value(prepare)))?, mut changed)?
     let order = reply.order ?? fail EngineError { message: "The stateless driver returned no deployment order. Check that the TypeScript CLI and Blood CLI versions match." }
@@ -122,12 +127,12 @@ priv fn stateless_exchange(
     }
 }
 
-priv fn blood_stateless(wanted: notation.Manifest) needs { std.sys.Clock,
+priv fn blood_stateless(wanted: notation.Manifest, account: str) needs { std.sys.Clock,
     Sources, std.sys.Process, std.sys.Fs, std.sys.Random, Progress,
 } fails { EngineError } {
     let program = start_program(wanted.typescript_cli, ["graph", "--blood-stateless"])?
     defer close_program(move program)
-    run_stateless(.Some(provider_graph(wanted))) { question =>
+    run_stateless(.Some(provider_graph(wanted)), account) { question =>
         stateless_exchange(program, wanted, question)?
     }?
 }

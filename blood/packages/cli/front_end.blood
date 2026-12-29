@@ -17,7 +17,8 @@ pub shareable service FrontEnd {
     /// Builds the code of the functions, and returns `wanted` with the params of
     /// the code.
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError }
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError }
+    /// `account` is the AWS account of the login that was checked, or empty text.
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError }
     fn check(resource: notation.Resource, params: Map<str, std.json.Value>, partial: bool) fails { EngineError }
     /// Writes a generated file after the engine has decided to change it.
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError }
@@ -80,8 +81,8 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
         }
     }
 
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        deploy_stateless(wanted, stage, mode, env)?
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError } {
+        deploy_stateless(wanted, account, stage, mode, env)?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
@@ -141,8 +142,8 @@ pub layer FrontEnd.TypeScript(move cli: str, move stage: Option<str>, mode: Buil
         check_graph(program, resource, params, partial)?
     }
 
-    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {
-        run_stateless(.None) { question => ask_in_turn(program, question)? }?
+    fn deploy_stateless(_wanted: notation.Manifest, account: str) fails { EngineError } {
+        run_stateless(.None, account) { question => ask_in_turn(program, question)? }?
     }
 
     fn write_file(resource: notation.Resource, params: Map<str, std.json.Value>) fails { EngineError } {
@@ -278,8 +279,8 @@ pub layer FrontEnd.Extended(move app: notation.Manifest, declared: bool, deploy:
         FrontEnd.write_file(resource, params)?
     }
 
-    fn deploy_stateless(wanted: notation.Manifest) fails { EngineError } {
-        FrontEnd.deploy_stateless(wanted)?
+    fn deploy_stateless(wanted: notation.Manifest, account: str) fails { EngineError } {
+        FrontEnd.deploy_stateless(wanted, account)?
     }
 }
 

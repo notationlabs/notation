@@ -11,6 +11,7 @@ export class AwsIdentityError extends Error {}
 let source: STSClient | undefined;
 let verified: Session | undefined;
 let checking: Promise<Session> | undefined;
+let expected: string | undefined;
 
 // Let the SDK resolve profiles, roles and renewals. Give STS the resolved
 // keys explicitly so it cannot pick another session while signing.
@@ -47,9 +48,10 @@ async function resolveSession(): Promise<Session> {
         `AWS STS returned an inconsistent identity for ${home}.`,
       );
     }
-    if (verified && verified.accountId !== accountId) {
+    const checked = expected ?? verified?.accountId;
+    if (checked && checked !== accountId) {
       throw new AwsIdentityError(
-        `AWS credentials changed from account ${verified.accountId} to ${accountId}. Restore credentials for ${verified.accountId} and retry.`,
+        `AWS credentials changed from account ${checked} to ${accountId}. Restore credentials for ${checked} and retry.`,
       );
     }
     return (verified = { credentials, accountId, arn: Arn });
@@ -62,6 +64,15 @@ function session() {
   return (checking ??= resolveSession().finally(() => {
     checking = undefined;
   }));
+}
+
+/**
+ * Refuses the credentials of every other account. For a process that works for
+ * a CLI that has already checked the login.
+ */
+export function expectAwsAccount(accountId: string): void {
+  expected = accountId;
+  if (verified?.accountId !== accountId) verified = undefined;
 }
 
 export async function verifiedCredentials(): Promise<Credentials> {

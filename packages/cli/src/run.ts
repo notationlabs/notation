@@ -1,4 +1,5 @@
 import {
+  isStatelessChange,
   resolveDeploymentId,
   type Deployment,
   type PreparedApp,
@@ -64,6 +65,7 @@ export async function showRun(
   // may have changed something.
   let started = false;
   let changing = false;
+  const stateless = opts.app.deployment.state === false;
   const runWith = async (emit: ReconcilerEventEmitter, signal: AbortSignal) => {
     try {
       await run({
@@ -74,6 +76,7 @@ export async function showRun(
             changing ||=
               event.status === "start" && CHANGES.has(event.operation);
           }
+          if (stateless && isStatelessChange(event)) changing = true;
           if (event.event === "reconciler.resource.finished") {
             acted ||= !["unchanged", "kept", "not-run"].includes(event.outcome);
           }

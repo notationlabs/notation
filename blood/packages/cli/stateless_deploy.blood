@@ -264,7 +264,7 @@ priv fn deploy_native(wanted: notation.Manifest, stage: Option<str>, mode: Build
 }
 
 priv fn deploy_stateless(
-    wanted: notation.Manifest, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
+    wanted: notation.Manifest, account: str, stage: Option<str>, mode: BuildMode, env: std.sys.EnvMap,
 ) needs {
     Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, Cloud
 } fails { EngineError } {
@@ -276,7 +276,7 @@ priv fn deploy_stateless(
             provide { Progress.Redacted, Sources.Remembered } {
                 try {
                     if wanted.resources.any({ resource => !resource.provider.is_empty() }) {
-                        blood_stateless(wanted)?
+                        blood_stateless(wanted, account)?
                     } else {
                         deploy_native(wanted, stage, mode)?
                     }

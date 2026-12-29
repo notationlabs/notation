@@ -593,7 +593,7 @@ priv layer SimulatedState: State needs { Lab } {
 priv layer SimulatedFrontEnd: FrontEnd needs { Cloud, std.sys.Process } {
     fn manifest() -> notation.Manifest fails { EngineError } { fail EngineError { message: "not used" } }
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } { wanted.clone() }
-    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {}
+    fn deploy_stateless(_wanted: notation.Manifest, _account: str) fails { EngineError } {}
     fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
     fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { EngineError } {}
     fn params(resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation) -> Inputs fails { EngineError } {
@@ -642,7 +642,7 @@ priv layer DrawnBytes: std.sys.Random needs { Lab } {
 priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
     fn manifest() -> notation.Manifest fails { EngineError } { fail EngineError { message: "not used" } }
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { EngineError } { wanted.clone() }
-    fn deploy_stateless(_wanted: notation.Manifest) fails { EngineError } {}
+    fn deploy_stateless(_wanted: notation.Manifest, _account: str) fails { EngineError } {}
     fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { EngineError } {}
     fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { EngineError } {}
     fn params(resource: notation.Resource, known: Map<str, notation.Instance>, _evaluation: Evaluation) -> Inputs fails { EngineError } {

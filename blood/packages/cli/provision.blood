@@ -73,11 +73,13 @@ priv fn managed_store(
     provide {
         ChangeWatch(changes), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()), Credentials.Session([], true),
     } {
-        install_store(script, identity, state, source, deployment, action) catch {
+        let access = install_store(script, identity, state, source, deployment, action) catch {
             notation.Fault.Unknown(message) | notation.Fault.NotFound(message) | notation.Fault.Exists(message) | notation.Fault.Refused(message) =>
                 fail EngineError { message: "Notation could not deploy state Worker '${state.name}'. ${Credentials.scrub(message)} ${recovery(source)}", changed: has_changed(changes) },
             EngineError { message, stop } => fail EngineError { message: "Notation could not set up state Worker '${state.name}'. ${Credentials.scrub(message)}", stop, changed: has_changed(changes) },
         }
+        access.created = has_changed(changes)
+        access
     }
 }
 
@@ -98,8 +100,12 @@ priv fn new_state_token() -> notation.Secret needs { std.sys.Random } fails { En
     notation.Secret.new(std.enc.hex_str(bytes))
 }
 
-priv fn initial_token(source: Source) -> notation.Secret needs { Sources, Credentials, std.sys.Random } fails { EngineError } {
-    let _ = Sources.write(source, false) { try new_state_token() }?
+priv fn initial_token(source: Source) -> notation.Secret needs { Sources, Credentials, std.sys.Random, notation.Lock } fails { EngineError } {
+    let written = Sources.write(source, false) { try new_state_token() }?
+    if written != .Noop {
+        // `ChangeWatch` notes that something has changed.
+        notation.Lock.confirm() catch { fault => fail EngineError { message: fault.message() } }
+    }
     store_token(source)?
 }
 
@@ -129,7 +135,7 @@ priv fn install_store(
     script: notation.Instance, identity: notation.Identity, state: notation.SharedState, source: Source,
     deployment: str, action: StoreAction,
 ) -> StateAccess needs {
-    notation.cloudflare.Client, Sources, Credentials, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env,
+    notation.Lock, notation.cloudflare.Client, Sources, Credentials, Progress, std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Env,
 } fails { EngineError, notation.Fault } {
     let code = coordinator_code()?
     let versions: Map<str, str> = Map.new()

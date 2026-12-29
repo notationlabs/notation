@@ -248,6 +248,6 @@ Run a single writer per destination. Removing a declaration leaves the resource 
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything is deployed |
-| `1` | The deploy failed, and may have changed something |
+| `1` | The deploy failed, and may have changed something. This includes a deploy that created the state store before it stopped |
 | `2` | The deploy stopped before it changed anything |
 | `3` | The deploy needs approval, and changed nothing |

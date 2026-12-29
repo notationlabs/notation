@@ -1,9 +1,10 @@
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { changes, engines, recordedInventory, using } from "./helpers/checks";
 import { FakeCloud } from "./helpers/cloud";
 import { Coordinator } from "./helpers/coordinator";
+import { Orders } from "./helpers/orders";
 import { Project, type RunOptions, planNodes } from "./helpers/project";
 
 const west = "123456789012/eu-west-2";
@@ -40,6 +41,62 @@ function run(
     app: bus,
     ...options,
   });
+}
+
+/**
+ * A profile that gives the account of `project.cloud` once, and then the
+ * credentials `other`. Its first session lasts `lifetime` milliseconds.
+ */
+async function switchingProfile(project: Project, lifetime: number) {
+  const script = join(project.dir, "aws");
+  await writeFile(
+    script,
+    `#!/bin/sh
+key=fake
+if test -e "$HOME/asked"; then key=other; fi
+touch "$HOME/asked"
+printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":"temporary","Expiration":"%s"}' "$key" "$AWS_EXPIRES"
+`,
+    { mode: 0o755 },
+  );
+  const config = join(project.dir, "config");
+  await writeFile(config, `[profile short]\ncredential_process = ${script}\n`);
+  return {
+    PATH: `${project.dir}:${project.env().PATH}`,
+    AWS_CONFIG_FILE: config,
+    AWS_PROFILE: "short",
+    AWS_ACCESS_KEY_ID: undefined,
+    AWS_SECRET_ACCESS_KEY: undefined,
+    AWS_EXPIRES: new Date(Date.now() + lifetime).toISOString(),
+  };
+}
+
+/** A TypeScript app without state that creates its queues with a class of its own. */
+async function statelessQueues(...names: string[]) {
+  const orders = await Orders.create();
+  // Its functions declare resources that need state.
+  await rm(join(orders.project.dir, "runtime"), { recursive: true });
+  await orders.project.write(
+    "notation.config.ts",
+    `import { defineConfig } from "@notation/core/config";
+export default defineConfig({ app: "orders", entry: "infra/main.ts", state: false, defaultStage: "dev" });
+`,
+  );
+  await orders.project.write(
+    "infra/main.ts",
+    `import { sqs } from "@notation/aws/resources";
+import { stateless } from "@notation/resource";
+const Queue = stateless(sqs.Queue, {
+  config: ["QueueName"],
+  async deploy(queue, context) {
+    const params = await queue.getParams();
+    return context.change("create", (operation) => queue.create(params, operation));
+  },
+});
+for (const QueueName of ${JSON.stringify(names)}) new Queue(QueueName, { config: { QueueName } });
+`,
+  );
+  return orders;
 }
 
 const savedTarget = (project: Project) =>
@@ -98,32 +155,10 @@ describe.each(engines)("%s", (engine) => {
     const [before] = project.records();
     const name = String(before!.output.Name);
     other.buses.add(name);
-    const script = join(project.dir, "aws");
-    await writeFile(
-      script,
-      `#!/bin/sh
-key=fake
-if test -e "$HOME/asked"; then key=other; fi
-touch "$HOME/asked"
-printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":"temporary","Expiration":"%s"}' "$key" "$AWS_EXPIRES"
-`,
-      { mode: 0o755 },
-    );
-    const config = join(project.dir, "config");
-    await writeFile(
-      config,
-      `[profile short]\ncredential_process = ${script}\n`,
-    );
+    const profile = await switchingProfile(project, 240_000);
     project.cloud.resetRequests();
     const result = await run(project, "destroy", flags, {
-      env: {
-        PATH: `${project.dir}:${project.env().PATH}`,
-        AWS_CONFIG_FILE: config,
-        AWS_PROFILE: "short",
-        AWS_ACCESS_KEY_ID: undefined,
-        AWS_SECRET_ACCESS_KEY: undefined,
-        AWS_EXPIRES: new Date(Date.now() + 240_000).toISOString(),
-      },
+      env: profile,
     });
     // The SDK can finish with the original, still valid session while it
     // refreshes in the background. Neither path may delete the other bus.
@@ -140,6 +175,43 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     expect(result.code).toBe(2);
     expect(result.stderr + result.stdout).toContain("999999999999");
     expect(project.cloud.writes).toEqual([]);
+  });
+
+  test("creates nothing in another account if a profile changes during a stateless deploy", async () => {
+    await using orders = await statelessQueues("jobs");
+    const { cloud } = orders.project;
+    const { other } = addClouds(orders.project);
+    const profile = await switchingProfile(orders.project, 3_600_000);
+    const result = await orders.run(engine, ["deploy"], profile);
+    expect(other.inventory()).toEqual([]);
+    if (engine === "typescript") {
+      // The login check and the class share the session of the same process.
+      expect(result.code, result.stderr).toBe(0);
+      expect([...cloud.sqs.keys()]).toHaveLength(1);
+      return;
+    }
+    expect(result.code).toBe(1);
+    expect(result.stderr + result.stdout).toContain(
+      "AWS credentials changed from account 123456789012 to 999999999999",
+    );
+    expect(cloud.inventory()).toEqual([]);
+  });
+
+  test("exits with 1 if a stateless deploy fails after a class has created something", async () => {
+    await using orders = await statelessQueues("first", "second");
+    const { cloud } = orders.project;
+    let creates = 0;
+    cloud.refuse = ({ name }) =>
+      name === "sqs CreateQueue" && creates++ > 0
+        ? {
+            status: 403,
+            body: JSON.stringify({ __type: "AccessDenied", message: "no" }),
+          }
+        : undefined;
+    const result = await orders.run(engine, ["deploy"]);
+    expect([...cloud.sqs.keys()], result.stderr).toHaveLength(1);
+    expect(result.code).toBe(1);
+    expect(result.stderr + result.stdout).not.toContain("Nothing was changed");
   });
 
   test("rejects an incomplete STS identity before binding a new stage", async () => {

@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { getAwsAccountId, verifiedCredentials } from "src/resources/context";
+import {
+  expectAwsAccount,
+  getAwsAccountId,
+  verifiedCredentials,
+} from "src/resources/context";
 
 const source = vi.hoisted(() => ({
   token: "initial",
@@ -50,4 +54,16 @@ it("checks each signing session once and refuses a renewal in another account", 
   source.token = "restored";
   source.account = account;
   expect((await verifiedCredentials()).sessionToken).toBe("restored");
+});
+
+it("refuses every account but the expected one, also after it has used another", async () => {
+  source.account = "111111111111";
+  source.token = "first";
+  await verifiedCredentials();
+  expectAwsAccount("333333333333");
+  await expect(verifiedCredentials()).rejects.toThrow(
+    "AWS credentials changed from account 333333333333 to 111111111111",
+  );
+  source.account = "333333333333";
+  expect(await getAwsAccountId()).toBe("333333333333");
 });

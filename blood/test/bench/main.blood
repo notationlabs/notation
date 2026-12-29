@@ -144,7 +144,7 @@ priv layer BenchFrontEnd(move manifest: notation.Manifest): notation.cli.FrontEn
 } {
     fn manifest() -> notation.Manifest fails { notation.cli.EngineError } { manifest.clone() }
     fn build(wanted: notation.Manifest) -> notation.Manifest fails { notation.cli.EngineError } { wanted.clone() }
-    fn deploy_stateless(_wanted: notation.Manifest) fails { notation.cli.EngineError } {}
+    fn deploy_stateless(_wanted: notation.Manifest, _account: str) fails { notation.cli.EngineError } {}
     fn check(_resource: notation.Resource, _params: Map<str, std.json.Value>, _partial: bool) fails { notation.cli.EngineError } {}
     fn write_file(_resource: notation.Resource, _params: Map<str, std.json.Value>) fails { notation.cli.EngineError } {}
     fn params(

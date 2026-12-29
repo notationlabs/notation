@@ -28,7 +28,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 `lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
-`getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry.
+`getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry. The Blood CLI checks the login itself. For a stateless deploy it sends the account to the Node process that runs the classes of the app, and `expectAwsAccount()` then refuses the credentials of any other account.
 
 ### Blueprints clients
 

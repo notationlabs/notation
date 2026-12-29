@@ -261,6 +261,6 @@ Stateless deploys differ from stateful deploys:
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Everything is deployed |
-| `1` | The deploy failed, and may have changed something |
+| `1` | The deploy failed, and may have changed something. This includes a deploy that created the state store before it stopped |
 | `2` | The deploy stopped before it changed anything |
 | `3` | The deploy needs approval, and changed nothing |

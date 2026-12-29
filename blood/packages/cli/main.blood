@@ -469,7 +469,8 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
     }
     if wanted.stateless && request.command is .Deploy | .Watch {
         if !request.json && !(request.command is .Watch) { show_header(prepared, "${wanted.app}:${wanted.stage}") }
-        FrontEnd.deploy_stateless(wanted)?
+        let account = if login_of(prepared) is .Some(found) { found.account } else { "" }
+        FrontEnd.deploy_stateless(wanted, account)?
         return
     }
     if request.command is .DeployState && wanted.state is .Some(shared) {
@@ -496,8 +497,18 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
         let store = open_store(access, deployment, !shared.name.is_empty())
         provide { State.Shared(move store) } {
             provide { State.Cached } {
-                check_local_copy(deployment, file, local)?
-                run_live(prepared, wanted, typescript)?
+                try {
+                    check_local_copy(deployment, file, local)?
+                    run_live(prepared, wanted, typescript)?
+                } catch {
+                    CliError.Usage(message) | CliError.Failed(message) if access.created =>
+                        fail EngineError { message: with_new_store(message, shared.name), changed: true },
+                    CliError.Interrupted { status, message } if access.created && (status == 2 || status == 3) =>
+                        fail .Interrupted { status: 1, message: with_new_store(message, shared.name) },
+                    EngineError { message, fix, command, .. } if access.created =>
+                        fail EngineError { message: with_new_store(message, shared.name), fix, command, changed: true },
+                    _ => ?,
+                }
             }
         }
         return
@@ -510,6 +521,17 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
             run_live(prepared, wanted, typescript)?
         }
     }
+}
+
+/// What stopped the deploy can say that nothing was changed.
+priv fn with_new_store(message: str, name: str) -> str {
+    let note = "  The deploy had already created the state store $name"
+    if message.is_empty() { note } else { "${message.replace("\n  Nothing was changed", "")}\n$note" }
+}
+
+priv fn login_of(request: Request) -> Option<notation.aws.Identity> {
+    let .Some(settings) = request.aws else { return .None }
+    settings.identity()
 }
 
 /// The AWS SDK of a TypeScript app finds the credentials of that app.

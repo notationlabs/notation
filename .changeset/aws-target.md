@@ -12,3 +12,5 @@ Notation saves the AWS account and region of a stage. `plan`, `deploy` and `dest
 A stage from an earlier release gets its account and region from the ARNs in its state. If a record has no ARN and the other records don't help, pass `--confirm-target <account>/<region>` after you have checked where the resource is. If an earlier release already deployed a stage in several regions, run `destroy` in each listed account and region, starting with any retired instances.
 
 An earlier CLI ignores the saved account and region, so update it on every machine and update `@notation/aws` in each TypeScript project. The Blood CLI needs a new state store for a stage with AWS resources: update `@notation/cloudflare`, let the active deploys of every stage finish, and run `notation state deploy`.
+
+In a stateless deploy with the Blood CLI, the classes of a TypeScript app stay in the AWS account that the login check found. A profile that switches accounts during the deploy now stops it.

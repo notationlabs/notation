@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { inject } from "vitest";
 import { Billing } from "./billing";
+import type { Coordinator } from "./coordinator";
 import {
   Project,
   type PlanNode,
@@ -25,8 +26,8 @@ export class Orders implements AsyncDisposable {
     readonly billing: Billing,
   ) {}
 
-  static async create(): Promise<Orders> {
-    const project = await Project.empty(undefined, "apps/orders");
+  static async create(coordinator?: Coordinator): Promise<Orders> {
+    const project = await Project.empty(coordinator, "apps/orders");
     await cp(workspace, project.root, { recursive: true });
     await install(project.root);
     return new Orders(project, await Billing.start());

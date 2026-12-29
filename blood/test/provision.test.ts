@@ -7,7 +7,8 @@ import { afterAll, beforeAll, expect, inject, test } from "vitest";
 import { Coordinator, token } from "./helpers/coordinator";
 import { small } from "./helpers/sleep";
 import { Project } from "./helpers/project";
-import { engines, type Engine } from "./helpers/checks";
+import { engines, using, type Engine } from "./helpers/checks";
+import { Orders } from "./helpers/orders";
 
 const name = "inventory-state";
 const url = "https://inventory-state.team.workers.dev";
@@ -286,6 +287,68 @@ test("a live plan says that the store is missing, and a deploy shows the URL to 
   expect(result.stdout).toContain('Add url: "' + url + '"');
   expect(result.stdout).not.toContain(token);
 });
+
+const createdStore = `already created the state store ${name}`;
+
+test.each(engines)(
+  "a deploy that creates the store and then stops exits with 1, with %s",
+  async (engine) => {
+    await using project = await projectWithStore();
+    // No instance has this hash, so the review of the plan fails.
+    const deploy = [
+      ...["deploy", "--live", "--no-compile", "--yes"],
+      ...["--replace", "cloudflare:queue:mail@00000000", ...using(engine)],
+    ];
+    const options = {
+      app: "managed " + small,
+      ...(engine === "blood" && { env }),
+    };
+    const first = await project.run(deploy, options);
+    expect(project.cloud.workers.has(name), first.stderr).toBe(true);
+    expect(project.cloud.queues.size).toBe(0);
+    expect(first.code, first.stderr).toBe(1);
+    expect(first.stderr).toContain(createdStore);
+    expect(first.stderr).not.toContain("  Nothing was changed");
+
+    // The store is there now, so the same stop changes nothing.
+    project.cloud.resetRequests();
+    const second = await project.run(deploy, options);
+    expect(second.code, second.stderr).toBe(2);
+    expect(second.stderr).not.toContain(createdStore);
+    expect(project.cloud.writes).toEqual([]);
+  },
+);
+
+test.each(engines)(
+  "a TypeScript app that creates its store and then stops exits with 1, with %s",
+  async (engine) => {
+    await using orders = await Orders.create(coordinator);
+    const { project } = orders;
+    project.serveStore(name);
+    await project.write(
+      "notation.config.ts",
+      `import { defineConfig } from "@notation/core/config";
+import { stateStore } from "@notation/cloudflare/services";
+import { sources } from "@notation/std/stateless";
+const { credentials } = new sources.Env("state", { config: { key: "STATE_TOKEN" } });
+export default defineConfig({
+  app: "inventory",
+  entry: "infra/main.ts",
+  state: stateStore({ name: "${name}", token: credentials.value }),
+  defaultStage: "dev",
+});
+`,
+    );
+    const replace = ["--replace", "cloudflare:queue:mail@00000000"];
+    const first = await orders.run(engine, ["deploy", ...replace]);
+    expect(project.cloud.workers.has(name), first.stderr).toBe(true);
+    expect(first.code, first.stderr).toBe(1);
+    expect(first.stderr).toContain(createdStore);
+    const second = await orders.run(engine, ["deploy", ...replace]);
+    expect(second.code, second.stderr).toBe(2);
+    expect(second.stderr).not.toContain(createdStore);
+  },
+);
 
 test("a concurrent change to the saved token invalidates the confirmation", async () => {
   await using project = await projectWithStore();

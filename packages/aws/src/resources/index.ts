@@ -5,4 +5,4 @@ export * as sqs from "./sqs";
 export { checkCredentials, providerCredentials } from "./credentials";
 // The CLI checks the target of a stage with these.
 export { region } from "./config";
-export { getAwsAccountId } from "./context";
+export { expectAwsAccount, getAwsAccountId } from "./context";

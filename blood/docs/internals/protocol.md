@@ -93,7 +93,7 @@ A provider operation can also answer `{ "confirm": <id> }` before a request that
 | :--- | :--- |
 | `graph --config ... --providers plan\|apply` | Hosts a TypeScript app and its providers for `FrontEnd.TypeScript` |
 | `graph --blood-manifest --providers plan\|apply` | Loads installed TypeScript providers for `FrontEnd.Extended` |
-| `graph --blood-stateless` | Steps through installed stateless drivers. Blood answers requests to read, load or write built-in credentials |
+| `graph --blood-stateless` | Steps through installed stateless drivers. The first request has the declarations, and `awsAccount` if Blood has checked an AWS login. Blood answers requests to read, load or write built-in credentials |
 | `graph --files` | Builds JavaScript bundles and inspects external Worker exports |
 | `<cmd> --blood-manifest` | Delegates reconciliation to the TypeScript engine on `--engine typescript` |
 | `aws-credentials` | Sends the credentials that the AWS SDK finds for a TypeScript app through a pipe. Refuses terminal output |

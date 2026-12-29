@@ -120,6 +120,21 @@ export async function projectAwsSession(): Promise<AwsSession> {
   return { region, accountId: getAwsAccountId };
 }
 
+/**
+ * Makes the project's AWS package refuse every account except the one that
+ * Blood checked. The classes look up the credentials again in this process,
+ * and a profile can give them another account by then.
+ */
+export async function expectProjectAwsAccount(accountId: string) {
+  const { expectAwsAccount } = await projectProvider("@notation/aws/resources");
+  if (!expectAwsAccount) {
+    throw new Error(
+      "This version of @notation/aws can't stay in the AWS account that was checked. Update @notation/aws to the version of the CLI.",
+    );
+  }
+  expectAwsAccount(accountId);
+}
+
 function providerLoader(root: string) {
   const require = createRequire(path.join(root, "package.json"));
   const dirs = cachedDependencyDirs(root);

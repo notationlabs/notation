@@ -61,6 +61,38 @@ export function markUnchanged(error: unknown): void {
   if (typeof error === "object" && error !== null) beforeChanges.add(error);
 }
 
+/**
+ * The error of a deploy that created the state store `name` before it stopped.
+ * What stopped it can say that nothing was changed, and exit with that code.
+ */
+export function afterStoreCreated(error: unknown, name: string): unknown {
+  const note = `The deploy had already created the state store ${name}`;
+  if (error instanceof CliError) {
+    return new CliError(error.message, {
+      exitCode: ExitCode.Failed,
+      details: [
+        ...error.details.filter((line) => line !== "Nothing was changed"),
+        note,
+      ],
+      fix: error.fix,
+      cause: error,
+    });
+  }
+  if (typeof error === "object" && error !== null) {
+    storeCreated.set(error, note);
+  }
+  return error;
+}
+
+const storeCreated = new WeakMap<object, string>();
+
+/** What `afterStoreCreated` adds to an error that isn't a `CliError`. */
+export function storeCreatedNote(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null
+    ? storeCreated.get(error)
+    : undefined;
+}
+
 const shown = new WeakSet<object>();
 
 /** Marks an error that the output of the run has already shown. */
@@ -75,6 +107,7 @@ export function wasShown(error: unknown): boolean {
 /** The exit code for an error that a command threw. */
 export function exitCodeOf(error: unknown): ExitCode {
   if (error instanceof CliError) return error.exitCode;
+  if (storeCreatedNote(error)) return ExitCode.Failed;
   if (AwsTargetError.is(error) && error.changed === false) {
     return ExitCode.Unchanged;
   }

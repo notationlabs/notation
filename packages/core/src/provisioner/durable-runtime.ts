@@ -26,7 +26,7 @@ import {
   resolveOutputRefs,
   type DurableValue,
 } from "@notation/resource";
-import { statelessRun } from "@notation/reconciler";
+import { isStatelessChange, statelessRun } from "@notation/reconciler";
 import {
   stateOrigin,
   stateToken,
@@ -160,6 +160,8 @@ export class NodeDurableRuntime {
     { app, stage }: DeploymentIdentity,
     store: ManagedStateStore,
     command: "deploy" | "state deploy",
+    /** Called before each change, including the first save of the token. */
+    onChange: () => void = () => {},
   ) {
     const scope = { app, stage };
     const run = statelessRun(scope);
@@ -208,7 +210,9 @@ export class NodeDurableRuntime {
     if (!graph.resources.includes(endpoint.url.resource)) {
       throw new Error("The state URL must be an output of the service graph");
     }
-    await run.deploy(graph.resources);
+    await run.deploy(graph.resources, (event) => {
+      if (isStatelessChange(event)) onChange();
+    });
     const url = stateOrigin(resolveOutputRefs(endpoint.url, deployLookup));
 
     if (current && url !== current) {

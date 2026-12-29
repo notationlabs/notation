@@ -8,6 +8,7 @@ export {
   UnobtainableCredentialError,
   findReportedError,
   formatOverrides,
+  isStatelessChange,
   parseCredentialTarget,
   parseReplaceTarget,
   findCredentialOverride,

@@ -8,7 +8,7 @@ import {
   type Overrides,
 } from "@notation/core";
 import { getApproval, withApprovalProblems } from "./approval";
-import { CliError, withoutChanges } from "./cli-error";
+import { afterStoreCreated, CliError, withoutChanges } from "./cli-error";
 import { withConfirmedTarget } from "./confirm-target";
 import { defaultLogger, type Logger } from "./logger";
 import type { OutputMode } from "./output";
@@ -127,6 +127,11 @@ export async function deploy(
           }),
       ),
     );
+  } catch (error) {
+    if (!store?.changed || typeof state !== "object" || !("name" in state)) {
+      throw error;
+    }
+    throw afterStoreCreated(error, state.name);
   } finally {
     store?.runtime.close();
   }
