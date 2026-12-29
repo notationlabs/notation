@@ -11,7 +11,7 @@ notation new orders
 cd orders
 ```
 
-The app keeps its [state](../../core/state.md) in a local SQLite file. Add a shared store to deploy it from several machines.
+The app keeps its [state](../../core/state.md) in a local SQLite file. Choose shared state before the first deployment if several machines will manage the stage.
 
 ## AWS credentials
 
@@ -33,6 +33,10 @@ export AWS_PROFILE=dev
 ```
 
 If you authenticate with static or temporary keys instead of a profile, export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and optional `AWS_SESSION_TOKEN` in the same shell session.
+
+**Keep the same account and region for the lifetime of a stage.** Changing `AWS_REGION` does not move resources. A live plan in a different region can report a missing resource and propose recreating it. Deploy can then create a second copy and leave the original outside state. Destroy can forget a resource it cannot find in the selected region.
+
+If the plan proposes an unexpected recreation, stop. Check the account and `AWS_REGION` against the original deployment, then run `notation plan --live` again. If you already deployed in the wrong region, inspect both regions and preserve your state before changing anything else.
 
 ## AWS permissions
 

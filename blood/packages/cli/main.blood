@@ -478,6 +478,11 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
     Sources, std.tasks.Tasks, FrontEnd, Provider, State, Progress,
     std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
+    if (request.pretty || request.command is .Watch)
+        && wanted.resources.any({ resource => resource.kind.starts_with("aws/") })
+        && std.sys.Env.var_non_empty("AWS_REGION") is .Some(aws_region) {
+        std.sys.Stdio.eprintln("AWS_REGION is $aws_region for ${wanted.app}:${wanted.stage}. Use the original region to avoid leaving resources behind.")
+    }
     provide {
         DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
         notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),

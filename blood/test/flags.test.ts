@@ -123,6 +123,12 @@ describe.concurrent("an app that can't be deployed", () => {
     expect(project.cloud.requests).toEqual([]);
   });
 
+  test("a live plan identifies the region of the stage", async () => {
+    await using project = await Project.create();
+    const plan = await project.ok(["plan", "--live", "--pretty"]);
+    expect(plan.stderr).toContain("AWS_REGION is eu-west-2 for inventory:dev.");
+  });
+
   test("no Cloudflare account", async () => {
     await using project = await Project.create();
     for (const id of [undefined, ""]) {

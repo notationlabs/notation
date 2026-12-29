@@ -43,7 +43,7 @@ pub layer Client.Curl(move config: Settings): Client needs { notation.Lock, std.
 
     fn send(call: Call) -> Answer fails { notation.Fault } {
         if config.home.is_empty() {
-            fail .Refused("Set AWS_REGION to the region to deploy to")
+            fail .Refused("AWS_REGION is missing or empty. Export AWS_REGION with the region for this stage and retry.")
         }
         let identity = signing(config, cache)?
         let home = config.home.clone()
@@ -108,7 +108,7 @@ priv fn read_answer(output: std.sys.Output, host: str) -> Answer fails { notatio
     if status == 0 || !(output.status is .Code(0)) {
         // `curl` stops with 6 or 7 if it can't connect, so AWS got nothing.
         if output.status is .Code(6) | .Code(7) {
-            fail .Refused("could not connect to $host: $reason")
+            fail .Refused("curl could not connect to $host. Check AWS_REGION for this stage and your network connection, then retry.\n$reason")
         }
         fail .Unknown("$host didn't answer: $reason")
     }
