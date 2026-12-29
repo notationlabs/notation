@@ -63,7 +63,7 @@ Graph providers delegate observation to `op: "observe"`, returning observed `par
 
 `take_over()` enforces two safety guards:
 
-- **Replacement key guard** – Fails with `Fault.Exists` if the observed resource shares the same key via `same_key()` as the instance being replaced, restoring the old record instead of adopting the old instance as its own replacement.
+- **Replacement key guard** – If `same_key()` finds the old key, `take_over()` restores the old record and fails with `Fault.Exists`. After a lost reply, `pending_update` also keeps the changed fields and possible new dependencies until deploy can tell which instance survived.
 - **Retired deduplication** – Drops any `retired` entry whose key matches the recovered output via `Retired.has_key()`.
 
 On a hard refusal (`Fault.Refused` or a failed `FrontEnd.write_file()`), `restore()` writes back `prior` or removes the record when none existed. On `Fault.Unknown` or post-create validation failures, the record stays in state with its key intact.

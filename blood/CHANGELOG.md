@@ -6,7 +6,7 @@
 
 **If you share state, pause CI and watchers first.** Let deploys and destroys finish in every stage on the coordinator. Even a live plan with the new CLI requires the updated Worker.
 
-1. [Update the commands and the project](docs/cli/overview.md#install) on every machine. Run the installer for the new Git tag. Set the same tag for `notation` in `package.blood`, run `blood pkg lock` and commit `package.blood` and `package.lock`. Update any `@notation/*` packages to match. If you copy the binary, keep its matching `notation-coordinator.mjs` beside it.
+1. [Update the commands and the project](docs/cli/overview.md#install) on every machine. Run the installer for the new Git tag. Set the same tag for `notation` in `package.blood`, run `blood pkg lock` and commit `package.blood` and `package.lock`. If you use the TypeScript CLI, update it and the framework packages to match. If you copy the binary, keep its matching `notation-coordinator.mjs` beside it.
 2. Keep the app, stage, resource IDs, secret destinations and `NOTATION_TRACK_KEY` unchanged. Apply the [queue migration](#cloudflare-queues) below if needed.
 3. Follow the instructions for your store before restarting jobs.
 

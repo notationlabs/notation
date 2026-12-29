@@ -4,7 +4,7 @@
 
 ## Commands
 
-Create a project with `notation new <dir>`. The commands below run in an existing project.
+Run `notation new <dir>` from the parent directory. It takes exactly one directory name and no flags. The commands below run in an existing project.
 
 | Command | Description |
 | :--- | :--- |
@@ -18,7 +18,7 @@ Create a project with `notation new <dir>`. The commands below run in an existin
 | `notation destroy` | Deletes persisted resources in reverse dependency order |
 | `notation state deploy --live` | Provisions or upgrades the managed Cloudflare state store Worker |
 
-Flags and commands may appear in any order. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
+For these project commands, flags can come before or after the command. Value flags accept either a space or `=` between the flag and its value, and `notation --help` or `notation -h` (or `notation help`) prints the command summary.
 
 ## Shared flags
 
@@ -66,7 +66,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 
 `--override-loss-protection` is repeatable on `plan` and `deploy`. Every `<id>` must also appear in `--replace` on the same command.
 
-`--credential` is repeatable on `plan --live` and `deploy --live`. It reads the named environment variable so secret values never appear on the command line. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
+`--credential` is repeatable on `plan --live` and `deploy --live`. Pass the variable name on the command line. Plan checks the target. Deploy reads the secret from the environment. It fails when the resource is also named by `--replace`, when no active provider accepts `--credential`, or when the instance hash does not match state.
 
 ## Execution mode behavior
 
@@ -80,7 +80,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 
-Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan --live`, `destroy --live`, or `watch --live`. On an interactive terminal outside CI, `deploy --live` prompts before creating or connecting to an unpinned managed store.
+Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan --live`, `destroy --live`, or `watch --live`. On an interactive terminal outside CI, `deploy --live` in pretty mode prompts before creating or connecting to an unpinned managed store.
 
 Stateless apps reject `--credential`, `--replace`, `--override-loss-protection`, `--no-drift-detection`, and `--concurrency`.
 
@@ -192,7 +192,7 @@ Live `deploy` and `destroy` output formats events by type and status:
 | `✓` | `reconciler.operation.lifecycle` success on `stdout` |
 | `!` | Warning event on `stderr` |
 
-`noop` decisions are omitted from pretty output. Error lifecycle lines are suppressed in the event stream because the command prints the full error message on exit.
+`noop` decisions are omitted from pretty output. Pretty output leaves out lifecycle errors and prints the full error on exit. The JSON stream includes lifecycle errors.
 
 ## NDJSON event types
 

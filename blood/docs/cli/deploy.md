@@ -1,6 +1,6 @@
 # notation deploy
 
-Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. If a deploy stops partway through, running it again skips resources that already finished.
+Notation Deploy compiles your project, checks live drift, and creates, updates, and deletes cloud resources to match your code. After an interruption, a stateful deploy plans again from the saved records. Check [unfinished creates](../core/recovery.md#unfinished-creates) before retrying.
 
 ## Usage
 
@@ -11,7 +11,7 @@ notation plan --stage prod --live
 notation deploy --stage prod --live
 ```
 
-Without `--live`, Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
+Without `--live`, stateful Blood apps run a local dry preview against `.notation/fake/<app>--<stage>.json` without calling cloud APIs, and print `This made no cloud calls, and doesn't show changes to handler code. Add --live to use the real cloud.` at the end.
 
 For an unpinned [managed store](../core/state.md#managed-cloudflare-store), `deploy --live` can create the Worker. In an interactive terminal outside CI, pretty mode asks for confirmation. Pin the printed URL in `SharedState`. Only [`state deploy --live`](./state-deploy.md#upgrade-the-runtime) upgrades the coordinator.
 

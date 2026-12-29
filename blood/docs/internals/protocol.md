@@ -1,30 +1,14 @@
 # Event Protocol
 
-Notation Deploy uses newline-delimited JSON protocols across every machine-readable boundary in the Blood CLI. Separate channels carry deployment events on `stdout`, resource graph queries over `stdin` and `stdout`, TypeScript provider calls over child pipes, and Mermaid diagrams as compressed URL fragments.
+The Blood CLI writes deployment events to `stdout`, exchanges graph and provider messages over pipes and encodes Mermaid diagrams in URL fragments.
 
 ## Output modes and stream separation
 
-`choose_output()` in `main.blood` picks human-readable or JSON output for `plan`, `deploy`, `destroy`, and `state deploy`. `--json` and `--pretty` are mutually exclusive. When neither flag is supplied, a TTY `stdout` or a truthy `CI` variable (non-empty and neither `"false"` nor `"0"`) selects pretty output; otherwise the CLI selects JSON and prints a notice on `stderr`.
-
-`Progress.Stdio(stream, reporting)` in `progress.blood` serializes all writes behind a mutex so concurrent tasks never interleave partial lines. When `stream` is `true`, `Event` records write to `stdout` via `write_out_or_broken_pipe()`, while `line()` and `building()` diagnostics route to `stderr`. Unlike streaming commands, `notation plan --json` prints a single [plan object](../reference/plan-schema.md) on `stdout`.
+`choose_output()` in `main.blood` selects the [output mode](../reference/cli-flags.md#output-mode-selection). `Progress.Stdio` serializes writes behind a mutex so concurrent tasks cannot interleave partial lines. In streaming mode, `event()` writes JSON lines to `stdout`, including warnings. `line()` sends diagnostics to `stderr`. Build progress always goes to `stderr`.
 
 ## Deployment event envelope
 
-`Event` in `blood/packages/cli/progress.blood` encodes camelCase JSON with `version: 1`, `level` (`"info"`, `"warn"`, or `"error"`), `event`, and omitted-when-empty optional fields:
-
-| Event | Key fields |
-| :--- | :--- |
-| `reconciler.operation.lifecycle` | `resourceId`, `resourceType`, `operation`, `status`, `reason`, `replacedDependency`, `errorMessage`, `credential` |
-| `reconciler.deploy.decision` | `resourceId`, `resourceType`, `decision`, `placeholder`, `replaceFields`, `replaceOrder` |
-| `reconciler.drift.detected` | `resourceId`, `resourceType`, `diff` |
-| `reconciler.orphan-deletion.skipped` | `resourceId`, `resourceType`, `reason`, `workflow`, `keptDependencies` |
-| `reconciler.create.repeated` | `resourceId`, `resourceType` |
-| `reconciler.source.warning` | `resourceId`, `resourceType`, `message` |
-| `reconciler.read.invalid-value` | `resourceId`, `field`, `issues` |
-| `reconciler.provider.load-failed` | `provider`, `errorMessage` |
-| `reconciler.source.notice` | `message` |
-
-`operation()` and `decision()` emit lifecycle and decision events, while `engine.blood`, `jobs.blood`, `create.blood`, and `credentials.blood` emit drift, skipped orphan, repeated create, and source warning events. `Progress.Stdio` also renders `reconciler.read.invalid-value`, `reconciler.provider.load-failed`, and `reconciler.source.notice` when forwarded from a TypeScript provider subprocess.
+See the [event fields and types](../reference/cli-flags.md#ndjson-event-types) for the JSON encoding of `Event` in `blood/packages/cli/progress.blood`. The same stream carries native events and events forwarded from TypeScript providers.
 
 In pretty mode, `pretty_event()` suppresses `decision: "noop"` and `status: "error"` lifecycle lines. A decision precedes the result of its write, so consumers should correlate concurrent events by `resourceId` and `operation` and treat any stream ending without exit code `0` as incomplete.
 

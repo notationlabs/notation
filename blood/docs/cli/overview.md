@@ -12,7 +12,7 @@ sh install.sh
 export PATH="$HOME/.notation/bin:$PATH"
 ```
 
-By default the installer selects the latest stable Git tag. To choose a release, pass its tag to `sh install.sh`. For an existing project, change the `notation` dependency’s `.Git` tag in `package.blood` to the same tag, run `blood pkg lock` in the project and commit both `package.blood` and `package.lock`. Update any [Node.js packages](#nodejs-companion-features) to match. For shared state, follow the [coordinator upgrade](./state-deploy.md#upgrade-the-runtime) before running a live plan.
+By default the installer selects the latest stable Git tag. To choose a release, pass its tag to `sh install.sh`. For an existing project, change the `notation` dependency’s `.Git` tag in `package.blood` to the same tag, run `blood pkg lock` in the project and commit both `package.blood` and `package.lock`. If you use the [TypeScript CLI](#nodejs-companion-features), update it and the framework packages to match. For shared state, follow the [coordinator upgrade](./state-deploy.md#upgrade-the-runtime) before running a live plan.
 
 `notation new` pins the dependency for a new project.
 

@@ -206,7 +206,7 @@ The host uses `runtime.clock` to compare lease times. The shared coordinator set
 
 ### Lock check
 
-`guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. AWS clients check before mutating methods and, with the Smithy Node transport hook, before each non-GET, non-HEAD attempt. When the hook is unavailable they pass an abort signal instead. Docker commands other than `info` and 1Password item creation also check the lock. If the check throws `DeploymentHoldLostError`, the client skips the request.
+`guardChanges()` (`packages/reconciler/src/guard-changes.ts`) runs each operation of a resource with a check of the hold. The check runs before each `fetch` other than a `GET` or a `HEAD`, and wherever a resource calls `beforeChange()`. AWS clients check before mutating methods and, with the Smithy Node transport hook, before each non-GET, non-HEAD attempt. When the hook is unavailable they pass an abort signal instead. Docker commands other than `info` and 1Password item creation call the same hook. Outside a guarded operation, including ordinary stateless deploys, the hook does nothing. If the check throws `DeploymentHoldLostError`, the client skips the request.
 
 A remote coordinator also checks the hold on each write to a record, in the transaction of the write, and sets `expiresAt` with its own clock. See [State coordinator](./cloudflare-internals.md#state-coordinator).
 
