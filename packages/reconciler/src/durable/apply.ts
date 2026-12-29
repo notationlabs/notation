@@ -34,6 +34,7 @@ import {
   orderDeployUnits,
   type DeployUnit,
 } from "../cycles";
+import { readDriftOperation } from "../operations/operation.read";
 import { requestedIds } from "../overrides";
 import { keepsResource, recordedEdges } from "../plan";
 import { resolveRecordClass, workflowRegistry } from "../resource-registry";
@@ -56,7 +57,7 @@ import {
   type Decided,
 } from "./reconcile";
 import { obtainCredentials } from "./credentials";
-import { scopeStep, type DurableStepRunner } from "./step";
+import { durableEmitter, scopeStep, type DurableStepRunner } from "./step";
 import type { DeployContext } from "./types";
 import type { DurableStep } from "./sdk";
 
@@ -421,7 +422,7 @@ async function* decideNode(
         outcome.deleted,
     );
     if (!deletedHere) return { status: "blocked", after: failed };
-    const { missing, outputs } = yield* step.run(
+    const { missing, outputs, pending } = yield* step.run(
       "dependency-records",
       async () => {
         const ids = [
@@ -429,6 +430,7 @@ async function* decideNode(
         ];
         const missing: string[] = [];
         const outputs: Record<string, DurableObject> = {};
+        const pending: { id: string; params: DurableObject }[] = [];
         for (const id of ids) {
           const record = await opts.state.get(id);
           if (
@@ -436,14 +438,39 @@ async function* decideNode(
             isCreatingRecord(record) ||
             record.pendingUpdate ||
             record.needsRead
-          )
+          ) {
             missing.push(id);
-          else if (failed.includes(id)) outputs[id] = record.output;
+          } else if (failed.includes(id)) {
+            outputs[id] = record.output;
+            if (record.pendingDelete) {
+              pending.push({ id, params: record.params });
+            }
+          }
         }
-        return { missing, outputs };
+        return { missing, outputs, pending };
       },
     );
     if (missing.length > 0) return { status: "blocked", after: missing };
+    // A lost delete reply and a refusal leave the same record. Only restore
+    // the dependent if its parent still exists.
+    for (const { id, params } of pending) {
+      const parent = opts.resources.find((other) => other.id === id)!;
+      if (!parent.read) return { status: "blocked", after: [id] };
+      const check = step.scope(`check-deleted:${encodeURIComponent(id)}`);
+      const read = yield* settle(() =>
+        readDriftOperation(check, {
+          resource: parent,
+          key: parent.keyOf(outputs[id]!),
+          resourceParams: params,
+          persistedOutput: outputs[id]!,
+          emit: durableEmitter(check, opts.emit),
+          maxOperationAttempts: opts.maxOperationAttempts,
+        }),
+      );
+      if ("status" in read || read.kind === "absent") {
+        return { status: "blocked", after: [id] };
+      }
+    }
     // The decide node of a dependency that did not finish set no output, so
     // the params read the output in its record. The output that validate
     // loaded is older, and a redelivery replays validate without loading it.
