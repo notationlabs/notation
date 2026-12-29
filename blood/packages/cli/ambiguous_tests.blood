@@ -7,8 +7,8 @@ test "a replacement with a lost reply at the old key keeps both possible depende
         assert settle(app) == ""
         let original = app.clone()
         app[2].uses = [key("new")]
-        // Delete, remove the record, save the creating record, then create.
-        arm(.Some((4, .LoseReply)))
+        // Mark the delete, delete, remove the record, mark the create, then create.
+        arm(.Some((5, .LoseReply)))
         assert run_deploy(app).contains("still exists at the same key")
         let world = Lab.world()
         assert world.calls == ["delete user", "create user"]

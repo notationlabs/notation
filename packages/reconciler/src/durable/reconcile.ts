@@ -265,7 +265,7 @@ export async function* decideResource(
     if (!session.node.needsRead || !options.pinned) {
       setRecordedOutput(resource, session.node.output);
     }
-    if (session.node.needsRead) {
+    if (session.node.needsRead || session.node.pendingDelete) {
       const { node, driftRead } = yield* finishRead(
         step.scope("unfinished"),
         opts,
@@ -1149,6 +1149,25 @@ function uncertainUpdate(
 }
 
 /**
+ * If the process stops after the delete, the next deploy can still find
+ * the record. An edit would normally update without reading. Make it check
+ * whether the instance exists, even with drift detection off.
+ */
+async function* markDeleting(session: RecordedSession, resource: BaseResource) {
+  const { node } = session;
+  if (!resource.read || node.pendingDelete || isCreatingRecord(node)) return;
+  yield* session.persist(
+    {
+      ...toPersistedState(node, node.dependsOn ?? []),
+      // Keep the list left by deleteRetiredInstances.
+      retired: undefined,
+      pendingDelete: true,
+    },
+    "deleting",
+  );
+}
+
+/**
  * The first half of a delete-first replace: deletes the retired instances
  * that the record lists, and then the resource. The records that block the
  * delete must already be deleted.
@@ -1169,6 +1188,7 @@ async function* deleteForReplace(
     resolveResourceClass(workflowRegistry(opts), shared.resource.type)!,
     "deploy",
   );
+  if (!shared.dryRun) yield* markDeleting(session, shared.resource);
   yield* deleteResourceOperation(deleteStep, {
     resource: shared.resource,
     deletion: yield* readDeletion(deleteStep, opts, shared.resource),
@@ -1490,6 +1510,7 @@ export async function* deleteResource(
   // destroy make progress. The oldest retired instance that is left becomes
   // the record's current instance.
   const [promoted, ...rest] = refused?.remaining ?? [];
+  if (!opts.dryRun) yield* markDeleting(session, resource);
   let writing = false;
   try {
     yield* deleteResourceOperation(step, {
@@ -1508,6 +1529,7 @@ export async function* deleteResource(
                     ...node,
                     pendingUpdate: uncertainUpdate(resource, promoted),
                     needsRead: undefined,
+                    pendingDelete: undefined,
                     lastOperation: "create",
                     config: promoted.config,
                     params: promoted.params,

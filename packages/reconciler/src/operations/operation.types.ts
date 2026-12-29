@@ -58,6 +58,7 @@ export type PersistedResourceState = Pick<
   | "lastOperation"
   | "lastOperationAt"
   | "pendingUpdate"
+  | "pendingDelete"
   | "needsRead"
 > & {
   // Not on StateNode itself, where it arrives through its index signature.
@@ -115,6 +116,7 @@ export type PersistStage =
   | "creating"
   | "created"
   | "updating"
+  | "deleting"
   | "observed"
   | "taken-over"
   | "restored"

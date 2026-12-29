@@ -29,6 +29,8 @@ pub struct Record {
     /// An update that started. The cloud may have the old or the new values.
     @std.Json(omit_empty)
     pub pending_update: Option<PendingUpdate> = .None
+    /// A delete started and may have removed the resource.
+    pub pending_delete: bool = false
     /// The resource was made or changed, but not read after that.
     pub needs_read: bool = false
     pub last_operation: Operation = .Create
