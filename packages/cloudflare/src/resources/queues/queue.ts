@@ -152,7 +152,7 @@ const nameTakenMessage = (account: string, name: string) =>
  * delete a queue that a Worker is bound to, that is the dead-letter queue of
  * another queue, or that an R2 bucket has event notification rules for.
  *
- * Follows the blueprint `cloudflare/queues/queue` at version 1.1.0.
+ * Follows the blueprint `cloudflare/queues/queue` at version 1.3.0.
  */
 export const Queue = queueSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even

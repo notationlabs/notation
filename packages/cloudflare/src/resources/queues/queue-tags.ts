@@ -83,12 +83,13 @@ const alreadyTagged = (key: QueueTagsKey) =>
  * Create fails when the queue already has tags, so tags that were set
  * elsewhere aren't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/queues/queue-tags` at version 1.0.0.
+ * Follows the blueprint `cloudflare/queues/queue-tags` at version 1.1.0.
  */
 export const QueueTags = queueTagsSchema.defineOperations({
   // Check first, as the PUT replaces tags that exist. With the ETag of the
-  // check, Cloudflare refuses the PUT when the tags changed in between. The
-  // change queue keeps apart two QueueTags for the queue.
+  // check, Cloudflare refuses the PUT when the tags changed in between. It can
+  // still accept two PUTs with the same ETag that arrive at the same moment, so
+  // the change queue keeps apart two QueueTags for the queue.
   create: async (params) => {
     const id = JSON.stringify(["queue-tags", params.AccountId, params.QueueId]);
     await inChangeQueue(id, async () => {

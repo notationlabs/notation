@@ -3,6 +3,7 @@ import {
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import { CloudflareError } from "@notation/blueprints-cloudflare";
@@ -55,6 +56,11 @@ const queueConsumer = resource<QueueConsumerSchema>({
   // Cloudflare deletes a queue's consumer with the queue. It refuses to delete
   // the dead-letter queue of a consumer, and a Worker that has a consumer.
   blocksDeleteOf: [Queue.type, WorkerScript.type],
+  // For a while after a write, Cloudflare's reads can miss a new consumer, or
+  // return the old settings of a changed one. It is usually under a second. The
+  // longest that tests have seen is 23 seconds.
+  readLagsCreate: true,
+  readLag: 30,
 });
 
 const queueConsumerSchema = queueConsumer.defineSchema({
@@ -190,26 +196,34 @@ const configRequest = (params: QueueConsumerCreateParams) => ({
   },
 });
 
-/** Returns the queue's consumer. A queue has at most one. */
-async function findConsumer(params: QueueConsumerCreateParams) {
+async function listConsumers(params: QueueConsumerCreateParams) {
   try {
-    const consumers = await queues.listQueueConsumers(queueRequest(params));
-    if (consumers.length > 1) {
-      throw new Error(hasConsumerMessage(params));
-    }
-    return consumers[0];
+    return await queues.listQueueConsumers(queueRequest(params));
   } catch (error) {
-    throw mapToStandardError(error);
+    throw missingQueueError(error) ?? mapToStandardError(error);
   }
+}
+
+const MISSING_QUEUE_RETRY_MS = 2_000;
+
+/**
+ * Returns a pending error when Cloudflare answered that the queue doesn't
+ * exist, so that deploy tries the create again. Cloudflare can answer this for
+ * several seconds after it creates a queue.
+ */
+function missingQueueError(error: unknown) {
+  // The blueprint doesn't list this error for the POST, so `matchError` doesn't
+  // know it there.
+  if (!(error instanceof CloudflareError && error.code === "11000")) return;
+  return new ResourceOperationPendingError(error.message, {
+    retryAfterMs: MISSING_QUEUE_RETRY_MS,
+    advice: "Check that QueueId is the ID of a queue in this account.",
+    cause: error,
+  });
 }
 
 const hasConsumerMessage = (params: QueueConsumerCreateParams) =>
   `The queue ${params.QueueId} in the Cloudflare account ${params.AccountId} already has a consumer, and a queue can have only one. If you changed the id of the QueueConsumer, deploy without the resource, then add it with the new id and deploy again. If the consumer was added outside notation, or by a deploy that failed partway, delete it and deploy again.`;
-
-// The blueprint doesn't list this error for the DELETE, so `matchError`
-// doesn't know it there.
-const isMissingQueue = (error: unknown) =>
-  error instanceof CloudflareError && error.code === "11000";
 
 /** The params that only one type of consumer has. */
 const paramsOfType = {
@@ -261,18 +275,19 @@ function checkParamsOfType(config: { Type?: QueueConsumerType }) {
  * replaces the consumer. The queue isn't deleted, but has no consumer for a
  * moment.
  *
- * Follows the blueprint `cloudflare/queues/queue-consumer` at version 1.0.0.
+ * Follows the blueprint `cloudflare/queues/queue-consumer` at version 1.3.0.
  */
 export const QueueConsumer = queueConsumerSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even
   // a consumer that it didn't create. Instead, `create` looks for the consumer
-  // itself when the outcome of its call is unknown. The queue had none just
-  // before the call. Another writer can fill the slot while the POST is in
-  // flight, so recover only a consumer with the requested type and Worker.
+  // itself when the outcome of its call is unknown. It recovers only a consumer
+  // that wasn't listed before the call, and that has the requested type and
+  // Worker, as another writer can fill the slot while the POST is in flight.
   create: async (params) => {
-    if (await findConsumer(params)) {
-      throw new Error(hasConsumerMessage(params));
-    }
+    // A consumer in this list doesn't fail the create, because Cloudflare can
+    // still list the one that a replace has just deleted. The POST refuses a
+    // queue that has a consumer.
+    const before = await listConsumers(params);
     try {
       const created = await queues.createQueueConsumer({
         ...queueRequest(params),
@@ -285,11 +300,16 @@ export const QueueConsumer = queueConsumerSchema.defineOperations({
       if (known?.kind === "already exists") {
         throw new Error(hasConsumerMessage(params), { cause: error });
       }
-      const mapped = mapToStandardCreateError(error, { known });
+      const mapped =
+        missingQueueError(error) ?? mapToStandardCreateError(error, { known });
       if (!ResourceCreationUnknownError.is(mapped)) throw mapped;
       const created = await findCreated(async () => {
-        const candidate = await findConsumer(params);
-        if (candidate?.type !== params.Type) return;
+        // A queue has at most one consumer.
+        const [candidate, ...others] = await listConsumers(params);
+        if (others.length > 0 || candidate?.type !== params.Type) return;
+        if (before.some((old) => old.consumer_id === candidate.consumer_id)) {
+          return;
+        }
         if (
           params.Type === "worker" &&
           candidate.script !== params.ScriptName
@@ -353,8 +373,9 @@ export const QueueConsumer = queueConsumerSchema.defineOperations({
     try {
       await queues.deleteQueueConsumer(keyRequest(key));
     } catch (error) {
+      // The consumer is already gone, or its queue is.
       const known = matchError(error, queues.deleteQueueConsumer);
-      if (known?.kind === "not found" || isMissingQueue(error)) return;
+      if (known?.kind === "not found") return;
       throw mapToStandardError(error, { known });
     }
   },
