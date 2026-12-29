@@ -13,11 +13,14 @@ pub struct StateAccess {
 /// managed store that isn't there yet.
 priv fn access_state(
     wanted: notation.Manifest, state: notation.SharedState, request: Request,
-) -> StateAccess needs { Sources, std.sys.Process, std.sys.Fs } fails { EngineError } {
+) -> StateAccess needs { Sources, std.sys.Env, std.sys.Process, std.sys.Fs } fails { EngineError } {
     let access = if !state.url.is_empty() && token_source(state.token) is .Some(source) {
         let revision = Sources.read(source, .None)?.text
         StateAccess { url: state.url.clone(), token: Sources.load(source, revision)? }
     } else {
+        if state.url.is_empty() {
+            require_typescript(wanted.typescript_cli, "Set SharedState.url to the HTTPS origin of an existing store. Finding or creating a managed store by name")?
+        }
         ask_access(wanted.typescript_cli, access_args(wanted, state, request))?
     }
     if access.token.trim().is_empty() {
