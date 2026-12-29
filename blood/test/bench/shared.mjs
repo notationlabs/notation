@@ -250,9 +250,10 @@ function summarizeCloud(requests) {
 }
 
 function parseArgs(argv) {
-  const out = { bin: DEFAULT_BIN, delay: 50, json: false, concurrency: 10, breakdown: false, runs: 1 };
+  const out = { bin: DEFAULT_BIN, pair: null, delay: 50, json: false, concurrency: 10, breakdown: false, runs: 1 };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--bin") out.bin = resolve(argv[++i]);
+    else if (argv[i] === "--pair") out.pair = resolve(argv[++i]);
     else if (argv[i] === "--delay") out.delay = Number(argv[++i]);
     else if (argv[i] === "--concurrency") out.concurrency = Number(argv[++i]);
     else if (argv[i] === "--runs") out.runs = Number(argv[++i]);
@@ -377,15 +378,55 @@ async function main() {
       throw new Error(`compile failed (${compile.code}):\n${compile.stderr}`);
     }
 
+    const summarize = (trials) =>
+      trials[0].map((first, i) => ({
+        ...first,
+        elapsed_ms: median(trials.map((t) => t[i].elapsed_ms)),
+        samples_ms: trials.map((t) => t[i].elapsed_ms),
+      }));
+
+    if (opts.pair) {
+      const beforeTrials = [];
+      const afterTrials = [];
+      for (let r = 0; r < opts.runs; r++) {
+        if (r % 2 === 0) {
+          beforeTrials.push(await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv));
+          afterTrials.push(await runOnce(opts, appDir, baseEnv));
+        } else {
+          afterTrials.push(await runOnce(opts, appDir, baseEnv));
+          beforeTrials.push(await runOnce({ ...opts, bin: opts.pair }, appDir, baseEnv));
+        }
+      }
+      const before = summarize(beforeTrials);
+      const after = summarize(afterTrials);
+      if (opts.json) {
+        console.log(JSON.stringify({ before, after }, null, 2));
+      } else {
+        console.log(
+          `${"phase".padEnd(9)} ${"wall_ms (b -> a)".padStart(18)} ${"gain".padStart(8)} ${"total_req".padStart(13)} ${"state_req".padStart(11)} ${"cloud_req".padStart(11)}`,
+        );
+        console.log("-".repeat(76));
+        for (let i = 0; i < after.length; i++) {
+          const b = before[i];
+          const a = after[i];
+          const pct = ((a.elapsed_ms - b.elapsed_ms) / b.elapsed_ms) * 100;
+          const pctStr = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`;
+          console.log(
+            `${a.phase.padEnd(9)} ${`${b.elapsed_ms} -> ${a.elapsed_ms}`.padStart(18)} ${pctStr.padStart(8)} ${`${b.total_requests} -> ${a.total_requests}`.padStart(13)} ${`${b.state_requests} -> ${a.state_requests}`.padStart(11)} ${`${b.cloud_requests} -> ${a.cloud_requests}`.padStart(11)}`,
+          );
+          if (opts.runs > 1) {
+            console.log(`    before: [${b.samples_ms.join(", ")}]   after: [${a.samples_ms.join(", ")}]`);
+          }
+        }
+      }
+      return;
+    }
+
     const trials = [];
     for (let r = 0; r < opts.runs; r++) {
       trials.push(await runOnce(opts, appDir, baseEnv));
     }
-    const results = trials[0].map((first, i) => ({
-      ...first,
-      elapsed_ms: median(trials.map((t) => t[i].elapsed_ms)),
-      samples_ms: trials.map((t) => t[i].elapsed_ms),
-    }));
+    const results = summarize(trials);
 
     if (opts.json) {
       console.log(JSON.stringify(results, null, 2));
