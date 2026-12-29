@@ -491,7 +491,9 @@ priv fn finish_step(
             node.replace_order = .Some(.DeleteFirst)
             if !node.decision.replaces() {
                 node.decision = .Replace
+                // The cascade recreates this resource, so the update won't run.
                 node.diff = .None
+                node.changes.clear()
                 node.may_take_over = .None
             }
         }
