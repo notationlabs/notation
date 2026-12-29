@@ -28,6 +28,7 @@ import {
 import { statelessRun } from "@notation/reconciler";
 import {
   stateOrigin,
+  stateToken,
   stateTokenRef,
   type RemoteStateStore,
   type ManagedStateStore,
@@ -44,14 +45,6 @@ import { ExecutionAdmissionError } from "@notation/durable";
 
 function resolveDatabasePath(): string {
   return process.env.NOTATION_DATABASE_PATH ?? filePaths.database();
-}
-
-function stateToken(value: unknown) {
-  if (typeof value !== "string" || !value.trim()) {
-    throw new Error("The state token must be a non-empty string");
-  }
-
-  return value;
 }
 
 export type NodeDurableRuntimeOptions = {

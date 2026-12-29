@@ -102,6 +102,21 @@ it("checks and deploys the packaged runtime and inherits its token across upgrad
   expect(await cloud.accepts(cloud.rotate.candidate)).toBe(false);
 });
 
+it("rejects a multiline token before creating a store", async () => {
+  const cloud = fakeWorkers();
+  cloud.failure = "reject version";
+  vi.stubEnv("CANDIDATE", "synthetic-first\nsynthetic-second");
+  const token = declareDetached(candidate).credentials.value;
+  await expect(
+    NodeDurableRuntime.deployStore(
+      { app, stage: "prod" },
+      stateStore({ name, token }),
+      "state deploy",
+    ),
+  ).rejects.toThrow("single line");
+  expect(writes()).toEqual([]);
+});
+
 it("rejects a different workers.dev origin before writing", async () => {
   const cloud = fakeWorkers();
   await install(cloud.install.candidate);
