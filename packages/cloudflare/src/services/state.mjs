@@ -164,6 +164,16 @@ export class State extends RuntimeObject() {
     const before = expected.state.holder;
     const after = nextState.holder;
     if (!after) return;
+    // Older workflows finish with a no-op update when a new run has
+    // taken over. That step must leave the new lease's expiry alone.
+    if (
+      stepId &&
+      stepId.executionId !== after.executionId &&
+      after.executionId === before?.executionId &&
+      after.expiresAt === before.expiresAt
+    ) {
+      return;
+    }
     if (after.executionId !== before?.executionId) {
       if (after.executionId !== stepId?.executionId) {
         throw new Error(

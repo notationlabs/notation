@@ -418,8 +418,9 @@ async function assertChecksLock(url: string, locked: string, token: string) {
     status(url),
     status(locked),
   ]).catch(() => []);
-  // A store answers 426 to a request that should have been a WebSocket.
-  if (plain !== 426 || checked === 204) return;
+  // An old store rejects the extra path segment (400) or asks for a
+  // WebSocket on both paths (426). A temporary failure proves neither.
+  if (plain !== 426 || (checked !== 400 && checked !== 426)) return;
   throw new Error(
     "The state store is too old for this version of Notation. Update @notation/cloudflare, let the active deploys finish, and run notation state deploy.",
   );

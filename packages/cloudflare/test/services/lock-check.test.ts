@@ -143,3 +143,29 @@ it("times the lease with its own clock", async () => {
   expect(left).toBeGreaterThan(50_000);
   expect(left).toBeLessThanOrEqual(60_000);
 });
+
+it("does not renew the new holder when the previous workflow finishes", async () => {
+  await lock("a");
+  await unlock();
+  await lock("b");
+  const hold = runtime.stores.store(deploymentHoldStore, deployment);
+  const first = await hold.get();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  // Older engines submit this update even when the holder has changed.
+  await runtime.stores.updateStore({
+    definition: deploymentHoldStore,
+    id: deployment,
+    ...step("a", "notation:hold:release"),
+    updater: (draft) => {
+      if (
+        typeof draft.holder === "object" &&
+        draft.holder?.executionId === "a"
+      ) {
+        draft.holder = null;
+      }
+    },
+  });
+
+  expect((await hold.get()).state).toEqual(first.state);
+});

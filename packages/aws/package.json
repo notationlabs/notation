@@ -50,6 +50,7 @@
     "@aws-sdk/client-iam": "^3.1164.0",
     "@aws-sdk/client-lambda": "^3.1164.0",
     "@notation/reconciler": "workspace:*",
-    "@notation/state": "workspace:*"
+    "@notation/state": "workspace:*",
+    "@smithy/node-http-handler": "^4.14.2"
   }
 }

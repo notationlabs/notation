@@ -113,36 +113,71 @@ describe("NodeDurableRuntime", () => {
     }
   });
 
-  it("refuses a store that doesn't check the lock", async () => {
-    const connect = vi
-      .spyOn(remote, "connectRemoteRuntime")
-      .mockRejectedValue(new Error("refused"));
-    // An older coordinator has no path with a second part.
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (url) =>
-        String(url).endsWith("/locked")
-          ? new Response(null, { status: 400 })
-          : new Response(null, { status: 426 }),
-      );
-    try {
-      await expect(
-        NodeDurableRuntime.open({
-          deployment: {
-            ...testDeployment("prod"),
-            state: {
-              url: "https://state.example.com",
-              token: readOnlyToken("test-coordinator-token"),
-            },
-          },
-        }),
-      ).rejects.toThrow(/state store is too old.*notation state deploy/);
-      expect(connect).toHaveBeenCalledOnce();
-    } finally {
-      fetch.mockRestore();
-      connect.mockRestore();
-    }
-  });
+  const remoteDeployment = {
+    ...testDeployment("prod"),
+    state: {
+      url: "https://state.example.com",
+      token: readOnlyToken("test-coordinator-token"),
+    },
+  };
+
+  function probe(lockedStatus: number) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const status = String(url).endsWith("/locked") ? lockedStatus : 426;
+      return new Response(null, { status });
+    });
+  }
+
+  it.each([400, 426])(
+    "refuses an old store that answers %i on the locked path",
+    async (status) => {
+      const connect = vi
+        .spyOn(remote, "connectRemoteRuntime")
+        .mockRejectedValue(new Error("refused"));
+      const fetch = probe(status);
+      try {
+        await expect(
+          NodeDurableRuntime.open({ deployment: remoteDeployment }),
+        ).rejects.toThrow(/state store is too old.*notation state deploy/);
+        expect(connect).toHaveBeenCalledOnce();
+      } finally {
+        fetch.mockRestore();
+        connect.mockRestore();
+      }
+    },
+  );
+
+  it.each([503, 429])(
+    "retries the locked handshake when the version probe returns %i",
+    async (status) => {
+      const database = createSqliteDb({ path: ":memory:" });
+      const store = Object.assign(new SqliteRuntime(database), {
+        wakes: { subscribe: () => () => {} },
+        readStepRecords: async () => new Map(),
+        closed: Promise.resolve(undefined),
+        close: () => database.close(),
+      });
+      const connect = vi
+        .spyOn(remote, "connectRemoteRuntime")
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValueOnce(store);
+      const fetch = probe(status);
+      try {
+        const runtime = await NodeDurableRuntime.open({
+          deployment: remoteDeployment,
+        });
+        expect(runtime.storeClient).toBe(store.stores);
+        expect(connect.mock.calls.map(([options]) => options.url)).toEqual([
+          "https://state.example.com/test%3Aprod/locked",
+          "https://state.example.com/test%3Aprod/locked",
+        ]);
+      } finally {
+        fetch.mockRestore();
+        connect.mockRestore();
+        database.close();
+      }
+    },
+  );
 
   it("stays resident across a provider delay and resumes the execution", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "notation-runtime-"));
