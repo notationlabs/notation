@@ -69,6 +69,7 @@ describe("the lock", () => {
     expect(one).toEqual({
       lock: expect.stringMatching(/^blood:one:/),
       records: [],
+      target: "null",
     });
     expect(await ask({ op: "lock", run: "two" })).toEqual({ refused: "busy" });
     expect(await ask({ op: "unlock", lock: one.lock })).toEqual({});
@@ -95,6 +96,7 @@ describe("the lock", () => {
     expect(await write(first, 2, 3)).toEqual({ refused: "lost" });
     expect(await ask({ op: "records" })).toEqual({
       records: [{ id: "db", version: 2, state: state(2) }],
+      target: "null",
     });
   });
 
@@ -113,7 +115,10 @@ describe("a write", () => {
   it("needs the lock", async () => {
     expect(await write("blood:one:x", 0, 1)).toEqual({ refused: "lost" });
     expect(await write("", 0, 1)).toEqual({ refused: "lost" });
-    expect(await ask({ op: "records" })).toEqual({ records: [] });
+    expect(await ask({ op: "records" })).toEqual({
+      records: [],
+      target: "null",
+    });
   });
 
   it("gives the same result when it is repeated, and is refused when it is late", async () => {
@@ -128,6 +133,7 @@ describe("a write", () => {
     expect(await write(held, 0, 1)).toEqual({ refused: "changed" });
     expect(await ask({ op: "records" })).toEqual({
       records: [{ id: "db", version: 3, state: "null" }],
+      target: "null",
     });
   });
 
@@ -139,6 +145,23 @@ describe("a write", () => {
     );
     expect(await backend.values()).toHaveLength(1);
   });
+});
+
+it("keeps the AWS target that a run with the lock saves", async () => {
+  const backend = new DurableStateBackend((await connect()).stores, deployment);
+  const west = { accountId: "111111111111", region: "eu-west-2" };
+  const target = JSON.stringify({ aws: west });
+  const refused = { op: "target", lock: "blood:one:x", state: target };
+  expect(await ask(refused)).toEqual({ refused: "lost" });
+  // This read adds the row, which a CLI has to read as no target.
+  expect(await backend.awsTarget()).toBeUndefined();
+  expect((await ask({ op: "records" })).target).toBe('{"aws":null}');
+
+  expect(
+    await ask({ op: "target", lock: await lock(), state: target }),
+  ).toEqual({});
+  expect(await backend.awsTarget()).toEqual(west);
+  expect((await ask({ op: "records" })).target).toBe(target);
 });
 
 it("takes turns with the writes of a WebSocket", async () => {

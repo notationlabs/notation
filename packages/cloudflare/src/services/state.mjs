@@ -5,12 +5,14 @@ import { durableValueCodec } from "@notation/durable/runtime";
 const RECORDS = "notation/resource-state";
 const LOCK = "notation/deployment-hold";
 const ROTATIONS = "notation/deployment-applied";
+const TARGET = "notation/deployment-target";
 
 /** Whether a store has the state that a read creates it with. */
 const INITIAL = {
   [RECORDS]: (state) => state === null,
   [LOCK]: (state) => state.holder === null,
   [ROTATIONS]: (state) => state.executionId === null,
+  [TARGET]: (state) => state.aws === null,
 };
 
 const WRITES = [
@@ -61,16 +63,28 @@ export class State extends RuntimeObject() {
   }
 
   #run(op, deployment, params) {
-    if (op === "records") return { records: this.#records(deployment) };
+    if (op === "records") return this.#contents(deployment);
     if (op === "lock") return this.#lock(deployment, params.run);
-    if (!["write", "remove", "renew", "unlock"].includes(op)) {
+    if (!["write", "remove", "target", "renew", "unlock"].includes(op)) {
       throw new Refusal("unknown");
     }
     if (!this.#hasLock(params.lock)) throw new Refusal("lost");
     if (op === "write") this.#write(deployment, params);
     if (op === "remove") this.#write(deployment, { ...params, state: "null" });
+    if (op === "target") this.#put(TARGET, deployment, params.state);
     this.#setHolder(deployment, op === "unlock" ? null : params.lock);
     return {};
+  }
+
+  /** A CLI asks for an upgrade when a store that it needs is left out. */
+  #contents(deployment) {
+    const [target] = this.ctx.storage.sql
+      .exec("SELECT state FROM stores WHERE store_name = ?", TARGET)
+      .toArray();
+    return {
+      records: this.#records(deployment),
+      target: target?.state ?? "null",
+    };
   }
 
   #records(deployment) {
@@ -102,7 +116,7 @@ export class State extends RuntimeObject() {
     }
     const lock = repeated ? holder.executionId : mine + crypto.randomUUID();
     this.#setHolder(deployment, lock);
-    return { lock, records: this.#records(deployment) };
+    return { lock, ...this.#contents(deployment) };
   }
 
   #write(deployment, { id, expected, state }) {
@@ -154,6 +168,8 @@ export class State extends RuntimeObject() {
     } else if (method === "commitStoreMutation" && name === ROTATIONS) {
       // This write has no step.
       if (this.#hasLock(change.nextState.executionId)) return;
+    } else if (method === "commitStoreMutation" && name === TARGET) {
+      if (this.#hasLock(change.stepId?.executionId)) return;
     } else if (method !== "deleteStore" && name === RECORDS) {
       // A v0.40.0 Blood deploy can have taken the lock before the upgrade.
       // Its writes carry no execution ID, even when it still owns the lock.

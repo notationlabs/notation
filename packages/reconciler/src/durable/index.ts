@@ -177,6 +177,7 @@
  *
  *   notation/resource-state    one record per live resource
  *   notation/deployment-hold   one hold per deployment
+ *   notation/deployment-target the AWS account and region of a deployment
  */
 import "./errors";
 export { deploy } from "./deploy";
@@ -191,7 +192,11 @@ export {
   type DeploymentHoldLease,
 } from "./deployment-hold";
 export { DurableStateBackend } from "./state-backend";
-export { deploymentHoldStore, resourceStateStore } from "./stores";
+export {
+  deploymentHoldStore,
+  deploymentTargetStore,
+  resourceStateStore,
+} from "./stores";
 export {
   type DurableDeployOptions,
   type DurableWorkflowOptions,

@@ -4,6 +4,7 @@ import {
 } from "@notation/durable/remote";
 import {
   deploymentHoldStore,
+  deploymentTargetStore,
   DurableStateBackend,
   resourceStateStore,
 } from "@notation/reconciler/durable";
@@ -118,6 +119,23 @@ it("refuses the rotations of an execution without the lock", async () => {
     InfrastructureError,
   );
   expect(await state.appliedRotations("b")).toEqual({ token: 2 });
+});
+
+it("refuses the AWS target of an execution without the lock", async () => {
+  const aws = { accountId: "111111111111", region: "eu-west-2" };
+  const save = (options: object) =>
+    runtime.stores.updateStore({
+      definition: deploymentTargetStore,
+      id: deployment,
+      updater: () => ({ aws }),
+      ...options,
+    });
+  await lock("a");
+  await expect(save({})).rejects.toThrow(InfrastructureError);
+  await expect(save(step("b", "save"))).rejects.toThrow(InfrastructureError);
+  await save(step("a", "save"));
+  const state = new DurableStateBackend(runtime.stores, deployment);
+  expect(await state.awsTarget()).toEqual(aws);
 });
 
 it("refuses a lock without a step, as released Blood takes it", async () => {

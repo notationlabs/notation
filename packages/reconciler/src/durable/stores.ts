@@ -140,6 +140,18 @@ export const appliedStore = defineStore(
   { initial: () => ({ executionId: null, rotations: {} }) },
 );
 
+/**
+ * The AWS account and region of the last deploy. It says where a record is
+ * that doesn't say it itself. See `checkAwsTarget`.
+ */
+export const deploymentTargetStore = defineStore(
+  "notation/deployment-target",
+  v.object({
+    aws: v.nullable(v.object({ accountId: v.string(), region: v.string() })),
+  }),
+  { initial: () => ({ aws: null }) },
+);
+
 // The schema validates exactly the record operations persist; drift between
 // the two is a type error here. `dependsOn` is optional in the schema only,
 // because a record written before edges were recorded has none.

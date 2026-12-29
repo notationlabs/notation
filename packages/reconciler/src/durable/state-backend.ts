@@ -1,6 +1,8 @@
 import type { StateNode } from "@notation/state";
+import type { AwsTarget } from "../aws-target";
 import {
   appliedStore,
+  deploymentTargetStore,
   resourceStateStore,
   toStateNode,
   type ResourceSnapshot,
@@ -50,6 +52,13 @@ export class DurableStateBackend {
         .map((id) => this.#read(id)),
     );
     return snapshots.map(toStateNode).filter((node) => node !== undefined);
+  }
+
+  async awsTarget(): Promise<AwsTarget | undefined> {
+    const { state } = await this.#client
+      .store(deploymentTargetStore, this.deploymentId)
+      .get();
+    return state.aws ?? undefined;
   }
 
   /**
