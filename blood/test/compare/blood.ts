@@ -11,23 +11,27 @@ import type { createRuntime } from "../../../packages/reconciler/test/helpers/in
 import type { defineWorld } from "../../../packages/reconciler/test/helpers/fake-cloud";
 import { manifest, type Item, types, typeOf } from "./cases";
 
-const kinds = Object.fromEntries(
-  Object.entries(types).map(([name, type]) => [
-    typeOf(name),
-    {
-      primary: "name",
-      createFirst: type.assigned === "opaque",
-      fixed: ["path", "keys", "outputKeys"],
-      stable: type.assigned ? ["name", "serial"] : ["serial"],
-      finds: type.assigned === "searchable",
-      changing: ["revision"],
-      required: ["serial", "revision"],
-      updatable: ["rid", "value", "links", "outputLinks", "secrets"],
-      names: type.createFirst ? [{ param: "name", max: 64 }] : [],
-      blocks: type.blocks.map(typeOf),
-    },
-  ]),
-);
+function kinds(world: Deployment["world"]) {
+  return Object.fromEntries(
+    Object.entries(types).map(([name, type]) => [
+      typeOf(name),
+      {
+        sensitive: { secrets: [] },
+        schemaFields: Object.keys(world.registry.get(typeOf(name))!.schema),
+        primary: "name",
+        createFirst: type.assigned === "opaque",
+        fixed: ["path", "keys", "outputKeys"],
+        stable: type.assigned ? ["name", "serial"] : ["serial"],
+        finds: type.assigned === "searchable",
+        changing: ["revision"],
+        required: ["serial", "revision"],
+        updatable: ["rid", "value", "links", "outputLinks", "secrets"],
+        names: type.createFirst ? [{ param: "name", max: 64 }] : [],
+        blocks: type.blocks.map(typeOf),
+      },
+    ]),
+  );
+}
 
 type Message =
   | { op: "done"; nodes: PlanNode[]; error: string }
@@ -56,7 +60,7 @@ async function answer(
   const { stores, state } = runtime;
   switch (message.op) {
     case "register":
-      return { kinds };
+      return { kinds: kinds(world) };
     case "records":
       return state.values();
     case "write":

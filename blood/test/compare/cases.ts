@@ -377,7 +377,7 @@ export function rewrite(app: Item[], target: string, renamed?: string): Item[] {
     }));
 }
 
-export const typeOf = (type: string) => "test/apply-graph/" + type;
+export const typeOf = (type: string) => `test/apply-graph/${type}` as const;
 
 export function declaration(
   item: Item,
