@@ -2,6 +2,7 @@ import { match } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   globSync,
@@ -10,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { TestProject } from "vitest/node";
 
 declare module "vitest" {
@@ -149,7 +150,13 @@ export default function setup(project: TestProject): void {
     );
     return;
   }
-  project.provide("notation", install());
+  const notation = install();
+  project.provide("notation", notation);
+  // The CLI with the test clock also reads the coordinator beside its binary.
+  copyFileSync(
+    join(dirname(notation), "notation-coordinator.mjs"),
+    join(out, "notation-coordinator.mjs"),
+  );
   project.provide(
     "clockCli",
     build("clock_cli.main", "clock", [
