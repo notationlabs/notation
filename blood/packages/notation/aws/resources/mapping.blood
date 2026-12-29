@@ -27,7 +27,11 @@ pub fn find(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.a
     let marker = ""
     let found: Map<str, std.json.Value> = Map.new()
     while true {
-        let page = notation.aws.function.lambda("GET", "$API?$query$marker", Map.new())?
+        // Only a complete list can establish that no live mapping exists.
+        let page = notation.aws.function.lambda("GET", "$API?$query$marker", Map.new()) catch {
+            notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+            _ => ?,
+        }
         for mapping in notation.items(notation.at(page, "EventSourceMappings")) {
             if notation.at(mapping, "State").as_str() == .Some("Deleting") {
                 continue

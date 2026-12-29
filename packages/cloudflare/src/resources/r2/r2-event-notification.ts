@@ -8,6 +8,7 @@ import type {
 } from "@notation/blueprints-cloudflare/r2";
 import { values } from "@notation/blueprints-cloudflare/r2/event-notification";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { cloudflare, CloudflareApiError, segment } from "src/api/client";
 import { r2 } from "src/api/r2";
 import { Queue } from "src/resources/queues/queue";
 import { bucketLagError } from "./bucket-lag";
@@ -256,16 +257,23 @@ async function addRules(
   mapError: typeof mapToStandardError,
 ): Promise<void> {
   try {
-    await r2.addEventNotificationRules({
-      ...keyRequest(key),
-      rules: rules.map(toApiRule),
-    });
+    // A retry must check which rules are still missing.
+    const { AccountId, BucketName, QueueId, Jurisdiction } = key;
+    await cloudflare(
+      "PUT",
+      `/accounts/${segment(AccountId)}/event_notifications/r2/${segment(BucketName)}/configuration/queues/${segment(QueueId)}`,
+      { rules: rules.map(toApiRule) },
+      { "cf-r2-jurisdiction": Jurisdiction },
+    );
   } catch (error) {
-    const known = matchError(error, r2.addEventNotificationRules);
-    // 10085: the bucket doesn't exist. The other not found error is about the
-    // queue.
-    if (known?.code === "10085") throw bucketLagError(key.BucketName, error);
-    throw mapError(error, { known });
+    if (
+      error instanceof CloudflareApiError &&
+      error.status === 400 &&
+      error.hasCode(10085)
+    ) {
+      throw bucketLagError(key.BucketName, error);
+    }
+    throw mapError(error);
   }
 }
 

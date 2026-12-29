@@ -94,12 +94,22 @@ priv fn is_there(
         let page = notation.cloudflare.ask_page(notation.cloudflare.Call {
             path: "$keys?prefix=${notation.cloudflare.percent(key)}$next",
         })?
-        for item in notation.items(notation.at(page, "result")) {
+        // PUT overwrites an existing key. Only a complete list can show that the key is free.
+        let listed = notation.at(page, "result")
+        if !listed.is_array() {
+            fail notation.cloudflare.Failure { code: "", fault: .Refused("Cloudflare did not return a KV key list") }
+        }
+        for item in notation.items(listed) {
             if notation.at(item, "name").as_str() == .Some(key.clone()) {
                 return true
             }
         }
-        cursor = notation.at(page, "result_info.cursor").as_str() ?? ""
+        let info = notation.at(page, "result_info")
+        let next = notation.at(info, "cursor")
+        if !info.is_object() || (!next.is_null() && next.as_str().is_none()) {
+            fail notation.cloudflare.Failure { code: "", fault: .Refused("Cloudflare did not return valid KV pagination information") }
+        }
+        cursor = next.as_str() ?? ""
         if cursor.is_empty() {
             break
         }
@@ -107,16 +117,13 @@ priv fn is_there(
     false
 }
 
-priv fn put(
-    path: str,
-    text: str,
-) needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
-    let _ = notation.cloudflare.ask(notation.cloudflare.Call {
+priv fn put(path: str, text: str) -> notation.cloudflare.Call {
+    notation.cloudflare.Call {
         method: "PUT",
         path: path.clone(),
         body: text.clone(),
         field: .Some(.File("value")),
-    })?
+    }
 }
 
 priv fn stored(path: str) -> str needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
@@ -148,25 +155,6 @@ priv fn confirm(
     fail .Unknown("Key '${i.text("Key")}' in KV namespace '${i.text("NamespaceId")}' does not return the written value. Stop any other writer to this key and retry after the change has propagated.")
 }
 
-/// Writes a key that isn't there. Returns whether it was there.
-priv fn put_new(
-    i: notation.Instance,
-    path: str,
-    keys: str,
-    text: str,
-) -> bool needs { notation.cloudflare.Client } fails { notation.cloudflare.Failure } {
-    let there = is_there(keys, i.text("Key")) catch {
-        // Nothing is written yet. A lost answer to the check must not make the
-        // engine take over a key that someone else wrote.
-        notation.cloudflare.Failure { fault, code } => fail notation.cloudflare.Failure { fault: .Refused(fault.message()), code },
-    }
-    if there {
-        return true
-    }
-    put(path, text)?
-    false
-}
-
 /// Refuses a key that is there already, and doesn't overwrite it.
 pub fn create(
     form: Form,
@@ -175,20 +163,30 @@ pub fn create(
     let text = encoded(form, i)?
     let path = path(i)?
     let keys = "${namespace_path(i)?}/keys"
-    for _ in 0..CHECKS {
-        match (try put_new(i, path, keys, text)) {
-            .Ok(true) => fail .Refused("The KV namespace ${i.text("NamespaceId")} already has the key \"${i.text("Key")}\". Give ${i.id} another key, or delete the existing key and deploy again. If a previous deploy failed partway, the key may be the one it wrote, so check it before you delete it."),
-            .Ok(false) => {
-                confirm(i, text)?
-                return Map.new()
+    let request = put(path, text)
+    for attempt in 0..CHECKS {
+        let retry = attempt + 1 < CHECKS
+        let there = is_there(keys, i.text("Key")) catch {
+            notation.cloudflare.Failure { code, .. } if code == NAMESPACE_NOT_FOUND => {
+                notation.cloudflare.Client.wait(PAUSE)
+                continue
             },
-            .Err(failure) => {
-                if failure.code != NAMESPACE_NOT_FOUND {
-                    fail failure.fault.clone()
-                }
-            },
+            notation.cloudflare.Failure { fault, .. } => fail .Refused(fault.message()),
         }
-        notation.cloudflare.Client.wait(PAUSE)
+        if there {
+            fail .Refused("The KV namespace ${i.text("NamespaceId")} already has the key \"${i.text("Key")}\". Give ${i.id} another key, or delete the existing key and deploy again. If a previous deploy failed partway, the key may be the one it wrote, so check it before you delete it.")
+        }
+        let written = notation.cloudflare.once(request, retry) catch {
+            notation.cloudflare.Failure { code, .. } if code == NAMESPACE_NOT_FOUND => {
+                notation.cloudflare.Client.wait(PAUSE)
+                continue
+            },
+            notation.cloudflare.Failure { fault, .. } => fail fault,
+        }
+        if written.is_some() {
+            confirm(i, text)?
+            return Map.new()
+        }
     }
     fail .Refused("Cloudflare doesn't find the KV namespace ${i.text("NamespaceId")}. It may have been deleted outside Notation.")
 }
@@ -238,9 +236,7 @@ pub fn update(
     }
     let text = encoded(form, i)?
     let path = path(i)?
-    put(path, text) catch {
-        notation.cloudflare.Failure { fault, .. } => fail fault,
-    }
+    let _ = notation.cloudflare.api(put(path, text))?
     confirm(i, text)?
 }
 

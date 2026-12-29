@@ -422,6 +422,10 @@ async function getQueueUrl(QueueName: string): Promise<string | undefined> {
   const sqs = sqsClient();
   try {
     const { QueueUrl } = await sqs.getQueueUrl({ QueueName });
+    // Only a missing-queue error proves the name is free.
+    if (!QueueUrl) {
+      throw new Error("SQS returned no QueueUrl for " + QueueName);
+    }
     return QueueUrl;
   } catch (error) {
     // GetQueueUrl also answers QueueDoesNotExist for a queue that the caller

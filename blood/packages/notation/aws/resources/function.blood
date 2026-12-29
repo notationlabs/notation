@@ -138,7 +138,11 @@ pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.a
             names.push("SigningJobArn")
             names.push("SigningProfileVersionArn")
             let out = notation.pick(notation.members(config), names)
-            let signing = lambda("GET", "$SIGNING/$name/code-signing-config", Map.new())?
+            // GetFunction succeeded. A missing signing configuration cannot establish that the function is gone.
+            let signing = lambda("GET", "$SIGNING/$name/code-signing-config", Map.new()) catch {
+                notation.Fault.NotFound(reason) => fail .Refused(reason.clone()),
+                _ => ?,
+            }
             if signing.get_view("CodeSigningConfigArn").is_some() {
                 out.insert("CodeSigningConfigArn", notation.at(signing, "CodeSigningConfigArn"))
             }

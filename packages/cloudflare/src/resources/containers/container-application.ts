@@ -234,6 +234,7 @@ export const ContainerApplication = containerApplicationSchema
         namespaceId &&
         (await listApplicationsNamed(params.AccountId, params.Name)).find(
           (application) =>
+            application.name === params.Name &&
             application.durable_objects?.namespace_id === namespaceId,
         );
       if (!application) {

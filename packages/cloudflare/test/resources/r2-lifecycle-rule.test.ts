@@ -279,6 +279,29 @@ describe("R2LifecycleRule", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("keeps a rule added while a lifecycle PUT was throttled", async () => {
+    const limited = fail(429, 971);
+    limited.headers.set("retry-after", "0");
+    mockResponses([
+      ok({ rules: [] }),
+      limited,
+      ok({ rules: [defaultRule] }),
+      ok(),
+    ]);
+
+    await expect(rule.create(params)).rejects.toBeInstanceOf(
+      ResourceOperationPendingError,
+    );
+    await rule.create(params);
+    expect(calls.map(({ method }) => method)).toEqual([
+      "GET",
+      "PUT",
+      "GET",
+      "PUT",
+    ]);
+    expect(calls[3]!.body.rules).toEqual([defaultRule, apiRule]);
+  });
+
   it("reports a create whose PUT got a server error as unknown", async () => {
     mockResponses([ok({ rules: [] }), fail(500, 10001, "internal")]);
 

@@ -2,10 +2,10 @@ import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type { GetManagedDomainOutput } from "@notation/blueprints-cloudflare/r2";
-import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { mapToStandardError } from "src/api/errors";
 import { r2 } from "src/api/r2";
 import { bucketLagError } from "./bucket-lag";
-import { bucketRequest } from "./bucket-request";
+import { bucketRequest, putBucketSetting } from "./bucket-request";
 import { jurisdictionSchema, type Jurisdiction } from "./jurisdiction";
 import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
@@ -130,15 +130,12 @@ export const R2PublicAccess = r2PublicAccessSchema
           setTimeout(resolve, STALE_READ_RETRY_MS),
         );
       }
-      try {
-        await r2.putManagedDomain({ ...bucketRequest(params), enabled: true });
-      } catch (error) {
-        const known = matchError(error, r2.putManagedDomain);
-        if (known?.kind === "not found") {
-          throw bucketLagError(BucketName, error);
-        }
-        throw mapToStandardCreateError(error, { known });
-      }
+      await putBucketSetting(
+        params,
+        "domains/managed",
+        { enabled: true },
+        "create",
+      );
     },
 
     read: async (key) => {
