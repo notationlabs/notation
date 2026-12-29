@@ -145,17 +145,18 @@ it("takes turns with the writes of a WebSocket", async () => {
   const runtime = await connect();
   const held = await lock();
   // Each update reads the row and then changes it if it is still the same.
+  // Losers try again, so the time grows with the square of the number.
   const hold = runtime.stores.store(deploymentHoldStore, deployment);
-  const updates = Array.from({ length: 40 }, () => hold.update(() => {}));
-  const writes = Array.from({ length: 40 }, (_, i) =>
+  const updates = Array.from({ length: 10 }, () => hold.update(() => {}));
+  const writes = Array.from({ length: 10 }, (_, i) =>
     ask({ op: "write", lock: held, id: `r${i}`, expected: 0, state: state(i) }),
   );
   await Promise.all(updates);
   expect(await Promise.all(writes)).toEqual(writes.map(() => ({})));
   const { records } = await ask({ op: "records" });
-  expect(records).toHaveLength(40);
+  expect(records).toHaveLength(10);
   // Each change of the lock added one to its version.
-  expect((await hold.get()).version).toBe(1 + 40 + 40);
+  expect((await hold.get()).version).toBe(1 + 10 + 10);
 }, 30_000);
 
 it("refuses a wrong token, path or operation", async () => {
