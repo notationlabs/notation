@@ -155,6 +155,7 @@ pub struct Serving {
     pub id: str = ""
     pub current: bool = false
     pub namespaces: Map<str, str> = Map.new()
+    pub bindings: Map<str, std.json.Value> = Map.new()
     pub inherit: Set<str> = Set.new()
 }
 
@@ -184,5 +185,5 @@ priv fn compare(
         && flags(version.get("compatibility_flags") ?? .Null) == flags(notation.cloudflare.param(i, "CompatibilityFlags"))
         && notation.same(notation.value(live.plain), notation.value(wanted.plain))
         && inherit.len() == secrets.hashes.len()
-    Serving { id: field(version, "id"), current, namespaces: live.namespaces.clone(), inherit }
+    Serving { id: field(version, "id"), current, namespaces: live.namespaces.clone(), bindings: live.plain.clone(), inherit }
 }

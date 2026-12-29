@@ -19,7 +19,7 @@ On a first live deploy with a [managed shared state store](../core/state.md#remo
 Connect to state store orders-state or create it if missing? [y/N]
 ```
 
-Commit the URL written to `main.blood` so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
+Add the printed URL to `SharedState` in `main.blood` and commit it so later commands connect directly. App deploys never upgrade an existing store Worker – run [`notation state deploy --live`](./state-deploy.md) to upgrade the store runtime.
 
 Deploy builds function artifacts, acquires an exclusive hold on `<app>:<stage>`, and prints progress lines for each resource:
 
@@ -33,7 +33,7 @@ Deploying orders-app:prod
 ✓ create lambda:create-order aws/lambda/LambdaFunction
 ```
 
-For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds while cloud calls run. For shared state, the companion `@notation/cli` client maintains the lease over WebSocket.
+For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds while cloud calls run. For shared state, Blood sends requests with `curl`. The coordinator checks the lock on every write and renews the lease.
 
 **Deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
 

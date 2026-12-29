@@ -59,7 +59,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 | `default_stage` | Stage used when `--stage` is omitted |
 | `stateless` | Uses stateless provider drivers with no deployment store |
 | `state` | Optional `notation.SharedState` for shared deployments |
-| `typescript_cli` | Path to the `@notation/cli` executable for dashboard and state access |
+| `typescript_cli` | Path to the `@notation/cli` executable for the dashboard, JavaScript builds and installed TypeScript classes |
 
 `name` is required. Leaving `default_stage` empty makes `--stage` required on every CLI invocation. `stateless` defaults to `false`, `state` defaults to `.None` (local SQLite for live deploys), and `typescript_cli` defaults to `"node_modules/.bin/notation"`.
 
