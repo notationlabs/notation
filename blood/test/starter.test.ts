@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { changes } from "./helpers/checks";
+import { nativePath } from "./helpers/native";
 import type { Result } from "./helpers/project";
 
 const root = join(import.meta.dirname, "../..");
@@ -70,6 +71,7 @@ beforeAll(async () => {
   env.PATH = `${join(home, "bin")}:${process.env.PATH}`;
   const installed = await run("sh", [join(root, "blood/install.sh")], dir);
   expect(installed.code, installed.stderr).toBe(0);
+  env.PATH = `${join(home, "bin")}:${await nativePath(dir)}`;
   created = await run("notation", ["new", "todos"], dir);
 }, 600_000);
 
