@@ -30,10 +30,14 @@ export class Account {
     );
     if (response.status === 404 && !body) return undefined;
     if (response.status === 204) return null;
-    const envelope = await response.json();
+    const envelope = (await response.json()) as {
+      success: boolean;
+      errors?: { code: number }[];
+      result: any;
+    };
     if (!response.ok || !envelope.success) {
       throw new Error(
-        `${method} ${path} failed (HTTP ${response.status}, codes ${envelope.errors?.map((e: { code: number }) => e.code)})`,
+        `${method} ${path} failed (HTTP ${response.status}, codes ${envelope.errors?.map((e) => e.code)})`,
       );
     }
     return envelope.result;
