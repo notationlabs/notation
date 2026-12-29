@@ -23,7 +23,9 @@ const edits: [string, string][] = [
 function meaning(records: StateRecord[]): unknown[] {
   const text = JSON.stringify(records, (name, value) => {
     if (name === "lastOperationAt" || value?.$type === "undefined") return;
-    if (name === "needsRead" && value === false) return;
+    if ((name === "needsRead" || name === "pendingDelete") && value === false) {
+      return;
+    }
     return typeof value === "string"
       ? value.replace(/(--dev--\w+)-[0-9a-f]{8}/, "$1")
       : value;
