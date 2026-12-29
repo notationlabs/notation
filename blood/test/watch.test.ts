@@ -37,10 +37,15 @@ describe.concurrent("watch", () => {
     await using project = await Project.create();
     await using watch = await watching(project);
     await deployed(project, 30);
+    await project.write("app.txt", "visibility=45");
     await project.write("app.txt", "visibility=60");
     await deployed(project, 60);
     watch.signal("SIGINT");
-    expect((await watch.done).code).toBe(130);
+    const { code, stderr } = await watch.done;
+    expect(code).toBe(130);
+    expect(stderr.match(/Building infrastructure for inventory/g)).toHaveLength(
+      2,
+    );
     expect(project.holder()).toBeNull();
     await expectSettled(project, "visibility=60");
   });

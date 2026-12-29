@@ -514,6 +514,10 @@ priv fn Request.build_mode(request: Request) -> BuildMode {
 priv fn blood_declarations(request: Request) -> notation.Manifest needs {
     FrontEnd, Progress, std.sys.Process, std.sys.Fs, std.sys.Env
 } fails { EngineError, CliError } {
+    let report = request.command is .Watch || (request.pretty && request.command is .Plan | .Deploy)
+    if report && !request.reuse && notation.host.package_name() is .Some(package) {
+        Progress.building("infrastructure for $package")
+    }
     let wanted = declared()?
     resolve_worker_bindings(mut wanted)?
     let cli = wanted.typescript_cli

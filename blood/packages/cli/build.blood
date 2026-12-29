@@ -74,6 +74,8 @@ priv fn clear_sources() needs { std.sys.Fs, Progress } {
 pub fn build_functions(
     wanted: notation.Manifest,
 ) needs { std.sys.Process, std.sys.Fs, Progress } fails { EngineError } {
+    // The next infrastructure build must see the same workspace members as
+    // the first. Leaving wrappers here invalidates Blood's build of the app.
     defer clear_sources()
     let workers: Set<str> = Set.new()
     for function in wanted.functions {
@@ -111,7 +113,9 @@ Package {
         Progress.building(function.id)
         let folder = "$BUILD_DIR/${function.id}"
         let program = "$folder/bootstrap"
-        command("mkdir", ["-p", folder.clone()])?
+        std.sys.Fs.make_dir_all(folder) catch {
+            std.sys.IoError { .. } => fail EngineError { message: "could not create $folder" },
+        }
         command("env", [
             "BLOOD_CC=${here.trim()}/$BUILD_DIR/linux-cc",
             "blood", "build", "$name.${module(function)}.main",

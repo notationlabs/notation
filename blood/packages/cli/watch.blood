@@ -68,7 +68,7 @@ priv fn watch_app(request: Request) needs {
 } fails { CliError, EngineError } {
     let watcher = watch.Watch.open(watch.Config {
         ignore: [".*", "node_modules", "dist", "*.zip"],
-        coalesce_ms: 200,
+        coalesce_ms: 50,
         gitignore: true,
     }) catch { std.sys.IoError { .. } => fail .Failed("Could not open a file watcher") }
     defer (move watcher).close()

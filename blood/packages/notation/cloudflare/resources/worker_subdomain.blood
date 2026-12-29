@@ -62,13 +62,24 @@ pub fn origin(i: notation.Instance) -> str needs { notation.cloudflare.Client } 
     "https://$name.$subdomain.workers.dev"
 }
 
-pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client } fails { notation.Fault } {
+pub fn read(i: notation.Instance) -> Map<str, std.json.Value> needs { notation.cloudflare.Client, std.tasks.Tasks } fails { notation.Fault } {
     let name = i.text("ScriptName")
-    let worker = notation.cloudflare.api(notation.cloudflare.Call { path: path(i)? })?
+    let request = notation.cloudflare.Call { path: path(i)? }
+    let (settings, address) = all {
+        try notation.cloudflare.api(request),
+        try origin(i),
+    }
+    let worker = match settings {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
+    }
     if !enabled(worker) {
         fail .NotFound("Worker '$name' is disabled on workers.dev. Check the route settings and enable it before connecting.")
     }
-    let url = origin(i)?
+    let url = match address {
+        .Ok(value) => value,
+        .Err(fault) => fail fault,
+    }
     let out = notation.cloudflare.key_of(i, ["AccountId", "ScriptName"])
     out.insert("Url", notation.value(url))
     if i.params.contains("PreviewsEnabled") {
