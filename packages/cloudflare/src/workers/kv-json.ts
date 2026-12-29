@@ -25,7 +25,7 @@ export class KVJsonError extends Error {
 /**
  * Reads the JSON document in `key`, such as one from `kvJson()`, validates it
  * with `schema`, and returns the schema's output. Returns `undefined` when
- * the namespace has no such key, which can happen for about 60 seconds after
+ * the namespace has no such key, which can happen for 60 seconds or more after
  * the first deploy writes it. Throws `KVJsonError` when the stored text is not
  * JSON or fails the schema. Import the schema from the shared module that the
  * infra imports it from.
