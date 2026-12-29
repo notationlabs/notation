@@ -97,31 +97,30 @@ export function sourceSession(
       record,
     );
     const change = decideSource(source, record, params, result);
-    if (!plan) {
-      const { value } = change.output;
-      if (!isCredentialMarker(value)) {
-        throw new Error(`Missing marker for ${id}`);
-      }
-      const key = JSON.stringify([id, "value", value.$credential.version]);
-      const load = async () => {
-        const credential = await source.loadCredential(
-          sourceState(source, change.output),
-          context,
-        );
-        recordSecretStrings(credential);
-        await validateValues(source, { value: credential }, "load");
-        return credential;
-      };
-      // Operations that run at the same time can need the same credential.
-      let loading: Promise<unknown> | undefined;
-      loaders.set(key, () => {
-        loading ??= load().catch((error) => {
-          loading = undefined;
-          throw error;
-        });
-        return loading;
-      });
+    const { value } = change.output;
+    if (!isCredentialMarker(value)) {
+      throw new Error(`Missing marker for ${id}`);
     }
+    const key = JSON.stringify([id, "value", value.$credential.version]);
+    if (loaders.has(key)) return { ...change, warnings };
+    const load = async () => {
+      const credential = await source.loadCredential(
+        sourceState(source, change.output),
+        context,
+      );
+      recordSecretStrings(credential);
+      await validateValues(source, { value: credential }, "load");
+      return credential;
+    };
+    // Operations that run at the same time can need the same credential.
+    let loading: Promise<unknown> | undefined;
+    loaders.set(key, () => {
+      loading ??= load().catch((error) => {
+        loading = undefined;
+        throw error;
+      });
+      return loading;
+    });
     return { ...change, warnings };
   };
 }

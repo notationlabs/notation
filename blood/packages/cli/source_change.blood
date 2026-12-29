@@ -22,17 +22,24 @@ priv fn source_change(
     if request.record is .Some(old) && old.last_operation != .Creating {
         previous = (old.output.get_cloned("revision") ?? .Null).as_str()
     }
-    let revision = Sources.read(source, previous)?
+    let cached = std.sync.Shared.with_mutex(loaders) { mut saved => saved.get_cloned(request.id) }
+    let revision = if cached is .Some(loader) && loader.value.is_some()
+        && notation.same(notation.value(loader.source.params), notation.value(source.params)) {
+        Revision { text: loader.revision.clone() }
+    } else {
+        Sources.read(source, previous)?
+    }
     let version = source_version(request.id, request.params, revision.text)
     let output = request.params.clone()
     output.insert("revision", notation.value(revision.text))
     output.insert("value", token_marker(request.id, "value", .Some(version.clone())))
-    if !request.plan {
-        std.sync.Shared.with_mutex(loaders) { mut saved =>
-            saved.insert(request.id.clone(), Loader {
-                source: source.clone(), revision: revision.text.clone(), version: version.clone(),
-            })
+    std.sync.Shared.with_mutex(loaders) { mut saved =>
+        if saved.get_view(request.id) is .Some(loader) && loader.version == version {
+            return
         }
+        saved.insert(request.id.clone(), Loader {
+            source: source.clone(), revision: revision.text.clone(), version: version.clone(),
+        })
     }
     let change = SourceChange { decision: .Create, output, warnings: revision.warnings.clone() }
     if request.record is .Some(old) && old.last_operation != .Creating {

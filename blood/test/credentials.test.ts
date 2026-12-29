@@ -588,9 +588,13 @@ test("local preview names the credential source and suggests a live plan", async
   expect(project.cloud.requests).toEqual([]);
 });
 
-test.each(engines)(
-  "an unavailable token stops %s before deleting a catalog on replacement",
-  async (engine) => {
+test.each(
+  engines.flatMap((engine) =>
+    ["catalog", "photos"].map((target) => ({ engine, target })),
+  ),
+)(
+  "an unavailable token stops $engine before deleting a catalog to replace $target",
+  async ({ engine, target }) => {
     await using project = await Project.create();
     let present = false;
     project.cloud.refuse = ({ name }) => {
@@ -613,21 +617,31 @@ test.each(engines)(
     const other = engine === "blood" ? "typescript" : "blood";
     await project.ok([...deploy, ...using(other)], { app, env });
     expect(present).toBe(true);
-    const plan = await project.ok(
-      ["plan", "--live", "--json", "--replace", app, ...using(engine)],
-      { app, env },
-    );
+    const flags = [
+      ...using(engine),
+      ...(target === "photos" ? ["--override-loss-protection", target] : []),
+    ];
+    const preview = ["plan", "--live", "--json", "--replace", target, ...flags];
+    const plan = await project.ok(preview, { app, env });
     const { nodes } = JSON.parse(plan.stdout);
-    const { instanceHash } = nodes.find(({ id }: { id: string }) => id === app);
-    project.cloud.resetRequests();
-    const result = await project.run(
-      [...deploy, "--replace", app + "@" + instanceHash, ...using(engine)],
-      { app, env: { ...env, PAYMENT: undefined } },
+    const { instanceHash } = nodes.find(
+      ({ id }: { id: string }) => id === target,
     );
-    expect(result.code).toBe(1);
-    expect(result.stderr).toMatch(/payment/i);
+    project.cloud.resetRequests();
+    const before = project.records();
+    const missing = { app, env: { ...env, PAYMENT: undefined } };
+    const failure = await project.run(preview, missing);
+    const result = await project.run(
+      [...deploy, "--replace", target + "@" + instanceHash, ...flags],
+      missing,
+    );
     expect(project.cloud.writes).toEqual([]);
     expect(present).toBe(true);
-    expect(project.records().map((record) => record.id)).toContain(app);
+    expect(project.records()).toEqual(before);
+    for (const attempt of [failure, result]) {
+      expect(attempt.code).toBe(1);
+      expect(attempt.stderr).toMatch(/catalog.*payment/i);
+      expect(attempt.stderr).not.toContain(env.NOTATION_TRACK_KEY);
+    }
   },
 );

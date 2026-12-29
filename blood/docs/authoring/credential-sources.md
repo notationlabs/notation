@@ -97,7 +97,7 @@ With Blood declarations and the Blood engine, the CLI reads built-in sources dir
 
 - **Prefetch** – Fetches independent 1Password items up front and passes the IDs of independent custom sources to the provider process.
 - **Read** – Computes each source's `revision` output during both plan and deploy without storing plaintext in state. Provider warnings emit as `reconciler.source.warning` events.
-- **Load on write only** – Calls `load` during deploy only when a target binding's credential marker differs from the previous deployment. Unchanged Lambda environment secrets, Worker secrets, and R2 Catalog tokens are skipped.
+- **Loading values** – An update can reuse an unchanged binding. A replacement needs the value again, including when replacing a parent forces a dependent to be recreated. Plan and deploy check that the source can supply it before deletion. If the source depends on a resource that deploy will create or replace, deploy waits for that resource.
 - **Target validation** – Check the [supported fields](../core/secrets.md#where-credentials-are-accepted) before binding a credential.
 
 ## Support a custom backend
