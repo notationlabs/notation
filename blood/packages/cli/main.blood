@@ -18,6 +18,7 @@ notation state deploy --live   provision or upgrade the app's managed store
 --stage <name>   use another stage
 --engine blood|typescript   choose the reconciler for a live app
 --credential <id.name@hash=variable>   supply a credential that has no rotate operation
+--confirm-target <account/region>   confirm where AWS resources are when the state doesn't say it
 --concurrency <count>   change up to this many resources at once (default 10)
 --pretty         print human-readable output (default on a terminal or in CI)
 --json           print the plan or stream deployment events as JSON (default in a pipe)
@@ -97,7 +98,7 @@ priv fn arguments(args: Vec<str>) -> Vec<str> {
             let pair = std.text.splitn(arg, "=", 2)
             if pair[0] == "--engine" || pair[0] == "--config" || pair[0] == "--stage"
                 || pair[0] == "--concurrency" || pair[0] == "--credential"
-                || pair[0] == "--replace" || pair[0] == "--override-loss-protection" {
+                || pair[0] == "--confirm-target" || pair[0] == "--replace" || pair[0] == "--override-loss-protection" {
                 words.append_move(move pair)
                 continue
             }
@@ -150,6 +151,13 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
                 fail .Usage("$word needs a value")
             }
             options.credentials.push(credential_target(value)?)
+        } else if word == "--confirm-target" {
+            i += 1
+            let target = args.get_cloned(i) ?? ""
+            if target.is_empty() || target.starts_with("-") || !options.confirm_target.is_empty() {
+                fail .Usage("--confirm-target needs one AWS account and region, such as 123456789012/eu-west-2")
+            }
+            options.confirm_target = move target
         } else if word == "--config" {
             i += 1
             let file = args.get_cloned(i) ?? fail .Usage("--config needs a path")
@@ -213,6 +221,9 @@ priv fn parse(args: Vec<str>) -> Request fails { CliError } {
     }
     if !options.credentials.is_empty() && (!live || (name != "plan" && name != "deploy")) {
         fail .Usage("--credential needs plan or deploy with --live")
+    }
+    if !options.confirm_target.is_empty() && (!live || (name != "plan" && name != "deploy" && name != "destroy")) {
+        fail .Usage("--confirm-target needs plan, deploy or destroy with --live")
     }
     if concurrent && name != "deploy" && name != "destroy" {
         fail .Usage("--concurrency needs deploy or destroy")
@@ -325,7 +336,7 @@ priv fn run(request: Request, wanted: notation.Manifest) needs {
 
 /// See `run_locked` for `can_load` and the result.
 priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_load: bool, mixed: bool = false) -> bool needs {
-    Sources, std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Random,
+    Sources, std.tasks.Tasks, Cloud, FrontEnd, State, Progress, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Random,
     Interrupts, std.sys.Fs
 } fails { CliError, EngineError } {
     let reading = request.command is .Deploy | .Watch | .Plan
@@ -342,7 +353,7 @@ priv fn run_with_credentials(request: Request, wanted: notation.Manifest, can_lo
 }
 
 priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> bool needs {
-    Tools, std.sys.Process, std.sys.Stdio, Interrupts, std.sys.Fs
+    Tools, std.sys.Process, std.sys.Stdio, std.sys.Env, Interrupts, std.sys.Fs
 } fails { CliError } {
     let deployment = "${wanted.app}:${wanted.stage}"
     try {
@@ -360,7 +371,9 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
             .Dashboard => dashboard(wanted, request.live)?,
             .DeployState => fail .Usage("App '${wanted.app}' has no managed state store. Declare SharedState with a Worker name before running state deploy."),
             .Plan => {
-                let plan = make_plan(State.records()?, wanted, request.options, false)?
+                let records = State.records()?
+                let _ = check_aws_stage(records, wanted, .Plan, request.options.confirm_target)?
+                let plan = make_plan(records, wanted, request.options, false)?
                 if request.json {
                     for node in mut plan.nodes {
                         node.params = plain_fields(node.params)
@@ -376,16 +389,16 @@ priv fn execute(request: Request, wanted: notation.Manifest, can_load: bool) -> 
             },
             .Deploy | .Watch => {
                 Progress.line("Deploying $deployment")
-                return run_locked(request, wanted, can_load)?
+                return run_confirmed(request, wanted, can_load)?
             },
             .Destroy => {
                 Progress.line("Destroying $deployment\n")
-                return run_locked(request, wanted, can_load)?
+                return run_confirmed(request, wanted, can_load)?
             },
         }
     } catch {
         PlanError { message } => fail .Failed(message),
-        EngineError { message, .. } => fail .Failed(message),
+        EngineError { message, .. } | TargetError { message, .. } => fail .Failed(message),
         _ => ?,
     }
     false
@@ -412,8 +425,9 @@ priv fn run_app(request: Request, declared_app: notation.Manifest, typescript: b
             fail .Failed("Stateless apps read their destinations. Use --live to deploy.")
         }
         if request.concurrent || !request.options.replace.is_empty() || !request.options.override_loss_protection.is_empty() || !request.options.credentials.is_empty()
+            || !request.options.confirm_target.is_empty()
             || (request.command is .Deploy && !request.options.detect_drift) {
-            fail .Usage("Stateless apps don't support --credential, --replace, --override-loss-protection, --no-drift-detection or --concurrency")
+            fail .Usage("Stateless apps don't support --credential, --replace, --override-loss-protection, --confirm-target, --no-drift-detection or --concurrency")
         }
     }
     if request.command is .Deploy {
@@ -477,11 +491,6 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
     Sources, std.tasks.Tasks, FrontEnd, Provider, State, Progress,
     std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, Interrupts
 } fails { CliError, EngineError } {
-    if (request.pretty || request.command is .Watch)
-        && wanted.resources.any({ resource => resource.kind.starts_with("aws/") })
-        && std.sys.Env.var_non_empty("AWS_REGION") is .Some(aws_region) {
-        std.sys.Stdio.eprintln("AWS_REGION is $aws_region for ${wanted.app}:${wanted.stage}. Use the original region to avoid leaving resources behind.")
-    }
     provide {
         DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
         notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),

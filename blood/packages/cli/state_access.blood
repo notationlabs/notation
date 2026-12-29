@@ -127,24 +127,30 @@ priv fn ask_access(client: str, move args: Vec<str>) -> StateAccess needs { std.
     StateAccess { url: reply.url.clone(), token: notation.Secret.new(reply.token) }
 }
 
+/// Whether someone is at the terminal to answer a question.
+priv fn can_ask() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) && (std.sys.Env.var("CI") ?? "").is_empty()
+}
+
+priv fn ask(question: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let reply = std.bytes.Bytes.new()
+    std.sys.Stdio.write_err_bytes(question)?
+    let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
+    (reply.to_str() ?? "").trim()
+}
+
 /// Asks before a deploy makes a store, as `notation state deploy` does.
 priv fn confirm_store(name: str, upgrade: bool) needs { std.sys.Env, std.sys.Stdio } fails { CliError } {
-    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) || !(std.sys.Env.var("CI") ?? "").is_empty() {
-        return
-    }
+    if !can_ask() { return }
     let prompt = if upgrade {
         "Deploy state Worker '$name' and enable its endpoint? [y/N] "
     } else {
         "Connect to state Worker '$name' or create it if missing? [y/N] "
     }
-    let reply = std.bytes.Bytes.new()
-    try {
-        std.sys.Stdio.write_err_bytes(prompt)?
-        let _ = std.sys.Stdio.read_in_max(mut reply, 1024)?
-    } catch {
+    let reply = ask(prompt) catch {
         std.sys.IoError { .. } => fail .Failed("Notation could not read the confirmation for state Worker '$name'. Retry in an interactive terminal."),
     }
-    let answer = std.text.lower((reply.to_str() ?? "").trim())
+    let answer = std.text.lower(reply)
     if answer != "yes" && answer != "y" {
         fail .Failed("Deployment of state Worker '$name' was cancelled.")
     }
