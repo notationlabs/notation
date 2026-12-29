@@ -311,3 +311,59 @@ test "plan reads independent resources at the same time and waits for dependenci
         assert reads.contains("peer") && !reads.contains("parent")
     }
 }
+
+priv struct SubdomainCounter {
+    priv calls: u64 = 0
+    priv fail_first: bool = true
+}
+
+priv fn share_sub_counter(
+    c: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>,
+) -> std.sync.Shared<std.sync.Mutex<SubdomainCounter>> {
+    c.share()
+}
+
+priv fn drop_sub_counter(move c: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>) {
+    std.sync.Shared.release_mutex(move c)
+}
+
+priv layer CountingCfClient(counter: std.sync.Shared<std.sync.Mutex<SubdomainCounter>>): notation.cloudflare.Client {
+    let shared: std.sync.Shared<std.sync.Mutex<SubdomainCounter>> = share_sub_counter(counter)
+    defer drop_sub_counter(move shared)
+
+    fn wait(_ms: u64) {}
+    fn now() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn send(_call: notation.cloudflare.Call) -> notation.cloudflare.Answer fails { notation.Fault } {
+        let should_fail = std.sync.Shared.with_mutex(shared) { mut c =>
+            c.calls += 1
+            let was = c.fail_first
+            c.fail_first = false
+            was
+        }
+        if should_fail {
+            return notation.cloudflare.Answer { status: 403, body: r#"{"success":false,"errors":[{"code":10000,"message":"denied"}]}"# }
+        }
+        notation.cloudflare.Answer { status: 200, body: r#"{"success":true,"result":{"subdomain":"team"}}"# }
+    }
+}
+
+test "CachedSubdomain coalesces successful subdomain lookups and skips caching errors" {
+    let counter = std.sync.Shared.new_mutex(SubdomainCounter {})
+    defer drop_sub_counter(move counter)
+    provide { CountingCfClient(counter) } {
+        provide { CachedSubdomain } {
+            let call = notation.cloudflare.Call { path: "/accounts/a/workers/subdomain" }
+            // First call fails with 403 and must not be cached.
+            assert notation.cloudflare.Client.send(call)?.status == 403
+            // Second call succeeds with 200 and is cached for later calls.
+            assert notation.cloudflare.Client.send(call)?.status == 200
+            assert notation.cloudflare.Client.send(call)?.status == 200
+            assert notation.cloudflare.Client.send(call)?.status == 200
+            // Other paths are never cached.
+            let other = notation.cloudflare.Call { path: "/accounts/a/queues" }
+            let _ = notation.cloudflare.Client.send(other)?
+            let _ = notation.cloudflare.Client.send(other)?
+        }
+    }
+    assert std.sync.Shared.with_mutex(counter) { mut c => c.calls } == 4
+}

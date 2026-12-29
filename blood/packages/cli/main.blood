@@ -485,9 +485,12 @@ priv fn run_live(request: Request, wanted: notation.Manifest, typescript: bool) 
     provide {
         DeploymentLock(request.command is .Deploy | .Watch | .Destroy),
         notation.aws.Client.Curl(notation.aws.settings()), notation.cloudflare.Client.Curl(notation.cloudflare.has_token()),
-        Cloud.Live(notation.cloudflare.container_image.docker_paths()),
     } {
-        run_with_classes(request, wanted, typescript)?
+        provide { CachedSubdomain } {
+            provide { Cloud.Live(notation.cloudflare.container_image.docker_paths()) } {
+                run_with_classes(request, wanted, typescript)?
+            }
+        }
     }
 }
 
