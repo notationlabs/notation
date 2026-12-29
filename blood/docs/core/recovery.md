@@ -14,14 +14,14 @@ notation deploy --stage prod --live
 
 Because both the Blood and TypeScript engines share the same state record format, you can retry an interrupted run with `--engine blood` or `--engine typescript`.
 
-| What the old run left | What the next run does                                                            |
-| :-------------------- | :-------------------------------------------------------------------------------- |
-| Finished resources    | Reads their state records and skips them when they match the code                 |
-| An unfinished create  | Checks the saved key or uses provider lookup when available          |
-| An unfinished update  | Treats sent fields and both old and new dependencies as uncertain until confirmed |
+| What the old run left | What the next run does                                                                              |
+| :-------------------- | :-------------------------------------------------------------------------------------------------- |
+| Finished resources    | Reads their state records and skips them when they match the code                                   |
+| An unfinished create  | Checks the saved key or uses provider lookup when available                                         |
+| An unfinished update  | Treats sent fields and both old and new dependencies as uncertain until confirmed                   |
 | An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
-| Credentials           | Reloads external sources and rotates rotatable tokens if a consumer needs them    |
-| The deployment hold   | Acquires it after the old run clears it or after its 60-second lease expires      |
+| Credentials           | Reloads external sources and rotates rotatable tokens if a consumer needs them                      |
+| The deployment hold   | Acquires it after the old run clears it or after its 60-second lease expires                        |
 
 ## Unfinished creates
 
