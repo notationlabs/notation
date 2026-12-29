@@ -11,6 +11,7 @@ import { workers } from "src/api/workers";
 import type { R2BucketInstance } from "src/resources/r2/r2-bucket";
 import type { VectorizeIndexInstance } from "src/resources/vectorize/vectorize-index";
 import type { FlagshipAppInstance } from "src/resources/flagship/flagship-app";
+import type { PipelinesStreamInstance } from "src/resources/pipelines/pipelines-stream";
 import type { ArtifactsNamespaceInstance } from "src/resources/artifacts/artifacts-namespace";
 import type { D1DatabaseInstance } from "src/resources/d1/d1-database";
 
@@ -74,6 +75,7 @@ export type WorkersVersionDependencies = {
   bucket: R2BucketInstance;
   index: VectorizeIndexInstance;
   app: FlagshipAppInstance;
+  stream: PipelinesStreamInstance;
   namespace: ArtifactsNamespaceInstance;
   database: D1DatabaseInstance;
 };
@@ -81,8 +83,6 @@ export type WorkersVersionDependencies = {
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns VersionId.
 // TODO: depend on cloudflare/workers/worker, which has no resource in the
-//   package yet.
-// TODO: depend on cloudflare/pipelines/stream, which has no resource in the
 //   package yet.
 // TODO: depend on cloudflare/hyperdrive/config, which has no resource in the
 //   package yet.
