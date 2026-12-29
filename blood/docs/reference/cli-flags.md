@@ -76,7 +76,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | :--- | :--- |
 | Local fake preview | Omits `--live` on Blood apps; writes `.notation/fake/<app>--<stage>.json` |
 | Local SQLite | Uses `NOTATION_DATABASE_PATH` or `.notation/workflows.db` with `--live` |
-| Shared remote state | Connects via `@notation/cli` when `notation.App.state` is set |
+| Shared remote state | Blood connects to `SharedState.url` with `curl` and reads the token from the configured source |
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 

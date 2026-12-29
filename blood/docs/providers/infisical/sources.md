@@ -4,7 +4,7 @@ Read shared secrets from Infisical into Blood infrastructure during `--live` pla
 
 ## Install the client
 
-Blood uses `curl` to reach Infisical. Install `@notation/infisical` alongside `@notation/cli` when a TypeScript graph or the shared state client uses this provider.
+Blood uses `curl` to reach Infisical. Install `@notation/infisical` alongside `@notation/cli` when a TypeScript project uses this provider. Blood can read the token for an existing shared store directly.
 
 ## Bind a shared secret
 

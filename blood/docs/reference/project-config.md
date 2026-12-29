@@ -58,7 +58,7 @@ pub struct StateKey {
 | `default_stage` | Fallback stage when `--stage` and `NOTATION_STAGE` are unset |
 | `stateless` | Selects stateless provider drivers with no deployment store |
 | `state` | Optional `notation.SharedState` configuring remote state |
-| `typescript_cli` | Executable path for dashboard, state client, and provider services |
+| `typescript_cli` | Path to `@notation/cli` for [features that use Node.js](../cli/overview.md#nodejs-companion-features) |
 
 `name` is required. `default_stage` defaults to `""`, which makes `--stage` mandatory. `stateless` defaults to `false`. `state` defaults to `.None`, selecting local SQLite for live deployments. `typescript_cli` defaults to `"node_modules/.bin/notation"`.
 

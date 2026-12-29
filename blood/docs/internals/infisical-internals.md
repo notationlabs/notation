@@ -20,4 +20,4 @@ Without tracking, the CLI compares the stored and expanded text. When they diffe
 
 Only a confirmed missing secret permits creation. A writer reuses existing and imported secrets. After a successful POST, the CLI checks the returned ID and expanded value against a fresh read. If Infisical requires approval, approve the creation before deploying again.
 
-The TypeScript engine and TypeScript declarations use `@notation/infisical`. Shared state still uses the TypeScript client.
+The TypeScript engine and TypeScript declarations use `@notation/infisical`. Blood reads Infisical tokens for an existing shared store with `curl`.

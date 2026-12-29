@@ -33,7 +33,7 @@ Deploying orders-app:prod
 ✓ create lambda:create-order aws/lambda/LambdaFunction
 ```
 
-For SQLite state, Deploy holds a 60-second lease and renews it every 15 seconds while cloud calls run. For shared state, the companion `@notation/cli` client maintains the lease over WebSocket.
+The Blood CLI renews the deployment lease every 15 seconds for both SQLite and shared state. For shared state it sends HTTPS requests to the coordinator with `curl`.
 
 **Deploy deletes removed resources without prompting.** Removing a resource from code deletes the live resource and its data. Run `plan --live` first to review deletions.
 

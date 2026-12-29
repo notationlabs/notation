@@ -110,7 +110,7 @@ The project language controls how declarations are evaluated; `--engine` selects
 
 ## Node.js companion features
 
-Blood handles built-in credential sources and writers, local SQLite state, stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
+Blood handles built-in credential sources and writers, local SQLite state, [shared state with a pinned URL](../core/state.md#connecting-to-an-existing-store), stateless Workers, KV and direct AWS and Cloudflare calls without Node.js. For single-file archives, install the `zip` command. The features in this table use the TypeScript packages. To use them, install Node.js 22.13 or newer and add the packages to your app:
 
 ```sh [Terminal]
 @pm.add("@notation/cli @notation/aws @notation/cloudflare")
@@ -124,7 +124,7 @@ pnpm links packages into `node_modules`, and Blood refuses links beside its sour
 | :--- | :--- |
 | TypeScript declarations | Evaluates `notation.config.ts` and answers graph requests |
 | TypeScript engine | Runs the TypeScript reconciler for live commands |
-| Shared state | Resolves the state token, deploys the coordinator, connects and holds the lease |
+| Managed store setup | Creates or upgrades the coordinator, or finds its URL when you deploy without setting `SharedState.url` |
 | Custom credential sources | Runs the TypeScript source class |
 | External bundles | Builds JavaScript bundles and reads external Worker exports |
 | Installed providers | Loads third-party resource classes and runs stateless apps that use those classes |
