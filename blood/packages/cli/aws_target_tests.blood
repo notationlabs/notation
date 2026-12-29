@@ -95,15 +95,16 @@ priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, 
     if !row.declared.is_empty() {
         wanted.resources.push(notation.Resource { id: "declared", kind: row.declared.clone(), params: Map.new() })
     }
+    let message = if row.local.is_empty() { row.error.clone() } else { row.local.clone() }
+    let expected = if row.confirm { row.current.clone() } else { "" }
+    let save: Option<AwsTarget> = if row.save { .Some(target_of(row.current)) } else { .None }
     for name in row.operations {
         let operation: AwsOperation = match name {
             "plan" => .Plan, "deploy" => .Deploy, "destroy" => .Destroy, _ => fail EngineError { message: name.clone() },
         }
         let context = "${row.name} ($name) ${std.json.encode(records)}"
-        let message = if row.local.is_empty() { row.error.clone() } else { row.local.clone() }
         let stage = check_aws_stage(records, wanted, operation, row.confirmed) catch {
             TargetError { message: actual, confirm } => {
-                let expected = if row.confirm { row.current.clone() } else { "" }
                 if confirm != expected || !actual.contains(message) || (message.is_empty() && !row.confirm) {
                     std.test.fail_msg("$context: $actual")
                 }
@@ -113,7 +114,6 @@ priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, 
         }
         if !message.is_empty() || row.confirm { std.test.fail_msg("$context: accepted") }
         if stage.keep != row.keep { std.test.fail_msg("$context: kept ${std.json.encode(stage.keep)}") }
-        let save: Option<AwsTarget> = if row.save { .Some(target_of(row.current)) } else { .None }
         if stage.save != save { std.test.fail_msg("$context: saved ${std.json.encode(stage.save)}") }
     }
 }
