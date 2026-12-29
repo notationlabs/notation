@@ -56,3 +56,17 @@ test "a driver can name fields $$type and extra on the record and on a retired i
     let saved = decode_record(wire)?
     assert notation.same(record_value(saved), wire)
 }
+
+test "changes visit literal tag fields and distinguish undefined from null" {
+    let value = std.json.Value.parse(r#"{"$type":"object","value":{"$type":"object","value":[{"$type":"undefined"},null]}}"#)?
+    let changes: Vec<ParamChange> = []
+    change_at(mut changes, "offer", "state", .Some(absent_value()), .Some(value.clone()), .None)
+    assert changes.len() == 2
+    assert changes[0].field == "offer.$$type" && changes[0].before.is_none()
+    assert changes[0].after == .Some(notation.value("object"))
+    assert changes[1].field == "offer.value.1" && changes[1].after == .Some(.Null)
+
+    let detail = notation.value(one_param("missing", absent_value()))
+    change_at(mut changes, "detail", "state", .Some(detail), .Some(unknown()), .None)
+    assert changes[2].before == .Some(std.json.Value.parse(r#"{"missing":null}"#)?)
+}

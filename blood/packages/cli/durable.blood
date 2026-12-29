@@ -28,6 +28,8 @@ priv enum Conversion {
     Literal
     /// A native provider needs the original object.
     Plain
+    /// A change displayed as a whole uses null for nested undefined values.
+    Display
     /// Drop undefined object members as the provider would.
     Read
     /// Write canonical field order to SQLite.
@@ -43,9 +45,9 @@ priv fn convert(value: std.json.Value, mode: Conversion, quoted: bool = false) -
         .Object { keys, values } => {
             let wrapped = !quoted && tag_of(value) == "object"
             // JSON.stringify omits undefined members and writes null in arrays.
-            if mode == .Plain && !quoted && tag_of(value) == "undefined" { return .Null }
-            if mode == .Plain && wrapped {
-                return convert(notation.at(value, "value"), .Plain, true)
+            if mode == .Plain || mode == .Display {
+                if !quoted && tag_of(value) == "undefined" { return .Null }
+                if wrapped { return convert(notation.at(value, "value"), mode, true) }
             }
             let fields: Map<str, std.json.Value> = Map.new()
             if mode == .Sort {
