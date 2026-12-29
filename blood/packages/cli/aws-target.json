@@ -53,8 +53,10 @@
     { "retired": true }
   ],
   "cases": [
-    { "name": "no records", "records": [] },
-    { "name": "another provider", "records": ["worker"] },
+    { "name": "no records", "records": [], "skip": true },
+    { "name": "another provider", "records": ["worker"], "declared": "cloudflare/workers/WorkerScript", "skip": true },
+    { "name": "AWS declarations alone", "records": [], "declared": "aws/eventBridge/EventBus", "operations": ["plan","destroy"], "skip": true },
+    { "name": "first deploy ignores stale binding", "records": [], "declared": "aws/eventBridge/EventBus", "operations": ["deploy"], "saved": "111111111111/us-east-1", "save": true },
     { "name": "inherit from a bus", "records": ["bus","logs","policy","worker"], "save": true },
     { "name": "use the saved target", "records": ["logs","policy"], "saved": "111111111111/eu-west-2" },
     { "name": "prefer the ARN", "records": ["bus"], "saved": "111111111111/us-east-1", "save": true },
@@ -95,6 +97,8 @@
     { "name": "old ARN cannot locate new copy", "records": ["oldOnly"], "operations": ["plan","deploy"], "confirm": true, "error": "are in: oldOnly." },
     { "name": "remove old copy", "records": ["oldOnly"], "operations": ["destroy"], "keep": {"oldOnly":[0]} },
     { "name": "new ARN cannot locate old copy", "records": ["newOnly"], "confirm": true, "error": "are in: newOnly (retired)." },
+    { "name": "confirmation makes the replacement split", "records": ["newOnly"], "operations": ["plan","deploy"], "confirmed": "111111111111/eu-west-2", "error": "in more than one place" },
+    { "name": "confirm both copies in Virginia", "records": ["newOnly"], "current": "111111111111/us-east-1", "confirmed": "111111111111/us-east-1", "save": true },
     { "name": "confirm old copy in London", "records": ["newOnly"], "operations": ["destroy"], "confirmed": "111111111111/eu-west-2", "keep": {"newOnly":[0]}, "save": true },
     { "name": "retired copies first", "records": ["replaced"], "current": "111111111111/us-east-1", "local": "in more than one place" },
     { "name": "select local retired indexes", "records": ["replaced","queue","worker"], "operations": ["destroy"], "keep": {"replaced":[0,2],"worker":[]} },

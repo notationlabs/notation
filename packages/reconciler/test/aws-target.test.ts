@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { StateNode } from "@notation/state";
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   AwsTargetError,
   checkAwsStage,
@@ -18,6 +18,8 @@ type Fixture = {
 type Case = {
   name: string;
   records?: string[];
+  declared?: string;
+  skip?: boolean;
   each?: string;
   unrelated?: boolean;
   operations?: AwsOperation[];
@@ -98,16 +100,15 @@ for (const row of table.cases) {
       const current = target(text);
       for (const records of inputs) {
         const accountId = vi.fn(async () => current.accountId);
+        const awsTarget = vi.fn(async () =>
+          row.saved ? target(row.saved) : undefined,
+        );
         const result = await checkAwsStage(
           {
             deploymentId: "shop:dev",
-            resources: [],
+            resources: row.declared ? [{ type: row.declared }] : [],
             records,
-            state: {
-              values: async () => records,
-              awsTarget: async () =>
-                row.saved ? target(row.saved) : undefined,
-            },
+            state: { values: async () => records, awsTarget },
             aws: async () => ({ region: () => current.region, accountId }),
             confirmTarget: row.confirmed,
           },
@@ -117,6 +118,12 @@ for (const row of table.cases) {
           return error;
         });
         const context = JSON.stringify(records);
+        expect(accountId, context).toHaveBeenCalledTimes(
+          row.skip || row.local ? 0 : 1,
+        );
+        if (row.skip || !records.length) {
+          expect(awsTarget).not.toHaveBeenCalled();
+        }
         if (row.local || row.error || row.confirm) {
           if (!AwsTargetError.is(result)) {
             throw new Error("Accepted " + context);
@@ -125,7 +132,6 @@ for (const row of table.cases) {
             row.local ?? row.error ?? "--confirm-target " + text,
           );
           expect(result.confirm).toBe(row.confirm ? text : undefined);
-          expect(accountId).toHaveBeenCalledTimes(row.local ? 0 : 1);
         } else {
           if (AwsTargetError.is(result)) throw result;
           expect(result.keep, context).toEqual(row.keep ?? {});
@@ -135,60 +141,3 @@ for (const row of table.cases) {
     },
   );
 }
-
-const west = target("111111111111/eu-west-2");
-const east = target("111111111111/us-east-1");
-const worker = record("worker");
-
-describe("the requests of a check", () => {
-  const stage = (records: StateNode[], resources: { type: string }[] = []) => {
-    const accountId = vi.fn(async () => "111111111111");
-    const region = vi.fn(() => "eu-west-2");
-    const awsTarget = vi.fn(async (): Promise<AwsTarget | undefined> => west);
-    const opts = {
-      deploymentId: "shop:dev",
-      resources,
-      records,
-      state: { values: async () => records, awsTarget },
-      aws: async () => ({ region, accountId }),
-    };
-    return { opts, accountId, awsTarget };
-  };
-
-  it("asks AWS for nothing without AWS resources", async () => {
-    const { opts, accountId, awsTarget } = stage([worker], [worker]);
-    for (const operation of ["plan", "deploy", "destroy"] as const) {
-      expect(await checkAwsStage(opts, operation)).toEqual({
-        keep: {},
-        save: null,
-      });
-    }
-    expect(accountId).not.toHaveBeenCalled();
-    expect(awsTarget).not.toHaveBeenCalled();
-  });
-
-  it("doesn't ask for the account in the wrong region", async () => {
-    const { opts, accountId } = stage([record("east")]);
-    await expect(checkAwsStage(opts, "destroy")).rejects.toThrow(
-      "AWS_REGION is eu-west-2",
-    );
-    expect(accountId).not.toHaveBeenCalled();
-  });
-
-  it("ignores the saved target of a stage without AWS records", async () => {
-    const { opts, awsTarget } = stage([], [record("bus")]);
-    awsTarget.mockResolvedValue(east);
-    expect(await checkAwsStage(opts, "deploy")).toEqual({
-      keep: {},
-      save: west,
-    });
-    expect((await checkAwsStage(opts, "plan")).save).toBeNull();
-  });
-
-  it("saves a target once", async () => {
-    const { opts, awsTarget } = stage([record("bus")]);
-    expect((await checkAwsStage(opts, "deploy")).save).toBeNull();
-    awsTarget.mockResolvedValue(undefined);
-    expect((await checkAwsStage(opts, "deploy")).save).toEqual(west);
-  });
-});

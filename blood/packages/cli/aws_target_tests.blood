@@ -31,6 +31,8 @@ priv struct TargetState {
 priv struct TargetCase {
     priv name: str
     priv records: Vec<str> = []
+    priv declared: str = ""
+    priv skip: bool = false
     priv each: str = ""
     priv unrelated: bool = false
     priv operations: Vec<str> = ["plan", "deploy", "destroy"]
@@ -90,6 +92,9 @@ priv layer State.Target(move saved: str): State needs { State } {
 // kept ID lists the retired indexes that destroy may still remove.
 priv fn check_case(row: TargetCase, records: Vec<Record>) needs { Cloud, State, std.test.Asserts } fails { EngineError } {
     let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [] }
+    if !row.declared.is_empty() {
+        wanted.resources.push(notation.Resource { id: "declared", kind: row.declared.clone(), params: Map.new() })
+    }
     for name in row.operations {
         let operation: AwsOperation = match name {
             "plan" => .Plan, "deploy" => .Deploy, "destroy" => .Destroy, _ => fail EngineError { message: name.clone() },
@@ -121,7 +126,7 @@ test "AWS targets agree with TypeScript" {
             let table = std.json.decode<TargetTable>(std.sys.Fs.read_text("$up$file")?)?
             assert !table.cases.is_empty()
             for row in table.cases {
-                provide { State.Target(row.saved.clone()), Cloud.Regional(target_of(row.current), !row.local.is_empty()) } {
+                provide { State.Target(row.saved.clone()), Cloud.Regional(target_of(row.current), row.skip || !row.local.is_empty()) } {
                     if row.each.is_empty() {
                         check_case(row, [table.record(id)? for id in row.records])?
                     } else {
