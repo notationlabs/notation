@@ -264,7 +264,11 @@ describe("SQS queue", () => {
       },
     });
 
-    await expect(queue.create({ QueueName: "orders" })).rejects.toBe(error);
+    const created = queue.create({ QueueName: "orders" });
+    await expect(created).rejects.toThrow(
+      /orders.*AWS region.*sqs:GetQueueUrl/,
+    );
+    await expect(created).rejects.toMatchObject({ cause: error });
     expect(calls.map(({ method }) => method)).toEqual(["getQueueUrl"]);
   });
 

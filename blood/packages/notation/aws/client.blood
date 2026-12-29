@@ -208,6 +208,11 @@ pub fn send(call: Call) -> str needs { Client } fails { notation.Fault } {
         if is_not_found(call, answer.status, name, text) {
             fail .NotFound(message)
         }
+        if call.service == "sqs" && call.headers.contains("x-amz-target: AmazonSQS.GetQueueUrl")
+            && (name == "QueueDoesNotExist" || name == "AWS.SimpleQueueService.NonExistentQueue")
+            && text == "The specified queue does not exist or you do not have access to it." {
+            fail .Refused("$message Check the queue name, AWS region and sqs:GetQueueUrl permission.")
+        }
         if is_there_already(call, answer.status, name, text) {
             fail .Exists(message)
         }

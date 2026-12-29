@@ -187,6 +187,11 @@ test.each(engines)(
         { app },
       );
       expect(failed.code, reply.body).toBe(1);
+      if (reply.status === 400) {
+        expect(failed.stdout + failed.stderr).toContain(
+          "Check the queue name, AWS region and sqs:GetQueueUrl permission.",
+        );
+      }
       expect(cloud.requests.map(({ name }) => name)).toEqual([
         "sqs GetQueueUrl",
       ]);

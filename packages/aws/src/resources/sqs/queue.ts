@@ -432,6 +432,12 @@ async function getQueueUrl(QueueName: string): Promise<string | undefined> {
     // can't access, with another message, which the blueprint calls a
     // permission error.
     const known = matchError(error, sqs.getQueueUrl);
+    if (known?.kind === "permission" && known.code === "QueueDoesNotExist") {
+      throw new Error(
+        `SQS could not find the queue ${QueueName} or you do not have access to it. Check the queue name, AWS region and sqs:GetQueueUrl permission.`,
+        { cause: error },
+      );
+    }
     if (known?.kind === "not found") return undefined;
     throw mapToStandardError(error, { known });
   }
