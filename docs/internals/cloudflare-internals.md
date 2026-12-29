@@ -63,7 +63,7 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, and `AccessPolicy`.
 
 Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, and `AccessPolicy` block accidental account moves.
 
@@ -344,6 +344,25 @@ A repository blocks the delete of its namespace (`blocksDeleteOf`), so a replace
 `read` leaves out `updated_at` and `updated_by`. Writes to the app's flags also change `updated_at`.
 
 Cloudflare answers a delete with `409` while the latest uploaded version of a Worker binds the app. `delete` throws a `ResourceDeletionRefusedError` with Cloudflare's message, which names the Worker.
+
+### Flags
+
+`FlagshipFlag` (`packages/cloudflare/src/resources/flagship/flagship-flag.ts`) doesn't take over a flag that it didn't create, because that would change what live code gets. `create` reads the key first and fails when a flag has it. It also turns Cloudflare's `409` into a plain error, for a flag that something else created after the check. The key comes from the config, so after a create with an unknown outcome, deploy reads the flag at the key and records it.
+
+A new `Key` or `AppId` replaces the flag. Both are part of the flag's identity, so the class sets `replaceCreatesFirst`, and a failed create leaves the old flag as it was. The class has no `blocksDeleteOf` for `FlagshipApp`: a replaced app has a new ID, which replaces its flags too. Cloudflare has deleted the old flags with the old app by then, and `delete` accepts its `404`. `deletes` is `false`, because Cloudflare keeps the changelog of a deleted flag.
+
+`update` sends the whole flag with a `PUT`, because Cloudflare's `PATCH` can't change the variations and the rules. A `PUT` clears the description and the metadata when the request leaves them out.
+
+Cloudflare rewrites or drops some values that it accepts, and each deploy would then find a difference. The schemas in `flag-schema.ts` and `deriveParams` prevent this:
+
+- A read has `case_sensitive` in every comparison, at any depth of a group. `deriveParams` adds the default, `true`.
+- Cloudflare removes whitespace around the attribute of a condition and of a rollout. The schema refuses it.
+- Cloudflare drops a variation named `__proto__`. The schema refuses the name.
+- Cloudflare stores three U+FFFD characters for a lone surrogate in the description. The schema refuses it.
+
+The schema also refuses a `Key` that contains `__proto__` in any case. Cloudflare creates such a flag, but answers `403` to a read of it.
+
+`deriveParams` also checks that `DefaultVariation` and each `serve_variation` name a variation, because the validator of a param sees only that param.
 
 ## Pipelines
 

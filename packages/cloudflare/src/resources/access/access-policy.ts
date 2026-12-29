@@ -21,9 +21,9 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/api/errors";
+import { isPending } from "src/resources/is-pending";
 import {
   emailSchema,
-  isPending,
   misplacedRule,
   readRule,
   rulesSchema,
