@@ -109,6 +109,8 @@ let app = notation.App {
 }
 ```
 
+The Blood engine can deploy [Workers and their public routes](../providers/cloudflare/workers.md#stateless-workers), [KV namespaces and raw keys](../providers/cloudflare/kv.md#stateless-kv), files, bundles and [credential writers](./secrets.md) without a store. [Installed stateless drivers](../authoring/resources.md#use-a-stateless-driver) need the TypeScript CLI.
+
 Stateless deployments inspect destinations directly and write no state database:
 
 - **Single writer** – Deploy takes no lock, so run one deploy at a time against the same resources.

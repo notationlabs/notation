@@ -26,7 +26,7 @@ sequenceDiagram
 
 Providers attach `NameRule` entries in `Kind.names` (`blood/packages/notation/resource.blood`):
 
-```blood [packages/notation/resource.blood]
+```blood [blood/packages/notation/resource.blood]
 @derive(std.Json)
 pub struct NameRule {
     pub param: str
@@ -38,7 +38,7 @@ pub struct NameRule {
 
 `name_body()` computes the bounded prefix before the random suffix:
 
-```blood [packages/notation/resource.blood]
+```blood [blood/packages/notation/resource.blood]
 pub fn name_body(rule: NameRule, app: str, stage: str, id: str) -> str {
     let parts = id.split(":")
     let base = if parts.len() > 1 { std.text.join(parts.slice(1, parts.len()), "-") } else { id.clone() }

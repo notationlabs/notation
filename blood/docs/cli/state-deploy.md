@@ -4,25 +4,12 @@ Notation Deploy uses `notation state deploy --live` to provision or upgrade the 
 
 ## Before you start
 
-- Configure `state` with `notation.SharedState` using a non-empty Worker `name` and an explicit token source.
+- [Declare the managed store](../core/state.md#managed-cloudflare-store) with a Worker name and token source. If the CLI will write a token to `.env`, check that Git ignores it.
 - Install the Blood CLI and curl 8.3.0 or newer. Only TypeScript configurations need the [Node.js packages](./overview.md#nodejs-companion-features) to deploy state.
 - Set [Cloudflare credentials](../providers/cloudflare/overview.md) for the store account and verify the account has a `workers.dev` subdomain.
 - Keep the token private – anyone with the token can access deployments on that coordinator.
 
 `notation state deploy` requires `--live`. Omitting `--live` exits with usage error code `2`.
-
-## Declare a managed store
-
-Declare the store in `main.blood`:
-
-```blood [main.blood]
-let store = notation.SharedState {
-    name: "orders-state",
-    token: .Generate(.Dotenv { path: ".env", key: "NOTATION_STATE_TOKEN" }),
-}
-```
-
-Pass `state: .Some(store)` in `notation.App`. Before provisioning, [check that Git ignores `.env`](../core/state.md#managed-cloudflare-store) so the CLI can write the generated token safely.
 
 ## Create the store
 
@@ -72,10 +59,4 @@ A configured `url` identifies an existing store. Verify the Cloudflare account, 
 
 ## Exit codes
 
-`notation state deploy` exits with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | Store provisioned or upgraded and endpoint verified |
-| `1` | Missing `SharedState`, credential error, or provisioning failure |
-| `2` | Usage error such as missing `--live` or unsupported flag |
+See [CLI exit codes](../reference/cli-flags.md#exit-codes).

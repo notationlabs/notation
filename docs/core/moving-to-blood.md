@@ -10,7 +10,7 @@ You can [keep both languages in the same project](../../blood/docs/core/project-
 
 [Install the native CLI](../../blood/docs/cli/overview.md#install) at the same version as your TypeScript packages. Keep the TypeScript CLI installed in your app. Here `pnpm exec notation` uses your project's binary and `notation` invokes the native binary.
 
-From a TypeScript project, save two plans for the same stage.
+If you use shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before either plan. From a TypeScript project, save two plans for the same stage.
 
 ```sh [Terminal]
 pnpm exec notation plan --stage dev --json > typescript-plan.json

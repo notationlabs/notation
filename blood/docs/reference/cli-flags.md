@@ -58,7 +58,7 @@ Command-specific flags control builds, drift reads, replacements, loss protectio
 
 `--no-compile` works on `graph` and `deploy --live`.
 
-`--no-drift-detection` works only on `deploy` and is automatically disabled when running without `--live` or under `watch`. New resources, parameter updates, and credential sources still run.
+`--no-drift-detection` works only on `deploy`. Dry runs and `watch` skip drift checks automatically. New resources, parameter updates, and credential sources still run.
 
 `--concurrency` works on `deploy` and `destroy`, requires a positive integer of at least `1`, and defaults to `10`.
 
@@ -80,7 +80,7 @@ App configuration and `--live` determine which commands and flags are permitted:
 | Stateless app | Allows only `compile`, `graph`, `viz`, `deploy --live`, and `watch --live` |
 | TypeScript app | Requires `--live` for all commands except `compile`, `graph`, and `viz` |
 
-Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan`, `destroy`, or `watch`. On an interactive terminal outside CI, `deploy --live` prompts before creating or connecting to an unpinned managed store.
+Managed remote stores with an empty `url` require running `notation state deploy --live` before `plan --live`, `destroy --live`, or `watch --live`. On an interactive terminal outside CI, `deploy --live` prompts before creating or connecting to an unpinned managed store.
 
 Stateless apps reject `--credential`, `--replace`, `--override-loss-protection`, `--no-drift-detection`, and `--concurrency`.
 
@@ -141,8 +141,8 @@ Deploy separates structured output from diagnostics across `stdout` and `stderr`
 
 | Mode | Routing |
 | :--- | :--- |
-| Pretty mode | Plan summaries, event lines, and notices go to `stdout`; build progress and warnings go to `stderr` |
-| JSON deploy and destroy | `version: 1` NDJSON events go to `stdout`; banners, build logs, and warnings go to `stderr` |
+| Pretty mode | Plan summaries and progress events go to `stdout`. Build logs, source notices and warnings go to `stderr` |
+| JSON deploy and destroy | `version: 1` NDJSON events, including warnings, go to `stdout`. Banners and build logs go to `stderr` |
 | JSON plan | Single `Plan` JSON object goes to `stdout`; build logs and warnings go to `stderr` |
 | JSON state deploy | Verifies the serving version and token, then prints `{ "url": "https://…" }` on `stdout` |
 | Graph mode | Protocol JSON messages go to `stdout`; diagnostics go to `stderr` |
@@ -151,13 +151,13 @@ The CLI ignores `SIGPIPE` so a closed log reader does not interrupt a process be
 
 ## Exit codes
 
-The `notation` binary returns one of three exit codes:
-
 | Code | Meaning |
 | :--- | :--- |
 | `0` | Command completed without error |
 | `1` | Build failure, plan error, override rejection, lock conflict, or provider error |
 | `2` | Invalid flag, missing flag value, conflicting options, or unknown command |
+| `130` | Live deploy, destroy or watch interrupted by `SIGINT` (Ctrl-C) |
+| `143` | Live deploy, destroy or watch interrupted by `SIGTERM` |
 
 `notation plan` exits `0` when changes are pending. Usage errors print the offending message and command summary to `stderr` before exiting `2`.
 

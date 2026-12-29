@@ -77,10 +77,10 @@ notation deploy --stage prod --live --no-compile
 | `notation plan` | Has no `--no-compile` flag |
 | `notation watch` | Rebuilds on every edit and has no `--no-compile` flag |
 
-If a required file under `.notation/build/` is missing, `--no-compile` exits with an error. Rebuild after editing any handler or dependency.
+Keep `infra.bin`, each Lambda’s `bootstrap` and each Worker’s `.modules.json` together. Deploy can rebuild a missing Lambda ZIP from the compiled executable. Recompile after editing any handler or dependency.
 
 ## Workspace setup
 
 When Blood builds generated Lambda or Worker programs, your `workspace.blood` must include both the app folder and its generated program directories as members, as shown in [Module boundaries](../reference/module-boundaries.md). Do not run two builds in the same Blood workspace at the same time.
 
-If `--config` points to a TypeScript config file such as `notation.config.ts`, `notation compile` forwards the build to `@notation/cli`.
+If `--config` points to a TypeScript config file such as `notation.config.ts`, `notation compile` forwards `compile --config <path>` to `@notation/cli`. It does not forward `--stage` for this build.

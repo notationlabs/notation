@@ -6,7 +6,7 @@ Notation Deploy generates stage-scoped cloud names for resources that define `no
 
 Generated names follow `<prefix><app>--<stage>--<base>-<instance><ending>`:
 
-```blood [packages/notation/resource.blood]
+```blood [blood/packages/notation/resource.blood]
 @derive(std.Json)
 pub struct NameRule {
     pub param: str
@@ -43,7 +43,7 @@ Identifiers follow three validation contracts before physical name generation:
 
 When building `<base>`, `name_body` splits `id` on `:`, drops the leading type prefix when multiple parts exist, joins remaining parts with `-`, and passes the result through `name_part`:
 
-```blood [packages/notation/resource.blood]
+```blood [blood/packages/notation/resource.blood]
 pub fn name_part(base: str) -> str {
     let words: Vec<str> = []
     let word = ""

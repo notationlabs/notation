@@ -62,7 +62,7 @@ Each metadata field controls a specific reconciler behaviour:
 | `provider` | Package or subpath specifier exporting the resource class |
 | `blocksDeleteOf` | Dependency types this resource must delete before and recreate after during delete-first replacement |
 | `deleteTakesDependents` | Passes `{ dependents }` as the fourth argument to `delete` |
-| `replaceCreatesFirst` | Replaces create-first without `physicalName` when each creation yields a distinct key |
+| `replaceCreatesFirst` | Allows create-first when a parameter forces replacement. Set this only if that change yields a distinct key. See [Physical names](./physical-names.md). |
 | `readLagsCreate` | Retries `ResourceNotFoundError` from post-create `read` calls for eventually consistent providers |
 
 `provider` must never be a relative path so orphan cleanup can load the class after removal from code. `blocksDeleteOf` defaults to `[]`, and all three boolean flags default to `false`. With `readLagsCreate`, deploy repeats the read every 2 seconds while the provider reports the resource as not found, up to 30 reads by default (about a minute).

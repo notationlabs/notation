@@ -35,7 +35,7 @@ External TypeScript files passed to `notation.bundle` follow the TypeScript comp
 
 Infrastructure code receives `notation.Infra` from a provider layer alongside `notation.Infra.Program(app)`:
 
-```blood [packages/notation/infra.blood]
+```blood [blood/packages/notation/infra.blood]
 pub service Infra {
     fn app() -> str
     fn stage() -> str
@@ -97,7 +97,7 @@ For example, `shop.runtime.views.count` becomes `views-count`.
 
 The declaration program writes a JSON `notation.Manifest` to stdout, or prints validation errors to stderr:
 
-```blood [packages/notation/manifest.blood]
+```blood [blood/packages/notation/manifest.blood]
 @derive(std.Json)
 pub struct Manifest {
     pub app: str

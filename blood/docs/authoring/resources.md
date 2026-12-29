@@ -158,7 +158,7 @@ Run a [live plan](../cli/plan.md) in a development stage whenever you add or cha
 notation plan --live
 ```
 
-An offline plan does not invoke external provider classes. Confirm in the plan output that `orders-webhook` precedes `lambda:dispatch` and that the Lambda function lists `orders-webhook` as a dependency. See the [Resource SDK](../reference/resource-sdk.md) for `notation.Infra` helper operations including `declared`, `app`, `stage`, and `offer`.
+A plan with installed provider classes requires `--live`. Confirm in the plan output that `orders-webhook` precedes `lambda:dispatch` and that the Lambda function lists `orders-webhook` as a dependency. See the [Resource SDK](../reference/resource-sdk.md) for `notation.Infra` helper operations including `declared`, `app`, `stage`, and `offer`.
 
 ## Use a stateless driver
 

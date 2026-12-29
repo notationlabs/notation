@@ -166,7 +166,7 @@ Compare the same resource creation in `pretty` and `json` modes:
 
 ::
 
-Warnings such as failed provider loads, repeated creates, invalid read values, or missing orphan providers are written to `stderr` prefixed with `! `. In `--json` mode, banners also go to `stderr`.
+In pretty mode, warnings start with `! ` on `stderr`. With `--json`, read warning events from `stdout`. Banners and build logs go to `stderr`.
 
 ## Stateless deploys
 
@@ -182,10 +182,4 @@ Run a single writer per destination. Removing a declaration leaves the resource 
 
 ## Exit codes
 
-`notation deploy` exits with one of three status codes:
-
-| Code | Meaning |
-| :--- | :--- |
-| `0` | All planned changes applied cleanly |
-| `1` | Compilation, validation, credential, lock, missing `@<hash>`, or provider failure |
-| `2` | Usage error such as unknown command, invalid flag syntax, or incompatible flags |
+See [CLI exit codes](../reference/cli-flags.md#exit-codes).

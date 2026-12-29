@@ -6,7 +6,7 @@ Notation Deploy models deploy-time outputs, credentials, prior-state snapshots, 
 
 Every reference serializes to a JSON object with a single marker key:
 
-```blood [packages/notation/value.blood]
+```blood [blood/packages/notation/value.blood]
 @derive(std.Json)
 pub struct Output {
     @std.Json(rename: "$$output")
@@ -36,7 +36,7 @@ pub struct Joined {
 
 Credentials and derived computations use the same marker pattern:
 
-```blood [packages/notation/credentials.blood]
+```blood [blood/packages/notation/credentials.blood]
 @derive(std.Json, Eq)
 pub struct Credential {
     @std.Json(rename: "$$credential")
@@ -44,7 +44,7 @@ pub struct Credential {
 }
 ```
 
-```blood [packages/notation/derived.blood]
+```blood [blood/packages/notation/derived.blood]
 @derive(std.Json)
 pub struct Derived {
     @std.Json(rename: "$$derived")
@@ -100,7 +100,7 @@ Each part must resolve to a string or number. `invalid_derivation` rejects any `
 
 `Output`, `Joined`, and `Derived` each expose `.map`, and `notation.all` combines multiple references into a list:
 
-```blood [packages/notation/derived.blood]
+```blood [blood/packages/notation/derived.blood]
 pub fn all<T: std.Json>(refs: [T]) -> Derived needs { Infra }
 pub fn Output.map<T: std.Json, U: std.Json>(ref: Output, compute: T -> U) -> Derived needs { Infra }
 pub fn Joined.map<T: std.Json, U: std.Json>(joined: Joined, compute: T -> U) -> Derived needs { Infra }
@@ -147,7 +147,7 @@ Pass `.Derived(label)` for a string environment variable or Worker binding, and 
 
 Providers and applications add to existing resources through `Infra.contribute` and `Infra.append` using `Placement`:
 
-```blood [packages/notation/infra.blood]
+```blood [blood/packages/notation/infra.blood]
 @derive(Copy)
 pub enum Placement {
     Config
@@ -156,7 +156,7 @@ pub enum Placement {
 }
 ```
 
-```blood [packages/notation/manifest.blood]
+```blood [blood/packages/notation/manifest.blood]
 @derive(std.Json)
 pub struct Collected {
     @std.Json(omit_empty)

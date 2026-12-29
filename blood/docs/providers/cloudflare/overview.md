@@ -210,7 +210,7 @@ Provide both `notation.cloudflare.Provider.Program` and `notation.Infra.Program(
 
 Set `state: .Some(store)` on `notation.App` to store deployment state in a managed Cloudflare Worker, or leave `state: .None` for local SQLite at `.notation/workflows.db` (see [State](../../core/state.md)).
 
-For bootstrap projects that cannot depend on a state store, set `stateless: true` on `notation.App` and supply `identity` on stateless resources (see [Project Config](../../core/project-config.md)). Stateless deployments take no lock and leave removed resources running in Cloudflare until you delete them directly.
+For a bootstrap project, set `stateless: true` on `notation.App`. [Workers](./workers.md#stateless-workers) require an explicit `identity`. [KV](./kv.md#stateless-kv) uses the namespace title and can overwrite existing keys. Run one writer at a time and delete retired resources in Cloudflare.
 
 ### Supported resource types
 
