@@ -16,6 +16,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     notation: string;
     clockCli: string;
+    compare: string;
     sim: string;
     fixture: string;
     curl: string;
@@ -63,12 +64,24 @@ export default function setup(project: TestProject): void {
     throw new Error("Run pok build first. These tests use the TypeScript CLI.");
   }
   mkdirSync(out, { recursive: true });
+  execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
+  const sdk = "blood/packages/notation/**/*.blood";
+  if (project.vite.config.mode === "compare") {
+    project.provide(
+      "compare",
+      build(
+        "compare.main",
+        "compare",
+        [sdk, "blood/packages/cli/**/*.blood", "blood/test/compare/**/*.blood"],
+        ["--dev"],
+      ),
+    );
+    return;
+  }
   copyFileSync(
     join(root, "blood/notation-coordinator.mjs"),
     join(out, "notation-coordinator.mjs"),
   );
-  execFileSync("blood", ["pkg", "fetch"], { cwd: root, stdio: "ignore" });
-  const sdk = "blood/packages/notation/**/*.blood";
   project.provide(
     "notation",
     build("notation.cli.main", "notation", [

@@ -38,6 +38,15 @@ blood test blood/packages/cli/engine_tests.blood blood/packages/cli/token_tests.
 
 A failure prints the app, the change and what went wrong, with a command that replays it.
 
+After `pok build`, run `pok test compare` to compare the Blood and TypeScript engines on the same fake cloud and SQLite records. CI runs seeds 0 through 23. Each seed runs twice, starting with opposite engines. The test compares plans before and after each change and before retrying a failed deploy. It checks the live instances, their links and their records independently of the plans.
+
+For a longer run, set `COMPARE_COUNT`. On failure the test prints a replay command and removes steps, resources and dependencies while the same check still fails. To replay a single history, set only `COMPARE_SEED`.
+
+```sh
+COMPARE_COUNT=1000 pnpm exec pok test compare
+COMPARE_SEED=835 pnpm exec pok test compare
+```
+
 Then test the built programs as a user runs them:
 
 ```sh

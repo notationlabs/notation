@@ -60,7 +60,12 @@ export type Dep = {
   credential?: boolean;
   output?: "revision" | "serial";
 };
-export type CodeResource = { id: string; type: string; deps: Dep[] };
+export type CodeResource = {
+  id: string;
+  type: string;
+  deps: Dep[];
+  value?: string;
+};
 export type Scenario = {
   types: Record<string, TypeInfo>;
   old: CodeResource[];
@@ -73,6 +78,7 @@ type Live = {
   rid: string;
   type: string;
   path: string;
+  value?: string;
   keys: string[];
   links: string[];
   /** The keys of producers that the resource has in its params. */
@@ -92,7 +98,13 @@ const pathOf = (paths: Record<string, string>, id: string) =>
 export type Op = "create" | "update" | "delete" | "rotate";
 
 /** A fake cloud for the types of a scenario, keyed by physical name. */
-export function defineWorld(types: Record<string, TypeInfo>) {
+export function defineWorld(
+  types: Record<string, TypeInfo>,
+  hooks?: {
+    before(op: Op | "read"): void;
+    after(op: Op): void;
+  },
+) {
   const live = new Map<string, Live>();
   const calls: string[] = [];
   /**
@@ -152,7 +164,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
   // once.
   const load = { latency: 0, inFlight: 0, peakInFlight: 0 };
   const slow =
-    (call: (...args: any[]) => Promise<any>) =>
+    (call: (...args: any[]) => Promise<any>, op: Op | "read") =>
     async (...args: any[]) => {
       load.inFlight += 1;
       load.peakInFlight = Math.max(load.peakInFlight, load.inFlight);
@@ -160,7 +172,10 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         if (load.latency > 0) {
           await new Promise((resolve) => setTimeout(resolve, load.latency));
         }
-        return await call(...args);
+        hooks?.before(op);
+        const result = await call(...args);
+        if (op !== "read") hooks?.after(op);
+        return result;
       } finally {
         load.inFlight -= 1;
       }
@@ -170,9 +185,9 @@ export function defineWorld(types: Record<string, TypeInfo>) {
       constructor(...args: any[]) {
         super(...args);
         for (const op of ["create", "read", "update", "delete"] as const) {
-          if (this[op]) this[op] = slow(this[op]);
+          if (this[op]) this[op] = slow(this[op], op);
         }
-        if (this.rotate) this.rotate = { Key: slow(this.rotate.Key) };
+        if (this.rotate) this.rotate = { Key: slow(this.rotate.Key, "rotate") };
       }
     };
 
@@ -236,6 +251,11 @@ export function defineWorld(types: Record<string, TypeInfo>) {
             immutable: true,
             value: v.string(),
           },
+          value: {
+            presence: "optional",
+            propertyType: "param",
+            value: v.string(),
+          },
           keys: {
             presence: "optional",
             propertyType: "param",
@@ -297,6 +317,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               rid: params.rid,
               type: name,
               path: params.path,
+              ...(params.value !== undefined ? { value: params.value } : {}),
               keys: params.keys,
               links: params.links,
               secrets: params.secrets ?? [],
@@ -332,6 +353,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               name: key.name,
               rid: found.rid,
               path: found.path,
+              ...(found.value !== undefined ? { value: found.value } : {}),
               keys: found.keys,
               links: found.links,
               ...(info.revision
@@ -357,6 +379,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               assertLive(key.name, secrets);
               found.secrets = secrets;
             }
+            if (patch.value !== undefined) found.value = patch.value;
             found.links = params.links;
             found.taken = takenBy(params);
             if (info.revision === "moves") found.revision += 1;
@@ -408,7 +431,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
         ...(outputLinks.length > 0 ? { outputLinks } : {}),
       };
     };
-    for (const { id, type, deps } of code) {
+    for (const { id, type, deps, value } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
       const Class = classes[type] as any;
@@ -419,6 +442,7 @@ export function defineWorld(types: Record<string, TypeInfo>) {
               ...(info.createFirst ? {} : { name: id }),
               rid: id,
               path: pathOf(paths, id),
+              ...(value !== undefined ? { value } : {}),
               keys: declared.filter((dep) => dep.key && inCloud(dep)).map(ref),
               links: declared
                 .filter((dep) => !dep.key && inCloud(dep))
