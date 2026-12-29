@@ -48,12 +48,12 @@ test("the Workers API keeps older versions and only includes code on request", a
   await using project = await Project.create();
   const app = "stateless stateless-worker";
   const versions = project.cloud.url + "/workers/workers/orders/versions";
-  const read = async (path: string) => {
+  const read = async <T>(path: string) => {
     const response = await fetch(versions + path, {
       headers: { "x-fake-host": "api.cloudflare.com" },
     });
     expect(response.ok).toBe(true);
-    return (await response.json()).result;
+    return ((await response.json()) as { result: T }).result;
   };
   for (const value of ["first", "second"]) {
     await project.write(
@@ -62,11 +62,13 @@ test("the Workers API keeps older versions and only includes code on request", a
     );
     await project.deploy(app);
   }
-  const list = await read("");
+  const list = await read<{ id: string }[]>("");
   expect(list).toHaveLength(2);
   const path = "/" + list[1].id;
   expect(await read(path)).not.toHaveProperty("modules");
-  const { modules } = await read(path + "?include=modules");
+  const { modules } = await read<{ modules: { content_base64: string }[] }>(
+    path + "?include=modules",
+  );
   expect(Buffer.from(modules[0].content_base64, "base64").toString()).toContain(
     "first",
   );
@@ -78,19 +80,21 @@ test("a consumer write echoes script_name while reads show the attached script",
   cloud.externalQueueWorkers.add("first");
   cloud.externalQueueWorkers.add("second");
   cloud.queues.set("jobs", { queue_name: "jobs", settings: {} });
-  async function call(method: string, path: string, script?: string) {
+  type Write = { consumer_id: string; script_name: string };
+  type Attachment = { script: string };
+  async function call<T>(method: string, path: string, script?: string) {
     const response = await fetch(cloud.url + "/queues/jobs/consumers" + path, {
       method,
       headers: { "x-fake-host": "api.cloudflare.com" },
       body: script && JSON.stringify({ type: "worker", script_name: script }),
     });
     expect(response.ok).toBe(true);
-    return (await response.json()).result;
+    return ((await response.json()) as { result: T }).result;
   }
-  const created = await call("POST", "", "first");
+  const created = await call<Write>("POST", "", "first");
   expect(created.script_name).toBe("first");
   const path = "/" + created.consumer_id;
-  expect((await call("PUT", path, "second")).script_name).toBe("second");
-  expect((await call("GET", path)).script).toBe("first");
-  expect((await call("GET", ""))[0].script).toBe("first");
+  expect((await call<Write>("PUT", path, "second")).script_name).toBe("second");
+  expect((await call<Attachment>("GET", path)).script).toBe("first");
+  expect((await call<Attachment[]>("GET", ""))[0].script).toBe("first");
 });

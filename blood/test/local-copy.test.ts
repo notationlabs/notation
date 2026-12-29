@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { engines, expectSettled, using } from "./helpers/checks";
+import { type Engine, engines, expectSettled, using } from "./helpers/checks";
 import { Coordinator } from "./helpers/coordinator";
 import { Project } from "./helpers/project";
 import { args } from "./helpers/sleep";
@@ -23,7 +23,7 @@ async function retireLocal(project: Project): Promise<string> {
   return old;
 }
 
-function run(project: Project, command: string, engine: string) {
+function run(project: Project, command: string, engine: Engine) {
   const extra = command === "deploy" ? ["--no-compile"] : [];
   return project.run([command, "--live", ...extra, ...using(engine)], { app });
 }
