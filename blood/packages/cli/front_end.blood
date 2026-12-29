@@ -62,7 +62,7 @@ pub layer FrontEnd.Blood(move stage: Option<str>, mode: BuildMode, move env: std
         try {
             let wanted = built_manifest(stage, mode)?
             if mode != .Reuse {
-                notation.host.check_functions(wanted)?
+                notation.host.check_functions(wanted, mode != .Compile)?
             }
             resolve_worker_bindings(mut wanted)?
             if wanted.state is .Some(state) {

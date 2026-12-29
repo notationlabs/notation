@@ -84,10 +84,34 @@ pub const LAMBDA_DIR: str = ".notation/lambda"
 /// The package that exports a Worker to WebAssembly.
 pub const WORKER_DIR: str = ".notation/worker"
 
+/// Whether any generated program package exists under `.notation/`.
+pub fn has_programs() -> bool needs { std.sys.Fs } {
+    for dir in [PROGRAM_DIR, LAMBDA_DIR, WORKER_DIR] {
+        if std.sys.Fs.exists(dir) ?? false {
+            return true
+        }
+    }
+    if (try std.sys.Fs.list(".notation")) is .Ok(entries) {
+        for entry in entries {
+            if entry.name.starts_with("worker_") {
+                return true
+            }
+        }
+    }
+    false
+}
+
 /// Deletes the programs that `sim` and `notation` wrote. If the app changes, a
 /// program that is left there can stop the app from compiling.
 pub fn clear_programs() needs { std.sys.Fs } fails { ProgramError } {
     let dirs: Vec<str> = [PROGRAM_DIR, LAMBDA_DIR, WORKER_DIR]
+    if (try std.sys.Fs.list(".notation")) is .Ok(entries) {
+        for entry in entries {
+            if entry.name.starts_with("worker_") {
+                dirs.push(".notation/${entry.name}")
+            }
+        }
+    }
     for dir in dirs {
         try {
             if std.sys.Fs.exists(dir)? {
@@ -146,17 +170,15 @@ pub fn manifest(
 
 /// Compiles the app's functions and the services that they need. The infra
 /// program doesn't use all of them, so running it doesn't find their mistakes.
-pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fails { ProgramError } {
-    if manifest.functions.is_empty() {
+/// When `handlers` is false, `.handle` symbols are skipped because the caller
+/// will compile every handler directly.
+pub fn check_functions(manifest: notation.Manifest, handlers: bool = true) needs { std.sys.Process } fails { ProgramError } {
+    let symbols = function_check_symbols(manifest, handlers)
+    if symbols.is_empty() {
         return
     }
     let args: Vec<str> = ["check"]
-    for function in manifest.functions {
-        args.push("${function.path}.handle")
-        for need in function.needs {
-            args.push("$need.Sim")
-        }
-    }
+    args.append_move(move symbols)
     try {
         let _ = std.sys.Process.run(std.sys.Command {
             program: "blood",
@@ -170,4 +192,25 @@ pub fn check_functions(manifest: notation.Manifest) needs { std.sys.Process } fa
         std.sys.Nonzero { output, .. } => fail ProgramError { message: failure_message("blood", output) },
         std.sys.IoError { .. } => fail ProgramError { message: "could not run blood" },
     }
+}
+
+/// Deduplicated symbols that `check_functions` checks for `manifest`.
+pub fn function_check_symbols(manifest: notation.Manifest, handlers: bool = true) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let symbols: Vec<str> = []
+    for function in manifest.functions {
+        if handlers {
+            let handle = "${function.path}.handle"
+            if seen.insert(handle.clone()) {
+                symbols.push(move handle)
+            }
+        }
+        for need in function.needs {
+            let sim = "$need.Sim"
+            if seen.insert(sim.clone()) {
+                symbols.push(move sim)
+            }
+        }
+    }
+    symbols
 }
