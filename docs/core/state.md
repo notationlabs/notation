@@ -43,7 +43,15 @@ The CLI refuses a store that is too old to check the lock of a deployment. Updat
 
 If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
 
-Changing `state` does not migrate your deployment history. If you switch from SQLite to a new remote store, Notation will treat your existing resources as new.
+#### Switching from the local database
+
+Changing `state` does not move the records of your deployments. `plan`, `deploy`, `watch` and `destroy` stop if the shared store has no records of the stage and the local database on your machine has some. Without this check, a deploy would create every resource again. You can then do one of these:
+
+- **Keep the resources** – Remove the shared store from `notation.config.ts` and go on with the local database.
+- **Start again in the shared store** – Remove the shared store from the config, run `notation destroy`, add the store again and deploy. This deletes the resources and their data.
+- **Ignore an old database** – If the resources no longer exist, move `.notation/workflows.db` to another folder. The file can have records of other stages too.
+
+If both have records of the stage, the command prints a warning and uses the shared store. Notation can only check the machine that you run it on, so a colleague or CI gets no message about your local database.
 
 **Run only one store deployment at a time.** Store provisioning is stateless and takes no lock. The Worker name is shared across stages. `notation destroy` removes tracked app resources, not the store. There is no `notation state destroy`; retire the Worker manually only after all clients have stopped using its data.
 

@@ -112,6 +112,10 @@ A copy of a `lock` request can arrive after its run has finished, for example wh
 
 `State.File` in `state_file.blood` backs fake-cloud runs using a JSON file under `.notation/fake/`. It guards reads and writes with an in-process mutex, writes atomically through `<path>.new` and `rename`, and holds an operating system lock on `.<name>.lock` beside it, with no renewal timer. The lock ends with the process, so an interrupted deploy doesn't block the next one. It cannot exercise lease expiration or cross-engine coordination.
 
+## Local records behind a shared store
+
+`main.blood` calls `check_local_copy()` (`local_copy.blood`) before a live command uses `State.Shared`. It reads the local database first, and asks the coordinator for its records only if the local database has some of the same deployment. `packages/core/src/provisioner/local-copy.ts` is its twin in TypeScript, which `withRuntime()` calls.
+
 ## Shipping the coordinator
 
 After changing the coordinator or its dependencies, run `pnpm --filter @notation/cloudflare generate:coordinator` and commit `blood/notation-coordinator.mjs` and `blood/packages/cli/coordinator_bundle.blood` together. The Cloudflare package build compares the file byte for byte with `dist/services/runtime.mjs` and verifies the digest in the Blood source. Both engines compare those bytes with the modules of the serving Worker.
