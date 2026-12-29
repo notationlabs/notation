@@ -410,7 +410,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
     const args = ["deploy", "--live", "--no-compile"];
     await using first = project.start([...args, ...flags], { app: bus });
     await stall.reached;
-    await using second = project.start([...args, ...other], {
+    await using second = project.start([...args, ...other, "--json"], {
       app: bus,
       env: inEast,
     });
@@ -419,7 +419,7 @@ printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"fake","SessionToken":
       if (engine === "typescript") {
         expect((await second.done).code).toBe(0);
       } else {
-        await project.cloud.received(2);
+        await second.waitForOutput("reconciler.hold.waiting");
       }
     } finally {
       stall.resume();
