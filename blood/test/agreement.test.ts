@@ -133,19 +133,32 @@ describe.concurrent("both engines", () => {
 });
 
 test.each(engines)(
-  "%s looks up the queue before recording an attempted create",
+  "%s leaves an existing queue alone after a crash at the first lookup",
   async (engine) => {
     await using project = await Project.create();
-    const lookup = project.cloud.stall(0);
-    const app = "without=audit without=settings without=mail without=photos";
-    const deploy = project.deploy(app, ...using(engine));
-    try {
-      await Promise.race([lookup.reached, deploy]);
-      expect(project.cloud.requests[0]?.name).toBe("sqs GetQueueUrl");
-      expect(project.records()).toEqual([]);
-    } finally {
-      lookup.resume();
-      await deploy;
-    }
+    const { cloud } = project;
+    // The queue name has a random suffix. Occupy it before answering the lookup.
+    cloud.onQueueLookup = (url) => {
+      cloud.sqs.set(url, {});
+      cloud.onQueueLookup = undefined;
+    };
+    cloud.intercept({
+      at: 0,
+      effect: "kept",
+      then: () => running.signal("SIGKILL"),
+    });
+    const running = project.start(
+      ["deploy", "--live", "--no-compile", ...using(engine)],
+      { app: "without=audit without=settings without=mail without=photos" },
+    );
+    expect((await running.done).code).toBeNull();
+    expect(cloud.requests[0]?.name).toBe("sqs GetQueueUrl");
+    expect(cloud.sqs.size).toBe(1);
+    const interrupted = project.records();
+    project.expireLease();
+    await project.destroy("", ...using(engine));
+    expect(cloud.deletedQueueUrls).toEqual([]);
+    expect(cloud.sqs.size).toBe(1);
+    expect(interrupted).toEqual([]);
   },
 );
