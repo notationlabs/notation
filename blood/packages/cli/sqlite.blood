@@ -43,19 +43,7 @@ pub layer State.Sqlite(move path: str, move deployment: str, move run: str): Sta
     defer close_pool(move pool)
 
     fn records() -> Vec<Record> fails { EngineError } {
-        std.sync.Shared.with_mutex(pool) { mut _held =>
-            if !(std.sys.Fs.exists(file) ?? true) {
-                return []
-            }
-            let fresh = Vec.new_linear<bsqlite.Database>()
-            defer Vec.drain_with(move fresh) { move db => db.close() }
-            let states = with_database(mut fresh, file) { db => try record_states(mut db, id) }?
-            let out: Vec<Record> = []
-            for state in states {
-                out.push(read_record(state)?)
-            }
-            out
-        }
+        std.sync.Shared.with_mutex(pool) { mut _held => stored_records(file, id)? }
     }
 
     fn write(record: Record) fails { EngineError } {
@@ -231,6 +219,21 @@ priv fn texts(rows: bsqlite.RowSet) -> Vec<str> {
         if rows.cell(i, 0) is .Some(.Text(bytes)) {
             out.push(std.text.from_utf8_slice(bytes) ?? "")
         }
+    }
+    out
+}
+
+/// The records of a deployment in the database at `path`, if there is one.
+priv fn stored_records(path: str, deployment: str) -> Vec<Record> needs { std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    if !(std.sys.Fs.exists(path) ?? true) {
+        return []
+    }
+    let fresh = Vec.new_linear<bsqlite.Database>()
+    defer Vec.drain_with(move fresh) { move db => db.close() }
+    let states = with_database(mut fresh, path) { db => try record_states(mut db, deployment) }?
+    let out: Vec<Record> = []
+    for state in states {
+        out.push(read_record(state)?)
     }
     out
 }
