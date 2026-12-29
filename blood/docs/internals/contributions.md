@@ -83,7 +83,7 @@ This encoding matches `toCanonicalOutputRefs()` and `sortContributions()` in `@n
 
 ## Resolution and cycle deferral
 
-Two distinct references can resolve to different values at the same path, so `resolve_params()` in `blood/packages/cli/plan.blood` re-evaluates `inputs.base` and each entry in `inputs.parts` individually instead of reading the pre-merged `resource.params`:
+Two distinct references can resolve to different values at the same path, so `resolve_params()` in `blood/packages/cli/params.blood` re-evaluates `inputs.base` and each entry in `inputs.parts` individually instead of reading the pre-merged `resource.params`:
 
 - `inputs.base` resolves first and records into `Inputs.config`.
 - During a cycle placeholder pass where `evaluation.exclude` is non-empty, `resolve_params()` skips any part referencing an excluded peer unless the reference targets `resource.id` and `physical_field(resource.kind)`.

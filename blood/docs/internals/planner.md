@@ -50,7 +50,7 @@ Before stepping through units, `make_plan()` populates `known` with `planning_in
 
 For each step, `resolve_params()` substitutes `$$state` references from the pre-deploy `Evaluation` snapshot, `$$output` and `$$credential` references from `known`, and evaluates `$$derived` and `$$text` expressions. Unresolved references produce the unknown marker. When `apply` is false, an unknown `CodeFilePath` on a `WorkerScript` marks `MainModule` unknown, and an unknown `QueueId` on an `R2EventNotification` marks `AccountId`, `BucketName`, and `Jurisdiction` unknown.
 
-`compare()` in `plan.blood` diffs `record.params` against desired params using `add_diff()` in `blood/packages/cli/diff.blood`, which tracks `added`, `deleted`, and `updated` entries recursively across maps and lists. Fields in `kind.hidden` and generated names absent from code are skipped. Any field listed in `record.pending_update.fields` is treated as unknown so the next run always reconciles it. Changes to `primary`, `secondary`, `fixed`, or any field on a resource with an empty `updatable` list populate `replace_fields`.
+`compare()` in `decide.blood` diffs `record.params` against desired params using `add_diff()` in `blood/packages/cli/diff.blood`, which tracks `added`, `deleted`, and `updated` entries recursively across maps and lists. Fields in `kind.hidden` and generated names absent from code are skipped. Any field listed in `record.pending_update.fields` is treated as unknown so the next run always reconciles it. Changes to `primary`, `secondary`, `fixed`, or any field on a resource with an empty `updatable` list populate `replace_fields`.
 
 | Decision | Condition |
 | :--- | :--- |
@@ -67,7 +67,7 @@ For each step, `resolve_params()` substitutes `$$state` references from the pre-
 
 `decide()` handles drift detection on preview runs. If `compare()` returns `Update` on a non-placeholder resource, `decide()` substitutes recorded values for every unknown changed field; if the settled comparison yields `Noop`, it performs a live read anyway:
 
-```blood [blood/packages/cli/plan.blood]
+```blood [blood/packages/cli/decide.blood]
 let settled = params.clone()
 if change.decision == .Update && !placeholder {
     for name in change.names {

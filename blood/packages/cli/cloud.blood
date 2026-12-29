@@ -78,6 +78,32 @@ priv fn is_file(i: notation.Instance) -> bool {
     i.kind == "std/fs/Zip" || i.kind == "std/fs/File" || is_bundle(i.kind)
 }
 
+/// Lambda returned these values for this request only, so `Progress.Redacted`
+/// doesn't know them. AWS sometimes repeats invalid input in an error message.
+priv fn hide_inherited(fault: notation.Fault, sent: notation.Instance, declared: notation.Instance) -> notation.Fault {
+    let markers = environment_of(declared)
+    let message = fault.message()
+    for (name, value) in entries(environment_of(sent)) {
+        if credential_of(markers.get_cloned(name) ?? .Null).is_none() {
+            continue
+        }
+        if value.as_str() is .Some(text) && !text.is_empty() {
+            let quoted = std.json.encode(text)
+            message = message.replace(quoted[1..quoted.len() - 1], "[redacted]").replace(text, "[redacted]")
+        }
+    }
+    match fault {
+        .Refused(_) => .Refused(message),
+        .NotFound(_) => .NotFound(message),
+        .Exists(_) => .Exists(message),
+        .Unknown(_) => .Unknown(message),
+    }
+}
+
+priv fn environment_of(i: notation.Instance) -> Map<str, std.json.Value> {
+    notation.members(notation.at(i.params.get_cloned("Environment") ?? .Null, "Variables"))
+}
+
 /// The real cloud.
 pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths): Cloud needs {
     notation.aws.Client, notation.cloudflare.Client, std.sys.Fs, std.sys.Process
@@ -135,7 +161,7 @@ pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths
             notation.cloudflare.update(provider_input(i), changed)?
         } else if i.kind == "aws/lambda/LambdaFunction" && changed.contains("Environment") {
             let sent = notation.aws.function.inherit_environment(provider_input(i))?
-            notation.aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent, i) }
+            notation.aws.update(sent, changed) catch { fault => fail hide_inherited(fault, sent, i) }
         } else if !is_file(i) {
             notation.aws.update(provider_input(i), changed)?
         }

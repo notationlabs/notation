@@ -45,7 +45,7 @@ test "plans never register a loader and deploys accept only the current marker" 
         }
         request.params.insert("key", notation.value("KEY"))
         request.params.insert("path", notation.value(path))
-        let loaders = new_loaders()
+        let loaders = std.sync.Shared.new_mutex(Map.new<str, Loader>())
         defer drop_loaders(move loaders)
         provide { Sources.Live(std.sys.Env.snapshot()) } {
             let marker = source_change(request, loaders)?.output.get_cloned("value") ?? .Null

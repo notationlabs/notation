@@ -1,0 +1,214 @@
+namespace notation.cli
+
+priv fn unknown() -> std.json.Value {
+    let marker: Map<str, str> = Map.new()
+    marker.insert("$$unknown", "after-apply")
+    notation.value(marker)
+}
+
+/// Whether a value has a part that is only known after deploy.
+pub fn has_unknown(value: std.json.Value) -> bool {
+    contains_marker(value, "$$unknown")
+}
+
+priv fn contains_marker(value: std.json.Value, name: str) -> bool {
+    if value.get_view(name).is_some() {
+        return true
+    }
+    match value {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() {
+                if contains_marker(values[i], name) {
+                    return true
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+priv struct Field {
+    priv name: str
+    priv stage: Option<str>
+    priv mode: BuildMode
+    priv computing: bool = false
+}
+
+/// Puts the outputs of `known` in place of the references to them. A reference
+/// to any other resource becomes `{"$unknown": "after-apply"}`.
+priv fn resolve(
+    value: std.json.Value,
+    resource: notation.Resource,
+    known: Map<str, notation.Instance>,
+    evaluation: Evaluation,
+    field: Field,
+) -> Option<std.json.Value> needs { Cloud, std.sys.Process } fails { EngineError } {
+    if value.get_view("$$state") is .Some(ref) {
+        return previous_output(ref, evaluation)?
+    }
+    for key in ["$$output", "$$credential"] {
+        if value.get_view(key) is .Some(of) {
+            let id = notation.at(of, "resource").as_str() ?? ""
+            let name = notation.at(of, "name").as_str() ?? ""
+            if id == resource.id && name == notation.physical_field(resource.kind) {
+                return .Some(own_name(name))
+            }
+            if known.get_cloned(id) is .Some(instance) {
+                let result = Cloud.output(instance, name)
+                if result.is_some() {
+                    return result
+                }
+                if notation.at(of, "optional").as_bool() == .Some(true) {
+                    // An absent output occupies its position in all(). A
+                    // callback can receive it as an Option.
+                    return if field.computing { .Some(.Null) } else { .None }
+                }
+            }
+            return .Some(unknown())
+        }
+    }
+    if value.get_view("$$derived") is .Some(expression) {
+        let mapping = std.json.decode<notation.Computation>(expression.encode()) ?? fail EngineError {
+            message: "Invalid computation for ${resource.id}.${field.name}",
+        }
+        let argument = field.clone()
+        argument.computing = true
+        let resolved = resolve(mapping.input, resource, known, evaluation, argument)? ?? .Null
+        if has_unknown(resolved) {
+            return .Some(unknown())
+        }
+        if contains_credential(resolved) || contains_marker(resolved, "~physicalName") {
+            fail EngineError { message: "A credential or a resource's own name must be passed whole" }
+        }
+        if mapping.index.is_none() {
+            return .Some(move resolved)
+        }
+        let query = notation.CheckInput {
+            id: resource.id.clone(), param: field.name.clone(), value: plain(resolved), mapping: .Some(move mapping),
+        }
+        let result = ask_check(query, field.stage, field.mode)?
+        if !result.problem.is_empty() {
+            fail EngineError { message: "Invalid ${resource.id}.${field.name}. ${result.problem}" }
+        }
+        return .Some(literal(result.value))
+    }
+    if value.get_view("$$text") is .Some(parts) {
+        let text = ""
+        for part in notation.items(parts) {
+            let resolved = resolve(part, resource, known, evaluation, field)? ?? .Null
+            if has_unknown(resolved) {
+                return .Some(unknown())
+            }
+            if contains_credential(resolved) || resolved.get_view("~physicalName").is_some() {
+                fail EngineError { message: "A credential or a resource's own name must be passed whole" }
+            }
+            if resolved is .Number { .. } {
+                let number = resolved.encode()
+                text.push(if number.ends_with(".0") { number[0..number.len() - 2].clone() } else { number.clone() })
+            } else if resolved.as_str() is .Some(piece) {
+                text.push(piece)
+            } else {
+                fail EngineError { message: "Joined text for ${resource.id}.${field.name} needs strings or numbers" }
+            }
+        }
+        return .Some(notation.value(text))
+    }
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                if resolve(items[i], resource, known, evaluation, field)? is .Some(item) {
+                    out.push(item.clone())
+                }
+            }
+            .Some(.List { items: out.items })
+        },
+        .Object { keys, values } => {
+            let names: Vec<str> = []
+            let out: Vec<std.json.Value> = []
+            for i in 0..values.len() {
+                if resolve(values[i], resource, known, evaluation, field)? is .Some(item) {
+                    names.push(keys[i].clone())
+                    out.push(item.clone())
+                }
+            }
+            .Some(literal_object(.Object { keys: names.items, values: out.items }))
+        },
+        _ => .Some(value.clone()),
+    }
+}
+
+pub fn resolve_params(
+    resource: notation.Resource,
+    known: Map<str, notation.Instance>,
+    evaluation: Evaluation,
+    stage: Option<str>,
+    mode: BuildMode,
+) -> Inputs needs { Cloud, std.sys.Process } fails { EngineError } {
+    let config: Map<str, std.json.Value> = Map.new()
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in resource.params.keys_view() {
+        let target = Field { name: name.clone(), stage: stage.clone(), mode }
+        let field: Option<std.json.Value> = .None
+        if resource.collected.get_view(name) is .Some(inputs) {
+            if inputs.base is .Some(base) {
+                field = resolve(base, resource, known, evaluation, target)?
+                if field is .Some(value) {
+                    config.insert(name.clone(), value.clone())
+                }
+            }
+            for part in inputs.parts {
+                if !evaluation.exclude.is_empty() && notation.references(part, false).any({ ref => evaluation.exclude.contains(ref.resource)
+                    && !(ref.resource == resource.id && ref.name == notation.physical_field(resource.kind)) }) {
+                    continue
+                }
+                let added = resolve(part, resource, known, evaluation, target)? ?? continue
+                let join = notation.joins_lists(name)
+                if field is .Some(before) && notation.conflict(before, added, join) is .Some(path) {
+                    let key = if path.is_empty() { name.clone() } else { "$name.$path" }
+                    fail EngineError { message: "Two contributions give ${resource.id} different values for $key" }
+                }
+                field = .Some(match field {
+                    .Some(previous) => notation.merge(previous, added, join),
+                    .None => added.clone(),
+                })
+            }
+        } else if resource.params.get_view(name) is .Some(value) {
+            field = resolve(value, resource, known, evaluation, target)?
+            if field is .Some(resolved) {
+                config.insert(name.clone(), resolved.clone())
+            }
+        }
+        if field is .Some(value) {
+            out.insert(name.clone(), move value)
+        }
+    }
+    if !evaluation.apply && resource.kind == "cloudflare/workers/WorkerScript"
+        && has_unknown(out.get_cloned("CodeFilePath") ?? .Null) {
+        out.insert("MainModule", unknown())
+    }
+    let _ = provider_config(resource, mut config)
+    if resource.kind == "cloudflare/dns/DNSRecord" {
+        notation.cloudflare.dns.normalize(mut out)
+    }
+    if resource.kind == "cloudflare/r2/R2EventNotification" {
+        // TypeScript reads QueueId before deriving any params. While the ID
+        // is pending, plan shows the original rules and no derived values.
+        if has_unknown(out.get_cloned("QueueId") ?? .Null) {
+            for name in ["AccountId", "BucketName", "Jurisdiction"] {
+                out.insert(name.clone(), unknown())
+            }
+        } else {
+            notation.cloudflare.r2_event_notification.normalize(mut out)
+        }
+    }
+    if resource.kind == TOKEN && !has_unknown(notation.value(out)) {
+        out = Cloud.derive(notation.Instance {
+            id: resource.id.clone(), kind: resource.kind.clone(), params: out.clone(), outputs: Map.new(),
+        }) catch {
+            fault => fail EngineError { message: "${resource.id}: ${fault.message()}" },
+        }
+    }
+    Inputs { config, params: out }
+}

@@ -1,0 +1,100 @@
+namespace notation.cli
+
+// TypeScript: packages/std/src/stateless/dotenv-file.ts
+
+/// Mode 0600. Blood has no octal literals.
+priv const PRIVATE_FILE: u32 = 384
+
+priv fn dotenv_text(path: str) -> str needs { std.sys.Fs } fails { EngineError } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return "",
+        _ => fail EngineError { message: "Notation could not read '$path'. Check read permissions and save the file as UTF-8." },
+    }
+}
+
+priv fn dotenv_file(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { EngineError } {
+    let stat = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        _ => fail EngineError { message: "Notation could not inspect '$path'. Check the path and its parent directory permissions." },
+    }
+    if stat.kind != .File || stat.nlink != 1 {
+        fail EngineError { message: "The destination is not a regular file with a single link. Use a private file without symlinks or hard links." }
+    }
+    .Some(stat)
+}
+
+priv fn check_dotenv_key(key: str) fails { EngineError } {
+    let valid = !key.is_empty()
+    let first = true
+    for c in key.chars() {
+        if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (!first && c >= '0' && c <= '9')) {
+            valid = false
+        }
+        first = false
+    }
+    if !valid { fail EngineError { message: "The dotenv key is invalid. Start with a letter or underscore and use only ASCII letters, digits and underscores." } }
+}
+
+priv fn stage_dotenv(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, PRIVATE_FILE)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn require_ignored(path: str) needs { std.sys.Process } fails { EngineError } {
+    let git = std.sys.command("git")
+    git.args = ["check-ignore", "-q", "--", path.clone()]
+    let _ = std.sys.Process.run(git) catch {
+        std.sys.Nonzero { output, .. } => {
+            if output.status is .Code(1) {
+                fail EngineError { message: "Git does not ignore '$path'. Add it to .gitignore and make sure Git no longer tracks the file." }
+            }
+            fail EngineError { message: "Git could not check whether '$path' is ignored. Run git check-ignore from the project root and ensure the file is inside the repository." }
+        },
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not start Git. Install Git and put it on PATH to check that '$path' is ignored." },
+    }
+}
+
+/// Sets `key` to the value from `load`, which runs only if the file needs it.
+/// The new text is staged in a private directory, which is also the lock.
+@inline
+priv fn write_dotenv(path: str, key: str, overwrite: bool, load: () -> str fails E) -> Decision
+    needs { std.sys.Fs, std.sys.Process, Progress } fails { EngineError, E } {
+    check_dotenv_key(key)?
+    let before = dotenv_file(path)?
+    let text = dotenv_text(path)?
+    let current = parse_dotenv(text).get_cloned(key)
+    if current is .Some(existing) && !overwrite {
+        if existing.trim().is_empty() { fail EngineError { message: "The existing value is blank. Set a nonblank value or remove the assignment to initialise it on the next deploy." } }
+        return .Noop
+    }
+    let lock = "$path.notation-lock"
+    std.sys.Fs.create_dir_mode(lock, PRIVATE_DIR) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail EngineError {
+            message: "The lock directory '$lock' already exists and may contain staged credentials. Remove it only after confirming that no deployment is writing '$path', then retry.",
+        },
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not create '$lock'. Check that the parent directory exists and is writable." },
+    }
+    defer {
+        std.sys.Fs.remove_tree(lock) catch {
+            std.sys.IoError { .. } => Progress.line("Notation could not remove '$lock'. It may contain staged credentials. Remove it only after confirming that no deployment is writing '$path'."),
+        }
+    }
+    try {
+        require_ignored(path)?
+        let value = load()?
+        if current == .Some(value.clone()) { return .Noop }
+        let next = edit_dotenv(text, key, value)?
+        std.sys.write_text("$lock/.gitignore", "*\n")?
+        stage_dotenv("$lock/next", next)?
+        if dotenv_file(path)? != before || dotenv_text(path)? != text {
+            fail EngineError { message: "The file changed while Notation was preparing the edit. Check the current contents and retry when other edits have finished." }
+        }
+        std.sys.Fs.rename("$lock/next", path)?
+        if current.is_some() { Decision.Update } else { Decision.Create }
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { message: "Notation could not stage or replace '$path'. Check free space and write permissions in the parent directory before retrying." },
+        _ => ?,
+    }
+}

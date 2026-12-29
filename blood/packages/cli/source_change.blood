@@ -7,10 +7,6 @@ priv struct Loader {
     priv value: Option<str> = .None
 }
 
-priv fn new_loaders() -> std.sync.Shared<std.sync.Mutex<Map<str, Loader>>> {
-    std.sync.Shared.new_mutex(Map.new<str, Loader>())
-}
-
 priv fn drop_loaders(move loaders: std.sync.Shared<std.sync.Mutex<Map<str, Loader>>>) {
     std.sync.Shared.release_mutex(move loaders)
 }

@@ -78,7 +78,7 @@ const ATTEMPT_MILLIS: i64 = 20_000
 pub layer State.Shared(move store: Store): State needs {
     std.sys.Process, std.sys.Clock, std.sys.Random, Progress
 } {
-    let session: std.sync.Shared<std.sync.Mutex<Session>> = new_session()
+    let session: std.sync.Shared<std.sync.Mutex<Session>> = std.sync.Shared.new_mutex(Session {})
     defer close_session(move session)
 
     fn records() -> Vec<Record> fails { EngineError } {
@@ -141,10 +141,6 @@ pub layer State.Shared(move store: Store): State needs {
             EngineError { message, .. } => Progress.line("Could not release the lock of the deployment. It ends within a minute. $message"),
         }
     }
-}
-
-priv fn new_session() -> std.sync.Shared<std.sync.Mutex<Session>> {
-    std.sync.Shared.new_mutex(Session {})
 }
 
 priv fn close_session(move session: std.sync.Shared<std.sync.Mutex<Session>>) {
@@ -286,13 +282,12 @@ priv fn store_request(store: Store, data: Option<str>) -> StoreAnswer needs { st
     if !(output.status is .Code(0)) {
         return StoreAnswer { problem: "The state store didn't answer: ${output.stderr.trim()}", again: true }
     }
-    let end = output.stdout.rfind("\n") ?? 0
-    let status = std.num.parse_u64(output.stdout[end..output.stdout.len()].trim()) ?? 0
-    let text = output.stdout[0..end].clone()
-    let start = text.rfind("\n") ?? 0
+    let (text, last) = notation.split_last_line(output.stdout)
+    let status = std.num.parse_u64(last) ?? 0
+    let (_, version) = notation.split_last_line(text)
     StoreAnswer {
         status,
-        version: if data.is_none() { text[start..text.len()].trim() } else { "" },
+        version: if data.is_none() { version } else { "" },
         body: text,
         problem: match status {
             401 => "The state store refused the token. Check the URL and the token.",

@@ -1,0 +1,111 @@
+namespace notation.cli
+
+@derive(std.Json)
+priv struct StateFile {
+    priv resources: Vec<std.json.Value>
+}
+
+/// Keeps the records in the JSON file at `path`, for the fake cloud.
+pub layer State.File(move path: str): State needs { std.sys.Fs, Progress } {
+    let file: str = same_text(path)
+
+    let access: std.sync.Shared<std.sync.Mutex<()>> = std.sync.Shared.new_mutex(())
+    defer close_gate(move access)
+    // The operating system drops this lock when the process ends, so a deploy
+    // that was stopped doesn't block the next one.
+    let held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>> = std.sync.Shared.new_mutex(Vec.new_linear<std.sys.Fs.Lock>())
+    defer release_locks(move held)
+
+    fn records() -> Vec<Record> fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            load(file)?
+        }
+    }
+
+    fn write(record: Record) fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            let records = load(file)?
+            let found = false
+            for i in 0..records.len() {
+                if records[i].id == record.id {
+                    records[i] = record.clone()
+                    found = true
+                }
+            }
+            if !found {
+                records.push(record.clone())
+            }
+            save(file, move records)?
+        }
+    }
+
+    fn remove(id: str) fails { EngineError } {
+        std.sync.Shared.with_mutex(access) { mut _guard =>
+            save(file, [r.clone() for r in load(file)? if r.id != id])?
+        }
+    }
+
+    fn lock() -> Option<std.time.Duration> fails { EngineError } {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
+            if std.sys.Fs.try_lock_path(file)? is .Some(lock) {
+                std.sync.Shared.with_mutex(held) { mut locks => locks.push_linear(move lock) }
+                return .None
+            }
+        } catch {
+            std.sys.IoError { .. } => fail EngineError { message: "Could not lock $file. Check directory permissions." },
+        }
+        fail EngineError { message: "Another deploy of this stage is running. It uses $file." }
+    }
+
+    fn renew() fails { EngineError } {}
+
+    fn confirm() fails { EngineError } {}
+
+    fn unlock() {
+        std.sync.Shared.with_mutex(held) { mut locks =>
+            while (try locks.pop_linear()) is .Ok(lock) { std.sys.Fs.Lock.release(move lock) }
+        }
+    }
+}
+
+priv fn release_locks(move held: std.sync.Shared<std.sync.Mutex<Vec<std.sys.Fs.Lock>>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move held) { move locks =>
+        Vec.drain_with(move locks) { move lock => std.sys.Fs.Lock.release(move lock) }
+    }
+}
+
+priv fn same_text(text: str) -> str {
+    text.clone()
+}
+
+priv fn load(path: str) -> Vec<Record> needs { std.sys.Fs } fails { EngineError } {
+    if !(std.sys.Fs.exists(path) ?? true) {
+        return []
+    }
+    // A file that can't be read must not look like an empty one, because deploy
+    // would then make every resource again.
+    let state = try {
+        std.json.decode<StateFile>(std.sys.Fs.read_text(path)?)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => fail EngineError {
+            stop: true, message: "could not read the state in $path",
+        },
+    }
+    [decode_record(value)? for value in state.resources]
+}
+
+/// Replaces the file in one step, so that it is never half written.
+priv fn save(path: str, move records: Vec<Record>) needs { std.sys.Fs } fails { EngineError } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text("$path.new", std.json.encode(StateFile { resources: [record_value(r) for r in records] }))?
+        std.sys.Fs.rename("$path.new", path)?
+    } catch {
+        std.sys.IoError { .. } => fail EngineError { stop: true, message: "could not write the state to $path" },
+    }
+}
+
+priv fn close_gate(move access: std.sync.Shared<std.sync.Mutex<()>>) {
+    std.sync.Shared.release_mutex(move access)
+}

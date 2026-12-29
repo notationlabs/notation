@@ -64,11 +64,11 @@ priv fn source_execution() -> str needs { std.sys.Random } fails { EngineError }
 
 pub layer Sources.Live(move env: std.sys.EnvMap): Sources needs { std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock } fails { EngineError } {
     let execution: str = source_execution()?
-    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = new_strings()
+    let hashes: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex(Map.new<str, str>())
     defer drop_strings(move hashes)
-    let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = new_items()
+    let items: std.sync.Shared<std.sync.Mutex<Map<str, std.json.Value>>> = std.sync.Shared.new_mutex(Map.new<str, std.json.Value>())
     defer drop_items(move items)
-    let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = new_login()
+    let auth: std.sync.Shared<std.sync.Mutex<Option<Infisical>>> = std.sync.Shared.new_mutex<Option<Infisical>>(.None)
     defer drop_login(move auth)
 
     fn prefetch(source: Source) fails { EngineError } {

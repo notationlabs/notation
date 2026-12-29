@@ -22,7 +22,7 @@ Every reference and deferred value serializes to a single-key JSON object:
 
 ## Resolution flow
 
-`resolve()` in `blood/packages/cli/plan.blood` evaluates each marker against known instances, the prior-state snapshot, and the compiled declaration binary:
+`resolve()` in `blood/packages/cli/params.blood` evaluates each marker against known instances, the prior-state snapshot, and the compiled declaration binary:
 
 ```mermaid [Reference resolution flow]
 sequenceDiagram

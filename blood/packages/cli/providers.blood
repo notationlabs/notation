@@ -41,10 +41,6 @@ priv struct Registry {
     priv warnings: Vec<Event> = []
 }
 
-priv fn registry() -> std.sync.Shared<std.sync.Mutex<Registry>> {
-    std.sync.Shared.new_mutex(Registry {})
-}
-
 priv fn close_registry(move catalog: std.sync.Shared<std.sync.Mutex<Registry>>) {
     std.sync.Shared.release_mutex(move catalog)
 }
@@ -99,7 +95,7 @@ priv fn provider_reply(id: str, answer: std.json.Value) -> ProviderReply fails {
 /// Native resource types keep their own providers. A type supplied by the app
 /// uses its class in code, or the package recorded in state for an orphan.
 pub layer Cloud.Providers(declared: bool): Cloud needs { Cloud, Provider, Progress, State } {
-    let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = registry()
+    let catalog: std.sync.Shared<std.sync.Mutex<Registry>> = std.sync.Shared.new_mutex(Registry {})
     defer close_registry(move catalog)
 
     fn prepare(records: Vec<Record>) fails { EngineError } {

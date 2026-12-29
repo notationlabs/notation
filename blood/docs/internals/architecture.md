@@ -40,7 +40,7 @@ Each service isolates one boundary of a deployment run:
 | `Progress` | Serializes decisions, lifecycle events, warnings, and build diagnostics |
 | `Provider` | Relays JSON requests to an external TypeScript graph or provider subprocess |
 
-Implementations live in `front_end.blood`, `cloud.blood`, `providers.blood`, `sqlite.blood`, `shared_state.blood`, `state.blood`, `credentials.blood`, and `progress.blood`. The SDK under `blood/packages/notation/` defines declarations (`Infra`, `Manifest`, `Resource`), while provider submodules under `aws/` and `cloudflare/` execute API calls against resolved `notation.Instance` values.
+Implementations live in `front_end.blood`, `cloud.blood`, `providers.blood`, `sqlite.blood`, `shared_state.blood`, `state_file.blood`, `credentials.blood`, and `progress.blood`. The SDK under `blood/packages/notation/` defines declarations (`Infra`, `Manifest`, `Resource`), while provider submodules under `aws/` and `cloudflare/` execute API calls against resolved `notation.Instance` values.
 
 ## CLI dispatch and project scoping
 
