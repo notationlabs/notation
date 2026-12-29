@@ -529,13 +529,14 @@ export type RejectChangeContext = {
 
 ### `beforeChange()`
 
-Waits until the deploy has confirmed that it still has the lock of the deployment. It throws when another deploy has taken the lock:
+In a stateful operation, call `beforeChange()` immediately before each request that changes the provider, including retries. If another run took the deployment lock, the check throws. The engine checks global `fetch` calls automatically except for GET and HEAD. It rejects automatic redirects on guarded writes. If you handle a redirect manually, check the destination and send the next request through the guard too.
 
 ```ts [@notation/resource]
 export function beforeChange(): Promise<void>;
+export function changeSignal(): AbortSignal | undefined;
 ```
 
-Call it before each request that changes the provider, if the request doesn't go through the global `fetch`. Notation calls it before each `fetch` other than a `GET` or a `HEAD`.
+If an SDK retries internally, pass it the signal from `changeSignal()` after the check. When available, this signal aborts if the run loses the lock or the last confirmation gets too old. A provider can still complete a request it already received.
 
 ## Operation errors
 

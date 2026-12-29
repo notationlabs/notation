@@ -20,6 +20,8 @@ The `State` service exposes these operations used by the planner, scheduler, and
 | Operation | Behavior |
 | :--- | :--- |
 | `records()` | Loads all resource records for the active deployment |
+| `record(id)` | Returns a single record if present |
+| `dependents(id, in_code, retired)` | Finds records that can block deletion |
 | `write(record)` | Inserts or replaces one record by ID |
 | `remove(id)` | Deletes one record by ID |
 | `lock()` | Acquires exclusive access and returns an optional lease renewal interval |
@@ -27,7 +29,9 @@ The `State` service exposes these operations used by the planner, scheduler, and
 | `confirm()` | Fails unless the run still has the lock. Called before each request that changes the cloud |
 | `unlock()` | Releases the lock when the command finishes |
 
-`Record` in `state.blood` serializes directly to TypeScript's `StateNode` JSON contract in camelCase, renaming `kind` to `type` and `category` to `kind`:
+During deploy and destroy, `State.Cached` in `state_cache.blood` loads records under the lock and builds a dependency index on demand. Each change goes straight to the store. The cache updates after success and clears on a failed write or removal.
+
+`Record` in `state.blood` uses the fields below. The store keeps the version separately. `records.blood` keeps unrecognised driver fields in `extra` on the current or retired instance and restores them at their original level on write. It drops the obsolete `groupId` and `groupType`.
 
 | Field | Role |
 | :--- | :--- |
@@ -52,14 +56,14 @@ An absent `dependsOn` field in an older record tells `Record.current_edges()` to
 
 - **`Literal`** – Wraps user objects containing a `$$type` key inside `{"$$type": "object", "value": ...}` so tagged codecs do not mistake them for durable dates or `undefined`.
 - **`Plain`** – Unwraps quoted `object` wrappers before passing inputs to native providers.
-- **`Read`** – Drops object members whose value is `{"$$type": "undefined"}` when decoding records from SQLite.
+- **`Read`** – Drops object members whose value is `{"$$type": "undefined"}` in graph and provider messages. Stored provider data keeps its tags.
 - **`Sort`** – Sorts all object keys canonically before encoding writes to SQLite.
 
 `provider_output()` preserves raw tagged dates returned by AWS IAM roles (`CreateDate`, `RoleLastUsed`) and API Gateway APIs (`CreatedDate`).
 
 ## Local SQLite store
 
-`State.Sqlite` in `blood/packages/cli/sqlite.blood` defaults to `.notation/workflows.db` and honors `NOTATION_DATABASE_PATH`. It shares the `stores` table layout used by `@notation/durable`, storing columns for `instance_id`, `store_name`, `store_id`, `version`, and `state` with uniqueness on `(store_name, store_id)`. Each write generates a UUIDv7 `instance_id` via `new_id()`.
+`State.Sqlite` in `blood/packages/cli/sqlite.blood` defaults to `.notation/workflows.db` and honors `NOTATION_DATABASE_PATH`. It shares the `stores` table layout used by `@notation/durable`, storing columns for `instance_id`, `store_name`, `store_id`, `version`, and `state` with uniqueness on `(store_name, store_id)`. An insert assigns an `instance_id`. An update keeps that ID and increments the version.
 
 | Store name | Example store ID |
 | :--- | :--- |
@@ -72,29 +76,13 @@ Connections open via `bsqlite.Database.open_rw()` with a 5,000 ms busy timeout. 
 
 The local lease uses a 60-second duration (`LEASE_MILLIS = 60_000`) and a 15-second renewal interval (`RENEW_MILLIS = 15_000`). The Blood CLI stamps execution IDs with the `blood:` prefix.
 
-```blood [blood/packages/cli/sqlite.blood]
-let kept = db.transaction_immediate() { db =>
-    let ours = match read_hold(mut db, deployment)? {
-        .Some(holder) => holder.execution_id == execution,
-        .None => false,
-    }
-    if ours {
-        write_hold(mut db, row, deployment, execution)?
-        if !sql.is_empty() {
-            let _ = db.exec_params(sql, params)?
-        }
-    }
-    ours
-} catch { fault => fail unreadable(path, fault) }
-```
-
-If `kept` is false, `commit()` raises `EngineError { stop: true }` so the engine halts immediately. `read_hold()` treats a plain string `holder` value from pre-lease versions as expired. On the TypeScript side, `hold.when` checks for the `blood:` prefix and re-polls within 2 seconds because direct SQLite writes do not emit durable waiter notifications. A competing native deploy fails immediately while an unexpired hold exists rather than waiting for expiration.
+In the same immediate transaction, `commit()` checks the execution ID, renews the lease and writes or removes a record. A mismatch stops the run. `read_hold()` treats a plain string `holder` value from pre-lease versions as expired. On the TypeScript side, `hold.when` checks for the `blood:` prefix and re-polls within 2 seconds because direct SQLite writes do not emit durable waiter notifications. A competing native deploy fails immediately while an unexpired hold exists rather than waiting for expiration.
 
 ## Shared state and fake file store
 
 When a manifest configures `SharedState`, `main.blood` mounts `State.Shared` from `blood/packages/cli/shared_state.blood`. `access_state()` in `state_access.blood` finds the address and the token. Blood loads the token with `Sources` and connects directly to a pinned URL. With no URL, `deploy` looks up the Worker and can create it. Only TypeScript projects use `state access`. On `deploy --pretty` with an unpinned store, `confirm_store()` prompts on interactive non-CI terminals first. [State deploy](../cli/state-deploy.md) provisions or upgrades the Worker through the stateless Worker driver in `provision.blood`. Before upgrading, the CLI authenticates `/health` against the serving version. This also works with coordinators that refuse the new records API.
 
-Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The token is in the environment of `curl` and the body in its input, so neither is in the list of processes.
+Each operation is a `POST` to `<url>/<URL-encoded deployment ID>`, which `curl` sends. The token is in the environment of `curl` and the body in its input, so neither is in the list of processes.
 
 | Operation | Request | Behavior of the coordinator |
 | :--- | :--- | :--- |
@@ -104,9 +92,9 @@ Each operation is a `POST` to `<url>/<deployment>`, which `curl` sends. The toke
 | `renew` | `lock` | Checks the lock and renews the lease |
 | `unlock` | `lock` | Checks the lock and releases it |
 
-The coordinator in `packages/cloudflare/src/services/state.mjs` checks the ID of the lock and changes the record in the same transaction, with its own clock. Each lock has a new ID, so a write or a lock request that arrives late can't let an earlier run back in. A refusal is a `409` with `busy`, `lost`, `changed`, or `unknown`. The coordinator gives the same answer to a request that it has already carried out, so Blood repeats a request that had no answer.
+The coordinator in `packages/cloudflare/src/services/state.mjs` checks the lock ID and writes the record in the same transaction. Expiry allows another run to take over. Until then the same holder can renew. A refusal returns HTTP 409 with `busy`, `lost`, `changed` or `unknown`.
 
-A lease that ended doesn't stop a run when no other run took the lock. The next request renews it.
+If a reply goes missing, Blood retries. A repeated lock request from the current run returns its lock ID. A repeated record write succeeds if the version advanced by exactly one and the saved bytes match.
 
 A copy of a `lock` request can arrive after its run has finished, for example when Blood repeated the request. It then takes the lock for nobody, and other runs have to wait until the lease ends, for at most a minute. It can't write, because the lock has a new ID.
 
@@ -118,10 +106,10 @@ After changing the coordinator or its dependencies, run `pnpm --filter @notation
 
 ## Lock check before each change in the cloud
 
-A run can fall asleep and wake up after another run took the lock. So both engines confirm the lock before each request that changes a provider, also between the requests of the same resource. The lock counts as confirmed for 30 seconds after the engine sent a request that renewed the lease. After that, the engine renews the lease first. It takes the larger of the wall clock and the uptime, because either can stand still or be set back.
+A run can fall asleep and wake up after another run took the lock. So both engines confirm the lock before each request that changes a provider, also between the requests of the same resource. With shared state, the lock counts as confirmed for 30 seconds after the engine sent a request that renewed the lease. After that, the engine renews the lease first. It takes the larger of the wall clock and the uptime, because either can stand still or be set back.
 
 - **Blood** – The AWS and Cloudflare clients call `notation.Lock.confirm()` directly before they start `curl`, after they waited for credentials. `DeploymentLock` in `state_lock.blood` passes the call to `State.confirm()`.
 - **TypeScript** – `guardChanges()` in `packages/reconciler/src/guard-changes.ts` checks the lock in `fetch`, and the AWS clients call `beforeChange()`.
 - **TypeScript providers with the Blood engine** – The provider process asks with `{ "confirm": "<id>" }`, and Blood answers with a `resume` request. The answer can wait in the pipe behind another operation, so the process asks again if it arrives more than 15 seconds after the question.
 
-A request that is already on its way can't be stopped. The next deploy reads the resource and repairs it.
+A request that is already on its way can't be stopped. Check the provider before retrying an [unfinished create](../core/recovery.md#unfinished-creates).

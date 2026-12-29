@@ -15,7 +15,7 @@ Because both the Blood and TypeScript engines share the same state record format
 | What the old run left | What the next run does                                                            |
 | :-------------------- | :-------------------------------------------------------------------------------- |
 | Finished resources    | Reads their state records and skips them when they match the code                 |
-| An unfinished create  | Looks up the saved physical name or key and takes over the live resource          |
+| An unfinished create  | Checks the saved key or uses provider lookup when available          |
 | An unfinished update  | Treats sent fields and both old and new dependencies as uncertain until confirmed |
 | Credentials           | Reloads external sources and rotates rotatable tokens if a consumer needs them    |
 | The deployment hold   | Acquires it after the old run clears it or after its 60-second lease expires      |
@@ -35,7 +35,7 @@ How Deploy searches depends on where the resource's key comes from:
 | Provider-assigned with lookup    | Calls the provider lookup using unique declared fields |
 | Provider-assigned without lookup | Warns and creates the resource again                   |
 
-Cloudflare `DNSRecord`, `KVNamespace`, `Queue`, and `WorkersRoute` fail creation when the record, title, name, or route pattern already exists rather than creating a duplicate. If an earlier interrupted create made one of those resources, delete it in Cloudflare and deploy again.
+If a create now fails because a name or route is taken, inspect the account and the saved record. **A matching name alone does not prove ownership.** Only remove a duplicate after verifying that the interrupted run created it and that no deployment uses it.
 
 Types assigned a provider key with no lookup – such as `AccountToken`, `AccessPolicy`, and `LambdaIntegration` – can leave an untracked duplicate if the earlier create succeeded before disconnecting. Deploy prints a warning when it creates the resource again. Check the provider console and delete any duplicate that state does not reference.
 
@@ -57,18 +57,15 @@ Running `destroy --live` can delete the current instance even when a retired ins
 
 ## Deployment holds
 
-Before changing any resource, each live `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>`. The hold uses a 60-second lease renewed every 15 seconds while the command runs:
+Before changing any resource, each stateful live `deploy` and `destroy` acquires an exclusive hold on `<app>:<stage>`. The hold uses a 60-second lease renewed every 15 seconds while the command runs:
 
 - **Completed or failed run** – Clears the hold immediately.
 - **Ctrl-C** – Starts no new changes, waits for the cloud calls that are running, records their results, and clears the hold. A re-run can start right away. Press Ctrl-C again after a second to exit without waiting; the lease then expires within 60 seconds.
 - **Hard crash** – Stops renewing, so the lease expires within 60 seconds.
 
-If a second command targets the same stage while a hold is active:
+On both SQLite and shared state, the Blood engine reports a busy lock immediately. Retry after the active run finishes or the lease expires. With `--engine typescript`, the command waits. Keep the database intact. Deleting it to clear a lock also deletes the records needed for recovery.
 
-- **Local SQLite store** – Fails immediately and asks you to retry once the running deploy finishes. Deleting `.notation/workflows.db` to clear a hold would erase the records needed for recovery.
-- **Shared Cloudflare store** – Waits until the holder finishes or its lease expires, then proceeds with current state.
-
-If a running process loses its lease – for example after a laptop sleeps – it stops before its next state write rather than overwriting a newer deployment's changes. Re-run the command to reconcile from current state.
+If another run takes the lock, the old run stops at its next lock check. The store rejects late record writes. A provider can still finish a request it already received. Check the resource and run the command again.
 
 ## Forced replacements
 

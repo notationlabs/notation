@@ -37,9 +37,7 @@ export default defineConfig({
 
 1. **First deploy:** Without a `url`, `notation deploy` looks up the Worker by name. It connects to an existing store or creates one if missing. To set up the store before `notation plan` or `notation watch`, run `notation state deploy` instead.
 2. **Pin the origin:** The CLI saves the verified `url` in a simple inline `stateStore` call like the one above. If it can't edit the config safely, it prints the line to add manually. Commit the URL, not the token. In an interactive terminal the CLI may offer to commit the config change for you.
-3. **Upgrade:** Only `notation state deploy` updates the Worker code. It deploys the runtime bundled with your installed version of `@notation/cloudflare`, so check the package version before running it. Once you pin the URL, app commands connect directly.
-
-The CLI refuses a store that is too old to check the lock of a deployment. Update `@notation/cloudflare` to match the CLI, let the active deploys of every stage finish, and run `notation state deploy`. Update the CLI on every machine too, because an older one doesn't check the lock before each change in the cloud.
+3. **Upgrade** – Once you pin the URL, app commands connect directly. Even a plan requires a coordinator that checks the deployment lock. Follow the [upgrade instructions](../cli/state-deploy.md#upgrade-the-runtime) before switching versions.
 
 If setup stops after Cloudflare creates the Worker, rerun `notation deploy`. Notation waits for Cloudflare to confirm that the Worker is still empty before publishing. If Cloudflare already has the code but the `workers.dev` endpoint is disabled, run `notation state deploy` to enable it. Notation checks that the code and bindings match before enabling the endpoint. If you've already pinned the URL, Notation refuses to replace a missing store or reopen a disabled endpoint. Restore access in Cloudflare first.
 
@@ -61,7 +59,7 @@ It needs a binding `STATE_DO` to the SQLite Durable Object class `State`, a secr
 
 ### State token
 
-**Every remote store requires an explicit `token`.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
+**Every remote store requires an explicit `token`. Use a nonblank, single-line value.** Declare its stateless source in `notation.config.ts`, not in the app. Notation reads only the source you choose. Exporting `NOTATION_STATE_TOKEN` in the shell won't override the starter's `.env` file.
 
 To share access without copying `.env` between machines, store the token with one of the [secret providers](secrets.md#secret-providers).
 
@@ -157,7 +155,7 @@ Notation protects deployment state from concurrent modifications at two levels:
 
 ## Secret markers
 
-Notation never writes plaintext secrets or minted credentials to state records or workflow logs. Minted credentials persist only as opaque version markers, and external credential sources persist hashed revision fingerprints (see [Secrets](./secrets.md)).
+Notation never writes plaintext secrets or minted credentials to state records or workflow logs. Minted credentials persist only as opaque version markers, and external sources record revisions such as hashes or explicit versions (see [Secrets](./secrets.md)).
 
 ## Programmatic runtime
 

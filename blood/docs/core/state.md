@@ -50,7 +50,7 @@ The Blood CLI includes the Worker bundle and loads the token from its declared s
 
 1. **First deploy** – Run [`notation state deploy --live`](../cli/state-deploy.md) to create the store before planning, or run `notation deploy --live` and confirm the prompt.
 2. **Pin the origin** – After provisioning, record the verified HTTPS `url` in `SharedState` and commit the URL. Never commit the token.
-3. **Upgrade** – Only `state deploy --live` upgrades the store Worker code. Subsequent app deploys connect directly to the pinned URL.
+3. **Upgrade** – App commands connect directly to the pinned URL. Follow the [upgrade instructions](../cli/state-deploy.md#upgrade-the-runtime) before planning with a new release.
 
 Run only one store deployment at a time because store provisioning takes no lock. The store Worker is shared across stages; `destroy --live` deletes tracked app resources, never the store itself.
 
@@ -73,7 +73,7 @@ let store = notation.SharedState {
 
 ### State token
 
-Every remote store requires a token configured in `main.blood`. Choose the source using `notation.StateToken`:
+Use a nonblank, single-line token for every remote store. Choose the source using `notation.StateToken`:
 
 | Token variant | Source |
 | :--- | :--- |
@@ -129,9 +129,4 @@ Both local and remote stores keep one record per deployed resource or credential
 
 The persisted provider package lets Deploy load custom resource providers during orphan cleanup even after declarations are removed.
 
-## Concurrency locks and secret markers
-
-Deploy protects state at two levels:
-
-- **Deployment holds** – Live `deploy` and `destroy` runs acquire an exclusive 60-second lease on `<app>:<stage>`, renewed every 15 seconds. A second run fails immediately until the holder finishes or its lease expires. A run that lost its lease to another run makes no more changes in the cloud.
-- **Secret markers** – Plaintext secrets and minted credentials never enter state records. External sources persist revision hashes or declared versions, and minted credentials persist opaque version markers (see [Secrets](./secrets.md)).
+See [Deployment holds](./recovery.md#deployment-holds) for concurrent runs and [Secrets](./secrets.md) for the markers and revisions stored in place of credential values.

@@ -38,7 +38,7 @@ Blood checks that the saved token opens the published version, reads the records
 
 ## Upgrade the runtime
 
-The installer puts `notation-coordinator.mjs` beside the `notation` executable. For a manual build, copy `blood/notation-coordinator.mjs` from the same revision into the executable’s directory. Blood checks the file against the SHA-256 digest compiled into the CLI before contacting Cloudflare.
+For a Blood app, the installer puts `notation-coordinator.mjs` beside the `notation` executable. For a manual build, copy `blood/notation-coordinator.mjs` from the same revision into the executable’s directory. Blood checks the file against the SHA-256 digest compiled into the CLI before contacting Cloudflare. For a TypeScript config, the installed `@notation/cloudflare` package supplies the Worker.
 
 Before upgrading from v0.40.0, pause CI and stop watchers. Let deploys and destroys in every stage finish. Update the CLI and the Blood package together on each machine. If you use the TypeScript packages, update them to the same release. Check that the Worker name, URL and token match the existing store. Then run the same command once.
 
@@ -48,7 +48,7 @@ notation state deploy --live --stage dev
 
 Run `notation plan --live` before restarting CI and watchers. Even a plan needs the new coordinator. An app deploy never upgrades the Worker. If you only configured a URL and token, ask the operator to upgrade the coordinator.
 
-A v0.40.0 Blood client can still plan against the upgraded Worker but cannot deploy or destroy. If you upgraded during a deploy, the provider may have accepted a change before the coordinator refused the record. Check the resources and rerun the interrupted command with the updated CLI. Never run `state deploy` from the old checkout to fix this. That would reinstall the old coordinator for every stage.
+The v0.40.0 Blood engine can still plan against the upgraded Worker but cannot deploy or destroy. The old TypeScript engine can still write and lacks the new checks before provider requests. If you upgraded during a deploy, the provider may have accepted a change before the coordinator refused the record. Check the resources and rerun the interrupted command with the updated CLI. Never run `state deploy` from the old checkout to fix this. That would reinstall the old coordinator for every stage.
 
 **Run only one store deployment at a time.** The stage lock cannot protect installation of the coordinator. Two publishers can pass the checks before either writes. The last upload can replace the first, even after one reports success. On a first install they can also save different tokens. Stop other deploys, check which version serves traffic in Cloudflare, restore the token used by that version from the winning installer’s secure copy and rerun `notation state deploy --live`. Keep the Worker and its namespace intact.
 

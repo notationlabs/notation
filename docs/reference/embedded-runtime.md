@@ -33,6 +33,8 @@ export type StateNode = {
   params: DurableObject;
   output: DurableObject;
   dependsOn?: string[];
+  pendingUpdate?: { dependsOn: string[]; fields: string[] };
+  needsRead?: boolean;
   lastOperation: "creating" | "create" | "update";
   lastOperationAt: string;
   retired?: RetiredInstance[];
@@ -151,12 +153,12 @@ export class NodeDurableRuntime {
     deployment: DeploymentIdentity,
     store: ManagedStateStore,
     command: "deploy" | "state deploy",
-  ): Promise<{ url: string; runtime: NodeDurableRuntime }>;
+  ): Promise<{ url: string; runtime: NodeDurableRuntime; getToken: () => string }>;
 
   constructor(opts: NodeDurableRuntimeOptions);
 
   run(router: WorkflowRouter, opts: RunWorkflowOptions): Promise<unknown>;
-  execution(executionId: string): Promise<ExecutionRecord | undefined>;
+  execution(executionId: string): Promise<ExecutionRecord | PrunedExecutionRecord | undefined>;
   close(): void;
 }
 ```
@@ -164,8 +166,9 @@ export class NodeDurableRuntime {
 Key runtime behaviours:
 
 - **Local state** – Both the constructor and `open()` accept `state: sqlite()`. Only embedded callers can omit `deployment.state`; project config requires it. Neither opens a runtime for `state: false`.
-- **Managed stores** – Pass `"deploy"` to find or create the [service](../core/state.md#remote-state-managed-cloudflare-store). Only `"state deploy"` can change an existing store. `deployStore()` returns the origin and an open runtime. Save the URL and close the runtime after use.
-- **Remote connections** – `open()` requires a URL and rejects `databasePath`. It reads the configured `state.token` without running a writer. Only `deployStore()` can initialise a writable token, and only for a new store. `open()` scrubs the token and connects to `${url}/${encodeURIComponent(deploymentId)}`. The initial handshake gets up to four attempts with abortable backoff (`1s`, `2s`, `4s`).
+- **Managed stores** – Pass `"deploy"` to find or create the [service](../core/state.md#remote-state-managed-cloudflare-store). Only `"state deploy"` can upgrade it. Save the verified URL and close the returned runtime when done. `getToken()` returns the **plaintext** token accepted by the store. Keep it out of logs and state.
+- **Remote connections** – `open()` requires a URL and rejects `databasePath`. It calls `loadStateToken(deployment, state)` to read the configured source without running a writer. `stateToken(value)` rejects blank or multiline tokens. Only `deployStore()` can initialise a writable token for a new store.
+- **Coordinator version** – The WebSocket path is `/<encoded deploymentId>/locked`, including on reconnect. Only the check before an upgrade uses the old path without `/locked`. The initial connection has a retry budget of seven seconds, or 90 seconds after publication. Even read-only clients require an [upgraded coordinator](../cli/state-deploy.md#upgrade-the-runtime).
 - **Deployment key** – `deploymentId` resolves to `${app}:${stage}` (validated via `assertNameSafe`).
 - **Store clock** – `clock` exposes the active backend's clock (`SqliteRuntime.clock` or `RemoteStoreRuntime.clock`) so `keepDeploymentHold` measures lease expiry in store time.
 - **Single active run** – `run()` throws if another workflow is already running on the same `NodeDurableRuntime` instance.
@@ -208,6 +211,7 @@ export type NotationRouterOptions = {
 export type NotationRunOptions = {
   dryRun?: boolean;
   maxOperationAttempts?: number;
+  concurrency?: number;
 };
 
 export type DeployRunOptions = NotationRunOptions & {
@@ -220,7 +224,7 @@ export function createNotationRouter(
 ): NotationRouter;
 ```
 
-The options of a run go in the execution's params. They are saved with the execution, and each delivery of the execution reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` and `maxOperationAttempts: 30`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The host must add `deploymentId` to the params when it admits an execution. `NodeDurableRuntime.run` does this. Each workflow throws if the params have no `deploymentId`, or if `deploymentId` is not the deployment of `state`. `createNotationRouter` throws if the deployment ID of `state` is not valid. Each workflow throws if `lease` belongs to another execution or deployment, so a router runs only the execution that its lease belongs to.
+The options of a run go in the execution's params. They are saved with the execution, and each delivery of the execution reads them from the execution record. An option that is not set gets its default value: `dryRun: false`, `driftDetection: true` `maxOperationAttempts: 30` and `concurrency: 10`. The workflows fill in the defaults when they read the params, so an execution whose params have no options runs with the defaults. `deployApp` and `destroyApp` also fill in the defaults before they admit an execution, with `resolveDeployRunOptions` and `resolveRunOptions` (`@notation/core`), so the saved params show the values that the execution runs with. A host that passes its options as they are saves only the options that it set. The host must add `deploymentId` to the params when it admits an execution. `NodeDurableRuntime.run` does this. Each workflow throws if the params have no `deploymentId`, or if `deploymentId` is not the deployment of `state`. `createNotationRouter` throws if the deployment ID of `state` is not valid. Each workflow throws if `lease` belongs to another execution or deployment, so a router runs only the execution that its lease belongs to.
 
 ### `runHoldingDeployment`
 
@@ -338,26 +342,30 @@ export type DeploymentHoldLease = {
   readonly duration: number;
   readonly clock: () => number;
   readonly released: boolean; // set by release(); a waiting run then never takes the hold
-  readonly lost: boolean; // set by release(), or once assertHeld() or a renewal finds the hold lost
+  readonly lost: boolean;
   assertHeld(): Promise<void>;
+  renew(): Promise<void>;
+  changeSignal(): AbortSignal;
   stop(): Promise<void>;
   release(): Promise<void>;
 };
 ```
 
-Every `renewInterval`, the lease reads the hold record and, if `executionId` is the holder, sets `expiresAt` to `clock() + duration` with a conditional write. Before the workflow has acquired the hold, the renewal does nothing, so the host calls `keepDeploymentHold` before it starts the run. `clock` must be the clock of the durable runtime, because the workflow reads the time with it when it acquires the hold and waits for an expiry.
+Start `keepDeploymentHold` before dispatch and pass `runtime.clock`. The timer renews only while the record names this execution. The shared coordinator sets expiry on its own clock, 60 seconds after acquisition or renewal. Keep the default duration for shared state.
 
-| Method | What it does |
+| Method | When to use it |
 | :--- | :--- |
-| `assertHeld()` | Resolves if the lease is held. If the lease has expired but the record still names `executionId`, it renews the lease first. Otherwise it throws `DeploymentHoldLostError` |
-| `stop()` | Stops the renewal and waits for a renewal in flight. The hold stays with the execution until its lease expires |
-| `release()` | Stops the renewal, marks the lease as lost, and clears the hold if `executionId` holds it. Every later `assertHeld()` throws |
-
-**Once a lease is lost, it stays lost.** If `assertHeld()` or a renewal finds that another execution holds the record, or that the record is `null`, the lease never writes the hold again. A `null` holder means that another execution took the hold and released it, and that execution may have deployed newer config. Taking the hold back would apply the config that this execution loaded before it.
+| `assertHeld()` | Before a change. Renews if half the lease duration has elapsed since sending the last confirmed renewal. |
+| `renew()` | After acquisition, to check ownership and extend the lease immediately. |
+| `changeSignal()` | After `assertHeld()`, for clients that retry internally. The signal aborts on loss or when confirmation goes stale. |
+| `stop()` | At shutdown. Invalidates the local lease and waits for any renewal in flight. Leaves the record to expire. |
+| `release()` | To cancel. Invalidates the lease and clears the record if this execution still owns it. |
 
 ### Checking the lease
 
-Inside the hold, the workflow calls `lease.assertHeld()` before each step it runs, other than event delivery. A step that replays its recorded result doesn't call it. The hold can also be lost while a provider call runs, so each write of a resource record checks `lease.lost`, and fails if it is true. The record then keeps what it had before the call, and the next deploy or destroy recovers from that. When the check fails, `DeploymentHoldLostError` fails the execution, and the workflow's release step leaves the record alone because another execution is the holder.
+Once the execution loses the hold, later checks throw `DeploymentHoldLostError`, even if the new owner has already released it. A request already sent can still take effect. The shared coordinator checks ownership in the transaction that changes a resource record.
+
+The built-in workflows check the lease inside steps and guard provider calls. Hosts that run operations themselves can use `guardChanges(lease.assertHeld, operation, lease.changeSignal)` from `@notation/reconciler`. This installs the check for the duration of the operation, including asynchronous calls. See [checks in provider code](./resource-sdk.md#lifecycle-operations-beforechange).
 
 ### Stopping a run
 
@@ -383,10 +391,4 @@ See [Deployment holds](../core/recovery.md#deployment-holds) for how a run waits
 
 `NodeDurableRuntime.run` never continues an earlier execution: it admits a new execution ID and delivers only that one. So `deployApp`, `destroyApp` and the CLI always start fresh after an upgrade, from the state that the old version left (see [Recovery](../core/recovery.md#upgrading-notation-after-an-interrupted-run)).
 
-A host that runs its own dispatcher over the durable store can redeliver an execution after its process stops. Such a host should upgrade in this order:
-
-1. **Drain or pin workers by version.** Let each worker finish the executions that it started before it runs the new version, or route each execution to workers of the version that admitted it.
-2. **Redeliver an execution that is still in flight before you admit a new one.** If an execution of the old version is still unfinished, let the new version deliver it first. The redelivery replays the old journal, so it recovers a create whose key only that journal holds. Where the new version can't continue, the execution fails before any provider call, with `VersionConflict` (the record moved past the version that the journal read) or `DeploymentHoldLostError` (the old execution had already released its hold).
-3. **Then run a new deploy.** The new deploy starts from state as it is.
-
-These outcomes come from a test that kills a 0.32.1 process at each step of a create, a replace and a credential rotation, and then continues with the current version. See `packages/reconciler/test/upgrade`.
+If you run your own dispatcher, let workers finish their executions before upgrading, or route unfinished executions to workers running the version that started them. For shared state, [upgrade the coordinator](../cli/state-deploy.md#upgrade-the-runtime) before admitting new work.
