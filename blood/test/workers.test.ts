@@ -35,8 +35,17 @@ test("a plan reads independent Worker settings together", async () => {
     const stalled = cloud.stall(at);
     const plan = project.plan(app);
     try {
+      // Time the overlap from the first request, excluding CLI startup and
+      // reads that must complete before the next pair can start.
+      await Promise.race([stalled.reached, plan]);
       await vi.waitFor(
-        () => expect(cloud.requests.length).toBeGreaterThan(at + 1),
+        () => {
+          const calls = cloud.requests.map(({ name }) => name);
+          expect(
+            calls.length,
+            `No parallel read while holding ${calls[at]} (saw ${calls.join(", ")})`,
+          ).toBeGreaterThan(at + 1);
+        },
         { timeout: 5000 },
       );
     } finally {
