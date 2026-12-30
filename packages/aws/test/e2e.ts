@@ -21,13 +21,6 @@ import { afterAll, beforeAll, describe, expect } from "vitest";
 
 export const region = process.env.AWS_REGION;
 
-const requiredVariables = [
-  "AWS_ACCESS_KEY_ID",
-  "AWS_SECRET_ACCESS_KEY",
-  "AWS_REGION",
-];
-const missingVariables = requiredVariables.filter((name) => !process.env[name]);
-
 /**
  * A `describe` whose tests fail when the AWS credentials or region are not set. Unlike
  * the Cloudflare suite, the AWS suite is not skipped without them.
@@ -35,9 +28,9 @@ const missingVariables = requiredVariables.filter((name) => !process.env[name]);
 export function describeE2e(name: string, tests: () => void): void {
   describe(name, () => {
     beforeAll(() => {
-      if (missingVariables.length > 0) {
+      if (setupProblem) {
         throw new Error(
-          `The AWS end-to-end tests need AWS credentials and a region in the environment. Missing: ${missingVariables.join(", ")}.`,
+          `The AWS end-to-end tests need a region and AWS credentials, from the environment or a profile. ${setupProblem}`,
         );
       }
     });
@@ -59,6 +52,14 @@ export const clients = {
   sqs: new SQS({ region }),
   logs: new CloudWatchLogs({ region }),
 };
+
+/** Why the tests can't call AWS. Undefined when they can. */
+const setupProblem = region
+  ? await clients.iam.config.credentials().then(
+      () => undefined,
+      (error: Error) => error.message,
+    )
+  : "AWS_REGION is not set.";
 
 // Inside this package, so that the project's imports of @notation packages
 // resolve from this package's node_modules.
@@ -130,7 +131,7 @@ export function useProject({ stage = "e2e" } = {}): Project {
   };
 
   beforeAll(() => {
-    if (missingVariables.length > 0) return;
+    if (setupProblem) return;
     mkdirSync(tmpDir, { recursive: true });
     project.root = mkdtempSync(path.join(tmpDir, `${runPrefix}-`));
     // The project gets its own package.json, as this package's
@@ -150,7 +151,7 @@ export function useProject({ stage = "e2e" } = {}): Project {
   });
 
   afterAll(async () => {
-    if (missingVariables.length > 0) return;
+    if (setupProblem) return;
     await cleanUp(project, async () =>
       describeResources(await resourcesWithPrefix(runPrefix)),
     );
