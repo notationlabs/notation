@@ -75,3 +75,4 @@ const resourceJob = (id: string, label: string) =>
 resourceJob("resource", "new resource");
 // The jobs share the limit of `maxParallel`, because both use the same workflow.
 resourceJob("resource-update", "update resource");
+resourceJob("bug", "fix bug");

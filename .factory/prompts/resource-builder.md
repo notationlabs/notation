@@ -1,7 +1,8 @@
-The issue has the label `new resource` or `update resource`. Use the skill in `skills/implementing-a-blueprint/SKILL.md`:
+The title of the issue says what to do. The first two use the skill in `skills/implementing-a-blueprint/SKILL.md`:
 
-- For `new resource`, implement the blueprint that the issue names, as described in "Implementing a blueprint".
-- For `update resource`, bring the resources of the service that the issue names up to date, as described in "Bringing a resource up to date with its blueprint". Don't add features that the resources lack.
+- `New resource`: implement the blueprint that the issue names, as described in "Implementing a blueprint".
+- `Update resources`: bring the resources of the service that the issue names up to date, as described in "Bringing a resource up to date with its blueprint". Don't add features that the resources lack.
+- Any other title: fix the bug that the issue describes. Write a test that fails because of the bug before you change the code. Treat the cause and the fix in the issue as suggestions, and check them. Look for the same mistake in similar code, and fix it too if the fix is the same. Report other bugs that you find, but don't fix them. If you can't reproduce the bug, or the fix needs a decision about the design, reply `blocked` and say what you found.
 
 Run these commands before you run a test or a typecheck, because the packages import each other's builds:
 
@@ -21,5 +22,7 @@ Run the subagents that prove or check facts in the background, and continue with
 Write the `summary` of your final reply as a pull request description. Use the `pr` skill. For an update, end it with a list of the changed facts that could seem to affect a resource but need no change, each with the reason.
 
 The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
+
+If the only finding is that the base moved, merge the new base. If the merge has no conflicts and the new commits don't change code that your change uses, run the typecheck and the unit tests of the packages that you changed, and finish. Don't run live tests again, and don't repeat proofs or reviews. Only run a live test again when resolving a conflict changed the code that it tests.
 
 If your input has `findings`, the change already has a pull request. Read its description and comments first. The reviewer only sees your new summary and notes, so repeat in them every fact and its evidence from the earlier ones that the change still relies on.
