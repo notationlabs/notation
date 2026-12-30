@@ -122,7 +122,7 @@ describeE2e("VectorizeMetadataIndex", () => {
       plan.nodes.map((node: { decision: string }) => node.decision),
     ).toEqual(plan.nodes.map(() => "noop"));
 
-    const events = (await project.notation("deploy"))
+    const events = (await project.notation(["deploy", "--json"]))
       .split("\n")
       .filter((line) => line.includes('"reconciler.deploy.decision"'))
       .map((line) => JSON.parse(line) as { decision: string });

@@ -147,7 +147,7 @@ const nameOf = (key: VectorizeMetadataIndexKey) =>
   `metadata index on ${JSON.stringify(key.PropertyName)} of the Vectorize index ${key.IndexName}`;
 
 const alreadyExists = (key: VectorizeMetadataIndexKey) =>
-  `The ${nameOf(key)} already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, then deploy again.`;
+  `The ${nameOf(key)} already exists. If a previous deploy failed partway, it may be the one that deploy created. Delete it, wait until Cloudflare no longer lists it, then deploy again.`;
 
 /**
  * Returns the pending error of an attempt that waits for Cloudflare to process
@@ -215,7 +215,7 @@ async function checkCreated(
   }
   if (stored.length >= MAX_METADATA_INDEXES) {
     throw new Error(
-      `Cloudflare didn't create the ${nameOf(params)}, because a Vectorize index can have at most ${MAX_METADATA_INDEXES} metadata indexes. Remove one, then deploy again.`,
+      `Cloudflare didn't create the ${nameOf(params)}, because a Vectorize index can have at most ${MAX_METADATA_INDEXES} metadata indexes. Remove one, wait until Cloudflare no longer lists it, then deploy again.`,
     );
   }
   throw queued(notYet);
@@ -236,7 +236,7 @@ async function checkCreated(
  * `--replace` and `--override-loss-protection` name the metadata index. They
  * allow a replace that is only needed because the Vectorize index is replaced.
  *
- * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.3.0.
+ * Follows the blueprint `cloudflare/vectorize/metadata-index` at version 1.5.0.
  */
 export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
   .defineOperations({
@@ -266,9 +266,15 @@ export const VectorizeMetadataIndex = vectorizeMetadataIndexSchema
         // The check above found no metadata index, so this one is most likely
         // from an earlier attempt of this create whose response was lost. The
         // list can lack it for some seconds. Wait for it, as after a create.
-        if (known?.kind !== "already exists") {
-          throw mapToStandardCreateError(error, { known });
-        }
+        //
+        // When the index is full, Cloudflare answers a quota error for a
+        // property that has a metadata index too. If the check found room, the
+        // list is behind, and the one that it lacks can be this one.
+        const mayExist =
+          known?.kind === "already exists" ||
+          (known?.kind === "quota" &&
+            (stored?.length ?? 0) < MAX_METADATA_INDEXES);
+        if (!mayExist) throw mapToStandardCreateError(error, { known });
       }
       throw queued(`Cloudflare hasn't created the ${nameOf(params)} yet.`);
     },
