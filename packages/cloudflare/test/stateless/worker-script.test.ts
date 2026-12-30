@@ -197,6 +197,32 @@ describe("stateless WorkerScript", () => {
     expect(cloud.versions).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    "uploads a secret called __proto__ (given as { secret }: %s)",
+    async (wrapped) => {
+      const cloud = fakeWorkers();
+      vi.stubEnv("FIRST_VALUE", randomUUID());
+      await deployGraph(() => {
+        const { credentials } = new sources.Env("a", {
+          config: { key: "FIRST_VALUE", version: "stable" },
+        });
+        const secret = credentials.value;
+        return new workers.WorkerScript("api", {
+          name,
+          owner: "shop",
+          dependencies: { code: fileSource("index.mjs") },
+          config: {
+            CompatibilityDate: "2026-10-15",
+            Secrets: { ["__proto__"]: wrapped ? { secret } : secret },
+          },
+        });
+      });
+      expect(cloud.versions[0].bindings).toMatchObject([
+        { type: "secret_text", name: "__proto__" },
+      ]);
+    },
+  );
+
   it("rotates one credential without loading the other and repairs a missing binding", async () => {
     const cloud = fakeWorkers();
     const first = randomUUID();

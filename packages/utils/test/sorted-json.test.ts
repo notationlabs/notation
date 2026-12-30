@@ -13,6 +13,12 @@ describe("sortedJson", () => {
     expect(sortedJson.encode([3, 1, 2])).toBe("[3,1,2]");
   });
 
+  it("keeps a key called __proto__", () => {
+    expect(sortedJson.encode(JSON.parse('{"b":1,"__proto__":{"a":2}}'))).toBe(
+      '{"__proto__":{"a":2},"b":1}',
+    );
+  });
+
   it("decodes what it encodes", () => {
     const value = { z: "x", a: [{ y: true, b: 2 }] };
     expect(sortedJson.decode(sortedJson.encode(value))).toEqual(value);

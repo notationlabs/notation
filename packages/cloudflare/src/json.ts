@@ -103,8 +103,8 @@ function collectIssues(value: unknown, path: string[], issues: Issue[]): void {
       fail(`A ${name} isn't JSON. Only plain objects are`);
     } else {
       for (const [key, entry] of Object.entries(value)) {
-        // An assignment to `__proto__` sets the prototype, so the encoder and
-        // the merge of contributions would lose the key.
+        // An assignment to `__proto__` sets the prototype, so code that copies
+        // the value key by key can lose the key.
         if (key === "__proto__") {
           issues.push({
             message: "The key __proto__ isn't supported. Use another key",

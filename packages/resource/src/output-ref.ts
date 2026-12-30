@@ -1,3 +1,4 @@
+import { setEntry } from "@notation/utils";
 import type { BaseResource } from "./resource";
 import type { Schema, SchemaItem } from "./resource.schema";
 import type { DurableObject } from "./durable-value";
@@ -538,7 +539,7 @@ function mapRefs(
   if (isPlainObject(value)) {
     const mapped: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      mapped[key] = mapRefs(entry, onToken, onDerived);
+      setEntry(mapped, key, mapRefs(entry, onToken, onDerived));
     }
     return mapped;
   }
@@ -702,7 +703,7 @@ export function createPlanViews(onOutputRead?: OutputReadListener) {
     of<Deps extends Record<string, BaseResource | void>>(deps: Deps): Deps {
       const viewed: Record<string, BaseResource | void> = {};
       for (const [name, dep] of Object.entries(deps)) {
-        viewed[name] = dep && planView(dep);
+        setEntry(viewed, name, dep && planView(dep));
       }
       return viewed as Deps;
     },
@@ -793,18 +794,21 @@ export function deployViews<Deps extends Record<string, BaseResource | void>>(
 ): Deps {
   const viewed: Record<string, BaseResource | void> = {};
   for (const [name, dep] of Object.entries(deps)) {
-    viewed[name] =
+    setEntry(
+      viewed,
+      name,
       dep &&
-      dependencyView(dep, {
-        ...(onOutputRead
-          ? { output: () => trackReads(dep, dep.output, onOutputRead) }
-          : {}),
-        config: () =>
-          deriveParamsConfigView(
-            dep,
-            resolveOutputRefs(dep.config, deployLookup),
-          ),
-      });
+        dependencyView(dep, {
+          ...(onOutputRead
+            ? { output: () => trackReads(dep, dep.output, onOutputRead) }
+            : {}),
+          config: () =>
+            deriveParamsConfigView(
+              dep,
+              resolveOutputRefs(dep.config, deployLookup),
+            ),
+        }),
+    );
   }
   return viewed as Deps;
 }
@@ -923,11 +927,10 @@ function guardedReadView(
         get: () => onRead(entry, at),
       });
     } else {
-      (copy as Record<string, unknown>)[key] = guardedReadView(
-        entry,
-        guarded,
-        onRead,
-        at,
+      setEntry(
+        copy as Record<string, unknown>,
+        key,
+        guardedReadView(entry, guarded, onRead, at),
       );
     }
   }

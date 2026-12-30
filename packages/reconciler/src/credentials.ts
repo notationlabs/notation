@@ -18,7 +18,7 @@ import {
   type RecordedOutputs,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
-import { recordSecretValue, sortedJson } from "@notation/utils";
+import { recordSecretValue, setEntry, sortedJson } from "@notation/utils";
 import type { CredentialConsumers } from "./apply-graph";
 
 // The values of credentials, by version. They are kept here only, for the
@@ -301,7 +301,11 @@ function mapChangedCredentials(
     const previous = isPlainObject(recorded) ? recorded : {};
     const mapped: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      mapped[key] = mapChangedCredentials(entry, previous[key], onMarker);
+      setEntry(
+        mapped,
+        key,
+        mapChangedCredentials(entry, previous[key], onMarker),
+      );
     }
     return mapped;
   }

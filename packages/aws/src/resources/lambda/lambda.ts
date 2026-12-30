@@ -663,7 +663,9 @@ async function setTags(
   const Resource = Configuration.FunctionArn;
   // UntagResource refuses an empty list of keys, and TagResource refuses an
   // empty set of tags.
-  const removed = Object.keys(current).filter((name) => !(name in tags));
+  const removed = Object.keys(current).filter(
+    (name) => !Object.hasOwn(tags, name),
+  );
   if (removed.length > 0) {
     await lambda.untagResource({ Resource, TagKeys: removed });
   }

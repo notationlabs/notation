@@ -21,6 +21,7 @@ import {
   type ResolvedValues,
 } from "@notation/resource";
 import * as std from "@notation/std/resources";
+import { setEntry } from "@notation/utils";
 import { isBundle, type BundleLike } from "@notation/build/resources";
 import * as cloudflare from "src/resources";
 import {
@@ -557,7 +558,7 @@ function registerWorker(
               `addBindings() at ${added.caller()} binds ${name} on ${entry.describe()}, which already binds ${name} in its bindings. Give one of the bindings another name.`,
             );
           }
-          bindings[name] = value;
+          setEntry(bindings, name, value);
         }
       }
       return bindings;
@@ -920,7 +921,7 @@ function resolveBindings(
   };
   for (const [name, value] of Object.entries(self.bindings())) {
     if (isCredentialRef(value)) {
-      resolved.secrets[name] = value as CredentialRef<string>;
+      setEntry(resolved.secrets, name, value as CredentialRef<string>);
       continue;
     }
     if (isStateRef(value)) {

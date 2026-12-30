@@ -17,7 +17,9 @@ export function removedKeys(
   current: Record<string, unknown> | undefined,
   desired: Record<string, unknown> | undefined,
 ): string[] {
-  return Object.keys(current ?? {}).filter((key) => !(key in (desired ?? {})));
+  return Object.keys(current ?? {}).filter(
+    (key) => !Object.hasOwn(desired ?? {}, key),
+  );
 }
 
 /**

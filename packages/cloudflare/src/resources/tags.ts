@@ -29,7 +29,7 @@ const valueSchema = v.pipe(
  */
 export const tagsSchema = (owner: string, className: string) =>
   // The number of tags is checked before `v.record`, which leaves out the keys
-  // `constructor` and `prototype`. Cloudflare accepts both.
+  // `__proto__`, `constructor` and `prototype`. Cloudflare accepts all three.
   v.pipe(
     v.custom<Record<string, string>>(
       (tags) =>

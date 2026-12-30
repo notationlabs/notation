@@ -10,6 +10,7 @@ export function isErrorWithCode(
   );
 }
 
+export { setEntry } from "./set-entry";
 export { sortedJson } from "./sorted-json";
 export {
   SCRUBBED,

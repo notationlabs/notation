@@ -179,7 +179,9 @@ describe("LambdaLogGroup update", () => {
   });
 
   it("makes the tags equal to the configured tags", async () => {
-    const recorded = recordChanges({ team: "a", old: "x" });
+    const recorded = recordChanges(
+      JSON.parse('{"team":"a","old":"x","__proto__":"y"}'),
+    );
     const tags = { team: "b" };
 
     await logGroup.update!(
@@ -192,7 +194,7 @@ describe("LambdaLogGroup update", () => {
     expect(recorded.changes).toEqual([
       {
         method: "untagResource",
-        input: { resourceArn: arn, tagKeys: ["old"] },
+        input: { resourceArn: arn, tagKeys: ["old", "__proto__"] },
       },
       { method: "tagResource", input: { resourceArn: arn, tags } },
     ]);
