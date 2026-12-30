@@ -23,7 +23,9 @@ function groupsOf(address: string): string[] {
  * Returns `undefined` for text that isn't an address or a range.
  *
  * Also returns `undefined` for an IPv4 address written as IPv6, such as
- * `::ffff:192.0.2.1`. Cloudflare stores that address as the range `::/32`.
+ * `::ffff:192.0.2.1`. Cloudflare stores that address as the range `::/32`,
+ * which doesn't match a visitor with the address. With a prefix length,
+ * Cloudflare stores the IPv4 range, which config can write as IPv4.
  */
 export function storedIpRange(text: string): string | undefined {
   const match = /^([^/]+)(?:\/(0|[1-9]\d{0,2}))?$/.exec(text);
