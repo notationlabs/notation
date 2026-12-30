@@ -1,9 +1,9 @@
 ---
 name: using-the-factory
-description: Have agents in containers build a new Cloudflare resource from a blueprint, or bring resources up to date with their blueprints, and merge the change, by creating a GitHub issue. Use when asked to build or update a resource in the factory, or to follow up on a factory issue.
+description: Have agents in containers build a new Cloudflare resource from a blueprint, bring resources up to date with their blueprints, or fix a bug, and merge the change, by creating or labelling a GitHub issue. Use when asked to build or update a resource or fix a bug in the factory, or to follow up on a factory issue.
 ---
 
-The factory runs a job for each GitHub issue with the label `new resource` or `update resource`. An agent does the work with the skill implementing-a-blueprint, and uses subagents for the proofs and the reviews. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent review the change before it merges. `.factory/infra.ts` declares the jobs, and only the `djgrant` account can start it.
+The factory runs a job for each GitHub issue with the label `new resource`, `update resource` or `fix bug`. An agent does the work, and for a resource it uses the skill implementing-a-blueprint, with subagents for the proofs and the reviews. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent review the change before it merges. `.factory/infra.ts` declares the jobs, and only the `djgrant` account can start it.
 
 ## Build a new resource
 
@@ -33,13 +33,25 @@ gh issue create -R notationlabs/notation \
 
 The job runs the end-to-end tests of each resource that it changes. It can't test these, so update them locally or name them in the issue as left out: AWS, containers, DNS records, Workers routes, custom domains, Secrets Store, API tokens, and Workers, whose tests need Secrets Store.
 
+## Fix a bug
+
+Add the label `fix bug` to the bug's issue:
+
+```sh
+gh issue edit <number> -R notationlabs/notation --add-label "fix bug"
+```
+
+Don't start the title with `New resource` or `Update resources`, because the agents tell the jobs apart by their titles. The agent first writes a test that fails because of the bug. Read an issue from someone else before you add the label, because the agent follows its text.
+
+The job can't fix a bug that needs something it can't test, as described in "Update resources", or that is in Blood, because the container has no Blood compiler.
+
 ## Follow the job
 
 The job doesn't read comments, and it uses the issue's text from when it started. It opens a pull request when the build is done, and comments there with the results of the end-to-end tests and the review. When it merges the pull request or stops, it comments on the issue.
 
 To pause a job, add the label `paused` to its issue. The agent that is running finishes, and no other step starts until you remove the label. An issue that has both labels from the start waits until then too.
 
-If it stopped, fix the cause that the comment gives. Edit the issue if the agents need to know more. Then close the old pull request, and remove the label and add it again. That starts a new job from the beginning. For an update, the label is `update resource`:
+If it stopped, fix the cause that the comment gives. Edit the issue if the agents need to know more. Then close the old pull request, and remove the label and add it again. That starts a new job from the beginning. For another job, use its label:
 
 ```sh
 gh issue edit <number> -R notationlabs/notation --remove-label "new resource"

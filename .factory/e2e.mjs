@@ -52,12 +52,31 @@ const files = [
     ...paths.flatMap(testsOf),
   ]),
 ];
+// A bug fix can be in code that no end-to-end test covers. A new resource must have one.
+const added = execFileSync(
+  "git",
+  [
+    "diff",
+    "--name-only",
+    "--diff-filter=A",
+    process.env.FACTORY_BASE_SHA,
+    "HEAD",
+    "--",
+    "packages/cloudflare/src/resources",
+  ],
+  { encoding: "utf8" },
+);
 if (!files.length)
   report([
-    {
-      name: "The change has a resource with an end-to-end test in packages/cloudflare",
-      status: "failed",
-    },
+    added
+      ? {
+          name: "The new files in packages/cloudflare/src/resources have an end-to-end test",
+          status: "failed",
+        }
+      : {
+          name: "No end-to-end test covers a file that the change edits",
+          status: "passed",
+        },
   ]);
 
 // The docs site depends on a private repository.

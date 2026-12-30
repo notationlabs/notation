@@ -1,0 +1,16 @@
+name: Fix bug
+description: For maintainers. Agents reproduce a bug with a test, fix it and merge the PR.
+labels: ["fix bug"]
+body:
+  - type: textarea
+    id: bug
+    attributes:
+      label: Bug
+      description: What happens, what should happen instead, and how to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that the agent should know, such as a possible cause.
