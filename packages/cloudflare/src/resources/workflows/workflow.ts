@@ -40,6 +40,16 @@ const retentionSchema = v.pipe(
   }, 'Expected a whole number of milliseconds, or a duration with a unit from second to month in lower case, such as "12 hours". The most is 30 days.'),
 );
 
+/**
+ * Returns whether each number that names a day of the week in `cron` is from 1
+ * to 7. The number after a `/` is a step, and the one after a `#` a week.
+ */
+function hasValidDays(cron: string): boolean {
+  const days = cron.split(/[ \t]+/)[4] ?? "";
+  const numbers = days.replace(/[/#]\d+/g, "").match(/\d+/g) ?? [];
+  return numbers.every((day) => Number(day) >= 1 && Number(day) <= 7);
+}
+
 const schedulesSchema = v.pipe(
   v.array(
     v.strictObject({
@@ -52,8 +62,12 @@ const schedulesSchema = v.pipe(
         v.string(),
         v.maxLength(256),
         v.regex(
-          /^\S+(\s+\S+){4}$/,
-          'A cron expression must have five fields, such as "0 9 * * MON", with no space before or after them.',
+          /^\S+([ \t]+\S+){4}$/,
+          'A cron expression must have five fields with spaces between them, such as "0 9 * * MON", and no space or line break before or after them.',
+        ),
+        v.check(
+          hasValidDays,
+          "Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, and refuses other numbers. Use names such as SUN and MON to avoid a mistake.",
         ),
       ),
     }),
@@ -300,7 +314,7 @@ function sameCrons(a: { cron: string }[], b: { cron: string }[]): boolean {
  * with the workflow, so deploy doesn't notice a change made to them outside
  * notation. It doesn't compare the jurisdiction either.
  *
- * Follows the blueprint `cloudflare/workflows/workflow` at version 1.0.1.
+ * Follows the blueprint `cloudflare/workflows/workflow` at version 1.4.0.
  */
 export const Workflow = workflowSchema
   .defineOperations({

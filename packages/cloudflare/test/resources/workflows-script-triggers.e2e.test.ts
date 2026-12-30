@@ -208,7 +208,7 @@ describeE2e("WorkflowsScriptTriggers", () => {
     expect(await triggersOf(owner)).toEqual(before);
   });
 
-  it("explains that Cloudflare refuses a sixth trigger of a type, and keeps the triggers", async () => {
+  it("explains that Cloudflare refused a trigger, and keeps the triggers", async () => {
     const owner = await ownerName();
     const before = await triggersOf(owner);
     const count = (length: number): Trigger[] =>
@@ -217,9 +217,16 @@ describeE2e("WorkflowsScriptTriggers", () => {
         Filter: { repo_name: `${repo}-${i}` },
       }));
 
+    const unknown = { ...simple[0]!, Type: "cf.artifacts.repo.unknown" };
+    writeProject({ triggers: [...simple, unknown] });
+    await expect(project.notation("deploy")).rejects.toThrow(
+      "Check that each Type is an event type that Cloudflare knows",
+    );
+    expect(await triggersOf(owner)).toEqual(before);
+
     writeProject({ triggers: count(6) });
     await expect(project.notation("deploy")).rejects.toThrow(
-      "Cloudflare also refuses too many triggers with the same Type",
+      "at most 5 triggers with the same repository event",
     );
     expect(await triggersOf(owner)).toEqual(before);
 

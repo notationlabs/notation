@@ -452,7 +452,7 @@ A Cloudflare workflow runs the version that its Worker had at the workflow's las
 
 The same `PUT` creates and updates a workflow, so Cloudflare never refuses a create because the name is taken. `create` calls `getWorkflow` first, and fails when the workflow exists. As with `VectorizeIndex`, a replace deletes data, so `rejectChange` refuses it, and `read` leaves out `Jurisdiction`. `update` sends `Jurisdiction`, so Cloudflare refuses the update of a workflow that was created again in another region.
 
-Cloudflare answers each invalid param with `workflows.api.error.body`. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
+Cloudflare answers an invalid param with `workflows.api.error.body`, and a line break in a cron expression with the server error `10001`, which would make the outcome of a create unknown. The schema checks what it can before deploy, and `create` and `update` replace the message with one that says what to check.
 
 ### Workflow declarations
 

@@ -209,6 +209,27 @@ describe("WorkflowsScriptTriggers", () => {
     expect(valid([{ ...created, Filter }])).toBe(true);
   });
 
+  const withFilters = (count: number, Type = created.Type) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...created,
+      Type,
+      Filter: { namespace: "shop", repo_name: `api-${i}` },
+    }));
+
+  it("counts the triggers with the same type and filter once", () => {
+    const five = withFilters(5);
+    const joined = {
+      ...five[0]!,
+      Filter: { repo_name: "api-0", namespace: "shop" },
+    };
+    const other = withFilters(5, pushed.Type);
+    expect(valid([...five, joined, ...other])).toBe(true);
+  });
+
+  it("doesn't limit the filters of an event type that it doesn't know", () => {
+    expect(valid(withFilters(6, "cf.other.event"))).toBe(true);
+  });
+
   it.each([
     ["no triggers", []],
     ["more than 100 triggers", Array(101).fill(created)],
@@ -224,6 +245,15 @@ describe("WorkflowsScriptTriggers", () => {
       [{ ...created, Filter: { a: "x".repeat(1025) } }],
     ],
     ["an unknown property", [{ ...created, Name: "a" }]],
+    ["more than 5 filters for a repository event", withFilters(6)],
+    [
+      "a namespace that is a number",
+      [{ ...created, Filter: { namespace: 1 } }],
+    ],
+    [
+      "a repository name that is a boolean",
+      [{ ...created, Filter: { repo_name: true } }],
+    ],
   ])("refuses %s", (_, Triggers) => {
     expect(valid(Triggers)).toBe(false);
   });
