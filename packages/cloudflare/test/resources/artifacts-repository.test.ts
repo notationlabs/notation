@@ -234,6 +234,15 @@ describe("the config of an ArtifactsRepository", () => {
     expect(() => declare({ Description: "" })).not.toThrow();
   });
 
+  it("rejects a description that Cloudflare would store with other characters", () => {
+    expect(() => declare({ Description: "a😀\nb" })).not.toThrow();
+    for (const Description of ["a\ud83d", "\ude00a"]) {
+      expect(() => declare({ Description })).toThrow(
+        "can't have an unpaired surrogate",
+      );
+    }
+  });
+
   it.each([
     "main",
     "release/1.x",

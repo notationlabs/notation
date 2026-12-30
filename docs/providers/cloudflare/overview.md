@@ -251,7 +251,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |
 | `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
-| `queues` | `Queue`, `QueueConsumer`, `QueueTags` |
+| `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |

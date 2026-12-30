@@ -85,7 +85,7 @@ const artifactsRepositorySchema = artifactsRepository.defineSchema({
       ),
     ),
   },
-  /** At most 1,024 characters. */
+  /** At most 1,024 characters, without an unpaired surrogate. */
   Description: {
     propertyType: "param",
     presence: "optional",
@@ -97,6 +97,12 @@ const artifactsRepositorySchema = artifactsRepository.defineSchema({
       v.check(
         (description) => [...description].length <= 1024,
         "The description of an Artifacts repository can be at most 1,024 characters.",
+      ),
+      // Cloudflare stores an unpaired surrogate as three U+FFFD characters, and
+      // only a replace can correct a description.
+      v.regex(
+        /^\P{Cs}*$/u,
+        "The description of an Artifacts repository can't have an unpaired surrogate, such as half of an emoji.",
       ),
     ),
   },
@@ -180,7 +186,7 @@ async function findRepository(
  * namespace is replaced. Removing the repository from code deletes it with
  * its content.
  *
- * Follows the blueprint `cloudflare/artifacts/repository` at version 1.0.0.
+ * Follows the blueprint `cloudflare/artifacts/repository` at version 1.1.0.
  */
 export const ArtifactsRepository = artifactsRepositorySchema
   .defineOperations({

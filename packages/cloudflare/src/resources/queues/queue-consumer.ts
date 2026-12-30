@@ -3,10 +3,8 @@ import {
   resource,
   ResourceCreationUnknownError,
   ResourceNotFoundError,
-  ResourceOperationPendingError,
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import { CloudflareError } from "@notation/blueprints-cloudflare";
 import {
   values,
   type QueueConsumerType,
@@ -16,6 +14,7 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { queues } from "src/api/queues";
 import { findCreated } from "src/resources/find-created";
 import { WorkerScript } from "src/resources/workers/worker-script";
+import { missingQueueError } from "./missing-queue";
 import { Queue } from "./queue";
 import { queueIdSchema, queueNameSchema, wholeNumber } from "./schemas";
 
@@ -202,24 +201,6 @@ async function listConsumers(params: QueueConsumerCreateParams) {
   } catch (error) {
     throw missingQueueError(error) ?? mapToStandardError(error);
   }
-}
-
-const MISSING_QUEUE_RETRY_MS = 2_000;
-
-/**
- * Returns a pending error when Cloudflare answered that the queue doesn't
- * exist, so that deploy tries the create again. Cloudflare can answer this for
- * several seconds after it creates a queue.
- */
-function missingQueueError(error: unknown) {
-  // The blueprint doesn't list this error for the POST, so `matchError` doesn't
-  // know it there.
-  if (!(error instanceof CloudflareError && error.code === "11000")) return;
-  return new ResourceOperationPendingError(error.message, {
-    retryAfterMs: MISSING_QUEUE_RETRY_MS,
-    advice: "Check that QueueId is the ID of a queue in this account.",
-    cause: error,
-  });
 }
 
 const hasConsumerMessage = (params: QueueConsumerCreateParams) =>
