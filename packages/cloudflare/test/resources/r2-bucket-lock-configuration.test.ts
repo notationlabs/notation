@@ -363,6 +363,7 @@ describe("the validator of Rules", () => {
       [rule({ Prefix: "a" }), rule({ Prefix: "b" })],
     ],
     ["two rules without a prefix", [rule(), rule({ Id: "s" })]],
+    ["an id with an unpaired surrogate", [rule({ Id: "a\ud800" })]],
     ["an empty id", [rule({ Id: "" })]],
     ["an id of 256 characters", [rule({ Id: "x".repeat(256) })]],
     ["an id of 256 UTF-16 code units", [rule({ Id: "\u{1f600}".repeat(128) })]],

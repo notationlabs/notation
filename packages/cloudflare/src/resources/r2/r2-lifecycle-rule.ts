@@ -25,9 +25,18 @@ type PutCondition = NonNullable<
   PutRule["deleteObjectsTransition"]
 >["condition"];
 
-// Cloudflare stores any whole number. A delete rule with an age of 0 or less
-// deletes objects in the same pass as one with an age of 1.
 const ageSchema = v.pipe(v.number(), v.integer());
+
+// Cloudflare stores a delete rule with a negative age, but then an upload that
+// matches the rule fails with a server error, and so does each listing of the
+// bucket's objects, until the rule is removed.
+const deleteAgeSchema = v.pipe(
+  ageSchema,
+  v.minValue(
+    0,
+    "The MaxAge of DeleteObjectsTransition can't be negative. To turn the rule off, set Enabled to false.",
+  ),
+);
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UTC_MILLISECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -52,9 +61,19 @@ const dateSchema = v.pipe(
   ),
 );
 
+const dateConditionSchema = v.strictObject({
+  Type: v.literal("Date"),
+  Date: dateSchema,
+});
+
 const conditionSchema = v.variant("Type", [
   v.strictObject({ Type: v.literal("Age"), MaxAge: ageSchema }),
-  v.strictObject({ Type: v.literal("Date"), Date: dateSchema }),
+  dateConditionSchema,
+]);
+
+const deleteConditionSchema = v.variant("Type", [
+  v.strictObject({ Type: v.literal("Age"), MaxAge: deleteAgeSchema }),
+  dateConditionSchema,
 ]);
 
 type Condition = v.InferOutput<typeof conditionSchema>;
@@ -152,11 +171,14 @@ const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
     presence: "optional",
     value: v.string(),
   },
-  /** When the rule deletes objects: at an age in seconds, or on a date. */
+  /**
+   * When the rule deletes objects: at an age in seconds, or on a date. An age
+   * of 0 deletes every object that the rule applies to.
+   */
   DeleteObjectsTransition: {
     propertyType: "param",
     presence: "optional",
-    value: v.strictObject({ Condition: conditionSchema }),
+    value: v.strictObject({ Condition: deleteConditionSchema }),
   },
   /** The age in seconds at which the rule aborts a multipart upload. */
   AbortMultipartUploadsTransition: {
@@ -198,8 +220,7 @@ function fromApiDate(date: string): string {
   return date.endsWith(MIDNIGHT) ? date.slice(0, 10) : date;
 }
 
-// The read returns each condition as the PUT sent it, so an `Age` condition
-// has `maxAge` and a `Date` condition has `date` (blueprint 2.7.0).
+// The read returns a condition with only the property of its type.
 function fromApiCondition(condition: StoredCondition): Condition {
   return condition.type === "Age"
     ? { Type: "Age", MaxAge: condition.maxAge }
@@ -285,10 +306,11 @@ function checkHasTransition(
  * aborts multipart uploads after seven days. This resource leaves it alone,
  * and can't manage it: create fails for its id, as for any existing id.
  *
- * Create fails when the bucket already has a rule with the id. Objects are
- * typically removed within 24 hours of their expiry.
+ * Create fails when the bucket already has a rule with the id. Cloudflare's
+ * documentation says that objects are typically removed within 24 hours of
+ * their expiry.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.8.0.
+ * Follows the blueprint `cloudflare/r2/lifecycle` at version 1.0.0.
  */
 export const R2LifecycleRule = r2LifecycleRuleSchema
   .defineOperations({

@@ -79,7 +79,7 @@ async function isOn(key: R2LocalUploadsKey): Promise<boolean> {
  * Create fails when local uploads are already on, so a setting that was
  * turned on elsewhere isn't turned off by a later destroy.
  *
- * Follows the blueprint `cloudflare/r2/local-uploads` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/local-uploads` at version 1.1.0.
  */
 export const R2LocalUploads = r2LocalUploadsSchema
   .defineOperations({

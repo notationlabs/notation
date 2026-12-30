@@ -131,10 +131,11 @@ const alreadyExists = (key: R2BucketKey) =>
  * An R2 bucket. Create fails when a bucket with the name already exists in
  * the account and jurisdiction. Cloudflare blocks the name of a deleted
  * bucket for 60 seconds, and a create in that time is tried again. A bucket
- * created again with the name of a deleted bucket keeps the old bucket's
- * location. Cloudflare deletes only an empty bucket.
+ * created again with the name of a deleted bucket can keep the old bucket's
+ * location, whatever the location hint is. Cloudflare deletes only a bucket
+ * without objects, incomplete multipart uploads and event notification rules.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.8.0.
+ * Follows the blueprint `cloudflare/r2/bucket` at version 3.0.0.
  */
 export const R2Bucket = r2BucketSchema.defineOperations({
   // Check first, so an existing bucket isn't taken as this create's. The
@@ -179,10 +180,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
         AccountId: key.AccountId,
         BucketName: key.BucketName,
         Jurisdiction: key.Jurisdiction,
-        // Cloudflare can leave the storage class out of the answer. Without
-        // the default, the read would differ from the config on every deploy
-        // and plan an update.
-        StorageClass: bucket.storage_class ?? "Standard",
+        StorageClass: bucket.storage_class,
       };
     } catch (error) {
       const known = matchError(error, r2.getBucket);
@@ -213,10 +211,15 @@ export const R2Bucket = r2BucketSchema.defineOperations({
     } catch (error) {
       const known = matchError(error, r2.deleteBucket);
       if (known?.kind === "not found") return;
-      // Cloudflare refuses to delete a bucket that has objects.
       if (known?.code === "10008") {
         throw new ResourceDeletionRefusedError(
-          `The bucket ${key.BucketName} in ${inAccount(key)} still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.`,
+          `The bucket ${key.BucketName} in ${inAccount(key)} still has objects or incomplete multipart uploads, and Cloudflare deletes only an empty bucket. Delete its objects and abort its uploads, then try again.`,
+          { cause: error },
+        );
+      }
+      if (known?.code === "10034") {
+        throw new ResourceDeletionRefusedError(
+          `The bucket ${key.BucketName} in ${inAccount(key)} still has event notification rules, and Cloudflare doesn't delete a bucket that has them. Delete the rules, then try again.`,
           { cause: error },
         );
       }
@@ -225,7 +228,7 @@ export const R2Bucket = r2BucketSchema.defineOperations({
   },
 
   rejectChange: refuseReplace(
-    "Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects. Delete its objects first.",
+    "Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects or incomplete multipart uploads. Delete its objects and abort its uploads first.",
   ),
 
   deriveParams: () => ({ AccountId: accountId() }),

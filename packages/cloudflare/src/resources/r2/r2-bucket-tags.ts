@@ -90,7 +90,7 @@ const alreadyTagged = (key: R2BucketTagsKey) =>
  * Create fails when the bucket already has tags, so tags that were set
  * elsewhere aren't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/bucket-tags` at version 1.2.0.
  */
 export const R2BucketTags = r2BucketTagsSchema
   .defineOperations({

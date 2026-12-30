@@ -9,6 +9,7 @@ import {
 import {
   collectResourceGraph,
   ResourceCreationUnknownError,
+  ResourceDeletionRefusedError,
   ResourceNotFoundError,
   ResourceOperationPendingError,
 } from "@notation/resource";
@@ -347,19 +348,34 @@ describe("R2Bucket", () => {
     });
   });
 
-  it("says to delete the objects when the bucket is not empty", async () => {
-    mockFetch(() =>
-      fail(
-        409,
-        10008,
-        "The bucket you tried to delete (app--dev--uploads) is not empty (account acc).",
-      ),
-    );
+  it.each([
+    [
+      "is not empty",
+      10008,
+      "The bucket you tried to delete (app--dev--uploads) is not empty (account acc).",
+      "still has objects or incomplete multipart uploads, and Cloudflare deletes only an empty bucket. Delete its objects and abort its uploads, then try again.",
+    ],
+    [
+      "has event notification rules",
+      10034,
+      "The bucket you tried to delete (app--dev--uploads) still has a notification configuration (account acc).",
+      "still has event notification rules, and Cloudflare doesn't delete a bucket that has them. Delete the rules, then try again.",
+    ],
+  ])(
+    "reports a refused delete, and what to do, when the bucket %s",
+    async (_, code, answer, message) => {
+      mockFetch(() => fail(409, code, answer));
 
-    await expect(bucket.delete(key, {} as any)).rejects.toThrow(
-      "The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc still has objects, and Cloudflare deletes only an empty bucket. Delete its objects, then try again.",
-    );
-  });
+      const error = await bucket
+        .delete(key, {} as any)
+        .catch((e: unknown) => e);
+
+      expect(ResourceDeletionRefusedError.is(error)).toBe(true);
+      expect(error).toMatchObject({
+        message: `The bucket app--dev--uploads in the default jurisdiction of the Cloudflare account acc ${message}`,
+      });
+    },
+  );
 
   it("takes the account from CLOUDFLARE_ACCOUNT_ID", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
@@ -389,7 +405,7 @@ describe("R2Bucket", () => {
           },
         }),
       ).rejects.toThrow(
-        "cloudflare:r2-bucket:bucket:uploads: Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects. Delete its objects first. To replace it, pass --override-loss-protection cloudflare:r2-bucket:bucket:uploads with --replace.",
+        "cloudflare:r2-bucket:bucket:uploads: Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects or incomplete multipart uploads. Delete its objects and abort its uploads first. To replace it, pass --override-loss-protection cloudflare:r2-bucket:bucket:uploads with --replace.",
       );
     });
 
@@ -422,7 +438,7 @@ describe("R2Bucket", () => {
           requested: true,
         }),
       ).toBe(
-        "Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects. Delete its objects first.",
+        "Replacing this R2 bucket deletes it and creates it again. Cloudflare deletes only an empty bucket, so the replace fails while the bucket has objects or incomplete multipart uploads. Delete its objects and abort its uploads first.",
       );
       expect(
         rejectChange(params as any, params as any, { replace: true }),

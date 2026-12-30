@@ -278,7 +278,7 @@ describeE2e("R2LifecycleRule and R2PublicAccess", () => {
     const deleted = await api("DELETE", `/r2/buckets/${uploads}`);
     expect(deleted.errors).toEqual([]);
     // Cloudflare refuses a bucket with a deleted bucket's name for 60
-    // seconds (10073), and R2Bucket doesn't retry it.
+    // seconds (10073). R2Bucket would try the create again until then.
     await new Promise((resolve) => setTimeout(resolve, 65_000));
 
     await project.notation("deploy");

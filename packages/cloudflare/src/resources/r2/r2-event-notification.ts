@@ -1,7 +1,10 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceNotFoundError,
+  ResourceOperationPendingError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
-import { CloudflareError } from "@notation/blueprints-cloudflare";
 import type {
   AddEventNotificationRulesInput,
   GetEventNotificationRulesOutput,
@@ -19,6 +22,8 @@ import { R2Bucket, type R2BucketInstance } from "./r2-bucket";
 
 // Cloudflare counts the rules of all queues of a bucket together.
 const MAX_BUCKET_RULES = 100;
+
+const OVERLAPPING_WRITE_RETRY_MS = 2_000;
 
 type ApiRule = NonNullable<AddEventNotificationRulesInput["rules"]>[number];
 
@@ -274,15 +279,26 @@ async function addRules(
     ) {
       throw bucketLagError(key.BucketName, error);
     }
+    if (isOverlappingWrite(error)) {
+      throw new ResourceOperationPendingError(error.message, {
+        retryAfterMs: OVERLAPPING_WRITE_RETRY_MS,
+        throttled: true,
+        cause: error,
+      });
+    }
     throw mapError(error);
   }
 }
 
-// Cloudflare deletes only a queue without rules, so the rules of a missing
-// queue are gone. The blueprint lists this error only for the PUT, so
-// `matchError` doesn't know it for the DELETE.
-const isMissingQueue = (error: unknown) =>
-  error instanceof CloudflareError && error.code === "11000";
+// Cloudflare refuses a PUT with one of these errors when it overlaps in time
+// with another write for the queue, and then adds none of its rules. The
+// bucket's queue covers only this process, so the other write can come from
+// elsewhere.
+const isOverlappingWrite = (error: unknown): error is CloudflareApiError =>
+  error instanceof CloudflareApiError &&
+  (error.hasCode(11010) ||
+    (error.hasCode(11014) &&
+      error.hasMessage(/configuration for a new queue without a token/)));
 
 /**
  * The rules by which an R2 bucket sends a message to a queue when its objects
@@ -296,7 +312,7 @@ const isMissingQueue = (error: unknown) =>
  * Create fails when the bucket already has rules for the queue, so rules that
  * were set elsewhere aren't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/r2/event-notification` at version 1.1.0.
+ * Follows the blueprint `cloudflare/r2/event-notification` at version 1.2.0.
  */
 export const R2EventNotification = r2EventNotificationSchema
   .defineOperations({
@@ -364,14 +380,15 @@ export const R2EventNotification = r2EventNotificationSchema
     },
 
     // Without rule IDs, the call deletes all rules of the bucket for the
-    // queue. It also succeeds when there are none.
+    // queue. It also succeeds when there are none. Cloudflare deletes only a
+    // queue without rules, so the rules of a missing queue are gone.
     delete: async (key) => {
       await inBucketQueue(key, async () => {
         try {
           await r2.deleteEventNotificationRules(keyRequest(key));
         } catch (error) {
           const known = matchError(error, r2.deleteEventNotificationRules);
-          if (known?.kind === "not found" || isMissingQueue(error)) return;
+          if (known?.kind === "not found") return;
           throw mapToStandardError(error, { known });
         }
       });

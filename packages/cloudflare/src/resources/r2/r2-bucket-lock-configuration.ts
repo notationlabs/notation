@@ -64,6 +64,8 @@ const ruleSchema = v.strictObject({
     v.string(),
     v.minLength(1, "A lock rule id can't be empty."),
     v.maxLength(255, "A lock rule id can be at most 255 characters."),
+    // Cloudflare fails with a server error for a bucket in some locations.
+    v.regex(/^\P{Cs}*$/u, "A lock rule id can't have an unpaired surrogate."),
   ),
   /** Whether the rule applies. Disabling a rule unlocks its objects at once. */
   Enabled: v.boolean(),
@@ -251,7 +253,7 @@ async function hasRules(key: R2BucketLockConfigurationKey): Promise<boolean> {
  * Create fails when the bucket already has lock rules, so rules that were
  * set elsewhere aren't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/r2/lock` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/lock` at version 1.1.0.
  */
 export const R2BucketLockConfiguration = r2BucketLockConfigurationSchema
   .defineOperations({
