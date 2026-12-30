@@ -304,7 +304,7 @@ Cloudflare returns the rules and their actions in the order in which they were a
 
 ### Public access
 
-`R2PublicAccess` (`packages/cloudflare/src/resources/r2/r2-public-access.ts`) exists while a bucket's `r2.dev` domain is on. For some seconds after a PUT, `getManagedDomain` can return the previous `enabled`. The read after the create can therefore show the domain off, so the class sets `readLagsCreate`. The check in `create` can also show a domain on that was just turned off, so `create` reads again for up to 40 seconds before it fails.
+`R2PublicAccess` (`packages/cloudflare/src/resources/r2/r2-public-access.ts`) exists while a bucket's `r2.dev` domain is on. For some seconds after a PUT, `getManagedDomain` can return the previous `enabled`. The read after the create can therefore show the domain off, so the class sets `readLagsCreate`. Stale reads can also follow a read that showed the domain on, so after its PUT `create` waits 30 seconds, with a `ResourceOperationPendingError` that has a callback context. Otherwise the next deploy could read the domain as off and create it again. The check in `create` can also show a domain on that was just turned off, so `create` reads again for up to 40 seconds before it fails.
 
 ### Catalog
 

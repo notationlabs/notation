@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  resource,
+  ResourceNotFoundError,
+  ResourceOperationPendingError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type { GetManagedDomainOutput } from "@notation/blueprints-cloudflare/r2";
 import { mapToStandardError } from "src/api/errors";
@@ -33,7 +37,8 @@ const r2PublicAccess = resource<R2PublicAccessSchema>({
   // A bucket created again under the same name has public access off and a
   // new r2.dev domain.
   blocksDeleteOf: [R2Bucket.type],
-  // The read after the create can still show the access off.
+  // The read after the create can still show the access off, or miss a bucket
+  // that was just created. See `bucket-lag.ts`.
   readLagsCreate: true,
 });
 
@@ -86,6 +91,13 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
 const STALE_READ_LIMIT_MS = 40_000;
 const STALE_READ_RETRY_MS = 2_000;
 
+// For the same reason, the create finishes only this long after its PUT.
+// Otherwise the next plan or deploy could read the access as off and create
+// it again. One read that shows the access on doesn't prove that the change
+// has settled, so the create waits instead of reading. The time covers both
+// the 14.25 seconds of the blueprint and the 26.5 seconds of the probe.
+const SETTLE_AFTER_PUT_MS = 30_000;
+
 const outputs = (domain: string) => ({
   Domain: domain,
   Url: `https://${domain}`,
@@ -107,7 +119,12 @@ export const R2PublicAccess = r2PublicAccessSchema
     // `mapToStandardError`, not the create's mapper: if the check throws,
     // nothing was written. A not found of the bucket, from the check or the
     // PUT, wrote nothing either, so the attempt after it checks again.
-    create: async (params) => {
+    //
+    // After the PUT, create reports itself as pending with a callback
+    // context. The attempt with that context comes after the wait, and has
+    // nothing left to do.
+    create: async (params, context) => {
+      if (context?.TurnedOn) return;
       const { AccountId, BucketName, Jurisdiction } = params;
       const bucket = `The bucket ${BucketName} in the ${Jurisdiction} jurisdiction of the Cloudflare account ${AccountId}`;
       const until = Date.now() + STALE_READ_LIMIT_MS;
@@ -137,6 +154,13 @@ export const R2PublicAccess = r2PublicAccessSchema
         "domains/managed",
         { enabled: true },
         "create",
+      );
+      throw new ResourceOperationPendingError(
+        `Public access of the bucket ${BucketName} is on. Cloudflare can still read it as off for some seconds.`,
+        {
+          retryAfterMs: SETTLE_AFTER_PUT_MS,
+          callbackContext: { TurnedOn: true },
+        },
       );
     },
 

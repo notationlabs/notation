@@ -58,6 +58,17 @@ const access = new R2PublicAccess("bucket:uploads:public", {
   dependencies: {} as any,
 });
 
+// After the PUT, create is pending until reads that return the access as it
+// was before are over.
+async function expectTurnedOn(created: Promise<unknown>) {
+  const error = await created.catch((e: unknown) => e);
+  expect(ResourceOperationPendingError.is(error)).toBe(true);
+  expect(error).toMatchObject({
+    retryAfterMs: 30_000,
+    callbackContext: { TurnedOn: true },
+  });
+}
+
 beforeEach(() => {
   calls = [];
   vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
@@ -75,7 +86,7 @@ describe("R2PublicAccess", () => {
       ok({ enabled: true, domain, bucketId }),
     ]);
 
-    await access.create(key);
+    await expectTurnedOn(access.create(key));
 
     expect(calls.map((call) => [call.method, call.url])).toEqual([
       ["GET", MANAGED_URL],
@@ -86,6 +97,14 @@ describe("R2PublicAccess", () => {
       "eu",
       "eu",
     ]);
+  });
+
+  it("makes no call in the attempt after the PUT", async () => {
+    mockResponses([]);
+
+    await access.create(key, { TurnedOn: true });
+
+    expect(calls).toEqual([]);
   });
 
   describe("when the access reads as on", () => {
@@ -105,7 +124,7 @@ describe("R2PublicAccess", () => {
         ok({ enabled: true, domain, bucketId }),
       ]);
 
-      const created = access.create(key);
+      const created = expectTurnedOn(access.create(key));
       await vi.advanceTimersByTimeAsync(4_000);
       await created;
 
@@ -152,7 +171,7 @@ describe("R2PublicAccess", () => {
         callbackContext: undefined,
       });
 
-      await access.create(key);
+      await expectTurnedOn(access.create(key));
 
       expect(calls.map((call) => call.method)).toEqual(["GET", "GET", "PUT"]);
     });
