@@ -229,6 +229,28 @@ describe("collected params", () => {
     });
   });
 
+  it("merges the keys that every object inherits, and finds conflicts between them", async () => {
+    const variables = (text: string) => ({
+      Environment: { Variables: JSON.parse(text) },
+    });
+    const fn = new Fn("fn", { config: { FunctionName: "f", Role: "r" } });
+    fn.contribute(variables('{"__proto__":"a","MODE":"m"}'));
+    fn.contribute(variables('{"__proto__":"a","constructor":"c"}'));
+    const { Environment } = await fn.getParams();
+    expect(Object.entries(Environment!.Variables).sort()).toEqual([
+      ["MODE", "m"],
+      ["__proto__", "a"],
+      ["constructor", "c"],
+    ]);
+
+    const other = new Fn("other", { config: { FunctionName: "f", Role: "r" } });
+    other.contribute(variables('{"__proto__":"a"}'));
+    other.contribute(variables('{"__proto__":"b"}'));
+    await expect(other.getParams()).rejects.toThrow(
+      'both set Environment.Variables.__proto__, to "a" and "b"',
+    );
+  });
+
   it("updates the resource when a contributor is removed", () => {
     const fn = new Fn("fn", { config: { FunctionName: "f", Role: "r" } });
     const previous = {

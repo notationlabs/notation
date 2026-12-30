@@ -584,7 +584,10 @@ describe("Lambda code", () => {
     const lambda = await createLambda();
     const params = { ...(await lambda.getParams()), FunctionName: "app" };
     const calls = mockLambda({
-      getFunction: () => ({ ...settled(), Tags: { team: "a", old: "x" } }),
+      getFunction: () => ({
+        ...settled(),
+        Tags: JSON.parse('{"team":"a","old":"x","__proto__":"y"}'),
+      }),
     });
 
     await lambda.update!(
@@ -596,7 +599,10 @@ describe("Lambda code", () => {
 
     const Resource = "arn:aws:lambda:eu-west-2:123456789012:function:app";
     expect(calls.filter(({ method }) => method !== "getFunction")).toEqual([
-      { method: "untagResource", input: { Resource, TagKeys: ["old"] } },
+      {
+        method: "untagResource",
+        input: { Resource, TagKeys: ["old", "__proto__"] },
+      },
       { method: "tagResource", input: { Resource, Tags: { team: "b" } } },
     ]);
   });

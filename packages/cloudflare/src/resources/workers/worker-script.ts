@@ -22,6 +22,7 @@ import {
   type ResourceDeletion,
   type ResourceOperationContext,
 } from "@notation/resource";
+import { setEntry } from "@notation/utils";
 import type { BundleLike } from "@notation/build/resources";
 import type { fs } from "@notation/std/resources";
 import { accountId } from "src/api/client";
@@ -1209,12 +1210,12 @@ async function transferNamespaces(
     ...version.exports,
   };
   for (const transfer of transfers) {
-    expecting[transfer.className] = {
+    setEntry(expecting, transfer.className, {
       type: "durable-object",
       storage: "sqlite",
       state: "expecting-transfer",
       transfer_from: transfer.from,
-    };
+    });
   }
   try {
     await workers.createVersion({
@@ -1235,17 +1236,22 @@ async function transferNamespaces(
       for (const namespace of account.filter(
         (other) => other.script === from,
       )) {
-        exports[namespace.className] = transfers.some(
+        const moves = transfers.some(
           (transfer) =>
             transfer.from === from &&
             transfer.className === namespace.className,
-        )
-          ? {
-              type: "durable-object",
-              state: "transferred",
-              transferred_to: params.ScriptName,
-            }
-          : { type: "durable-object", storage: "sqlite" };
+        );
+        setEntry(
+          exports,
+          namespace.className,
+          moves
+            ? {
+                type: "durable-object",
+                state: "transferred",
+                transferred_to: params.ScriptName,
+              }
+            : { type: "durable-object", storage: "sqlite" },
+        );
       }
       // The map must list every namespace that the Worker hosts.
       await workers.editScriptSettings({
@@ -1380,18 +1386,26 @@ export function durableObjectExports(
   const exports: Record<string, DurableObjectExport> = {};
   const live = new Set(hosted.map((namespace) => namespace.className));
   for (const namespace of hosted) {
-    exports[namespace.className] = {
+    setEntry(exports, namespace.className, {
       type: "durable-object",
       storage: "sqlite",
-    };
+    });
   }
   for (const before of previous) {
     if (live.has(before.className)) continue;
     if (bound.some((namespace) => namespace.id === before.id)) continue;
     const now = hosted.find((namespace) => namespace.id === before.id);
-    exports[before.className] = now
-      ? { type: "durable-object", state: "renamed", renamed_to: now.className }
-      : { type: "durable-object", state: "deleted" };
+    setEntry(
+      exports,
+      before.className,
+      now
+        ? {
+            type: "durable-object",
+            state: "renamed",
+            renamed_to: now.className,
+          }
+        : { type: "durable-object", state: "deleted" },
+    );
   }
   return exports;
 }

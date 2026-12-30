@@ -1,3 +1,4 @@
+import { setEntry } from "@notation/utils";
 import { detailedDiff, diff } from "deep-object-diff";
 import { isCredentialMarker } from "./credential";
 import type { Schema, SchemaItem } from "./resource.schema";
@@ -238,10 +239,11 @@ function nullKindChanges(previous: unknown, desired: unknown): unknown {
     ? ([...previous] as unknown as Record<string, unknown>)
     : { ...previous };
   for (const [key, entry] of Object.entries(desired)) {
-    if (key in previous) {
-      copy[key] = nullKindChanges(
-        (previous as Record<string, unknown>)[key],
-        entry,
+    if (Object.hasOwn(previous, key)) {
+      setEntry(
+        copy,
+        key,
+        nullKindChanges((previous as Record<string, unknown>)[key], entry),
       );
     }
   }
@@ -396,7 +398,7 @@ function toJsonSafe(value: unknown): unknown {
   if (value !== null && typeof value === "object") {
     const safe: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
-      safe[key] = toJsonSafe(entry);
+      setEntry(safe, key, toJsonSafe(entry));
     }
     return safe;
   }

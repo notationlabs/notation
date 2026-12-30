@@ -1,3 +1,5 @@
+import { setEntry } from "./set-entry";
+
 /**
  * JSON with the keys of every object sorted, so equal maps always encode to
  * the same string. Arrays keep their order. Like `JSON.stringify`, it drops
@@ -18,7 +20,7 @@ function sortKeys(value: unknown): unknown {
   }
   const sorted: Record<string, unknown> = {};
   for (const key of Object.keys(value).sort()) {
-    sorted[key] = (value as Record<string, unknown>)[key];
+    setEntry(sorted, key, (value as Record<string, unknown>)[key]);
   }
   return sorted;
 }

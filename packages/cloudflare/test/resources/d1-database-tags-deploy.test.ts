@@ -222,6 +222,19 @@ it("replaces all tags in place when the config changes", async () => {
   expect(writes()).toEqual(["POST database", "PUT tags", "PUT tags"]);
 });
 
+it("sets a tag called __proto__, and a second deploy changes nothing", async () => {
+  const Tags = JSON.parse('{"team":"a","__proto__":"b","constructor":"c"}');
+  await run("deploy", { Tags });
+  await run("deploy", { Tags });
+
+  expect(Object.entries(tagsOfDatabase()!).sort()).toEqual([
+    ["__proto__", "b"],
+    ["constructor", "c"],
+    ["team", "a"],
+  ]);
+  expect(writes()).toEqual(["POST database", "PUT tags"]);
+});
+
 it("doesn't take over tags that were set outside notation, and destroy keeps them", async () => {
   await run("deploy", { withTags: false });
   const id = databaseId();
