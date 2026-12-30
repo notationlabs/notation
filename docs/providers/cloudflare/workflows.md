@@ -223,6 +223,8 @@ The plan ends with the [`notation deploy`](../../cli/deploy.md) command that rep
 
 This protection covers only a replace. When you remove a workflow from your code, the next deploy deletes it with its instances. `notation destroy` does the same.
 
+Cloudflare doesn't stop a running step at once when a workflow is deleted. In a test, a step went on for about 25 seconds. If the work has to stop, terminate the instances before you delete the workflow.
+
 A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to another stage.
 
 ## Reference
@@ -257,7 +259,7 @@ A change to `CLOUDFLARE_ACCOUNT_ID` always fails. Set it back, or deploy to anot
 
 The Workers Free plan has lower limits, such as 1,024 steps. When a value is over the limit of your plan, Cloudflare refuses it without saying which value is wrong.
 
-Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, where most cron tools use 0 for Sunday. Use names such as `MON` to avoid a mistake.
+Cloudflare counts the days of the week in a cron expression from 1 for Sunday to 7 for Saturday, where most cron tools use 0 for Sunday. Notation refuses 0 and other numbers outside 1 to 7. Use names such as `MON` to avoid a mistake.
 
 `notation plan` finds a workflow that was deleted outside Notation, and a change that was made outside Notation to its Worker, class or schedules. It doesn't compare the jurisdiction, limits, concurrency or retention with Cloudflare. When something other than Notation deploys the Worker, such as Wrangler, the workflow keeps running the previous version. It gets the Worker's current version the next time that Notation updates the workflow or deploys the Worker.
 
@@ -277,7 +279,7 @@ Cloudflare accepts these types for repositories in Artifacts, with the filter ke
 - `cf.artifacts.repo.pushed`, `cf.artifacts.repo.cloned` and `cf.artifacts.repo.fetched`
 - `cf.artifacts.repo.token.created` and `cf.artifacts.repo.token.revoked`
 
-A Worker can have up to 5 triggers of the same type with different filters. Cloudflare doesn't document this limit, so Notation doesn't check it before deploy.
+A Worker can have up to 5 triggers with the same one of these types and different filters. Notation refuses more before it sends them to Cloudflare.
 
 `notation plan` finds triggers that were changed or deleted outside Notation. The order of triggers and targets doesn't matter.
 

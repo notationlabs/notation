@@ -235,7 +235,7 @@ describeE2e("Workflow", () => {
   it("explains a schedule that only Cloudflare can refuse", async () => {
     const before = await getWorkflow(orders);
     writeProject({
-      config: { ...settings, Schedules: [{ cron: `0 0 * ${month} 0` }] },
+      config: { ...settings, Schedules: [{ cron: `0 0 * ${month} ?` }] },
     });
 
     await expect(project.notation("deploy")).rejects.toThrow(
