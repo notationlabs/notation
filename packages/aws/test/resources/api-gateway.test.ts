@@ -283,7 +283,9 @@ describe("API Gateway API", () => {
     vi.stubEnv("AWS_REGION", "eu-north-1");
     const calls = mockClient({
       getApi: () => ({
-        Tags: { a: "1", b: "2", "notation:create-token": "hash" },
+        Tags: JSON.parse(
+          '{"a":"1","b":"2","__proto__":"3","notation:create-token":"hash"}',
+        ),
       }),
     });
     const Tags = { a: "3" };
@@ -298,7 +300,10 @@ describe("API Gateway API", () => {
     const ResourceArn = "arn:aws:apigateway:eu-north-1::/apis/api-1";
     expect(calls).toEqual([
       { method: "getApi", input: { ApiId: "api-1" } },
-      { method: "untagResource", input: { ResourceArn, TagKeys: ["b"] } },
+      {
+        method: "untagResource",
+        input: { ResourceArn, TagKeys: ["b", "__proto__"] },
+      },
       { method: "tagResource", input: { ResourceArn, Tags } },
     ]);
   });

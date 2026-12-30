@@ -19,6 +19,7 @@ import {
   isCredentialRef,
   validateParams,
 } from "@notation/resource";
+import { setEntry } from "@notation/utils";
 import { bindingSchema, workers } from "src/api/workers";
 import * as v from "valibot";
 import { assertWorkerId } from "src/id";
@@ -611,10 +612,10 @@ export class StatelessWorkerScript extends Base {
         } else {
           if (!isCredentialRef(value.secret))
             throw new Error(`Invalid credential for ${name}`);
-          regular[name] = value.secret;
+          setEntry(regular, name, value.secret);
           initial.set(name, { ref: value.secret });
         }
-      } else regular[name] = value;
+      } else setEntry(regular, name, value);
     }
     const base = {
       ...rest,

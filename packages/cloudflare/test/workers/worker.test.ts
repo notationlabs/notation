@@ -43,6 +43,7 @@ import {
   json,
   workerLoader,
   worker,
+  type Bindings,
   type Worker,
   type WorkerEnv,
   type WorkerGroup,
@@ -412,6 +413,25 @@ describe("$worker", () => {
       ],
       Secrets: { API_KEY: marker },
     });
+  });
+
+  it("keeps a binding called __proto__, also from addBindings()", async () => {
+    const graph = await collect(() => {
+      const apiKey = new TestSource("api-key", { config: { key: "API_KEY" } });
+      const declare = (id: string, bindings?: () => Bindings) =>
+        inWorker(
+          $worker({ id, compatibilityDate, bindings }),
+          "runtime/api.ts",
+        );
+      declare("own", () => ({ ["__proto__"]: apiKey.credentials.value }));
+      addBindings(declare("added"), {
+        ["__proto__"]: apiKey.credentials.value,
+      });
+    });
+    for (const id of ["own", "added"]) {
+      const { Secrets } = group(graph, id).script.config;
+      expect(Object.keys(Secrets!)).toEqual(["__proto__"]);
+    }
   });
 
   it("leaves Secrets out of a Worker that binds no credential", async () => {

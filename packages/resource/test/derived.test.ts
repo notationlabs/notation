@@ -805,6 +805,21 @@ describe("deriveParams with a marker in config", () => {
     });
   });
 
+  it("gives deriveParams a key called __proto__ in a map that holds a marker", async () => {
+    const keys: string[][] = [];
+    const Lister = named("test/derived/lister", ({ Label }) => {
+      keys.push(Object.keys(Label as object));
+      return {};
+    });
+    const lister = new Lister("lister", { config: {} });
+    (lister.config as Record<string, unknown>).Label = Object.fromEntries([
+      ["__proto__", "a"],
+      ["own", lister.outputRef("Name")],
+    ]);
+    await lister.getParams();
+    expect(keys).toEqual([["__proto__", "own"]]);
+  });
+
   it("keeps the markers in the params when deriveParams doesn't read them", async () => {
     const passer = new Passer("passer", {
       config: { Secret: deployedToken().credentials.Value },

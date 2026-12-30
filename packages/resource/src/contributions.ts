@@ -1,4 +1,4 @@
-import { sortedJson } from "@notation/utils";
+import { setEntry, sortedJson } from "@notation/utils";
 import type { DeepPartial } from "./types";
 import type { BaseResource, ResolvedDependencies } from "./resource";
 import {
@@ -197,7 +197,7 @@ function cloneMaps(value: unknown): unknown {
   if (!isPlainObject(value)) return value;
   const cloned: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
-    cloned[key] = cloneMaps(entry);
+    setEntry(cloned, key, cloneMaps(entry));
   }
   return cloned;
 }
@@ -239,9 +239,10 @@ export function mergeContributions<T>(
     for (const [key, value] of Object.entries(source)) {
       if (value === undefined) continue;
       const entryPath = [...path, key];
-      const existing = target[key];
+      // A read of a key that `target` lacks can give an inherited member.
+      const existing = Object.hasOwn(target, key) ? target[key] : undefined;
       if (existing === undefined) {
-        target[key] = cloneMaps(value);
+        setEntry(target, key, cloneMaps(value));
         owners.set(JSON.stringify(entryPath), contributor);
         continue;
       }
@@ -251,7 +252,7 @@ export function mergeContributions<T>(
       }
       if (display(existing) === display(value)) continue;
       if (containsOutputRef(value)) {
-        target[key] = value;
+        setEntry(target, key, value);
         continue;
       }
       if (containsOutputRef(existing)) continue;

@@ -24,6 +24,7 @@ import * as std from "@notation/std/resources";
 import { decideAction, deletionLoss } from "@notation/reconciler";
 import {
   WorkerScript,
+  durableObjectExports,
   type WorkerScriptInstance,
 } from "src/resources/workers/worker-script";
 import { calls, fail, mockFetch, ok, type Call } from "../../mock-api";
@@ -284,6 +285,16 @@ describe("WorkerScript", () => {
 
     expect(lastVersion()).not.toHaveProperty("exports");
     expect(lastVersion()).not.toHaveProperty("containers");
+  });
+
+  it("lists a class called __proto__ in the exports", () => {
+    const hosted = [{ id: "a", className: "__proto__" }];
+    expect(Object.entries(durableObjectExports(hosted, []))).toEqual([
+      ["__proto__", { type: "durable-object", storage: "sqlite" }],
+    ]);
+    expect(Object.entries(durableObjectExports([], hosted))).toEqual([
+      ["__proto__", { type: "durable-object", state: "deleted" }],
+    ]);
   });
 
   it("declares the container classes in the version", async () => {

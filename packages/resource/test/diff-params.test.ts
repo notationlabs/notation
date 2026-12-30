@@ -258,6 +258,29 @@ describe("diffParams", () => {
     ).toEqual([{ name: "path", known: false }]);
   });
 
+  test.each(["__proto__", "constructor"])(
+    "shows an added key called %s as added",
+    (key) => {
+      for (const value of ["b", {}]) {
+        const tags = Object.fromEntries([
+          ["team", "a"],
+          [key, value],
+        ]);
+        const { changed, diff } = diffParams(
+          schema,
+          { tags: { team: "a" } },
+          { tags },
+          { canUpdate: true },
+        );
+        expect(changed).toEqual(["tags"]);
+        expect(Object.entries(diff.added.tags as object)).toEqual([
+          [key, value],
+        ]);
+        expect(diff.updated).toEqual({});
+      }
+    },
+  );
+
   describe("a change between an array and an object", () => {
     const documentSchema: Schema = {
       key: {

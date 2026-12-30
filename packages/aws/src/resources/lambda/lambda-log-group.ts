@@ -170,7 +170,7 @@ async function setTags(
   const resourceArn = logGroup.logGroupArn ?? logGroup.arn.replace(/:\*$/, "");
   const current = await logs.listTagsForResource({ resourceArn });
   const removed = Object.keys(current.tags ?? {}).filter(
-    (name) => !(name in tags),
+    (name) => !Object.hasOwn(tags, name),
   );
   if (removed.length > 0) {
     await logs.untagResource({ resourceArn, tagKeys: removed });
