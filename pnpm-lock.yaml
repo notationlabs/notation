@@ -299,23 +299,23 @@ importers:
         specifier: ^3.1164.0
         version: 3.1164.0
       '@notation/blueprints-aws-apigatewayv2':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.5.0
+        version: 0.5.0
       '@notation/blueprints-aws-cloudwatch-logs':
-        specifier: ^0.3.0
-        version: 0.3.0
+        specifier: ^0.5.0
+        version: 0.5.0
       '@notation/blueprints-aws-eventbridge':
         specifier: ^0.6.0
         version: 0.6.0
       '@notation/blueprints-aws-iam':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.4.0
+        version: 0.4.0
       '@notation/blueprints-aws-lambda':
+        specifier: ^0.7.0
+        version: 0.7.0
+      '@notation/blueprints-aws-sqs':
         specifier: ^0.6.0
         version: 0.6.0
-      '@notation/blueprints-aws-sqs':
-        specifier: ^0.5.0
-        version: 0.5.0
       '@notation/blueprints-core':
         specifier: ^0.2.2
         version: 0.2.2
@@ -421,8 +421,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.20.0
-        version: 0.20.0
+        specifier: ^0.22.0
+        version: 0.22.0
       '@notation/blueprints-core':
         specifier: ^0.2.2
         version: 0.2.2
@@ -470,8 +470,8 @@ importers:
   packages/codegen:
     dependencies:
       '@notation/blueprints-schema':
-        specifier: ^3.1.0
-        version: 3.1.0
+        specifier: ^3.2.0
+        version: 3.2.0
     devDependencies:
       '@types/node':
         specifier: ^22.20.5
@@ -720,8 +720,8 @@ packages:
     resolution: {integrity: sha512-VspF+ZzArRC6haDYKO8Lm+b73jbcds6RNbJy+7QWTcR2/J4W27NzQfvdw0ICYd5bXN3uW40pfuG6f112BO9zRw==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-cloudwatch-logs@3.1164.0':
-    resolution: {integrity: sha512-9ToGP0i1cK7bAs5e7SDHIOtqxA6m4nS0Kg4HMay2T+XVpE7PDv6XKYbSKXVxSmX2vpfsfAPm+C72KfV+z/JNbg==}
+  '@aws-sdk/client-cloudwatch-logs@3.1199.0':
+    resolution: {integrity: sha512-sbw0zBin2l8CoG4mOQ8bQkiOjvq1/S4y7rPbvnFGzk0tyMldZl2SrQ4DGEj2zcVUT50KP5lLNIZBDPQblEdURg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-ecr@3.1168.0':
@@ -740,16 +740,16 @@ packages:
     resolution: {integrity: sha512-MSnY0YYoqQtoLDcVqx48N9Xp8k0Fu30g4WjAxRp9IhTzRFZm/UodX6KHFodi82xO9i/cw5BYt8s4OLC5zrcaIQ==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-iam@3.1187.0':
-    resolution: {integrity: sha512-sSc1+UJKVbSM4Kg63eLOgafujyDdBftpE59WYL+T8TzvjXztNlL2jRtB2j2GuQE3AEtPhQhJqkf1QwgYid7b4w==}
+  '@aws-sdk/client-iam@3.1197.0':
+    resolution: {integrity: sha512-U9Vhl6UpJYIZ+Qjcke7UxqbS8zhZolWwo74KO1sTf9ABh7D8LsJqNfA4F6c+mzZDtXRpPINGzfEj6rGEHa2zuQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-lambda@3.1164.0':
     resolution: {integrity: sha512-7R2QRIcbfXXKYc/BmSJLJk1BwANjJmewpnh9XF9U+r016SBFZTLQI9MezYtQDqb2P8KhzPtrwKp8uVTMUje1yg==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-lambda@3.1187.0':
-    resolution: {integrity: sha512-yOdrwxCGligmCfObxXmzh3uCeL31no7IJiSCTSs76WaWwdG3Zo1NUlyKemEsWkPEn+rzX8cMjJHxYMcXfHWkRg==}
+  '@aws-sdk/client-lambda@3.1199.0':
+    resolution: {integrity: sha512-6FeR8hBiiFHY4GRho/ARRPOhDAhyjBplP6Guo7VDzGCiiefjFY92fxEzoTsbGoJ+a4QB3v2o+FkDMgtn8WbZKg==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sqs@3.1187.0':
@@ -772,6 +772,10 @@ packages:
     resolution: {integrity: sha512-lJO8Trx8KKaI6Q75Zl1tvi/HcCtVCJOse1OJ3pZJGu5U0Ud73ATw++5ZfExfBJTNlkhu0UspaF6jbkT9ueeTdQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/core@3.982.4':
+    resolution: {integrity: sha512-f0J2GYcCwLBNlv4TtHnTvNRoxv/GtP50FHSwDQOt1x+TzmVIu3ytUo5oyBS3QkLtm3z9p2lyH7cQW4asMcbfIA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-env@3.972.82':
     resolution: {integrity: sha512-sAfysgoFWKg/CJvufYM7lhvMUfJpTsuwjCLzp843Vtw8NlQh2PW9/+upUFrsoQK46pJcv3u1a+st7qJ4jfSODw==}
     engines: {node: '>=20.0.0'}
@@ -782,6 +786,10 @@ packages:
 
   '@aws-sdk/credential-provider-env@3.972.87':
     resolution: {integrity: sha512-pNJu3e53eT3qE52CXQdWioYOOvc0GH/CaRMYTPPg9cayIVeEBnYpwcb6zuWgl6f17S+mwOSTjZW+9WiNUOsTvg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-env@3.972.93':
+    resolution: {integrity: sha512-yim+nMmyeqVF6lseOv7ER5niXeHuDG4Ht7cVKurVHLTcLVdg54O9JlaltIYz12mo8JmxWKYlViabUB5eIP07vQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-http@3.972.84':
@@ -796,6 +804,10 @@ packages:
     resolution: {integrity: sha512-/LPa/r97SuTV7rmNn1T9oJAOlqi/okigvNp5I5S0LTHlJD6JSbG6tCev8ICew8HyzardwuHSOygXxDWDLLoLLQ==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-http@3.973.4':
+    resolution: {integrity: sha512-3hPVWtX4Hi37p4q7BT/gz/eCKX0EB/Anb6ht0D9Eeok3YKoMiDAcQNJ+8vS3gb4TfvLF0U3gzybXqWl4tiypHg==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-ini@3.973.27':
     resolution: {integrity: sha512-geyao3+s46HIo8C0vyLz7cQ1qaOM1H6wrP/nNWTr5SoR4r97qlWrubi+a7Sg128KmvRZIFbwXTvkbKawBeysqg==}
     engines: {node: '>=20.0.0'}
@@ -806,6 +818,10 @@ packages:
 
   '@aws-sdk/credential-provider-ini@3.973.34':
     resolution: {integrity: sha512-iB8gL3WvUMv9YVWedFTYPeDJGfOJL21lQ8ZKUe4F/j/crD0XSq6lyRHt7mFQVfesQU+cA1f/Y1YleBq5q8rHeQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-ini@3.974.4':
+    resolution: {integrity: sha512-ivf8JMZnbxIMUKoVdHKRi9Fdqnm3USN05OnTj6BIMvTJb9x1lkCsp8mbq+JOlIvCfERU4HNx/hCXe6zCquoo7w==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-login@3.972.89':
@@ -820,6 +836,10 @@ packages:
     resolution: {integrity: sha512-gD5ngHIHqFNjvNg/XHQoy1NHGgIELsGnMYvzs2QCmp4ngQ030hu6sGPRFrtXqophyde4TshHfzN+RF5WoUguYA==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-login@3.973.4':
+    resolution: {integrity: sha512-zQ5stIXQ4irhyr8Kps1pGsJByihK+P7MoONsftNM3Zw8WKjEj7wMU2PUnKa9Cwefhkh8XZiL9nEdYq+zhVgv/Q==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-node@3.972.101':
     resolution: {integrity: sha512-dYlRb0q3I8o8MUkU1t5RW6zJh4IHXmOT/swLkHEKOQPgufAqVIKLSMNMkD4pIejnXmBbbnaezT4AC9RjRlP+nQ==}
     engines: {node: '>=20.0.0'}
@@ -830,6 +850,10 @@ packages:
 
   '@aws-sdk/credential-provider-node@3.972.97':
     resolution: {integrity: sha512-E4a0IXXJVsIdo/K9roX4JAEfI0JJr7KTPymkbKgETRDqEcLygE4ZlLTe24+7Qkh8Dl5YpnPd+Tt0DOPJDFXIwA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-node@3.973.4':
+    resolution: {integrity: sha512-/Dei5ykLMXVyrgNW+eMaWWIE41iilIUKrslAleZe8in87Xqc4uiz8e37JuPef4zTYgmLnxx0ftX4p0m6i/gysQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-process@3.972.82':
@@ -844,6 +868,10 @@ packages:
     resolution: {integrity: sha512-TTZ7LLiX5Rytc7N/vulzIoPBEcDxWZQxbo2Ij+GKl0SBjedAFCEtz4rytIsWonW7rk5vmHA0bEYkBFDI2GXcRg==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-process@3.972.93':
+    resolution: {integrity: sha512-7980FTyqVDjsJaALKwo1VVhEU/NyGO2Am8JQLTau60U8hQBW9hbL7jeQp7K18u/hWwGOJCB6VgNgGwI3U8zCqg==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/credential-provider-sso@3.973.26':
     resolution: {integrity: sha512-IIrqv0iFNwO8Cd5EigbwILsnsvmprCAw5/BPfRvP/EiLQtBfv3PI9KpyUj2+qsJhYcpmKad+ugaS0+izle8OqQ==}
     engines: {node: '>=20.0.0'}
@@ -854,6 +882,10 @@ packages:
 
   '@aws-sdk/credential-provider-sso@3.973.31':
     resolution: {integrity: sha512-S81T7/nz97/umklJnIBmfIkidSeSaCnKPt9gu9/hlMk32irizjkdIXjkYlxE7kKDHKF5C3CZW6KoBLJqGnE4ag==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-sso@3.974.4':
+    resolution: {integrity: sha512-1kTYrTLQjh3rlvwZJfQAUTe0MU4e+QyPfa7i/D9yNlNyH+9QdozH/KBKxLbzI+aI97BvVVTePebmXjoVeCh4ww==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/credential-provider-web-identity@3.972.88':
@@ -868,12 +900,20 @@ packages:
     resolution: {integrity: sha512-77+EJoxk3zV3osIHq3jpMDdwnqlx24xuT2GQ+QPYaudRekXcQ6tdJho4E93eLDig0DTyXtzGxK+3HrOYXN4Y5w==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/credential-provider-web-identity@3.973.4':
+    resolution: {integrity: sha512-THkaYLdR9D8AiiDa0hzbjAob6zS1w/owfQFo3zuUtRUmS3GdZVUW1sXGCqtqqJVPGwi3WkVWv/FSZsA8C4Xirw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/middleware-sdk-sqs@3.972.52':
     resolution: {integrity: sha512-+J9UwZljuzdofDIkuDZK+uzKGk11/4YHXHSv4OnIhpAyA5Vdd94FRKYWKKovkCpUbPStqiJ56jhLVppl+pHMaw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/nested-clients@3.998.1':
     resolution: {integrity: sha512-KPw5W6LN3waUskfDCRXRcyBEHAev5PVlMOjMq74OIivFYbgPvq39QeFege7IOFPncO425/AQK0qxdfaoeGejYQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/nested-clients@3.998.12':
+    resolution: {integrity: sha512-FTEoawn0g4yDD3GOn0QV3i4MnpoIrDdEYpq67hzNZ/xdd2c9q0IMWvvOF4zRigHttJIrU+NQL92lhVT+vRYUNw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/nested-clients@3.998.3':
@@ -892,6 +932,10 @@ packages:
     resolution: {integrity: sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/signature-v4-multi-region@3.996.55':
+    resolution: {integrity: sha512-4u47yKxS2uI51BYAyLih7F8hECH+Qbl7eUIOqh+SLCPtQyhqQvNuSdPyLetmvFCkqxaxCGF3/UCgC4OwuMIc9Q==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/token-providers@3.1164.0':
     resolution: {integrity: sha512-9LPRWfev5QZH1EnNn9O/Y++iCRpfxrJs4EIsJuOAKYZ0DY/kZ3aOx0qWzmN1OUOd8JlUk6Mjy1tJ8b7ul5tuVw==}
     engines: {node: '>=20.0.0'}
@@ -902,6 +946,10 @@ packages:
 
   '@aws-sdk/token-providers@3.1185.0':
     resolution: {integrity: sha512-9fVb5fMD/AFPbI/SKmC4hkt7JtjAvLPrx8GyUOz3x2Zth4rROGdABE4YID4RMEWBjL5yrxdTohXFwrSt6OvrAw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/token-providers@3.1199.0':
+    resolution: {integrity: sha512-4xmqWfI5FNxCvdin6JI3sABGF1cQPu3OsLkemoPzHbo1p7YMq/eFpv6gsjWB8AhcTy0bX7bOuz8fhHm3z6QEbA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/types@3.975.0':
@@ -916,6 +964,10 @@ packages:
     resolution: {integrity: sha512-i5x3rnVFwM3ILVRDwCYDEFME/ij1peaqXyS0QiQprTMlUSkjIDp/YQ54KvUkKSjowovJstHVkqafog25RzfTTg==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/types@3.975.3':
+    resolution: {integrity: sha512-5VCYVVtc7P0MBVX9JAPB314YecMNIgX0nHvyJkHEgJxRyD5E++5IJC/l+712+IVwvttf7gNkYV75bTomHi1EQw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/xml-builder@3.972.42':
     resolution: {integrity: sha512-smX8/gNP8Kjq+CWTBMZQLQ912vOQjiWExzwzvMO+eujPB5RY8IbtF0AGdUUXHKN7KoDWK9dIcuW0WG269kiP6w==}
     engines: {node: '>=20.0.0'}
@@ -926,6 +978,10 @@ packages:
 
   '@aws-sdk/xml-builder@3.972.44':
     resolution: {integrity: sha512-X3QR1tGXXyvaN3KXkFK+B6w9z26E7aiZsqleqCI6jY9g2Byajrindz8ogVvpfgsrBbmM5myvaWZmFSbtIImBIQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/xml-builder@3.972.47':
+    resolution: {integrity: sha512-GTwfONXiq7zoer5FN8v24CBiJ2KtHJDuMdZJK9Lp9tBax6chbCoxtXKR4GqtNiw73U0ysjmlUCwjl5lvfKazYQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws/lambda-invoke-store@0.3.0':
@@ -1895,26 +1951,26 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@notation/blueprints-aws-apigatewayv2@0.3.0':
-    resolution: {integrity: sha512-vIkcAl13r3twn/eAPgAiRNs2OWl5v2OIEuHkOcAziNp97k8vYB0AgBEOwfXejXRouXi9y4f0qLwOeK75yJcugA==}
+  '@notation/blueprints-aws-apigatewayv2@0.5.0':
+    resolution: {integrity: sha512-Pn6RGhFGq+lJmO7HWIdHJe2qv8zv1v09VaEbAeUC0IA3xLf7EAzjQxCpTMgH//6csMvs/ZAVkKlUQE47MBpQ4A==}
 
-  '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
-    resolution: {integrity: sha512-ntcZNf2RFJRJGCoFv4eCibVVekRpC9dA7Sv+qSUmA2siYevvnGlwhGum9/q42rv99FOPnzxkcVYivKM5CLUt+Q==}
+  '@notation/blueprints-aws-cloudwatch-logs@0.5.0':
+    resolution: {integrity: sha512-ywcpuoXOh52CM4OMaU/K8ycARMUpKMXK1BT09Jow2qVyjj1X3j4hsTyr+2cAgLe601UcWHJ1ki3FT4jmAlCbAg==}
 
   '@notation/blueprints-aws-eventbridge@0.6.0':
     resolution: {integrity: sha512-8KGNzMm2EL+vx9K5dhedX7GElnULjBYljmbbutkYa1NCr1MDTibxQg4Vr2u1OdapbODtSdzLqsFuYNnxCAJKYA==}
 
-  '@notation/blueprints-aws-iam@0.2.0':
-    resolution: {integrity: sha512-HwrHtoht3ND47QKKdYfBOT0gQ8t0yWZi5qUS6Ya+7QYd1UbQlFQ0t7FBJidiknzwU/2WLvqdRiETTKTcP7s1LQ==}
+  '@notation/blueprints-aws-iam@0.4.0':
+    resolution: {integrity: sha512-IL1ZbzjtoQ7tbWG+oWoqA4M3OWqifjfKHiFw69TgS+7em58nkHiKoLS6PVa6qklGPIaJdYiItDYFAtUQAUyFIw==}
 
-  '@notation/blueprints-aws-lambda@0.6.0':
-    resolution: {integrity: sha512-PtaPSa9dP2wDu4g7fLNHj1GdbQGkduk2IQKe3UXFL8yyIuQUhTDwe1YLD5AaQUo5bdpk7z+w/fzysWRngez1Ww==}
+  '@notation/blueprints-aws-lambda@0.7.0':
+    resolution: {integrity: sha512-8FzquYt+jgUprUxSu8pb+Q25vYi7xh1rsM1QpC0cK7FEthBFOvbOd7EBA6p+oq+y5NJhy3QIv4XkscDHoNTO5w==}
 
-  '@notation/blueprints-aws-sqs@0.5.0':
-    resolution: {integrity: sha512-arz+uVEbkxGWVahoug0Q/xE/WlyMwxO6QVSWgJg4pEsY/Td/GxL/DHnZ+KGjZJizneap6TrIkBd83VEqx58kIw==}
+  '@notation/blueprints-aws-sqs@0.6.0':
+    resolution: {integrity: sha512-QfRO35CWa+3pFdRwntrDUn+tp2FpFHPBemcSf0HmnZnJvDCOw1cKt2iOjZENR6n4uGyHQnJ/6hSZAEpGmO+Hfw==}
 
-  '@notation/blueprints-cloudflare@0.20.0':
-    resolution: {integrity: sha512-0ZxZOR/sCesaEg0Il/xQqePUW4PKH8hr/pLyZC5zKbmciHQ/dcozJzz0/NTWwDvj2b18mPiJ1+0nRjtpgahw8A==}
+  '@notation/blueprints-cloudflare@0.22.0':
+    resolution: {integrity: sha512-AD5irLcW8IsEvGJbf6yCDaH/t1ZoFOYdxhSjqpiCmOz+ORsLD/fUVGSAFDhmvLxe+BFJFGTPQXj4hd4TZBki3Q==}
 
   '@notation/blueprints-core@0.2.2':
     resolution: {integrity: sha512-sRPnqMeti0tEIwCknbjpbdmZAkG6X6smic254snGiqdRAAZsBk7yeJSusrkHJyECW0WgdyN4Uq4v3msQ3NjMMw==}
@@ -1922,8 +1978,8 @@ packages:
   '@notation/blueprints-schema@3.0.0':
     resolution: {integrity: sha512-D3cws0D52tBqwXrsQMIOm+FCyFcvWfienQpI8xo+NZJiXIES1TOzZO0+NH8NpRhlxKQqXm+LBNN/c7RU1FDQGA==}
 
-  '@notation/blueprints-schema@3.1.0':
-    resolution: {integrity: sha512-AfhPxC50pNss9gkeWdilUnCtStMHlpkSGsi77KYLj/7BouUobYuC/9ANl/DATO3ocNDJRmFovMB8ZdLUFwa2kA==}
+  '@notation/blueprints-schema@3.2.0':
+    resolution: {integrity: sha512-owp/HbThTDDVP9VeROs8c1qmMpML8NCTYmdeQjQ4btHN3LpKlvnMDT3s26OpDANpaPMcgORttTEW7T6NA3SY8A==}
 
   '@notation/blueprints-viewer@0.1.0':
     resolution: {integrity: sha512-7Aw5jimmd1Fud/wE041HbgzxYklEPaWZuEZs5i+SklL/LbQJCFIXWN5XCfK7A1vIcbrcmzsHFHZCqahEsP1exg==}
@@ -2612,6 +2668,10 @@ packages:
     resolution: {integrity: sha512-qyh3zXvxCWOLWa6cyQEsyEDDIwUoBExz6cp5Aj2LOwbO3mgrFB8POL0wggbCXRrUt7gRDkgmVH3w2TP/UBiuFA==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/core@3.44.0':
+    resolution: {integrity: sha512-rBz3OHHN1i3rJhfAcYBszUwypKCyMOaSjlssV8ZnIusjsM8qUk4/kqcIejrArQWImLPC3+b4Axi+e0qZYJEzyQ==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/credential-provider-imds@4.5.2':
     resolution: {integrity: sha512-A9uSdn72ozbRUSit0eib0TW7nXuNPlaeM0zcGkJ+nE6tFcSDbnmtwoxbTCFBukVQcszDAyvsd7+rTduPTXpygg==}
     engines: {node: '>=18.0.0'}
@@ -2636,12 +2696,20 @@ packages:
     resolution: {integrity: sha512-pUD4rYByPT0JzealoFbIO5XkyeJxYjrXCjMAdKL16pOKH4aVIY3PnD3RUfWrHv0/NLxQDV4r/uS6RVDdB3sANw==}
     engines: {node: '>=18.0.0'}
 
+  '@smithy/signature-v4@5.8.0':
+    resolution: {integrity: sha512-J4N6YJnf2Au5/AHrJOmICsDAXGyJ7iJbyIoypzefjaQwJ2/RPdl5kNEuv/+KsUSd71XnirRQZUcU1/qPaq1jfw==}
+    engines: {node: '>=18.0.0'}
+
   '@smithy/types@4.20.0':
     resolution: {integrity: sha512-lCA6QG22dPk9ecHbv91jDQZsmtPUjdS1aE2Il6NNPqe7DrYc0dZQi6DhcESk2KYXH2sp5xbAcGdYMZDFnuzA2A==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/types@4.21.0':
     resolution: {integrity: sha512-4zXqqxCPZFUQ5ByaqaCrMCiaKo2aJ7df05sVEy+hdWMtDzNXIkPoy8S0ZpgYZSrBAii/3YtLAAkfq92lNeEd0g==}
+    engines: {node: '>=18.0.0'}
+
+  '@smithy/types@4.22.0':
+    resolution: {integrity: sha512-ZIa7cVLJjL65a9B7n8iQiDTWdFb9vFduXBb+Q4P7qc5JVoyuH2p1JcG2ajR88kbcdsHv3SUFsa0xZymIS5hjcg==}
     engines: {node: '>=18.0.0'}
 
   '@speed-highlight/core@1.2.24':
@@ -5249,15 +5317,15 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-cloudwatch-logs@3.1164.0':
+  '@aws-sdk/client-cloudwatch-logs@3.1199.0':
     dependencies:
-      '@aws-sdk/core': 3.981.3
-      '@aws-sdk/credential-provider-node': 3.972.101
-      '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.42.0
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/credential-provider-node': 3.973.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
-      '@smithy/types': 4.21.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/client-ecr@3.1168.0':
@@ -5306,12 +5374,12 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-iam@3.1187.0':
+  '@aws-sdk/client-iam@3.1197.0':
     dependencies:
-      '@aws-sdk/core': 3.981.3
-      '@aws-sdk/credential-provider-node': 3.972.101
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/credential-provider-node': 3.973.4
       '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.42.0
+      '@smithy/core': 3.44.0
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
@@ -5328,15 +5396,15 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-lambda@3.1187.0':
+  '@aws-sdk/client-lambda@3.1199.0':
     dependencies:
-      '@aws-sdk/core': 3.981.3
-      '@aws-sdk/credential-provider-node': 3.972.101
-      '@aws-sdk/types': 3.975.2
-      '@smithy/core': 3.42.0
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/credential-provider-node': 3.973.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
-      '@smithy/types': 4.21.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/client-sqs@3.1187.0':
@@ -5396,6 +5464,17 @@ snapshots:
       bowser: 2.15.0
       tslib: 2.9.1
 
+  '@aws-sdk/core@3.982.4':
+    dependencies:
+      '@aws-sdk/types': 3.975.3
+      '@aws-sdk/xml-builder': 3.972.47
+      '@aws/lambda-invoke-store': 0.3.0
+      '@smithy/core': 3.44.0
+      '@smithy/signature-v4': 5.8.0
+      '@smithy/types': 4.22.0
+      bowser: 2.15.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-env@3.972.82':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5418,6 +5497,14 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-env@3.972.93':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-http@3.972.84':
@@ -5448,6 +5535,16 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-http@3.973.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-ini@3.973.27':
@@ -5498,6 +5595,22 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-ini@3.974.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/credential-provider-env': 3.972.93
+      '@aws-sdk/credential-provider-http': 3.973.4
+      '@aws-sdk/credential-provider-login': 3.973.4
+      '@aws-sdk/credential-provider-process': 3.972.93
+      '@aws-sdk/credential-provider-sso': 3.974.4
+      '@aws-sdk/credential-provider-web-identity': 3.973.4
+      '@aws-sdk/nested-clients': 3.998.12
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-login@3.972.89':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5523,6 +5636,15 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-login@3.973.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/nested-clients': 3.998.12
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-node@3.972.101':
@@ -5567,6 +5689,21 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-node@3.973.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/credential-provider-env': 3.972.93
+      '@aws-sdk/credential-provider-http': 3.973.4
+      '@aws-sdk/credential-provider-ini': 3.974.4
+      '@aws-sdk/credential-provider-process': 3.972.93
+      '@aws-sdk/credential-provider-sso': 3.974.4
+      '@aws-sdk/credential-provider-web-identity': 3.973.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-process@3.972.82':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5589,6 +5726,14 @@ snapshots:
       '@aws-sdk/types': 3.975.2
       '@smithy/core': 3.42.0
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/credential-provider-process@3.972.93':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/credential-provider-sso@3.973.26':
@@ -5621,6 +5766,16 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-sso@3.974.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/nested-clients': 3.998.12
+      '@aws-sdk/token-providers': 3.1199.0
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/credential-provider-web-identity@3.972.88':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5648,6 +5803,15 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/credential-provider-web-identity@3.973.4':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/nested-clients': 3.998.12
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/middleware-sdk-sqs@3.972.52':
     dependencies:
       '@aws-sdk/types': 3.975.2
@@ -5664,6 +5828,17 @@ snapshots:
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/nested-clients@3.998.12':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/signature-v4-multi-region': 3.996.55
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws-sdk/nested-clients@3.998.3':
@@ -5702,6 +5877,14 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/signature-v4-multi-region@3.996.55':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/types': 3.975.3
+      '@smithy/signature-v4': 5.8.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/token-providers@3.1164.0':
     dependencies:
       '@aws-sdk/core': 3.981.3
@@ -5729,6 +5912,15 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/token-providers@3.1199.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.4
+      '@aws-sdk/nested-clients': 3.998.12
+      '@aws-sdk/types': 3.975.3
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/types@3.975.0':
     dependencies:
       '@smithy/types': 4.20.0
@@ -5744,6 +5936,11 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/types@3.975.3':
+    dependencies:
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@aws-sdk/xml-builder@3.972.42':
     dependencies:
       '@smithy/types': 4.21.0
@@ -5757,6 +5954,11 @@ snapshots:
   '@aws-sdk/xml-builder@3.972.44':
     dependencies:
       '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
+  '@aws-sdk/xml-builder@3.972.47':
+    dependencies:
+      '@smithy/types': 4.22.0
       tslib: 2.9.1
 
   '@aws/lambda-invoke-store@0.3.0': {}
@@ -6593,14 +6795,14 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@notation/blueprints-aws-apigatewayv2@0.3.0':
+  '@notation/blueprints-aws-apigatewayv2@0.5.0':
     dependencies:
       '@aws-sdk/client-apigatewayv2': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-cloudwatch-logs@0.3.0':
+  '@notation/blueprints-aws-cloudwatch-logs@0.5.0':
     dependencies:
-      '@aws-sdk/client-cloudwatch-logs': 3.1164.0
+      '@aws-sdk/client-cloudwatch-logs': 3.1199.0
       '@notation/blueprints-core': 0.2.2
 
   '@notation/blueprints-aws-eventbridge@0.6.0':
@@ -6608,22 +6810,22 @@ snapshots:
       '@aws-sdk/client-eventbridge': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-iam@0.2.0':
+  '@notation/blueprints-aws-iam@0.4.0':
     dependencies:
-      '@aws-sdk/client-iam': 3.1187.0
+      '@aws-sdk/client-iam': 3.1197.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-lambda@0.6.0':
+  '@notation/blueprints-aws-lambda@0.7.0':
     dependencies:
-      '@aws-sdk/client-lambda': 3.1187.0
+      '@aws-sdk/client-lambda': 3.1199.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-aws-sqs@0.5.0':
+  '@notation/blueprints-aws-sqs@0.6.0':
     dependencies:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-cloudflare@0.20.0':
+  '@notation/blueprints-cloudflare@0.22.0':
     dependencies:
       '@notation/blueprints-core': 0.2.2
 
@@ -6636,7 +6838,7 @@ snapshots:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
 
-  '@notation/blueprints-schema@3.1.0':
+  '@notation/blueprints-schema@3.2.0':
     dependencies:
       '@standard-schema/spec': 1.1.0
       zod: 4.6.7
@@ -7205,6 +7407,11 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@smithy/core@3.44.0':
+    dependencies:
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@smithy/credential-provider-imds@4.5.2':
     dependencies:
       '@smithy/core': 3.42.0
@@ -7241,11 +7448,21 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@smithy/signature-v4@5.8.0':
+    dependencies:
+      '@smithy/core': 3.44.0
+      '@smithy/types': 4.22.0
+      tslib: 2.9.1
+
   '@smithy/types@4.20.0':
     dependencies:
       tslib: 2.9.1
 
   '@smithy/types@4.21.0':
+    dependencies:
+      tslib: 2.9.1
+
+  '@smithy/types@4.22.0':
     dependencies:
       tslib: 2.9.1
 
