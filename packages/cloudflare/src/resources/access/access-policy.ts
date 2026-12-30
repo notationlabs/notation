@@ -496,7 +496,7 @@ function invalidRuleError(
  * It doesn't manage the policy's isolation, its independent MFA and its
  * resolution account, and an update keeps them.
  *
- * Follows the blueprint `cloudflare/access/policy` at version 1.0.3.
+ * Follows the blueprint `cloudflare/access/policy` at version 1.1.0.
  */
 export const AccessPolicy = accessPolicySchema.defineOperations({
   // There is no `find`. Names aren't unique, so a policy with the same name
