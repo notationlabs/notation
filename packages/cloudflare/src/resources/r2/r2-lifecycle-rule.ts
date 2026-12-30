@@ -116,6 +116,9 @@ const r2LifecycleRule = resource<R2LifecycleRuleSchema>({
   // A bucket created again under the same name has only Cloudflare's
   // default rule.
   blocksDeleteOf: [R2Bucket.type],
+  // The read after the create can miss a bucket that was just created. See
+  // `bucket-lag.ts`.
+  readLagsCreate: true,
 });
 
 const r2LifecycleRuleSchema = r2LifecycleRule.defineSchema({
