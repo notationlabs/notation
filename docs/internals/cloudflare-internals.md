@@ -436,7 +436,7 @@ Cloudflare rewrites some rules when it stores them, and adds empty members to ot
 - `deriveParams` writes an IP address as a range, a country code in capitals and an email domain in lower case, and adds the SSH members that default to `false`.
 - `read` drops each member that config can't set, such as the empty `name` of an `azureAD` rule. It keeps a rule whose kind notation doesn't know, so that deploy notices the rule and removes it.
 
-The schema refuses an IPv4 address that is written as IPv6. Cloudflare stores `::ffff:192.0.2.1` as `::/32`, which is a much larger range.
+The schema refuses an IPv4 address that is written as IPv6. Cloudflare stores `::ffff:192.0.2.1` as `::/32`, which doesn't match a visitor with that address, so in `Exclude` the rule wouldn't stop the visitor. With a prefix length, Cloudflare stores the IPv4 range, such as `192.0.2.1/32` for `::ffff:192.0.2.1/128`. The schema refuses this form too, because config can write the range as IPv4.
 
 Cloudflare refuses some kinds of rules for some decisions, but its message doesn't name the rule. `deriveParams` checks the kinds, so the plan fails and names the rule. It doesn't read a value that plan doesn't know yet, such as the ID of a new resource. Plan would otherwise treat every derived param as unknown, `AccountId` too, and show a replace. When Cloudflare refuses a rule for another reason, the error includes the reason from the `error_chain` of the answer.
 
