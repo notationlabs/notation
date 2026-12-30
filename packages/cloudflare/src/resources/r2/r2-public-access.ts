@@ -33,6 +33,8 @@ const r2PublicAccess = resource<R2PublicAccessSchema>({
   // A bucket created again under the same name has public access off and a
   // new r2.dev domain.
   blocksDeleteOf: [R2Bucket.type],
+  // The read after the create can still show the access off.
+  readLagsCreate: true,
 });
 
 const r2PublicAccessSchema = r2PublicAccess.defineSchema({
@@ -74,14 +76,13 @@ const r2PublicAccessSchema = r2PublicAccess.defineSchema({
 } as const);
 
 // After a change of a bucket's r2.dev access, Cloudflare can read `enabled`
-// as it was, flipping between the old and the new value. Blueprint
-// `cloudflare/r2/bucket` 2.8.0 records stale reads for up to 14.25 seconds
-// after a PUT and says they can last longer, and a probe saw the same for a
-// custom domain at 26.5 seconds. So a check that
-// reads the access as on can be wrong when the access was just turned off, as
-// deploy does when R2PublicAccess is removed and then added back. The create
-// then reads again every 2 seconds for up to 40 seconds, and goes on at the
-// first read that shows the access off.
+// as it was, also after a read that returned the new value. The blueprint
+// records such reads for up to 14.25 seconds after a PUT, and a probe saw the
+// same for a custom domain at 26.5 seconds. So a check that reads the access
+// as on can be wrong when the access was just turned off, as deploy does when
+// R2PublicAccess is removed and then added back. The create then reads again
+// every 2 seconds for up to 40 seconds, and goes on at the first read that
+// shows the access off.
 const STALE_READ_LIMIT_MS = 40_000;
 const STALE_READ_RETRY_MS = 2_000;
 
@@ -94,10 +95,9 @@ const outputs = (domain: string) => ({
  * Lets anyone read the bucket's objects through its r2.dev domain. Delete
  * turns the access off. Create fails when the access reads as on for 40
  * seconds, so access turned on elsewhere isn't turned off by notation. Cloudflare
- * rate-limits the r2.dev domain and means it for development. Public
- * requests can take up to 60 seconds to start to succeed after the create.
+ * rate-limits the r2.dev domain and means it for development.
  *
- * Follows the blueprint `cloudflare/r2/bucket` at version 2.8.0.
+ * Follows the blueprint `cloudflare/r2/managed-domain` at version 1.0.0.
  */
 export const R2PublicAccess = r2PublicAccessSchema
   .defineOperations({

@@ -84,6 +84,20 @@ const noSuchQueue = () =>
     11000,
     `Queue '${QUEUE}' not found. Please verify it exists and try again.`,
   );
+const overlappingPut = () =>
+  fail(409, 11010, "Event notification config exists for the queue.");
+const overlappingDelete = () =>
+  fail(
+    400,
+    11014,
+    "Invalid R2 event notification config for bucket 'app--dev--uploads': The notification configuration is invalid: Received a configuration for a new queue without a token.",
+  );
+const invalidRules = () =>
+  fail(
+    400,
+    11014,
+    "Invalid R2 event notification config for bucket 'app--dev--uploads': The notification configuration is invalid: Notification configuration prefix has invalid length.",
+  );
 const serverError = () =>
   fail(
     500,
@@ -202,6 +216,38 @@ describe("R2EventNotification", () => {
     expect(error).toMatchObject({ message: expect.stringContaining(QUEUE) });
     expect(ResourceOperationPendingError.is(error)).toBe(false);
     expect(ResourceCreationUnknownError.is(error)).toBe(false);
+  });
+
+  it.each([
+    ["PUT", overlappingPut],
+    ["DELETE", overlappingDelete],
+  ])(
+    "tries again, from the read, when the PUT overlaps with a %s from elsewhere",
+    async (_, response) => {
+      mockResponses([noRules(), response(), noRules(), ok()]);
+
+      const error = await caught(notification.create(params));
+      expect(ResourceOperationPendingError.is(error)).toBe(true);
+      expect(error).toMatchObject({ callbackContext: undefined });
+      await notification.create(params);
+      expect(methods()).toEqual(["GET", "PUT", "GET", "PUT"]);
+
+      mockResponses([bucketRules([]), response()]);
+      expect(
+        ResourceOperationPendingError.is(await caught(update(params.Rules))),
+      ).toBe(true);
+    },
+  );
+
+  it("fails a create at once when Cloudflare refuses the rules", async () => {
+    mockResponses([noRules(), invalidRules()]);
+
+    const error = await caught(notification.create(params));
+
+    expect(error).toMatchObject({
+      message: expect.stringContaining("prefix has invalid length"),
+    });
+    expect(ResourceOperationPendingError.is(error)).toBe(false);
   });
 
   it("reports a create whose PUT got a server error as unknown", async () => {

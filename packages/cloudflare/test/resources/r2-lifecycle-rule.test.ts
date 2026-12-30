@@ -434,6 +434,10 @@ describe("R2LifecycleRule", () => {
       { DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: 1.5 } } },
     ],
     [
+      "a negative max age of a delete",
+      { DeleteObjectsTransition: { Condition: { Type: "Age", MaxAge: -1 } } },
+    ],
+    [
       "a date with an offset",
       {
         DeleteObjectsTransition: {
@@ -525,17 +529,17 @@ describe("R2LifecycleRule", () => {
     ).not.toThrow();
   });
 
-  it.each([0, -1])("accepts a max age of %d", (maxAge) => {
+  it("accepts a max age of 0", () => {
     expect(
       () =>
         new R2LifecycleRule("rule:zero", {
           config: {
             ...rule.config,
             DeleteObjectsTransition: {
-              Condition: { Type: "Age", MaxAge: maxAge },
+              Condition: { Type: "Age", MaxAge: 0 },
             },
             AbortMultipartUploadsTransition: {
-              Condition: { Type: "Age", MaxAge: maxAge },
+              Condition: { Type: "Age", MaxAge: 0 },
             },
           },
           dependencies: {} as any,

@@ -235,7 +235,7 @@ async function hasPolicy(key: R2CorsPolicyKey): Promise<boolean> {
  * Create fails when the bucket already has a policy, so a policy that was
  * set elsewhere isn't replaced, or deleted by a later destroy.
  *
- * Follows the blueprint `cloudflare/r2/cors` at version 1.0.0.
+ * Follows the blueprint `cloudflare/r2/cors` at version 1.1.0.
  */
 export const R2CorsPolicy = r2CorsPolicySchema
   .defineOperations({

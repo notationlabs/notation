@@ -268,7 +268,7 @@ Every R2 request sends `"cf-r2-jurisdiction": jurisdiction` (`"default" | "eu" |
 
 ### Location hint handling
 
-`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty. `rejectChange` uses `refuseReplace`.
+`LocationHint` (`packages/cloudflare/src/resources/r2/r2-bucket.ts`) is marked `hidden: true` and omitted from `R2Bucket.read` because Cloudflare treats it as a creation hint and may place the bucket elsewhere. `R2Bucket.create` checks `getBucket` first. It accepts each region in either case and `auto` in lowercase, as Cloudflare does, and sends a region in uppercase, as the client types it. `delete` ignores a `not found` error and explains the `10008` error of a bucket that is not empty and the `10034` error of a bucket that has event notification rules. `rejectChange` uses `refuseReplace`.
 
 ### CORS policy
 
@@ -298,9 +298,13 @@ Cloudflare keeps the tags of a deleted bucket, and a new bucket with the name ge
 
 Cloudflare can't change a rule, and refuses a new rule that overlaps an old one for the same queue. So `update` compares the stored rules with the config, deletes the rules that the config doesn't have by their `ruleId`, and then adds the missing ones. The validator of `Rules` refuses rules that overlap each other, because Cloudflare would refuse them only after `update` has deleted the old rules. For the same reason, `update` reads the rules of all queues with `listEventNotificationRules`, and fails before the delete when the bucket would have more than 100.
 
-`create`, `update` and `delete` run in `inBucketQueue`. When two PUTs for the same Cloudflare queue arrive at the same time, Cloudflare can fail one of them with `11010`. Writes for different Cloudflare queues of a bucket also wait for each other, as a precaution.
+`create`, `update` and `delete` run in `inBucketQueue`. When two PUTs for the same Cloudflare queue arrive at the same time, Cloudflare can fail one of them with `11010`. A PUT that overlaps with a DELETE of the queue's only rule can fail with `11014`. Such a PUT adds nothing, so `create` and `update` throw `ResourceOperationPendingError` for both, and the next attempt reads the rules again. This covers writes from outside the process, which `inBucketQueue` can't order. Writes for different Cloudflare queues of a bucket also wait for each other, as a precaution.
 
 Cloudflare returns the rules and their actions in the order in which they were added, and returns a missing prefix or suffix as an empty string. `deriveParams` and `read` both order them and leave out empty values, so neither counts as a change. `deriveParams` also writes `QueueId` in lower case without hyphens.
+
+### Public access
+
+`R2PublicAccess` (`packages/cloudflare/src/resources/r2/r2-public-access.ts`) exists while a bucket's `r2.dev` domain is on. For some seconds after a PUT, `getManagedDomain` can return the previous `enabled`. The read after the create can therefore show the domain off, so the class sets `readLagsCreate`. The check in `create` can also show a domain on that was just turned off, so `create` reads again for up to 40 seconds before it fails.
 
 ### Catalog
 
