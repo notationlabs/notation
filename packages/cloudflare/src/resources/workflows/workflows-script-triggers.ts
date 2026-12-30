@@ -22,6 +22,23 @@ const targetSchema = v.strictObject({
   WorkflowName: nameSchema,
 });
 
+/** The events of a repository in Artifacts that Cloudflare is known to accept. */
+const REPOSITORY_EVENTS = new Set(
+  [
+    "created",
+    "deleted",
+    "forked",
+    "imported",
+    "pushed",
+    "cloned",
+    "fetched",
+    "token.created",
+    "token.revoked",
+  ].map((event) => `cf.artifacts.repo.${event}`),
+);
+
+const MAX_FILTERS = 5;
+
 const triggerSchema = v.strictObject({
   /** The type of the event, such as `cf.artifacts.repo.pushed`. */
   Type: v.pipe(v.string(), v.minLength(1, "A trigger needs an event type.")),
@@ -52,6 +69,38 @@ const triggerSchema = v.strictObject({
 });
 
 type Trigger = v.InferOutput<typeof triggerSchema>;
+
+/** Returns the same text for two filters with the same keys and values. */
+const filterText = (filter: Trigger["Filter"] = {}): string =>
+  JSON.stringify(
+    Object.entries(filter).toSorted(([a], [b]) => (a < b ? -1 : 1)),
+  );
+
+/**
+ * Returns whether each repository event of Artifacts has at most `MAX_FILTERS`
+ * different filters. Cloudflare joins triggers with the same type and filter,
+ * so they count once.
+ */
+function hasFewFilters(triggers: Trigger[]): boolean {
+  const filters = new Map<string, Set<string>>();
+  for (const { Type, Filter } of triggers) {
+    if (!REPOSITORY_EVENTS.has(Type)) continue;
+    const known = filters.get(Type) ?? new Set();
+    filters.set(Type, known.add(filterText(Filter)));
+  }
+  return [...filters.values()].every(({ size }) => size <= MAX_FILTERS);
+}
+
+/**
+ * Returns whether `namespace` and `repo_name` of a `cf.artifacts.repo.created`
+ * trigger are strings. It isn't known whether Cloudflare refuses other values
+ * of `repo_name` for the other repository events, so they aren't checked.
+ */
+const hasStringFilter = ({ Type, Filter = {} }: Trigger): boolean =>
+  Type !== "cf.artifacts.repo.created" ||
+  [Filter.namespace, Filter.repo_name].every(
+    (value) => value === undefined || typeof value === "string",
+  );
 
 type WorkflowsScriptTriggersKey = { AccountId: string; ScriptName: string };
 
@@ -95,19 +144,31 @@ const workflowsScriptTriggersSchema = workflowsScriptTriggers.defineSchema({
     value: v.string(),
   },
   /**
-   * All triggers of the Worker, 1 to 100 of them. In notation's tests,
-   * Cloudflare accepted at most 5 with the same event type.
+   * All triggers of the Worker, 1 to 100 of them. At most 5 can have the same
+   * repository event of Artifacts and different filters.
    */
   Triggers: {
     propertyType: "param",
     presence: "required",
     value: v.pipe(
-      v.array(triggerSchema),
+      v.array(
+        v.pipe(
+          triggerSchema,
+          v.check(
+            hasStringFilter,
+            "The namespace and repo_name in the Filter of cf.artifacts.repo.created must be strings.",
+          ),
+        ),
+      ),
       v.minLength(
         1,
         "Triggers needs at least one trigger. To remove the triggers, remove the WorkflowsScriptTriggers resource.",
       ),
       v.maxLength(100, "A Worker can have at most 100 triggers."),
+      v.check(
+        hasFewFilters,
+        `A Worker can have at most ${MAX_FILTERS} triggers with the same repository event of Artifacts and different filters.`,
+      ),
     ),
   },
 } as const);
@@ -145,14 +206,11 @@ const fromApiTrigger = (trigger: StoredTrigger): Trigger => ({
 /** Returns an entry for each target of each trigger, without repeats. */
 const entriesOf = (triggers: Trigger[]): Set<string> =>
   new Set(
-    triggers.flatMap(({ Type, Filter = {}, Targets }) => {
-      const filter = Object.entries(Filter).toSorted(([a], [b]) =>
-        a < b ? -1 : 1,
-      );
-      return Targets.map(({ ScriptName, WorkflowName }) =>
-        JSON.stringify([Type, filter, ScriptName, WorkflowName]),
-      );
-    }),
+    triggers.flatMap(({ Type, Filter, Targets }) =>
+      Targets.map(({ ScriptName, WorkflowName }) =>
+        JSON.stringify([Type, filterText(Filter), ScriptName, WorkflowName]),
+      ),
+    ),
   );
 
 /**
@@ -191,7 +249,7 @@ function refusedTriggers(
   const known = matchError(error, workflows.replaceScriptTriggers);
   if (known?.kind === "invalid input") {
     return new Error(
-      `Cloudflare refused the triggers of the Worker ${key.ScriptName}, and didn't say which one is wrong. Check that each Type is an event type that Cloudflare knows, that each Filter has only keys and values that the event type allows, and that the ScriptName of each target is the Worker of its workflow. Cloudflare also refuses too many triggers with the same Type. In notation's tests, it accepted 5 for a Worker.`,
+      `Cloudflare refused the triggers of the Worker ${key.ScriptName}, and didn't say which one is wrong. Check that each Type is an event type that Cloudflare knows, that each Filter has only keys and values that the event type allows, and that the ScriptName of each target is the Worker of its workflow.`,
       { cause: error },
     );
   }
@@ -214,7 +272,7 @@ function refusedTriggers(
  * elsewhere aren't replaced, or deleted by a later destroy.
  *
  * Follows the blueprint `cloudflare/workflows/script-triggers` at version
- * 1.1.0.
+ * 1.2.0.
  */
 export const WorkflowsScriptTriggers = workflowsScriptTriggersSchema
   .defineOperations({

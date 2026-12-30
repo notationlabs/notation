@@ -309,12 +309,36 @@ describe("the config of a Workflow", () => {
     );
   });
 
-  it.each(["@daily", "0 9 * *", "0 0 9 * * *", " 0 9 * * *"])(
-    "rejects the cron expression %j",
-    (cron) => {
-      expect(() => declare({ Schedules: [{ cron }] })).toThrow(
-        "A cron expression must have five fields",
-      );
+  it.each([
+    "@daily",
+    "0 9 * *",
+    "0 0 9 * * *",
+    " 0 9 * * *",
+    "0 9 * * *\t",
+    "0 9 * * *\n",
+    "0\n9 * * *",
+    "0\r9 * * *",
+    "0\u00a09 * * *",
+  ])("rejects the cron expression %j", (cron) => {
+    expect(() => declare({ Schedules: [{ cron }] })).toThrow(
+      "A cron expression must have five fields",
+    );
+  });
+
+  it.each(["0", "8", "0-5", "1,0", "SUN-0", "0/2", "0#1", "8L"])(
+    "rejects the day of the week %s",
+    (day) => {
+      expect(() =>
+        declare({ Schedules: [{ cron: `0 9 * * ${day}` }] }),
+      ).toThrow("from 1 for Sunday to 7 for Saturday");
+    },
+  );
+
+  it.each(["1", "07", "2-6", "1,7", "MON-FRI", "sun", "6L", "2#1", "*/2"])(
+    "accepts the day of the week %s",
+    (day) => {
+      const Schedules = [{ cron: `0  9\t* * ${day}` }];
+      expect(() => declare({ Schedules })).not.toThrow();
     },
   );
 
