@@ -1,0 +1,4 @@
+# The jobs have no AWS key. The hub gives them credentials for the AWS test account, which last an hour.
+[default]
+region = eu-west-2
+credential_process = curl -sSf --max-time 30 http://aws.factory/credentials

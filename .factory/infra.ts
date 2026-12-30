@@ -19,7 +19,7 @@ const agent = (id: string) =>
     systemPrompt: `./prompts/${id}.md`,
     settings: {
       env: {
-        // An end-to-end test, or a live check of Cloudflare's behaviour, can take longer than the default limits. Claude Code
+        // An end-to-end test, or a live check of a provider's behaviour, can take longer than the default limits. Claude Code
         // stops a background command after 10 minutes, unless the agent gives it a longer timeout.
         BASH_DEFAULT_TIMEOUT_MS: "2700000",
         BASH_MAX_TIMEOUT_MS: "3600000",
@@ -28,7 +28,8 @@ const agent = (id: string) =>
     },
   });
 
-// The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains.
+// The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains. For
+// AWS, they get credentials that last an hour, through aws-config.
 const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
 
 // The repository is public, so only djgrant's account can start, pause or resume a job. The ID stays the same if the login
@@ -54,9 +55,9 @@ const resourceJob = (id: string, label: string) =>
       // After the merge, the hub creates an issue from the builder's notes. The agents get no GitHub token.
       followUp: {
         repo: "notationlabs/blueprints",
-        title: "Missing Cloudflare facts",
+        title: "Missing facts",
         notes:
-          "The facts about Cloudflare that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
+          "The facts about Cloudflare or AWS that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
       },
       workflow: (node) => {
         const build = node("build", {

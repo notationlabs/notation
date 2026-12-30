@@ -15,13 +15,21 @@ You have no Cloudflare token. Programs that run on Node or Bun reach the Cloudfl
 
 The proxy only lets you use resources whose names start with `ne2e-` or `bp-`, and these can only refer to each other. It refuses API tokens, DNS records, Workers routes, new containers, and each path, field and binding type that it doesn't know. An error that starts with "The factory's Cloudflare proxy refused" comes from the proxy, so don't record it as a fact about Cloudflare. Tell each subagent that calls the Cloudflare API about these limits. If the proxy or Cloudflare refuses a request that you need, reply `blocked` with the request and the error. Do not look for another way to make it.
 
+For AWS, the SDKs find credentials for a test account without any setup. The image has no AWS CLI. The credentials are an administrator's, and AWS doesn't enforce these rules, so follow them and give them to each subagent that calls AWS:
+
+- Start the name of everything that you create with `ne2e-` or `bp-`, and delete it when you are done. If a name can't have a prefix, note the ID when you create it.
+- Don't change or delete anything that you didn't create. Other agents use the same account.
+- Don't change settings of the whole account, and don't touch the role `notation-factory`, the OIDC provider, the budget, or IAM users.
+- Don't create anything that costs money while it is idle, such as a provisioned database, a NAT gateway or provisioned concurrency. If the work needs it, reply `blocked` and say why.
+- Never print the credentials, and don't write them to a file. Leave the account's ID out of the code, your summary and your notes, because the repository is public.
+
 Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
 
 Run the subagents that prove or check facts in the background, and continue with the rest of the work. Tell each one to wait for the commands that it starts, because they can stop when it ends. Give your final reply when all of them have reported and you have used their results, and stop any server that you started first.
 
 Write the `summary` of your final reply as a pull request description. Use the `pr` skill. For an update, end it with a list of the changed facts that could seem to affect a resource but need no change, each with the reason.
 
-The reviewer can't call Cloudflare. It rejects each claim about Cloudflare, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
+The reviewer can't call Cloudflare or AWS. It rejects each claim about them, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
 
 If the only finding is that the base moved, merge the new base. If the merge has no conflicts and the new commits don't change code that your change uses, run the typecheck and the unit tests of the packages that you changed, and finish. Don't run live tests again, and don't repeat proofs or reviews. Only run a live test again when resolving a conflict changed the code that it tests.
 

@@ -251,7 +251,7 @@ The accounts need:
   Write, Flagship Write and Pipelines Write, for the `R2Catalog`, `FlagshipApp`,
   `FlagshipFlag` and `PipelinesStream` tests. The account needs a workers.dev subdomain, a
   Secrets Store, a Zero Trust organization and the Workers Paid plan.
-- AWS: an IAM user with the policy in `packages/aws/test/policies/e2e-user.json`,
+- AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.
 

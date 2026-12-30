@@ -16,8 +16,8 @@ Reply with `fix` if:
 - For `Update resources`: a changed fact affects a resource, and the change doesn't handle it. Run `pok outdated <service> --base <base commit>` to see the changed facts, and check them yourself before you read the builder's list.
 - For a bug: no test in the change fails without the fix. Check this by undoing the fix in your checkout. Also reply with `fix` if the change does more than the bug needs.
 - For a new resource: the end-to-end tests do not cover the cases in step 5 of "Implementing a blueprint" in the same file. The job doesn't run tests with the tag `cost`, and leaves them out of the results that you get.
-- The change adds a claim about Cloudflare, in a comment or in the docs, that neither the blueprint nor the builder's summary or notes support.
+- The change adds a claim about Cloudflare or AWS, in a comment or in the docs, that neither the blueprint nor the builder's summary or notes support.
 
 Do not reply with `fix` because of style or wording.
 
-Do not call the Cloudflare API. Do not put the account's ID or the names of its other resources in your summary.
+Do not call the APIs of Cloudflare or AWS. Do not put an account's ID or the names of its other resources in your summary.

@@ -1,15 +1,15 @@
 ---
 name: using-the-factory
-description: Have agents in containers build a new Cloudflare resource from a blueprint, bring resources up to date with their blueprints, or fix a bug, and merge the change, by creating or labelling a GitHub issue. Use when asked to build or update a resource or fix a bug in the factory, or to follow up on a factory issue.
+description: Have agents in containers build a new Cloudflare or AWS resource from a blueprint, bring resources up to date with their blueprints, or fix a bug, and merge the change, by creating or labelling a GitHub issue. Use when asked to build or update a resource or fix a bug in the factory, or to follow up on a factory issue.
 ---
 
 The factory runs a job for each GitHub issue with the label `new resource`, `update resource` or `fix bug`. An agent does the work, and for a resource it uses the skill implementing-a-blueprint, with subagents for the proofs and the reviews. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent review the change before it merges. `.factory/infra.ts` declares the jobs, and only the `djgrant` account can start it.
 
 ## Build a new resource
 
-Check first that codegen accepts the blueprint. `packages/codegen/test/installed.test.ts` lists the blueprints that it refuses. The job has no AWS credentials, Docker or test domain, so it can't build a resource that needs them.
+Check first that codegen accepts the blueprint. `packages/codegen/test/installed.test.ts` lists the blueprints that it refuses. The job has no Docker or test domain, so it can't build a resource that needs them.
 
-The job calls Cloudflare through the hub's proxy, which only allows the calls in `COLLECTIONS` in `cloudflare-proxy.ts`, in the repository `notationlabs/factory-hub`. If the blueprint's calls aren't there, ask the user to add them and deploy the hub first.
+The job gets temporary credentials for an AWS test account from the hub. It calls Cloudflare through the hub's proxy, which only allows the calls in `COLLECTIONS` in `cloudflare-proxy.ts`, in the repository `notationlabs/factory-hub`. If the blueprint's calls aren't there, ask the user to add them and deploy the hub first.
 
 ```sh
 gh issue create -R notationlabs/notation \
@@ -31,7 +31,7 @@ gh issue create -R notationlabs/notation \
   --body "Service: cloudflare/queues"
 ```
 
-The job runs the end-to-end tests of each resource that it changes. It can't test these, so update them locally or name them in the issue as left out: AWS, containers, DNS records, Workers routes, custom domains, Secrets Store, API tokens, and Workers, whose tests need Secrets Store.
+The job runs the end-to-end tests of each resource that it changes. It can't test these, so update them locally or name them in the issue as left out: containers, DNS records, Workers routes, custom domains, Secrets Store, API tokens, and Workers, whose tests need Secrets Store.
 
 ## Fix a bug
 

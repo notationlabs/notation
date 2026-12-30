@@ -23,3 +23,7 @@ RUN git init -q /opt/agentkit \
 # Node and Bun programs send their calls of Cloudflare's API to the hub's proxy.
 COPY cloudflare-proxy.mjs /opt/cloudflare-proxy.mjs
 ENV NODE_OPTIONS="--import /opt/cloudflare-proxy.mjs" BUN_OPTIONS="--preload /opt/cloudflare-proxy.mjs"
+
+# Programs that use an AWS SDK get credentials from the hub.
+COPY aws-config /opt/aws-config
+ENV AWS_CONFIG_FILE=/opt/aws-config AWS_REGION=eu-west-2
