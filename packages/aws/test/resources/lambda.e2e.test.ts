@@ -7,6 +7,7 @@ import { crc32 } from "node:zlib";
 import * as iam from "@aws-sdk/client-iam";
 import * as lambda from "@aws-sdk/client-lambda";
 import { matchError } from "@notation/blueprints-core";
+import { decideDriftAction } from "@notation/reconciler";
 import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
@@ -277,6 +278,75 @@ describeE2e("Lambda resources", () => {
     });
     expect(await invoke()).toBe("two");
     params = next;
+  });
+
+  /** Updates the function to `next`, and returns the next deploy's decision. */
+  async function deployTwice(patch: object, next: typeof params) {
+    await settle((context) =>
+      fn.update!(key, patch as any, next, {} as any, context),
+    );
+    const output = await settle(() => fn.read!(key, {}, next));
+    const { decision } = decideDriftAction({
+      resource: fn,
+      params: next,
+      driftRead: { kind: "present", output: output as any, invalidFields: [] },
+    });
+    return { output, decision };
+  }
+
+  it("returns the settings that config removes to Lambda's defaults", async () => {
+    const settings = {
+      Description: "notation-e2e",
+      Timeout: 20,
+      MemorySize: 256,
+      Environment: { Variables: { STAGE: "e2e" } },
+      EphemeralStorage: { Size: 1_024 },
+      TracingConfig: { Mode: "Active" as const },
+      LoggingConfig: {
+        LogFormat: "JSON" as const,
+        SystemLogLevel: "WARN" as const,
+      },
+    };
+    const set = await deployTwice(settings, { ...params, ...settings });
+    expect(set.output).toMatchObject(settings);
+    expect(set.decision).toBe("noop");
+
+    const { Timeout: _, ...rest } = params;
+    const removed = Object.fromEntries(
+      Object.keys(settings).map((name) => [name, undefined]),
+    );
+    const cleared = await deployTwice(removed, rest);
+    expect(cleared.output).toMatchObject({
+      Description: "",
+      Timeout: 3,
+      MemorySize: 128,
+      EphemeralStorage: { Size: 512 },
+      TracingConfig: { Mode: "PassThrough" },
+      LoggingConfig: {
+        LogFormat: "Text",
+        LogGroup: `/aws/lambda/${functionName}`,
+      },
+    });
+    expect(cleared.output).toHaveProperty("Environment", undefined);
+    expect(cleared.decision).toBe("noop");
+    params = rest;
+  });
+
+  it("changes nothing on a second deploy of settings that leave members out", async () => {
+    const active = { TracingConfig: { Mode: "Active" as const } };
+    await deployTwice(active, { ...params, ...active });
+
+    const partial = {
+      TracingConfig: {},
+      SnapStart: {},
+      LoggingConfig: { LogFormat: "JSON" as const },
+    };
+    params = { ...params, ...partial };
+    const { output, decision } = await deployTwice(partial, params);
+
+    expect(output).toMatchObject(partial);
+    expect(output).toHaveProperty("TracingConfig", {});
+    expect(decision).toBe("noop");
   });
 
   it("adds a permission to the function's policy, reads it and removes it", async () => {

@@ -63,7 +63,13 @@ const lambdaPermissionSchema = lambdaPermission.defineSchema({
   Action: {
     propertyType: "param",
     presence: "required",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^(\*|lambda:(\*|[a-zA-Z]+))$/,
+        "Expected a Lambda action, such as lambda:InvokeFunction",
+      ),
+    ),
   },
   Principal: {
     propertyType: "param",
@@ -91,7 +97,7 @@ const lambdaPermissionSchema = lambdaPermission.defineSchema({
  * function's statements while resource IDs are unique. The statement is in
  * the policy of the unqualified function.
  *
- * Follows the blueprint `aws/lambda/permission` at version 2.0.0.
+ * Follows the blueprint `aws/lambda/permission` at version 2.2.1.
  */
 export const LambdaPermission = lambdaPermissionSchema
   .defineOperations({
