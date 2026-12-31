@@ -434,17 +434,35 @@ function checkUpdate(params: AiGatewayUpdateParams, live: GetGatewayOutput) {
       `The AI Gateway ${live.id} reports usage to Stripe, which notation doesn't manage. An update could remove that setting, so deploy doesn't change the gateway. Remove the Stripe setting, or change the gateway in the Cloudflare dashboard to match your code.`,
     );
   }
-  const lowers =
-    params.LogManagement !== undefined &&
-    live.log_management != null &&
-    params.LogManagement < live.log_management;
-  const startsDeleting =
-    params.LogManagementStrategy === "DELETE_OLDEST" &&
-    live.log_management_strategy === "STOP_INSERTING";
-  if (lowers || startsDeleting) {
+  const risk = logRisk(params, live);
+  if (risk) {
     throw new Error(
-      `This change could delete logs of the AI Gateway ${live.id}, because it ${lowers ? `lowers LogManagement from ${live.log_management} to ${params.LogManagement}` : "changes LogManagementStrategy to DELETE_OLDEST"}. Export the logs that you need, make the change in the Cloudflare dashboard, then deploy again.`,
+      `This change could delete logs of the AI Gateway ${live.id}, because it ${risk}. Export the logs that you need, make the change in the Cloudflare dashboard, then deploy again.`,
     );
+  }
+}
+
+/**
+ * Says how an update could delete stored logs. A setting that the read leaves
+ * unset has an unknown value, so it counts as a risk too.
+ */
+function logRisk(params: AiGatewayUpdateParams, live: GetGatewayOutput) {
+  const limit = params.LogManagement;
+  if (limit !== undefined) {
+    if (live.log_management == null) {
+      return `sets LogManagement to ${limit}, and the current limit is unknown`;
+    }
+    if (limit < live.log_management) {
+      return `lowers LogManagement from ${live.log_management} to ${limit}`;
+    }
+  }
+  if (
+    params.LogManagementStrategy === "DELETE_OLDEST" &&
+    live.log_management_strategy !== "DELETE_OLDEST"
+  ) {
+    return live.log_management_strategy == null
+      ? "sets LogManagementStrategy to DELETE_OLDEST, and the current strategy is unknown"
+      : "changes LogManagementStrategy to DELETE_OLDEST";
   }
 }
 

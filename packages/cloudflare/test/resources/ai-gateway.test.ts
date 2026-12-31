@@ -87,6 +87,26 @@ describe("AiGateway", () => {
       live,
     ],
     [
+      "sets LogManagement to 10000, and the current limit is unknown",
+      { LogManagement: 10000 },
+      { ...live, log_management: null },
+    ],
+    [
+      "sets LogManagement to 10000, and the current limit is unknown",
+      { LogManagement: 10000 },
+      { ...live, log_management: undefined },
+    ],
+    [
+      "sets LogManagementStrategy to DELETE_OLDEST, and the current strategy is unknown",
+      { LogManagementStrategy: "DELETE_OLDEST" as const },
+      { ...live, log_management_strategy: null },
+    ],
+    [
+      "sets LogManagementStrategy to DELETE_OLDEST, and the current strategy is unknown",
+      { LogManagementStrategy: "DELETE_OLDEST" as const },
+      { ...live, log_management_strategy: undefined },
+    ],
+    [
       "reports usage to Stripe",
       {},
       { ...live, stripe: { authorization: "x", usage_events: [] } },

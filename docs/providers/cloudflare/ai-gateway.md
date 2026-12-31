@@ -49,6 +49,7 @@ Deploy changes a gateway in place, except for its `GatewayId` and its account. D
 Deploy refuses some updates:
 
 - **A lower `LogManagement`, or a change of `LogManagementStrategy` from `"STOP_INSERTING"` to `"DELETE_OLDEST"`.** Either could delete logs. Export the logs that you need, make the change in the Cloudflare dashboard, then deploy. Deploy also stops here when someone raised `LogManagement` outside Notation. Update your code to match, or lower it in the dashboard.
+- **A `LogManagement`, or a `LogManagementStrategy` of `"DELETE_OLDEST"`, when Cloudflare doesn't return the gateway's current value.** Deploy can't tell whether the change would delete logs. Set both parameters when you create the gateway, or make the change in the dashboard first.
 - **Any update of a gateway that reports usage to Stripe.** Notation doesn't manage that setting, and an update could remove it.
 
 `notation plan` doesn't show these refusals, because deploy finds them when it reads the gateway before the update.
