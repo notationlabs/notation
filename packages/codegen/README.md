@@ -15,19 +15,20 @@ node packages/codegen/src/cli.ts check
 
 Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. Use the blueprint ID's service and the kebab-case class name. The [schema](src/decisions.ts) rejects unknown keys. Use JSON values throughout.
 
-| Key                                | Meaning                                                                                                                    |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `blueprint`                        | Required installed ID, such as `cloudflare/flagship/app`                                                                   |
-| `deletes`                          | Required. Name the data lost on delete, or use `false` for no loss                                                         |
-| `level`                            | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                            |
-| `name`                             | Class name, by default the service and blueprint name together                                                             |
-| `updateCall`                       | Choose a call by its exact name when an update step offers alternatives                                                    |
-| `omitRequests`                     | Optional unmapped request paths to leave out, such as Scheduler's `["ClientToken"]`. Required arguments cannot be omitted  |
-| `outputs`                          | Additional top-level output fields to expose by blueprint name. Keys are automatic                                         |
-| `rejectReplacement`                | Loss protection message. By default protect replacements when `deletes` names data                                         |
-| `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                        |
-| `readLagsCreate`, `readLagSeconds` | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps |
-| `fields`                           | Decisions by top-level blueprint field name, as below                                                                      |
+| Key                                | Meaning                                                                                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blueprint`                        | Required installed ID, such as `cloudflare/flagship/app`                                                                                                 |
+| `deletes`                          | Required. Name the data lost on delete, or use `false` for no loss                                                                                       |
+| `level`                            | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                          |
+| `name`                             | Class name, by default the service and blueprint name together                                                                                           |
+| `newKeyEvidence`                   | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists |
+| `updateCall`                       | Choose a call by its exact name when an update step offers alternatives                                                                                  |
+| `omitRequests`                     | Optional unmapped request paths to leave out, such as Scheduler's `["ClientToken"]`. Required arguments cannot be omitted                                |
+| `outputs`                          | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                       |
+| `rejectReplacement`                | Loss protection message. By default protect replacements when `deletes` names data                                                                       |
+| `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                                                      |
+| `readLagsCreate`, `readLagSeconds` | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                               |
+| `fields`                           | Decisions by top-level blueprint field name, as below                                                                                                    |
 
 A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
@@ -41,7 +42,7 @@ Generation requires a direct read and delete by the full key. When a call has no
 
 - For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
 - For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
-- A read and create are separate calls. A preflight cannot make an upsert safe against concurrent writers. Generation rejects known adoption, conflicting create outcomes and ambiguous upserts. Confirm data safety before using a create that could return an existing ID.
+- A read and create are separate calls. A preflight cannot make an upsert safe against concurrent writers. Generation rejects known adoption, conflicting create outcomes and ambiguous upserts. Check the create notes for duplicate handling. If a duplicate might return an existing ID, stop until the ownership question is settled. Record the source of the answer in `newKeyEvidence`. This cannot override known adoption.
 - Without an update that changes inputs, fields are immutable. A change requires replacement, subject to loss protection and the checking level. Reads omit immutable non-key inputs to prevent a destructive response to drift.
 
 ## Live examples

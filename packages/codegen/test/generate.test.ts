@@ -238,3 +238,22 @@ it("keeps alternatives explicit and refuses known upserts", () => {
     generate(upsert, { blueprint: upsert.id, deletes: false }),
   ).toThrow("upsert");
 });
+
+it("requires evidence for an ambiguous assigned key and rejects known adoption even with evidence", () => {
+  const stream = loadBlueprint(join(repo, installed, "k2/stream.json"));
+  expect(() =>
+    generate(stream, { blueprint: stream.id, deletes: "records" }),
+  ).toThrow("newKeyEvidence");
+  const b = structuredClone(app);
+  const create = b.operations.find((op) => op.name === "create")!;
+  delete create.onCreateIfExists;
+  b.identity.lookups![0]!.unique = true;
+  const decision = {
+    ...spec,
+    newKeyEvidence: "The example API rejects duplicate names.",
+  };
+  expect(() => generate(b, spec)).toThrow("newKeyEvidence");
+  expect(generate(b, decision).code).toContain("AppId: output.id");
+  create.onCreateIfExists = { sameInput: "kept" };
+  expect(() => generate(b, decision)).toThrow("adopt");
+});

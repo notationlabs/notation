@@ -381,9 +381,11 @@ export function generate(
       : undefined;
   const remove = operation("delete");
   const operations: Operations = { create, read, update, delete: remove };
-  const existing = context.operations.get("create")!.onCreateIfExists;
+  const creation = context.operations.get("create")!;
+  const existing = creation.onCreateIfExists;
   const outcomes = [existing?.sameInput, existing?.differentInput];
   if (
+    blueprint.identity.conflicts?.length ||
     existing?.conflicts?.length ||
     outcomes.some((answer) => answer === "kept" || answer === "changed")
   ) {
@@ -446,6 +448,23 @@ export function generate(
   ) {
     unsupported(
       "A returned address does not prove ownership of a named resource",
+    );
+  }
+  // A successful create can return the ID of an existing instance when
+  // the provider also enforces a unique name. A read by ID cannot tell.
+  if (
+    assigned.length &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    (blueprint.identity.lookups?.some(
+      (lookup) => lookup.unique || lookup.conflicts?.length,
+    ) ||
+      [...creation.notes, ...(create.call.notes ?? [])].some(
+        (note) => note.status !== "verified" || note.conflicts?.length,
+      ))
+  ) {
+    unsupported(
+      "Record newKeyEvidence that a successful create returns a fresh key",
     );
   }
   if (assigned.length) {
