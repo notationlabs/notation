@@ -216,7 +216,7 @@ describe("creating a DNSRecord", () => {
     expect(methods()).toEqual(["GET", "POST"]);
   });
 
-  it.each(["www", "www.example.org", "wwwexample.com"])(
+  it.each(["www", "@", "www.example.org", "wwwexample.com"])(
     "refuses the name %s, which isn't in the zone, before it writes",
     async (RecordName) => {
       mockCreate(() => ok(stored));
@@ -350,12 +350,18 @@ describe("the form that Cloudflare stores", () => {
     expect((await at({ Type, Content })).Content).toBe(expected);
   });
 
-  it.each(['"a" b"', '"a";"b"', '"a" ; "b"', '"a" ( "b"', '"a" ) "b"'])(
-    "leaves the TXT content %s as it is, for Cloudflare to refuse",
-    async (Content) => {
-      expect((await at({ Type: "TXT", Content })).Content).toBe(Content);
-    },
-  );
+  it("removes the tabs and line breaks of a CERT certificate", async () => {
+    const Data = {
+      type: 1,
+      key_tag: 1,
+      algorithm: 8,
+      certificate: "\n\tAQID\n\tBAUG\n",
+    };
+    expect((await at({ Type: "CERT", Data })).Data).toEqual({
+      ...Data,
+      certificate: "AQIDBAUG",
+    });
+  });
 
   const service = { priority: 1, target: ".", value: "" };
   const srv = { priority: 1, weight: 2, port: 443 };
@@ -385,6 +391,22 @@ describe("the form that Cloudflare stores", () => {
     ["SVCB", { ...service, value: 'alpn="h2' }, { value: 'alpn="h2' }],
   ])("writes the %s data %j with %j", async (Type, Data, changed) => {
     expect((await at({ Type, Data })).Data).toEqual({ ...Data, ...changed });
+  });
+
+  it.each([
+    ["port=0443", 'port="443"'],
+    ["port=000", 'port="0"'],
+    ['key65333="a b"', 'key65333="a\\ b"'],
+    ["key65333=a\\;b\\ c port=1", 'key65333="a\\;b\\ c" port="1"'],
+    ['key65333="a\\bc;\\065\\032"', 'key65333="abc\\;A\\ "'],
+    ['key65333="ü\\"\\\\"', 'key65333="\\195\\188\\"\\\\"'],
+    ["key65333", 'key65333=""'],
+  ])("writes the service parameters %s as %s", async (value, expected) => {
+    const Data = { ...service, value };
+    expect((await at({ Type: "HTTPS", Data })).Data).toEqual({
+      ...service,
+      value: expected,
+    });
   });
 
   it("trims a comment", async () => {
@@ -452,6 +474,67 @@ describe("a config that Cloudflare would refuse or partly ignore", () => {
     const plan = async () => declare({ ...host, ...config }).planParams();
     await expect(plan()).rejects.toThrow(message);
   });
+
+  it.each([
+    '""',
+    '"" ""',
+    '"\\"',
+    '"a" b"',
+    '"a";"b"',
+    '"a" ; "b"',
+    '"a" ( "b"',
+    '"a" ) "b"',
+  ])("fails for the TXT content %s", async (Content) => {
+    const plan = async () =>
+      declare({ ...host, Type: "TXT", Content }).planParams();
+    await expect(plan()).rejects.toThrow(
+      "has invalid Content. Content that starts and ends with a quote",
+    );
+  });
+
+  const service = { priority: 1, target: "." };
+  const tlsa = { usage: 3, selector: 1, matching_type: 1 };
+  const cert = { type: 1, key_tag: 1, algorithm: 8 };
+  const sshfp = { algorithm: 4, type: 2 };
+  const ds = { key_tag: 1, algorithm: 8, digest_type: 2 };
+  const hex = "Use pairs of hexadecimal digits";
+  const port = "port must be a number from 0 to 65535";
+
+  it.each([
+    ["HTTPS", service, "value", "ALPN=h2", "Write the key ALPN in lower case"],
+    ["HTTPS", service, "value", "port=abc", port],
+    ["HTTPS", service, "value", "port=65536", port],
+    ["SVCB", service, "value", "port", port],
+    [
+      "HTTPS",
+      service,
+      "value",
+      "ipv6hint=2001:db8::1,::FFFF:C000:201",
+      "ipv6hint can't have an IPv4-mapped address",
+    ],
+    [
+      "HTTPS",
+      service,
+      "value",
+      'alpn="h2\t"',
+      "can't have a control character",
+    ],
+    ["TLSA", tlsa, "certificate", "", "Invalid length"],
+    ["TLSA", tlsa, "certificate", "a b", hex],
+    ["SMIMEA", tlsa, "certificate", "abc", hex],
+    ["SSHFP", sshfp, "fingerprint", "zz", hex],
+    ["DS", ds, "digest", "abc", hex],
+    ["CERT", cert, "certificate", "AQIDBA", "Use Base64 with its padding"],
+    ["CERT", cert, "certificate", "AQ ID", "Use Base64 with its padding"],
+    ["CERT", cert, "certificate", "AR==", "Use Base64 with its padding"],
+  ])(
+    "fails for %s data %j with the %s %j",
+    async (Type, data, member, value, message) => {
+      const Data = { ...data, [member]: value };
+      const plan = async () => declare({ ...host, Type, Data }).planParams();
+      await expect(plan()).rejects.toThrow(message);
+    },
+  );
 
   it.each([
     { Content: " " },

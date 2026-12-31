@@ -2,6 +2,7 @@ import * as v from "valibot";
 import { values } from "@notation/blueprints-cloudflare/dns/record";
 import {
   altitudeOf,
+  parseServiceParams,
   storedCharacterString,
   storedHostName,
   storedIPv6,
@@ -21,7 +22,66 @@ const uint16 = integer(65535);
 const hostName = v.pipe(v.string(), v.transform(storedHostName));
 const rootedHostName = v.pipe(v.string(), v.transform(storedRootedHostName));
 const characterString = v.pipe(v.string(), v.transform(storedCharacterString));
-const upperCaseHex = v.pipe(v.string(), v.toUpperCase());
+const hex = v.pipe(
+  v.string(),
+  v.regex(
+    /^(?:[0-9a-f]{2})*$/i,
+    "Use pairs of hexadecimal digits, without spaces.",
+  ),
+);
+const upperCaseHex = v.pipe(hex, v.toUpperCase());
+
+// Cloudflare removes tabs, line breaks and no-break spaces, but refuses a space.
+const base64 = v.pipe(
+  v.string(),
+  v.transform((value) => value.replace(/[\t\n\v\r\u00a0]/g, "")),
+  // Encoding the bytes again also finds a last character with spare bits, such
+  // as in `AR==`, which Cloudflare refuses.
+  v.check(
+    (value) => Buffer.from(value, "base64").toString("base64") === value,
+    "Use Base64 with its padding, without spaces.",
+  ),
+);
+
+const text = v.pipe(
+  v.string(),
+  v.rawTransform(({ dataset, addIssue, NEVER }) => {
+    const stored = storedText(dataset.value);
+    if (stored !== undefined) return stored;
+    addIssue({
+      message:
+        'Content that starts and ends with a quote must be a list of quoted strings, such as "a" "b". Close each quote and parenthesis, put a semicolon inside the quotes, and give at least one string a text.',
+    });
+    return NEVER;
+  }),
+);
+
+/** Returns why Cloudflare refuses a service parameter, or `undefined`. */
+function refusedServiceParam(key: string, value: string): string | undefined {
+  if (/[A-Z]/.test(key)) return `Write the key ${key} in lower case.`;
+  if (key === "port" && !(/^\d+$/.test(value) && Number(value) <= 65535)) {
+    return "port must be a number from 0 to 65535.";
+  }
+  if (key === "ipv6hint" && /(?:^|,)::ffff:[\d.]+(?:,|$)/.test(value)) {
+    return "ipv6hint can't have an IPv4-mapped address. Use ipv4hint.";
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    return `The value of ${key} can't have a control character, such as a tab or a line break.`;
+  }
+  return undefined;
+}
+
+const serviceParams = v.pipe(
+  v.string(),
+  v.rawCheck(({ dataset, addIssue }) => {
+    if (!dataset.typed) return;
+    for (const [key, value] of parseServiceParams(dataset.value) ?? []) {
+      const message = refusedServiceParam(key, value);
+      if (message) addIssue({ message });
+    }
+  }),
+  v.transform(storedServiceParams),
+);
 
 /** The content of each type of record that has `Content`. */
 export const contentSchemas = {
@@ -32,7 +92,7 @@ export const contentSchemas = {
   NS: hostName,
   OPENPGPKEY: v.pipe(v.string(), v.trim()),
   PTR: hostName,
-  TXT: v.pipe(v.string(), v.transform(storedText)),
+  TXT: text,
 };
 
 const service = v.strictObject({
@@ -41,7 +101,7 @@ const service = v.strictObject({
   /** The host name of the service. `.` means the record's own name. */
   target: rootedHostName,
   /** The service parameters, such as `alpn="h3,h2"`. It can be empty. */
-  value: v.pipe(v.string(), v.transform(storedServiceParams)),
+  value: serviceParams,
 });
 
 const tlsCertificate = v.strictObject({
@@ -49,13 +109,14 @@ const tlsCertificate = v.strictObject({
   selector: uint8,
   matching_type: uint8,
   /** The certificate, the key or the hash of either, in hexadecimal. */
-  certificate: v.string(),
+  certificate: v.pipe(hex, v.nonEmpty()),
 });
 
 const minutes = integer(59);
-// Cloudflare rounds the seconds to three decimals, multiplies them by 1000 and
-// drops the decimals that are left. It stores 1.005 as 1.004, because
-// 1.005 * 1000 is 1004.9999999999999 in floating point.
+// Cloudflare rounds the seconds to three decimals, and stores some values 0.001
+// lower, such as 1.005 as 1.004. These are probably the values whose product
+// with 1000 is below a whole number in floating point, because 1.005 * 1000 is
+// 1004.9999999999999.
 const seconds = v.pipe(
   v.number(),
   v.minValue(0),
@@ -92,7 +153,7 @@ export const dataSchemas = {
     key_tag: uint16,
     algorithm: uint8,
     /** The certificate, in Base64. */
-    certificate: v.string(),
+    certificate: base64,
   }),
   DNSKEY: v.strictObject({
     flags: uint16,

@@ -90,6 +90,8 @@ Cloudflare permits **one Secrets Store per account**, shared across every applic
 
 `SecretsStoreSecret` records only a version marker in state and updates Cloudflare only when the source credential's version changes. Manual edits to a secret's value in the Cloudflare dashboard are not detected as drift because Cloudflare never returns secret values on read, while externally deleted secrets appear missing in `notation plan` and recreate on deploy.
 
+Deploy doesn't notice when a secret's scopes change outside Notation either. A Worker needs the `workers` scope to bind the secret and to read it, so if you remove that scope, `await env.NAME.get()` starts to throw in the deployed Workers that bind the secret. Add the scope back in Cloudflare, and the same deployments read the value again.
+
 ### Container registries
 
 `containers.ContainerRegistry` binds a `SecretsStore` using `store.outputRef("StoreId")` in `Auth.private_credential.store_id`:
