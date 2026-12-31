@@ -1,10 +1,10 @@
 # Cloudflare Internals
 
-`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Access, Turnstile, AI Gateway, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
+`@notation/cloudflare` manages Workers, Workers routes, Durable Objects, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Access, Turnstile, AI Gateway, Containers, Secrets Store, and Account Tokens over Cloudflare's REST v4 API (`https://api.cloudflare.com/client/v4`). It handles eventual consistency, gradual rollouts, Durable Object namespace transfers, and rate limits.
 
 ## API client
 
-Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Zones, Access, Turnstile, AI Gateway, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,flagship,pipelines,dns,tunnels,zones,access,turnstile,ai-gateway,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
+Every Cloudflare service resource – Workers, Workers routes, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Zones, Access, Turnstile, AI Gateway, Containers, Secrets Store, and Account Tokens – calls a generated client from `@notation/blueprints-cloudflare/*` (`packages/cloudflare/src/api/{workers,workers-routing,workflows,queues,kv,d1,r2,vectorize,artifacts,flagship,pipelines,dns,tunnels,magic-transit,zones,access,turnstile,ai-gateway,containers,secrets-store,tokens}.ts`). Only `findScriptNamespace` (`packages/cloudflare/src/api/durable-objects.ts`) still calls the legacy `cloudflare()` fetch wrapper in `packages/cloudflare/src/api/client.ts`, which also exports the shared `apiToken()`, `accountId()`, and `isRateLimited()` helpers.
 
 ### Blueprints clients
 
@@ -63,9 +63,9 @@ The mappers apply only to Blueprints client errors. Errors from the legacy `clou
 
 ### Account key tracking
 
-Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, `AccessPolicy`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, and `AiGatewayPolicy`.
+Every Cloudflare resource except `DNSRecord` and `WorkersRoute`, whose keys have the zone's ID, declares `AccountId` as an `immutable: true`, `secondaryKey: true` parameter derived from `process.env.CLOUDFLARE_ACCOUNT_ID` via `accountId()`: `WorkerScript`, `WorkerSubdomain`, `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags`, `D1Database`, `D1DatabaseTags`, `KVNamespace`, `KVValue`, `KVJsonValue`, `R2Bucket`, `VectorizeIndex`, `VectorizeMetadataIndex`, `ArtifactsNamespace`, `ArtifactsRepository`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `Workflow`, `WorkflowsScriptTriggers`, `ContainerImage`, `ContainerApplication`, `ContainerRegistry`, `SecretsStore`, `SecretsStoreSecret`, `AccountToken`, `AccessPolicy`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy`, and the `MagicTransit*` classes.
 
-Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, and the AI Gateway classes block accidental account moves.
+Storing `AccountId` in state ensures updates and deletes target the owning account. `rejectReplace` guards on `WorkerScript`, `Queue`, `D1Database`, `KVNamespace`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, the AI Gateway classes, and the Magic Transit classes block accidental account moves.
 
 ## Workers
 
@@ -467,6 +467,16 @@ The class has no `find`, because names aren't unique, and a policy with the same
 - `Comment` of `TunnelVirtualNetwork` is required, because Cloudflare refuses a create without it.
 - `VirtualNetworkId` of `TunnelRoute` is required. Cloudflare chooses the default network for a route without one, and a `PATCH` keeps the network that it leaves out, so an update couldn't clear it.
 - `TunnelRoute` and `TunnelHostnameRoute` check `Network` and `Hostname` against a pattern, because the blueprints don't say how Cloudflare rewrites other forms. The pattern can't check that a range starts at its first address.
+
+## Magic Transit
+
+The classes are in `packages/cloudflare/src/resources/magic-transit/`. They have the checking level `untested`, because the test account doesn't have the product, and `untested: true` disables replacement. Most are generated from their decisions. `MagicTransitSite`, `MagicTransitSiteAcl` and `MagicTransitSynProtectionRule` are hand-written, because they have optional params that some users can't give a value, such as the second connector of a site:
+
+- The blueprints don't say how to clear an optional param. `refuseUnset` (`packages/cloudflare/src/resources/refuse-unset.ts`) makes `rejectChange` refuse a config that no longer sets one. The generated classes make such params required instead.
+- `update` sends a `PATCH` with the params that the config sets.
+- `read` of `MagicTransitSiteAcl` returns only the lists of a LAN that the params set. Cloudflare can add `lan_name` and other lists, and comparing them would plan the same update on every deploy. The class has no `lan_name`, because Cloudflare derives it from `lan_id`.
+
+`MagicTransitSiteNetflowConfig` is keyed by its site. `create` reads it first and refuses an existing one, and `requireCreateResult` stops a later deploy from taking over a create with an unknown outcome. `Members` of `MagicTransitRedundancyGroup` is write-only, because a read returns `member_data` instead, whose shape the blueprint doesn't give.
 
 ## AI Gateway
 

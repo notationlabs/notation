@@ -1,0 +1,271 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateSiteAclInput,
+  EditSiteAclInput,
+  GetSiteAclOutput,
+} from "@notation/blueprints-cloudflare/magic-transit";
+import { values } from "@notation/blueprints-cloudflare/magic-transit/site-acl";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { magicTransit } from "src/api/magic-transit";
+import type { MagicTransitSiteInstance } from "src/resources/magic-transit/magic-transit-site";
+
+export type MagicTransitSiteAclKey = {
+  AccountId: string;
+  SiteId: string;
+  SiteAclId: string;
+};
+
+export type MagicTransitSiteAclCreateParams = {
+  AccountId: string;
+  SiteId: string;
+  SiteAclId: string;
+  Description?: string;
+  ForwardLocally?: boolean;
+  Lan1: v.InferOutput<(typeof magicTransitSiteAclItems)["Lan1"]["value"]>;
+  Lan2: v.InferOutput<(typeof magicTransitSiteAclItems)["Lan2"]["value"]>;
+  SiteAclName: string;
+  Protocols?: Array<(typeof values)["protocols"][number]>;
+  Unidirectional?: boolean;
+};
+
+export type MagicTransitSiteAclUpdateParams = {
+  Description?: string;
+  ForwardLocally?: boolean;
+  Lan1: v.InferOutput<(typeof magicTransitSiteAclItems)["Lan1"]["value"]>;
+  Lan2: v.InferOutput<(typeof magicTransitSiteAclItems)["Lan2"]["value"]>;
+  SiteAclName: string;
+  Protocols?: Array<(typeof values)["protocols"][number]>;
+  Unidirectional?: boolean;
+};
+
+export type MagicTransitSiteAclReadResult = {};
+
+export type MagicTransitSiteAclSchema = {
+  Key: MagicTransitSiteAclKey;
+  CreateParams: MagicTransitSiteAclCreateParams;
+  UpdateParams: MagicTransitSiteAclUpdateParams;
+  ReadResult: MagicTransitSiteAclReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type MagicTransitSiteAclDependencies = {
+  site: MagicTransitSiteInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/accounts/account, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/magic-transit/site-lan, which has no resource in
+//   the package yet.
+const magicTransitSiteAcl = resource<MagicTransitSiteAclSchema>({
+  type: "cloudflare/magic-transit/MagicTransitSiteAcl",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const magicTransitSiteAclItems = {
+  // TODO: check: at most 32 characters.
+  /**
+   * Identifier
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at most 32 characters.
+  /**
+   * Identifier
+   *
+   * Constraint: at most 32 characters
+   */
+  SiteId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Identifier */
+  SiteAclId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Description for the ACL. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The desired forwarding action for this ACL policy. */
+  ForwardLocally: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  Lan1: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The identifier for the LAN you want to create an ACL policy with. */
+      lan_id: v.string(),
+      /** The name of the LAN based on the provided lan_id. */
+      lan_name: v.optional(v.string()),
+      /** Array of port ranges on the provided LAN that will be included in the ACL. */
+      port_ranges: v.optional(v.array(v.string())),
+      /** Array of ports on the provided LAN that will be included in the ACL. */
+      ports: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+      /** Array of subnet IPs within the LAN that will be included in the ACL. */
+      subnets: v.optional(v.array(v.string())),
+    }),
+  },
+  Lan2: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** The identifier for the LAN you want to create an ACL policy with. */
+      lan_id: v.string(),
+      /** The name of the LAN based on the provided lan_id. */
+      lan_name: v.optional(v.string()),
+      /** Array of port ranges on the provided LAN that will be included in the ACL. */
+      port_ranges: v.optional(v.array(v.string())),
+      /** Array of ports on the provided LAN that will be included in the ACL. */
+      ports: v.optional(v.array(v.pipe(v.number(), v.integer()))),
+      /** Array of subnet IPs within the LAN that will be included in the ACL. */
+      subnets: v.optional(v.array(v.string())),
+    }),
+  },
+  /** The name of the ACL. */
+  SiteAclName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  Protocols: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.protocols)),
+  },
+  /** The desired traffic direction for this ACL policy. */
+  Unidirectional: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: MagicTransitSiteAclCreateParams,
+): CreateSiteAclInput => ({
+  account_id: params.AccountId,
+  site_id: params.SiteId,
+  description: params.Description,
+  forward_locally: params.ForwardLocally,
+  lan_1: params.Lan1,
+  lan_2: params.Lan2,
+  name: params.SiteAclName,
+  protocols: params.Protocols,
+  unidirectional: params.Unidirectional,
+});
+
+const updateRequest = (
+  key: MagicTransitSiteAclKey,
+  params: MagicTransitSiteAclUpdateParams,
+): EditSiteAclInput => ({
+  site_id: key.SiteId,
+  account_id: key.AccountId,
+  acl_id: key.SiteAclId,
+  description: params.Description,
+  forward_locally: params.ForwardLocally,
+  lan_1: params.Lan1,
+  lan_2: params.Lan2,
+  name: params.SiteAclName,
+  protocols: params.Protocols,
+  unidirectional: params.Unidirectional,
+});
+
+const keyRequest = (key: MagicTransitSiteAclKey) => ({
+  site_id: key.SiteId,
+  account_id: key.AccountId,
+  acl_id: key.SiteAclId,
+});
+
+const readParams = (output: GetSiteAclOutput) => ({
+  Description: output.description,
+  ForwardLocally: output.forward_locally,
+  Lan1: output.lan_1,
+  Lan2: output.lan_2,
+  SiteAclName: output.name,
+  Protocols: output.protocols,
+  Unidirectional: output.unidirectional,
+});
+
+/**
+ * Controls traffic between LANs on an appliance site.
+ *
+ * Follows the blueprint `cloudflare/magic-transit/site-acl` at version 1.0.0.
+ */
+export const MagicTransitSiteAcl = magicTransitSiteAcl
+  .defineSchema(magicTransitSiteAclItems)
+  .defineOperations({
+    create: async (params) => {
+      try {
+        await magicTransit.createSiteAcl(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetSiteAclOutput | undefined;
+      try {
+        output = await magicTransit.getSiteAcl(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("MagicTransitSiteAcl was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT /accounts/{account_id}/magic/sites/{site_id}/acls/{acl_id} can
+    //   make the step instead of PATCH
+    //   /accounts/{account_id}/magic/sites/{site_id}/acls/{acl_id}.
+    update: async (key, _patch, params) => {
+      try {
+        await magicTransit.editSiteAcl(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await magicTransit.deleteSiteAcl(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<MagicTransitSiteAclDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.site.output.AccountId,
+    SiteId: deps.site.output.SiteId,
+    SiteAclId: deps.site.output.SiteId,
+  }));
+
+export type MagicTransitSiteAclInstance = InstanceType<
+  typeof MagicTransitSiteAcl
+>;
