@@ -1,5 +1,3 @@
-// Checking level: standard
-
 import * as v from "valibot";
 import {
   resource,
