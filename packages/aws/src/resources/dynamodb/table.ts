@@ -30,7 +30,7 @@ import {
   settle,
   toStream,
   type TableDescription,
-} from "./table-changes";
+} from "src/resources/dynamodb-table-changes";
 
 type Capacity = { ReadCapacityUnits: number; WriteCapacityUnits: number };
 

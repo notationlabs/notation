@@ -127,7 +127,9 @@ GlobalSecondaryIndexes: [
 
 ## Capacity
 
-With `PROVISIONED` billing, deploy sends `ProvisionedThroughput` only when you change it in your code. Notation doesn't compare it with the live table, because auto scaling changes it. A capacity that you change in your code overrides the one that auto scaling set.
+With `PROVISIONED` billing, deploy sends the `ProvisionedThroughput` of the table or of an index only when you change it in your code. A switch from `PAY_PER_REQUEST` sends all of them. Notation doesn't compare capacity with the live table, because auto scaling changes it. A capacity that you change in your code overrides the one that auto scaling set.
+
+If a deploy that changes the capacity of an index stops partway, deploy the same code again to finish it. If you go back to the old capacity in your code instead, check the index in DynamoDB, because deploy doesn't set its capacity back.
 
 ## Streams
 
