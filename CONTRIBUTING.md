@@ -250,7 +250,8 @@ The accounts need:
   leftovers of both that ends every test file, and Workers R2 Data Catalog
   Write, Flagship Write and Pipelines Write, for the `R2Catalog`, `FlagshipApp`,
   `FlagshipFlag` and `PipelinesStream` tests. The account needs a workers.dev subdomain, a
-  Secrets Store, a Zero Trust organization and the Workers Paid plan.
+  Secrets Store and a Zero Trust organization. Only the tests with the tag
+  `paid` need the Workers Paid plan.
 - AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.

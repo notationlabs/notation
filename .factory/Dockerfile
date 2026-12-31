@@ -27,3 +27,6 @@ ENV NODE_OPTIONS="--import /opt/cloudflare-proxy.mjs" BUN_OPTIONS="--preload /op
 # Programs that use an AWS SDK get credentials from the hub.
 COPY aws-config /opt/aws-config
 ENV AWS_CONFIG_FILE=/opt/aws-config AWS_REGION=eu-west-2
+
+# The domain of the end-to-end tests. The hub gives the jobs its ID.
+ENV NOTATION_E2E_CLOUDFLARE_ZONE_NAME=notation.run

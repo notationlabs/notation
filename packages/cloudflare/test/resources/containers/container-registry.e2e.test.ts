@@ -1,4 +1,7 @@
-/** @module-tag slow */
+/**
+ * @module-tag paid
+ * @module-tag slow
+ */
 import {
   CreateRepositoryCommand,
   DeleteRepositoryCommand,

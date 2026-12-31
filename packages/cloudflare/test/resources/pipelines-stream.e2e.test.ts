@@ -1,3 +1,6 @@
+/**
+ * @module-tag paid
+ */
 import { beforeAll, expect, it } from "vitest";
 import { api, describeE2e, runPrefix, useProject } from "../e2e";
 
