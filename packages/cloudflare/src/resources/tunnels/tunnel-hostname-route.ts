@@ -74,7 +74,7 @@ const tunnelHostnameRouteItems = {
    *
    * Constraint: at most 256 characters
    *
-   * Default: `null`.
+   * Default: `""`.
    */
   Comment: {
     propertyType: "param",

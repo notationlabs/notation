@@ -38,6 +38,10 @@ pub fn fault(error: blueprints.Error) -> notation.Fault {
         return if error.may_have_applied == .Some(false) { .Refused(error.message.clone()) } else { .Unknown(error.message.clone()) }
     }
     let method = error.call.split(" ")[0].clone()
+    let end = if error.code is .Some(code) { " ($code)" } else { "" }
+    let message = "$method ${error.path}: ${error.message}$end"
+    // Cloudflare answers 403 for some resources that are gone.
+    if error.kind == .NotFound { return .NotFound(message) }
     let status = error.status ?? 0
     let code = error.code ?? ""
     let limit = rate_limit((try std.json.Value.parse(error.body)).ok() ?? .Null)
@@ -47,9 +51,6 @@ pub fn fault(error: blueprints.Error) -> notation.Fault {
     if status == 401 || status == 403 {
         return no_access(method, error.path, status, code, error.message)
     }
-    let end = if code.is_empty() { "" } else { " ($code)" }
-    let message = "$method ${error.path}: ${error.message}$end"
-    if error.kind == .NotFound { return .NotFound(message) }
     let unclear = status >= 500 && (error.kind == .Unknown || error.kind == .Retry)
     if error.may_have_applied ?? unclear { .Unknown(message) } else { .Refused(message) }
 }

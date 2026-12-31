@@ -96,6 +96,7 @@ const aiGatewayModelAliasItems = {
       v.regex(new RegExp("^(?=.{1,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$")),
     ),
   },
+  /** Default: `null`. */
   Routing: {
     propertyType: "param",
     presence: "optional",

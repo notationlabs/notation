@@ -1915,10 +1915,20 @@ function schemaItems(
       reject ? `rejectReplace: () => ${JSON.stringify(reject)}` : "",
       `value: ${value}`,
     ].filter(Boolean);
-    return `${todoLines(param.todos, "  ")}${jsDocOf(param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
+    return `${todoLines(param.todos, "  ")}${jsDocOf(context.spec ? documented(param, choice?.default) : param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
   });
 
   return { items, todos: emitter.report, usesValues: emitter.usesValues };
+}
+
+// The decided default is what a user of the resource gets, whatever the
+// blueprint says about an unset field. A required field has no default.
+function documented({ field, required }: Param, unset: unknown): Field {
+  if (required) return { ...field, readWhenNeverSet: undefined };
+  if (unset === undefined) return field;
+  const value =
+    typeof unset === "string" && unset ? unset : JSON.stringify(unset);
+  return { ...field, readWhenNeverSet: { value } };
 }
 
 // An object's type comes from its validator, so the two can't disagree.

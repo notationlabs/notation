@@ -71,7 +71,7 @@ pub fn delete(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         account_id: i.text("AccountId"),
     }) catch {
         error => {
-            if error.kind == .NotFound || error.status == .Some(404) { return }
+            if error.kind == .NotFound || (error.matched.is_none() && error.status == .Some(404)) { return }
             fail notation.cloudflare.fault(error)
         },
     }

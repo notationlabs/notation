@@ -48,6 +48,39 @@ it("sends the value that clears an option, and reads null as its default", () =>
   expect(code).toContain('notation.value(found.comment ?? "")');
 });
 
+it("counts only a 404 that the blueprint doesn't explain as missing", () => {
+  const b = structuredClone(route);
+  const call = b.calls.find((call) => call.name.startsWith("GET "))!;
+  b.errors = b.errors!.filter(
+    (error) => error.kind !== "not found" || !error.calls?.includes(call.name),
+  );
+  expect(blood(b, spec)).toContain(
+    "if error.matched.is_none() && error.status == .Some(404) {",
+  );
+});
+
+it("keeps the values of an enum that aren't in kebab case", () => {
+  const b = structuredClone(route);
+  const comment = b.fields.find((field) => field.name === "comment")!;
+  comment.type = "enum";
+  comment.values = ["lets_encrypt", "in-house"];
+  const enumSpec = {
+    ...spec,
+    fields: { ...spec.fields, comment: { required: true as const } },
+  };
+  expect(blood(b, enumSpec)).toContain(
+    [
+      "{",
+      '    @std.Json(rename: "lets_encrypt")',
+      "    LetsEncrypt",
+      "    InHouse",
+      "}",
+    ].join("\n"),
+  );
+  comment.values = ["1.0", "1.1"];
+  expect(() => blood(b, enumSpec)).toThrow("can't be variants");
+});
+
 it.each<[string, (b: Blueprint, s: Decisions) => void]>([
   ["a resource marked untested", (_, s) => (s.level = "untested")],
   ["deletionRefused", (_, s) => (s.deletionRefused = "Remove its clients.")],
@@ -99,18 +132,18 @@ it("writes the resources that opt in, and removes them when they opt out", () =>
   );
   const { blood: _, ...without } = spec;
   writeFileSync(file, JSON.stringify(without));
-  expect(generateBlood(dir, false)).toEqual([]);
+  expect(generateBlood(dir, false)()).toEqual([]);
 
   writeFileSync(file, JSON.stringify(spec));
   expect(() => generateBlood(dir, true)).toThrow("Out of date");
   expect(existsSync(code)).toBe(false);
-  generateBlood(dir, false);
+  generateBlood(dir, false)();
   expect(readFileSync(code, "utf8")).toContain("pub fn tunnel_route(");
-  expect(generateBlood(dir, true)).toEqual([]);
+  expect(generateBlood(dir, true)()).toEqual([]);
 
   writeFileSync(file, JSON.stringify(without));
   expect(() => generateBlood(dir, true)).toThrow("Out of date");
-  generateBlood(dir, false);
+  generateBlood(dir, false)();
   expect(existsSync(code)).toBe(false);
 });
 

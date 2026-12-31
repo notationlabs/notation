@@ -20,9 +20,12 @@ const decisionFiles =
 const bloodPackage = "blood/packages/notation";
 const bloodSdkPackage = "blood/packages/blueprints";
 
+function readDecisions(file: string) {
+  return decisions.parse(JSON.parse(readFileSync(file, "utf8")));
+}
+
 /** Reads a decisions file and generates its resource. Writes nothing. */
-function load(repo: string, file: string) {
-  const spec = decisions.parse(JSON.parse(readFileSync(file, "utf8")));
+function load(repo: string, file: string, spec = readDecisions(file)) {
   const [provider, service, name] = spec.blueprint.split("/");
   const packageDir = join(repo, "packages", provider!);
   const module =
@@ -43,8 +46,12 @@ function load(repo: string, file: string) {
 function bloodFiles(repo: string): Map<string, string> {
   const loaded = globSync(decisionFiles, { cwd: repo })
     .sort()
-    .map((file) => ({ file, ...load(repo, join(repo, file)) }))
-    .filter(({ spec }) => spec.blood);
+    .flatMap((file) => {
+      const spec = readDecisions(join(repo, file));
+      return spec.blood
+        ? [{ file, ...load(repo, join(repo, file), spec) }]
+        : [];
+    });
   if (!loaded.length) return new Map();
 
   const calls: Record<string, string[]> = {};
@@ -81,7 +88,11 @@ function bloodFiles(repo: string): Map<string, string> {
   return files;
 }
 
-/** Writes, removes or checks every generated Blood file. */
+/**
+ * Finds the generated Blood files that aren't up to date. Returns a function
+ * that writes and removes them, and that returns their paths. With `check`,
+ * throws when there are any.
+ */
 export function generateBlood(repo: string, check: boolean) {
   const files = bloodFiles(repo);
   const generated = (path: string) =>
@@ -107,12 +118,14 @@ export function generateBlood(repo: string, check: boolean) {
       `Out of date: ${paths.join(", ")}. Run node packages/codegen/src/cli.ts generate on any decisions file with "blood"`,
     );
   }
-  for (const path of stale) rmSync(join(repo, path));
-  for (const [path, code] of changed) {
-    mkdirSync(dirname(join(repo, path)), { recursive: true });
-    writeFileSync(join(repo, path), code);
-  }
-  return paths;
+  return () => {
+    for (const path of stale) rmSync(join(repo, path));
+    for (const [path, code] of changed) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true });
+      writeFileSync(join(repo, path), code);
+    }
+    return paths;
+  };
 }
 
 /**
@@ -121,10 +134,10 @@ export function generateBlood(repo: string, check: boolean) {
  * date.
  */
 export async function generateFile(repo: string, file: string, check: boolean) {
-  // Stops before writing anything if a resource can't be written in Blood.
-  bloodFiles(repo);
+  // Throws before the TypeScript is written if the Blood can't be.
+  const writeBlood = generateBlood(repo, check);
   const result = await generateTypescript(repo, file, check);
-  return { ...result, blood: generateBlood(repo, check) };
+  return { ...result, blood: writeBlood() };
 }
 
 async function generateTypescript(repo: string, file: string, check: boolean) {

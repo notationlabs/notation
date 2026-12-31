@@ -57,16 +57,26 @@ test("the compiler refuses to print or encode a secret", async () => {
   try {
     await writeFile(
       join(dir, "workspace.blood"),
-      'Workspace {\n    members: ["leak", "notation"]\n}\n',
+      'Workspace {\n    members: ["leak", "notation", "blueprints"]\n}\n',
     );
-    // Without its tests, the SDK needs no other package.
+    await cp(join(packages, "blueprints"), join(dir, "blueprints"), {
+      recursive: true,
+    });
+    // Leaves out the tests and the package that only they need.
     await cp(join(packages, "notation"), join(dir, "notation"), {
       recursive: true,
       filter: (file) => !file.endsWith("_tests.blood"),
     });
     await writeFile(
       join(dir, "notation/package.blood"),
-      'Package {\n    name: "notation"\n}\n',
+      `Package {
+    name: "notation"
+    deps: [
+        Dep { name: "blueprints", caps: [] },
+        Dep { name: "regex", source: .Blood, caps: [] },
+    ]
+}
+`,
     );
     await mkdir(join(dir, "leak"));
     await writeFile(

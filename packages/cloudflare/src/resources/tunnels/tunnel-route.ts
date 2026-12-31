@@ -94,11 +94,7 @@ const tunnelRouteItems = {
       ),
     ),
   },
-  /**
-   * UUID of the virtual network.
-   *
-   * Default: chosen by the provider.
-   */
+  /** UUID of the virtual network. */
   VirtualNetworkId: {
     propertyType: "param",
     presence: "required",

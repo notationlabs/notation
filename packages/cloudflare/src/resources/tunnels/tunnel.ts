@@ -69,7 +69,7 @@ const tunnelItems = {
   /**
    * Indicates if this is a locally or remotely configured tunnel.
    *
-   * Default: the read leaves it out.
+   * Default: `local`.
    */
   ConfigSrc: {
     propertyType: "param",
@@ -88,8 +88,6 @@ const tunnelItems = {
    * Sets the password required to run a locally-managed tunnel.
    *
    * Constraint: Base64-encoded value. Cloudflare documents a minimum of 32 bytes before encoding, which the API does not enforce.
-   *
-   * Default: chosen by the provider.
    */
   TunnelSecret: {
     propertyType: "param",

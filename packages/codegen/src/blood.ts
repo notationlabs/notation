@@ -196,10 +196,7 @@ function enumType(plan: Plan, param: Param): string {
   }));
   const name = enumName(plan, param);
   if (
-    variants.some(
-      ({ entry, variant }) =>
-        kebab(variant) !== entry || !/^[A-Z][A-Za-z0-9]*$/.test(variant),
-    ) ||
+    variants.some(({ variant }) => !/^[A-Z][A-Za-z0-9]*$/.test(variant)) ||
     new Set(variants.map(({ variant }) => variant)).size !== variants.length
   ) {
     throw new Error(
@@ -210,7 +207,12 @@ function enumType(plan: Plan, param: Param): string {
     "@derive(std.Json, Copy)",
     '@std.Json(rename_all: "kebab-case")',
     `pub enum ${name} {`,
-    ...variants.map(({ variant }) => `    ${variant}`),
+    ...variants.flatMap(({ entry, variant }) => [
+      ...(kebab(variant) === entry
+        ? []
+        : [`    @std.Json(rename: ${text(entry)})`]),
+      `    ${variant}`,
+    ]),
     "}",
   ].join("\n");
 }
@@ -438,8 +440,9 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
   };
   const secondary = plan.params.filter((param) => param.role);
 
-  // A blueprint may not list a call's error for a missing resource. Any 404 is
-  // that error then.
+  // A blueprint may not list a call's error for a missing resource. A 404 that
+  // matches no other error of the blueprint is that error then.
+  const unlisted404 = "error.matched.is_none() && error.status == .Some(404)";
   const lists404 = (operation: DraftOperation) =>
     handlesNotFound(plan, operation);
   const compared = plan.params.filter((param) =>
@@ -484,9 +487,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     [
       signature("read", ` -> ${MAP}`),
       ...call(read, "reply", [
-        ...(lists404(read)
-          ? []
-          : [`if error.status == .Some(404) { ${notFound} }`]),
+        ...(lists404(read) ? [] : [`if ${unlisted404} { ${notFound} }`]),
         "fail notation.cloudflare.fault(error)",
       ]),
       `    let ${deletedAt || compared.length ? "found" : "_"} = notation.cloudflare.found(reply, ${text(plan.name)})?`,
@@ -522,7 +523,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     [
       signature("delete", ""),
       ...call(remove, "_", [
-        `if error.kind == .NotFound${lists404(remove) ? "" : " || error.status == .Some(404)"} { return }`,
+        `if error.kind == .NotFound${lists404(remove) ? "" : ` || (${unlisted404})`} { return }`,
         "fail notation.cloudflare.fault(error)",
       ]),
       "}",
