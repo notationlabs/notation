@@ -189,10 +189,13 @@ describe("updating a WorkersRoute", () => {
   });
 
   it("fails when another route has the pattern, in any case of the host name", async () => {
-    mockZone([found, { ...other, pattern: "Example.com/*" }], () => ok(found));
+    // Cloudflare refuses uppercase letters in the zone's own name.
+    mockZone([found, { ...other, pattern: "WWW.example.com/*" }], () =>
+      ok(found),
+    );
 
     await expect(
-      update({ Pattern: "example.com/*", Script: "next" }),
+      update({ Pattern: "www.example.com/*", Script: "next" }),
     ).rejects.toThrow("Its ID is route-2.");
     expect(requests()).toEqual([["GET", ROUTES_URL]]);
   });
@@ -244,6 +247,14 @@ it("names the permission when Cloudflare refuses access", async () => {
   }
 });
 
+it("says to check the zone ID when Cloudflare doesn't know the zone", async () => {
+  mockFetch(() => fail(403, 10000, "Authentication error"));
+
+  await expect(route.create(params)).rejects.toThrow(
+    "Check that ZoneId is the ID of your zone",
+  );
+});
+
 describe("the config of a WorkersRoute", () => {
   const declare = (changes: object) =>
     new WorkersRoute("route:declared", { config: { ...params, ...changes } });
@@ -271,6 +282,9 @@ describe("the config of a WorkersRoute", () => {
     "Example.com/*",
     "https://WWW.example.com/",
     "HTTPS://example.com/",
+    "example.com./*",
+    "https://*.example.com./",
+    "example.com:8443/*",
   ])("rejects the pattern %j", (Pattern) => {
     expect(() => declare({ Pattern })).toThrow(
       "A route pattern needs a lowercase host name and a path",
