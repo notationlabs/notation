@@ -290,6 +290,10 @@ export const deploy = {
             { label: "SQS", slug: "providers/aws/sqs" },
             { label: "SNS", slug: "providers/aws/sns" },
             { label: "EventBridge", slug: "providers/aws/event-bridge" },
+            {
+              label: "EventBridge Scheduler",
+              slug: "providers/aws/scheduler",
+            },
           ],
         },
       ],
