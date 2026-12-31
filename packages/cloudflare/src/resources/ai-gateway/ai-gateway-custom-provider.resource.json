@@ -1,0 +1,22 @@
+{
+  "blueprint": "cloudflare/ai-gateway/custom-provider",
+  "level": "standard",
+  "deletes": "ID, which its stored keys and prices use",
+  "rejectReplacement": "Replacing this custom provider would delete its ID, which its stored keys and prices use. Requests to it would fail.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A custom provider can't move to another account. Replacing it would delete its ID, which its stored keys and prices use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": { "name": "ProviderName" },
+    "slug": { "pattern": "^[a-zA-Z0-9_-]+$" },
+    "base_url": { "pattern": "^https://" },
+    "enable": { "required": true },
+    "headers": { "required": true },
+    "beta": { "clear": false },
+    "curl_example": { "clear": "" },
+    "description": { "clear": "" },
+    "js_example": { "clear": "" },
+    "link": { "clear": "" },
+    "position": { "clear": 0 }
+  }
+}

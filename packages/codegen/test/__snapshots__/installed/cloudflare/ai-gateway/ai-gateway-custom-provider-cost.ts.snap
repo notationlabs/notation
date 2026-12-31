@@ -1,0 +1,298 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCustomProviderCostInput,
+  UpdateCustomProviderCostInput,
+  GetCustomProviderCostOutput,
+} from "@notation/blueprints-cloudflare/ai-gateway";
+import { values } from "@notation/blueprints-cloudflare/ai-gateway/custom-provider-cost";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { aiGateway } from "src/api/ai-gateway";
+import type { AiGatewayCustomProviderInstance } from "src/resources/ai-gateway/ai-gateway-custom-provider";
+
+export type AiGatewayCustomProviderCostKey = {
+  AccountId: string;
+  CustomProviderCostId: string;
+};
+
+export type AiGatewayCustomProviderCostCreateParams = {
+  AccountId: string;
+  AccountProviderId: string;
+  CostIn?: number;
+  CostOut?: number;
+  CostType?: string;
+  Enable?: boolean;
+  Model: string;
+  ModelRule?: (typeof values)["model_rule"][number];
+  TokenPricing?: v.InferOutput<
+    (typeof aiGatewayCustomProviderCostItems)["TokenPricing"]["value"]
+  >;
+};
+
+export type AiGatewayCustomProviderCostUpdateParams = {
+  CostIn?: number;
+  CostOut?: number;
+  CostType?: string;
+  Enable?: boolean;
+  Model: string;
+  ModelRule?: (typeof values)["model_rule"][number];
+  TokenPricing?: v.InferOutput<
+    (typeof aiGatewayCustomProviderCostItems)["TokenPricing"]["value"]
+  >;
+};
+
+export type AiGatewayCustomProviderCostReadResult = {
+  ChangedBy?: string;
+  CreatedAt?: string;
+  ModifiedAt?: string;
+  Weight?: number;
+  TokenPricingRaw?: string;
+};
+
+export type AiGatewayCustomProviderCostSchema = {
+  Key: AiGatewayCustomProviderCostKey;
+  CreateParams: AiGatewayCustomProviderCostCreateParams;
+  UpdateParams: AiGatewayCustomProviderCostUpdateParams;
+  ReadResult: AiGatewayCustomProviderCostReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type AiGatewayCustomProviderCostDependencies = {
+  accountCustomProvider: AiGatewayCustomProviderInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns CustomProviderCostId.
+const aiGatewayCustomProviderCost = resource<AiGatewayCustomProviderCostSchema>(
+  {
+    type: "cloudflare/ai-gateway/AiGatewayCustomProviderCost",
+    provider: "@notation/cloudflare/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const aiGatewayCustomProviderCostItems = {
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  CustomProviderCostId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** ID of the custom provider that the pricing rule applies to. */
+  AccountProviderId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  CostIn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.number(),
+  },
+  CostOut: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** Default: `tokens`. */
+  CostType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  Enable: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  Model: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Default: `equals`. */
+  ModelRule: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.model_rule),
+  },
+  // TODO: GET /accounts/{account_id}/ai-gateway/custom-providers/costs/{id}
+  //   doesn't return it.
+  TokenPricing: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      input_audio_tokens: v.optional(v.number()),
+      input_cache_creation_tokens: v.optional(v.number()),
+      input_cached_tokens: v.optional(v.number()),
+      input_image_count: v.optional(v.number()),
+      input_image_tokens: v.optional(v.number()),
+      input_text_tokens: v.optional(v.number()),
+      input_tokens: v.optional(v.number()),
+      input_video_tokens: v.optional(v.number()),
+      output_image_count: v.optional(v.number()),
+      output_reasoning_tokens: v.optional(v.number()),
+      output_tokens: v.optional(v.number()),
+      total_tokens: v.optional(v.number()),
+    }),
+  },
+  ChangedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  Weight: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  TokenPricingRaw: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AiGatewayCustomProviderCostCreateParams,
+): CreateCustomProviderCostInput => ({
+  account_id: params.AccountId,
+  account_provider_id: params.AccountProviderId,
+  cost_in: params.CostIn,
+  cost_out: params.CostOut,
+  cost_type: params.CostType,
+  enable: params.Enable,
+  model: params.Model,
+  model_rule: params.ModelRule,
+  token_pricing: params.TokenPricing,
+});
+
+const updateRequest = (
+  key: AiGatewayCustomProviderCostKey,
+  params: AiGatewayCustomProviderCostUpdateParams,
+): UpdateCustomProviderCostInput => ({
+  account_id: key.AccountId,
+  id: key.CustomProviderCostId,
+  cost_in: params.CostIn,
+  cost_out: params.CostOut,
+  cost_type: params.CostType,
+  enable: params.Enable,
+  model: params.Model,
+  model_rule: params.ModelRule,
+  token_pricing: params.TokenPricing,
+});
+
+const keyRequest = (key: AiGatewayCustomProviderCostKey) => ({
+  account_id: key.AccountId,
+  id: key.CustomProviderCostId,
+});
+
+const readParams = (output: GetCustomProviderCostOutput) => ({
+  AccountProviderId: output.account_provider_id,
+  CostIn: output.cost_in,
+  CostOut: output.cost_out,
+  CostType: output.cost_type,
+  Enable: output.enable,
+  Model: output.model,
+  ModelRule: output.model_rule,
+  ChangedBy: output.changed_by,
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+  Weight: output.weight,
+  TokenPricingRaw: output.token_pricing,
+});
+
+/**
+ * Sets the prices AI Gateway uses to calculate request costs for matching
+ * models from a custom provider.
+ *
+ * Follows the blueprint `cloudflare/ai-gateway/custom-provider-cost` at version 1.0.0.
+ */
+export const AiGatewayCustomProviderCost = aiGatewayCustomProviderCost
+  .defineSchema(aiGatewayCustomProviderCostItems)
+  .defineOperations({
+    // TODO: The pricing rule supplies per-token prices for matching models on
+    //   its custom provider.
+    create: async (params) => {
+      try {
+        const output = await aiGateway.createCustomProviderCost(
+          createRequest(params),
+        );
+        return { CustomProviderCostId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCustomProviderCostOutput | undefined;
+      try {
+        output = await aiGateway.getCustomProviderCost(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.getCustomProviderCost);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "AiGatewayCustomProviderCost was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Updating the pricing rule clears cached costs for the matched
+    //   model.
+    update: async (key, _patch, params) => {
+      try {
+        await aiGateway.updateCustomProviderCost(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Requests to the matched model stop using this pricing rule after
+    //   deletion.
+    delete: async (key) => {
+      try {
+        await aiGateway.deleteCustomProviderCost(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.deleteCustomProviderCost);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<AiGatewayCustomProviderCostDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.accountCustomProvider.output.AccountId,
+    AccountProviderId: deps.accountCustomProvider.output.CustomProviderId,
+  }));
+
+export type AiGatewayCustomProviderCostInstance = InstanceType<
+  typeof AiGatewayCustomProviderCost
+>;

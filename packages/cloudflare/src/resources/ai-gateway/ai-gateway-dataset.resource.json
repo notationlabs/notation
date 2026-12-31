@@ -1,0 +1,9 @@
+{
+  "blueprint": "cloudflare/ai-gateway/dataset",
+  "level": "standard",
+  "deletes": false,
+  "fields": {
+    "gateway_id": { "external": true },
+    "name": { "name": "DatasetName" }
+  }
+}
