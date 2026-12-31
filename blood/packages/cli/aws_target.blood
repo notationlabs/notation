@@ -83,7 +83,9 @@ priv fn aws_type(kind: str) -> Option<AwsType> {
         "aws/sns/Topic" => .Some(AwsType { arn: "TopicArn", service: "sns" }),
         "aws/sqs/Queue" => .Some(AwsType { arn: "QueueArn", service: "sqs" }),
         "aws/apiGateway/Authorizer" | "aws/apiGateway/LambdaIntegration" | "aws/apiGateway/Route" | "aws/apiGateway/Stage"
-            | "aws/lambda/LambdaFunctionConcurrency" | "aws/lambda/LambdaLogGroup" | "aws/lambda/LambdaPermission" => .Some(AwsType {}),
+            | "aws/lambda/LambdaFunctionConcurrency" | "aws/lambda/LambdaLogGroup" | "aws/lambda/LambdaPermission"
+            // The ARN of a bucket has no account and no region.
+            | "aws/s3/Bucket" | "aws/s3/BucketPolicy" => .Some(AwsType {}),
         _ => .None,
     }
 }

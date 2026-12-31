@@ -1,0 +1,191 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketOwnershipControlsInput,
+  GetBucketOwnershipControlsOutput,
+} from "@notation/blueprints-aws-s3";
+import { values } from "@notation/blueprints-aws-s3/ownership-controls";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3OwnershipControlsKey = {
+  Bucket: string;
+};
+
+export type S3OwnershipControlsCreateParams = {
+  Bucket: string;
+  OwnershipControls: v.InferOutput<
+    (typeof s3OwnershipControlsItems)["OwnershipControls"]["value"]
+  >;
+};
+
+export type S3OwnershipControlsUpdateParams = {
+  OwnershipControls: v.InferOutput<
+    (typeof s3OwnershipControlsItems)["OwnershipControls"]["value"]
+  >;
+};
+
+export type S3OwnershipControlsReadResult = {};
+
+export type S3OwnershipControlsSchema = {
+  Key: S3OwnershipControlsKey;
+  CreateParams: S3OwnershipControlsCreateParams;
+  UpdateParams: S3OwnershipControlsUpdateParams;
+  ReadResult: S3OwnershipControlsReadResult;
+};
+
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3OwnershipControls = resource<S3OwnershipControlsSchema>({
+  type: "aws/s3/S3OwnershipControls",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3OwnershipControlsItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** Name of the bucket that the setting belongs to. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: BucketOwnerEnforced is refused while the bucket ACL grants access to
+  //   anyone but the owner. Reset the ACL to private first.
+  // TODO: BucketOwnerEnforced doesn't delete object ACLs. They stop applying,
+  //   and apply again when ACLs are turned back on.
+  // TODO: With ACLs enabled, objects that other accounts upload can be owned by
+  //   those accounts. Re-enabling ACLs returns ownership of earlier objects to
+  //   their writers.
+  // TODO: OwnershipControls.Rules: check: Exactly one rule.
+  // TODO: OwnershipControls.Rules: AWS refuses in PutBucketOwnershipControls
+  //   with MalformedXML invalid input: A list with no rules or two rules.
+  // TODO: OwnershipControls.Rules[].ObjectOwnership: AWS refuses in
+  //   PutBucketOwnershipControls with MalformedXML invalid input: A value that
+  //   isn't in the list.
+  /** The ownership rules of the bucket. */
+  OwnershipControls: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Constraint: Exactly one rule */
+      Rules: v.array(
+        v.object({
+          /** Default: `BucketOwnerEnforced`. */
+          ObjectOwnership: v.picklist(
+            values["OwnershipControls.Rules[].ObjectOwnership"],
+          ),
+        }),
+      ),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: S3OwnershipControlsCreateParams,
+): PutBucketOwnershipControlsInput => ({
+  Bucket: params.Bucket,
+  OwnershipControls: params.OwnershipControls,
+});
+
+const updateRequest = (
+  key: S3OwnershipControlsKey,
+  params: S3OwnershipControlsUpdateParams,
+): PutBucketOwnershipControlsInput => ({
+  Bucket: key.Bucket,
+  OwnershipControls: params.OwnershipControls,
+});
+
+const keyRequest = (key: S3OwnershipControlsKey) => ({ Bucket: key.Bucket });
+
+const readParams = (output: GetBucketOwnershipControlsOutput) => ({
+  OwnershipControls: output.OwnershipControls,
+});
+
+/**
+ * Who owns the objects of a bucket, and whether ACLs are in use.
+ *
+ * Follows the blueprint `aws/s3/ownership-controls` at version 1.2.0.
+ */
+export const S3OwnershipControls = s3OwnershipControls
+  .defineSchema(s3OwnershipControlsItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: the request of PutBucketOwnershipControls leaves out ContentMD5,
+    //   which no field maps.
+    // TODO: the request of PutBucketOwnershipControls leaves out
+    //   ChecksumAlgorithm, which no field maps.
+    // TODO: the request of PutBucketOwnershipControls leaves out
+    //   ExpectedBucketOwner, which no field maps. Account that must own the
+    //   bucket, or the request fails with 403.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketOwnershipControls(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetBucketOwnershipControls leaves out
+    //   ExpectedBucketOwner, which no field maps. Account that must own the
+    //   bucket, or the request fails with 403.
+    read: async (key) => {
+      let output: GetBucketOwnershipControlsOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getBucketOwnershipControls(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getBucketOwnershipControls);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("S3OwnershipControls was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutBucketOwnershipControls leaves out ContentMD5,
+    //   which no field maps.
+    // TODO: the request of PutBucketOwnershipControls leaves out
+    //   ChecksumAlgorithm, which no field maps.
+    // TODO: the request of PutBucketOwnershipControls leaves out
+    //   ExpectedBucketOwner, which no field maps. Account that must own the
+    //   bucket, or the request fails with 403.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketOwnershipControls(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteBucketOwnershipControls leaves out
+    //   ExpectedBucketOwner, which no field maps. Account that must own the
+    //   bucket, or the request fails with 403.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.deleteBucketOwnershipControls(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.deleteBucketOwnershipControls);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3OwnershipControlsInstance = InstanceType<
+  typeof S3OwnershipControls
+>;

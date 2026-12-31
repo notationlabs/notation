@@ -1,0 +1,223 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketTaggingInput,
+  GetBucketTaggingOutput,
+} from "@notation/blueprints-aws-s3";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3BucketTaggingKey = {
+  Bucket: string;
+};
+
+export type S3BucketTaggingCreateParams = {
+  Bucket: string;
+  TagSet: v.InferOutput<(typeof s3BucketTaggingItems)["TagSet"]["value"]>;
+};
+
+export type S3BucketTaggingUpdateParams = {
+  TagSet: v.InferOutput<(typeof s3BucketTaggingItems)["TagSet"]["value"]>;
+};
+
+export type S3BucketTaggingReadResult = {};
+
+export type S3BucketTaggingSchema = {
+  Key: S3BucketTaggingKey;
+  CreateParams: S3BucketTaggingCreateParams;
+  UpdateParams: S3BucketTaggingUpdateParams;
+  ReadResult: S3BucketTaggingReadResult;
+};
+
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3BucketTagging = resource<S3BucketTaggingSchema>({
+  type: "aws/s3/S3BucketTagging",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3BucketTaggingItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** The name of the general purpose bucket. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: At most 50 tags that don't start with `aws:`, with unique
+  //   keys.
+  // TODO: AWS refuses two entries with the same Key, with InvalidTag invalid
+  //   input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: An empty TagSet, or a Tagging without a TagSet, removes every tag. A
+  //   read then fails with NoSuchTagSet.
+  // TODO: GetBucketTagging doesn't keep the order of the tags in the request.
+  //   Compare tags by key.
+  // TODO: A bucket created by CloudFormation has `aws:cloudformation:` tags.
+  //   PutBucketTagging must send them back unchanged with the new tags, or it is
+  //   refused. An empty TagSet and DeleteBucketTagging are accepted, and remove
+  //   only the other tags.
+  // TODO: A new bucket has no tag set. CreateBucket can set tags, in
+  //   CreateBucketConfiguration.
+  // TODO: TagResource and UntagResource of S3 Control change the same tag set.
+  // TODO: The Resource Groups Tagging API also changes these tags.
+  // TODO: Tags don't affect access through `aws:ResourceTag` or `s3:BucketTag`
+  //   conditions until ABAC is enabled on the bucket (aws/s3/abac).
+  // TODO: To show tags on cost reports, activate them in the Billing console.
+  // TODO: TagSet[].Key: check: 1 to 128 characters: letters, numbers, spaces
+  //   and `_ . : / = + - @`. Case-sensitive.
+  // TODO: TagSet[].Key: AWS refuses in PutBucketTagging with InvalidTag invalid
+  //   input: an empty key, more than 128 characters, or a character such as `!`,
+  //   `{` or `*`.
+  // TODO: TagSet[].Key: AWS refuses in PutBucketTagging with InvalidTag invalid
+  //   input: a key that starts with `aws:` and is not a system tag of the bucket.
+  // TODO: TagSet[].Key: AWS refuses in PutBucketTagging with InvalidTag invalid
+  //   input: a key that starts with `aws:` in another letter case, such as
+  //   `AWS:`.
+  // TODO: TagSet[].Key: Keys that differ only in letter case are different
+  //   tags.
+  // TODO: TagSet[].Value: check: 0 to 256 characters of the same set as a key.
+  //   An empty string is allowed. The member can't be left out.
+  // TODO: TagSet[].Value: AWS refuses in PutBucketTagging with InvalidTag
+  //   invalid input: more than 256 characters, or a character such as `!`, `{`,
+  //   `<` or `&`.
+  // TODO: GetBucketTagging doesn't return it.
+  /**
+   * All the tags of the bucket.
+   *
+   * Constraint: At most 50 tags that don't start with `aws:`, with unique keys.
+   */
+  TagSet: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** Constraint: 1 to 128 characters: letters, numbers, spaces and `_ . : / = + - @`. Case-sensitive. */
+        Key: v.string(),
+        /** Constraint: 0 to 256 characters of the same set as a key. An empty string is allowed. The member can't be left out. */
+        Value: v.string(),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: S3BucketTaggingCreateParams,
+): PutBucketTaggingInput => ({
+  Bucket: params.Bucket,
+  Tagging: {
+    TagSet: params.TagSet?.map((entry) => ({
+      Key: entry.Key,
+      Value: entry.Value,
+    })),
+  },
+});
+
+const updateRequest = (
+  key: S3BucketTaggingKey,
+  params: S3BucketTaggingUpdateParams,
+): PutBucketTaggingInput => ({
+  Bucket: key.Bucket,
+  Tagging: {
+    TagSet: params.TagSet?.map((entry) => ({
+      Key: entry.Key,
+      Value: entry.Value,
+    })),
+  },
+});
+
+const keyRequest = (key: S3BucketTaggingKey) => ({ Bucket: key.Bucket });
+
+const readParams = (
+  output: NonNullable<GetBucketTaggingOutput["TagSet"]>[number],
+) => ({});
+
+/**
+ * The tag set of a general purpose bucket, written as a whole.
+ *
+ * Follows the blueprint `aws/s3/tagging` at version 1.2.0.
+ */
+export const S3BucketTagging = s3BucketTagging
+  .defineSchema(s3BucketTaggingItems)
+  .defineOperations({
+    // TODO: the request of PutBucketTagging leaves out ExpectedBucketOwner,
+    //   which no field maps. The account that must own the bucket. Another
+    //   account gives AccessDenied.
+    // TODO: the request of PutBucketTagging leaves out ContentMD5, which no
+    //   field maps. MD5 digest of the body. The SDK adds a checksum when it is
+    //   left out.
+    // TODO: the request of PutBucketTagging leaves out ChecksumAlgorithm, which
+    //   no field maps.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketTagging(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetBucketTagging leaves out ExpectedBucketOwner,
+    //   which no field maps. The account that must own the bucket. Another
+    //   account gives AccessDenied.
+    // TODO: find the resource's entry, since the entries of TagSet have no
+    //   field of the key.
+    read: async (key) => {
+      let output: GetBucketTaggingOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getBucketTagging(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getBucketTagging);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.TagSet?.at(0);
+      if (!entry) {
+        throw new ResourceNotFoundError("S3BucketTagging was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of PutBucketTagging leaves out ExpectedBucketOwner,
+    //   which no field maps. The account that must own the bucket. Another
+    //   account gives AccessDenied.
+    // TODO: the request of PutBucketTagging leaves out ContentMD5, which no
+    //   field maps. MD5 digest of the body. The SDK adds a checksum when it is
+    //   left out.
+    // TODO: the request of PutBucketTagging leaves out ChecksumAlgorithm, which
+    //   no field maps.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketTagging(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteBucketTagging leaves out ExpectedBucketOwner,
+    //   which no field maps. The account that must own the bucket. Another
+    //   account gives AccessDenied.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.deleteBucketTagging(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.deleteBucketTagging);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3BucketTaggingInstance = InstanceType<typeof S3BucketTagging>;
