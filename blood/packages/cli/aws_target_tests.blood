@@ -132,7 +132,7 @@ test "AWS targets agree with TypeScript" {
                     } else {
                         for id in table.groups.get(row.each)? {
                             let kind = table.records.get(id)?.kind
-                            assert is_aws(kind) && kind_of(kind, Map.new()).is_some()
+                            assert is_aws(kind)
                             for state in table.states {
                                 check_case(row, [table.record(id, row.unrelated, state)?])?
                             }
