@@ -7,7 +7,7 @@ The factory runs a job for each GitHub issue with the label `new resource`, `upd
 
 ## Build a new resource
 
-Choose **Core** for user data or traffic, **Standard** (the default) for ordinary resources or **Untested** for niche or paid products. Core gets the shared live test, unit tests of notation logic and full review. Standard gets the shared test and short review, with unit tests only for custom logic. Untested gets a typecheck, a warning in the docs and a ban on replacement.
+Choose **Core** for user data or traffic, **Standard** (the default) for ordinary resources or **Untested** for niche or paid products. Core gets the shared live test, unit tests of notation logic and full review. Standard gets the shared test and short review, with unit tests only for custom logic. Untested gets a typecheck, a warning in the docs and a ban on replacement. For Core and Standard the builder runs the affected live test once before review. The hub runs it independently.
 
 ```sh
 gh issue create -R notationlabs/notation \

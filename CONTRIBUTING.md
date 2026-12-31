@@ -106,7 +106,7 @@ Choose a checking level in the resource issue. Follow [Implementing a blueprint]
 | Standard (default) | Ordinary resources         | Shared live test and short review. Unit tests only for custom logic                    |
 | Untested           | Niche or paid products     | Typecheck only. Mark the docs **Untested**. Set `untested: true` to refuse replacement |
 
-In the provider's `test/resources/`, supply `<name>.example.ts` with the initial and changed configs. The [shared test](packages/core/test/resource-lifecycle.ts) runs the deployment engine against a provider and checks the recorded keys with live reads. Codegen writes the `<name>.e2e.test.ts` registration. Some hand-written tests also run the built CLI in a temp project. Run live tests with `pok test e2e`. The factory runs affected live tests and requires the shared test to pass for each new tested resource.
+In the provider's `test/resources/`, supply `<name>.example.ts` with the initial and changed configs. The [shared test](packages/core/test/resource-lifecycle.ts) runs the deployment engine against a provider and checks the recorded keys with live reads. Declare prerequisites inside [the example](packages/codegen/README.md#live-examples). Codegen writes the `<name>.e2e.test.ts` registration. Some hand-written tests also run the built CLI in a temp project. Run live tests with `pok test e2e`. For Core and Standard the builder runs the affected live test once when ready. The hub independently requires the shared test to pass for each new tested resource.
 
 Put unit tests in `<name>.test.ts` or `<name>-deploy.test.ts`. Mock the provider API to check notation logic. Skip cases the blueprint already tests. Use `pok test run` for unit tests.
 

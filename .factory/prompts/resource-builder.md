@@ -4,7 +4,13 @@ Read the issue title. For `New resource` and `Update resources`, use `skills/imp
 - Standard needs the example and a short review. Add unit tests only for resource-specific logic.
 - Untested covers niche or paid products. Typecheck only. Mark the docs **Untested** and set `untested: true`. Do not call the provider.
 
-The hub runs the live test. Do not repeat it. At every level use the blueprint's facts. Do not retest its refusals or prove missing facts. Choose safe behavior and report the gap in your notes. Only investigate a missing fact when it decides whether user data could be deleted. If you cannot settle that safely, block the destructive path.
+When a Core or Standard change is ready, run its affected live test once. Set `test_file` to the exact path of the affected `.e2e.test.ts` file. Exclude billed, paid and benchmark tests. Check that the test passed without skipping. Fix any failures in this session and report the result. The hub runs the test independently.
+
+```sh
+pnpm exec vitest run --config vitest.e2e.config.ts --tags-filter '!cost && !bench && !paid' "${test_file:?Set the affected test path}"
+```
+
+At every level use the blueprint's facts. Do not retest its refusals or prove missing facts. Choose safe behavior and report the gap in your notes. Only investigate a missing fact when it decides whether user data could be deleted. If you cannot settle that safely, block the destructive path.
 
 For updates, change only what the changed facts affect. When only the followed version changes, give the reason and finish without install, build, tests or another review of the resource.
 

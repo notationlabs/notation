@@ -19,10 +19,10 @@ At every level, use `pok show <id> --facts` and the installed client types. Trus
 
 For plain CRUD, put `<module>.resource.json` next to the target module in `packages/<provider>/src/resources/<service>/`. Follow [FlagshipApp](../../packages/cloudflare/src/resources/flagship/flagship-app.resource.json) and the [decision fields](../../packages/codegen/README.md). Keep the decisions language independent.
 
-1. For Core and Standard, export `example(prefix)` from `test/resources/<module>.example.ts` with `config` and `changed` for an in-place update. Use the prefix in every name. Include a third config as `drift` if safe. Set `recreate: false` if an external delete is unsafe.
+1. For Core and Standard, export `example(prefix)` from `test/resources/<module>.example.ts` with `config` and `changed`. Prefer an in-place update. Declare prerequisites inside the example with notation resources and use their output refs or return `dependencies`. Prefix every name. Include `drift` if safe. Set `recreate: false` if an external delete is unsafe.
 2. Run `node packages/codegen/src/cli.ts generate <module.resource.json>`. Commit the decisions, generated module, example and generated live test together. For Untested omit both test files. Add missing service clients and export the resource through the service and provider indexes.
-3. For custom logic, use `node packages/codegen/src/cli.ts <installed-blueprint.json>` for a draft or write by hand. Resolve every TODO. To leave generation, remove the decisions and generated headers, record the level and maintain the code by hand. Use `testLifecycle` from `packages/core/test/resource-lifecycle.ts` for the live example.
-4. Document the resource, loss and limitations on its service page and in the provider lists. Update navigation, recovery docs, required test permissions and the changeset as applicable. Run only the selected checks. The factory hub runs the live test. Outside the factory verify that it passed, since missing credentials can skip it.
+3. Only for hand-written resources, read [the implementation notes](hand-written.md). To leave generation, remove the decisions and generated headers and record the level.
+4. Document the resource, loss and limitations on its service page and in the provider lists. Update navigation, recovery docs, required test permissions and the changeset as applicable. Run the selected checks. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
 
 ## Protect data and live resources
 

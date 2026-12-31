@@ -44,6 +44,33 @@ Generation requires a direct read and delete by the full key. When a call has no
 - A read and create are separate calls. A preflight cannot make an upsert safe against concurrent writers. Generation rejects known adoption, conflicting create outcomes and ambiguous upserts. Confirm data safety before using a create that could return an existing ID.
 - Without an update that changes inputs, fields are immutable. A change requires replacement, subject to loss protection and the checking level. Reads omit immutable non-key inputs to prevent a destructive response to drift.
 
+## Live examples
+
+Export a function from `test/resources/<module>.example.ts`. The shared test evaluates it inside the resource graph on each deploy. Keep IDs stable and give each remote name the run prefix. For example, a flag needs an app.
+
+```ts
+import { FlagshipApp } from "src/resources/flagship";
+
+export function example(prefix: string) {
+  const app = new FlagshipApp("app", { config: { AppName: prefix } });
+  const config = {
+    Key: prefix,
+    Enabled: true,
+    Variations: { on: true, off: false },
+    DefaultVariation: "off",
+  };
+  return {
+    dependencies: { app },
+    config,
+    changed: { ...config, Enabled: false },
+  };
+}
+```
+
+For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance.
+
+Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds per read check for changes to appear. If cleanup fails, inspect the reported state directory before retrying.
+
 ## Measure coverage
 
 Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare blueprints and the installed SNS and Scheduler packages without making provider calls. Each row reports generation or the first blocker. CRUD marks a single call per operation. The sample decisions choose external references, require fields with no clear rule and omit selected optional request arguments. Review names, defaults, loss and permissions before implementing any resource. The scan measures generation alone.

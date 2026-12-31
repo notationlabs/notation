@@ -1,6 +1,6 @@
 # Recovery
 
-When a stateful deploy or destroy stops partway, run the same command again. Notation keeps resource records and the deployment hold in the [configured store](./state.md), so the new run skips finished resources, takes over interrupted creates, and waits for a crashed run's hold to expire. This page also covers forced replacements and credentials that Notation can't obtain again.
+When a stateful deploy or destroy stops partway, run the same command again. Notation keeps resource records and the deployment hold in the [configured store](./state.md), so the new run skips finished resources, checks interrupted creates, and waits for a crashed run's hold to expire. This page also covers forced replacements and credentials that Notation can't obtain again.
 
 ## Re-running an interrupted run
 
@@ -15,7 +15,7 @@ The new run reads the saved resource records. You can also [switch engines](./mo
 | What the old run left | What the new run does |
 | :--- | :--- |
 | Resources that finished | Reads their state records and skips them when they match the code |
-| A create that was in progress | Reads the saved physical name and takes over the live resource (see [Unfinished creates](#unfinished-creates)) |
+| A create that was in progress | Checks whether it can recover the live resource (see [Unfinished creates](#unfinished-creates)) |
 | An interrupted update | Rechecks the fields sent to the provider and keeps both possible sets of dependencies until the outcome is known |
 | An interrupted delete | Checks whether the instance still exists before reusing its outputs, if the provider supports reads |
 | Credentials | Reloads credential sources, and rotates rotatable credentials if a consumer needs them, because plaintext secrets are only kept in memory |
@@ -28,7 +28,9 @@ A run that failed with an error is re-run the same way, after you fix the cause.
 Before Notation sends a `create` call, it saves a `creating` record with the params and any generated physical name. If the run stops before it records what the provider made, the next run starts from that record:
 
 1. `notation plan` flags the unfinished create for inspection.
-2. `notation deploy` looks for the resource that the earlier create may have made. If it finds one, it takes that resource over into state; if not, it creates the resource.
+2. `notation deploy` tries to recover the earlier create. Most resources can take over an instance they find by name. Some require confirmation that Notation created it.
+
+**If the resource requires a confirmed create**, a matching name alone cannot establish ownership. Deploy refuses to take over an existing instance and destroy refuses to delete it. Check the provider's records before retrying. Remove the instance only if you can confirm that this deployment created it and that deletion is safe. Once it is gone, rerun deploy or destroy.
 
 How deploy looks depends on where the resource's key comes from:
 
