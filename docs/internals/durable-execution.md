@@ -446,6 +446,7 @@ Scoped operation steps execute inside the enclosing resource, cycle, or sweep sc
 | `*:taken-over:*` | Post-takeover decision and reconciliation |
 | `*:remote:attempt:<n>` | Single read, update, or delete attempt |
 | `*:remote:retry-delay:<n>` | Durable sleep between pending attempts |
+| `*:delete:check-unconfirmed` | Checks for absence before removing an unfinished record when `requireCreateResult` prevents adoption by name |
 | `*:delete:find` | Find lookup when deleting a `"creating"` record |
 | `*:delete:read:*` | Read after a provider explicitly refused a delete |
 | `*:dependents` | State scan for `deleteTakesDependents` |

@@ -6,7 +6,7 @@ import { format } from "prettier";
 import { describe, expect, it } from "vitest";
 import { draftFile } from "../src/write.ts";
 
-// Drafts the installed blueprints that a resource follows and those that
+// Drafts the installed blueprints that a hand-written resource follows and those that
 // `refused` and `typeErrors` list, as the CLI drafts them, and pins what each
 // drafts to or why it is refused. The packages install blueprints of many
 // other services, which join when a resource follows them. A draft is
@@ -180,6 +180,14 @@ function followed(): string[] {
   return fs
     .globSync("*/src/resources/**/*.ts", { cwd: packages })
     .flatMap((file) => {
+      // generate.test.ts checks the final module against its decisions.
+      if (
+        fs.existsSync(
+          path.join(packages, file.replace(/\.ts$/, ".resource.json")),
+        )
+      ) {
+        return [];
+      }
       const source = fs.readFileSync(path.join(packages, file), "utf8");
       // Joins the lines of a comment, because a line can end inside the phrase.
       const text = source.replace(/\n\s*(\/\/|\*) ?/g, " ");

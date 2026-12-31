@@ -23,7 +23,7 @@ describe("recoverable creates", () => {
    * `ResourceAlreadyExistsError`. `hiddenReads` makes that many reads report
    * the resource as not found, as a provider whose reads lag behind does.
    */
-  function defineNamed(type: ResourceType) {
+  function defineNamed(type: ResourceType, requireCreateResult?: true) {
     const remote = new Map<string, NamedRemote>();
     const calls: string[] = [];
     const control: {
@@ -36,7 +36,12 @@ describe("recoverable creates", () => {
       /** The params that read does not return. */
       unread?: string[];
     } = {};
-    const Named = resource({ type, deletes: false, provider: "test" })
+    const Named = resource({
+      type,
+      deletes: false,
+      provider: "test",
+      requireCreateResult,
+    })
       // Cast, as a resource without API types accepts no named key.
       .defineSchema({
         name: {
@@ -255,6 +260,35 @@ describe("recoverable creates", () => {
       });
     return { Refused, read };
   }
+
+  it("does not adopt or destroy an unconfirmed named resource", async () => {
+    const { Named, remote, calls, control } = defineNamed(
+      "test/durable/unconfirmed",
+      true,
+    );
+    const runtime = createRuntime(
+      [new Named("role", { config: { name: "app", path: "/" } as any })],
+      "unconfirmed",
+    );
+    try {
+      control.loseReply = true;
+      await expect(runtime.run("first")).rejects.toThrow("lost reply");
+      await expect(runtime.run("second")).rejects.toThrow("already exists");
+      expect(await runtime.state.get("role")).toMatchObject({
+        lastOperation: "creating",
+      });
+      await expect(runtime.destroy("destroy")).rejects.toThrow(
+        "Cannot confirm",
+      );
+      expect(calls).toEqual(["create:app", "create:app"]);
+      expect(remote.size).toBe(1);
+      remote.clear();
+      await runtime.destroy("retry");
+      expect(await runtime.state.get("role")).toBeUndefined();
+    } finally {
+      runtime.close();
+    }
+  });
 
   it("guards provider requests during lookup after a lost create reply", async () => {
     const { Named, control } = defineNamed("test/durable/lookup-hold");

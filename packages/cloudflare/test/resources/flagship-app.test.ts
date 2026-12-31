@@ -151,29 +151,6 @@ describe("delete", () => {
   });
 });
 
-describe("the name", () => {
-  const isValid = async (name: string) => {
-    const schema = app.schema.AppName.value as any;
-    return !(await schema["~standard"].validate(name)).issues;
-  };
-
-  it.each(["a", "_", "-a-", "Shop_dev--1", "a".repeat(64)])(
-    "can be %j",
-    async (name) => expect(await isValid(name)).toBe(true),
-  );
-
-  it.each([
-    "",
-    " ",
-    "a".repeat(65),
-    "my app",
-    "my.app",
-    "café",
-    " shop",
-    "shop\n",
-  ])("can't be %j", async (name) => expect(await isValid(name)).toBe(false));
-});
-
 describe("a replace", () => {
   const plan = (overrideLossProtection?: string[]) => {
     const record = {

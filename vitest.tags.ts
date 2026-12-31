@@ -6,6 +6,10 @@ export const tagOptions = {
   strictTags: true,
   tags: [
     {
+      name: "lifecycle",
+      description: "The shared resource deployment test.",
+    },
+    {
       name: "slow",
       description:
         "Takes minutes. Only `pok test slow` and `pok test slow e2e` run it.",

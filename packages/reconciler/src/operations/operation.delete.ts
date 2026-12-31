@@ -116,6 +116,24 @@ async function* findCreatedResource(
   step: StepRunner,
   { resource, recordedParams }: DeleteResourceParams,
 ): AsyncGenerator<unknown, "not-created" | "key-unknown" | undefined, unknown> {
+  if (resource.requireCreateResult) {
+    // A creating record proves only that we intended to use this name.
+    if (resource.read) {
+      const absent = yield* step.run("delete:check-unconfirmed", async () => {
+        try {
+          await resource.read!(resource.key, undefined, recordedParams);
+          return false;
+        } catch (error) {
+          if (ResourceNotFoundError.is(error)) return true;
+          throw error;
+        }
+      });
+      if (absent) return "not-created";
+    }
+    throw new Error(
+      `Cannot confirm that deploy created ${resource.id}. Check ownership before removing it.`,
+    );
+  }
   if (resource.find) {
     const key = yield* step.run("delete:find", () =>
       findResourceKey(resource, recordedParams),
