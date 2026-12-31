@@ -387,9 +387,11 @@ export const Table = tableSchema.defineOperations({
       ["TimeToLiveSpecification", "PointInTimeRecoverySpecification"] as const
     ).filter((name) => params[name] !== undefined);
     try {
-      await settle(() => nextChange({ names, params, previous: {} }), context, {
-        created: true,
-      });
+      await settle(
+        (sent) => nextChange({ names, params, previous: {}, sent }),
+        context,
+        { created: true },
+      );
     } catch (error) {
       if (ResourceOperationPendingError.is(error)) throw error;
       throw mapToCreatedError(
@@ -455,11 +457,12 @@ export const Table = tableSchema.defineOperations({
   update: async ({ TableName }, patch, params, state, context) => {
     const names = Object.keys(patch) as (keyof TableUpdateParams)[];
     await settle(
-      () =>
+      (sent) =>
         nextChange({
           names,
           params: { ...params, TableName },
           previous: state,
+          sent,
         }),
       context,
     );
@@ -623,7 +626,10 @@ function toEncryption(
     : { Enabled: true, KMSMasterKeyId: SSEDescription.KMSMasterKeyArn };
 }
 
-/** Leaves out the recovery period when config doesn't set one. */
+/**
+ * Leaves out the recovery period when config doesn't set one, so that a period
+ * that was changed outside Notation isn't drift.
+ */
 function toRecovery(
   live: Awaited<ReturnType<typeof readPointInTimeRecovery>>,
   wanted: TableParams["PointInTimeRecoverySpecification"],

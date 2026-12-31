@@ -89,6 +89,8 @@ Notation manages an optional setting from the first deploy that sets it:
 
 **Point-in-time recovery is an exception.** Turning it off loses the history that you can restore from, so deploy refuses to remove the parameter while recovery is on. Set `{ PointInTimeRecoveryEnabled: false }` to turn it off.
 
+If you leave out `RecoveryPeriodInDays`, a deploy that sets or changes this parameter uses 35 days. Notation then doesn't report a period that someone changes outside Notation as drift.
+
 DynamoDB takes one kind of change at a time. Deploy sends the changes one after another, and waits for each. If deploy stops partway, the next deploy reads the table and continues.
 
 ## Expire items
@@ -122,6 +124,7 @@ GlobalSecondaryIndexes: [
 - **A new index takes minutes**, even on an empty table, and longer on a large one. Deploy makes one index at a time and waits up to about 30 minutes for all changes to the table. If deploy gives up, DynamoDB keeps building, and the next deploy continues.
 - **A change to the keys or projection of an index rebuilds it.** Deploy deletes the index before it makes the new one, so queries fail in between. To avoid that, deploy a second index with another name, move your queries to it, and then remove the first index.
 - **An index that is missing from the list is deleted**, once Notation manages the list. When you first set `GlobalSecondaryIndexes`, deploy fails if the table has an index that isn't in it. Add that index to your code, or delete it yourself.
+- **An index can stay behind if you give up on the first deploy that sets the list.** If that deploy stops after it made an index and you then remove `GlobalSecondaryIndexes` from your code, deploy leaves the index in place, because it can't confirm who made it. Delete the index yourself.
 
 `LocalSecondaryIndexes` share the table's partition key and can only be set when the table is created.
 
@@ -148,6 +151,10 @@ DynamoDB always encrypts tables. `SSESpecification` chooses the key:
 **Keep the old key enabled until the deploy that changes it has finished.** If the table's key is disabled or deleted, the table can't be used.
 
 Without `KMSMasterKeyId`, Notation can't tell which KMS key the table uses. It then doesn't report a change to another KMS key as drift.
+
+When you change your code to `{ Enabled: true }`, the table can have a KMS key that Notation doesn't know. An update that stopped may have set it, or someone outside Notation. Deploy then switches the table to the key that AWS owns first, and then to the AWS managed key. If deploy stops in between, the next deploy continues.
+
+**DynamoDB allows four changes of the key in 24 hours**, and the switch through the key that AWS owns uses two of them. If deploy reaches the limit, deploy again later.
 
 ## Tables that already exist
 
