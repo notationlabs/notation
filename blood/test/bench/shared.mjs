@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,6 +12,7 @@ import { performance } from "node:perf_hooks";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { FakeCloud } from "../helpers/cloud.ts";
+import { copySdk, lockPackages } from "../helpers/sdk.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
@@ -484,30 +485,12 @@ async function main() {
   try {
     const appDir = join(dir, "app");
     await mkdir(join(appDir, "src"), { recursive: true });
-    await cp(join(ROOT, "blood/packages/notation"), join(appDir, "sdk"), {
-      recursive: true,
-      filter: (src) => !src.endsWith("_tests.blood"),
-    });
-    await writeFile(
-      join(appDir, "sdk/package.blood"),
-      `Package {
-    name: "notation"
-    deps: [
-        Dep { name: "blueprints", caps: [] },
-        Dep { name: "regex", source: .Blood, caps: [] },
-    ]
-}
-`,
-    );
-    await cp(
-      join(ROOT, "blood/packages/blueprints"),
-      join(appDir, "blueprints"),
-      { recursive: true },
-    );
+    await copySdk(appDir);
     const sources = appSources();
     await writeFile(join(appDir, "workspace.blood"), sources.workspace);
     await writeFile(join(appDir, "package.blood"), sources.pkg);
     await writeFile(join(appDir, "src/main.blood"), sources.main);
+    lockPackages(appDir);
     await writeFile(join(appDir, "worker.mjs"), sources.worker);
 
     const binDir = join(dir, ".bench-bin");
