@@ -244,7 +244,7 @@ test "a tunnel takes its secret from a credential, in every write" {
                     let record = State.record("cloudflare:tunnel:edge")? ?? fail EngineError { message: "no tunnel" }
                     assert record.params.get_cloned("TunnelName") == .Some(.Str("renamed"))
                     assert !std.json.encode(State.records()?).contains("hunter2")
-                    // The secret didn't change, but the update has to send it.
+                    // An update sends the secret even if it hasn't changed.
                     let sent = for_write(record.instance(), record.params)?
                     assert sent.text("TunnelSecret") == "hunter2"
                     let nested = record.instance()

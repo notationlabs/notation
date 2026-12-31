@@ -27,7 +27,7 @@ pub struct TunnelVirtualNetwork {
 /// Isolates private IP routing within an account so that the same CIDR can be used
 /// in separate networks.
 ///
-/// Deleting it deletes its virtual network ID.
+/// A delete loses its virtual network ID.
 pub fn tunnel_virtual_network(options: TunnelVirtualNetworkOptions) -> TunnelVirtualNetwork needs { Infra } {
     let id = notation.resource_id("cloudflare.tunnel_virtual_network", options.id)
     let params: Map<str, std.json.Value> = Map.new()

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// The generated SDK in blood/packages/blueprints has no version.
+// Leaves out blood/packages/blueprints, because its generated manifest has no
+// version.
 const MANIFEST =
   /^blood\/packages\/(?:(?!blueprints\/)[^/]+\/package|cli\/version)\.blood$/;
 const MANIFEST_VERSION = /^( {4}version: "|const VERSION: str = ")[^"]*(?=")/m;

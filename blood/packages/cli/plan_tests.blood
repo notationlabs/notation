@@ -14,7 +14,7 @@ test "a requested replace that keeps the key deletes first, and one that changes
     assert compare(kind, record, moved, true).order == .Some(.CreateFirst)
 }
 
-/// Why deploy refuses to change `field` of a tunnel, or empty text.
+/// Returns the message if deploy refuses to change `field` of a tunnel, or else empty text.
 priv fn tunnel_refusal(field: str, value: str, options: DeployOptions) -> str {
     let kind = kind_of("cloudflare/tunnels/Tunnel", Map.new()) ?? return "no such type"
     let params = one_param("AccountId", .Str("a"))
@@ -35,7 +35,7 @@ test "a generated resource refuses the replacements that its decisions refuse" {
         replace: [ReplaceTarget { id: "tunnel", hash: .None }], override_loss_protection: ["tunnel"],
     }
     assert tunnel_refusal("TunnelName", "t2", DeployOptions {}) == ""
-    // The default that the first deploy left out isn't a change.
+    // The first deploy left out `ConfigSrc`, so adding its default isn't a change.
     assert tunnel_refusal("ConfigSrc", "local", DeployOptions {}) == ""
     let loss = tunnel_refusal("ConfigSrc", "cloudflare", DeployOptions {})
     assert loss.contains("would delete its ID and credentials") && loss.contains("--override-loss-protection tunnel")

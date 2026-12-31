@@ -340,7 +340,7 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   };
 }
 
-/** What the generated TypeScript and Blood resources have in common. */
+/** What the TypeScript and the Blood generator both need to write a resource. */
 export type Plan = {
   blueprint: Blueprint;
   index: FieldIndex;
@@ -353,10 +353,13 @@ export type Plan = {
   params: Param[];
   operations: Operations;
 
-  /** The path in the read's output of each param that a read compares. */
+  /** The path of each param in the read's output, keyed by the param's name. */
   readValues: Map<string, string>;
 
-  /** The path in the create's output of the key that the provider assigns. */
+  /**
+   * The path in the create's output of the key that the provider assigns.
+   * Undefined if the app chooses the whole key.
+   */
   assignedKey?: string;
 };
 
@@ -1757,7 +1760,7 @@ function resourceModule(
   return { code: `${code.join("\n\n")}\n`, omitted };
 }
 
-/** Why deploy refuses to replace the resource, if it does. */
+/** Returns why deploy refuses to replace the resource, or undefined if it doesn't. */
 export function replacementRejection(name: string, spec: Decisions) {
   return (
     spec.rejectReplacement ??
@@ -1921,8 +1924,8 @@ function schemaItems(
   return { items, todos: emitter.report, usesValues: emitter.usesValues };
 }
 
-// The decided default is what a user of the resource gets, whatever the
-// blueprint says about an unset field. A required field has no default.
+// Returns the field with the default to document. The default in the decisions
+// replaces the blueprint's `readWhenNeverSet`. A required field has no default.
 function documented({ field, required }: Param, unset: unknown): Field {
   if (required) return { ...field, readWhenNeverSet: undefined };
   if (unset === undefined) return field;
@@ -2431,8 +2434,8 @@ function requestBuilders(
 }
 
 /**
- * The default to report when the read returns null for a param that was never
- * set. Without it, a plan shows a change from null to the default.
+ * Returns the default to use when the provider reads an unset param as null.
+ * Otherwise, every plan would show a change from null to the default.
  */
 export function valueOfNull(param: Param, spec: Decisions) {
   const value = spec.fields[param.path]?.default;

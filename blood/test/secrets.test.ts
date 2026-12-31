@@ -62,7 +62,7 @@ test("the compiler refuses to print or encode a secret", async () => {
     await cp(join(packages, "blueprints"), join(dir, "blueprints"), {
       recursive: true,
     });
-    // Leaves out the tests and the package that only they need.
+    // Leaves out the tests, and `verify`, which only the tests need.
     await cp(join(packages, "notation"), join(dir, "notation"), {
       recursive: true,
       filter: (file) => !file.endsWith("_tests.blood"),

@@ -33,7 +33,7 @@ pub struct Tunnel {
 /// Connects an origin to Cloudflare through cloudflared. Cloudflare supports
 /// locally and remotely managed tunnels.
 ///
-/// Deleting it deletes its tunnel ID and credentials.
+/// A delete loses its tunnel ID and credentials.
 pub fn tunnel(options: TunnelOptions) -> Tunnel needs { Infra } {
     let id = notation.resource_id("cloudflare.tunnel", options.id)
     let params: Map<str, std.json.Value> = Map.new()

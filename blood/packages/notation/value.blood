@@ -19,7 +19,8 @@ pub fn output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone() } }
 }
 
-/// The ID of another resource, which this deployment may or may not have.
+/// The ID of another resource. Use `.Output` for a resource that the app declares,
+/// and `.Id` for any other resource.
 pub enum Reference {
     Id(str)
     Output(Output)

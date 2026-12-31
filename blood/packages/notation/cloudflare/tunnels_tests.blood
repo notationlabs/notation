@@ -1,7 +1,7 @@
 namespace notation.cloudflare
 
-/// Declares a route to a hostname and a route to a network. Returns the
-/// manifest, and the problems that the plan shows.
+/// Declares a route for a hostname and a route for a network. Returns the
+/// manifest, and the errors that the app prints.
 priv fn declared_routes(hostname: str, network: str) -> (Option<notation.Manifest>, str) needs {
     std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Env, Provider
 } {
@@ -46,8 +46,9 @@ test "a route refuses what the pattern in its decisions refuses" {
             for name in ["db.internal", "a", "_x.example.com", "1.2.3.4.5"] {
                 assert declared_routes(name, "fd00::/8").1.is_empty()
             }
-            // JavaScript's `$` doesn't match before a last line break, and its
-            // `\d` matches only ASCII digits.
+            // The decisions have JavaScript patterns. In JavaScript, `$` doesn't
+            // match before a line break at the end, and `\d` matches only ASCII
+            // digits.
             for name in ["1.2.3.4", "*.example.com", "Example.com", "a..b", "a-", "", "a\n", "٣.example.com"] {
                 assert declared_routes(name, "10.0.0.0/8").1.contains("isn't a valid hostname")
             }

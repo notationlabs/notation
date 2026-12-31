@@ -24,7 +24,7 @@ function readDecisions(file: string) {
   return decisions.parse(JSON.parse(readFileSync(file, "utf8")));
 }
 
-/** Reads a decisions file and generates its resource. Writes nothing. */
+/** Generates the resource of a decisions file, without writing any files. */
 function load(repo: string, file: string, spec = readDecisions(file)) {
   const [provider, service, name] = spec.blueprint.split("/");
   const packageDir = join(repo, "packages", provider!);
@@ -39,9 +39,10 @@ function load(repo: string, file: string, spec = readDecisions(file)) {
 }
 
 /**
- * The code of every generated Blood file, by its path in the repo: the
- * resources, the registry that finds them, and an SDK with only the calls that
- * they make. All of them share the SDK, so they are generated together.
+ * Returns the code of every generated Blood file, keyed by its path in the repo.
+ * The files are the resources, the registry that finds them, and an SDK with
+ * only the calls that the resources make. The resources share the SDK, so they
+ * are generated together.
  */
 function bloodFiles(repo: string): Map<string, string> {
   const loaded = globSync(decisionFiles, { cwd: repo })
@@ -59,7 +60,8 @@ function bloodFiles(repo: string): Map<string, string> {
   for (const { spec, serviceDir, result } of loaded) {
     const service = spec.blueprint.split("/").slice(0, 2).join("/");
     (calls[service] ??= []).push(...callsOf(result.plan));
-    // One blueprint can list an error of another blueprint's call.
+    // Loads all the blueprints of the service, because a blueprint can list an
+    // error of a call that is in another blueprint.
     for (const name of globSync("*.json", { cwd: serviceDir }).sort()) {
       const blueprint = loadBlueprint(join(serviceDir, name));
       blueprints.set(blueprint.id, blueprint);
@@ -89,9 +91,9 @@ function bloodFiles(repo: string): Map<string, string> {
 }
 
 /**
- * Finds the generated Blood files that aren't up to date. Returns a function
- * that writes and removes them, and that returns their paths. With `check`,
- * throws when there are any.
+ * Finds the generated Blood files that are out of date. With `check`, throws if
+ * there are any. Otherwise, returns a function that updates or removes these
+ * files and returns their paths.
  */
 export function generateBlood(repo: string, check: boolean) {
   const files = bloodFiles(repo);
@@ -129,12 +131,13 @@ export function generateBlood(repo: string, check: boolean) {
 }
 
 /**
- * Generates the resource of a decisions file, and every Blood file, because
- * the Blood resources share an SDK. With `check`, throws when a file is out of
- * date.
+ * Generates the TypeScript resource of a decisions file, and the Blood files of
+ * all resources, because these share an SDK. With `check`, writes no files and
+ * throws if one is out of date.
  */
 export async function generateFile(repo: string, file: string, check: boolean) {
-  // Throws before the TypeScript is written if the Blood can't be.
+  // Runs before the TypeScript is written, so that an error in the Blood leaves
+  // every file as it was.
   const writeBlood = generateBlood(repo, check);
   const result = await generateTypescript(repo, file, check);
   return { ...result, blood: writeBlood() };

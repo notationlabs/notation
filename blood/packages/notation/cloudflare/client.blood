@@ -187,13 +187,14 @@ priv fn can_try_later(call: Call, status: u64, code: str) -> bool {
 
 const TRIES: u64 = 30
 
-/// Whether the answer says that the call succeeded.
+/// Whether the call succeeded. Cloudflare can report an error with HTTP 200, so
+/// this also checks `success` in the body.
 priv fn succeeded(answer: Answer, json: std.json.Value) -> bool {
     answer.status >= 200 && answer.status < 300 && notation.at(json, "success").as_bool() != .Some(false)
 }
 
-/// Waits if Cloudflare says that the failed call can succeed later. Returns
-/// false at once if it doesn't.
+/// Waits if Cloudflare says that the failed call can succeed later, and then
+/// returns true. Otherwise, returns false without waiting.
 priv fn waited(call: Call, answer: Answer, json: std.json.Value) -> bool needs { Client } {
     let (code, _) = error_of(json, answer.status)
     if answer.status != 429 && rate_limit(json).is_none() && !can_try_later(call, answer.status, code) {

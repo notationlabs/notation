@@ -16,11 +16,14 @@ import {
   type Plan,
 } from "./draft.ts";
 
-/** The functions of a service in the Blood SDK, by the name of their call. */
+/**
+ * The functions of a service in the Blood SDK, keyed by the name of their call,
+ * such as `GET /accounts/{account_id}/cfd_tunnel/{tunnel_id}`.
+ */
 export type SdkFunctions = Map<string, BloodFunction>;
 
 export type BloodResource = {
-  /** The path of each file in the Blood package `notation`, with its code. */
+  /** The code of each file, keyed by its path in the Blood package `notation`. */
   files: Map<string, string>;
 
   /** The namespace of the resource's operations, such as `tunnel_route`. */
@@ -34,7 +37,10 @@ export type BloodResource = {
 const NAMESPACE = "notation.cloudflare";
 const MAP = "Map<str, std.json.Value>";
 
-/** The Blood and JSON types of an input, by its type in the blueprint. */
+/**
+ * The Blood type of an input, and the method of `std.json.Value` that reads it,
+ * keyed by the input's type in the blueprint.
+ */
 const SCALARS: Record<string, { type: string; as: string }> = {
   string: { type: "str", as: "as_str" },
   enum: { type: "str", as: "as_str" },
@@ -46,20 +52,23 @@ const SCALARS: Record<string, { type: string; as: string }> = {
   boolean: { type: "bool", as: "as_bool" },
 };
 
-// The keywords that the Blood SDK also avoids.
+// The same list as in @notation/blueprints-blood, which doesn't export it.
 const KEYWORDS = new Set(
   "match mut move priv fn struct enum let if else for while loop break continue return provide const test namespace region recur requires ensures self true false try".split(
     " ",
   ),
 );
 
-/** A name in Blood, such as `virtual_network_id`. A keyword ends with `_`. */
+/**
+ * Returns the name in Blood's style, such as `virtual_network_id`. Adds `_` to
+ * a name that is a keyword.
+ */
 export function snake(name: string): string {
   const words = kebab(name).replace(/-/g, "_");
   return KEYWORDS.has(words) ? `${words}_` : words;
 }
 
-/** Writes text as a Blood string. */
+/** Returns the text as a Blood string literal. */
 export function text(value: string): string {
   return JSON.stringify(value).replace(/\$/g, "$$$$");
 }
@@ -68,7 +77,7 @@ function value(json: unknown): string {
   return typeof json === "string" ? text(json) : JSON.stringify(json);
 }
 
-/** The calls that the resource makes, by the name in its blueprint. */
+/** Returns the names of the calls that the resource makes. */
 export function callsOf(plan: Plan): string[] {
   return Object.values(plan.operations).flatMap((operation) =>
     operation ? [operation.call.name] : [],
@@ -76,9 +85,9 @@ export function callsOf(plan: Plan): string[] {
 }
 
 /**
- * Writes the Blood resource of the plan: the function that declares it in an
- * app, and the operations that deploy calls. Throws when it needs something
- * that the generator can't write in Blood yet.
+ * Generates the function that declares the resource in an app, and the
+ * operations that deploy calls. Throws if the resource needs something that the
+ * generator can't write in Blood yet.
  */
 export function bloodResource(plan: Plan, sdk: SdkFunctions): BloodResource {
   const { blueprint, name } = plan;
@@ -168,10 +177,11 @@ function sentence(words: string): string {
   return /[.!?]$/.test(start) ? start : `${start}.`;
 }
 
-/** The name of an input in the options, such as `virtual_network_id`. */
+/** Returns the name of an input in the options, such as `virtual_network_id`. */
 function optionName(plan: Plan, param: Param): string {
   const chosen = plan.spec.fields[param.path]?.name;
-  // `id` is the resource's ID in the app.
+  // The options already use `id` for the resource's ID in the app, so a field
+  // with that name gets the name of its param.
   const own = chosen ?? (param.path === "id" ? param.name : param.path);
   return snake(own);
 }
@@ -225,13 +235,13 @@ function optionType(plan: Plan, param: Param): string {
   return SCALARS[field.type]!.type;
 }
 
-/** The function, options and handle that an app uses. */
+/** Writes the function, the options and the handle that an app uses. */
 function declaration(plan: Plan, type: string): string {
   const { name, spec, blueprint } = plan;
   const inputs = plan.params.filter(
     (param) => param.propertyType === "param" && !isAccount(param),
   );
-  // Fields without a default come first, as in the hand-written options.
+  // Required options come first, as in the hand-written resources.
   const ordered = [
     ...inputs.filter((param) => param.required),
     ...inputs.filter((param) => !param.required),
@@ -320,7 +330,7 @@ function declaration(plan: Plan, type: string): string {
     "}\n",
     ...docs([
       blueprint.summary,
-      spec.deletes ? `Deleting it deletes its ${spec.deletes}.` : undefined,
+      spec.deletes ? `A delete loses its ${spec.deletes}.` : undefined,
     ]),
     `pub fn ${module}(options: ${name}Options) -> ${name} needs { Infra } {`,
     `    let id = notation.resource_id("cloudflare.${module}", options.id)`,
@@ -350,7 +360,7 @@ function list(params: Param[]): string {
   return `[${params.map((param) => text(param.name)).join(", ")}]`;
 }
 
-/** What the engine has to know about the resource's type. */
+/** Writes the function that returns the resource's `notation.Kind`. */
 function kind(plan: Plan): string {
   const { spec, params, name } = plan;
   const inputs = params.filter((param) => param.propertyType === "param");
@@ -440,8 +450,9 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
   };
   const secondary = plan.params.filter((param) => param.role);
 
-  // A blueprint may not list a call's error for a missing resource. A 404 that
-  // matches no other error of the blueprint is that error then.
+  // Some blueprints don't list the error that a call gives for a missing
+  // resource. For such a call, a 404 that matches none of the listed errors
+  // means that the resource is missing. The TypeScript resource does the same.
   const unlisted404 = "error.matched.is_none() && error.status == .Some(404)";
   const lists404 = (operation: DraftOperation) =>
     handlesNotFound(plan, operation);
@@ -538,7 +549,7 @@ function functionOf(sdk: SdkFunctions, { call }: DraftOperation) {
   return found;
 }
 
-/** The input of a call, with the params and the key of the instance `i`. */
+/** Writes the input of a call, from the params and the key of the instance `i`. */
 function input(plan: Plan, operation: DraftOperation, sdk: SdkFunctions) {
   const { lifecycle } = operation;
   const members = functionOf(sdk, operation).input?.members;
@@ -564,7 +575,10 @@ function input(plan: Plan, operation: DraftOperation, sdk: SdkFunctions) {
   return `.{\n${fields.join("\n")}\n    }`;
 }
 
-/** Whether the TypeScript resource sends the param in the operation too. */
+/**
+ * Returns the param's path if the operation sends the param. The TypeScript
+ * resource sends the same params.
+ */
 function sentParam(param: Param, lifecycle: Lifecycle): string | undefined {
   if (lifecycle === "create") {
     return param.propertyType === "param" ? param.path : undefined;
@@ -612,7 +626,10 @@ function rawText(pattern: string): string {
   return pattern.includes('"') ? `r#"${pattern}"#` : `r"${pattern}"`;
 }
 
-/** What `\d` and `\w` match in JavaScript. A `-` can follow either in a class. */
+/**
+ * What `\d` and `\w` match in JavaScript. Each value ends with a range, so that
+ * a `-` after it in a character class is an ordinary character.
+ */
 const RANGES: Record<string, string> = { d: "0-9", w: "_A-Za-z0-9" };
 
 /**
@@ -652,7 +669,10 @@ export function portablePattern(pattern: string): string {
   );
 }
 
-/** The functions that find the operations of each generated resource. */
+/**
+ * Writes the functions that find a generated resource by its type and run its
+ * operations.
+ */
 export function bloodRegistry(resources: BloodResource[]): string {
   const sorted = [...resources].sort((a, b) => (a.type < b.type ? -1 : 1));
   const match = (
@@ -684,7 +704,7 @@ ${match(
 }`;
   return [
     `namespace ${NAMESPACE}.generated\n`,
-    "// Finds the operations of a generated resource by its type.\n",
+    "// Finds a generated resource by its type, and runs its operations.\n",
     `pub fn kind_of(kind: str) -> Option<notation.Kind> {
 ${match(
   "kind",

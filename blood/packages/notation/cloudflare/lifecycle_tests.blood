@@ -859,7 +859,8 @@ test "R2 bucket lock answers" {
     ])
 }
 
-/// The blueprints of the generated resources also know an error by its message.
+/// An error with a message. The generated resources match an error by its message
+/// too, and not only by its status and code.
 priv fn said(route: str, status: u64, code: u64, message: str) -> Route {
     Route { route: route.clone(), status, body: "{\"success\":false,\"errors\":[{\"code\":$code,\"message\":\"$message\"}],\"result\":null}" }
 }
@@ -886,7 +887,8 @@ test "tunnel answers" {
         // A page from a proxy doesn't mean that the tunnel is gone.
         Case { op: .Read, replies: [raw(get, "<html>")], result: "Unknown" },
         Case { op: .Read, replies: [refused(get, 403, 10000)], result: "Refused" },
-        // Cloudflare can answer this for a tunnel that still exists. Deploy reads the tunnel then.
+        // Cloudflare also answers this if the new name is taken, so deploy then
+        // reads the tunnel to check whether it still exists.
         Case { op: .Update, replies: [said(patch, 404, 1002, "Tunnel not found")], result: "NotFound" },
         Case { op: .Delete, replies: [ok(delete, "null")], result: "ok" },
         Case { op: .Delete, replies: [said(delete, 404, 1002, "Tunnel not found")], result: "ok" },
