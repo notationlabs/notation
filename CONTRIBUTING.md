@@ -249,9 +249,10 @@ The accounts need:
   also needs Tag Write, for the tags of R2 buckets, queues and D1 databases,
   Queues Edit and D1 Edit, for queues, for D1 databases and for the check for
   leftovers of both that ends every test file, and Workers R2 Data Catalog
-  Write, Flagship Write and Pipelines Write, for the `R2Catalog`, `FlagshipApp`,
-  `FlagshipFlag` and `PipelinesStream` tests. The account needs a workers.dev subdomain, a
-  Secrets Store and a Zero Trust organization. Only the tests with the tag
+  Write, Flagship Write, Pipelines Write and Turnstile Sites Write, for the
+  `R2Catalog`, `FlagshipApp`, `FlagshipFlag`, `PipelinesStream` and
+  `TurnstileWidget` tests. The account needs a workers.dev subdomain, a Secrets
+  Store and a Zero Trust organization. Only the tests with the tag
   `paid` need the Workers Paid plan.
 - AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
