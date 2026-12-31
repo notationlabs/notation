@@ -1,3 +1,5 @@
+// Checking level: standard
+
 import * as v from "valibot";
 import { matchError, type ErrorEntry } from "@notation/blueprints-core";
 import type {
@@ -188,8 +190,7 @@ const accountTokenSchema = accountToken.defineSchema({
  * and deploy no longer holds it, deploy rolls the token.
  *
  * A create with an `ExpiresOn` in the past fails before it calls Cloudflare,
- * as Cloudflare would make a token that is already expired and that can't
- * be read.
+ * as Cloudflare would make a token that is already expired.
  *
  * A change made in the dashboard to the name, the policies or the IP ranges
  * is seen as drift, and the deploy updates the token back to the config. A
@@ -197,7 +198,7 @@ const accountTokenSchema = accountToken.defineSchema({
  * check the token's status, so a token that is disabled in the dashboard
  * stays disabled.
  *
- * Follows the blueprint `cloudflare/tokens/account-token` at version 2.4.0.
+ * Follows the blueprint `cloudflare/tokens/account-token` at version 2.9.4.
  */
 export const AccountToken = accountTokenSchema.defineOperations({
   // There is no `find`. A token found by its name could be a token that
@@ -217,8 +218,8 @@ export const AccountToken = accountTokenSchema.defineOperations({
     } catch (error) {
       const matched = matchError(error, tokens.createAccountToken);
       // The blueprint says that a call refused with code 1001 may have
-      // applied, as an update can apply in part. A refused create makes no
-      // token.
+      // applied, because of an update that `checkResources` refuses. A refused
+      // create makes no token.
       const known =
         matched?.kind === "invalid input"
           ? { ...matched, callMayHaveApplied: false }
@@ -285,6 +286,7 @@ export const AccountToken = accountTokenSchema.defineOperations({
   // times, which remove them from the token (blueprint 2.3.0, `unsetRequest`
   // of `condition`, `expires_on` and `not_before`).
   update: async (key, _patch, params) => {
+    checkResources(params.Policies);
     try {
       await tokens.updateAccountToken({
         ...keyRequest(key),
@@ -375,8 +377,9 @@ const readCondition = (
 
 /**
  * Throws for an `ExpiresOn` that has passed. Cloudflare creates such a token
- * expired, with a value, and then answers 404 to a read of it (blueprint
- * 2.3.0, `expires_on`), so deploy would record a token that it can't read.
+ * expired, with a value that it refuses. It answers 404 to a read of the token
+ * when the time is years ago, but not when it is a minute ago (blueprint
+ * 2.9.4, `expires_on`).
  * A PUT refuses such a time with a message that says what to do.
  */
 function checkExpiresOn(expiresOn: string | undefined) {
@@ -389,9 +392,10 @@ function checkExpiresOn(expiresOn: string | undefined) {
 
 /**
  * Throws for a policy that maps a resource to an empty map. Cloudflare
- * answers such a create with 500 and `unhandled server error`, and creates
- * no token (blueprint 2.3.0, `policies[].resources`), which doesn't say what
- * to change.
+ * answers such a create with 500 and `unhandled server error`, which doesn't
+ * say what to change. It refuses such an update too, but applies its other
+ * changes, such as a new name, and keeps the old policies (blueprint 2.9.4,
+ * `policies[].resources`).
  */
 function checkResources(policies: AccountTokenPolicy[]) {
   for (const policy of policies) {

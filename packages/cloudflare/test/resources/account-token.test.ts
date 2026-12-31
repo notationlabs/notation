@@ -452,6 +452,26 @@ describe("AccountToken", () => {
     expect(calls).toEqual([]);
   });
 
+  // Cloudflare refuses such an update, but applies its other changes, such as
+  // a new name (blueprint 2.9.4, `policies[].resources`).
+  it("refuses to update a token that maps a resource to an empty map, before it calls Cloudflare", async () => {
+    route({});
+    const changed = {
+      ...params,
+      Name: "shop--prod--deploy",
+      Policies: [
+        policy(["g1"], { "com.cloudflare.api.account.acc": {} } as any),
+      ],
+    };
+
+    await expect(
+      token.update!(key, changed, changed, {} as any),
+    ).rejects.toThrow(
+      `A policy maps the resource "com.cloudflare.api.account.acc" to an empty map.`,
+    );
+    expect(calls).toEqual([]);
+  });
+
   it("fails a create that Cloudflare refuses with its error", async () => {
     route({
       createToken: () => fail(400, 1001, 'invalid CIDR: "192.0.2.1"'),
