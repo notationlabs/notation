@@ -220,6 +220,72 @@ describe("LambdaIamRole config change", () => {
       diff: { updated: { MaxSessionDuration: 3600 } },
     });
   });
+
+  // A role created without a path has the path "/".
+  it.each([
+    ["adds", {}, { Path: "/" }],
+    ["removes", { Path: "/" }, {}],
+  ])('keeps the role when config %s the path "/"', async (_, before, after) => {
+    mockGetRole(getRoleResponse());
+    const node = await planConfigChange(before, after);
+    expect(node).toMatchObject({ decision: "noop" });
+  });
+
+  it("replaces the role when config changes its path", async () => {
+    mockGetRole(getRoleResponse());
+    const node = await planConfigChange({}, { Path: "/orders/" });
+    expect(node).toMatchObject({ replaceFields: [{ name: "Path" }] });
+  });
+});
+
+describe("LambdaIamRole config", () => {
+  const declare = (config: DurableObject) => () =>
+    new LambdaIamRole("role", { config: config as any });
+  const policyArn = "arn:aws:iam::123456789012:policy/";
+
+  it.each([
+    ["Path", "an empty path", ""],
+    ["Path", "a path without a leading slash", "orders/"],
+    ["Path", "a path without a trailing slash", "/orders"],
+    ["Path", "a path with a space", "/or ders/"],
+    ["Path", "a path with a character that IAM refuses", "/or:ders/"],
+    ["Path", "a path of 513 characters", `/${"a".repeat(511)}/`],
+    ["Description", "a description of 1,001 characters", "a".repeat(1001)],
+    ["Description", "a description with an emoji", "orders \u{1F600}"],
+    ["Description", "a description with U+0080", "orders \u0080"],
+    ["MaxSessionDuration", "3599 seconds", 3599],
+    ["MaxSessionDuration", "43201 seconds", 43201],
+    ["MaxSessionDuration", "a fraction of a second", 3600.5],
+    ["PermissionsBoundary", "a boundary that isn't an ARN", "boundary"],
+    [
+      "PermissionsBoundary",
+      "the ARN of a role as the boundary",
+      "arn:aws:iam::123456789012:role/boundary",
+    ],
+    [
+      "PermissionsBoundary",
+      "a boundary of 2,049 characters",
+      policyArn.padEnd(2049, "a"),
+    ],
+  ])("refuses as %s %s when it is declared", (field, _, value) => {
+    expect(declare({ [field]: value })).toThrow(`Invalid ${field}`);
+  });
+
+  it.each([
+    ["Path", "/"],
+    ["Path", "/Team1/a+b,c-d.e=f@g_h/"],
+    ["Path", `/${"a".repeat(510)}/`],
+    ["Description", ""],
+    ["Description", "a".repeat(1000)],
+    ["Description", "tab\tline\r\n\u00A1 \u00FF"],
+    ["MaxSessionDuration", 3600],
+    ["MaxSessionDuration", 43200],
+    ["PermissionsBoundary", null],
+    ["PermissionsBoundary", "arn:aws:iam::aws:policy/ReadOnlyAccess"],
+    ["PermissionsBoundary", policyArn.padEnd(2048, "a")],
+  ])("accepts as %s %j", (field, value) => {
+    expect(declare({ [field]: value })).not.toThrow();
+  });
 });
 
 describe("LambdaIamRole create", () => {

@@ -8,7 +8,10 @@ import {
   LambdaRolePolicy,
   type PolicyStatement,
 } from "src/resources/lambda/lambda-role-policy";
-import { LambdaIamRole } from "src/resources/lambda/lambda-role";
+import {
+  LambdaIamRole,
+  type LambdaIamRoleInstance,
+} from "src/resources/lambda/lambda-role";
 import { awsSession } from "../aws-session";
 
 const orders: PolicyStatement = {
@@ -97,6 +100,118 @@ describe("LambdaRolePolicy document", () => {
     );
     expect(put).not.toHaveBeenCalled();
   });
+
+  const role = new LambdaIamRole("app-role");
+  const declare = (config: object) => () =>
+    new LambdaRolePolicy("app-role-policy", {
+      config: { RoleName: "app-role", ...config } as any,
+      dependencies: { role },
+    });
+  const withStatement = (statement: object) => ({
+    PolicyDocument: { Statement: [{ ...orders, ...statement }] },
+  });
+  // The document as JSON, without the characters of `Id`.
+  const emptyLength = JSON.stringify({ Id: "", Statement: [orders] }).length;
+  const ofLength = (length: number) => ({
+    PolicyDocument: {
+      Id: "a".repeat(length - emptyLength),
+      Statement: [orders],
+    },
+  });
+
+  it.each([
+    ["an empty name", "PolicyName", { PolicyName: "" }],
+    ["a name with a space", "PolicyName", { PolicyName: "a b" }],
+    ["a name with a slash", "PolicyName", { PolicyName: "a/b" }],
+    ["a name of 129 characters", "PolicyName", { PolicyName: "a".repeat(129) }],
+    [
+      "a statement with a principal",
+      "PolicyDocument",
+      withStatement({ Principal: "*" }),
+    ],
+    [
+      "a Sid with a character other than a letter or digit",
+      "PolicyDocument",
+      withStatement({ Sid: "read-orders" }),
+    ],
+    [
+      "a statement with a character above U+00FF",
+      "PolicyDocument",
+      withStatement({ Resource: "arn:aws:s3:::\u20AC" }),
+    ],
+    [
+      "an Id with a character above U+00FF",
+      "PolicyDocument",
+      { PolicyDocument: { Id: "\u0100", Statement: [orders] } },
+    ],
+    ["a document of 10,241 characters", "PolicyDocument", ofLength(10_241)],
+  ])("refuses %s when it is declared", (_, field, config) => {
+    expect(declare(config)).toThrow(`Invalid ${field}`);
+  });
+
+  it.each([
+    ["every kind of character in a name", { PolicyName: "Aa1_+=,.@-" }],
+    ["a name of 128 characters", { PolicyName: "a".repeat(128) }],
+    ["a Sid of letters and digits", withStatement({ Sid: "ReadOrders1" })],
+    ["characters up to U+00FF", withStatement({ Resource: "\u00E9\u00FF" })],
+    ["a document of 10,240 characters", ofLength(10_240)],
+    [
+      "a longer document whose excess is white space",
+      {
+        PolicyDocument: {
+          Id: "a b".padEnd(10_300, " "),
+          Statement: [orders],
+        },
+      },
+    ],
+  ])("accepts %s", (_, config) => {
+    expect(declare(config)).not.toThrow();
+  });
+});
+
+describe("LambdaRolePolicy plan", () => {
+  // The role isn't deployed yet, so plan doesn't know its ARN.
+  const planWith = (
+    statement: (role: LambdaIamRoleInstance) => PolicyStatement,
+  ) => {
+    const role = new LambdaIamRole("app-role");
+    const policy = createPolicy(role);
+    policy.contribute({
+      PolicyDocument: {
+        Statement: [
+          { ...orders, Resource: role.outputRef("Arn") },
+          statement(role),
+        ],
+      },
+    });
+    return createPlan({
+      ...awsSession,
+      app: "app",
+      stage: "test",
+      resources: [role, policy],
+      state: new MemoryStateBackend(),
+    });
+  };
+
+  it("refuses a Sid in a statement whose resource isn't known yet", async () => {
+    await expect(
+      planWith((role) => ({
+        ...orders,
+        Sid: "read-orders",
+        Resource: role.outputRef("Arn"),
+      })),
+    ).rejects.toThrow("Statement.1.Sid: Expected only letters and digits");
+  });
+
+  it("refuses a character when another statement's resource isn't known yet", async () => {
+    await expect(
+      planWith(() => ({ ...orders, Resource: "arn:aws:s3:::\u20AC" })),
+    ).rejects.toThrow("Expected only characters up to U+00FF");
+  });
+
+  it("accepts statements that IAM accepts", async () => {
+    await expect(planWith(() => orders)).resolves.toBeDefined();
+  });
 });
 
 describe("LambdaRolePolicy drift detection", () => {
@@ -161,7 +276,6 @@ describe("LambdaRolePolicy drift detection", () => {
         Effect: "Deny",
         NotAction: "sqs:*",
         NotResource: ["arn:aws:sqs:eu-west-2:123456789012:orders"],
-        Principal: { AWS: "arn:aws:iam::123456789012:root" },
         Condition: {
           Bool: { "aws:SecureTransport": false },
           NumericLessThan: { "s3:max-keys": 10 },
