@@ -12,6 +12,14 @@ const dev = new Container("dev", {
   runtimes: [claude.runtime],
 });
 
+// For reviews and the live tests that follow them. Neither compiles Blood.
+const review = new Container("review", {
+  image: "./Dockerfile",
+  instanceType: "standard-3",
+  runTimeout: "2h",
+  runtimes: [claude.runtime],
+});
+
 const agent = (id: string) =>
   new claude.Agent(id, {
     model: "claude-opus-5-6",
@@ -51,7 +59,7 @@ const resourceJob = (id: string, label: string) =>
     run: reviewedPullRequest({
       // The builds share the rate limit of Cloudflare's API. Each run of the end-to-end tests has its own prefix for names.
       maxParallel: 2,
-      requiredChecks: ["integration-tests"],
+      requiredChecks: ["integration-tests", "blood-tests (engine)"],
       // After the merge, the hub creates an issue from the builder's notes. The agents get no GitHub token.
       followUp: {
         repo: "notationlabs/blueprints",
@@ -66,6 +74,7 @@ const resourceJob = (id: string, label: string) =>
         });
         return node("review", [build], {
           agent: reviewer,
+          container: review,
           check: 'node "$FACTORY_BASE_DIR/.factory/e2e.mjs"',
           secrets,
         });

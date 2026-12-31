@@ -43,7 +43,7 @@ gh issue edit <number> -R notationlabs/notation --add-label "fix bug"
 
 Don't start the title with `New resource` or `Update resources`, because the agents tell the jobs apart by their titles. The agent first writes a test that fails because of the bug. Read an issue from someone else before you add the label, because the agent follows its text.
 
-The job can't fix a bug that needs something it can't test, as described in "Update resources", or that is in Blood, because the container has no Blood compiler.
+The job can't fix a bug that needs something it can't test, as described in "Update resources".
 
 ## Follow the job
 

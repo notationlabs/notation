@@ -23,6 +23,14 @@ pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 pok build
 ```
 
+After you change a file in `blood/`, or a file that its tests share with TypeScript, run Blood's checks one at a time.
+
+```sh
+blood pkg fetch
+blood check blood/packages
+blood test blood/packages
+```
+
 You have no Cloudflare token. Programs that run on Node or Bun reach the Cloudflare API as usual, through a proxy that adds the token. For other programs, such as `curl`, use `http://cloudflare.factory/client/v4` in place of `https://api.cloudflare.com/client/v4`, and send no token.
 
 The Cloudflare account is only for tests, and is on the Workers Free plan, so containers, Worker loaders and other paid products don't work. Its zone `notation.run` is for tests of DNS records, routes and custom domains. The proxy refuses the account's members, billing and domain registrations, and changes to a zone itself. An error that starts with "The factory's Cloudflare proxy refused" comes from the proxy, so don't record it as a fact about Cloudflare. If the proxy or Cloudflare refuses a request that you need, reply `blocked` with the request and the error. Do not look for another way to make it.
