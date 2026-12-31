@@ -3,6 +3,7 @@ import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import { createPlan, createResourceRegistry } from "@notation/reconciler";
 import { collectResourceGraph } from "@notation/resource";
 import { FlagshipApp, FlagshipFlag } from "src/resources/flagship";
+import { runLifecycle } from "../../../core/test/resource-lifecycle";
 import { calls, mockFetch, ok } from "../mock-api";
 
 // These tests run whole deploys, because deploy decides whether to take over,
@@ -30,6 +31,7 @@ beforeEach(() => {
   });
   apps = new Map();
   nextApp = 1;
+  const names = new Map<string, string>();
   loseCreateReply = false;
   executions = 0;
   calls.length = 0;
@@ -43,13 +45,14 @@ beforeEach(() => {
     if (!appId) {
       const id = `app-${nextApp++}`;
       apps.set(id, new Map());
+      names.set(id, json.name);
       return ok({ id, ...json });
     }
     const flags = apps.get(appId);
     if (!flags) return refuse(404, "App not found");
     if (flagsPath) return answerFlag(flags, method, key, json);
     if (method === "DELETE") apps.delete(appId);
-    return ok({ id: appId, name: "shop" });
+    return ok({ id: appId, name: names.get(appId) });
   });
 });
 
@@ -268,4 +271,33 @@ it("creates the flag again in an app that is replaced", async () => {
     "noop",
     "noop",
   ]);
+});
+
+it("deploys a flag with its app and deletes the app last", async () => {
+  await runLifecycle(
+    FlagshipFlag,
+    "ne2e-flag",
+    (prefix) => {
+      const app = new FlagshipApp("app", { config: { AppName: prefix } });
+      const config = {
+        Key: prefix,
+        Enabled: true,
+        Variations: { on: true, off: false },
+        DefaultVariation: "off",
+      };
+      return {
+        dependencies: { app },
+        config,
+        changed: { ...config, Enabled: false },
+        drift: config,
+      };
+    },
+    100,
+  );
+  expect(apps.size).toBe(0);
+  expect(
+    calls
+      .filter((c) => c.method === "DELETE")
+      .map((c) => c.url.split("/flagship/apps/")[1]),
+  ).toEqual(["app-1/flags/ne2e-flag", "app-1/flags/ne2e-flag", "app-1"]);
 });

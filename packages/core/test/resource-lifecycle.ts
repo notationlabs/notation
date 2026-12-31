@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { NodeDurableRuntime, runHoldingDeployment } from "@notation/core";
 import {
@@ -9,59 +10,134 @@ import {
 } from "@notation/reconciler";
 import {
   collectResourceGraph,
+  ResourceAlreadyExistsError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   type BaseResource,
 } from "@notation/resource";
 
-type Example<Config> = {
-  config: Config;
-  changed: Config;
+type Options = { config?: object };
+type Constructor<T extends Options> = new (
+  id: string,
+  options: T,
+) => BaseResource;
+type Example<T extends Options> = (prefix: string) => T & {
+  config: NonNullable<T["config"]>;
+  changed: NonNullable<T["config"]>;
   /** A different mutable value to write outside deploy before checking drift repair. */
-  drift?: Config;
+  drift?: NonNullable<T["config"]>;
   /** Set to false when deletion and recreation are unsafe. */
   recreate?: boolean;
+  /** Inputs that the provider never returns. */
+  writeOnly?: (keyof NonNullable<T["config"]>)[];
 };
 
-type Constructor<Config> = new (
-  id: string,
-  options: { config: Config },
-) => BaseResource;
-
-export function testLifecycle<Config>(
-  Resource: Constructor<Config>,
+export function testLifecycle<T extends Options>(
+  Resource: Constructor<T>,
   prefix: string,
-  example: Example<NoInfer<Config>>,
+  example: Example<NoInfer<T>>,
 ) {
   it("deploys, reconciles and destroys", { tags: ["lifecycle"] }, () =>
     runLifecycle(Resource, prefix, example),
   );
 }
 
+type Read = () => Promise<{}>;
+
+// A normal read can see the old value for several seconds. Retry stale
+// answers and pending operations, but surface permission and client errors.
+async function waitForRead(read: Read, timeout: number, expected?: object) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    let delay = 500;
+    let actual;
+    try {
+      actual = await read();
+    } catch (error) {
+      if (ResourceNotFoundError.is(error)) {
+        if (!expected) return;
+      } else if (ResourceOperationPendingError.is(error)) {
+        delay = Math.max(delay, error.retryAfterMs);
+      } else {
+        throw error;
+      }
+      if (Date.now() >= deadline) throw error;
+      await sleep(Math.min(delay, deadline - Date.now()));
+      continue;
+    }
+    try {
+      if (expected) {
+        expect(actual).toMatchObject(expected);
+      } else {
+        throw new Error("The provider still returns the deleted resource");
+      }
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await sleep(Math.min(delay, deadline - Date.now()));
+    }
+  }
+}
+
+// A prerequisite such as an SQS queue may support adoption in normal
+// deployments. A test must stop before the engine can update that instance.
+function protectDependency(resource: BaseResource) {
+  const find = resource.find?.bind(resource);
+  const conflict = () =>
+    new Error(`Refusing to adopt test dependency ${resource.id}`);
+  if (find) {
+    resource.find = async (params) => {
+      await find(params);
+      throw conflict();
+    };
+  }
+  const create = resource.create.bind(resource);
+  resource.create = async (...args) => {
+    try {
+      return await create(...args);
+    } catch (error) {
+      if (ResourceAlreadyExistsError.is(error)) throw conflict();
+      throw error;
+    }
+  };
+}
+
 /** Runs the same deployment workflows against the provider client or a fake HTTP API. */
-export async function runLifecycle<Config>(
-  Resource: Constructor<Config>,
+export async function runLifecycle<T extends Options>(
+  Resource: Constructor<T>,
   prefix: string,
-  example: Example<NoInfer<Config>>,
+  example: Example<NoInfer<T>>,
+  timeout = 75_000,
 ) {
   if (!/^ne2e-[a-z0-9-]+$/.test(prefix)) {
     throw new Error("Expected an ne2e- run prefix");
   }
   const scope = { app: prefix, stage: "e2e" };
-  const declare = async (config: Config) => {
+  const declare = async (phase: "config" | "changed" | "drift") => {
+    let subject!: BaseResource;
+    let spec!: ReturnType<Example<T>>;
     const { resources } = await collectResourceGraph(
-      () => new Resource("subject", { config }),
+      () => {
+        spec = example(prefix);
+        const config = spec[phase];
+        if (!config) throw new Error(`Missing ${phase} config`);
+        subject = new Resource("subject", { ...spec, config });
+      },
       { scope },
     );
-    const resource = resources[0]!;
-    if (resources.length !== 1 || !resource.read || resource.find) {
-      throw new Error(
-        "Use a single readable resource that cannot take over another instance",
-      );
+    for (const resource of resources) {
+      if (!resource.read || (resource === subject && resource.find)) {
+        throw new Error(
+          "Use readable resources and a subject that cannot adopt an existing instance",
+        );
+      }
+      if (resource !== subject) protectDependency(resource);
     }
-    return resource;
+    return { subject, resources, spec };
   };
-  const initial = await declare(example.config);
-  const changed = await declare(example.changed);
+  type Graph = Awaited<ReturnType<typeof declare>>;
+  const initial = await declare("config");
+  const changed = await declare("changed");
   const dir = mkdtempSync(join(tmpdir(), prefix + "-"));
   const runtime = new NodeDurableRuntime({
     deployment: scope,
@@ -69,30 +145,46 @@ export async function runLifecycle<Config>(
   });
   let execution = 0;
   let takenOver = false;
-  const observed = new Map<string, () => Promise<{}>>();
-  const absent = async (read: () => Promise<{}>) => {
-    await expect(read()).rejects.toSatisfy(ResourceNotFoundError.is);
-  };
-  // Reads can deliberately omit fixed inputs so that a provider rewrite
-  // cannot trigger a destructive replacement. Always verify the mutable ones.
-  function observable(resource: BaseResource, config: Config) {
+  const observed = new Map<string, Read>();
+
+  // Compare resolved params, since the example can pass an output reference.
+  function observable(
+    { subject, spec }: Graph,
+    params: Record<string, unknown>,
+  ) {
     return Object.fromEntries(
-      Object.entries(config as object).filter(([name]) => {
-        const item = resource.schema[name];
-        return item?.propertyType === "param" && !item.immutable;
-      }),
+      Object.keys(subject.config)
+        .filter((name) => {
+          const item = subject.schema[name];
+          return (
+            item?.propertyType === "param" &&
+            !item.immutable &&
+            !item.sensitive &&
+            !spec.writeOnly?.includes(name as keyof NonNullable<T["config"]>)
+          );
+        })
+        .map((name) => [name, params[name]]),
     );
   }
 
-  async function deploy(
-    resource: BaseResource,
-    config: Config,
-    decision: string,
-  ) {
+  async function remember(resource: BaseResource) {
+    const record = await runtime.state.get(resource.id);
+    if (!record || record.lastOperation === "creating") return;
+    const key = resource.keyOf(record.output);
+    const read = () => resource.read!(key, undefined, record.params);
+    observed.set(JSON.stringify([resource.id, key]), read);
+    return { key, read, params: record.params };
+  }
+
+  async function deploy(graph: Graph, decision: string) {
+    const { resources, subject } = graph;
+    expect(resources.map((r) => r.id).sort()).toEqual(
+      initial.resources.map((r) => r.id).sort(),
+    );
     const decisions: string[] = [];
     const emit: ReconcilerEventEmitter = (event) => {
       if (event.event === "reconciler.deploy.decision") {
-        decisions.push(event.decision);
+        decisions.push(`${event.resourceId} ${event.decision}`);
       }
       if (
         event.event === "reconciler.operation.lifecycle" &&
@@ -104,60 +196,61 @@ export async function runLifecycle<Config>(
     await runHoldingDeployment({
       workflowId: "deploy",
       executionId: `deploy-${++execution}`,
-      resources: [resource],
+      resources,
       runtime,
       emit,
     });
-    const record = await runtime.state.get(resource.id);
-    if (!record) throw new Error("Deploy did not record the resource");
-    const key = resource.keyOf(record.output);
-    const read = () => resource.read!(key, undefined, record.params);
-    observed.set(JSON.stringify(key), read);
     expect(takenOver).toBe(false);
-    expect(decisions).toEqual([decision]);
-    expect(await read()).toMatchObject(observable(resource, config));
-    return { key, read };
+    expect(decisions.sort()).toEqual(
+      resources
+        .map(
+          (r) =>
+            `${r.id} ${r === subject || decision === "create" ? decision : "noop"}`,
+        )
+        .sort(),
+    );
+    const current = await remember(subject);
+    if (!current) throw new Error("Deploy did not record the resource");
+    await waitForRead(current.read, timeout, observable(graph, current.params));
+    return current;
   }
 
   async function exercise() {
-    const created = await deploy(initial, example.config, "create");
-    const same = await deploy(
-      await declare(example.config),
-      example.config,
-      "noop",
-    );
+    const created = await deploy(initial, "create");
+    const same = await deploy(await declare("config"), "noop");
     expect(same.key).toEqual(created.key);
-    const updated = await deploy(changed, example.changed, "update");
-    expect(updated.key).toEqual(created.key);
-    if (example.drift) {
-      const drifted = await declare(example.drift);
-      const params = await drifted.getParams();
-      if (!changed.update) {
+    const { subject, spec } = changed;
+    const updated = await deploy(
+      changed,
+      subject.update ? "update" : "replace",
+    );
+    if (subject.update) expect(updated.key).toEqual(created.key);
+    if (spec.drift) {
+      if (!subject.update) {
         throw new Error("Drift repair needs an update operation");
       }
-      await changed.update(
+      const drifted = await declare("drift");
+      for (const resource of drifted.resources) {
+        if (resource === drifted.subject) continue;
+        const record = await runtime.state.get(resource.id);
+        if (!record) throw new Error(`Missing dependency ${resource.id}`);
+        resource.setOutput(record.output);
+      }
+      const params = await drifted.subject.getParams();
+      const patch = observable(drifted, params);
+      await subject.update(
         updated.key,
-        example.drift,
+        patch,
         params,
-        getOperationState(changed),
+        getOperationState(subject),
       );
-      expect(await updated.read()).toMatchObject(
-        observable(changed, example.drift),
-      );
-      await deploy(
-        await declare(example.changed),
-        example.changed,
-        "drift-update",
-      );
+      await waitForRead(updated.read, timeout, patch);
+      await deploy(await declare("changed"), "drift-update");
     }
-    if (example.recreate !== false) {
-      await changed.delete(updated.key, getOperationState(changed));
-      await absent(updated.read);
-      await deploy(
-        await declare(example.changed),
-        example.changed,
-        "drift-recreate",
-      );
+    if (spec.recreate !== false) {
+      await subject.delete(updated.key, getOperationState(subject));
+      await waitForRead(updated.read, timeout);
+      await deploy(await declare("changed"), "drift-recreate");
     }
   }
 
@@ -168,17 +261,21 @@ export async function runLifecycle<Config>(
           "Refusing to destroy an instance the test did not create",
         );
       }
+      // A prerequisite can have been created even if the subject failed.
+      for (const resource of initial.resources) {
+        await remember(resource);
+      }
       await runHoldingDeployment({
         workflowId: "destroy",
         executionId: "destroy",
-        resources: [initial],
+        resources: initial.resources,
         runtime,
         params: { approval: "all" },
       });
       expect(await runtime.state.values()).toHaveLength(0);
-      for (const read of observed.values()) {
-        await absent(read);
-      }
+      await Promise.all(
+        [...observed.values()].map((read) => waitForRead(read, timeout)),
+      );
     } catch (error) {
       throw new Error(`Cleanup failed for ${prefix}. Check ${dir}.`, {
         cause: error,

@@ -5,5 +5,5 @@ import { describeE2e, runPrefix } from "../e2e";
 import { example } from "./flagship-app.example";
 
 describeE2e("FlagshipApp", () => {
-  testLifecycle(FlagshipApp, runPrefix, example(runPrefix));
+  testLifecycle(FlagshipApp, runPrefix, example);
 });

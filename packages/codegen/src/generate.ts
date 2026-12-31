@@ -44,7 +44,7 @@ export async function generateFile(repo: string, file: string, check: boolean) {
       import { example } from "./${stem}.example";
 
       describeE2e("${result.name}", () => {
-        testLifecycle(${result.name}, runPrefix, example(runPrefix));
+        testLifecycle(${result.name}, runPrefix, example);
       });
     `,
     );
