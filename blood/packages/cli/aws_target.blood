@@ -74,6 +74,7 @@ priv struct AwsType {
 priv fn aws_type(kind: str) -> Option<AwsType> {
     match kind {
         "aws/apiGateway/Api" => .Some(AwsType { arn: "ExecuteApiSourceArn", service: "execute-api" }),
+        "aws/dynamodb/Table" => .Some(AwsType { arn: "TableArn", service: "dynamodb" }),
         "aws/eventBridge/DefaultEventBus" | "aws/eventBridge/EventBus" | "aws/eventBridge/rule" => .Some(AwsType { arn: "Arn", service: "events" }),
         "aws/lambda/LambdaEventSourceMapping" => .Some(AwsType { arn: "EventSourceMappingArn", service: "lambda" }),
         "aws/lambda/LambdaFunction" => .Some(AwsType { arn: "FunctionArn", service: "lambda" }),

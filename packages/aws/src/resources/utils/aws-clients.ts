@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { verifiedCredentials } from "../context";
 import { CloudWatchLogs } from "@notation/blueprints-aws-cloudwatch-logs";
 import { APIGatewayV2 } from "@notation/blueprints-aws-apigatewayv2";
+import { DynamoDB } from "@notation/blueprints-aws-dynamodb";
 import { IAM } from "@notation/blueprints-aws-iam";
 import { Lambda } from "@notation/blueprints-aws-lambda";
 import { beforeChange, changeSignal } from "@notation/resource";
@@ -118,6 +119,10 @@ export const lambdaClient = checked("lambda", () => new Lambda(options()));
 export const apiGatewayV2Client = checked(
   "apigatewayv2",
   () => new APIGatewayV2(options()),
+);
+export const dynamoDbClient = checked(
+  "dynamodb",
+  () => new DynamoDB(options()),
 );
 export const iamClient = checked("iam", () => new IAM(options()));
 export const eventBridgeClient = checked(

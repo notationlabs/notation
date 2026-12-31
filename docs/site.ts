@@ -284,6 +284,11 @@ export const deploy = {
           links: [{ label: "API Gateway", slug: "providers/aws/api-gateway" }],
         },
         {
+          heading: "Storage",
+          icon: "database",
+          links: [{ label: "DynamoDB", slug: "providers/aws/dynamodb" }],
+        },
+        {
           heading: "Messaging",
           icon: "layers",
           links: [

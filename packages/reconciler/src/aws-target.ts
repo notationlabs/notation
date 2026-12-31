@@ -31,6 +31,7 @@ const AWS_TYPES: Record<
   "aws/apiGateway/LambdaIntegration": {},
   "aws/apiGateway/Route": {},
   "aws/apiGateway/Stage": {},
+  "aws/dynamodb/Table": { arn: "TableArn", service: "dynamodb" },
   "aws/eventBridge/DefaultEventBus": { arn: "Arn", service: "events" },
   "aws/eventBridge/EventBus": { arn: "Arn", service: "events" },
   "aws/eventBridge/rule": { arn: "Arn", service: "events" },
