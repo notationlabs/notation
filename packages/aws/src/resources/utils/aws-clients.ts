@@ -7,6 +7,7 @@ import { Lambda } from "@notation/blueprints-aws-lambda";
 import { beforeChange, changeSignal } from "@notation/resource";
 import { region } from "src/resources/config";
 import { EventBridge } from "@notation/blueprints-aws-eventbridge";
+import { EventBridgeScheduler } from "@notation/blueprints-aws-scheduler";
 import { SQS } from "@notation/blueprints-aws-sqs";
 
 // Constructing an SDK client reads the AWS config files and environment, so
@@ -121,5 +122,9 @@ export const iamClient = checked("iam", () => new IAM(options()));
 export const eventBridgeClient = checked(
   "eventbridge",
   () => new EventBridge(options()),
+);
+export const eventBridgeSchedulerClient = checked(
+  "scheduler",
+  () => new EventBridgeScheduler(options()),
 );
 export const sqsClient = checked("sqs", () => new SQS(options()));
