@@ -151,7 +151,7 @@ const TRANSITIONAL_STATES = new Set<(typeof values.State)[number]>([
  * UUID, so a create whose outcome is unknown is found by the function and the
  * event source. Delete succeeds when the mapping is already gone.
  *
- * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.1.0.
+ * Follows the blueprint `aws/lambda/event-source-mapping` at version 2.3.2.
  */
 export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
   .defineOperations({
@@ -159,6 +159,7 @@ export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
     // AWS checks the role's permissions on the event source when the mapping
     // is created, so the create waits for IAM to apply a new policy.
     create: async (params) => {
+      assertBatchingWindow(params);
       try {
         const { UUID } = await lambdaClient().createEventSourceMapping(params);
         return { UUID };
@@ -238,6 +239,9 @@ export const LambdaEventSourceMapping = lambdaEventSourceMappingSchema
     // FunctionResponseTypes or ScalingConfig removes the setting. A mapping
     // in a transitional state refuses the update, which is retried.
     update: async (key, patch, params) => {
+      if ("BatchSize" in patch || "MaximumBatchingWindowInSeconds" in patch) {
+        assertBatchingWindow(params);
+      }
       const defaults: Omit<EventSourceMappingParams, "EventSourceArn"> = {
         FunctionName: params.FunctionName,
         BatchSize: defaultBatchSize(params.EventSourceArn),
@@ -281,4 +285,19 @@ export type LambdaEventSourceMappingInstance = InstanceType<
 // SQS and Amazon MQ sources default to 10 records a batch; streams to 100.
 function defaultBatchSize(eventSourceArn: string): number {
   return /^arn:[^:]+:(sqs|mq):/.test(eventSourceArn) ? 10 : 100;
+}
+
+/**
+ * Throws when an SQS mapping has a batch size over 10 and no batching window.
+ * CreateEventSourceMapping refuses the pair, but UpdateEventSourceMapping
+ * accepts a window of 0 that is sent without the batch size, which leaves a
+ * mapping that Lambda refuses to create again.
+ */
+function assertBatchingWindow(params: EventSourceMappingParams): void {
+  const { EventSourceArn, BatchSize = 0 } = params;
+  if (!/^arn:[^:]+:sqs:/.test(EventSourceArn) || BatchSize <= 10) return;
+  if (params.MaximumBatchingWindowInSeconds) return;
+  throw new Error(
+    `The event source mapping of ${EventSourceArn} has BatchSize ${BatchSize}, which needs a MaximumBatchingWindowInSeconds of at least 1. Set the window, or a BatchSize of at most 10.`,
+  );
 }

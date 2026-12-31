@@ -179,9 +179,8 @@ const build = (functionGroup: LambdaGroup, config: LambdaConfig) => {
         Timeout: config.timeout,
         MemorySize: config.memory,
         LoggingConfig: {
-          // A LoggingConfig without LogFormat makes the function Text, as
-          // the function blueprint at 2.1.0 records, so setting it keeps the
-          // read equal to the params.
+          // Lambda's default. The state of deployed functions has it, so
+          // without it the next deploy would update each of them.
           LogFormat: "Text",
           LogGroup: functionGroup.logGroup.outputRef("logGroupName"),
         },

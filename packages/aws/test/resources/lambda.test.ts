@@ -282,6 +282,55 @@ describe("Lambda config values", () => {
     expect(declare({ Architectures: ["arm32"] })).toThrow(/Architectures/);
   });
 
+  const layer = (name: string, version = 1) =>
+    `arn:aws:lambda:eu-west-2:123456789012:layer:${name}:${version}`;
+  const tags = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`t${i}`, ""]));
+
+  it.each([
+    ["Architectures", ["arm64", "x86_64"]],
+    ["Description", "a".repeat(257)],
+    ["Environment", { Variables: { A: "1" } }],
+    ["Environment", { Variables: { "a-b": "1" } }],
+    ["Environment", { Variables: { _AB: "1" } }],
+    ["EphemeralStorage", { Size: 511 }],
+    ["EphemeralStorage", { Size: 10_241 }],
+    ["Layers", ["a", "b", "c", "d", "e", "f"].map((name) => layer(name))],
+    ["Layers", [layer("a", 1), layer("a", 2)]],
+    ["LoggingConfig", { ApplicationLogLevel: "INFO" }],
+    ["LoggingConfig", { LogFormat: "Text", SystemLogLevel: "WARN" }],
+    ["MemorySize", 127],
+    ["MemorySize", 10_241],
+    ["Tags", { "AWS:team": "web" }],
+    ["Tags", { ["k".repeat(129)]: "" }],
+    ["Tags", { team: "v".repeat(257) }],
+    ["Tags", tags(51)],
+    ["Timeout", 0],
+    ["Timeout", 1_801],
+    ["VpcConfig", { SubnetIds: ["subnet-1"] }],
+    ["VpcConfig", { SubnetIds: [], SecurityGroupIds: ["sg-1"] }],
+  ])("rejects %s %j, which Lambda refuses", (field, value) => {
+    expect(declare({ [field]: value })).toThrow(
+      expect.objectContaining({ _tag: "ValueValidationError", field }),
+    );
+  });
+
+  it("accepts values at Lambda's limits", () => {
+    expect(
+      declare({
+        Description: "a".repeat(256),
+        Environment: { Variables: { AB: "" } },
+        EphemeralStorage: { Size: 10_240 },
+        Layers: ["a", "b", "c", "d", "e"].map((name) => layer(name)),
+        LoggingConfig: { LogFormat: "JSON", ApplicationLogLevel: "TRACE" },
+        MemorySize: 10_240,
+        Tags: { ...tags(49), ["k".repeat(128)]: "v".repeat(256) },
+        Timeout: 1_800,
+        VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
+      }),
+    ).not.toThrow();
+  });
+
   it("accepts valid config", () => {
     expect(
       declare({
@@ -308,7 +357,7 @@ describe("Lambda code", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  async function createLambda() {
+  async function createLambda(config: Record<string, unknown> = {}) {
     const zipFile = new fs.File("zip", { config: { filePath } });
     zipFile.setOutput({
       filePath,
@@ -318,6 +367,7 @@ describe("Lambda code", () => {
     const role = new LambdaIamRole("role");
     role.setOutput({ Arn: "arn:aws:iam::123456789012:role/app" } as any);
     return new LambdaFunction("app", {
+      config: { Runtime: "nodejs22.x", Handler: "index.handler", ...config },
       dependencies: { role, zipFile },
     });
   }
@@ -421,6 +471,23 @@ describe("Lambda code", () => {
     expect(await planUnchanged(lambda)).toMatchObject({
       decision: "drift-update",
     });
+  });
+
+  it.each([
+    ["Runtime", { Runtime: undefined }],
+    ["Handler", { Handler: undefined }],
+  ])("refuses a function without a %s", async (_, config) => {
+    const lambda = await createLambda(config);
+
+    await expect(lambda.getParams()).rejects.toThrow(
+      "needs a Runtime and a Handler",
+    );
+  });
+
+  it("refuses an ImageConfig, which Lambda takes only for an image", async () => {
+    const lambda = await createLambda({ ImageConfig: { Command: ["app"] } });
+
+    await expect(lambda.getParams()).rejects.toThrow("Remove ImageConfig");
   });
 
   it("uploads the archive without passing CodeFilePath to AWS", async () => {
@@ -677,6 +744,131 @@ async function sha256Base64(filePath: string) {
   return crypto.createHash("sha256").update(bytes).digest("base64");
 }
 
+describe("Lambda settings that config leaves out", () => {
+  const lambda = new LambdaFunction("app", {
+    config: {} as any,
+    dependencies: {} as any,
+  });
+
+  async function sent(patch: Record<string, unknown>) {
+    const calls = mockLambda();
+    await lambda.update!(
+      { FunctionName: "app" },
+      patch as any,
+      {} as any,
+      {} as any,
+    );
+    expect(calls.map(({ method }) => method)).toEqual([
+      "updateFunctionConfiguration",
+    ]);
+    return calls[0]!.input;
+  }
+
+  it.each([
+    ["Description", ""],
+    ["Timeout", 3],
+    ["MemorySize", 128],
+    ["VpcConfig", { SubnetIds: [], SecurityGroupIds: [] }],
+    ["Environment", { Variables: {} }],
+    ["DeadLetterConfig", { TargetArn: "" }],
+    ["KMSKeyArn", ""],
+    ["TracingConfig", { Mode: "PassThrough" }],
+    ["Layers", []],
+    ["FileSystemConfigs", []],
+    ["EphemeralStorage", { Size: 512 }],
+    ["SnapStart", { ApplyOn: "None" }],
+    ["LoggingConfig", { LogFormat: "Text" }],
+  ])("clears %s when it is removed from config", async (field, cleared) => {
+    expect(await sent({ [field]: undefined })).toEqual({
+      FunctionName: "app",
+      [field]: cleared,
+    });
+  });
+
+  it("removes the file system and the VPC in one request", async () => {
+    expect(
+      await sent({ FileSystemConfigs: undefined, VpcConfig: undefined }),
+    ).toEqual({
+      FunctionName: "app",
+      FileSystemConfigs: [],
+      VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
+    });
+  });
+
+  it.each([
+    ["TracingConfig", { Mode: "PassThrough" }],
+    ["SnapStart", { ApplyOn: "None" }],
+    ["DeadLetterConfig", { TargetArn: "" }],
+  ])("clears %s when config sets it to {}", async (field, cleared) => {
+    expect((await sent({ [field]: {} }))[field]).toEqual(cleared);
+  });
+
+  it("sends the members that config sets", async () => {
+    expect(
+      await sent({
+        TracingConfig: { Mode: "Active" },
+        LoggingConfig: { LogFormat: "JSON", LogGroup: "/orders" },
+      }),
+    ).toEqual({
+      FunctionName: "app",
+      TracingConfig: { Mode: "Active" },
+      LoggingConfig: { LogFormat: "JSON", LogGroup: "/orders" },
+    });
+  });
+
+  async function drift(
+    params: Record<string, unknown>,
+    remote: Record<string, unknown>,
+  ) {
+    mockLambda({ getFunction: () => settled(remote) });
+    const output = await lambda.read!(
+      { FunctionName: "app" },
+      {},
+      params as any,
+    );
+    return decideDriftAction({
+      resource: lambda,
+      params,
+      driftRead: { kind: "present", output: output as any, invalidFields: [] },
+    }).decision;
+  }
+
+  const text = { LogFormat: "Text", LogGroup: "/aws/lambda/app" };
+  const json = {
+    LogFormat: "JSON",
+    ApplicationLogLevel: "INFO",
+    SystemLogLevel: "INFO",
+    LogGroup: "/aws/lambda/app",
+  };
+
+  it.each([
+    [{ TracingConfig: {} }, { TracingConfig: { Mode: "PassThrough" } }],
+    [{ SnapStart: {} }, {}],
+    [{ LoggingConfig: {} }, { LoggingConfig: text }],
+    [{ LoggingConfig: { LogFormat: "JSON" } }, { LoggingConfig: json }],
+    [
+      { LoggingConfig: { LogGroup: "/orders" } },
+      { LoggingConfig: { ...text, LogGroup: "/orders" } },
+    ],
+  ])("plans no change for %j when AWS has the defaults", async (a, b) => {
+    expect(await drift(a, b)).toBe("noop");
+  });
+
+  it.each([
+    [{ TracingConfig: {} }, { TracingConfig: { Mode: "Active" } }],
+    [
+      { LoggingConfig: { LogGroup: "/aws/lambda/app" } },
+      { LoggingConfig: json },
+    ],
+    [
+      { LoggingConfig: { LogFormat: "JSON" } },
+      { LoggingConfig: { ...json, SystemLogLevel: "WARN" } },
+    ],
+  ])("plans an update of %j when AWS has another value", async (a, b) => {
+    expect(await drift(a, b)).toBe("drift-update");
+  });
+});
+
 describe("Lambda environment", () => {
   function createLambda(Environment?: LambdaEnvironment) {
     const lambda = new LambdaFunction("app", {
@@ -713,35 +905,6 @@ describe("Lambda environment", () => {
     await expect(params).rejects.toThrow(
       /lambda\.test\.ts:\d+ and .*lambda\.test\.ts:\d+ both set Environment\.Variables\.ORDERS/,
     );
-  });
-
-  it("clears the variables when the environment is removed", async () => {
-    const calls = mockLambda();
-
-    await createLambda().update!(
-      { FunctionName: "app" },
-      { Environment: undefined } as any,
-      {} as any,
-      {} as any,
-    );
-
-    expect(calls[0]!.input.Environment).toEqual({ Variables: {} });
-  });
-
-  it("sends empty lists to remove the function from its VPC when VpcConfig is removed", async () => {
-    const calls = mockLambda();
-
-    await createLambda().update!(
-      { FunctionName: "app" },
-      { VpcConfig: undefined } as any,
-      {} as any,
-      {} as any,
-    );
-
-    expect(calls[0]!.input.VpcConfig).toEqual({
-      SubnetIds: [],
-      SecurityGroupIds: [],
-    });
   });
 
   it("sends the variables on update", async () => {

@@ -167,6 +167,7 @@ describe("LambdaFunctionConcurrency", () => {
       const role = new LambdaIamRole("role");
       role.setOutput({ Arn: "arn:aws:iam::123456789012:role/orders" } as any);
       const lambda = new LambdaFunction("lambda:orders", {
+        config: { Runtime: "nodejs22.x", Handler: "index.handler" },
         dependencies: { role, zipFile },
       });
       const resource = new LambdaFunctionConcurrency(

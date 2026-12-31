@@ -65,6 +65,20 @@ afterEach(() => {
 });
 
 describe("LambdaPermission", () => {
+  it.each(["lambda:InvokeFunction", "lambda:*", "*"])(
+    "accepts the action %s",
+    (Action) => {
+      expect(() => permission({ Action })).not.toThrow();
+    },
+  );
+
+  it.each(["s3:GetObject", "lambda:Invoke*", "InvokeFunction"])(
+    "rejects the action %s, which Lambda refuses",
+    (Action) => {
+      expect(() => permission({ Action })).toThrow("Expected a Lambda action");
+    },
+  );
+
   it.each([
     "orders",
     "lambda-permission:orders",

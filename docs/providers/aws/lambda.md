@@ -351,6 +351,8 @@ Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`
 
 `id` must be `1` to `64` characters matching `[A-Za-z0-9_-]`, and changing it replaces the function. `concurrency` accepts `0` or greater, where `0` stops all invocations.
 
+`timeout` is a whole number from `1` to `1800`, and `memory` from `128` to `10240`. An AWS account can have a lower limit for memory. When you remove either option, the next deploy returns the function to the default.
+
 ### External function options
 
 `lambda(config)` accepts `LambdaConfig`:
