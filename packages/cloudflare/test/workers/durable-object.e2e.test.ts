@@ -177,145 +177,158 @@ const sandboxWorkerModule = (id: string, { hosts }: { hosts: boolean }) => `
   } satisfies WorkerHandler<typeof worker>;
 `;
 
-// Needs Docker, the Containers permission and the Workers Paid plan.
+// Needs Docker and the Containers permission.
 describeE2e("$durableObject with a container", () => {
-  describe.skipIf(!dockerIsRunning())("with a running Docker daemon", () => {
-    const project = useProject({ stage: "container" });
-    const repository = `${runPrefix}--container--sandboxes`;
+  describe.skipIf(!dockerIsRunning())(
+    "with a running Docker daemon",
+    { tags: ["paid"] },
+    () => {
+      const project = useProject({ stage: "container" });
+      const repository = `${runPrefix}--container--sandboxes`;
 
-    // Destroy deletes the application, but ContainerImage's delete leaves
-    // the images that deploy pushed.
-    project.onCleanup(() => deleteRepository(repository));
+      // Destroy deletes the application, but ContainerImage's delete leaves
+      // the images that deploy pushed.
+      project.onCleanup(() => deleteRepository(repository));
 
-    // The api Worker hosts the sandboxes, and the jobs Worker binds them on
-    // it. `apiHosts: false` swaps the roles.
-    function writeProject({
-      apiHosts,
-      container = true,
-    }: {
-      apiHosts: boolean;
-      container?: boolean;
-    }) {
-      project.write(
-        "image/Dockerfile",
-        `FROM ${BASE_IMAGE}\nCOPY version.txt /version.txt\n`,
-      );
-      project.write("image/version.txt", "1\n");
-      project.write("runtime/sandbox.ts", sandboxModule({ container }));
-      project.write(
-        "runtime/api.ts",
-        sandboxWorkerModule("api", { hosts: apiHosts }),
-      );
-      project.write(
-        "runtime/jobs.ts",
-        sandboxWorkerModule("jobs", { hosts: !apiHosts }),
-      );
-    }
-
-    async function workerNames() {
-      const names = await project.workerNames();
-      const nameOf = (id: string) => {
-        const name = names.find((name) =>
-          name.startsWith(`${project.scope}${id}-`),
+      // The api Worker hosts the sandboxes, and the jobs Worker binds them on
+      // it. `apiHosts: false` swaps the roles.
+      function writeProject({
+        apiHosts,
+        container = true,
+      }: {
+        apiHosts: boolean;
+        container?: boolean;
+      }) {
+        project.write(
+          "image/Dockerfile",
+          `FROM ${BASE_IMAGE}\nCOPY version.txt /version.txt\n`,
         );
-        if (!name) throw new Error(`No Worker for ${id} among ${names}`);
-        return name;
-      };
-      return { api: nameOf("api"), jobs: nameOf("jobs") };
-    }
+        project.write("image/version.txt", "1\n");
+        project.write("runtime/sandbox.ts", sandboxModule({ container }));
+        project.write(
+          "runtime/api.ts",
+          sandboxWorkerModule("api", { hosts: apiHosts }),
+        );
+        project.write(
+          "runtime/jobs.ts",
+          sandboxWorkerModule("jobs", { hosts: !apiHosts }),
+        );
+      }
 
-    async function expectContainerResponse(name: string) {
-      const fetched = await poll(`${project.url(name)}/`, {
-        timeoutMs: 480_000,
-      });
-      expect(fetched).toMatchObject({
-        ok: true,
-        body: expect.stringContaining("Hostname:"),
-      });
-    }
+      async function workerNames() {
+        const names = await project.workerNames();
+        const nameOf = (id: string) => {
+          const name = names.find((name) =>
+            name.startsWith(`${project.scope}${id}-`),
+          );
+          if (!name) throw new Error(`No Worker for ${id} among ${names}`);
+          return name;
+        };
+        return { api: nameOf("api"), jobs: nameOf("jobs") };
+      }
 
-    let names: Awaited<ReturnType<typeof workerNames>>;
-    let application: Application;
+      async function expectContainerResponse(name: string) {
+        const fetched = await poll(`${project.url(name)}/`, {
+          timeoutMs: 480_000,
+        });
+        expect(fetched).toMatchObject({
+          ok: true,
+          body: expect.stringContaining("Hostname:"),
+        });
+      }
 
-    it("builds the image, and creates a container application for the namespace on the hosting Worker", async () => {
-      writeProject({ apiHosts: true });
-      await project.notation("deploy");
-      names = await workerNames();
+      let names: Awaited<ReturnType<typeof workerNames>>;
+      let application: Application;
 
-      expect(await namespacesWithPrefix(project.scope)).toEqual([
-        { script: names.api, class: "Sandbox" },
-      ]);
-      const applications = await applicationsWithPrefix(runPrefix);
-      expect(applications).toHaveLength(1);
-      application = applications[0]!;
-      expect(application.name).toMatch(
-        new RegExp(`^${runPrefix}-container-sandboxes-[0-9a-f]{8}$`),
-      );
-      expect(application.configuration.image).toMatch(
-        new RegExp(`^${REGISTRY}/.+/${repository}@sha256:[a-f0-9]{64}$`),
-      );
-      expect(application.durable_objects?.namespace_id).toBe(
-        await namespaceIdOf(names.api, "Sandbox"),
-      );
-    }, 600_000);
+      it("builds the image, and creates a container application for the namespace on the hosting Worker", async () => {
+        writeProject({ apiHosts: true });
+        await project.notation("deploy");
+        names = await workerNames();
 
-    it("serves a request from a container that runs the image", async () => {
-      expect(application, "the first deploy made no application").toBeDefined();
-      await expectContainerResponse(names.api);
-      await expectContainerResponse(names.jobs);
-    }, 600_000);
+        expect(await namespacesWithPrefix(project.scope)).toEqual([
+          { script: names.api, class: "Sandbox" },
+        ]);
+        const applications = await applicationsWithPrefix(runPrefix);
+        expect(applications).toHaveLength(1);
+        application = applications[0]!;
+        expect(application.name).toMatch(
+          new RegExp(`^${runPrefix}-container-sandboxes-[0-9a-f]{8}$`),
+        );
+        expect(application.configuration.image).toMatch(
+          new RegExp(`^${REGISTRY}/.+/${repository}@sha256:[a-f0-9]{64}$`),
+        );
+        expect(application.durable_objects?.namespace_id).toBe(
+          await namespaceIdOf(names.api, "Sandbox"),
+        );
+      }, 600_000);
 
-    it("moves the namespace to the other Worker, and keeps a container application for it", async () => {
-      expect(application, "the first deploy made no application").toBeDefined();
-      writeProject({ apiHosts: false });
-      await project.notation("deploy");
+      it("serves a request from a container that runs the image", async () => {
+        expect(
+          application,
+          "the first deploy made no application",
+        ).toBeDefined();
+        await expectContainerResponse(names.api);
+        await expectContainerResponse(names.jobs);
+      }, 600_000);
 
-      expect(await workerNames()).toEqual(names);
-      expect(await namespacesWithPrefix(project.scope)).toEqual([
-        { script: names.jobs, class: "Sandbox" },
-      ]);
-      const applications = await applicationsWithPrefix(runPrefix);
-      expect(applications).toHaveLength(1);
-      // The namespace keeps its ID. The application's ScriptName changed,
-      // so deploy deleted the application and created it again.
-      expect(await namespaceIdOf(names.jobs, "Sandbox")).toBe(
-        application.durable_objects?.namespace_id,
-      );
-      expect(applications[0]).toMatchObject({
-        name: application.name,
-        configuration: { image: application.configuration.image },
-        durable_objects: application.durable_objects,
-      });
-      // The read takes an application without regions or a jurisdiction to
-      // have no constraints.
-      expect(applications[0]!.constraints?.regions ?? []).toEqual([]);
-      expect(applications[0]!.constraints?.jurisdiction).toBeUndefined();
-      expect(applications[0]!.id).not.toBe(application.id);
-      await expectContainerResponse(names.jobs);
-      await expectContainerResponse(names.api);
-    }, 900_000);
+      it("moves the namespace to the other Worker, and keeps a container application for it", async () => {
+        expect(
+          application,
+          "the first deploy made no application",
+        ).toBeDefined();
+        writeProject({ apiHosts: false });
+        await project.notation("deploy");
 
-    it("deletes the container application when container is removed, and keeps the namespace", async () => {
-      expect(application, "the first deploy made no application").toBeDefined();
-      writeProject({ apiHosts: false, container: false });
-      await project.notation("deploy");
+        expect(await workerNames()).toEqual(names);
+        expect(await namespacesWithPrefix(project.scope)).toEqual([
+          { script: names.jobs, class: "Sandbox" },
+        ]);
+        const applications = await applicationsWithPrefix(runPrefix);
+        expect(applications).toHaveLength(1);
+        // The namespace keeps its ID. The application's ScriptName changed,
+        // so deploy deleted the application and created it again.
+        expect(await namespaceIdOf(names.jobs, "Sandbox")).toBe(
+          application.durable_objects?.namespace_id,
+        );
+        expect(applications[0]).toMatchObject({
+          name: application.name,
+          configuration: { image: application.configuration.image },
+          durable_objects: application.durable_objects,
+        });
+        // The read takes an application without regions or a jurisdiction to
+        // have no constraints.
+        expect(applications[0]!.constraints?.regions ?? []).toEqual([]);
+        expect(applications[0]!.constraints?.jurisdiction).toBeUndefined();
+        expect(applications[0]!.id).not.toBe(application.id);
+        await expectContainerResponse(names.jobs);
+        await expectContainerResponse(names.api);
+      }, 900_000);
 
-      expect(await applicationsWithPrefix(runPrefix)).toEqual([]);
-      expect(await namespaceIdOf(names.jobs, "Sandbox")).toBe(
-        application.durable_objects?.namespace_id,
-      );
-      // After the upload without the class in `containers`, Cloudflare still
-      // sets ctx.container, so the class doesn't start one. The objects
-      // don't answer for some minutes.
-      const fetched = await poll(`${project.url(names.jobs)}/`, {
-        timeoutMs: 480_000,
-        done: (fetched) => fetched.body === "served without a container",
-      });
-      expect(fetched).toEqual({
-        ok: true,
-        status: 200,
-        body: "served without a container",
-      });
-    }, 600_000);
-  });
+      it("deletes the container application when container is removed, and keeps the namespace", async () => {
+        expect(
+          application,
+          "the first deploy made no application",
+        ).toBeDefined();
+        writeProject({ apiHosts: false, container: false });
+        await project.notation("deploy");
+
+        expect(await applicationsWithPrefix(runPrefix)).toEqual([]);
+        expect(await namespaceIdOf(names.jobs, "Sandbox")).toBe(
+          application.durable_objects?.namespace_id,
+        );
+        // After the upload without the class in `containers`, Cloudflare still
+        // sets ctx.container, so the class doesn't start one. The objects
+        // don't answer for some minutes.
+        const fetched = await poll(`${project.url(names.jobs)}/`, {
+          timeoutMs: 480_000,
+          done: (fetched) => fetched.body === "served without a container",
+        });
+        expect(fetched).toEqual({
+          ok: true,
+          status: 200,
+          body: "served without a container",
+        });
+      }, 600_000);
+    },
+  );
 });

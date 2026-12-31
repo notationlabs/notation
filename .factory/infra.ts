@@ -30,7 +30,7 @@ const agent = (id: string) =>
 
 // The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains. For
 // AWS, they get credentials that last an hour, through aws-config.
-const secrets = ["CLOUDFLARE_ACCOUNT_ID"];
+const secrets = ["CLOUDFLARE_ACCOUNT_ID", "NOTATION_E2E_CLOUDFLARE_ZONE_ID"];
 
 // The repository is public, so only djgrant's account can start, pause or resume a job. The ID stays the same if the login
 // changes.

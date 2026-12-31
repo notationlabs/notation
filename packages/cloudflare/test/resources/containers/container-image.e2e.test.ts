@@ -1,3 +1,6 @@
+/**
+ * @module-tag paid
+ */
 /** @module-tag slow */
 import { describe, expect, it } from "vitest";
 import { api, describeE2e, poll, runPrefix, useProject } from "../../e2e";

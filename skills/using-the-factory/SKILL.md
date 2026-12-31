@@ -7,9 +7,9 @@ The factory runs a job for each GitHub issue with the label `new resource`, `upd
 
 ## Build a new resource
 
-Check first that codegen accepts the blueprint. `packages/codegen/test/installed.test.ts` lists the blueprints that it refuses. The job has no Docker or test domain, so it can't build a resource that needs them.
+Check first that codegen accepts the blueprint. `packages/codegen/test/installed.test.ts` lists the blueprints that it refuses. The job can't build a resource that needs Docker or a paid Cloudflare plan, such as containers.
 
-The job gets temporary credentials for an AWS test account from the hub. It calls Cloudflare through the hub's proxy, which only allows the calls in `COLLECTIONS` in `cloudflare-proxy.ts`, in the repository `notationlabs/factory-hub`. If the blueprint's calls aren't there, ask the user to add them and deploy the hub first.
+The job tests in a Cloudflare account and an AWS account that are only for tests. It calls Cloudflare through the hub's proxy, `cloudflare-proxy.ts` in the repository `notationlabs/factory-hub`, which adds the token. It gets temporary AWS credentials from the hub.
 
 ```sh
 gh issue create -R notationlabs/notation \
@@ -31,7 +31,7 @@ gh issue create -R notationlabs/notation \
   --body "Service: cloudflare/queues"
 ```
 
-The job runs the end-to-end tests of each resource that it changes. It can't test these, so update them locally or name them in the issue as left out: containers, DNS records, Workers routes, custom domains, Secrets Store, API tokens, and Workers, whose tests need Secrets Store.
+The job runs the end-to-end tests of each resource that it changes. It can't test containers, so update them locally or name them in the issue as left out.
 
 ## Fix a bug
 

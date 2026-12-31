@@ -618,6 +618,11 @@ export async function containerApplicationsWithPrefix(
     "/containers/applications",
   );
   if (!response.success) {
+    // Cloudflare refuses the list on the Workers Free plan, which has no
+    // containers.
+    if (JSON.stringify(response.errors).includes("Workers Paid plan")) {
+      return [];
+    }
     throw new Error(
       `Listing container applications failed: ${JSON.stringify(response.errors)}`,
     );

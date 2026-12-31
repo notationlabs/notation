@@ -1,3 +1,6 @@
+/**
+ * @module-tag paid
+ */
 /** @module-tag slow */
 import { expect, it } from "vitest";
 import {
