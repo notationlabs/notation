@@ -88,7 +88,7 @@ If creating the replacement fails, the previous live resource and its state reco
 
 ## Explicit names
 
-Some cloud resources – such as Cloudflare [R2 buckets](../providers/cloudflare/r2.md) – require explicit user-defined names rather than generated physical names.
+Some cloud resources – such as Cloudflare [R2 buckets](../providers/cloudflare/r2.md) and [EventBridge Scheduler schedules](../providers/aws/scheduler.md) – require explicit user-defined names rather than generated physical names.
 
 Use `deployment()` from `@notation/core` to include `app` and `stage` in explicit top-level names so stages never collide in a shared account:
 

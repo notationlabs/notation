@@ -30,7 +30,7 @@ Before Notation sends a `create` call, it saves a `creating` record with the par
 1. `notation plan` flags the unfinished create for inspection.
 2. `notation deploy` tries to recover the earlier create. Most resources can take over an instance they find by name. Some require confirmation that Notation created it.
 
-**If the resource requires a confirmed create**, a matching name alone cannot establish ownership. Deploy refuses to take over an existing instance and destroy refuses to delete it. Check the provider's records before retrying. Remove the instance only if you can confirm that this deployment created it and that deletion is safe. Once it is gone, rerun deploy or destroy.
+**If the resource requires a confirmed create**, a matching name alone cannot establish ownership. Deploy refuses to take over an existing instance and destroy refuses to delete it. Check the provider's records before retrying. Remove the instance only if you can confirm that this deployment created it and that deletion is safe. Once it is gone, rerun deploy or destroy. `Schedule` of `@notation/aws` works this way.
 
 How deploy looks depends on where the resource's key comes from:
 

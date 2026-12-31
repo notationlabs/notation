@@ -45,6 +45,7 @@ const AWS_TYPES: Record<
   "aws/lambda/LambdaPermission": {},
   "aws/lambda/LambdaRolePolicy": { global: true },
   "aws/lambda/LambdaRolePolicyAttachment": { global: true },
+  "aws/scheduler/Schedule": { arn: "Arn", service: "scheduler" },
   "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },
 };
 
