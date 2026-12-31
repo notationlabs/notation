@@ -1,0 +1,210 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketPolicyInput,
+  GetBucketPolicyOutput,
+} from "@notation/blueprints-aws-s3";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3BucketPolicyKey = {
+  Bucket: string;
+};
+
+export type S3BucketPolicyCreateParams = {
+  Bucket: string;
+  Policy: string;
+};
+
+export type S3BucketPolicyUpdateParams = {
+  Policy: string;
+};
+
+export type S3BucketPolicyReadResult = {
+  PolicyStatus?: v.InferOutput<
+    (typeof s3BucketPolicyItems)["PolicyStatus"]["value"]
+  >;
+};
+
+export type S3BucketPolicySchema = {
+  Key: S3BucketPolicyKey;
+  CreateParams: S3BucketPolicyCreateParams;
+  UpdateParams: S3BucketPolicyUpdateParams;
+  ReadResult: S3BucketPolicyReadResult;
+};
+
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3BucketPolicy = resource<S3BucketPolicySchema>({
+  type: "aws/s3/S3BucketPolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3BucketPolicyItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** Name of the bucket that the setting belongs to. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input:
+  //   Text that isn't valid JSON.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   document whose first byte isn't `{`.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   document without a Statement.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: An
+  //   empty Statement list.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   statement without a Principal.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   principal that doesn't exist.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   resource outside the bucket.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: An
+  //   action that S3 doesn't have.
+  // TODO: AWS refuses in PutBucketPolicy with MalformedPolicy invalid input: A
+  //   normalized document over 20,480 bytes.
+  // TODO: A bucket policy can't stop an S3 Lifecycle rule from deleting or
+  //   transitioning objects.
+  // TODO: A bucket policy can give users permission to turn the bucket's Block
+  //   Public Access off. Block public policies at the account level if that
+  //   matters.
+  // TODO: A read returns S3's rewritten form of the document, not the text that
+  //   was sent. Compare parsed policies.
+  // TODO: A principal that was just created can be refused for some seconds.
+  //   Retry the put.
+  // TODO: Deleting a principal role changes the read only after a delay, which
+  //   can be more than two minutes.
+  // TODO: After a principal role is deleted, reads show its unique ID in place
+  //   of the ARN, and S3 refuses that document if it is sent back.
+  // TODO: The policy grants and denies nothing on objects that another account
+  //   owns.
+  /** The policy document as a JSON string. */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: GetBucketPolicy doesn't return it.
+  /** Whether S3 evaluates the bucket as public. */
+  PolicyStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      IsPublic: v.optional(v.boolean()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: S3BucketPolicyCreateParams,
+): PutBucketPolicyInput => ({ Bucket: params.Bucket, Policy: params.Policy });
+
+const updateRequest = (
+  key: S3BucketPolicyKey,
+  params: S3BucketPolicyUpdateParams,
+): PutBucketPolicyInput => ({ Bucket: key.Bucket, Policy: params.Policy });
+
+const keyRequest = (key: S3BucketPolicyKey) => ({ Bucket: key.Bucket });
+
+const readParams = (output: GetBucketPolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * A JSON policy that controls access to a general purpose or directory bucket
+ * and its objects.
+ *
+ * Follows the blueprint `aws/s3/policy` at version 1.3.0.
+ */
+export const S3BucketPolicy = s3BucketPolicy
+  .defineSchema(s3BucketPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: the request of PutBucketPolicy leaves out
+    //   ConfirmRemoveSelfBucketAccess, which no field maps. Confirm a policy that
+    //   removes the caller's permission to change the policy.
+    // TODO: the request of PutBucketPolicy leaves out ContentMD5, which no
+    //   field maps.
+    // TODO: the request of PutBucketPolicy leaves out ChecksumAlgorithm, which
+    //   no field maps.
+    // TODO: the request of PutBucketPolicy leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetBucketPolicy, make GetBucketPolicyStatus when the caller
+    //   needs PolicyStatus, on a general purpose bucket.
+    // TODO: the request of GetBucketPolicy leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    read: async (key) => {
+      let output: GetBucketPolicyOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getBucketPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getBucketPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("S3BucketPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutBucketPolicy leaves out
+    //   ConfirmRemoveSelfBucketAccess, which no field maps. Confirm a policy that
+    //   removes the caller's permission to change the policy.
+    // TODO: the request of PutBucketPolicy leaves out ContentMD5, which no
+    //   field maps.
+    // TODO: the request of PutBucketPolicy leaves out ChecksumAlgorithm, which
+    //   no field maps.
+    // TODO: the request of PutBucketPolicy leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteBucketPolicy leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.deleteBucketPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.deleteBucketPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3BucketPolicyInstance = InstanceType<typeof S3BucketPolicy>;

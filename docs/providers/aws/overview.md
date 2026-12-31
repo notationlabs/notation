@@ -142,7 +142,7 @@ Notation calls AWS with your credentials, so your user or role needs permission 
 - **API Gateway** – AWS generates API IDs, so this statement allows changes to every HTTP and WebSocket API in the region.
 - **`iam:PassRole`** – AWS checks this permission when Notation creates the function with its execution role.
 - **`iam:CreateServiceLinkedRole`** – When you create the first API in an AWS account, API Gateway uses your permissions to create [its service-linked role](https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html). Notation doesn't manage this role, so `destroy` leaves it in the account.
-- **Other resources** – DynamoDB tables, SQS queues, SNS topics, EventBridge rules, EventBridge Scheduler schedules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
+- **Other resources** – DynamoDB tables, S3 buckets, SQS queues, SNS topics, EventBridge rules, EventBridge Scheduler schedules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
 
 The policy allows every call that AWS CloudTrail recorded while Notation deployed, updated and destroyed the Quickstart. That deploy ran with wider permissions, so the policy hasn't been tested on its own.
 
@@ -275,6 +275,15 @@ Import `apiGateway` from `@notation/aws/resources` for low-level API Gateway v2 
 ### DynamoDB resources
 
 Import `dynamodb` from `@notation/aws/resources` for `Table`, which manages a table with its indexes and settings (see [AWS DynamoDB](./dynamodb.md)).
+
+### S3 resources
+
+Import `s3` from `@notation/aws/resources` for S3 classes (see [AWS S3](./s3.md)):
+
+| Resource | Description |
+| :--- | :--- |
+| `Bucket` | S3 bucket with its public access block, object ownership, encryption, versioning and tags |
+| `BucketPolicy` | The policy of an S3 bucket |
 
 ### SQS resources
 

@@ -9,6 +9,7 @@ import type {
   UpdateTableInput,
 } from "@notation/blueprints-aws-dynamodb";
 import { dynamoDbClient } from "src/resources/utils/aws-clients";
+import { toTagList } from "src/resources/tags";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { sleep } from "src/resources/utils/sleep";
 import type {
@@ -622,6 +623,3 @@ export async function readTags(
   }
   return tags;
 }
-
-export const toTagList = (tags: Record<string, string>) =>
-  Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));

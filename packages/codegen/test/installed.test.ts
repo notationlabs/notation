@@ -31,6 +31,9 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/s3/bucket":
+    "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
+  "aws/s3/versioning": "The blueprint has no delete operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",

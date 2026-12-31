@@ -16,6 +16,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
+import { toTagList } from "src/resources/tags";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 import {
@@ -28,7 +29,6 @@ import {
   readTimeToLive,
   settle,
   toStream,
-  toTagList,
   type TableDescription,
 } from "./table-changes";
 
