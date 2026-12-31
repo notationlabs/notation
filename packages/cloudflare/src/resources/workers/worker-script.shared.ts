@@ -4,6 +4,13 @@ import type { WorkerScriptSchema } from "./worker-script";
 
 export type Deployment = ListDeploymentsOutput["result"]["deployments"][number];
 
+/**
+ * How long `getWorker` may return a Worker's old settings after an update.
+ * Blueprint `cloudflare/workers/worker` 1.11.0 assumes this for the settings.
+ * Its tests saw old reads after a rename and a delete.
+ */
+export const WORKER_READ_LAG_SECONDS = 4;
+
 export async function latestDeployment({
   AccountId,
   ScriptName,

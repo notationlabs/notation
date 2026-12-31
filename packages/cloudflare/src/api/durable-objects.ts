@@ -13,7 +13,7 @@ const MAX_PAGES = 100;
  * Returns the ID of the Durable Object namespace for the class `className`
  * that the Worker `scriptName` hosts, or `undefined` if Cloudflare lists none.
  * It skips the namespaces of previews, which have the same script and class.
- * Blueprint `cloudflare/workers/version` 2.1.0 marks them by `preview`.
+ * Blueprint `cloudflare/workers/version` 2.12.0 marks them by `preview`.
  */
 export async function findScriptNamespace(
   account: string,

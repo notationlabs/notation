@@ -1,3 +1,4 @@
+// Checking level: standard
 import * as v from "valibot";
 import { matchError } from "@notation/blueprints-core";
 import { resource, ResourceNotFoundError } from "@notation/resource";
@@ -5,6 +6,7 @@ import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { workers } from "src/api/workers";
 import { assertWorkerId } from "src/id";
 import type { WorkerScriptInstance } from "./worker-script";
+import { WORKER_READ_LAG_SECONDS } from "./worker-script.shared";
 
 export type WorkerSubdomainSchema = {
   Key: { AccountId: string; ScriptName: string };
@@ -28,6 +30,7 @@ const workerSubdomain = resource<WorkerSubdomainSchema>({
   // Cloudflare can report the subdomain as off for a while after the create
   // turns it on.
   readLagsCreate: true,
+  readLag: WORKER_READ_LAG_SECONDS,
 });
 
 const workerSubdomainSchema = workerSubdomain.defineSchema({
@@ -113,7 +116,7 @@ export async function subdomainOutput(key: WorkerSubdomainKey) {
  * Serves a Worker at `https://<script>.<account subdomain>.workers.dev`, with
  * preview URLs. The account needs a workers.dev subdomain.
  *
- * Follows the blueprint `cloudflare/workers/worker` at version 1.4.0.
+ * Follows the blueprint `cloudflare/workers/worker` at version 1.11.0.
  */
 export const WorkerSubdomain = workerSubdomainSchema
   .defineOperations({
