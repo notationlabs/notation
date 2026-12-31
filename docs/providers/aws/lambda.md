@@ -282,7 +282,14 @@ export const publishOrder = $lambda({
 });
 ```
 
-Notation creates the inline role policy resource only when at least one statement is present because IAM rejects empty policy documents.
+IAM refuses some statements in a role's inline policy. Notation refuses these itself, without sending the policy to IAM:
+
+- A statement with a `Principal`. The policy always applies to the role that it belongs to.
+- A `Sid` with a character other than a letter or digit.
+- A character above `U+00FF`, such as `€`.
+- A policy of more than `10,240` characters, not counting white space.
+
+Notation checks the policy before the deploy changes anything. When a statement uses an output that isn't known yet, such as the ARN of a new queue, Notation checks the characters of that statement and the length of the policy later, just before the deploy creates the policy.
 
 ## External code
 
