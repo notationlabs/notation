@@ -227,16 +227,24 @@ describe("LambdaLogGroup drift", () => {
   /**
    * Reads a log group whose retention in AWS is `retentionInDays`, decides
    * the drift action for the params in `config`, and applies an
-   * update that it plans.
+   * update that it plans. `retentionPolicyName` names the account-level
+   * policy that sets the retention, if any.
    * Returns the decision and the calls that change the log group.
    */
   async function deployDrift(
     config: { retentionInDays?: 30 },
     retentionInDays: number | undefined,
+    retentionPolicyName?: string,
   ) {
     const calls = mockClient({
       describeLogGroups: () => ({
-        logGroups: [{ logGroupName: "/aws/lambda/app", retentionInDays }],
+        logGroups: [
+          {
+            logGroupName: "/aws/lambda/app",
+            retentionInDays,
+            retentionPolicyName,
+          },
+        ],
       }),
     });
     const key = { logGroupName: "/aws/lambda/app" };
@@ -282,6 +290,16 @@ describe("LambdaLogGroup drift", () => {
     });
   });
 
+  it.each([{ retentionInDays: 30 } as const, {}])(
+    "plans nothing for the config %j when an account-level policy sets the retention",
+    async (config) => {
+      await expect(deployDrift(config, 7, "account-policy")).resolves.toEqual({
+        decision: "noop",
+        changes: [],
+      });
+    },
+  );
+
   it("plans nothing when neither config nor AWS sets a retention", async () => {
     await expect(deployDrift({}, undefined)).resolves.toEqual({
       decision: "noop",
@@ -319,6 +337,80 @@ describe("LambdaLogGroup create", () => {
         input: { logGroupName: "/aws/lambda/app", retentionInDays: 7 },
       },
     ]);
+  });
+
+  it("leaves out an empty map of tags, which AWS refuses", async () => {
+    const calls = mockClient();
+
+    await logGroup.create({ logGroupName: params.logGroupName, tags: {} });
+
+    expect(calls).toStrictEqual([
+      {
+        method: "createLogGroup",
+        input: { logGroupName: "/aws/lambda/app" },
+      },
+    ]);
+  });
+
+  it("creates the log group with its tags", async () => {
+    const calls = mockClient();
+    const tags = { team: "a" };
+
+    await logGroup.create({ logGroupName: params.logGroupName, tags });
+
+    expect(calls).toEqual([
+      {
+        method: "createLogGroup",
+        input: { logGroupName: "/aws/lambda/app", tags },
+      },
+    ]);
+  });
+
+  const tagsOf = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, ""]));
+
+  it.each([
+    ["51 tags", tagsOf(51)],
+    ["an empty key", { "": "a" }],
+    ["a key of 129 characters", { ["k".repeat(129)]: "a" }],
+    ["a key with a character that AWS refuses", { "a*b": "a" }],
+    ["a key that starts with aws:", { "aws:team": "a" }],
+    ["a value of 257 characters", { team: "v".repeat(257) }],
+    ["a value with a character that AWS refuses", { team: "a*b" }],
+  ])("refuses %s when it is declared", (_, tags) => {
+    expect(
+      () => new LambdaLogGroup("log-group:tags", { config: { tags } }),
+    ).toThrow("Invalid tags");
+  });
+
+  it.each([
+    ["no tags", {}],
+    ["50 tags", tagsOf(50)],
+    ["a key of 128 characters", { ["k".repeat(128)]: "a" }],
+    ["a value of 256 characters", { team: "v".repeat(256) }],
+    ["every kind of character", { "É 1_.:/=+-@": "É 1_.:/=+-@" }],
+  ])("accepts %s", (_, tags) => {
+    expect(
+      () => new LambdaLogGroup("log-group:tags", { config: { tags } }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["a key ID", "1234abcd-12ab-34cd-56ef-1234567890ab"],
+    ["an alias name", "alias/logs"],
+    ["an empty string", ""],
+    ["more than 256 characters", `arn:aws:kms:${"a".repeat(256)}`],
+  ])("refuses %s as the KMS key when it is declared", (_, kmsKeyId) => {
+    expect(
+      () => new LambdaLogGroup("log-group:kms", { config: { kmsKeyId } }),
+    ).toThrow("Invalid kmsKeyId");
+  });
+
+  it("accepts the ARN of a KMS key", () => {
+    const kmsKeyId = "arn:aws:kms:eu-west-1:123456789012:key/a";
+    expect(
+      () => new LambdaLogGroup("log-group:kms", { config: { kmsKeyId } }),
+    ).not.toThrow();
   });
 
   it.each([0, 2, 3650])(
@@ -472,6 +564,24 @@ describe("LambdaLogGroup read", () => {
     await expect(logGroup.read!(key)).resolves.toEqual({
       logGroupName: "/aws/lambda/app",
       retentionInDays: null,
+    });
+  });
+
+  it("leaves out a retention that an account-level policy sets", async () => {
+    mockClient({
+      describeLogGroups: () => ({
+        logGroups: [
+          {
+            logGroupName: "/aws/lambda/app",
+            retentionInDays: 30,
+            retentionPolicyName: "account-policy",
+          },
+        ],
+      }),
+    });
+
+    await expect(logGroup.read!(key)).resolves.toStrictEqual({
+      logGroupName: "/aws/lambda/app",
     });
   });
 
