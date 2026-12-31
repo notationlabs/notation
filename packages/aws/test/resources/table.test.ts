@@ -15,7 +15,7 @@ import {
   ResourceOperationPendingError,
 } from "@notation/resource";
 import { Table, type TableParams } from "src/resources/dynamodb";
-import { settle } from "src/resources/dynamodb/table-changes";
+import { settle } from "src/resources/dynamodb-table-changes";
 import { dynamoDbClient } from "src/resources/utils/aws-clients";
 
 // Most of these tests run whole deploys, because the engine decides what is a
@@ -24,7 +24,7 @@ import { dynamoDbClient } from "src/resources/utils/aws-clients";
 // DynamoDB refuses.
 
 const clock = vi.hoisted(() => ({ tick: () => {} }));
-vi.mock("src/resources/utils/sleep", () => ({
+vi.mock("src/resources/sleep", () => ({
   sleep: async () => clock.tick(),
 }));
 
@@ -679,6 +679,75 @@ describe("indexes and capacity", () => {
     expect(only().live.ProvisionedThroughput).toEqual(units(4));
     expect(only().live.GlobalSecondaryIndexes[0]).toMatchObject({
       ProvisionedThroughput: units(5),
+    });
+  });
+
+  describe("when auto scaling raised the capacity of an index", () => {
+    const withIndexes = (capacities: Record<string, number>) => ({
+      AttributeDefinitions: types({
+        id: "S",
+        ...Object.fromEntries(
+          Object.keys(capacities).map((name) => [name, "S" as const]),
+        ),
+      }),
+      BillingMode: "PROVISIONED" as const,
+      ProvisionedThroughput: units(2),
+      GlobalSecondaryIndexes: Object.entries(capacities).map(
+        ([name, capacity]) => ({
+          ...index(name),
+          ProvisionedThroughput: units(capacity),
+        }),
+      ),
+    });
+    /** The index updates that the last run sent, in order. */
+    const indexUpdates = () =>
+      writes().flatMap(([, input]: any) => input.GlobalSecondaryIndexUpdates);
+    const capacityOf = (name: string) =>
+      only().live.GlobalSecondaryIndexes.find(
+        (entry: any) => entry.IndexName === `by-${name}`,
+      ).ProvisionedThroughput;
+
+    beforeEach(async () => {
+      await deploy(withIndexes({ a: 3 }));
+      only().live.GlobalSecondaryIndexes[0].ProvisionedThroughput = units(60);
+    });
+
+    it("keeps it while config adds and removes another index", async () => {
+      const both = withIndexes({ a: 3, b: 4 });
+      await deploy(both);
+      expect(indexUpdates()).toEqual([
+        { Create: both.GlobalSecondaryIndexes[1] },
+      ]);
+      await deploy(withIndexes({ a: 3 }));
+      expect(indexUpdates()).toEqual([{ Delete: { IndexName: "by-b" } }]);
+      expect(capacityOf("a")).toEqual(units(60));
+    });
+
+    it("keeps it while deploy deletes an index that was added outside Notation", async () => {
+      only().live.GlobalSecondaryIndexes.push(
+        newIndex(withIndexes({ b: 4 }).GlobalSecondaryIndexes[0], "ACTIVE"),
+      );
+      only().live.AttributeDefinitions.push(...types({ b: "S" }));
+      await expect(deploy(withIndexes({ a: 3 }))).resolves.toBe("drift-update");
+      expect(indexUpdates()).toEqual([{ Delete: { IndexName: "by-b" } }]);
+      expect(capacityOf("a")).toEqual(units(60));
+    });
+
+    it("changes only the index whose capacity changes in config, also after a failed deploy", async () => {
+      await deploy(withIndexes({ a: 3, b: 4 }));
+      const changed = withIndexes({ a: 3, b: 5 });
+      intercept.updateTable = () => {
+        throw invalid("Try later");
+      };
+      await expect(deploy(changed)).rejects.toThrow("Try later");
+      intercept = {};
+      await deploy(changed);
+      expect(indexUpdates()).toEqual([
+        {
+          Update: { IndexName: "by-b", ProvisionedThroughput: units(5) },
+        },
+      ]);
+      expect(capacityOf("a")).toEqual(units(60));
     });
   });
 

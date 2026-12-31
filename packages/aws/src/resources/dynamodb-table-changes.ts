@@ -11,12 +11,12 @@ import type {
 import { dynamoDbClient } from "src/resources/utils/aws-clients";
 import { toTagList } from "src/resources/tags";
 import { mapToStandardError } from "src/resources/utils/errors";
-import { sleep } from "src/resources/utils/sleep";
+import { sleep } from "src/resources/sleep";
 import type {
   GlobalSecondaryIndex,
   TableParams,
   TableUpdateParams,
-} from "./table";
+} from "src/resources/dynamodb/table";
 
 export type TableDescription = DescribeTableOutput["Table"];
 
@@ -357,6 +357,10 @@ function nextSettingChange(
  * Deletes the indexes that must go, then changes the capacity, then creates
  * the new indexes. A switch to `PROVISIONED` has to give the capacity of every
  * index in the same request, and config has none for an index that must go.
+ *
+ * Otherwise an index that exists gets a new capacity only when config changes
+ * it. Auto scaling may have raised the live one, and setting that back could
+ * throttle queries of the index and writes to the table.
  */
 function nextCapacityOrIndexChange(
   { names, params, previous }: Target,
@@ -461,7 +465,14 @@ function nextCapacityOrIndexChange(
   if (!changesIndexes || !wanted) return undefined;
   for (const index of current) {
     const capacity = find(index)?.ProvisionedThroughput;
-    if (capacity && !sameCapacity(index.ProvisionedThroughput, capacity)) {
+    const before = previous.GlobalSecondaryIndexes?.find(
+      ({ IndexName }) => IndexName === index.IndexName,
+    )?.ProvisionedThroughput;
+    if (
+      capacity &&
+      !(before && sameCapacity(before, capacity)) &&
+      !sameCapacity(index.ProvisionedThroughput, capacity)
+    ) {
       if (index.IndexStatus !== "ACTIVE") return waitForIndexes;
       return {
         id: `index capacity ${index.IndexName}`,

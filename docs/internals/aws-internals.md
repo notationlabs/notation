@@ -284,12 +284,13 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 
 ## DynamoDB internals
 
-`Table` (`packages/aws/src/resources/dynamodb/table.ts`) is keyed by its generated `TableName`. `table-changes.ts` works out what to change.
+`Table` (`packages/aws/src/resources/dynamodb/table.ts`) is keyed by its generated `TableName`. `packages/aws/src/resources/dynamodb-table-changes.ts` works out what to change.
 
 - **One change at a time** – DynamoDB refuses a second change while the table is `UPDATING`. `settle` calls `nextChange`, which reads the live table and returns the next request. It sends each request once and polls every 3 seconds. After about a minute it throws `ResourceOperationPendingError`, with the sent requests in `callbackContext`.
 - **Create** – `CreateTable` can't set expiry or point-in-time recovery, so `create` sets them once the table is active. If a setting fails, `create` throws `ResourceCreationUnknownError`, so the record stays `creating` and a later deploy neither takes over nor deletes the table.
 - **Unset params** – The optional params have no `default`, and `read` skips those that config doesn't set. A param that config removes arrives in `patch` as `undefined`, and `nextChange` sets it back to DynamoDB's default.
 - **Drift** – `read` leaves out `KeySchema` and `LocalSecondaryIndexes`, because drift in an immutable param replaces the resource. It leaves out `ProvisionedThroughput`, which auto scaling changes, and `AttributeDefinitions`, which an index that config doesn't manage adds to.
+- **Index capacity** – `read` returns the capacity of an index as config has it. `nextChange` sends the capacity of an index that exists only if it differs from the one in the record, or if the record has none. The record keeps the old value until an update finishes, so a later deploy continues an update that stopped. `update` can't tell a reverted change from drift, so it doesn't set the capacity back if an update stops and config then returns to the recorded value.
 - **Loss protection** – `rejectChange` refuses every replacement, a delete while deletion protection is on, and a removed `PointInTimeRecoverySpecification` while recovery is on.
 
 ## S3 internals
