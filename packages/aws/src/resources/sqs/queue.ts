@@ -241,7 +241,7 @@ const queueSchema = queue.defineSchema({
  * so deploy takes the queue over. Delete succeeds when the queue is already
  * gone.
  *
- * Follows the blueprint `aws/sqs/queue` at version 1.2.1.
+ * Follows the blueprint `aws/sqs/queue` at version 1.8.0.
  */
 export const Queue = queueSchema.defineOperations({
   // CreateQueue returns an existing queue of the same name instead of

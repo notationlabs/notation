@@ -9,6 +9,9 @@ describeE2e("SQS Queue", () => {
   const queue = new Queue("sqs-queue-e2e");
   const QueueName = `${runPrefix}-sqs-queue-e2e`;
   let QueueUrl: string | undefined;
+  // For up to 60 seconds after an update or a delete, a read can return the
+  // queue as it was, on a queue that was read before the change.
+  const settled = { timeout: 75_000, interval: 1_000 };
 
   afterAll(async () => {
     if (!QueueUrl) return;
@@ -59,10 +62,9 @@ describeE2e("SQS Queue", () => {
       {} as any,
     );
 
-    await expect(queue.read!(key)).resolves.toMatchObject({
-      VisibilityTimeout: 30,
-      DelaySeconds: 5,
-    });
+    await expect
+      .poll(() => queue.read!(key), settled)
+      .toMatchObject({ VisibilityTimeout: 30, DelaySeconds: 5 });
   });
 
   it("deletes the queue, and deletes a queue that is gone without an error", async () => {
@@ -70,7 +72,16 @@ describeE2e("SQS Queue", () => {
 
     await queue.delete(key, {} as any);
 
-    await expect(queue.read!(key)).rejects.toSatisfy(ResourceNotFoundError.is);
+    await expect
+      .poll(
+        () =>
+          queue.read!(key).then(
+            () => undefined,
+            (error: unknown) => error,
+          ),
+        settled,
+      )
+      .toSatisfy(ResourceNotFoundError.is);
     await expect(queue.delete(key, {} as any)).resolves.toBeUndefined();
   });
 });
