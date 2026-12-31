@@ -1,0 +1,359 @@
+# Magic Transit
+
+Cloudflare Magic Transit sends the traffic for your own IP addresses through Cloudflare, which stops attacks before they reach your network. The same API also manages Cloudflare's private networks between offices and data centers (Magic WAN). Both are paid products for enterprise accounts.
+
+> **These resources are Untested.** Notation's test account doesn't have Magic Transit, so the resources only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`MagicTransitSite`](#site) | An office or data center with a Cloudflare connector | **Untested** |
+| [`MagicTransitSiteAcl`](#site-acl) | Which local networks of a site can reach each other | **Untested** |
+| [`MagicTransitSiteNetflowConfig`](#netflow) | Where a site sends its flow records | **Untested** |
+| [`MagicTransitCf1SiteRamp`](#ramp) | The link between a Cloudflare One site and a tunnel | **Untested** |
+| [`MagicTransitRedundancyGroup`](#redundancy-group) | Tunnels that back each other up | **Untested** |
+| [`MagicTransitEndpointHealthCheck`](#endpoint-health-check) | A probe of an address in your network | **Untested** |
+| [`MagicTransitDnsProtectionRule`](#dns-protection-rule) | Protection against DNS floods | **Untested** |
+| [`MagicTransitSynProtectionRule`](#tcp-protection-rules) | Protection against SYN floods | **Untested** |
+| [`MagicTransitTcpFlowProtectionRule`](#tcp-protection-rules) | Protection against TCP packets that belong to no connection | **Untested** |
+| [`MagicTransitSynProtectionFilter`](#tcp-protection-filters) | An exception to the SYN flood rules | **Untested** |
+| [`MagicTransitTcpFlowProtectionFilter`](#tcp-protection-filters) | An exception to the TCP flow rules | **Untested** |
+| [`MagicTransitTcpProtectionAllowlistPrefix`](#allowlist-prefix) | A source that skips TCP protection | **Untested** |
+
+Notation doesn't manage connectors, LANs, WANs, tunnels, static routes or Cloudflare One sites. Create them in the Cloudflare dashboard and copy their IDs into your code. Turning on Advanced TCP Protection is also up to you.
+
+Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions on the account:
+
+| Permission | Needed for |
+| :--- | :--- |
+| **Magic WAN Write** or **Magic Transit Write** | Sites, ACLs, NetFlow and ramps |
+| **Magic Transit Write** | Endpoint health checks |
+| **DDoS Protection Write** | Protection rules, filters and the allowlist |
+
+Cloudflare doesn't document the permission for redundancy groups, or for creating a ramp or a NetFlow configuration. Start with Magic Transit Write.
+
+## Site
+
+A site is a place where you run a Cloudflare connector, which is an appliance that links the local network to Cloudflare. Declare one with `magicTransit.MagicTransitSite` from `@notation/cloudflare/resources`:
+
+```ts [infra/network.ts]
+import { deployment } from "@notation/core";
+import { magicTransit } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
+
+export const leeds = new magicTransit.MagicTransitSite("site:leeds", {
+  config: {
+    SiteName: `${app}--${stage}--leeds`,
+    ConnectorId: "<connector ID>",
+    Location: { lat: "53.8008", lon: "-1.5491" },
+  },
+});
+```
+
+For a site with two connectors, set `HaMode: true` and `SecondaryConnectorId` too.
+
+**You can't remove an optional parameter once it is deployed.** Cloudflare doesn't document how to clear one, so plan and deploy refuse the change instead of leaving the old value in place without telling you. Set another value instead. Deploy also doesn't notice a value that someone sets outside Notation for a parameter that isn't in your code.
+
+> **Deleting a site can delete its LANs, WANs, ACLs and other settings**, including the ones that you made in the dashboard. Cloudflare doesn't document what happens to them. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
+## Site ACL
+
+LANs of a site can't always reach each other. An ACL allows traffic between two of them. This ACL lets the tills reach the stock server on port 443:
+
+```ts [infra/network.ts]
+export const tillsToStock = new magicTransit.MagicTransitSiteAcl(
+  "acl:tills-to-stock",
+  {
+    config: {
+      SiteId: leeds.outputRef("SiteId"),
+      SiteAclName: "Tills to stock server",
+      Lan1: { lan_id: "<LAN ID of the tills>" },
+      Lan2: { lan_id: "<LAN ID of the server>", ports: [443] },
+      Protocols: ["tcp"],
+      ForwardLocally: true, // ← keeps the traffic inside the site
+    },
+  },
+);
+```
+
+**An ACL without `ports` and `port_ranges` allows every port of the LAN**, and an ACL without `subnets` allows every subnet. Plan and deploy therefore refuse to remove `ports`, `port_ranges`, `subnets` or an optional parameter from a deployed ACL, because Cloudflare doesn't document how to clear them. They also refuse an empty list. To drop a restriction, remove the ACL from your code and deploy, then declare a new one.
+
+Deploy doesn't compare a list that your code leaves out, so it doesn't notice one that someone adds outside Notation.
+
+## NetFlow
+
+A NetFlow configuration makes a site send a record of its network flows to a collector, such as your monitoring server:
+
+```ts [infra/network.ts]
+export const leedsFlows = new magicTransit.MagicTransitSiteNetflowConfig(
+  "netflow:leeds",
+  {
+    config: {
+      SiteId: leeds.outputRef("SiteId"),
+      CollectorIp: "10.0.0.20",
+      CollectorPort: 2055,
+      SamplingRate: 100, // one packet in 100
+      ActiveTimeout: 60, // seconds
+      InactiveTimeout: 15, // seconds
+    },
+  },
+);
+```
+
+A site has a single NetFlow configuration. Deploy refuses to take over one that already exists. If a deploy stops while it creates the configuration, the next one can't tell who made it and refuses too. Check the configuration in Cloudflare, and delete it there only if it is yours.
+
+## Ramp
+
+A Cloudflare One site groups the connections of a location. A ramp adds an existing tunnel, interconnect or connector to the group:
+
+```ts [infra/network.ts]
+export const leedsRamp = new magicTransit.MagicTransitCf1SiteRamp("ramp:leeds", {
+  config: {
+    Cf1SiteId: "<Cloudflare One site ID>",
+    RampType: "gre",
+    SourceRampId: "<GRE tunnel ID>",
+  },
+});
+```
+
+`Cf1SiteId` is the ID of a Cloudflare One site, and not the `SiteId` of a `MagicTransitSite`.
+
+Cloudflare can't change a ramp, so deploy refuses every change to one. Remove the ramp and deploy, then declare it again with the new values. Removing a ramp detaches the connection from the site.
+
+## Redundancy group
+
+A redundancy group holds tunnels that can stand in for each other:
+
+```ts [infra/network.ts]
+export const leedsTunnels = new magicTransit.MagicTransitRedundancyGroup(
+  "tunnels:leeds",
+  {
+    config: {
+      RedundancyGroupName: `${app}--${stage}--leeds`,
+      Description: "Both lines into the Leeds office",
+      Members: [
+        { id: "<GRE tunnel ID>", type: "gre" },
+        { id: "<IPsec tunnel ID>", type: "ipsec" },
+      ],
+    },
+  },
+);
+```
+
+**Deploy can't notice a change of the members outside Notation**, because Cloudflare returns them in another form. It sends your list again when you change the group in code.
+
+## Endpoint health check
+
+An endpoint health check pings an address in your network from Cloudflare:
+
+```ts [infra/network.ts]
+export const leedsPing = new magicTransit.MagicTransitEndpointHealthCheck(
+  "ping:leeds",
+  {
+    config: {
+      HealthCheckName: "Leeds router",
+      Endpoint: "203.0.113.10",
+      CheckType: "icmp",
+    },
+  },
+);
+```
+
+To monitor a prefix that Cloudflare advertises for you, choose an address inside that prefix that answers pings. The check only measures. It doesn't change which tunnel Cloudflare uses.
+
+## DNS protection rule
+
+A DNS protection rule sets how Cloudflare treats a flood of DNS queries to your network. Start in monitoring mode, which reports attacks without blocking them:
+
+```ts [infra/ddos.ts]
+import { magicTransit } from "@notation/cloudflare/resources";
+
+export const dnsRule = new magicTransit.MagicTransitDnsProtectionRule(
+  "ddos:dns",
+  {
+    config: {
+      Scope: "global",
+      RuleName: "global",
+      Mode: "monitoring",
+      RateSensitivity: "medium",
+      BurstSensitivity: "medium",
+      ProfileSensitivity: "low",
+      BlockAnyQueries: false,
+    },
+  },
+);
+```
+
+`Scope` is `"global"`, `"region"` or `"datacenter"`. For a region or a data center, `RuleName` is its code, such as `"WEUR"`.
+
+`Scope` and `RuleName` of a rule can't change, so deploy refuses a new value. It also doesn't notice if they differ from your code. To move a rule, remove it and deploy, then declare the new one. **Your network has no protection from this rule in between.**
+
+It isn't known whether Cloudflare refuses a second rule for the same scope. Check the dashboard for existing rules before the first deploy.
+
+## TCP protection rules
+
+Advanced TCP Protection stops two kinds of attack, and each has its own rules. In a SYN flood, the attacker opens connections and never finishes them. In the other kind, packets arrive that belong to no open connection.
+
+```ts [infra/ddos.ts]
+export const synRule = new magicTransit.MagicTransitSynProtectionRule(
+  "ddos:syn",
+  {
+    config: {
+      Scope: "region",
+      RuleName: "WEUR",
+      Mode: "monitoring",
+      RateSensitivity: "medium",
+      BurstSensitivity: "medium",
+    },
+  },
+);
+
+export const flowRule = new magicTransit.MagicTransitTcpFlowProtectionRule(
+  "ddos:tcp-flow",
+  {
+    config: {
+      Scope: "region",
+      RuleName: "WEUR",
+      Mode: "monitoring",
+      RateSensitivity: "low",
+      BurstSensitivity: "low",
+    },
+  },
+);
+```
+
+Create a rule of each kind before you turn on Advanced TCP Protection. As with DNS rules, `Scope` and `RuleName` can't change.
+
+`MagicTransitSynProtectionRule` also takes an optional `MitigationType`. Cloudflare doesn't document its values, and you can't remove it again once it is deployed.
+
+## TCP protection filters
+
+A filter sets another mode for the traffic that matches an expression. Cloudflare checks filters before rules, so a filter wins. This filter turns SYN flood protection off for one range:
+
+```ts [infra/ddos.ts]
+export const synFilter = new magicTransit.MagicTransitSynProtectionFilter(
+  "ddos:syn-lab",
+  {
+    config: {
+      Expression: "ip.dst in { 192.0.2.0/24 }",
+      Mode: "disabled", // ← this range has no SYN flood protection
+    },
+  },
+);
+```
+
+`MagicTransitTcpFlowProtectionFilter` takes the same parameters for the TCP flow rules. Deploy changes both kinds of filter in place.
+
+## Allowlist prefix
+
+Traffic from an allowlisted prefix skips the TCP protection rules. Allowlist only sources that you trust:
+
+```ts [infra/ddos.ts]
+export const partner = new magicTransit.MagicTransitTcpProtectionAllowlistPrefix(
+  "ddos:allow-partner",
+  {
+    config: {
+      Prefix: "203.0.113.0/26",
+      Comment: "Partner office",
+      Enabled: true,
+    },
+  },
+);
+```
+
+Deploy changes `Comment` and `Enabled` in place, and refuses a new `Prefix`. To change the prefix, declare a second one, deploy, and then remove the first.
+
+## Resources that already exist
+
+Deploy never searches for an existing resource to take over. If a deploy stops while it creates one, the next deploy creates it again (except for a [NetFlow configuration](#netflow)) and prints a warning. The account can then have two of them. Delete the one that Notation doesn't know about in the Cloudflare dashboard. See [Unfinished creates](../../core/recovery.md#unfinished-creates).
+
+## Reference
+
+Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these resources can move to another account, so deploy refuses a change to it. An immutable parameter can't change after the first deploy.
+
+`magicTransit.MagicTransitSite` outputs `SiteId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SiteName` | Required name |
+| `ConnectorId` | ID of the connector |
+| `SecondaryConnectorId` | ID of the second connector of a high availability site |
+| `HaMode` | Whether the site is highly available |
+| `Location` | Latitude and longitude as strings, `{ lat, lon }` |
+| `Description` | Description |
+
+`magicTransit.MagicTransitSiteAcl` outputs `SiteAclId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SiteId` | Required, immutable ID of the site |
+| `SiteAclName` | Required name |
+| `Lan1`, `Lan2` | Required LANs, each `{ lan_id, ports?, port_ranges?, subnets? }` |
+| `Protocols` | List of `"tcp"`, `"udp"` and `"icmp"` |
+| `ForwardLocally` | `true` keeps the traffic in the site, and `false` sends it through Cloudflare |
+| `Unidirectional` | `true` allows the traffic in only one direction |
+| `Description` | Description |
+
+`magicTransit.MagicTransitSiteNetflowConfig` has no output of its own. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SiteId` | Immutable ID of the site |
+| `CollectorIp` | IPv4 address of the collector |
+| `CollectorPort` | UDP port of the collector, 1 to 65535 |
+| `SamplingRate` | 1 to 10000. `1` samples every packet |
+| `ActiveTimeout` | Seconds for active flows, 1 to 5400 |
+| `InactiveTimeout` | Seconds for inactive flows, 1 to 5400 |
+
+`magicTransit.MagicTransitCf1SiteRamp` outputs `Cf1SiteRampId`. Every parameter is required and immutable:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Cf1SiteId` | ID of the Cloudflare One site |
+| `RampType` | `"gre"`, `"ipsec"`, `"gre_interconnect"`, `"mpls_interconnect"` or `"mconn"` |
+| `SourceRampId` | ID of the tunnel, interconnect or connector link |
+
+`magicTransit.MagicTransitRedundancyGroup` outputs `RedundancyGroupId`. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `RedundancyGroupName` | Name of 1 to 255 characters |
+| `Description` | Description of at most 1024 characters |
+| `Members` | List of `{ id, type }`. The type is `"gre"`, `"ipsec"` or `"cni"` |
+
+`magicTransit.MagicTransitEndpointHealthCheck` outputs its ID. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `HealthCheckName` | Name |
+| `Endpoint` | IP address to ping |
+| `CheckType` | `"icmp"` |
+
+The protection rules output their ID. Every parameter except `MitigationType` is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Scope` | Immutable. `"global"`, `"region"` or `"datacenter"` |
+| `RuleName` | Immutable. The code of the region or data center |
+| `Mode` | `"enabled"`, `"disabled"` or `"monitoring"` |
+| `RateSensitivity`, `BurstSensitivity` | `"low"`, `"medium"` or `"high"` |
+| `ProfileSensitivity` | DNS rules only. `"low"`, `"medium"`, `"high"` or `"very_high"` |
+| `BlockAnyQueries` | DNS rules only. Whether to block DNS queries of the type `ANY` |
+| `MitigationType` | SYN rules only. Optional |
+
+The protection filters output their ID. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Expression` | Which traffic matches |
+| `Mode` | `"enabled"`, `"disabled"` or `"monitoring"` |
+
+`magicTransit.MagicTransitTcpProtectionAllowlistPrefix` outputs its ID. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Prefix` | Immutable range, such as `"203.0.113.0/26"` |
+| `Comment` | Description |
+| `Enabled` | Whether the prefix skips protection |
+
+Notation doesn't check the values of `Scope`, `Mode`, the sensitivities, or the ranges of the numbers. Cloudflare refuses a wrong value during the deploy.

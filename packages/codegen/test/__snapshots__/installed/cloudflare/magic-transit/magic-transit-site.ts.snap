@@ -1,0 +1,216 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateSiteInput,
+  EditSiteInput,
+  GetSiteOutput,
+} from "@notation/blueprints-cloudflare/magic-transit";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { magicTransit } from "src/api/magic-transit";
+
+export type MagicTransitSiteKey = {
+  AccountId: string;
+  SiteId: string;
+};
+
+export type MagicTransitSiteCreateParams = {
+  AccountId: string;
+  SiteId: string;
+  ConnectorId?: string;
+  Description?: string;
+  HaMode?: boolean;
+  Location?: v.InferOutput<(typeof magicTransitSiteItems)["Location"]["value"]>;
+  SiteName: string;
+  SecondaryConnectorId?: string;
+};
+
+export type MagicTransitSiteUpdateParams = {
+  ConnectorId?: string;
+  Description?: string;
+  HaMode?: boolean;
+  Location?: v.InferOutput<(typeof magicTransitSiteItems)["Location"]["value"]>;
+  SiteName: string;
+  SecondaryConnectorId?: string;
+};
+
+export type MagicTransitSiteReadResult = {};
+
+export type MagicTransitSiteSchema = {
+  Key: MagicTransitSiteKey;
+  CreateParams: MagicTransitSiteCreateParams;
+  UpdateParams: MagicTransitSiteUpdateParams;
+  ReadResult: MagicTransitSiteReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/accounts/account, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/magic-transit/connector, which has no resource in
+//   the package yet.
+const magicTransitSite = resource<MagicTransitSiteSchema>({
+  type: "cloudflare/magic-transit/MagicTransitSite",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const magicTransitSiteItems = {
+  // TODO: check: at most 32 characters.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /**
+   * Identifier
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Identifier */
+  SiteId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Magic Connector identifier tag. */
+  ConnectorId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Site high availability mode. */
+  HaMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Location of site in latitude and longitude. */
+  Location: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Latitude */
+      lat: v.optional(v.string()),
+      /** Longitude */
+      lon: v.optional(v.string()),
+    }),
+  },
+  /** The name of the site. */
+  SiteName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** Magic Connector identifier tag. */
+  SecondaryConnectorId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: MagicTransitSiteCreateParams,
+): CreateSiteInput => ({
+  account_id: params.AccountId,
+  connector_id: params.ConnectorId,
+  description: params.Description,
+  ha_mode: params.HaMode,
+  location: params.Location,
+  name: params.SiteName,
+  secondary_connector_id: params.SecondaryConnectorId,
+});
+
+const updateRequest = (
+  key: MagicTransitSiteKey,
+  params: MagicTransitSiteUpdateParams,
+): EditSiteInput => ({
+  site_id: key.SiteId,
+  account_id: key.AccountId,
+  connector_id: params.ConnectorId,
+  description: params.Description,
+  ha_mode: params.HaMode,
+  location: params.Location,
+  name: params.SiteName,
+  secondary_connector_id: params.SecondaryConnectorId,
+});
+
+const keyRequest = (key: MagicTransitSiteKey) => ({
+  site_id: key.SiteId,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetSiteOutput) => ({
+  ConnectorId: output.connector_id,
+  Description: output.description,
+  HaMode: output.ha_mode,
+  Location: output.location,
+  SiteName: output.name,
+  SecondaryConnectorId: output.secondary_connector_id,
+});
+
+/**
+ * Configures an appliance site and its primary and secondary connectors.
+ *
+ * Follows the blueprint `cloudflare/magic-transit/site` at version 1.0.0.
+ */
+export const MagicTransitSite = magicTransitSite
+  .defineSchema(magicTransitSiteItems)
+  .defineOperations({
+    create: async (params) => {
+      try {
+        await magicTransit.createSite(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GET /accounts/{account_id}/magic/sites/{site_id}
+    //   leaves out x-magic-new-hc-target, which no field maps. If true, the
+    //   health check target in the response body will be presented using the new
+    //   object format.
+    read: async (key) => {
+      let output: GetSiteOutput | undefined;
+      try {
+        output = await magicTransit.getSite(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("MagicTransitSite was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT /accounts/{account_id}/magic/sites/{site_id} can make the step
+    //   instead of PATCH /accounts/{account_id}/magic/sites/{site_id}.
+    update: async (key, _patch, params) => {
+      try {
+        await magicTransit.editSite(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await magicTransit.deleteSite(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type MagicTransitSiteInstance = InstanceType<typeof MagicTransitSite>;
