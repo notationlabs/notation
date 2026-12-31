@@ -122,7 +122,7 @@ it("refuses to move the app to another account", async () => {
 
 describe("the shared lifecycle", () => {
   const prefix = "ne2e-fake";
-  const { config, changed } = example(prefix);
+  const { config, changed, drift } = example(prefix);
 
   const theirs = { id: "theirs", name: config.AppName };
   beforeEach(() => {
@@ -144,6 +144,8 @@ describe("the shared lifecycle", () => {
       ).toEqual([
         ["POST", "", config.AppName],
         ["PUT", "/app-1", changed.AppName],
+        ["PUT", "/app-1", drift.AppName],
+        ["PUT", "/app-1", changed.AppName],
         ["DELETE", "/app-1", undefined],
         ["POST", "", changed.AppName],
         ["DELETE", "/app-2", undefined],
@@ -152,18 +154,13 @@ describe("the shared lifecycle", () => {
     });
   });
 
-  it("repairs drift when the example supplies a third name", async () => {
+  it("can omit external mutations", async () => {
     await runLifecycle(FlagshipApp, prefix, {
       config,
       changed,
-      drift: { AppName: prefix + "-drift" },
       recreate: false,
     });
-    expect(
-      calls
-        .filter((c) => c.method === "PUT")
-        .map((c) => JSON.parse(c.body as string).name),
-    ).toEqual([changed.AppName, prefix + "-drift", changed.AppName]);
+    expect(writes()).toEqual(["POST", "PUT", "DELETE"]);
     expect([...apps.values()]).toEqual([theirs]);
   });
 

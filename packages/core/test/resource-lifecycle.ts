@@ -73,6 +73,17 @@ export async function runLifecycle<Config>(
   const absent = async (read: () => Promise<{}>) => {
     await expect(read()).rejects.toSatisfy(ResourceNotFoundError.is);
   };
+  // Reads can deliberately omit fixed inputs so that a provider rewrite
+  // cannot trigger a destructive replacement. Always verify the mutable ones.
+  function observable(resource: BaseResource, config: Config) {
+    return Object.fromEntries(
+      Object.entries(config as object).filter(([name]) => {
+        const item = resource.schema[name];
+        return item?.propertyType === "param" && !item.immutable;
+      }),
+    );
+  }
+
   async function deploy(
     resource: BaseResource,
     config: Config,
@@ -104,7 +115,7 @@ export async function runLifecycle<Config>(
     observed.set(JSON.stringify(key), read);
     expect(takenOver).toBe(false);
     expect(decisions).toEqual([decision]);
-    expect(await read()).toMatchObject(config as object);
+    expect(await read()).toMatchObject(observable(resource, config));
     return { key, read };
   }
 
@@ -130,7 +141,9 @@ export async function runLifecycle<Config>(
         params,
         getOperationState(changed),
       );
-      expect(await updated.read()).toMatchObject(example.drift);
+      expect(await updated.read()).toMatchObject(
+        observable(changed, example.drift),
+      );
       await deploy(
         await declare(example.changed),
         example.changed,
