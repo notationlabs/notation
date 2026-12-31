@@ -48,9 +48,6 @@ importers:
       execa:
         specifier: ^9.6.1
         version: 9.6.1
-      husky:
-        specifier: ^9.1.7
-        version: 9.1.7
       pok-plugins:
         specifier: github:djgrant/pok-plugins
         version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/ae0b971afc8a43c43f994ccb172c2181c6c0c601(@pokit/core@1.0.3)
@@ -433,8 +430,8 @@ importers:
         specifier: 5.20261012.1
         version: 5.20261012.1
       '@notation/blueprints-cloudflare':
-        specifier: ^0.22.0
-        version: 0.22.0
+        specifier: ^0.23.0
+        version: 0.23.0
       '@notation/blueprints-core':
         specifier: ^0.2.2
         version: 0.2.2
@@ -2035,8 +2032,8 @@ packages:
   '@notation/blueprints-aws-sqs@0.6.0':
     resolution: {integrity: sha512-QfRO35CWa+3pFdRwntrDUn+tp2FpFHPBemcSf0HmnZnJvDCOw1cKt2iOjZENR6n4uGyHQnJ/6hSZAEpGmO+Hfw==}
 
-  '@notation/blueprints-cloudflare@0.22.0':
-    resolution: {integrity: sha512-AD5irLcW8IsEvGJbf6yCDaH/t1ZoFOYdxhSjqpiCmOz+ORsLD/fUVGSAFDhmvLxe+BFJFGTPQXj4hd4TZBki3Q==}
+  '@notation/blueprints-cloudflare@0.23.0':
+    resolution: {integrity: sha512-0jPnciOtMhtyhn+2eRN1fsx1iu6dwVs+1qo9s1OfauAsidv6js+qU7/eOXHCUxQoxApEmx9fpDx2cCg2pwid8Q==}
 
   '@notation/blueprints-core@0.2.2':
     resolution: {integrity: sha512-sRPnqMeti0tEIwCknbjpbdmZAkG6X6smic254snGiqdRAAZsBk7yeJSusrkHJyECW0WgdyN4Uq4v3msQ3NjMMw==}
@@ -4168,11 +4165,6 @@ packages:
   human-signals@8.0.1:
     resolution: {integrity: sha512-eKCa6bwnJhvxj14kZk5NCPc6Hb6BdsU9DZcOnmQKSnO1VKrfV0zCvtttPZUsBvjmNDn8rpcJfpwSYnHBjc95MQ==}
     engines: {node: '>=18.18.0'}
-
-  husky@9.1.7:
-    resolution: {integrity: sha512-5gs5ytaNjBrh5Ow3zrvdUUY+0VxIuWVL4i9irt6friV+BqdCfmV11CQTWMiBYWHbXhco+J1kHfTOUkePhCDvMA==}
-    engines: {node: '>=18'}
-    hasBin: true
 
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
@@ -7003,7 +6995,7 @@ snapshots:
       '@aws-sdk/client-sqs': 3.1187.0
       '@notation/blueprints-core': 0.2.2
 
-  '@notation/blueprints-cloudflare@0.22.0':
+  '@notation/blueprints-cloudflare@0.23.0':
     dependencies:
       '@notation/blueprints-core': 0.2.2
 
@@ -8915,8 +8907,6 @@ snapshots:
   human-id@4.2.2: {}
 
   human-signals@8.0.1: {}
-
-  husky@9.1.7: {}
 
   iconv-lite@0.7.3:
     dependencies:

@@ -3,9 +3,6 @@
   "type": "module",
   "private": true,
   "packageManager": "pnpm@11.17.0",
-  "scripts": {
-    "prepare": "husky"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/notation-dev/notation.git"
@@ -24,7 +21,6 @@
     "@pokit/terminal": "^1.0.3",
     "@types/node": "^22.20.5",
     "execa": "^9.6.1",
-    "husky": "^9.1.7",
     "pok-plugins": "github:djgrant/pok-plugins",
     "pokit": "^0.5.3",
     "prettier": "^3.9.10",
