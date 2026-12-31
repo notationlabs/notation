@@ -5,6 +5,8 @@ const text = z.string().trim().min(1);
 const field = z.strictObject({
   name: name.optional(),
   pattern: text.optional(),
+  writeOnly: z.literal(true).optional(),
+  required: z.literal(true).optional(),
   external: z.literal(true).optional(),
   default: z.json().optional(),
   clear: z.json().optional(),
@@ -18,6 +20,8 @@ export const decisions = z.strictObject({
   blueprint: z.string().regex(/^(cloudflare|aws)\/[\w-]+\/[\w-]+$/),
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
+  omitRequests: z.array(text).default([]),
+  updateCall: text.optional(),
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),

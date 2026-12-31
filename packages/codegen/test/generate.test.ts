@@ -73,6 +73,10 @@ it("refuses unresolved choices, unsafe creates, and multi-step operations", () =
   const blueprint = structuredClone(app);
   const op = blueprint.operations.find((op) => op.name === "create")!;
   delete op.onCreateIfExists;
+  expect(generate(blueprint, spec).code).toContain(
+    "Create did not return AppId",
+  );
+  op.onCreateIfExists = { sameInput: "kept" };
   expect(() => generate(blueprint, spec)).toThrow("existing resource");
   op.steps.push(op.steps[0]!);
   expect(() => generate(blueprint, spec)).toThrow("single create");
@@ -134,4 +138,103 @@ it("uses the blueprint's clear request for an optional object sent as a whole", 
   );
   expect(code).toContain("value: v.nullable(v.object(");
   expect(code).not.toContain("TODO");
+});
+
+it("uses the assigned key in any position and accepts only an unmatched 404 as absence", () => {
+  const list = loadBlueprint(join(repo, installed, "lists/list.json"));
+  const input = { blueprint: list.id, deletes: "entries" };
+  expect(() => generate(list, input)).toThrow("Specify required");
+  const { code } = generate(list, {
+    ...input,
+    fields: { description: { required: true } },
+  });
+  expect(code).toMatch(/ListId: \{[^}]*primaryKey: true/);
+  expect(code).toContain("ListId: output.id");
+  expect(code).toContain(
+    "matchError(error, lists.getList) ?? (errorMetadata(error)?.status === 404",
+  );
+  expect(code).not.toContain("keyRequest(params)");
+  expect(code).not.toContain("TODO");
+});
+
+it("preflights the whole named key, protects recovery and omits an absent update", () => {
+  const b = structuredClone(app);
+  b.operations = b.operations.filter((op) => op.name !== "update");
+  delete b.operations.find((op) => op.name === "create")!.onCreateIfExists;
+  const id = b.fields.find((f) => f.name === "id")!;
+  id.role = "input";
+  b.calls
+    .find((c) => c.clientFunction === "createApp")!
+    .sends.push({ field: "id", path: "id" });
+  const { code } = generate(b, spec);
+  expect(code).toContain("requireCreateResult: true");
+  expect(
+    code.indexOf("await flagship.getApp(keyRequest(params))"),
+  ).toBeGreaterThan(0);
+  expect(code.indexOf("Refusing to take over")).toBeLessThan(
+    code.indexOf("await flagship.createApp("),
+  );
+  expect(code).toMatch(/AppName: \{[^}]*immutable: true/);
+  expect(code).not.toMatch(/update: async|updateRequest|TODO/);
+});
+
+it("uses a replacement update's omission rule without assuming it for patches", () => {
+  const b = structuredClone(app);
+  const field = b.fields.find((f) => f.name === "name")!;
+  delete field.requiredBy;
+  const call = b.calls.find((c) => c.clientFunction === "updateApp")!;
+  call.onOmittedFields = "kept";
+  expect(() => generate(b, spec)).toThrow("Specify required");
+  expect(() =>
+    generate(b, { ...spec, fields: { name: { clearByOmission: true } } }),
+  ).toThrow("Invalid clear");
+  call.onOmittedFields = "removed";
+  expect(generate(b, spec).code).toContain("AppName?: string");
+});
+
+it("generates the installed schedule with typed targets and explicit transport omissions", () => {
+  const b = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-scheduler/schedule.json",
+    ),
+  );
+  const input = {
+    blueprint: b.id,
+    deletes: false,
+    omitRequests: ["ClientToken"],
+    fields: Object.fromEntries(
+      b.fields
+        .filter(
+          (f) => f.references || f.fields?.some((child) => child.references),
+        )
+        .map((f) => [f.name, { external: true }]),
+    ),
+  };
+  const { code } = generate(b, input);
+  expect(code).toContain(
+    "eventBridgeScheduler.getSchedule(keyRequest(params))",
+  );
+  expect(code).toContain("eventBridgeScheduler.updateSchedule(");
+  expect(code).toContain('default: "ENABLED"');
+  expect(code).not.toMatch(/TODO|ClientToken/);
+  expect(() => generate(b, { ...input, omitRequests: ["Name"] })).toThrow(
+    "Unknown request omission",
+  );
+});
+
+it("keeps alternatives explicit and refuses known upserts", () => {
+  const b = structuredClone(app);
+  const step = b.operations.find((op) => op.name === "update")!.steps[0]!;
+  step.oneOfCalls.push("other");
+  expect(() => generate(b, spec)).toThrow("single update");
+  expect(
+    generate(b, { ...spec, updateCall: step.oneOfCalls[0] }).code,
+  ).toContain("flagship.updateApp(");
+  const upsert = loadBlueprint(
+    join(repo, installed, "custom-pages/account-page.json"),
+  );
+  expect(() =>
+    generate(upsert, { blueprint: upsert.id, deletes: false }),
+  ).toThrow("upsert");
 });

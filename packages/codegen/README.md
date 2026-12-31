@@ -21,6 +21,8 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `deletes`                          | Required. Name the data lost on delete, or use `false` for no loss                                                         |
 | `level`                            | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                            |
 | `name`                             | Class name, by default the service and blueprint name together                                                             |
+| `updateCall`                       | Choose a call by its exact name when an update step offers alternatives                                                    |
+| `omitRequests`                     | Optional unmapped request paths to leave out, such as Scheduler's `["ClientToken"]`. Required arguments cannot be omitted  |
 | `outputs`                          | Additional top-level output fields to expose by blueprint name. Keys are automatic                                         |
 | `rejectReplacement`                | Loss protection message. By default protect replacements when `deletes` names data                                         |
 | `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                        |
@@ -29,10 +31,25 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 
 A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
-For optional inputs, `default` describes the read when unset. Use `null` for a nullable field that reads back as null. Set `clear` to the value to send on removal, or `clearByOmission: true` if omission clears the field. Codegen uses the blueprint's `readWhenNeverSet.value` and applicable `clearRequest.value` when recorded. Without a known way to clear a mutable optional field, generation fails.
+For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
+
+Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+
+## Ownership and changes
+
+Generation requires a direct read and delete by the full key. When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+
+- For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
+- For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
+- A read and create are separate calls. A preflight cannot make an upsert safe against concurrent writers. Generation rejects known adoption, conflicting create outcomes and ambiguous upserts. Confirm data safety before using a create that could return an existing ID.
+- Without an update that changes inputs, fields are immutable. A change requires replacement, subject to loss protection and the checking level. Reads omit immutable non-key inputs to prevent a destructive response to drift.
+
+## Measure coverage
+
+Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare blueprints and the installed SNS and Scheduler packages without making provider calls. Each row reports generation or the first blocker. CRUD marks a single call per operation. The sample decisions choose external references, require fields with no clear rule and omit selected optional request arguments. Review names, defaults, loss and permissions before implementing any resource. The scan measures generation alone.
 
 ## When to write by hand
 
-Use generation for single-call CRUD with a direct read by key, known not-found errors and a create that refuses conflicts or makes a separate instance. Generated resources never use `find` and never treat a conflict as permission to adopt. Reads skip fixed non-key inputs to avoid replacing on drift. Check the facts for constraints and behavior that require more logic.
+Keep multi-step operations, discovery by list, queued writes and custom value conversions hand-written.
 
 For a custom resource, `node packages/codegen/src/cli.ts <installed-blueprint.json>` writes a draft if the module does not exist. To take over a generated module, remove its JSON and generated headers from the module and live test. Record the checking level in the module. The generator refuses to overwrite a hand-written file.

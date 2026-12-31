@@ -97,7 +97,7 @@ const keyRequest = (key: FlagshipAppKey) => ({
   app_id: key.AppId,
 });
 
-const readParams = (output: GetAppOutput) => ({
+const readParams = (output: NonNullable<GetAppOutput>) => ({
   AppName: output.name,
 });
 
@@ -113,6 +113,11 @@ export const FlagshipApp = flagshipApp
     create: async (params) => {
       try {
         const output = await flagship.createApp(createRequest(params));
+        if (output == null || output.id == null || output.id === "") {
+          throw new Error(
+            "Create did not return AppId. Check the provider before retrying.",
+          );
+        }
         return { AppId: output.id };
       } catch (error) {
         const known = matchError(error);
