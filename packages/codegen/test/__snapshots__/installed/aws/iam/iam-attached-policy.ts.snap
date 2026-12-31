@@ -127,7 +127,7 @@ const readParams = (
  * The attachment of one managed policy to one role, which grants the role the
  * policy's permissions.
  *
- * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.1.0.
+ * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.2.1.
  */
 export const IAMAttachedPolicy = iamAttachedPolicy
   .defineSchema(iamAttachedPolicyItems)

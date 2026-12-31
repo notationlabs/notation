@@ -424,7 +424,7 @@ const readParams = (output: GetRoleOutput) => ({
  * credentials, with a trust policy, a permissions boundary, session limits and
  * tags.
  *
- * Follows the blueprint `aws/iam/role` at version 1.4.0.
+ * Follows the blueprint `aws/iam/role` at version 1.5.1.
  */
 export const IAMRole = iamRole.defineSchema(iamRoleItems).defineOperations({
   // TODO: when the resource exists, AWS answers a create with the same input

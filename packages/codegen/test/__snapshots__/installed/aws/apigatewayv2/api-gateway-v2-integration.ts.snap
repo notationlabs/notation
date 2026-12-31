@@ -85,6 +85,8 @@ export type APIGatewayV2IntegrationSchema = {
 // TODO: depend on aws/lambda/function, which has no resource in the package
 //   yet.
 // TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/apigatewayv2/vpc-link, which has no resource in the
+//   package yet.
 const apiGatewayV2Integration = resource<APIGatewayV2IntegrationSchema>({
   type: "aws/apigatewayv2/APIGatewayV2Integration",
   provider: "@notation/aws/resources",
@@ -557,7 +559,7 @@ const readParams = (output: GetIntegrationOutput) => ({
  * function, an HTTP endpoint or an AWS service action, that a route sends its
  * requests to.
  *
- * Follows the blueprint `aws/apigatewayv2/integration` at version 2.3.0.
+ * Follows the blueprint `aws/apigatewayv2/integration` at version 2.4.0.
  */
 export const APIGatewayV2Integration = apiGatewayV2Integration
   .defineSchema(apiGatewayV2IntegrationItems)

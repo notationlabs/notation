@@ -237,14 +237,13 @@ const pipelinesStreamItems = {
   //   check.
   // TODO: http.authentication: required when http is set, which the schema may
   //   not check.
-  // TODO: http.cors.origins: check: At most 5 entries, each an http or https
-  //   URL without a path, or *.
-  // TODO: http.cors.origins: Cloudflare refuses in POST
-  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: More than
-  //   5 origins.
-  // TODO: http.cors.origins: Cloudflare refuses in POST
-  //   /accounts/{account_id}/pipelines/v1/streams with 2 invalid input: A value
-  //   without an http or https scheme, or with a path or a trailing slash.
+  // TODO: http.cors.origins: check: At most 5 entries. Use `*` or an HTTP or
+  //   HTTPS origin without a path or trailing slash.
+  // TODO: http.cors.origins: Cloudflare refuses in every call that sets it with
+  //   2 invalid input: More than 5 origins.
+  // TODO: http.cors.origins: Cloudflare refuses in every call that sets it with
+  //   2 invalid input: An entry other than `*` without an HTTP or HTTPS scheme,
+  //   or with a path or trailing slash.
   // TODO: GET /accounts/{account_id}/pipelines/v1/streams/{stream_id} doesn't
   //   return it.
   /** The HTTP ingest settings. */
@@ -274,7 +273,7 @@ const pipelinesStreamItems = {
           /**
            * The origins that browsers may post from.
            *
-           * Constraint: At most 5 entries, each an http or https URL without a path, or *.
+           * Constraint: At most 5 entries. Use `*` or an HTTP or HTTPS origin without a path or trailing slash.
            */
           origins: v.optional(v.array(v.string())),
         }),
@@ -372,7 +371,7 @@ const readParams = (output: GetStreamOutput) => ({
  * A durable buffer that receives events over HTTP or from a Worker binding, for
  * pipelines to read.
  *
- * Follows the blueprint `cloudflare/pipelines/stream` at version 1.1.0.
+ * Follows the blueprint `cloudflare/pipelines/stream` at version 1.2.0.
  */
 export const PipelinesStream = pipelinesStream
   .defineSchema(pipelinesStreamItems)

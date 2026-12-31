@@ -591,6 +591,12 @@ const lambdaFunctionItems = {
   //   invalid input: more than 5 layer versions.
   // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
   //   invalid input: two versions of one layer, or one version twice.
+  // TODO: AWS refuses in CreateFunction with InvalidParameterValueException
+  //   invalid input: a `REFERENCE` layer version whose S3 object Lambda can't
+  //   read.
+  // TODO: AWS refuses in CreateFunction, UpdateFunctionConfiguration with
+  //   InvalidParameterValueException invalid input: layers whose unzipped size,
+  //   with the code, passes 262,144,000 bytes.
   // TODO: CreateFunction and UpdateFunctionConfiguration send `Layers` as a
   //   list of layer version ARNs, and every read (GetFunction,
   //   GetFunctionConfiguration, ListFunctions and the answers of CreateFunction,
@@ -1410,7 +1416,7 @@ const readParams = (output: GetFunctionOutput) => ({
  * A function that Lambda runs in response to events, with its code, its runtime
  * settings and its execution role.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.5.0.
+ * Follows the blueprint `aws/lambda/function` at version 2.6.0.
  */
 export const LambdaFunction = lambdaFunction
   .defineSchema(lambdaFunctionItems)

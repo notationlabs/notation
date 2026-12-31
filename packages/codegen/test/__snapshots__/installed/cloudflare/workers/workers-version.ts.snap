@@ -90,6 +90,10 @@ export type WorkersVersionDependencies = {
 //   yet.
 // TODO: depend on cloudflare/workflows/workflow, which has no resource in the
 //   package yet.
+// TODO: depend on cloudflare/mtls-certificates/certificate, which has no
+//   resource in the package yet.
+// TODO: depend on cloudflare/workers-vpc/service, which has no resource in the
+//   package yet.
 // TODO: bindings[].key_base64: optional, since the validator can't check that
 //   it is required when bindings[].format is raw or pkcs8 or spki.
 // TODO: bindings[].key_jwk: optional, since the validator can't check that it
@@ -1446,11 +1450,13 @@ const readParams = (output: GetVersionOutput) => ({
  * bindings, compatibility settings and Durable Object exports. A deployment
  * sends traffic to it.
  *
- * Follows the blueprint `cloudflare/workers/version` at version 2.9.0.
+ * Follows the blueprint `cloudflare/workers/version` at version 2.12.0.
  */
 export const WorkersVersion = workersVersion
   .defineSchema(workersVersionItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "duplicate" and one with other input with "unknown".
     // TODO: the read can show the old state for 3 seconds after the create.
     // TODO: A refused create makes no version: the next version's `number`
     //   follows the last one made.
