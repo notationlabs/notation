@@ -186,6 +186,10 @@ Before creating a queue, Notation looks up its URL by name. SQS can also report 
 
 A successful lookup without a `QueueUrl` leaves the outcome uncertain. Notation stops. Check the queue in SQS before retrying, especially if a previous deploy lost its reply.
 
+## If a queue was deleted outside Notation
+
+The next deploy creates the queue again, without its old messages. SQS can still return a deleted queue for up to 60 seconds, so a deploy in that time can miss that the queue is gone. **Wait a minute after the delete, and then deploy.**
+
 ## Reference
 
 ### Queue options
