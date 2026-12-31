@@ -553,7 +553,7 @@ When Cloudflare answers the create, deploy records the `TokenId` before it reads
 
 `AccountToken.rotate.Value` calls `tokens.rollAccountToken` (`PUT .../tokens/<id>/value`). `read` returns `{}` for an absent `Condition` so externally removed IP filters show as drift. `update` sends the name and every other param, with `{}` for `condition` and `null` for `expires_on` and `not_before` to clear removed settings.
 
-`create` throws before calling Cloudflare for an `ExpiresOn` that has passed, since Cloudflare creates such a token already expired and then answers 404 to its read, and for a policy that maps a resource to an empty map, which Cloudflare answers with a 500 that doesn't say what to change. A 403 with code 9109 on any token call is rethrown with the permission that deploy's token needs, and the Cloudflare error as its `cause`.
+`create` throws before calling Cloudflare for an `ExpiresOn` that has passed, since Cloudflare creates such a token already expired. `create` and `update` throw before calling Cloudflare for a policy that maps a resource to an empty map. Cloudflare answers such a create with a 500 that doesn't say what to change. It refuses such an update, but applies its other changes, such as a new name, and keeps the old policies. A 403 with code 9109 on any token call is rethrown with the permission that deploy's token needs, and the Cloudflare error as its `cause`.
 
 ## Stateless resources
 
