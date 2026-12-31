@@ -1,3 +1,4 @@
+import { decisions, type Decisions } from "./decisions.ts";
 import {
   BlueprintEmitter,
   FieldIndex,
@@ -208,7 +209,7 @@ type Context = {
 };
 
 /** `Context` with the writer of the blueprint's calls. */
-type CallContext = Context & { client: ClientWriter };
+type CallContext = Context & { client: ClientWriter; spec?: Decisions };
 
 /** The error mappers of the provider package. */
 type Mapper =
@@ -336,6 +337,226 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
     path: paths.resource,
     code,
     omitted,
+  };
+}
+
+/** Generates only single-call CRUD resources with a direct read by key. */
+export function generate(blueprint: Blueprint, source: unknown): Draft {
+  const spec = decisions.parse(source);
+  if (spec.blueprint !== blueprint.id) throw new Error("Blueprint ID mismatch");
+  const context = draftContext(blueprint);
+  const { index, paths, keys } = context;
+  const name = spec.name ?? context.name;
+  const unsupported = (reason: string): never => {
+    throw new Error(`${blueprint.id}: ${reason}. Write the resource by hand.`);
+  };
+  function operation(lifecycle: Lifecycle): DraftOperation {
+    const op = context.operations.get(lifecycle);
+    const step = op?.steps[0];
+    if (
+      !op ||
+      !step ||
+      op.steps.length !== 1 ||
+      step.oneOfCalls.length !== 1 ||
+      (step.when && lifecycle !== "update")
+    ) {
+      return unsupported(`Expected a single ${lifecycle} call`);
+    }
+    return { lifecycle, call: index.call(stepCall(step)), todos: [] };
+  }
+  const create = operation("create");
+  const read = operation("read");
+  const update = operation("update");
+  const remove = operation("delete");
+  const operations = { create, read, update, delete: remove };
+  const existing = context.operations.get("create")!.onCreateIfExists;
+  if (
+    ![existing?.sameInput, existing?.differentInput].every(
+      (answer) => answer === "refused" || answer === "duplicate",
+    )
+  ) {
+    unsupported(
+      "The blueprint must rule out adopting or changing an existing resource on create",
+    );
+  }
+  const shape = readShape(read.call, outputPath(blueprint, read.call));
+  if (
+    shape.list !== undefined ||
+    !handlesNotFound(context, read) ||
+    !handlesNotFound(context, remove)
+  ) {
+    unsupported("Need a direct read and not found errors for read and delete");
+  }
+  for (const op of [read, update, remove]) {
+    const sent = sentFields(index, op.call);
+    if (!keys.length || keys.some((key) => !sent.includes(key))) {
+      unsupported(`${op.lifecycle} does not address the full key`);
+    }
+  }
+  const inputs = sentFields(index, create.call);
+  const mutable = sentFields(index, update.call);
+  const params = keyParams(context);
+  if (
+    params.some((p) => p.propertyType === "param" && !inputs.includes(p.path))
+  ) {
+    unsupported("Create does not send the input keys");
+  }
+  for (const path of spec.outputs) {
+    if (
+      index.get(path).role !== "output" ||
+      keys.includes(path) ||
+      path.includes(".")
+    ) {
+      unsupported(`${path} is not a top-level non-key output`);
+    }
+  }
+  for (const path of index.children("")) {
+    if (keys.includes(path)) continue;
+    const field = index.get(path);
+    if (field.role === "output") {
+      if (spec.outputs.includes(path)) {
+        params.push({
+          path,
+          field,
+          name: paramName(blueprint, path),
+          propertyType: "computed",
+          required: false,
+          immutable: true,
+          declaredImmutable: declaresImmutable(context, field),
+          todos: [],
+        });
+      }
+      continue;
+    }
+    if (!inputs.includes(path)) unsupported(`${path} cannot be set on create`);
+    const param = configParam(context, path, create, update);
+    if (param.immutable && !field.createOnly) {
+      unsupported(`No create-only or update rule for ${path}`);
+    }
+    if (
+      mutable.includes(path) === param.immutable ||
+      (param.immutable && field.updatedBy?.length)
+    ) {
+      unsupported(`Cannot determine how to update ${path}`);
+    }
+    params.push(param);
+  }
+  for (const path of Object.keys(spec.fields)) {
+    if (!params.some((param) => param.path === path)) {
+      unsupported(`Unknown field ${path}`);
+    }
+  }
+  if (!params.some((param) => !param.immutable)) {
+    unsupported("The update changes no input");
+  }
+  const when = context.operations.get("update")!.steps[0]!.when;
+  const changed = params.filter((p) => !p.immutable);
+  if (
+    when &&
+    (changed.length !== 1 || when !== `${changed[0]!.path} changes`)
+  ) {
+    unsupported(`Conditional update when ${when}`);
+  }
+  const used = new Set<string>();
+  for (const param of params) {
+    const { path, field } = param;
+    const choice = spec.fields[path];
+    param.name = choice?.name ?? param.name;
+    if (!/^[A-Z][A-Za-z0-9]*$/.test(param.name) || used.has(param.name)) {
+      unsupported(`Invalid or duplicate field name ${param.name}`);
+    }
+    used.add(param.name);
+    if (
+      field.fields ||
+      field.requiredWhen ||
+      field.acceptedWhen ||
+      (field.references && !choice?.external) ||
+      field.sensitive
+    ) {
+      unsupported(`${path} needs custom handling`);
+    }
+    if (choice?.external && !field.references) {
+      unsupported(`${path} does not reference another resource`);
+    }
+    if (choice?.pattern) {
+      if (field.type !== "string" || field.values) {
+        unsupported(`Cannot check a pattern on ${path}`);
+      }
+      new RegExp(choice.pattern);
+    }
+    if (
+      choice?.rejectReplace &&
+      (!param.immutable || param.propertyType !== "param")
+    ) {
+      unsupported(`${path} cannot force a replacement`);
+    }
+    if (
+      choice?.default !== undefined &&
+      (param.required || param.propertyType !== "param")
+    ) {
+      unsupported(`${path} cannot have a default`);
+    }
+    if (choice?.clear !== undefined || choice?.clearByOmission) {
+      if (
+        param.required ||
+        param.immutable ||
+        (choice.clear !== undefined && choice.clearByOmission)
+      ) {
+        unsupported(`Invalid clear operation for ${path}`);
+      }
+    } else if (!param.required && !param.immutable) {
+      const clear = field.clearRequest?.value;
+      if (clear !== undefined && field.clearedBy?.includes(update.call.name)) {
+        spec.fields[path] = { ...choice, clear: JSON.parse(clear) };
+      } else {
+        unsupported(`Specify clear or clearByOmission for ${path}`);
+      }
+    }
+    if (
+      choice?.default === undefined &&
+      !param.required &&
+      param.propertyType === "param"
+    ) {
+      const value = field.readWhenNeverSet?.value;
+      if (value !== undefined) {
+        const fallback =
+          field.type === "string" || field.type === "enum"
+            ? value
+            : JSON.parse(value);
+        spec.fields[path] = { ...spec.fields[path], default: fallback };
+      }
+    }
+    param.todos = [];
+  }
+  const compared = params.filter(
+    (param) => !param.immutable || param.propertyType === "computed",
+  );
+  const values = findReadValues(index, shape, compared);
+  if (values.missing.size) {
+    unsupported(`Read lacks ${[...values.missing].join(", ")}`);
+  }
+  const client = clientWriter(
+    context,
+    inOrder(operations).map((op) => op.call),
+  );
+  const result = resourceModule(
+    { ...context, client, name, spec },
+    {
+      params,
+      operations,
+      shape,
+      readValues: values.at,
+      dependencies: [],
+      resourceTodos: [],
+    },
+  );
+  if (result.omitted.length) {
+    unsupported(`Unmapped request field ${result.omitted[0]!.path}`);
+  }
+  return {
+    ...result,
+    packageName: paths.packageName,
+    path: `src/resources/${paths.service}/${kebab(name)}.ts`,
   };
 }
 
@@ -1191,7 +1412,7 @@ function resourceModule(
   context: CallContext,
   input: ResourceInput,
 ): { code: string; omitted: Omission[] } {
-  const { blueprint, name } = context;
+  const { blueprint, name, spec } = context;
   const { params, shape, dependencies } = input;
   const keys = params.filter((param) => param.role);
   const itemsName = `${camel(name)}Items`;
@@ -1215,7 +1436,11 @@ function resourceModule(
     ...lookup.todos,
   ];
 
-  const summary = wrap(blueprint.summary, 77)
+  const summary = wrap(
+    (spec?.level === "untested" ? "Untested. Replacement is disabled. " : "") +
+      blueprint.summary,
+    77,
+  )
     .map((line) => ` * ${line}`)
     .join("\n");
   const types = paramTypes(context, itemsName, params, uses);
@@ -1228,6 +1453,23 @@ function resourceModule(
     createdKey(context, operations.create, params),
   );
 
+  if (spec) {
+    const account = accountParam(context, params);
+    if (account) {
+      body.code.push(
+        `    deriveParams: () => ({ ${account.name}: accountId() }),`,
+      );
+    }
+    const rejection =
+      spec.rejectReplacement ??
+      (spec.deletes &&
+        `Replacing this ${name} would delete its ${spec.deletes}.`);
+    if (rejection) {
+      body.code.push(
+        `    rejectChange: (_previous, _desired, { replace }) => replace ? ${JSON.stringify(rejection)} : undefined,`,
+      );
+    }
+  }
   const code = [
     resourceImports(context, input, {
       types: [...requests.types, read.type],
@@ -1289,6 +1531,12 @@ type ImportedNames = {
   mappers: Set<Mapper>;
 };
 
+function accountParam(context: CallContext, params: Param[]) {
+  if (context.spec && context.paths.packageName === "cloudflare") {
+    return params.find((param) => param.path === "account_id");
+  }
+}
+
 function resourceImports(
   context: CallContext,
   input: ResourceInput,
@@ -1302,8 +1550,17 @@ function resourceImports(
     { from: "valibot", namespace: "v" },
     {
       from: "@notation/resource",
-      names: ["resource", "ResourceNotFoundError"],
+      names: [
+        "resource",
+        "ResourceNotFoundError",
+        ...(context.spec?.deletionRefused
+          ? ["ResourceDeletionRefusedError"]
+          : []),
+      ],
     },
+    ...(accountParam(context, input.params)
+      ? [{ from: "src/api/client", names: ["accountId"] }]
+      : []),
     ...(names.matchError
       ? [{ from: "@notation/blueprints-core", names: ["matchError"] }]
       : []),
@@ -1324,7 +1581,7 @@ function resourceImports(
 // An output inside an input object is left out, since the request would send
 // it.
 function schemaItems(
-  context: Context,
+  context: CallContext,
   params: Param[],
   create: DraftOperation,
 ): { items: string[]; todos: string[]; usesValues: boolean } {
@@ -1344,7 +1601,16 @@ function schemaItems(
   );
 
   const items = params.map((param) => {
-    const value = emitter.value(param.path);
+    const choice = context.spec?.fields[param.path];
+    let value = emitter.value(param.path);
+    if (choice?.pattern) {
+      value = `v.pipe(${value}, v.regex(new RegExp(${JSON.stringify(choice.pattern)})))`;
+    }
+    const reject =
+      choice?.rejectReplace ??
+      (param === accountParam(context, params)
+        ? "Restore CLOUDFLARE_ACCOUNT_ID. This resource cannot move to another account."
+        : undefined);
     const flags = [
       `propertyType: "${param.propertyType}"`,
       `presence: "${param.required ? "required" : "optional"}"`,
@@ -1354,6 +1620,10 @@ function schemaItems(
         : "",
       param.role ? `${param.role}: true` : "",
       param.field.sensitive ? "sensitive: true" : "",
+      choice?.default !== undefined
+        ? `default: ${JSON.stringify(choice.default)}`
+        : "",
+      reject ? `rejectReplace: () => ${JSON.stringify(reject)}` : "",
       `value: ${value}`,
     ].filter(Boolean);
     return `${todoLines(param.todos, "  ")}${jsDocOf(param.field, "  ")}  ${param.name}: {\n    ${flags.join(",\n    ")},\n  },`;
@@ -1750,10 +2020,14 @@ function entryProjections(
 
 // A param left out of the config is unset with the value that the blueprint
 // lists for the update call.
-function updateSource(update: DraftOperation) {
+function updateSource(update: DraftOperation, spec?: Decisions) {
   return (param: Param) => {
     if (param.role) return `key.${param.name}`;
     if (param.immutable) return undefined;
+    if (spec) {
+      const clear = spec.fields[param.path]?.clear;
+      return `params.${param.name}${clear === undefined ? "" : ` ?? ${JSON.stringify(clear)}`}`;
+    }
     const unset = param.field.clearRequest?.value;
     if (
       unset !== undefined &&
@@ -1820,7 +2094,7 @@ function requestBuilders(
       context.index,
       update,
       params,
-      updateSource(update),
+      updateSource(update, context.spec),
       omitted,
     );
     types.push(client.inputType(update.call));
@@ -1953,7 +2227,7 @@ function operationBodies(
 ): { code: string[]; matchError: boolean; mappers: Set<Mapper> } {
   const { create, read, update } = operations;
   const remove = operations.delete;
-  const { client } = context;
+  const { client, spec } = context;
   const mappers = new Set<Mapper>();
   let matchError = false;
 
@@ -1985,14 +2259,20 @@ function operationBodies(
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   const deleteRequest = `${sameKey ? "keyRequest" : "deleteRequest"}(key)`;
   const code = [
-    `${todoLines([...create.todos, ...createTodos(context, create)], "    ")}    create: async (params) => {\n${tryCall(
+    `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {\n${tryCall(
       created
         ? [
             `const output = await ${call(create, "createRequest(params)")};`,
             ...created,
           ].join("\n        ")
         : `await ${call(create, "createRequest(params)")};`,
-      ["throw mapToStandardCreateError(error);"],
+      spec
+        ? [
+            "const known = matchError(error);",
+            'if (known?.kind === "already exists") throw error;',
+            "throw mapToStandardCreateError(error, { known });",
+          ]
+        : ["throw mapToStandardCreateError(error);"],
       "mapToStandardCreateError",
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key) => {\n      let output: ${client.outputType(read.call)} | undefined;\n${tryCall(
@@ -2017,6 +2297,13 @@ function operationBodies(
       `await ${call(remove, deleteRequest)};`,
       handler(remove, [
         `if (known?.kind === "not found") return;`,
+        ...(spec?.deletionRefused
+          ? [
+              'if (known?.kind === "refused") {',
+              `  throw new ResourceDeletionRefusedError((error as Error).message + ${JSON.stringify(". " + spec.deletionRefused)}, { cause: error });`,
+              "}",
+            ]
+          : []),
         "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
@@ -2091,17 +2378,34 @@ function derivedParams(name: string, dependencies: Dependency[]): string {
   return `\n  .requireDependencies<${name}Dependencies>()\n  .deriveParams(async (${derived.length > 0 ? "{ deps }" : ""}) => ({\n${derived.join("\n")}\n  }))`;
 }
 
-function resourceMeta(context: Context, dependencies: Dependency[]): string[] {
-  const { paths, name } = context;
+function resourceMeta(
+  context: CallContext,
+  dependencies: Dependency[],
+): string[] {
+  const { paths, name, spec } = context;
   const blocks = dependencies.filter((dependency) => dependency.blocksDelete);
   const meta = [
     `  type: ${JSON.stringify(`${paths.packageName}/${paths.service}/${name}`)},`,
     `  provider: ${JSON.stringify(`@notation/${paths.packageName}/resources`)},`,
-    "  // TODO: Name the data a delete loses, or set deletes to false if it loses none.",
-    '  deletes: "data",',
   ];
-  const lag = context.operations.get("update")?.readLag;
-  if (lag && lag.seconds > 0) meta.push(`  readLag: ${lag.seconds},`);
+  if (spec) {
+    meta.push(`  deletes: ${JSON.stringify(spec.deletes)},`);
+    if (spec.level === "untested") meta.push("  untested: true,");
+    if (
+      spec.readLagsCreate ??
+      Boolean(context.operations.get("create")?.readLag?.seconds)
+    ) {
+      meta.push("  readLagsCreate: true,");
+    }
+  } else {
+    meta.push(
+      "  // TODO: Name the data a delete loses, or set deletes to false if it loses none.",
+      '  deletes: "data",',
+    );
+  }
+  const lag =
+    spec?.readLagSeconds ?? context.operations.get("update")?.readLag?.seconds;
+  if (lag && lag > 0) meta.push(`  readLag: ${lag},`);
   if (blocks.length > 0) {
     const reasons = blocks
       .map((dependency) =>

@@ -2,35 +2,57 @@
 import { execFileSync } from "node:child_process";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGenerated, generateFile } from "./generate.ts";
 import { writeDraft } from "./write.ts";
 
-const [blueprintFile] = process.argv.slice(2);
-if (!blueprintFile) {
+const [action, file] = process.argv.slice(2);
+const repoDir = fileURLToPath(new URL("../../../", import.meta.url));
+if (action === "check") {
+  if (file) await generateFile(repoDir, file, true);
+  else await checkGenerated(repoDir);
+  process.exit(0);
+}
+if (!action || (action === "generate" && !file)) {
   console.error(
-    "Usage: notation-codegen <blueprint file>\n\nDrafts the resource of the blueprint into its provider package, unless its module exists, then typechecks the package. The draft is a start: finish it by hand.",
+    "Usage: notation-codegen generate <module.resource.json> | check [module.resource.json] | <blueprint file for a hand-written draft>",
   );
   process.exit(1);
 }
 
-const repoDir = fileURLToPath(new URL("../../../", import.meta.url));
-const { packageDir, file, written } = writeDraft(blueprintFile, repoDir);
-
-if (!written) {
-  console.log(`skipped ${file}, which exists`);
-  process.exit(0);
+let packageDir: string;
+if (action === "generate") {
+  const result = await generateFile(repoDir, file!, false);
+  packageDir = result.packageDir;
+  console.log(
+    result.changed ? `wrote ${result.target}` : "Already up to date.",
+  );
+} else {
+  const result = writeDraft(action, repoDir);
+  packageDir = result.packageDir;
+  if (!result.written) {
+    console.log(`skipped ${result.file}, which exists`);
+    process.exit(0);
+  }
+  console.log(`wrote ${result.file}`);
+  execFileSync(
+    "npx",
+    ["prettier", "--write", path.join(repoDir, result.file)],
+    {
+      cwd: repoDir,
+      stdio: "ignore",
+    },
+  );
 }
-console.log(`wrote ${file}`);
-
-execFileSync("npx", ["prettier", "--write", path.join(repoDir, file)], {
-  cwd: repoDir,
-  stdio: "ignore",
-});
 
 try {
-  execFileSync("npx", ["tsc", "--noEmit", "-p", "."], {
-    cwd: packageDir,
-    stdio: "pipe",
-  });
+  execFileSync(
+    path.join(repoDir, "node_modules/.bin/tsc"),
+    ["--noEmit", "-p", "."],
+    {
+      cwd: packageDir,
+      stdio: "pipe",
+    },
+  );
   console.log("The package typechecks.");
 } catch (error) {
   const output = String((error as { stdout?: Buffer }).stdout ?? "");
