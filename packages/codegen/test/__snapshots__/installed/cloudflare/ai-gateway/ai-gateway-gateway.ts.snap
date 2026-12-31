@@ -1,0 +1,637 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateGatewayInput,
+  UpdateGatewayInput,
+  GetGatewayOutput,
+} from "@notation/blueprints-cloudflare/ai-gateway";
+import { values } from "@notation/blueprints-cloudflare/ai-gateway/gateway";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { aiGateway } from "src/api/ai-gateway";
+
+export type AiGatewayGatewayKey = {
+  AccountId: string;
+  GatewayId: string;
+};
+
+export type AiGatewayGatewayCreateParams = {
+  AccountId: string;
+  GatewayId: string;
+  Authentication?: boolean;
+  ByokOnly?: boolean;
+  CacheInvalidateOnUpdate: boolean;
+  CacheTtl: number;
+  CollectLogs: boolean;
+  Dlp?: v.InferOutput<(typeof aiGatewayGatewayItems)["Dlp"]["value"]>;
+  Guardrails?: v.InferOutput<
+    (typeof aiGatewayGatewayItems)["Guardrails"]["value"]
+  >;
+  LogClassification?: boolean;
+  LogManagement?: number;
+  LogManagementStrategy?: (typeof values)["log_management_strategy"][number];
+  Logpush?: boolean;
+  LogpushPublicKey?: string;
+  MultiproviderEnabled?: boolean;
+  Otel?: v.InferOutput<(typeof aiGatewayGatewayItems)["Otel"]["value"]>;
+  RateLimitingInterval: number;
+  RateLimitingLimit: number;
+  RateLimitingTechnique?: (typeof values)["rate_limiting_technique"][number];
+  RetryBackoff?: (typeof values)["retry_backoff"][number];
+  RetryDelay?: number;
+  RetryMaxAttempts?: number;
+  SpendLimits?: v.InferOutput<
+    (typeof aiGatewayGatewayItems)["SpendLimits"]["value"]
+  >;
+  StoreId?: string;
+  Stripe?: v.InferOutput<(typeof aiGatewayGatewayItems)["Stripe"]["value"]>;
+  WorkersAiBillingMode?: (typeof values)["workers_ai_billing_mode"][number];
+  Zdr?: boolean;
+};
+
+export type AiGatewayGatewayUpdateParams = {
+  Authentication?: boolean;
+  ByokOnly?: boolean;
+  CacheInvalidateOnUpdate: boolean;
+  CacheTtl: number;
+  CollectLogs: boolean;
+  Dlp?: v.InferOutput<(typeof aiGatewayGatewayItems)["Dlp"]["value"]>;
+  Guardrails?: v.InferOutput<
+    (typeof aiGatewayGatewayItems)["Guardrails"]["value"]
+  >;
+  LogClassification?: boolean;
+  LogManagement?: number;
+  LogManagementStrategy?: (typeof values)["log_management_strategy"][number];
+  Logpush?: boolean;
+  LogpushPublicKey?: string;
+  MultiproviderEnabled?: boolean;
+  Otel?: v.InferOutput<(typeof aiGatewayGatewayItems)["Otel"]["value"]>;
+  RateLimitingInterval: number;
+  RateLimitingLimit: number;
+  RateLimitingTechnique?: (typeof values)["rate_limiting_technique"][number];
+  RetryBackoff?: (typeof values)["retry_backoff"][number];
+  RetryDelay?: number;
+  RetryMaxAttempts?: number;
+  SpendLimits?: v.InferOutput<
+    (typeof aiGatewayGatewayItems)["SpendLimits"]["value"]
+  >;
+  StoreId?: string;
+  Stripe?: v.InferOutput<(typeof aiGatewayGatewayItems)["Stripe"]["value"]>;
+  WorkersAiBillingMode?: (typeof values)["workers_ai_billing_mode"][number];
+  Zdr?: boolean;
+};
+
+export type AiGatewayGatewayReadResult = {
+  CreatedAt?: string;
+  FedrampLevel?: (typeof values)["fedramp_level"][number];
+  FedrampMode?: (typeof values)["fedramp_mode"][number];
+  InternalId?: string;
+  IsDefault?: boolean;
+  ModifiedAt?: string;
+  SecretNameFormat?: (typeof values)["secret_name_format"][number];
+  SecretNamePrefix?: string;
+};
+
+export type AiGatewayGatewaySchema = {
+  Key: AiGatewayGatewayKey;
+  CreateParams: AiGatewayGatewayCreateParams;
+  UpdateParams: AiGatewayGatewayUpdateParams;
+  ReadResult: AiGatewayGatewayReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/secrets-store/store, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/zero-trust/dlp-profile, which has no resource in
+//   the package yet.
+const aiGatewayGateway = resource<AiGatewayGatewaySchema>({
+  type: "cloudflare/ai-gateway/AiGatewayGateway",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const aiGatewayGatewayItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters, matching ^[a-z0-9_]+(?:-[a-z0-9_]+)*$.
+  /**
+   * Unique identifier of the AI Gateway within the account.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-z0-9_]+(?:-[a-z0-9_]+)*$
+   */
+  GatewayId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: New gateways require authentication. A gateway with authentication
+  //   enabled cannot turn it off.
+  /** Require authentication for gateway access. */
+  Authentication: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: When enabled, third-party requests require applicable customer
+  //   provider credentials and cannot fall back to Unified Billing.
+  /** Requires customer-provided provider credentials and prevents fallback to Unified Billing. */
+  ByokOnly: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  CacheInvalidateOnUpdate: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  // TODO: check: at least 0.
+  /** Constraint: at least 0 */
+  CacheTtl: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: When enabled, AI Gateway collects request logs by default. The
+  //   cf-aig-collect-log header can override this setting for individual
+  //   requests.
+  CollectLogs: {
+    propertyType: "param",
+    presence: "required",
+    value: v.boolean(),
+  },
+  Dlp: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      action: v.optional(v.picklist(values["dlp.action"])),
+      enabled: v.boolean(),
+      profiles: v.optional(v.array(v.string())),
+      policies: v.optional(
+        v.array(
+          v.object({
+            action: v.picklist(values["dlp.policies[].action"]),
+            check: v.array(v.picklist(values["dlp.policies[].check"])),
+            enabled: v.boolean(),
+            id: v.string(),
+            profiles: v.array(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  Guardrails: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      prompt: v.object({
+        P1: v.optional(v.picklist(values["guardrails.prompt.P1"])),
+        S1: v.optional(v.picklist(values["guardrails.prompt.S1"])),
+        S10: v.optional(v.picklist(values["guardrails.prompt.S10"])),
+        S11: v.optional(v.picklist(values["guardrails.prompt.S11"])),
+        S12: v.optional(v.picklist(values["guardrails.prompt.S12"])),
+        S13: v.optional(v.picklist(values["guardrails.prompt.S13"])),
+        S14: v.optional(v.picklist(values["guardrails.prompt.S14"])),
+        S2: v.optional(v.picklist(values["guardrails.prompt.S2"])),
+        S3: v.optional(v.picklist(values["guardrails.prompt.S3"])),
+        S4: v.optional(v.picklist(values["guardrails.prompt.S4"])),
+        S5: v.optional(v.picklist(values["guardrails.prompt.S5"])),
+        S6: v.optional(v.picklist(values["guardrails.prompt.S6"])),
+        S7: v.optional(v.picklist(values["guardrails.prompt.S7"])),
+        S8: v.optional(v.picklist(values["guardrails.prompt.S8"])),
+        S9: v.optional(v.picklist(values["guardrails.prompt.S9"])),
+      }),
+      response: v.object({
+        P1: v.optional(v.picklist(values["guardrails.response.P1"])),
+        S1: v.optional(v.picklist(values["guardrails.response.S1"])),
+        S10: v.optional(v.picklist(values["guardrails.response.S10"])),
+        S11: v.optional(v.picklist(values["guardrails.response.S11"])),
+        S12: v.optional(v.picklist(values["guardrails.response.S12"])),
+        S13: v.optional(v.picklist(values["guardrails.response.S13"])),
+        S14: v.optional(v.picklist(values["guardrails.response.S14"])),
+        S2: v.optional(v.picklist(values["guardrails.response.S2"])),
+        S3: v.optional(v.picklist(values["guardrails.response.S3"])),
+        S4: v.optional(v.picklist(values["guardrails.response.S4"])),
+        S5: v.optional(v.picklist(values["guardrails.response.S5"])),
+        S6: v.optional(v.picklist(values["guardrails.response.S6"])),
+        S7: v.optional(v.picklist(values["guardrails.response.S7"])),
+        S8: v.optional(v.picklist(values["guardrails.response.S8"])),
+        S9: v.optional(v.picklist(values["guardrails.response.S9"])),
+      }),
+    }),
+  },
+  LogClassification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 10000 to 10000000.
+  /** Constraint: 10000 to 10000000 */
+  LogManagement: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  LogManagementStrategy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.log_management_strategy),
+  },
+  Logpush: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 16 to 1024 characters.
+  /** Constraint: 16 to 1024 characters */
+  LogpushPublicKey: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Lets requests to a model use every provider that serves it. */
+  MultiproviderEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: at most 5 entries.
+  // TODO: otel[].authorization: check: at most 256 characters.
+  // TODO: otel[].url: check: at most 2048 characters.
+  /** Constraint: at most 5 entries */
+  Otel: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Names the Secrets Store secret that holds the collector's Authorization header value: `<id>_otel_<authorization>` on a gateway whose `secret_name_format` is `id`, `cf-aig-<internal_id>-otel-<authorization>` on `internal_id`.
+         *
+         * Constraint: at most 256 characters
+         */
+        authorization: v.optional(v.string()),
+        content_type: v.optional(v.picklist(values["otel[].content_type"])),
+        headers: v.record(v.string(), v.string()),
+        /** Constraint: at most 2048 characters */
+        url: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: at least 0.
+  /** Constraint: at least 0 */
+  RateLimitingInterval: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: at least 0.
+  /** Constraint: at least 0 */
+  RateLimitingLimit: {
+    propertyType: "param",
+    presence: "required",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  RateLimitingTechnique: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.rate_limiting_technique),
+  },
+  // TODO: Gateway retry settings apply by default to requests through the
+  //   gateway. Request headers can override them.
+  /** Backoff strategy for retry delays */
+  RetryBackoff: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.retry_backoff),
+  },
+  // TODO: check: 0 to 60000.
+  /**
+   * Delay between retry attempts in milliseconds (0-60000)
+   *
+   * Constraint: 0 to 60000
+   */
+  RetryDelay: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 5.
+  /**
+   * Maximum number of retry attempts for failed requests (1-5)
+   *
+   * Constraint: 1 to 5
+   */
+  RetryMaxAttempts: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Legacy gateway spend rules continue to work until migration to
+  //   gateway policies.
+  // TODO: spend_limits.rules: check: at most 20 entries.
+  // TODO: spend_limits.rules[].id: check: at least 1 characters, matching
+  //   ^[a-zA-Z0-9_-]+$.
+  // TODO: spend_limits.rules[].limit: check: at least 0.
+  // TODO: spend_limits.rules[].window: check: at least 0.
+  SpendLimits: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      enabled: v.optional(v.boolean()),
+      /** Constraint: at most 20 entries */
+      rules: v.optional(
+        v.array(
+          v.object({
+            enabled: v.optional(v.boolean()),
+            /** Constraint: at least 1 characters, matching ^[a-zA-Z0-9_-]+$ */
+            id: v.optional(v.string()),
+            /** Constraint: at least 0 */
+            limit: v.number(),
+            limitType: v.picklist(values["spend_limits.rules[].limitType"]),
+            metadata: v.optional(
+              v.record(
+                v.string(),
+                v.object({
+                  mode: v.picklist(
+                    values["spend_limits.rules[].metadata[].mode"],
+                  ),
+                  values: v.optional(v.array(v.string())),
+                }),
+              ),
+            ),
+            model: v.optional(
+              v.object({
+                mode: v.picklist(values["spend_limits.rules[].model.mode"]),
+                values: v.array(v.string()),
+              }),
+            ),
+            provider: v.optional(
+              v.object({
+                mode: v.picklist(values["spend_limits.rules[].provider.mode"]),
+                values: v.array(v.string()),
+              }),
+            ),
+            technique: v.optional(
+              v.picklist(values["spend_limits.rules[].technique"]),
+            ),
+            /** Constraint: at least 0 */
+            window: v.pipe(v.number(), v.integer()),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** Secrets Store used by this gateway. */
+  StoreId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  Stripe: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      authorization: v.string(),
+      usage_events: v.array(
+        v.object({
+          payload: v.string(),
+        }),
+      ),
+    }),
+  },
+  /**
+   * Controls how Workers AI inference calls routed through this gateway are billed. 'postpaid' bills the account directly through Workers AI; 'unified' deducts credits via AI Gateway using neuron-based pricing and delegates billing to AI Gateway.
+   *
+   * Default: `postpaid`.
+   */
+  WorkersAiBillingMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.workers_ai_billing_mode),
+  },
+  Zdr: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** FedRAMP compliance level: fedramp-medium or fedramp-high. */
+  FedrampLevel: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.fedramp_level),
+  },
+  /** FedRAMP enforcement mode. "prefer" prioritizes compliant connectors but allows fallback. "require" strictly filters. */
+  FedrampMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.fedramp_mode),
+  },
+  /** Identifier of the AI Gateway that never changes and is never reused, even after the gateway is deleted. */
+  InternalId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  IsDefault: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The naming scheme of the Secrets Store secrets this gateway reads, which every gateway in the account shares. `id`: names start with the gateway's `id` and `_`, for example `my-gateway_openai_default`. `internal_id`: names start with `cf-aig-`, the gateway's internal ID and `-`, for example `cf-aig-59bbdef5-49fc-4cc1-a2bc-ea6c027dc7b9-openai-default`, and a custom provider's keys are named by its `id`. */
+  SecretNameFormat: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.secret_name_format),
+  },
+  /** What every Secrets Store secret name this gateway reads starts with: `<id>_` on `secret_name_format` `id`, `cf-aig-<internal_id>-` on `internal_id`. */
+  SecretNamePrefix: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AiGatewayGatewayCreateParams,
+): CreateGatewayInput => ({
+  account_id: params.AccountId,
+  authentication: params.Authentication,
+  byok_only: params.ByokOnly,
+  cache_invalidate_on_update: params.CacheInvalidateOnUpdate,
+  cache_ttl: params.CacheTtl,
+  collect_logs: params.CollectLogs,
+  dlp: params.Dlp,
+  guardrails: params.Guardrails,
+  id: params.GatewayId,
+  log_classification: params.LogClassification,
+  log_management: params.LogManagement,
+  log_management_strategy: params.LogManagementStrategy,
+  logpush: params.Logpush,
+  logpush_public_key: params.LogpushPublicKey,
+  multiprovider_enabled: params.MultiproviderEnabled,
+  otel: params.Otel,
+  rate_limiting_interval: params.RateLimitingInterval,
+  rate_limiting_limit: params.RateLimitingLimit,
+  rate_limiting_technique: params.RateLimitingTechnique,
+  retry_backoff: params.RetryBackoff,
+  retry_delay: params.RetryDelay,
+  retry_max_attempts: params.RetryMaxAttempts,
+  spend_limits: params.SpendLimits,
+  store_id: params.StoreId,
+  stripe: params.Stripe,
+  workers_ai_billing_mode: params.WorkersAiBillingMode,
+  zdr: params.Zdr,
+});
+
+const updateRequest = (
+  key: AiGatewayGatewayKey,
+  params: AiGatewayGatewayUpdateParams,
+): UpdateGatewayInput => ({
+  account_id: key.AccountId,
+  id: key.GatewayId,
+  authentication: params.Authentication,
+  byok_only: params.ByokOnly,
+  cache_invalidate_on_update: params.CacheInvalidateOnUpdate,
+  cache_ttl: params.CacheTtl,
+  collect_logs: params.CollectLogs,
+  dlp: params.Dlp,
+  guardrails: params.Guardrails,
+  log_classification: params.LogClassification,
+  log_management: params.LogManagement,
+  log_management_strategy: params.LogManagementStrategy,
+  logpush: params.Logpush,
+  logpush_public_key: params.LogpushPublicKey,
+  multiprovider_enabled: params.MultiproviderEnabled,
+  otel: params.Otel,
+  rate_limiting_interval: params.RateLimitingInterval,
+  rate_limiting_limit: params.RateLimitingLimit,
+  rate_limiting_technique: params.RateLimitingTechnique,
+  retry_backoff: params.RetryBackoff,
+  retry_delay: params.RetryDelay,
+  retry_max_attempts: params.RetryMaxAttempts,
+  spend_limits: params.SpendLimits,
+  store_id: params.StoreId,
+  stripe: params.Stripe,
+  workers_ai_billing_mode: params.WorkersAiBillingMode,
+  zdr: params.Zdr,
+});
+
+const keyRequest = (key: AiGatewayGatewayKey) => ({
+  account_id: key.AccountId,
+  id: key.GatewayId,
+});
+
+const readParams = (output: GetGatewayOutput) => ({
+  Authentication: output.authentication,
+  ByokOnly: output.byok_only,
+  CacheInvalidateOnUpdate: output.cache_invalidate_on_update,
+  CacheTtl: output.cache_ttl,
+  CollectLogs: output.collect_logs,
+  Dlp: output.dlp,
+  Guardrails: output.guardrails,
+  LogClassification: output.log_classification,
+  LogManagement: output.log_management,
+  LogManagementStrategy: output.log_management_strategy,
+  Logpush: output.logpush,
+  LogpushPublicKey: output.logpush_public_key,
+  MultiproviderEnabled: output.multiprovider_enabled,
+  Otel: output.otel,
+  RateLimitingInterval: output.rate_limiting_interval,
+  RateLimitingLimit: output.rate_limiting_limit,
+  RateLimitingTechnique: output.rate_limiting_technique,
+  RetryBackoff: output.retry_backoff,
+  RetryDelay: output.retry_delay,
+  RetryMaxAttempts: output.retry_max_attempts,
+  SpendLimits: output.spend_limits,
+  StoreId: output.store_id,
+  Stripe: output.stripe,
+  WorkersAiBillingMode: output.workers_ai_billing_mode,
+  Zdr: output.zdr,
+  CreatedAt: output.created_at,
+  FedrampLevel: output.fedramp_level,
+  FedrampMode: output.fedramp_mode,
+  InternalId: output.internal_id,
+  IsDefault: output.is_default,
+  ModifiedAt: output.modified_at,
+  SecretNameFormat: output.secret_name_format,
+  SecretNamePrefix: output.secret_name_prefix,
+});
+
+/**
+ * Configures authentication, caching, rate limiting, logging, observability,
+ * and request handling for an AI Gateway.
+ *
+ * Follows the blueprint `cloudflare/ai-gateway/gateway` at version 1.0.0.
+ */
+export const AiGatewayGateway = aiGatewayGateway
+  .defineSchema(aiGatewayGatewayItems)
+  .defineOperations({
+    // TODO: An authenticated request to the default gateway automatically
+    //   creates it if it is missing. Other gateway IDs require explicit creation.
+    create: async (params) => {
+      try {
+        await aiGateway.createGateway(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetGatewayOutput | undefined;
+      try {
+        output = await aiGateway.getGateway(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.getGateway);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AiGatewayGateway was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await aiGateway.updateGateway(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deletion is permanent. A later authenticated request to a deleted
+    //   default gateway creates a new default gateway.
+    delete: async (key) => {
+      try {
+        await aiGateway.deleteGateway(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.deleteGateway);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AiGatewayGatewayInstance = InstanceType<typeof AiGatewayGateway>;

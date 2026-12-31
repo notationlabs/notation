@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Access, Turnstile, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Access, Turnstile, AI Gateway, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [D1](./d1.md), [DNS](./dns.md), [Flagship](./flagship.md), [Pipelines](./pipelines.md), [Queues](./queues.md), [R2 tags](./r2.md#tags), [Basin Catalog](./r2.md#basin-catalog), [Secrets](./secrets.md), [Turnstile](./turnstile.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [AI Gateway](./ai-gateway.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [D1](./d1.md), [DNS](./dns.md), [Flagship](./flagship.md), [Pipelines](./pipelines.md), [Queues](./queues.md), [R2 tags](./r2.md#tags), [Basin Catalog](./r2.md#basin-catalog), [Secrets](./secrets.md), [Turnstile](./turnstile.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy` or `TurnstileWidget` in the original account.
+`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `TurnstileWidget` or [AI Gateway](./ai-gateway.md) resource in the original account.
 
 ## Quickstart
 
@@ -262,6 +262,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `dns` | `DNSRecord` |
 | `access` | `AccessPolicy` |
 | `turnstile` | `TurnstileWidget` |
+| `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
 | `tokens` | `AccountToken` |
@@ -272,4 +273,4 @@ Cloudflare services enforce different character sets, separators, and length lim
 
 - **Generated names (`<app>--<stage>--<base>-<instance>`, create-first replacement)** – Workers (`$worker`, `worker()`, `WorkerScript`) accept an `id` of 1–63 characters (`[a-z0-9-]`, no leading or trailing hyphen) with `ScriptName` capped at 54 characters; `AccountToken` `Name` is capped at 120 characters; `SecretsStoreSecret` `Name` is capped at 255 characters.
 - **Validated identifiers** – `$durableObject`, `$workflow` and `kvJson()` accept an `id` of 1–64 characters (`[A-Za-z0-9_-]`); `ContainerApplication` names use single hyphens (`<app>-<stage>-<id>-<hash>`, max 253 bytes, no leading digit or hyphen, no trailing hyphen, no `--`); default `ContainerImage` repositories use `<app>--<stage>--<id>`; `FlagshipFlag` requires an immutable `Key`, unique in its app (1–64 characters, `[A-Za-z0-9_-]`).
-- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `ArtifactsNamespace` requires an immutable `Namespace` (2–63 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no trailing hyphen, no `..`); `ArtifactsRepository` requires an immutable `RepositoryName` (1–256 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no `..`); `Workflow` requires an immutable `WorkflowName` (1–64 characters, `[A-Za-z0-9_-]`, no leading hyphen); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place); `D1Database` requires a unique, immutable `DatabaseName` (1–255 characters, `[A-Za-z0-9_-]`, starting with a letter or digit); `Queue` requires a unique `QueueName` (1–63 characters, `[a-z0-9-]`, no leading or trailing hyphen, updatable in place); `FlagshipApp` requires an `AppName`, which doesn't have to be unique (1–64 characters, `[A-Za-z0-9_-]`, updatable in place); `PipelinesStream` requires a unique, immutable `StreamName` (1–128 characters, `[A-Za-z0-9_]`, unique ignoring case); `TurnstileWidget` requires a `WidgetName`, which doesn't have to be unique (1–254 characters, updatable in place).
+- **Explicit names (delete-first replacement guarded by loss protection)** – `R2Bucket` requires an immutable `BucketName` (3–63 characters, `[a-z0-9-]`, no leading or trailing hyphen); `VectorizeIndex` requires an immutable `IndexName` (2–64 characters, `[a-z0-9_-]`, starting with a letter, no trailing hyphen or underscore); `ArtifactsNamespace` requires an immutable `Namespace` (2–63 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no trailing hyphen, no `..`); `ArtifactsRepository` requires an immutable `RepositoryName` (1–256 characters, `[A-Za-z0-9._-]`, starting with a letter or digit, no `..`); `Workflow` requires an immutable `WorkflowName` (1–64 characters, `[A-Za-z0-9_-]`, no leading hyphen); `KVNamespace` requires a unique `Title` (1–512 characters, updatable in place); `D1Database` requires a unique, immutable `DatabaseName` (1–255 characters, `[A-Za-z0-9_-]`, starting with a letter or digit); `Queue` requires a unique `QueueName` (1–63 characters, `[a-z0-9-]`, no leading or trailing hyphen, updatable in place); `FlagshipApp` requires an `AppName`, which doesn't have to be unique (1–64 characters, `[A-Za-z0-9_-]`, updatable in place); `PipelinesStream` requires a unique, immutable `StreamName` (1–128 characters, `[A-Za-z0-9_]`, unique ignoring case); `TurnstileWidget` requires a `WidgetName`, which doesn't have to be unique (1–254 characters, updatable in place); `AiGateway` requires a unique, immutable `GatewayId` (1–64 characters, `[a-z0-9_-]`, no leading, trailing or double hyphens).
