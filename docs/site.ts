@@ -284,6 +284,11 @@ export const deploy = {
           links: [{ label: "API Gateway", slug: "providers/aws/api-gateway" }],
         },
         {
+          heading: "Storage",
+          icon: "database",
+          links: [{ label: "S3", slug: "providers/aws/s3" }],
+        },
+        {
           heading: "Messaging",
           icon: "layers",
           links: [

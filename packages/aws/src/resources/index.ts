@@ -1,6 +1,7 @@
 export * as apiGateway from "./api-gateway";
 export * as lambda from "./lambda";
 export * as eventBridge from "./event-bridge";
+export * as s3 from "./s3";
 export * as sns from "./sns";
 export * as sqs from "./sqs";
 export * as scheduler from "./scheduler";

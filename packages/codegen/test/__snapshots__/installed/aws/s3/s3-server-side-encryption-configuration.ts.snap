@@ -1,0 +1,294 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketEncryptionInput,
+  GetBucketEncryptionOutput,
+} from "@notation/blueprints-aws-s3";
+import { values } from "@notation/blueprints-aws-s3/encryption";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3ServerSideEncryptionConfigurationKey = {
+  Bucket: string;
+};
+
+export type S3ServerSideEncryptionConfigurationCreateParams = {
+  Bucket: string;
+  Rules: v.InferOutput<
+    (typeof s3ServerSideEncryptionConfigurationItems)["Rules"]["value"]
+  >;
+};
+
+export type S3ServerSideEncryptionConfigurationUpdateParams = {
+  Rules: v.InferOutput<
+    (typeof s3ServerSideEncryptionConfigurationItems)["Rules"]["value"]
+  >;
+};
+
+export type S3ServerSideEncryptionConfigurationReadResult = {};
+
+export type S3ServerSideEncryptionConfigurationSchema = {
+  Key: S3ServerSideEncryptionConfigurationKey;
+  CreateParams: S3ServerSideEncryptionConfigurationCreateParams;
+  UpdateParams: S3ServerSideEncryptionConfigurationUpdateParams;
+  ReadResult: S3ServerSideEncryptionConfigurationReadResult;
+};
+
+// TODO: Directory buckets share these calls. They take SSE-S3 or SSE-KMS with
+//   one customer managed key, have no DSSE-KMS or SSE-C default, and need the
+//   Regional endpoint.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3ServerSideEncryptionConfiguration =
+  resource<S3ServerSideEncryptionConfigurationSchema>({
+    type: "aws/s3/S3ServerSideEncryptionConfiguration",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const s3ServerSideEncryptionConfigurationItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** The name of the bucket. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Exactly one rule.
+  // TODO: AWS refuses in at least one of the calls that set it with
+  //   MalformedXML invalid input: No rule, or two rules.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault: A rule without a default
+  //   resets the algorithm to AES256.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm: AWS refuses
+  //   in at least one of the calls that set it with MalformedXML invalid input:
+  //   aws:fsx or aws:backup, on a general purpose bucket.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm: AWS refuses
+  //   in at least one of the calls that set it with MalformedXML invalid input:
+  //   aws:kms:dsse on a directory bucket.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm: A change of
+  //   the default applies only to objects written afterwards. A write that names
+  //   its own encryption overrides the default.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm: A server
+  //   access log destination bucket must use SSE-S3.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: AWS
+  //   refuses in at least one of the calls that set it with InvalidArgument
+  //   invalid input: Any key with AES256.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: AWS
+  //   refuses in at least one of the calls that set it with InvalidArgument
+  //   invalid input: On a directory bucket, a key alias or alias ARN, including
+  //   alias/aws/s3.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: AWS
+  //   refuses in at least one of the calls that set it with InvalidRequest
+  //   invalid input: On a directory bucket, a key that doesn't exist.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: AWS
+  //   refuses in at least one of the calls that set it with InvalidRequest
+  //   refused: On a directory bucket, a different key from the first one ever
+  //   set.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: accepted
+  //   only when Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm is
+  //   aws:kms or aws:kms:dsse.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: On a
+  //   general purpose bucket S3 doesn't check the key. A put accepts a key that
+  //   doesn't exist, is disabled, is pending deletion, is asymmetric or is in
+  //   another Region, and later writes that rely on the default fail.
+  // TODO: Rules[].ApplyServerSideEncryptionByDefault.KMSMasterKeyID: The read
+  //   returns the key in the form it was sent: an ID, an ARN or an alias. AWS KMS
+  //   resolves an alias in the requester's account, so send a key ARN for a
+  //   customer managed key.
+  // TODO: Rules[].BucketKeyEnabled: AWS refuses in at least one of the calls
+  //   that set it with InvalidArgument invalid input: On a directory bucket with
+  //   aws:kms, false or omitted.
+  // TODO: Rules[].BucketKeyEnabled: A directory bucket reads false after a put
+  //   of AES256 with BucketKeyEnabled false.
+  // TODO: Rules[].BucketKeyEnabled: S3 Bucket Keys aren't supported for
+  //   DSSE-KMS, but S3 accepts BucketKeyEnabled true with aws:kms:dsse and reads
+  //   it back.
+  // TODO: Rules[].BucketKeyEnabled: Turning the S3 Bucket Key on doesn't apply
+  //   it to objects already in the bucket.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: check: NONE alone, or
+  //   SSE-C.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: AWS refuses in at
+  //   least one of the calls that set it with InvalidArgument invalid input: NONE
+  //   together with another type.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: AWS refuses in at
+  //   least one of the calls that set it with InvalidArgument invalid input: No
+  //   entries.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: While SSE-C is
+  //   blocked, uploads that use it fail with 403 AccessDenied. Existing SSE-C
+  //   objects can still be read. Send NONE to allow SSE-C.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: A put that leaves the
+  //   blocked types out blocks SSE-C again.
+  // TODO: Rules[].BlockedEncryptionTypes.EncryptionType: A directory bucket
+  //   accepts the member and stores nothing.
+  /**
+   * The encryption rule. A bucket has exactly one.
+   *
+   * Constraint: Exactly one rule.
+   */
+  Rules: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /** The encryption of new objects whose write names none. */
+        ApplyServerSideEncryptionByDefault: v.optional(
+          v.object({
+            /** Default: `AES256`. */
+            SSEAlgorithm: v.picklist(
+              values["Rules[].ApplyServerSideEncryptionByDefault.SSEAlgorithm"],
+            ),
+            /** The KMS key of SSE-KMS or DSSE-KMS. Without it, S3 uses the AWS managed key aws/s3. */
+            KMSMasterKeyID: v.optional(v.string()),
+          }),
+        ),
+        /**
+         * Whether SSE-KMS uses an S3 Bucket Key, which lowers KMS request costs.
+         *
+         * Default: `false`.
+         */
+        BucketKeyEnabled: v.optional(v.boolean()),
+        /** Encryption types that new uploads can't use. */
+        BlockedEncryptionTypes: v.optional(
+          v.object({
+            /**
+             * Constraint: NONE alone, or SSE-C.
+             *
+             * Default: `["SSE-C"]`.
+             */
+            EncryptionType: v.optional(
+              v.array(
+                v.picklist(
+                  values["Rules[].BlockedEncryptionTypes.EncryptionType"],
+                ),
+              ),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: S3ServerSideEncryptionConfigurationCreateParams,
+): PutBucketEncryptionInput => ({
+  Bucket: params.Bucket,
+  ServerSideEncryptionConfiguration: { Rules: params.Rules },
+});
+
+const updateRequest = (
+  key: S3ServerSideEncryptionConfigurationKey,
+  params: S3ServerSideEncryptionConfigurationUpdateParams,
+): PutBucketEncryptionInput => ({
+  Bucket: key.Bucket,
+  ServerSideEncryptionConfiguration: { Rules: params.Rules },
+});
+
+const keyRequest = (key: S3ServerSideEncryptionConfigurationKey) => ({
+  Bucket: key.Bucket,
+});
+
+const readParams = (output: GetBucketEncryptionOutput) => ({
+  Rules: output.ServerSideEncryptionConfiguration?.Rules,
+});
+
+/**
+ * The server-side encryption that a bucket gives new objects, its S3 Bucket Key
+ * setting and the encryption types it blocks.
+ *
+ * Follows the blueprint `aws/s3/encryption` at version 1.3.0.
+ */
+export const S3ServerSideEncryptionConfiguration =
+  s3ServerSideEncryptionConfiguration
+    .defineSchema(s3ServerSideEncryptionConfigurationItems)
+    .defineOperations({
+      // TODO: Every bucket already has a default encryption configuration, so
+      //   creating one is the same put as an update.
+      // TODO: the request of PutBucketEncryption leaves out ExpectedBucketOwner,
+      //   which no field maps. The account ID that must own the bucket.
+      // TODO: the request of PutBucketEncryption leaves out ContentMD5, which no
+      //   field maps. The MD5 digest of the body. The SDK computes a checksum
+      //   itself.
+      // TODO: the request of PutBucketEncryption leaves out ChecksumAlgorithm,
+      //   which no field maps. The checksum that the SDK computes for the body.
+      create: async (params) => {
+        const s3 = s3Client();
+        try {
+          await s3.putBucketEncryption(createRequest(params));
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      // TODO: the request of GetBucketEncryption leaves out ExpectedBucketOwner,
+      //   which no field maps. The account ID that must own the bucket.
+      read: async (key) => {
+        let output: GetBucketEncryptionOutput | undefined;
+        const s3 = s3Client();
+        try {
+          output = await s3.getBucketEncryption(keyRequest(key));
+        } catch (error) {
+          const known = matchError(error, s3.getBucketEncryption);
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "S3ServerSideEncryptionConfiguration was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      // TODO: Send the whole rule: the algorithm, the key, the bucket key and the
+      //   blocked types. What a put leaves out returns to its default.
+      // TODO: Object writes may keep using the previous default for a while after
+      //   the read shows the new one. Check a written object before relying on a
+      //   change.
+      // TODO: the request of PutBucketEncryption leaves out ExpectedBucketOwner,
+      //   which no field maps. The account ID that must own the bucket.
+      // TODO: the request of PutBucketEncryption leaves out ContentMD5, which no
+      //   field maps. The MD5 digest of the body. The SDK computes a checksum
+      //   itself.
+      // TODO: the request of PutBucketEncryption leaves out ChecksumAlgorithm,
+      //   which no field maps. The checksum that the SDK computes for the body.
+      update: async (key, _patch, params) => {
+        const s3 = s3Client();
+        try {
+          await s3.putBucketEncryption(updateRequest(key, params));
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: A delete doesn't remove encryption: it restores SSE-S3, turns the
+      //   bucket key off on a general purpose bucket and blocks SSE-C again. It
+      //   doesn't free a directory bucket's KMS key.
+      // TODO: the request of DeleteBucketEncryption leaves out
+      //   ExpectedBucketOwner, which no field maps. The account ID that must own
+      //   the bucket.
+      delete: async (key) => {
+        const s3 = s3Client();
+        try {
+          await s3.deleteBucketEncryption(keyRequest(key));
+        } catch (error) {
+          const known = matchError(error, s3.deleteBucketEncryption);
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type S3ServerSideEncryptionConfigurationInstance = InstanceType<
+  typeof S3ServerSideEncryptionConfiguration
+>;

@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises nine singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises ten singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `s3Client`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-s3`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry. The Blood CLI checks the login itself. It sends the account to the Node process that runs the classes of the app, and `expectAwsAccount()` then refuses the credentials of any other account.
 
@@ -281,6 +281,19 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Attribute resets** – `update` calls `SetTopicAttributes` once for each attribute in `patch`. An attribute that config leaves out gets its value from `ATTRIBUTE_DEFAULTS`, and `""` removes `KmsMasterKeyId`. `create` sends only the attributes that differ from the defaults, because SNS refuses `ContentBasedDeduplication` on a standard topic.
 - **Drift** – `read` leaves out `FifoTopic`, because drift in an immutable param replaces the resource.
 - **Archive** – `delete` doesn't turn off `ArchivePolicy`. `DeleteTopic` then fails, and the archived messages stay.
+
+## S3 internals
+
+`Bucket` (`packages/aws/src/resources/s3/bucket.ts`) is keyed by its name. `bucketTarget` adds `ExpectedBucketOwner` to each call on an existing bucket, so S3 refuses the call if another account now owns the name.
+
+- **Settings** – `SETTINGS` has a `read` and a `write` for each optional param. The params have no `default`. `read` fetches only the settings that config has, so a setting that config never had is neither compared nor changed. `update` writes the settings in `patch`. An undefined value there means that config stopped setting it, and `write` puts back what a new bucket has. `update` skips an undefined value that the record lacks too, because no finished deploy wrote it.
+- **Create** – `create` calls `HeadBucket` first and throws a plain error when the name is taken, because `CreateBucket` in `us-east-1` can succeed for a bucket that exists. The class has no `find` and sets `requireCreateResult`. `BucketAlreadyOwnedByYou` after a free name means that the SDK repeated a request that had made the bucket, so `create` throws `ResourceCreationUnknownError`. Once the bucket exists, a setting that needs another try throws `ResourceOperationPendingError` with a callback context, so the next attempt skips `CreateBucket`. If S3 refuses a setting, `create` calls `DeleteBucket`, which fails if the bucket has an object.
+- **Delete** – `delete` calls only `DeleteBucket`. It turns `BucketNotEmpty` into `ResourceDeletionRefusedError`.
+
+`BucketPolicy` (`packages/aws/src/resources/s3/bucket-policy.ts`) is keyed by the bucket. `PutBucketPolicy` replaces a policy that exists, whoever wrote it:
+
+- **Ownership** – `create` refuses a bucket that has a policy. `update` and `delete` compare the live policy with the recorded one and refuse any other. `update` returns early if the live policy already equals the config, which finishes an interrupted update. `read` throws on any other policy, because deploy records what a read returns, and the record says which policy is Notation's.
+- **Comparison** – S3 rewrites a document, for example an account ID to an ARN. `samePolicy` (`policy-document.ts`) compares a canonical form. After a role is deleted, S3 returns the role's unique ID, so `isRecordedPolicy` lets an unknown ID stand for a recorded role or user that the live policy lacks.
 
 ## EventBridge internals
 

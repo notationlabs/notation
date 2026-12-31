@@ -23,6 +23,9 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/s3/bucket":
+    "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
+  "aws/s3/versioning": "The blueprint has no delete operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",

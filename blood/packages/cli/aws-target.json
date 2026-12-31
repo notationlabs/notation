@@ -16,6 +16,8 @@
     "permission": { "type": "aws/lambda/LambdaPermission" },
     "policy": { "type": "aws/lambda/LambdaRolePolicy" },
     "attachment": { "type": "aws/lambda/LambdaRolePolicyAttachment" },
+    "bucket": { "type": "aws/s3/Bucket", "output": { "BucketArn": "arn:aws:s3:::uploads" } },
+    "bucketPolicy": { "type": "aws/s3/BucketPolicy" },
     "schedule": { "type": "aws/scheduler/Schedule", "output": { "Arn": "arn:aws:scheduler:eu-west-2:111111111111:schedule/default/nightly" } },
     "queue": { "type": "aws/sqs/Queue", "output": { "QueueArn": "arn:aws:sqs:eu-west-2:111111111111:jobs" } },
     "url": { "type": "aws/sqs/Queue", "output": { "QueueUrl": "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs" } },
@@ -39,7 +41,7 @@
     "govRole": { "type": "aws/lambda/LambdaIamRole", "output": { "Arn": "arn:aws-us-gov:iam::111111111111:role/app" } }
   },
   "groups": {
-    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","schedule","queue"],
+    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","bucket","bucketPolicy","schedule","queue"],
     "regional": ["api","default","bus","rule","mapping","function","schedule","queue","url"],
     "global": ["role","policy","attachment"]
   },
