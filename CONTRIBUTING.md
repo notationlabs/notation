@@ -17,7 +17,7 @@ the commands, or `pok <command> --help` for one of them.
 
 ## Developing the Blood SDK
 
-Install Blood 0.0.23 and a C compiler. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
+Install Blood 0.0.23, Clang and lld. Run these checks from the repository root, one at a time. Two compilers writing to the same Blood workspace can interrupt each other.
 
 ```sh
 blood pkg fetch
