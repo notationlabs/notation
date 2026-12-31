@@ -55,7 +55,7 @@ async function adoptStore(account: string) {
  * is one, and otherwise creates one with the name that the dashboard uses.
  * Delete leaves the store, because other apps and stages may use it.
  *
- * Follows the blueprint `cloudflare/secrets-store/store` at version 1.2.0.
+ * Follows the blueprint `cloudflare/secrets-store/store` at version 1.3.1.
  */
 export const SecretsStore = secretsStoreSchema.defineOperations({
   create: async (params) => {
