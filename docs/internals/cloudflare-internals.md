@@ -104,11 +104,15 @@ After a create or an update deploys a version, `WorkerScript` waits until `listD
 
 Both `WorkerScript` and `WorkerSubdomain` set `readLagsCreate: true`. A Worker with no deployment, such as one whose first version Cloudflare refused, reads as existing without compatibility settings, so the next deploy updates it.
 
+`getWorker` may also return the old settings for a few seconds after an update. The blueprint allows 4 seconds, so `WorkerSubdomain` sets `readLag` to `4`, and `WorkerScript` does so for `Observability`, `Logpush` and `TailConsumers`. Its other params come from the deployed version, which the update waits for.
+
 `WorkerSubdomain` (`packages/cloudflare/src/resources/workers/worker-subdomain.ts`) sets the Worker's `subdomain` with `editWorker`: `{ enabled: true, previews_enabled: params.PreviewsEnabled ?? true }` on `create` and `update`, and `{ enabled: false }` on `delete`, which leaves preview URLs as they are. Its `read` checks `subdomain.enabled` via `getWorker`, builds `Url` from `getAccountSubdomain`, and includes `PreviewsEnabled: route.previews_enabled` when `params?.PreviewsEnabled !== undefined`.
 
 ### Dependent deletion
 
 `WorkerScript` sets `deleteTakesDependents: true`. When `deleteWorker` fails with a `refused` error (`10142`, `10064` or `100109`), `deleteReferencedScript` reads the references with `getScriptReferences` and `listTailProducers`. It verifies that no external Worker or Pages project references the script outside `deletion.dependents`, then retries `deleteWorker` with `force: true`.
+
+Cloudflare also answers `10064` for a Worker that consumes a queue, and `force` doesn't get past that. The references don't list the queue, so `WorkerScript` throws Cloudflare's error, which says to remove the consumer first. A `QueueConsumer` in the deployment is deleted before its Worker.
 
 ### Gradual rollouts
 

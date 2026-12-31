@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decideDriftAction } from "@notation/reconciler";
 import { ResourceNotFoundError } from "@notation/resource";
 import { WorkerSubdomain } from "src/resources/workers/worker-subdomain";
 import { calls, fail, mockFetch, ok } from "../../mock-api";
@@ -70,6 +71,27 @@ describe("WorkerSubdomain", () => {
     expect(
       JSON.parse(calls.at(-1)!.body as string).subdomain.previews_enabled,
     ).toBe(false);
+  });
+
+  it("ignores the old preview setting for 4 seconds after an update", () => {
+    const check = (readAt: number) =>
+      decideDriftAction({
+        resource: subdomain,
+        params: { PreviewsEnabled: false },
+        recentUpdates: { PreviewsEnabled: { previous: true, at: 0 } },
+        driftRead: {
+          kind: "present",
+          output: { PreviewsEnabled: true },
+          invalidFields: [],
+          readAt,
+        },
+      });
+
+    expect(check(3_999)).toEqual({
+      decision: "noop",
+      ignoredDrift: ["PreviewsEnabled"],
+    });
+    expect(check(4_000)).toMatchObject({ decision: "drift-update" });
   });
 
   it("turns workers.dev off on delete, and leaves preview URLs as they are", async () => {

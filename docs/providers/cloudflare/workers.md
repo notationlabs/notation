@@ -669,5 +669,5 @@ Observe these binding rules:
 - **Create-first replacements** – Replacing a Worker (`--replace` or changing `id`) creates the new script before deleting the old one, keeping traffic live if creation fails.
 - **Account guard** – Changing `CLOUDFLARE_ACCOUNT_ID` on an existing Worker fails replacement checks to protect hosted Durable Objects; destroy the old stage first.
 - **Existing scripts** – Creating a Worker fails if an unmanaged Cloudflare script already uses the generated `ScriptName`.
-- **Dependent deletions** – Managed referencing Workers delete together with their target; unmanaged script, Pages project, or tail producer references abort deletion.
+- **Dependent deletions** – Managed referencing Workers delete together with their target; unmanaged script, Pages project, or tail producer references abort deletion. A queue consumer that you added outside Notation also aborts it, so remove the consumer from the queue first.
 - **Gradual rollouts** – Updates abort if two or more script versions serve non-zero traffic in Cloudflare; finish or cancel the rollout before deploying.

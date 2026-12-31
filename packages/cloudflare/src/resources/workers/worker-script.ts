@@ -1,3 +1,4 @@
+// Checking level: standard
 import * as v from "valibot";
 import crypto from "node:crypto";
 import * as nodeFs from "node:fs/promises";
@@ -42,6 +43,7 @@ import { matchesWorkerNames, workerNameRule } from "src/id";
 import {
   latestDeployment,
   versionForUpdate,
+  WORKER_READ_LAG_SECONDS,
   type Deployment,
 } from "src/resources/workers/worker-script.shared";
 
@@ -178,6 +180,9 @@ export type WorkerScriptDependencies = {
 
 const WORKER_SCRIPT_TYPE = "cloudflare/workers/WorkerScript";
 
+/** The params that `read` takes from the Worker, not from its version. */
+const WORKER_SETTINGS = ["Observability", "Logpush", "TailConsumers"];
+
 const workerScript = resource<WorkerScriptSchema>({
   type: WORKER_SCRIPT_TYPE,
   provider: "@notation/cloudflare/resources",
@@ -187,6 +192,9 @@ const workerScript = resource<WorkerScriptSchema>({
   // Under load, Cloudflare can report a new Worker as not found even after
   // a read that found it.
   readLagsCreate: true,
+  // The other params come from the deployed version, which an update waits for.
+  readLag: (field) =>
+    WORKER_SETTINGS.includes(field) ? WORKER_READ_LAG_SECONDS : 0,
 });
 
 /**
@@ -227,7 +235,9 @@ async function deleteReferencedScript(
       { cause: refusal },
     );
   }
-  // Cloudflare refused for a reason that the references don't show.
+  // Cloudflare refused for a reason that the references don't show, such as a
+  // queue that the Worker consumes. `force` doesn't get past that one, and
+  // Cloudflare's message says to remove the consumer.
   if (references.workers.length === 0) throw mapToStandardError(refusal);
   // With `force`, Cloudflare deletes the Worker, and the bindings to it stay
   // broken until each Worker that has such a binding deploys a new version,
@@ -433,9 +443,9 @@ const alreadyExists = (params: WorkerScriptParams) =>
  * Worker with the name exists already. Create and update return once
  * Cloudflare lists the new version as deployed, or after about 20 seconds.
  *
- * Follows the blueprints `cloudflare/workers/worker` at version 1.4.0,
- * `cloudflare/workers/version` at version 2.1.0 and
- * `cloudflare/workers/deployment` at version 1.2.0.
+ * Follows the blueprints `cloudflare/workers/worker` at version 1.11.0,
+ * `cloudflare/workers/version` at version 2.12.0 and
+ * `cloudflare/workers/deployment` at version 1.7.0.
  */
 export const WorkerScript = workerScriptSchema
   .defineOperations({
@@ -572,7 +582,7 @@ export const WorkerScript = workerScriptSchema
         const known = matchError(error, workers.deleteWorker);
         if (known?.kind === "not found") return;
         // Other Workers bind the Worker, bind a namespace that it hosts, or
-        // send it tail events.
+        // send it tail events, or the Worker consumes a queue.
         if (known?.kind === "refused") {
           await deleteReferencedScript(key, deletion, error);
           return;
@@ -620,9 +630,9 @@ function deployedVersionId(
 }
 
 // Straight after a version is created, Cloudflare's reads can lag behind it.
-// Blueprint `cloudflare/workers/version` 2.1.0 records that getVersion can
+// Blueprint `cloudflare/workers/version` 2.12.0 records that getVersion can
 // refuse the new version with 404 10071 for up to 2.2 seconds after its
-// create, and `cloudflare/workers/deployment` 1.2.0 that listDeployments can
+// create, and `cloudflare/workers/deployment` 1.7.0 that listDeployments can
 // leave out the new deployment for up to 2.1 seconds. On Workers older than
 // 30 seconds the version was refused only with 10071, never with 10007.
 //
@@ -1089,7 +1099,7 @@ async function listAccountNamespaces(
     }
     for (const item of items) {
       // A preview's namespace has the Worker's script and class too.
-      // Blueprint `cloudflare/workers/version` 2.1.0 marks it by `preview`.
+      // Blueprint `cloudflare/workers/version` 2.12.0 marks it by `preview`.
       if (item.preview) continue;
       namespaces.push({
         script: item.script,

@@ -10,6 +10,7 @@ import {
   type ScriptObservability,
   type TailConsumer,
 } from "src/resources/workers/worker-script";
+import { testLifecycle } from "../../../core/test/resource-lifecycle";
 import {
   accountId,
   api,
@@ -18,7 +19,8 @@ import {
   runPrefix,
   useProject,
   versionIds,
-} from "../../e2e";
+} from "../e2e";
+import { example } from "./worker-script.example";
 
 // Long enough that deploy cuts the generated name to the 54 character limit.
 const id = "scriptworkerwithanidlongerthanthenamelimit";
@@ -45,8 +47,11 @@ const workerModule = (reply: string) => `
 `;
 
 describeE2e("WorkerScript", () => {
-  const project = useProject();
+  // The shared test deploys to the stage "e2e".
+  const project = useProject({ stage: "cli" });
   let name: string;
+
+  testLifecycle(WorkerScript, runPrefix, example);
 
   it("creates a Worker whose generated name is cut to 54 characters", async () => {
     project.write("runtime/worker.ts", workerModule("v1"));
@@ -121,7 +126,7 @@ const sinkModule = `
   } satisfies WorkerHandler<typeof sink>;
 `;
 
-// A Worker that sends its logs to Workers Logs, Logpush and the Tail Worker.
+// A Worker that sends its logs to Workers Logs and the Tail Worker.
 const producerModule = `
   import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
   import { sink } from "./sink";
@@ -131,7 +136,6 @@ const producerModule = `
     compatibilityDate: "2026-10-12",
     url: false,
     observability: { enabled: true, headSamplingRate: 0.1 },
-    logpush: true,
     tailConsumers: () => [sink],
   });
 
@@ -140,6 +144,24 @@ const producerModule = `
       return new Response("producer");
     },
   } satisfies WorkerHandler<typeof producer>;
+`;
+
+// A Worker that sends its logs to Logpush.
+const pushedModule = `
+  import { $worker, type WorkerHandler } from "@notation/cloudflare/workers";
+
+  export const pushed = $worker({
+    id: "pushed",
+    compatibilityDate: "2026-10-12",
+    url: false,
+    logpush: true,
+  });
+
+  export default {
+    async fetch() {
+      return new Response("pushed");
+    },
+  } satisfies WorkerHandler<typeof pushed>;
 `;
 
 const script = new WorkerScript("worker:logs", {
@@ -200,14 +222,14 @@ describeE2e("WorkerScript log settings", () => {
       .toMatchObject({ read: off, action: { decision: "noop" } });
   });
 
-  it("reads Workers Logs, Logpush and a tail consumer as they were deployed, with no drift", async () => {
+  it("reads Workers Logs and a tail consumer as they were deployed, with no drift", async () => {
     project.write("runtime/sink.ts", sinkModule);
     project.write("runtime/producer.ts", producerModule);
     await project.notation("deploy");
 
     const logs = {
       Observability: { enabled: true, head_sampling_rate: 0.1 } as const,
-      Logpush: true,
+      Logpush: false,
       TailConsumers: [{ service: await nameOf("sink") }],
     };
     await expect
@@ -215,13 +237,13 @@ describeE2e("WorkerScript log settings", () => {
       .toMatchObject({ read: logs, action: { decision: "noop" } });
   });
 
-  it("shows Logpush turned on outside notation as drift, and deploy turns it off", async () => {
+  it("shows Workers Logs turned on outside notation as drift, and deploy turns it off", async () => {
     project.write("runtime/plain.ts", plainModule);
     await project.notation("deploy");
     const name = await nameOf("plain");
 
     const patched = await api("PATCH", `/workers/workers/${name}`, {
-      logpush: true,
+      observability: { enabled: true },
     });
     expect(patched.errors).toEqual([]);
 
@@ -233,7 +255,7 @@ describeE2e("WorkerScript log settings", () => {
     await expect
       .poll(() => readLogs(name, off), settled)
       .toMatchObject({
-        read: { Logpush: true },
+        read: { Observability: { enabled: true } },
         action: { decision: "drift-update" },
       });
 
@@ -242,6 +264,25 @@ describeE2e("WorkerScript log settings", () => {
       .poll(() => readLogs(name, off), settled)
       .toMatchObject({ read: off, action: { decision: "noop" } });
   });
+
+  // Cloudflare refuses Logpush with error 10023 on the Workers Free plan.
+  it(
+    "reads Logpush as it was deployed, with no drift",
+    { tags: ["paid"] },
+    async () => {
+      project.write("runtime/pushed.ts", pushedModule);
+      await project.notation("deploy");
+
+      const logs = {
+        Observability: { enabled: false } as const,
+        Logpush: true,
+        TailConsumers: [],
+      };
+      await expect
+        .poll(async () => readLogs(await nameOf("pushed"), logs), settled)
+        .toMatchObject({ read: logs, action: { decision: "noop" } });
+    },
+  );
 });
 
 describeE2e("WorkerScript over a Worker that deploy didn't create", () => {
