@@ -104,6 +104,10 @@ const eventBridgeRule = resource<EventBridgeRuleSchema>({
   blocksDeleteOf: [EventBus.type],
 });
 
+// PutTargets cuts off the fraction of a number, so the read would differ.
+const wholeNumber = (min: number, max: number) =>
+  v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));
+
 const keyValue = v.object({ Key: v.string(), Value: v.string() });
 
 const ecsParameters = v.object({
@@ -167,16 +171,37 @@ const ecsParameters = v.object({
   Tags: v.optional(v.array(keyValue)),
 });
 
-const target = v.object({
-  Id: v.string(),
+// Each limit is one that PutTargets refuses a target over.
+const targetFields = v.object({
+  Id: v.pipe(
+    v.string(),
+    v.regex(
+      /^[.\-_A-Za-z0-9]{1,64}$/,
+      "Expected 1 to 64 letters, digits and . - _",
+    ),
+  ),
   Arn: v.string(),
   RoleArn: v.optional(v.string()),
-  Input: v.optional(v.string()),
-  InputPath: v.optional(v.string()),
+  Input: v.optional(v.pipe(v.string(), v.maxLength(8192))),
+  InputPath: v.optional(v.pipe(v.string(), v.maxLength(256))),
   InputTransformer: v.optional(
     v.object({
-      InputPathsMap: v.optional(v.record(v.string(), v.string())),
-      InputTemplate: v.string(),
+      InputPathsMap: v.optional(
+        v.pipe(
+          v.record(
+            v.pipe(
+              v.string(),
+              v.regex(
+                /^[A-Za-z0-9_-]{1,256}$/,
+                "Expected a name of 1 to 256 letters, digits, - and _",
+              ),
+            ),
+            v.string(),
+          ),
+          v.maxEntries(100),
+        ),
+      ),
+      InputTemplate: v.pipe(v.string(), v.minLength(1), v.maxLength(8192)),
     }),
   ),
   KinesisParameters: v.optional(v.object({ PartitionKeyPath: v.string() })),
@@ -197,7 +222,9 @@ const target = v.object({
     }),
   ),
   SqsParameters: v.optional(
-    v.object({ MessageGroupId: v.optional(v.string()) }),
+    v.object({
+      MessageGroupId: v.optional(v.pipe(v.string(), v.maxLength(100))),
+    }),
   ),
   HttpParameters: v.optional(
     v.object({
@@ -226,15 +253,41 @@ const target = v.object({
   ),
   DeadLetterConfig: v.optional(v.object({ Arn: v.string() })),
   RetryPolicy: v.optional(
-    v.object({
-      MaximumRetryAttempts: v.optional(v.number()),
-      MaximumEventAgeInSeconds: v.optional(v.number()),
-    }),
+    v.pipe(
+      v.object({
+        MaximumRetryAttempts: v.optional(wholeNumber(0, 185)),
+        MaximumEventAgeInSeconds: v.optional(wholeNumber(60, 86_400)),
+      }),
+      v.check(
+        (policy) =>
+          policy.MaximumRetryAttempts !== undefined ||
+          policy.MaximumEventAgeInSeconds !== undefined,
+        "Expected MaximumRetryAttempts or MaximumEventAgeInSeconds",
+      ),
+    ),
   ),
   AppSyncParameters: v.optional(
     v.object({ GraphQLOperation: v.optional(v.string()) }),
   ),
 });
+
+const target = v.pipe(
+  targetFields,
+  // An empty Input or InputPath counts as unset.
+  v.check(
+    ({ Input, InputPath, InputTransformer }) =>
+      [Input, InputPath, InputTransformer].filter(Boolean).length <= 1,
+    "Expected only one of Input, InputPath and InputTransformer",
+  ),
+);
+
+/**
+ * Matches a cron or a rate expression. A rate is a whole number from 1, with
+ * a singular unit for 1 and a plural unit above 1. PutRule accepts leading
+ * zeros, and accepts an empty expression on a rule that has a pattern.
+ */
+const SCHEDULE_EXPRESSION =
+  /^(|cron\(.+\)|rate\(0*1 (minute|hour|day)\)|rate\(0*([2-9]|[1-9]\d+) (minutes|hours|days)\))$/;
 
 const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
   Name: {
@@ -254,7 +307,13 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
   ScheduleExpression: {
     presence: "optional",
     propertyType: "param",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        SCHEDULE_EXPRESSION,
+        "Expected cron(...), or a rate of a whole number and its unit, such as rate(1 minute) or rate(5 minutes)",
+      ),
+    ),
   },
   EventPattern: {
     // Note: this is a JSON string representation of an event pattern:
@@ -267,11 +326,20 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
     presence: "optional",
     propertyType: "param",
     value: v.picklist(ruleValues.State),
+    default: "ENABLED",
   },
   Targets: {
     presence: "required",
     propertyType: "param",
-    value: v.array(target),
+    value: v.pipe(
+      v.array(target),
+      v.maxLength(5, "Expected at most 5 targets"),
+      v.check(
+        (targets) =>
+          new Set(targets.map(({ Id }) => Id)).size === targets.length,
+        "Expected each target to have its own Id",
+      ),
+    ),
   },
   Arn: {
     presence: "required",
@@ -287,8 +355,8 @@ const eventBridgeRuleSchema = eventBridgeRule.defineSchema({
  * removes the rule's targets first, and succeeds when the rule is already
  * gone.
  *
- * Follows the blueprint `aws/eventbridge/rule` at version 2.0.0 and
- * `aws/eventbridge/target` at version 2.1.0.
+ * Follows the blueprint `aws/eventbridge/rule` at version 2.5.0 and
+ * `aws/eventbridge/target` at version 2.3.1.
  */
 export const EventBridgeRule = eventBridgeRuleSchema
   .defineOperations({
@@ -303,6 +371,9 @@ export const EventBridgeRule = eventBridgeRuleSchema
       const { EventPattern } = rule;
       return {
         ...rule,
+        // DescribeRule returns the bus's name, also when the key holds its
+        // ARN. A key that differs from the config would replace the rule.
+        EventBusName: key.EventBusName,
         EventPattern: EventPattern && compactJson(EventPattern),
         Targets: targets,
       };
@@ -373,14 +444,64 @@ export const EventBridgeRule = eventBridgeRuleSchema
   })
   .requireDependencies<EventBridgeRuleDependencies>()
   .deriveParams(({ config }) => {
+    const { EventPattern, ScheduleExpression, Targets } = config;
+    if (!EventPattern && !ScheduleExpression) {
+      throw new Error(
+        "An EventBridge rule needs an EventPattern or a ScheduleExpression.",
+      );
+    }
+    if (ScheduleExpression && !isDefaultBus(config.EventBusName)) {
+      throw new Error(
+        `An EventBridge rule can have a ScheduleExpression only on the default event bus, and its bus is "${config.EventBusName}".`,
+      );
+    }
     // Typed as `{}`, because a param that deriveParams returns is removed
-    // from the config type, and the pattern is set in config.
-    const derived: {} =
-      config.EventPattern === undefined
-        ? {}
-        : { EventPattern: compactJson(config.EventPattern) };
+    // from the config type, and these params are set in config.
+    const derived: {} = {
+      ...(EventPattern !== undefined && {
+        EventPattern: compactJson(EventPattern),
+      }),
+      ...(isListedDifferently(Targets) && { Targets: asListed(Targets) }),
+    };
     return derived;
   });
+
+/** Whether `bus`, a name or an ARN, is an account's default event bus. */
+function isDefaultBus(bus: string): boolean {
+  return bus === "default" || bus.endsWith(":event-bus/default");
+}
+
+/**
+ * Whether EventBridge can list the targets in another form than the config.
+ * It reads no value that can be an output ref, so that the plan of a rule
+ * with one target stays exact when the target isn't known yet.
+ */
+function isListedDifferently(targets: Targets): boolean {
+  return targets.length > 1 || targets.some((target) => target.EcsParameters);
+}
+
+/**
+ * Returns the targets as ListTargetsByRule lists them: in the order of their
+ * Ids, and with the defaults of an ECS target. Drift compares the two lists
+ * entry by entry, so a list in another form would be put on each deploy.
+ */
+function asListed(targets: Targets): Targets {
+  return structuredClone(targets)
+    .map((target) => {
+      const ecs = target.EcsParameters;
+      if (!ecs) return target;
+      return {
+        ...target,
+        EcsParameters: {
+          ...ecs,
+          TaskCount: ecs.TaskCount ?? 1,
+          EnableECSManagedTags: ecs.EnableECSManagedTags ?? false,
+          EnableExecuteCommand: ecs.EnableExecuteCommand ?? false,
+        },
+      };
+    })
+    .sort((a, b) => (a.Id < b.Id ? -1 : a.Id > b.Id ? 1 : 0));
+}
 
 /**
  * Deletes the rule, then throws. When deploy can try the create again, it
