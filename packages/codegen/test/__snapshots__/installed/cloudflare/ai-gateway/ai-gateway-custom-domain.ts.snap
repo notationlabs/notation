@@ -1,0 +1,225 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCustomDomainInput,
+  GetCustomDomainOutput,
+} from "@notation/blueprints-cloudflare/ai-gateway";
+import { values } from "@notation/blueprints-cloudflare/ai-gateway/custom-domain";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { aiGateway } from "src/api/ai-gateway";
+
+export type AiGatewayCustomDomainKey = {
+  AccountId: string;
+  GatewayId: string;
+  Hostname: string;
+};
+
+export type AiGatewayCustomDomainCreateParams = {
+  AccountId: string;
+  GatewayId: string;
+  Hostname: string;
+  MinTLS?: (typeof values)["minTLS"][number];
+  ZoneId: string;
+};
+
+export type AiGatewayCustomDomainUpdateParams = {};
+
+export type AiGatewayCustomDomainReadResult = {
+  CnameTarget?: string;
+  CreatedAt?: number;
+  ModifiedAt?: number;
+  Status?: (typeof values)["status"][number];
+  SslHostnameId?: string;
+};
+
+export type AiGatewayCustomDomainSchema = {
+  Key: AiGatewayCustomDomainKey;
+  CreateParams: AiGatewayCustomDomainCreateParams;
+  UpdateParams: AiGatewayCustomDomainUpdateParams;
+  ReadResult: AiGatewayCustomDomainReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: depend on cloudflare/ai-gateway/gateway, which has no resource in the
+//   package yet.
+// TODO: depend on cloudflare/zones/zone, which has no resource in the package
+//   yet.
+// TODO: depend on cloudflare/ssl-for-saas/custom-hostname, which has no
+//   resource in the package yet.
+const aiGatewayCustomDomain = resource<AiGatewayCustomDomainSchema>({
+  type: "cloudflare/ai-gateway/AiGatewayCustomDomain",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const aiGatewayCustomDomainItems = {
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters, matching ^[a-z0-9_]+(?:-[a-z0-9_]+)*$.
+  // TODO: derive GatewayId, or leave it a param that the user sets.
+  /**
+   * Unique identifier of the AI Gateway within the account.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-z0-9_]+(?:-[a-z0-9_]+)*$
+   */
+  GatewayId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 253 characters, matching
+  //   ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$.
+  /**
+   * Custom hostname that you own, such as `ai.example.com`.
+   *
+   * Constraint: 1 to 253 characters, matching ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$
+   */
+  Hostname: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/custom-domains/{hostname}
+  //   doesn't return it.
+  MinTLS: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.minTLS),
+  },
+  // TODO: check: matching ^[0-9a-f]{32}$.
+  // TODO: GET
+  //   /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/custom-domains/{hostname}
+  //   doesn't return it.
+  /**
+   * ID of the Cloudflare zone that contains the custom hostname.
+   *
+   * Constraint: matching ^[0-9a-f]{32}$
+   */
+  ZoneId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: GET
+  //   /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/custom-domains/{hostname}
+  //   doesn't return it.
+  CnameTarget: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** epoch milliseconds */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** epoch milliseconds */
+  ModifiedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  SslHostnameId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: AiGatewayCustomDomainCreateParams,
+): CreateCustomDomainInput => ({
+  account_id: params.AccountId,
+  gateway_id: params.GatewayId,
+  domain: params.Hostname,
+  minTLS: params.MinTLS,
+  zone_id: params.ZoneId,
+});
+
+const keyRequest = (key: AiGatewayCustomDomainKey) => ({
+  account_id: key.AccountId,
+  gateway_id: key.GatewayId,
+  hostname: key.Hostname,
+});
+
+const readParams = (output: GetCustomDomainOutput) => ({
+  CreatedAt: output.created_at,
+  ModifiedAt: output.modified_at,
+  Status: output.status,
+  SslHostnameId: output.ssl_hostname_id,
+});
+
+/**
+ * Attaches a hostname in a Cloudflare zone to an AI Gateway.
+ *
+ * Follows the blueprint `cloudflare/ai-gateway/custom-domain` at version 1.0.0.
+ */
+export const AiGatewayCustomDomain = aiGatewayCustomDomain
+  .defineSchema(aiGatewayCustomDomainItems)
+  .defineOperations({
+    // TODO: Creation provisions a Cloudflare for SaaS custom hostname. Create a
+    //   proxied CNAME in the hostname’s Cloudflare zone with the returned
+    //   cname_target as its content.
+    create: async (params) => {
+      try {
+        await aiGateway.createCustomDomain(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetCustomDomainOutput | undefined;
+      try {
+        output = await aiGateway.getCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.getCustomDomain);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AiGatewayCustomDomain was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Deletion removes the gateway domain and its Cloudflare for SaaS
+    //   custom hostname.
+    delete: async (key) => {
+      try {
+        await aiGateway.deleteCustomDomain(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, aiGateway.deleteCustomDomain);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AiGatewayCustomDomainInstance = InstanceType<
+  typeof AiGatewayCustomDomain
+>;
