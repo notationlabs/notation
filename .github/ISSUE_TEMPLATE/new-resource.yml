@@ -11,6 +11,18 @@ body:
       placeholder: cloudflare/workflows/script-triggers
     validations:
       required: true
+  - type: dropdown
+    id: level
+    attributes:
+      label: Checking level
+      description: Choose Core for data or live traffic, Standard for ordinary resources, or Untested for niche or paid products. Untested resources refuse replacement.
+      options:
+        - Standard
+        - Core
+        - Untested
+      default: 0
+    validations:
+      required: true
   - type: textarea
     id: notes
     attributes:

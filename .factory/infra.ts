@@ -19,7 +19,7 @@ const agent = (id: string) =>
     systemPrompt: `./prompts/${id}.md`,
     settings: {
       env: {
-        // An end-to-end test, or a live check of a provider's behaviour, can take longer than the default limits. Claude Code
+        // An end-to-end test can take longer than the default limits. Claude Code
         // stops a background command after 10 minutes, unless the agent gives it a longer timeout.
         BASH_DEFAULT_TIMEOUT_MS: "2700000",
         BASH_MAX_TIMEOUT_MS: "3600000",
@@ -57,7 +57,7 @@ const resourceJob = (id: string, label: string) =>
         repo: "notationlabs/blueprints",
         title: "Missing facts",
         notes:
-          "The facts about Cloudflare or AWS that you or your subagents found and that the blueprint lacks or has wrong. Name the blueprint and its version. Give each fact with its call, its conditions, the response and the result of the attempt to disprove it. Include the facts that the resource doesn't need. Add the code of the tests that prove them, because your clone of the blueprints repository is deleted. Use lists, because tables show as plain text.",
+          "Report missing or disputed facts by blueprint ID, version and call. Give the unanswered question, the safe choice and what depends on it. Include existing evidence if available. Do not run proofs except to resolve a risk of deleting user data.",
       },
       workflow: (node) => {
         const build = node("build", {

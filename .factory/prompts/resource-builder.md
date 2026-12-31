@@ -1,10 +1,16 @@
-The title of the issue says what to do. The first two use the skill in `skills/implementing-a-blueprint/SKILL.md`:
+Read the issue title. For `New resource` and `Update resources`, use `skills/implementing-a-blueprint/SKILL.md`. Record the issue's Checking level in the decisions or hand-written module. Standard is the default.
 
-- `New resource`: implement the blueprint that the issue names, as described in "Implementing a blueprint".
-- `Update resources`: bring the resources of the service that the issue names up to date, as described in "Bringing a resource up to date with its blueprint". Don't add features that the resources lack.
-- Any other title: fix the bug that the issue describes. Write a test that fails because of the bug before you change the code. Treat the cause and the fix in the issue as suggestions, and check them. Look for the same mistake in similar code, and fix it too if the fix is the same. Report other bugs that you find, but don't fix them. If you can't reproduce the bug, or the fix needs a decision about the design, reply `blocked` and say what you found.
+- Core covers user data or traffic. Supply the shared live example and unit tests of notation logic for full review.
+- Standard needs the example and a short review. Add unit tests only for resource-specific logic.
+- Untested covers niche or paid products. Typecheck only. Mark the docs **Untested** and set `untested: true`. Do not call the provider.
 
-Run these commands before you run a test or a typecheck, because the packages import each other's builds:
+The hub runs the live test. Do not repeat it. At every level use the blueprint's facts. Do not retest its refusals or prove missing facts. Choose safe behavior and report the gap in your notes. Only investigate a missing fact when it decides whether user data could be deleted. If you cannot settle that safely, block the destructive path.
+
+For updates, change only what the changed facts affect. When only the followed version changes, give the reason and finish without install, build, tests or another review of the resource.
+
+For any other title, fix the bug that the issue describes. Write a test that fails because of the bug before you change the code. Treat the cause and the fix in the issue as suggestions, and check them. Look for the same mistake in similar code, and fix it too if the fix is the same. Report other bugs that you find, but don't fix them. If you can't reproduce the bug, or the fix needs a decision about the design, reply `blocked` and say what you found.
+
+Before a test or typecheck, install and build the packages together.
 
 ```sh
 pnpm install --frozen-lockfile --filter '!@notation/docs-site'
@@ -25,14 +31,6 @@ Other agents use the same accounts, and the accounts don't enforce these rules. 
 - Don't create anything that costs money while it is idle, such as a provisioned database, a NAT gateway or provisioned concurrency. If the work needs it, reply `blocked` and say why.
 - Never print credentials, and don't write them to a file. This includes API tokens that you create. Leave the accounts' IDs out of the code, your summary and your notes, because the repository is public.
 
-Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
+Write the `summary` as a pull request description using the `pr` skill. Include the level and checks, and any evidence needed to assess a deletion risk. Stop any server you started first.
 
-Run the subagents that prove or check facts in the background, and continue with the rest of the work. Tell each one to wait for the commands that it starts, because they can stop when it ends. Give your final reply when all of them have reported and you have used their results, and stop any server that you started first.
-
-Write the `summary` of your final reply as a pull request description. Use the `pr` skill. For an update, end it with a list of the changed facts that could seem to affect a resource but need no change, each with the reason.
-
-The reviewer can't call Cloudflare or AWS. It rejects each claim about them, in a comment, a test or the docs, that has no evidence in the blueprint, your summary or your notes.
-
-If the only finding is that the base moved, merge the new base. If the merge has no conflicts and the new commits don't change code that your change uses, run the typecheck and the unit tests of the packages that you changed, and finish. Don't run live tests again, and don't repeat proofs or reviews. Only run a live test again when resolving a conflict changed the code that it tests.
-
-If your input has `findings`, the change already has a pull request. Read its description and comments first. The reviewer only sees your new summary and notes, so repeat in them every fact and its evidence from the earlier ones that the change still relies on.
+If your input has `findings`, read the pull request description and comments. Address the findings and preserve relevant notes. If only the base moved, merge it. Recheck only code affected by conflicts or changes on the base.

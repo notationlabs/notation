@@ -1,9 +1,10 @@
 // Runs the end-to-end tests that a job's changes add or edit, and those of the resources that they change. Prints the
 // result of each test as JSON for Factory.
+import { selectChecks, liveResults, excludedTags } from "./checks.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Factory runs this script without the image's environment, so it sets the Cloudflare proxy and the AWS config for the
@@ -24,25 +25,6 @@ const report = (tests) => {
 const run = (command, args) =>
   spawnSync(command, args, { stdio: ["ignore", 2, 2] }).status === 0;
 
-/**
- * Finds the tests of a Cloudflare resource by the name of its module, and the tests of its service that are in their own
- * folder. The AWS tests cover several modules each, so a change to any AWS resource runs all of them.
- */
-const testsOf = (path) => {
-  if (path.startsWith("packages/aws/src/"))
-    return globSync("packages/aws/test/**/*.e2e.test.ts");
-  const [, service, name] =
-    /^packages\/cloudflare\/src\/resources\/([\w-]+)\/([\w-]+)\.ts$/.exec(
-      path,
-    ) ?? [];
-  if (!service) return [];
-  const own = `packages/cloudflare/test/resources/${name}.e2e.test.ts`;
-  return [
-    ...(existsSync(own) ? [own] : []),
-    ...globSync(`packages/cloudflare/test/${service}/*.e2e.test.ts`),
-  ];
-};
-
 /** Lists the files that differ from the base, by the kind of change that git's `--diff-filter` selects. */
 const diff = (filter, ...folders) =>
   execFileSync(
@@ -50,6 +32,7 @@ const diff = (filter, ...folders) =>
     [
       "diff",
       "--name-only",
+      "--no-renames",
       `--diff-filter=${filter}`,
       process.env.FACTORY_BASE_SHA,
       "HEAD",
@@ -61,45 +44,57 @@ const diff = (filter, ...folders) =>
     .split("\n")
     .filter(Boolean);
 
-const paths = diff("d", "packages/cloudflare", "packages/aws");
-const files = [
-  ...new Set([
-    ...paths.filter((path) => path.endsWith(".e2e.test.ts")),
-    ...paths.flatMap(testsOf),
-  ]),
-];
-// A bug fix can be in code that no end-to-end test covers. A new resource must have one.
-const untested = [
-  ["packages/cloudflare", files],
-  // The tests of the other AWS resources always run, so only a test that the change edits can cover the new files.
-  ["packages/aws", paths.filter((path) => path.endsWith(".e2e.test.ts"))],
-]
-  .filter(
-    ([folder, tests]) =>
-      diff("A", `${folder}/src/resources`).length &&
-      !tests.some((path) => path.startsWith(`${folder}/`)),
-  )
-  .map(([folder]) => ({
-    name: `The new files in ${folder}/src/resources have an end-to-end test`,
-    status: "failed",
-  }));
-if (untested.length) report(untested);
-if (!files.length)
+const folders = ["packages/cloudflare", "packages/aws"];
+const checks = selectChecks({
+  paths: diff("d", ...folders),
+  added: new Set(diff("A", ...folders)),
+  read: (path) => (existsSync(path) ? readFileSync(path, "utf8") : undefined),
+  base: (path) =>
+    execFileSync("git", ["show", `${process.env.FACTORY_BASE_SHA}:${path}`], {
+      encoding: "utf8",
+    }),
+  glob: globSync,
+});
+const { files, failures, lifecycle, typecheck, generated } = checks;
+if (failures.length)
+  report(failures.map((name) => ({ name, status: "failed" })));
+if (!files.length && !typecheck.size) {
   report([
     {
-      name: "No end-to-end test covers a file that the change edits",
+      name: checks.stamped
+        ? "Only blueprint versions changed in resource modules"
+        : "No affected end-to-end tests",
       status: "passed",
     },
   ]);
+}
 
-// The docs site depends on a private repository.
 const install = ["--frozen-lockfile", "--filter", "!@notation/docs-site"];
 if (!run("pnpm", ["install", ...install]) || !run("pok", ["build"])) {
   report([{ name: "Install and build", status: "failed" }]);
 }
 
+const tests = [];
+for (const spec of generated) {
+  if (!run("node", ["packages/codegen/src/cli.ts", "check", spec])) {
+    report([{ name: `Regenerate ${spec}`, status: "failed" }]);
+  }
+}
+for (const provider of typecheck) {
+  const passed = run("pnpm", [
+    "--filter",
+    `@notation/${provider}`,
+    "typecheck",
+  ]);
+  tests.push({
+    name: `Typecheck ${provider}`,
+    status: passed ? "passed" : "failed",
+  });
+  if (!passed) report(tests);
+}
+if (!files.length) report(tests);
+
 // Factory asks for a repair when a test is skipped, so the tests that this filter leaves out aren't reported.
-const excludedTags = ["cost", "bench", "paid"];
 const output = join(mkdtempSync(join(tmpdir(), "e2e-")), "results.json");
 const passed = run("pnpm", [
   "exec",
@@ -115,26 +110,7 @@ const passed = run("pnpm", [
   ...files,
 ]);
 
-const tests = [];
-for (const file of JSON.parse(readFileSync(output, "utf8")).testResults) {
-  const path = relative(process.cwd(), file.name);
-  for (const { fullName, status, tags } of file.assertionResults) {
-    if (tags.some((tag) => excludedTags.includes(tag))) continue;
-    tests.push({
-      name: `${path}: ${fullName}`,
-      status: ["passed", "failed"].includes(status) ? status : "skipped",
-    });
-  }
-  // A failed import or cleanup fails the file, but none of its tests.
-  if (
-    file.status === "failed" &&
-    !file.assertionResults.some(({ status }) => status === "failed")
-  ) {
-    tests.push({ name: `${path}: setup and cleanup`, status: "failed" });
-  }
-}
-if (!tests.length)
-  tests.push({ name: "At least one end-to-end test runs", status: "failed" });
-if (!passed && !tests.some(({ status }) => status === "failed"))
-  tests.push({ name: "vitest", status: "failed" });
-report(tests);
+if (!existsSync(output))
+  report([...tests, { name: "vitest", status: "failed" }]);
+const { testResults } = JSON.parse(readFileSync(output, "utf8"));
+report([...tests, ...liveResults(testResults, lifecycle, passed)]);
