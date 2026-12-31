@@ -10,6 +10,7 @@ import {
   type ScriptObservability,
   type TailConsumer,
 } from "src/resources/workers/worker-script";
+import { testLifecycle } from "../../../core/test/resource-lifecycle";
 import {
   accountId,
   api,
@@ -18,7 +19,8 @@ import {
   runPrefix,
   useProject,
   versionIds,
-} from "../../e2e";
+} from "../e2e";
+import { example } from "./worker-script.example";
 
 // Long enough that deploy cuts the generated name to the 54 character limit.
 const id = "scriptworkerwithanidlongerthanthenamelimit";
@@ -45,8 +47,11 @@ const workerModule = (reply: string) => `
 `;
 
 describeE2e("WorkerScript", () => {
-  const project = useProject();
+  // The shared test deploys to the stage "e2e".
+  const project = useProject({ stage: "cli" });
   let name: string;
+
+  testLifecycle(WorkerScript, runPrefix, example);
 
   it("creates a Worker whose generated name is cut to 54 characters", async () => {
     project.write("runtime/worker.ts", workerModule("v1"));

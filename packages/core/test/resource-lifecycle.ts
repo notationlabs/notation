@@ -14,6 +14,7 @@ import {
   ResourceNotFoundError,
   ResourceOperationPendingError,
   type BaseResource,
+  type ResourceOperationContext,
 } from "@notation/resource";
 
 type Options = { config?: object };
@@ -75,6 +76,27 @@ async function waitForRead(read: Read, timeout: number, expected?: object) {
     } catch (error) {
       if (Date.now() >= deadline) throw error;
       await sleep(Math.min(delay, deadline - Date.now()));
+    }
+  }
+}
+
+// Deploy repeats a pending operation with the context of the last attempt. An
+// operation that the test calls itself needs the same.
+async function settle(
+  operation: (context?: ResourceOperationContext) => Promise<void>,
+  timeout: number,
+) {
+  const deadline = Date.now() + timeout;
+  let context: ResourceOperationContext | undefined;
+  for (;;) {
+    try {
+      return await operation(context);
+    } catch (error) {
+      if (!ResourceOperationPendingError.is(error) || Date.now() >= deadline) {
+        throw error;
+      }
+      context = error.callbackContext;
+      await sleep(Math.min(error.retryAfterMs, deadline - Date.now()));
     }
   }
 }
@@ -236,19 +258,29 @@ export async function runLifecycle<T extends Options>(
         if (!record) throw new Error(`Missing dependency ${resource.id}`);
         resource.setOutput(record.output);
       }
-      const params = await drifted.subject.getParams();
+      const params: Record<string, unknown> = await drifted.subject.getParams();
+      // Deploy adds each generated name from the state record.
+      for (const [name, item] of Object.entries(subject.schema)) {
+        if (item.propertyType === "param" && item.physicalName) {
+          params[name] = updated.params[name];
+        }
+      }
       const patch = observable(drifted, params);
-      await subject.update(
-        updated.key,
-        patch,
-        params,
-        getOperationState(subject),
+      const state = getOperationState(subject);
+      await settle(
+        (context) =>
+          subject.update!(updated.key, patch, params, state, context),
+        timeout,
       );
       await waitForRead(updated.read, timeout, patch);
       await deploy(await declare("changed"), "drift-update");
     }
     if (spec.recreate !== false) {
-      await subject.delete(updated.key, getOperationState(subject));
+      const state = getOperationState(subject);
+      await settle(
+        (context) => subject.delete(updated.key, state, context),
+        timeout,
+      );
       await waitForRead(updated.read, timeout);
       await deploy(await declare("changed"), "drift-recreate");
     }
