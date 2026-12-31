@@ -280,6 +280,8 @@ export interface BaseResource {
   readonly replaceCreatesFirst?: boolean;
   /** See `DefineResourceMeta.readLag`. */
   readonly readLag?: DefineResourceMeta["readLag"];
+  /** See `DefineResourceMeta.untested`. */
+  readonly untested?: boolean;
   /** See `DefineResourceMeta.readLagsCreate`. */
   readonly readLagsCreate?: boolean;
   /** See `ResourceOperationsOptions.rejectChange`. */
@@ -404,6 +406,7 @@ export abstract class Resource<
   declare readonly deleteTakesDependents?: boolean;
   declare readonly replaceCreatesFirst?: boolean;
   declare readonly readLag?: DefineResourceMeta["readLag"];
+  declare readonly untested?: boolean;
   declare readonly readLagsCreate?: boolean;
   abstract schema: Schema;
   abstract create: (
@@ -1100,6 +1103,8 @@ export type Deletes<Params> =
 
 export type DefineResourceMeta<Params = any> = {
   deletes: Deletes<Params>;
+  /** Refuse replacement, even with a loss protection override, until the resource has passed a live test. */
+  untested?: true;
   type: ResourceType;
   /**
    * The types of dependency that a resource of this type must be deleted
@@ -1446,7 +1451,16 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             replaceCreatesFirst = meta.replaceCreatesFirst ?? false;
             readLag = meta.readLag;
             readLagsCreate = meta.readLagsCreate ?? false;
-            static rejectChange = opts.rejectChange;
+            untested = meta.untested;
+            // A dependent can also be replaced when its parent is deleted.
+            // Both engines check that cascade through rejectChange.
+            static rejectChange: RejectChange<T["params"]> | undefined =
+              meta.untested
+                ? (previous, desired, context) =>
+                    context.replace
+                      ? "Cannot replace an untested resource."
+                      : opts.rejectChange?.(previous, desired, context)
+                : opts.rejectChange;
             get rejectChange() {
               return SimpleResource.rejectChange;
             }

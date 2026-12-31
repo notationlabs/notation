@@ -208,3 +208,80 @@ describe("defaults and null in the plan", () => {
     expect(plan(recorded, params)).toEqual({ decision: "noop" });
   });
 });
+
+describe("an untested resource", () => {
+  const Example = resource({
+    type: "test/plan/example",
+    provider: "test",
+    untested: true,
+    deletes: false,
+  })
+    .defineSchema(Document.schema)
+    .defineOperations({
+      create: async () => undefined,
+      read: async () => ({}) as any,
+      update: async () => undefined,
+      delete: async () => undefined,
+    });
+  const example = new Example("example", { config: { key: "k" } as any });
+  const params = { key: "k", value: "a" };
+  const stateNode = {
+    id: example.id,
+    type: example.type,
+    params,
+    output: params,
+    lastOperation: "create",
+  } as any;
+  const message = "Cannot replace an untested resource.";
+
+  it("allows an update and refuses a key change", () => {
+    expect(
+      decideAction({
+        resource: example,
+        stateNode,
+        params: { ...params, value: "b" },
+      }).decision,
+    ).toBe("update");
+    expect(() =>
+      decideAction({
+        resource: example,
+        stateNode,
+        params: { ...params, key: "other" },
+      }),
+    ).toThrow(message);
+  });
+
+  it.each([true, false])(
+    "refuses --replace with overrideLossProtection=%s",
+    (overrideLossProtection) => {
+      expect(() =>
+        decideAction({
+          resource: example,
+          stateNode,
+          params,
+          replaceOverride: { overrideLossProtection },
+        }),
+      ).toThrow(message);
+    },
+  );
+
+  it("refuses drift and a cascade that would replace it", () => {
+    expect(() =>
+      decideDriftAction({
+        resource: example,
+        params,
+        driftRead: {
+          kind: "present",
+          output: { ...params, key: "other" },
+          invalidFields: [],
+        },
+      }),
+    ).toThrow(message);
+    expect(example.rejectChange!(params, params, { replace: true })).toBe(
+      message,
+    );
+    expect(
+      example.rejectChange!(params, undefined, { replace: false }),
+    ).toBeUndefined();
+  });
+});

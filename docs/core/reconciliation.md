@@ -73,6 +73,8 @@ Skipping drift detection still allows recovery reads. After an [interrupted dele
 
 Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement. The old resource is deleted with its data, so messages that are still in the old queue are lost.
 
+When a resource is marked **Untested**, plan and deploy refuse any change that would replace it, including `--replace` with `--override-loss-protection`. You can still update it in place or destroy it.
+
 Notation picks create-first or delete-first based on whether the new instance can coexist with the old one:
 
 ```txt [Terminal]

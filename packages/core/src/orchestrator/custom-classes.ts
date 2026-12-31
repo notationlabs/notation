@@ -44,6 +44,7 @@ const members: Record<keyof BaseResource, "engine" | "app"> = {
   replaceCreatesFirst: "engine",
   readLag: "engine",
   readLagsCreate: "engine",
+  untested: "engine",
   rejectChange: "engine",
   toState: "engine",
   toResult: "engine",
