@@ -599,8 +599,9 @@ function rawText(pattern: string): string {
 /**
  * Rewrites a JavaScript pattern as one that means the same to the PCRE engine
  * of Blood's `regex` package. There, `$` also matches before a last line break,
- * and `\d` and `\w` can match characters outside ASCII. Throws for syntax that
- * isn't known to mean the same.
+ * `\d` and `\w` can match characters outside ASCII, and `.` matches `\r`. Throws
+ * for syntax that isn't known to mean the same. JavaScript counts an emoji as
+ * two characters and Blood counts it as one, so a length limit can differ.
  */
 export function portablePattern(pattern: string): string {
   let out = "";
@@ -620,6 +621,8 @@ export function portablePattern(pattern: string): string {
     } else if (char === "[") {
       inClass = true;
       out += char;
+    } else if (char === ".") {
+      out += "[^\\r\\n]";
     } else if (char === "(" && pattern[i + 1] === "?") {
       if (!/^\(\?(?::|=|!|<=|<!)/.test(pattern.slice(i))) {
         throw new Error(`Blood can't check a named group in ${pattern}`);

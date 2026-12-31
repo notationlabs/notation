@@ -31,6 +31,12 @@ The client maps HTTP 404 with a missing-resource code for the requested endpoint
 
 The client checks every error in a failed response for a rate limit. A throttle means the call made no change. If a previous call already created a Worker, failure to upload its version still leaves the create unfinished. When a PUT depends on a read, `once()` lets the caller repeat that read before trying again. This protects KV keys, R2 lock rules and lifecycle changes made by other writers during the wait.
 
+## Generated resources
+
+`@notation/codegen` writes some resources from the same decisions as their TypeScript classes, such as the [Tunnels](../providers/cloudflare/tunnels.md) resources. `blood/packages/notation/cloudflare/resources/generated.blood` lists them. They call Cloudflare with the generated SDK in `blood/packages/blueprints`, which has only the calls that they make. The layer `Client.Blueprints` sends the SDK's requests through `Client`, so they get the same token handling, deploy lock and retries as the other resources.
+
+The SDK finds an error's meaning in the blueprint of the call, from its status, code and message. `fault()` in `blood/packages/notation/cloudflare/blueprints.blood` turns it into a `notation.Fault`. A missing resource in a create or an update becomes `.Refused`, because the error can be about another resource in the request.
+
 ## Safe named creation
 
 Queues and KV namespaces receive provider-assigned IDs on creation. `create_named()` in `blood/packages/notation/cloudflare/resources/create_named.blood` protects against adopting an unrelated resource with the same name:

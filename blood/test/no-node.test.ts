@@ -25,10 +25,24 @@ async function setup(
       filter: (file) => !file.endsWith("_tests.blood"),
     },
   );
-  await project.write("sdk/package.blood", 'Package { name: "notation" }');
+  await cp(
+    join(import.meta.dirname, "../packages/blueprints"),
+    join(project.dir, "blueprints"),
+    { recursive: true },
+  );
+  await project.write(
+    "sdk/package.blood",
+    `Package {
+    name: "notation"
+    deps: [
+        Dep { name: "blueprints", caps: [] },
+        Dep { name: "regex", source: .Blood, caps: [] },
+    ]
+}`,
+  );
   await project.write(
     "workspace.blood",
-    'Workspace { members: [".", "sdk", ".notation/*"] }',
+    'Workspace { members: [".", "sdk", "blueprints", ".notation/*"] }',
   );
   await project.write(
     "package.blood",

@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const MANIFEST = /^blood\/packages\/(?:[^/]+\/package|cli\/version)\.blood$/;
+// The generated SDK in blood/packages/blueprints has no version.
+const MANIFEST =
+  /^blood\/packages\/(?:(?!blueprints\/)[^/]+\/package|cli\/version)\.blood$/;
 const MANIFEST_VERSION = /^( {4}version: "|const VERSION: str = ")[^"]*(?=")/m;
 const RELEASE_TAG =
   /(url: "https:\/\/github\.com\/notationlabs\/notation\.git", tag: "v|sh install\.sh v)\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/g;

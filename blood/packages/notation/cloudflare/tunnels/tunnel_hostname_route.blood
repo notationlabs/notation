@@ -43,7 +43,7 @@ pub struct TunnelHostnameRoute {
 /// tunnel.
 pub fn tunnel_hostname_route(options: TunnelHostnameRouteOptions) -> TunnelHostnameRoute needs { Infra } {
     let id = notation.resource_id("cloudflare.tunnel_hostname_route", options.id)
-    if !matches(r"^(?![0-9]+(?:\.[0-9]+){3}\z)(?=.{1,255}\z)[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*\z", options.hostname) {
+    if !matches(r"^(?![0-9]+(?:\.[0-9]+){3}\z)(?=[^\r\n]{1,255}\z)[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*\z", options.hostname) {
         notation.Infra.refuse("\"${options.hostname}\" isn't a valid hostname for $id. At most 255 characters. Exact routes require lowercase ASCII or Punycode with no wildcard or leading or trailing dot. Neither match type accepts an IP address.")
     }
     let params: Map<str, std.json.Value> = Map.new()

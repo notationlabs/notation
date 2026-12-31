@@ -154,7 +154,7 @@ class BenchState {
 
 function appSources() {
   const workspace = `Workspace {
-    members: [".", "sdk", ".notation/*"]
+    members: [".", "sdk", "blueprints", ".notation/*"]
 }
 `;
   const pkg = `Package {
@@ -490,7 +490,19 @@ async function main() {
     });
     await writeFile(
       join(appDir, "sdk/package.blood"),
-      'Package { name: "notation" }\n',
+      `Package {
+    name: "notation"
+    deps: [
+        Dep { name: "blueprints", caps: [] },
+        Dep { name: "regex", source: .Blood, caps: [] },
+    ]
+}
+`,
+    );
+    await cp(
+      join(ROOT, "blood/packages/blueprints"),
+      join(appDir, "blueprints"),
+      { recursive: true },
     );
     const sources = appSources();
     await writeFile(join(appDir, "workspace.blood"), sources.workspace);

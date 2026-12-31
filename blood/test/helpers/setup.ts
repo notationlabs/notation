@@ -130,7 +130,7 @@ function build(entry: string, name: string, sources: string[]) {
   return program;
 }
 
-const sdk = "blood/packages/notation/**/*.blood";
+const sdk = "blood/packages/{notation,blueprints}/**/*.blood";
 const cli = [sdk, "blood/packages/cli/**/*.blood"];
 
 /** Provides what needs no Blood build. */
