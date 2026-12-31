@@ -79,6 +79,7 @@ priv fn aws_type(kind: str) -> Option<AwsType> {
         "aws/lambda/LambdaFunction" => .Some(AwsType { arn: "FunctionArn", service: "lambda" }),
         "aws/lambda/LambdaIamRole" => .Some(AwsType { arn: "Arn", service: "iam", global: true }),
         "aws/lambda/LambdaRolePolicy" | "aws/lambda/LambdaRolePolicyAttachment" => .Some(AwsType { global: true }),
+        "aws/scheduler/Schedule" => .Some(AwsType { arn: "Arn", service: "scheduler" }),
         "aws/sns/Topic" => .Some(AwsType { arn: "TopicArn", service: "sns" }),
         "aws/sqs/Queue" => .Some(AwsType { arn: "QueueArn", service: "sqs" }),
         "aws/apiGateway/Authorizer" | "aws/apiGateway/LambdaIntegration" | "aws/apiGateway/Route" | "aws/apiGateway/Stage"

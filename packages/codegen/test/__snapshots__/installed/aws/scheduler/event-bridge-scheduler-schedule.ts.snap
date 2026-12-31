@@ -1,0 +1,988 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateScheduleInput,
+  UpdateScheduleInput,
+  GetScheduleOutput,
+} from "@notation/blueprints-aws-scheduler";
+import { values } from "@notation/blueprints-aws-scheduler/schedule";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { eventBridgeSchedulerClient } from "src/resources/utils/aws-clients";
+
+export type EventBridgeSchedulerScheduleKey = {
+  GroupName: string;
+  Name: string;
+};
+
+export type EventBridgeSchedulerScheduleCreateParams = {
+  GroupName: string;
+  Name: string;
+  ScheduleExpression: string;
+  ScheduleExpressionTimezone?: string;
+  StartDate?: Date;
+  EndDate?: Date;
+  Description?: string;
+  State?: (typeof values)["State"][number];
+  KmsKeyArn?: string;
+  FlexibleTimeWindow: v.InferOutput<
+    (typeof eventBridgeSchedulerScheduleItems)["FlexibleTimeWindow"]["value"]
+  >;
+  ActionAfterCompletion?: (typeof values)["ActionAfterCompletion"][number];
+  Target: v.InferOutput<
+    (typeof eventBridgeSchedulerScheduleItems)["Target"]["value"]
+  >;
+};
+
+export type EventBridgeSchedulerScheduleUpdateParams = {
+  ScheduleExpression: string;
+  ScheduleExpressionTimezone?: string;
+  StartDate?: Date;
+  EndDate?: Date;
+  Description?: string;
+  State?: (typeof values)["State"][number];
+  KmsKeyArn?: string;
+  FlexibleTimeWindow: v.InferOutput<
+    (typeof eventBridgeSchedulerScheduleItems)["FlexibleTimeWindow"]["value"]
+  >;
+  ActionAfterCompletion?: (typeof values)["ActionAfterCompletion"][number];
+  Target: v.InferOutput<
+    (typeof eventBridgeSchedulerScheduleItems)["Target"]["value"]
+  >;
+};
+
+export type EventBridgeSchedulerScheduleReadResult = {
+  Arn?: string;
+  CreationDate?: Date;
+  LastModificationDate?: Date;
+};
+
+export type EventBridgeSchedulerScheduleSchema = {
+  Key: EventBridgeSchedulerScheduleKey;
+  CreateParams: EventBridgeSchedulerScheduleCreateParams;
+  UpdateParams: EventBridgeSchedulerScheduleUpdateParams;
+  ReadResult: EventBridgeSchedulerScheduleReadResult;
+};
+
+// TODO: depend on aws/scheduler/schedule-group, which has no resource in the
+//   package yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: Target.EcsParameters.NetworkConfiguration: optional, since the
+//   validator can't check that it is required when
+//   Target.EcsParameters.LaunchType is FARGATE.
+const eventBridgeSchedulerSchedule =
+  resource<EventBridgeSchedulerScheduleSchema>({
+    type: "aws/scheduler/EventBridgeSchedulerSchedule",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const eventBridgeSchedulerScheduleItems = {
+  // TODO: check: 1 to 64 characters. Matches `^[0-9a-zA-Z-_.]+$`.
+  // TODO: when the aws/scheduler/schedule-group doesn't exist, AWS refuses the
+  //   call with ResourceNotFoundException not found.
+  // TODO: A schedule can't move to another group. UpdateSchedule with another
+  //   GroupName looks for a schedule in that group, so it is refused when there
+  //   is none and changes a different schedule when there is one. CloudFormation
+  //   says that GroupName updates without interruption.
+  // TODO: Every call that leaves out GroupName acts on the `default` group.
+  // TODO: derive GroupName, or leave it a param that the user sets.
+  /**
+   * The schedule group. The `default` group when left out.
+   *
+   * Constraint: 1 to 64 characters. Matches `^[0-9a-zA-Z-_.]+$`.
+   *
+   * Default: `default`.
+   */
+  GroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 64 characters. Matches `^[0-9a-zA-Z-_.]+$`.
+  //   Case-sensitive.
+  // TODO: AWS refuses in CreateSchedule with ValidationException invalid input:
+  //   more than 64 characters.
+  // TODO: AWS refuses in CreateSchedule with ValidationException invalid input:
+  //   a space, `/`, `:` or another character outside the pattern.
+  // TODO: Don't name a schedule `.` or `..`, although the pattern allows both.
+  //   CreateSchedule of `.` answers 200 with no ScheduleArn and creates nothing,
+  //   and of `..` it is refused with status 400.
+  // TODO: Names are case-sensitive.
+  /**
+   * The name of the schedule, unique within its group.
+   *
+   * Constraint: 1 to 64 characters. Matches `^[0-9a-zA-Z-_.]+$`. Case-sensitive.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: UpdateSchedule keeps it.
+  /** `arn:aws:scheduler:{region}:{account}:schedule/{group}/{name}`. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: an expression that Scheduler can't parse, such as `rate(0
+  //   minutes)`, `rate(1 weeks)`, `rate(30 seconds)`, a cron expression of five
+  //   fields, `@daily`, `at(…Z)` or extra spaces.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a cron expression with `*` or a value in both day fields,
+  //   `?` in both, or two `#` values.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a cron expression with no future invocation.
+  // TODO: An update of the Description or Input of a `rate()` schedule keeps
+  //   the times of its invocations. Disabling and enabling it runs it at once,
+  //   and the interval counts from there.
+  // TODO: Reads return the expression as sent. `rate()` accepts a unit in the
+  //   singular or plural with any value, and the word `rate` in upper case.
+  // TODO: An accepted `at()` time isn't always a real time. CreateSchedule
+  //   accepts a time without seconds, 30 February, a year after 2199 and a local
+  //   time that a clock change skips. When such a schedule runs, if at all, is
+  //   unknown.
+  // TODO: A one-time schedule with a time in the past runs within about 90
+  //   seconds.
+  // TODO: Invocations have 60 second precision. A schedule set for 1:00 runs
+  //   between 1:00:00 and 1:00:59.
+  // TODO: A `rate()` schedule without StartDate runs as soon as it is created.
+  //   An UpdateSchedule with the same values doesn't run it again at once.
+  // TODO: A schedule whose one-time time or EndDate has passed stays, unless
+  //   ActionAfterCompletion is `DELETE`. A completed one-time schedule still
+  //   counts against the quota. An UpdateSchedule with a later time makes it run
+  //   again.
+  // TODO: Daylight saving time: a cron time that is skipped in spring has no
+  //   invocation that day, and a time that occurs twice in autumn runs once.
+  //   `rate(1 days)` is always 24 hours.
+  /**
+   * When the schedule runs: `at(yyyy-mm-ddThh:mm:ss)`, `rate(value unit)` or `cron(minutes hours day-of-month month day-of-week year)`.
+   *
+   * Constraint: 1 to 256 characters.
+   */
+  ScheduleExpression: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 50 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: an unknown zone, or a zone in the wrong letter case.
+  // TODO: Reads don't always return the value as sent. `EST` reads back as
+  //   `-05:00`, and an offset such as `+01:00` is accepted.
+  // TODO: The time zone also applies to a `rate()` schedule in reads, although
+  //   the guide only offers it for cron and one-time schedules.
+  /**
+   * The IANA time zone of the expression.
+   *
+   * Constraint: 1 to 50 characters.
+   *
+   * Default: `UTC`.
+   */
+  ScheduleExpressionTimezone: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a time at or after EndDate.
+  // TODO: A time in the past is accepted and kept, however old, and to the
+  //   millisecond.
+  // TODO: A one-time schedule ignores StartDate.
+  // TODO: Invocations start at or after StartDate.
+  /**
+   * When a recurring schedule may start to invoke its target.
+   *
+   * Default: the read leaves it out.
+   */
+  StartDate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a time in the past, without StartDate. The EndDate that the
+  //   schedule already has is accepted if the schedule has no StartDate.
+  // TODO: A one-time schedule ignores EndDate.
+  // TODO: A cron schedule does not run for a time equal to EndDate.
+  // TODO: A schedule whose EndDate has passed stays `ENABLED`. Moving EndDate
+  //   later starts it again.
+  // TODO: A read of a schedule with a past StartDate or EndDate can be sent
+  //   back to UpdateSchedule. Without StartDate, UpdateSchedule accepts the
+  //   passed EndDate that the schedule already has and refuses another one. It
+  //   also refused the stored EndDate when the request dropped a StartDate that
+  //   the schedule had.
+  /**
+   * When a recurring schedule stops invoking its target.
+   *
+   * Default: the read leaves it out.
+   */
+  EndDate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: check: 0 to 512 characters.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: more than 512 characters.
+  // TODO: An empty string is stored and returned.
+  /**
+   * A description of the schedule.
+   *
+   * Constraint: 0 to 512 characters.
+   *
+   * Default: the read leaves it out.
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Enabling a one-time schedule after its time runs it within about 90
+  //   seconds.
+  /**
+   * Whether the schedule invokes its target.
+   *
+   * Default: `ENABLED`.
+   */
+  State: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  // TODO: check: 1 to 2,048 characters. Matches
+  //   `^arn:aws[a-z-]*:kms:[a-z0-9\-]+:\d{12}:(key|alias)\/[0-9a-zA-Z-_]*$`.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: a bare key id or an alias name.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: the ARN of a key or alias that doesn't exist, or that the
+  //   caller may not use, on a schedule with an Input.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: the ARN of an asymmetric key.
+  // TODO: AWS refuses in every call that sets it with ValidationException
+  //   invalid input: the ARN of a disabled key.
+  // TODO: Scheduler only checks and uses the key when the schedule has an
+  //   Input. Without Input, a key that doesn't exist is accepted and reads back.
+  // TODO: The ARN of a key or of an alias is accepted and reads back as sent.
+  // TODO: The execution role needs `kms:Decrypt` on the key. Without it the
+  //   schedule is created, and each invocation fails with
+  //   `AccessDeniedException`.
+  // TODO: While the key is disabled, GetSchedule of a schedule that uses it is
+  //   refused. ListSchedules and DeleteSchedule still work, and an UpdateSchedule
+  //   without KmsKeyArn removes the key.
+  // TODO: The caller needs `kms:DescribeKey` and `kms:GenerateDataKey` to
+  //   create or update a schedule with a key, and `kms:Decrypt` to read it.
+  //   Deleting it, or updating it without KmsKeyArn, needs no KMS permission.
+  // TODO: Moving a key alias does not move an existing schedule to the new key.
+  //   After the alias of a schedule's key moved and the first key was disabled,
+  //   GetSchedule was refused and the invocation failed with `DisabledException`
+  //   naming the first key. A schedule that was updated 60 seconds after the move
+  //   still read and ran. So wait at least a minute after the move, update each
+  //   schedule, and only then disable the old key. An update sent sooner wasn't
+  //   tested.
+  /**
+   * A customer managed KMS key that encrypts Input.
+   *
+   * Constraint: 1 to 2,048 characters. Matches `^arn:aws[a-z-]*:kms:[a-z0-9\-]+:\d{12}:(key|alias)\/[0-9a-zA-Z-_]*$`.
+   *
+   * Default: the read leaves it out.
+   */
+  KmsKeyArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: FlexibleTimeWindow.MaximumWindowInMinutes: check: 1 to 1,440.
+  // TODO: FlexibleTimeWindow.MaximumWindowInMinutes: AWS refuses in every call
+  //   that sets it with ValidationException invalid input: 0.
+  // TODO: FlexibleTimeWindow.MaximumWindowInMinutes: AWS refuses in every call
+  //   that sets it with ValidationException invalid input: above 1440.
+  // TODO: FlexibleTimeWindow.MaximumWindowInMinutes: required when
+  //   FlexibleTimeWindow.Mode is FLEXIBLE, which the schema may not check.
+  // TODO: FlexibleTimeWindow.MaximumWindowInMinutes: accepted only when
+  //   FlexibleTimeWindow.Mode is FLEXIBLE.
+  /** How long after the scheduled time Scheduler may invoke the target. */
+  FlexibleTimeWindow: {
+    propertyType: "param",
+    presence: "required",
+    value: v.variant("Mode", [
+      v.object({
+        Mode: v.literal("OFF"),
+      }),
+      v.object({
+        Mode: v.literal("FLEXIBLE"),
+        /**
+         * The length of the window.
+         *
+         * Constraint: 1 to 1,440.
+         */
+        MaximumWindowInMinutes: v.pipe(v.number(), v.integer()),
+      }),
+    ]),
+  },
+  // TODO: `DELETE` removes a one-time schedule after its invocation, a `rate()`
+  //   schedule after the last invocation before EndDate, and a cron schedule with
+  //   a single invocation in its year field.
+  // TODO: A disabled schedule with `DELETE` stays after its time. So does a
+  //   schedule that had already ended when `DELETE` was set.
+  // TODO: `DELETE` waits for retries. A schedule stays while its invocation is
+  //   still being retried, and is deleted after a retry succeeds.
+  /**
+   * Whether Scheduler deletes the schedule after its last invocation.
+   *
+   * Default: `NONE`.
+   */
+  ActionAfterCompletion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ActionAfterCompletion),
+  },
+  // TODO: A schedule has one target, either templated or universal.
+  //   ListSchedules returns only its Arn.
+  // TODO: A universal target is
+  //   `arn:aws:scheduler:::aws-sdk:{service}:{apiAction}`, with the SDK service
+  //   identifier and the action in camel case. CreateSchedule checks the action,
+  //   the required and unknown parameters in Input and their types, but not that
+  //   their values are valid.
+  // TODO: A universal target cannot call an action whose name starts with any
+  //   of these: get, describe, list, poll, receive, search, scan, query, select,
+  //   read, lookup, discover, validate, batchGet, batchDescribe, batchRead,
+  //   transactGet, adminGet, adminList, testMigration, retrieve, testConnection,
+  //   translateDocument, isAuthorized, batchIsAuthorized, invokeModel,
+  //   testMapping, testParsing, testState, previewPrivacyImpact,
+  //   detectProfileObjectType, requestSenderId, checkNoPublicAccess,
+  //   checkDocumentAccess, exportAutomatedReasoningPolicyVersion, generateQuery,
+  //   countTokens, autocomplete, geocode, reverseGeocode, suggest,
+  //   calculateIsolines, calculateRouteMatrix, calculateRoutes,
+  //   optimizeWaypoints, snapToRoads, importPublicKey, forecastGeofenceEvents,
+  //   translateKeyMaterial, carrierLookup, batchLookupUserUname,
+  //   introspectOAuth2TokenWithIAM, checkIngestedDocumentAcl and
+  //   exportDictionaryEntries. Some of them, such as `invokeModel`,
+  //   `importPublicKey` and `translateDocument`, are not reads.
+  // TODO: A Lambda function can only be invoked asynchronously through a
+  //   universal target.
+  // TODO: Target.Arn: check: 1 to 1,600 characters.
+  // TODO: Target.Arn: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: a value that isn't an ARN.
+  // TODO: Target.Arn: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: the ARN of a service that has no
+  //   templated target, such as S3.
+  // TODO: Target.Arn: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: the ARN of an SQS queue or Lambda
+  //   function in another Region.
+  // TODO: Target.Arn: Scheduler doesn't check that the target exists. A
+  //   schedule with the ARN of a missing queue is created and fails when it runs.
+  // TODO: Target.Arn: The documentation says that templated targets include
+  //   EventBridge custom event buses of `eventsv2`. CreateSchedule refused the
+  //   ARN `arn:aws:eventsv2:{region}:{account}:event-bus/{name}` with `eventsv2
+  //   is not a supported service for a target.` in eu-west-1. The documentation
+  //   doesn't give the ARN form, so another form may work.
+  // TODO: Target.Arn: The templated targets are CodeBuild `StartBuild`,
+  //   CodePipeline `StartPipelineExecution`, ECS `RunTask`, EventBridge
+  //   `PutEvents`, EventBridge custom event bus (eventsv2) `PutEvents` or
+  //   `PutRawEvents`, Inspector `StartAssessmentRun`, Kinesis `PutRecord`,
+  //   Firehose `PutRecord`, Lambda `Invoke`, SageMaker AI
+  //   `StartPipelineExecution`, SNS `Publish`, SQS `SendMessage` and Step
+  //   Functions `StartExecution`.
+  // TODO: Target.RoleArn: check: 1 to 1,600 characters. Matches
+  //   `^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@\/-]+$`.
+  // TODO: Target.RoleArn: AWS refuses in every call that sets it with
+  //   ValidationException permission: the ARN of a role that Scheduler can't
+  //   assume, such as one that trusts only another service.
+  // TODO: Target.RoleArn: AWS refuses in every call that sets it with
+  //   AccessDeniedException permission: the ARN of a role of another account.
+  // TODO: Target.RoleArn: when the aws/iam/role doesn't exist, AWS refuses the
+  //   call with ValidationException permission.
+  // TODO: Target.RoleArn: CreateSchedule checks only that Scheduler can assume
+  //   the role. It accepts a role with no permission to call the target, and each
+  //   invocation then fails.
+  // TODO: Target.RoleArn: A trust policy that limits `aws:SourceArn` must name
+  //   the schedule group. A limit to the ARN of the schedule itself is refused.
+  // TODO: Target.RoleArn: A target that is encrypted with a customer managed
+  //   key, such as a KMS-encrypted SQS queue, also needs `kms:Decrypt` and
+  //   `kms:GenerateDataKey` on that key in the execution role.
+  // TODO: Target.Input: check: At least 1 character, at most 256 KB.
+  // TODO: Target.Input: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: an empty string.
+  // TODO: Target.Input: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: text that isn't JSON, for a templated
+  //   Lambda, Step Functions or EventBridge target.
+  // TODO: Target.Input: Reads return the string as sent, without reformatting
+  //   JSON. A templated SQS target accepts and delivers text that isn't JSON.
+  // TODO: Target.Input: Without Input, Scheduler sends a default event with
+  //   `source` `aws.scheduler`, `detail-type` `Scheduled Event`, the schedule ARN
+  //   in `resources` and `detail` `"{}"`.
+  // TODO: Target.Input: Scheduler replaces `<aws.scheduler.schedule-arn>`,
+  //   `<aws.scheduler.scheduled-time>`, `<aws.scheduler.execution-id>` and
+  //   `<aws.scheduler.attempt-number>` in Input. The scheduled time is in UTC,
+  //   ending in `Z`.
+  // TODO: Target.DeadLetterConfig: The execution role needs sqs:SendMessage on
+  //   the queue. Without it, the failed event doesn't reach the queue and nothing
+  //   reports the loss on the schedule.
+  // TODO: Target.DeadLetterConfig: The message body is the request that
+  //   Scheduler tried to send to the target. The attributes include `ERROR_CODE`,
+  //   `ERROR_MESSAGE`, `SCHEDULE_ARN`, `TARGET_ARN`, `SCHEDULED_TIME`,
+  //   `RETRY_ATTEMPTS` and `EXHAUSTED_RETRY_CONDITION`.
+  // TODO: Target.DeadLetterConfig: If the queue is encrypted with a KMS key,
+  //   the key policy must let `scheduler.amazonaws.com` use `kms:Decrypt` and
+  //   `kms:GenerateDataKey`.
+  // TODO: Target.DeadLetterConfig: To find lost events, watch the CloudWatch
+  //   metrics in `AWS/Scheduler`: `InvocationDroppedCount` when retries are
+  //   exhausted, and `InvocationsFailedToBeSentToDeadLetterCount` when the queue
+  //   cannot be reached.
+  // TODO: Target.DeadLetterConfig.Arn: check: 1 to 1,600 characters. Matches
+  //   `^arn:aws[a-z-]*:sqs:[a-z0-9\-]+:\d{12}:[a-zA-Z0-9\-_]+$`.
+  // TODO: Target.DeadLetterConfig.Arn: AWS refuses in every call that sets it
+  //   with ValidationException invalid input: the ARN of a FIFO queue or of a
+  //   resource that isn't an SQS queue.
+  // TODO: Target.DeadLetterConfig.Arn: AWS refuses in every call that sets it
+  //   with ValidationException invalid input: the ARN of a queue in another
+  //   Region.
+  // TODO: Target.DeadLetterConfig.Arn: when the aws/sqs/queue doesn't exist,
+  //   AWS accepts the call.
+  // TODO: Target.DeadLetterConfig.Arn: The queue can be in another AWS account.
+  // TODO: Target.RetryPolicy: A throttled universal target is retried, and
+  //   `<aws.scheduler.attempt-number>` is higher than 1 on a retry.
+  // TODO: Target.RetryPolicy: Not tested: whether retries that are still
+  //   pending use the new values after UpdateSchedule, and whether they stop
+  //   after the schedule is disabled or deleted.
+  // TODO: Target.RetryPolicy: Retries stop at whichever limit is reached first.
+  //   The event then goes to the dead-letter queue, if the schedule has one.
+  // TODO: Target.RetryPolicy.MaximumEventAgeInSeconds: check: 60 to 86,400.
+  // TODO: Target.RetryPolicy.MaximumEventAgeInSeconds: AWS refuses in every
+  //   call that sets it with ValidationException invalid input: below 60.
+  // TODO: Target.RetryPolicy.MaximumEventAgeInSeconds: AWS refuses in every
+  //   call that sets it with ValidationException invalid input: above 86400.
+  // TODO: Target.RetryPolicy.MaximumRetryAttempts: check: 0 to 185.
+  // TODO: Target.RetryPolicy.MaximumRetryAttempts: AWS refuses in every call
+  //   that sets it with ValidationException invalid input: above 185.
+  // TODO: Target.SqsParameters: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: any value for a target that isn't an SQS
+  //   queue.
+  // TODO: Target.SqsParameters: A FIFO queue target needs SqsParameters with a
+  //   MessageGroupId.
+  // TODO: Target.SqsParameters: A FIFO target must have content-based
+  //   deduplication. CreateSchedule accepts a queue without it, and every
+  //   invocation then fails.
+  // TODO: Target.SqsParameters: `SqsParameters: {}` on a standard queue is
+  //   accepted and left out of reads.
+  // TODO: Target.SqsParameters.MessageGroupId: check: 1 to 128 characters.
+  // TODO: Target.KinesisParameters: AWS refuses in every call that sets it with
+  //   ValidationException invalid input: any value for a target that isn't a
+  //   Kinesis stream.
+  // TODO: Target.KinesisParameters: A Kinesis target is accepted without
+  //   KinesisParameters.
+  // TODO: Target.KinesisParameters.PartitionKey: check: 1 to 256 characters.
+  // TODO: Target.EventBridgeParameters: An event bus target is accepted without
+  //   EventBridgeParameters.
+  // TODO: Target.EventBridgeParameters: EventBridge `PutEvents` can't deliver
+  //   to another Region.
+  // TODO: Target.EventBridgeParameters: An event bus in another account can be
+  //   the target if it is in the same Region as the schedule.
+  // TODO: Target.EventBridgeParameters.DetailType: check: 1 to 128 characters.
+  // TODO: Target.EventBridgeParameters.Source: check: 1 to 256 characters.
+  //   Matches
+  //   `^(?=[/\.\-_A-Za-z0-9]+)((?!aws\.).*)|(\$(\.[\w_-]+(\[(\d+|\*)\])*)*)$`.
+  // TODO: Target.EventBridgeParameters.Source: AWS refuses in every call that
+  //   sets it with ValidationException invalid input: a source that starts with
+  //   `aws.`.
+  // TODO: Target.EventBridgePutEventsV2Parameters.DetailType: check: 1 to 128
+  //   characters.
+  // TODO: Target.EventBridgePutEventsV2Parameters.Source: check: 1 to 256
+  //   characters.
+  // TODO: Target.EventBridgePutRawEventsParameters.Metadata: check: At most 100
+  //   entries. Keys have 1 to 128 characters without `/`.
+  // TODO: Target.SageMakerPipelineParameters: A SageMaker pipeline target needs
+  //   SageMakerPipelineParameters.
+  // TODO: Target.SageMakerPipelineParameters: `SageMakerPipelineParameters: {}`
+  //   is accepted and reads back with an empty PipelineParameterList.
+  // TODO: Target.SageMakerPipelineParameters.PipelineParameterList: check: At
+  //   most 200 entries.
+  // TODO: Target.SageMakerPipelineParameters.PipelineParameterList[].Name:
+  //   check: 1 to 256 characters. Matches `^[A-Za-z0-9\-_]*$`.
+  // TODO: Target.SageMakerPipelineParameters.PipelineParameterList[].Value:
+  //   check: 1 to 1,024 characters.
+  // TODO: Target.EcsParameters: An ECS cluster target needs EcsParameters.
+  // TODO: Target.EcsParameters: Scheduler doesn't check the ECS values against
+  //   ECS. It accepts a missing cluster and task definition, and empty lists,
+  //   which reads return as sent.
+  // TODO: Target.EcsParameters: Tags is a list of maps, and Scheduler stores
+  //   `[{"env":"test"}]`, `[{"Key":"env","Value":"test"}]` and
+  //   `[{"key":"env","value":"test"}]` as sent. Which form ECS reads when the
+  //   task starts is not known, so the declared members `key` and `value` are an
+  //   assumption.
+  // TODO: Target.EcsParameters.TaskDefinitionArn: check: 1 to 1,600 characters.
+  // TODO: Target.EcsParameters.TaskCount: check: 1 to 10.
+  // TODO: Target.EcsParameters.TaskCount: AWS refuses in every call that sets
+  //   it with ValidationException invalid input: 0.
+  // TODO: Target.EcsParameters.TaskCount: AWS refuses in every call that sets
+  //   it with ValidationException invalid input: above 10.
+  // TODO: Target.EcsParameters.LaunchType: Scheduler accepts LaunchType
+  //   together with CapacityProviderStrategy.
+  // TODO: Target.EcsParameters.NetworkConfiguration: required when
+  //   Target.EcsParameters.LaunchType is FARGATE, which the schema may not check.
+  // TODO:
+  //   Target.EcsParameters.NetworkConfiguration.awsvpcConfiguration.Subnets:
+  //   check: 1 to 16 entries.
+  // TODO:
+  //   Target.EcsParameters.NetworkConfiguration.awsvpcConfiguration.SecurityGroups:
+  //   check: 1 to 5 entries.
+  // TODO: Target.EcsParameters.PlatformVersion: check: 1 to 64 characters.
+  // TODO: Target.EcsParameters.Group: check: 1 to 255 characters.
+  // TODO: Target.EcsParameters.CapacityProviderStrategy: check: At most 6
+  //   entries.
+  // TODO: Target.EcsParameters.CapacityProviderStrategy[].capacityProvider:
+  //   check: 1 to 255 characters.
+  // TODO: Target.EcsParameters.CapacityProviderStrategy[].weight: check: 0 to
+  //   1,000.
+  // TODO: Target.EcsParameters.CapacityProviderStrategy[].base: check: 0 to
+  //   100,000.
+  // TODO: Target.EcsParameters.PlacementConstraints: check: At most 10 entries.
+  // TODO: Target.EcsParameters.PlacementConstraints[].expression: check: At
+  //   most 2,000 characters.
+  // TODO: Target.EcsParameters.PlacementStrategy: check: At most 5 entries.
+  // TODO: Target.EcsParameters.PlacementStrategy[].field: check: At most 255
+  //   characters.
+  // TODO: Target.EcsParameters.ReferenceId: check: At most 1,024 characters.
+  // TODO: Target.EcsParameters.Tags: check: At most 50 entries.
+  /** The one operation that the schedule calls, with its role, input, retries and dead-letter queue. */
+  Target: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * The ARN of the resource that a templated target calls, or `arn:aws:scheduler:::aws-sdk:{service}:{apiAction}` for a universal target.
+       *
+       * Constraint: 1 to 1,600 characters.
+       */
+      Arn: v.string(),
+      /**
+       * The ARN of the IAM role that Scheduler assumes to call the target.
+       *
+       * Constraint: 1 to 1,600 characters. Matches `^arn:aws[a-z-]*:iam::\d{12}:role\/[\w+=,.@\/-]+$`.
+       */
+      RoleArn: v.string(),
+      /**
+       * The text or JSON that Scheduler sends to the target. For a universal target, the parameters of the API call.
+       *
+       * Constraint: At least 1 character, at most 256 KB.
+       *
+       * Default: the read leaves it out.
+       */
+      Input: v.optional(v.string()),
+      /**
+       * The SQS queue that receives an event that Scheduler couldn't deliver.
+       *
+       * Default: the read leaves it out.
+       */
+      DeadLetterConfig: v.optional(
+        v.object({
+          /**
+           * The ARN of a standard SQS queue in the schedule's Region.
+           *
+           * Constraint: 1 to 1,600 characters. Matches `^arn:aws[a-z-]*:sqs:[a-z0-9\-]+:\d{12}:[a-zA-Z0-9\-_]+$`.
+           */
+          Arn: v.string(),
+        }),
+      ),
+      /**
+       * How long and how often Scheduler retries a failed invocation.
+       *
+       * Default: chosen by the provider.
+       */
+      RetryPolicy: v.optional(
+        v.object({
+          /**
+           * How long Scheduler keeps retrying.
+           *
+           * Constraint: 60 to 86,400.
+           *
+           * Default: `86400`.
+           */
+          MaximumEventAgeInSeconds: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The most retries of one invocation.
+           *
+           * Constraint: 0 to 185.
+           *
+           * Default: `185`.
+           */
+          MaximumRetryAttempts: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /**
+       * Settings of a templated SQS `SendMessage` target.
+       *
+       * Default: the read leaves it out.
+       */
+      SqsParameters: v.optional(
+        v.object({
+          /**
+           * The message group of a FIFO queue.
+           *
+           * Constraint: 1 to 128 characters.
+           */
+          MessageGroupId: v.optional(v.string()),
+        }),
+      ),
+      /** Settings of a templated Kinesis `PutRecord` target. */
+      KinesisParameters: v.optional(
+        v.object({
+          /**
+           * The partition key of the record.
+           *
+           * Constraint: 1 to 256 characters.
+           */
+          PartitionKey: v.string(),
+        }),
+      ),
+      /** Settings of a templated EventBridge `PutEvents` target. */
+      EventBridgeParameters: v.optional(
+        v.object({
+          /**
+           * The detail-type of the event.
+           *
+           * Constraint: 1 to 128 characters.
+           */
+          DetailType: v.string(),
+          /**
+           * The source of the event.
+           *
+           * Constraint: 1 to 256 characters. Matches `^(?=[/\.\-_A-Za-z0-9]+)((?!aws\.).*)|(\$(\.[\w_-]+(\[(\d+|\*)\])*)*)$`.
+           */
+          Source: v.string(),
+        }),
+      ),
+      /** Settings of a templated `PutEvents` target of an EventBridge custom event bus (eventsv2). */
+      EventBridgePutEventsV2Parameters: v.optional(
+        v.object({
+          /**
+           * The detail-type of the event.
+           *
+           * Constraint: 1 to 128 characters.
+           */
+          DetailType: v.string(),
+          /**
+           * The source of the event.
+           *
+           * Constraint: 1 to 256 characters.
+           */
+          Source: v.string(),
+        }),
+      ),
+      /** Settings of a templated `PutRawEvents` target of an EventBridge custom event bus (eventsv2). */
+      EventBridgePutRawEventsParameters: v.optional(
+        v.object({
+          /**
+           * Metadata of the events.
+           *
+           * Constraint: At most 100 entries. Keys have 1 to 128 characters without `/`.
+           */
+          Metadata: v.optional(v.record(v.string(), v.string())),
+        }),
+      ),
+      /** Settings of a templated SageMaker `StartPipelineExecution` target. */
+      SageMakerPipelineParameters: v.optional(
+        v.object({
+          /**
+           * The parameters of the pipeline execution.
+           *
+           * Constraint: At most 200 entries.
+           */
+          PipelineParameterList: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 256 characters. Matches `^[A-Za-z0-9\-_]*$`. */
+                Name: v.string(),
+                /** Constraint: 1 to 1,024 characters. */
+                Value: v.string(),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** Settings of a templated ECS `RunTask` target. */
+      EcsParameters: v.optional(
+        v.object({
+          /**
+           * The task definition to run.
+           *
+           * Constraint: 1 to 1,600 characters.
+           */
+          TaskDefinitionArn: v.string(),
+          /**
+           * How many tasks to run.
+           *
+           * Constraint: 1 to 10.
+           *
+           * Default: the read leaves it out.
+           */
+          TaskCount: v.optional(v.pipe(v.number(), v.integer())),
+          LaunchType: v.optional(
+            v.picklist(values["Target.EcsParameters.LaunchType"]),
+          ),
+          NetworkConfiguration: v.optional(
+            v.object({
+              awsvpcConfiguration: v.optional(
+                v.object({
+                  /** Constraint: 1 to 16 entries. */
+                  Subnets: v.array(v.string()),
+                  /** Constraint: 1 to 5 entries. */
+                  SecurityGroups: v.optional(v.array(v.string())),
+                  AssignPublicIp: v.optional(
+                    v.picklist(
+                      values[
+                        "Target.EcsParameters.NetworkConfiguration.awsvpcConfiguration.AssignPublicIp"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+          /** Constraint: 1 to 64 characters. */
+          PlatformVersion: v.optional(v.string()),
+          /** Constraint: 1 to 255 characters. */
+          Group: v.optional(v.string()),
+          /** Constraint: At most 6 entries. */
+          CapacityProviderStrategy: v.optional(
+            v.array(
+              v.object({
+                /** Constraint: 1 to 255 characters. */
+                capacityProvider: v.string(),
+                /**
+                 * Constraint: 0 to 1,000.
+                 *
+                 * Default: `0`.
+                 */
+                weight: v.optional(v.pipe(v.number(), v.integer())),
+                /**
+                 * Constraint: 0 to 100,000.
+                 *
+                 * Default: `0`.
+                 */
+                base: v.optional(v.pipe(v.number(), v.integer())),
+              }),
+            ),
+          ),
+          EnableECSManagedTags: v.optional(v.boolean()),
+          EnableExecuteCommand: v.optional(v.boolean()),
+          /** Constraint: At most 10 entries. */
+          PlacementConstraints: v.optional(
+            v.array(
+              v.object({
+                type: v.optional(
+                  v.picklist(
+                    values["Target.EcsParameters.PlacementConstraints[].type"],
+                  ),
+                ),
+                /** Constraint: At most 2,000 characters. */
+                expression: v.optional(v.string()),
+              }),
+            ),
+          ),
+          /** Constraint: At most 5 entries. */
+          PlacementStrategy: v.optional(
+            v.array(
+              v.object({
+                type: v.optional(
+                  v.picklist(
+                    values["Target.EcsParameters.PlacementStrategy[].type"],
+                  ),
+                ),
+                /** Constraint: At most 255 characters. */
+                field: v.optional(v.string()),
+              }),
+            ),
+          ),
+          PropagateTags: v.optional(
+            v.picklist(values["Target.EcsParameters.PropagateTags"]),
+          ),
+          /** Constraint: At most 1,024 characters. */
+          ReferenceId: v.optional(v.string()),
+          /**
+           * Tags of the task. The API type is a list of string maps with any keys, and Scheduler stores them as sent. The members `key` and `value` are an assumption.
+           *
+           * Constraint: At most 50 entries.
+           */
+          Tags: v.optional(
+            v.array(
+              v.object({
+                key: v.optional(v.string()),
+                value: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: CreationDate is not immutable, though the blueprint says that only a
+  //   replace changes it, as the check after an update counts an equal Date as
+  //   changed.
+  // TODO: UpdateSchedule keeps it.
+  /** When the schedule was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** When the schedule was last changed. */
+  LastModificationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: EventBridgeSchedulerScheduleCreateParams,
+): CreateScheduleInput => ({
+  Name: params.Name,
+  GroupName: params.GroupName,
+  ScheduleExpression: params.ScheduleExpression,
+  StartDate: params.StartDate,
+  EndDate: params.EndDate,
+  Description: params.Description,
+  ScheduleExpressionTimezone: params.ScheduleExpressionTimezone,
+  State: params.State,
+  KmsKeyArn: params.KmsKeyArn,
+  Target: params.Target,
+  FlexibleTimeWindow: params.FlexibleTimeWindow,
+  ActionAfterCompletion: params.ActionAfterCompletion,
+});
+
+const updateRequest = (
+  key: EventBridgeSchedulerScheduleKey,
+  params: EventBridgeSchedulerScheduleUpdateParams,
+): UpdateScheduleInput => ({
+  Name: key.Name,
+  GroupName: key.GroupName,
+  ScheduleExpression: params.ScheduleExpression,
+  StartDate: params.StartDate,
+  EndDate: params.EndDate,
+  Description: params.Description,
+  ScheduleExpressionTimezone: params.ScheduleExpressionTimezone,
+  State: params.State,
+  KmsKeyArn: params.KmsKeyArn,
+  Target: params.Target,
+  FlexibleTimeWindow: params.FlexibleTimeWindow,
+  ActionAfterCompletion: params.ActionAfterCompletion,
+});
+
+const keyRequest = (key: EventBridgeSchedulerScheduleKey) => ({
+  Name: key.Name,
+  GroupName: key.GroupName,
+});
+
+const readParams = (output: GetScheduleOutput) => ({
+  Arn: output.Arn,
+  ScheduleExpression: output.ScheduleExpression,
+  ScheduleExpressionTimezone: output.ScheduleExpressionTimezone,
+  StartDate: output.StartDate,
+  EndDate: output.EndDate,
+  Description: output.Description,
+  State: output.State,
+  KmsKeyArn: output.KmsKeyArn,
+  FlexibleTimeWindow: output.FlexibleTimeWindow,
+  ActionAfterCompletion: output.ActionAfterCompletion,
+  Target: output.Target,
+  CreationDate: output.CreationDate,
+  LastModificationDate: output.LastModificationDate,
+});
+
+/**
+ * A schedule that calls one target at a time, at a rate or on a cron
+ * expression, with an execution role, retries and a dead-letter queue.
+ *
+ * Follows the blueprint `aws/scheduler/schedule` at version 1.0.0.
+ */
+export const EventBridgeSchedulerSchedule = eventBridgeSchedulerSchedule
+  .defineSchema(eventBridgeSchedulerScheduleItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException already exists.
+    // TODO: Concurrent creates of one name: one succeeds, and the others are
+    //   refused with ConflictException.
+    // TODO: the request of CreateSchedule leaves out ClientToken, which no
+    //   field maps. A token that the documentation says makes the request
+    //   idempotent. The tests saw no such effect.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const eventBridgeScheduler = eventBridgeSchedulerClient();
+      try {
+        await eventBridgeScheduler.createSchedule(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetScheduleOutput | undefined;
+      const eventBridgeScheduler = eventBridgeSchedulerClient();
+      try {
+        output = await eventBridgeScheduler.getSchedule(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridgeScheduler.getSchedule);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "EventBridgeSchedulerSchedule was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A concurrent update can be refused with ConflictException `Schedule
+    //   {name} was modified concurrently.` Retry it. The stored schedule equals
+    //   one whole request.
+    // TODO: the request of UpdateSchedule leaves out ClientToken, which no
+    //   field maps. A token that the documentation says makes the request
+    //   idempotent. The tests saw no such effect.
+    update: async (key, _patch, params) => {
+      const eventBridgeScheduler = eventBridgeSchedulerClient();
+      try {
+        await eventBridgeScheduler.updateSchedule(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteSchedule leaves out ClientToken, which no
+    //   field maps. A token that the documentation says makes the request
+    //   idempotent. The tests saw no such effect.
+    delete: async (key) => {
+      const eventBridgeScheduler = eventBridgeSchedulerClient();
+      try {
+        await eventBridgeScheduler.deleteSchedule(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, eventBridgeScheduler.deleteSchedule);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EventBridgeSchedulerScheduleInstance = InstanceType<
+  typeof EventBridgeSchedulerSchedule
+>;
