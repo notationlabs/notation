@@ -52,7 +52,7 @@ const lambdaRolePolicyAttachmentSchema =
  * role was deleted, so deploy attaches it again. Delete succeeds when the
  * policy is already detached or the role is gone.
  *
- * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.0.0.
+ * Follows the blueprint `aws/iam/role-policy-attachment` at version 2.2.1.
  */
 export const LambdaRolePolicyAttachment = lambdaRolePolicyAttachmentSchema
   .defineOperations({

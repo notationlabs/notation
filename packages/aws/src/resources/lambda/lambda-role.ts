@@ -80,7 +80,14 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
   Description: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.maxLength(1000),
+      v.regex(
+        /^[\t\n\r\u0020-\u007E\u00A1-\u00FF]*$/,
+        "Expected only tabs, line breaks and the printable characters up to U+00FF",
+      ),
+    ),
     default: "",
   },
   /**
@@ -90,14 +97,26 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
   MaxSessionDuration: {
     propertyType: "param",
     presence: "optional",
-    value: v.number(),
+    value: v.pipe(v.number(), v.integer(), v.minValue(3600), v.maxValue(43200)),
     default: 3600,
   },
+  /**
+   * Defaults to "/", the path IAM gives a role created without one, so adding
+   * or removing "/" in config doesn't replace the role.
+   */
   Path: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.maxLength(512),
+      v.regex(
+        /^\/(?:[A-Za-z0-9/+,.=@_-]*\/)?$/,
+        "Expected a path that starts and ends with / and has only letters, digits and / + , . = @ _ -",
+      ),
+    ),
     immutable: true,
+    default: "/",
   },
   /**
    * The ARN of the role's permissions boundary. `null`, or no value, means
@@ -107,7 +126,16 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
   PermissionsBoundary: {
     propertyType: "param",
     presence: "optional",
-    value: v.nullable(v.string()),
+    value: v.nullable(
+      v.pipe(
+        v.string(),
+        v.maxLength(2048),
+        v.regex(
+          /^arn:[^:]+:iam::[^:]+:policy\//,
+          "Expected the ARN of a managed policy",
+        ),
+      ),
+    ),
     default: null,
   },
   RoleId: {
@@ -131,7 +159,7 @@ const lambdaIamRoleSchema = lambdaIamRole.defineSchema({
  * sets its trust policy to let Lambda assume it. Delete succeeds when the
  * role is already gone.
  *
- * Follows the blueprint `aws/iam/role` at version 1.2.0.
+ * Follows the blueprint `aws/iam/role` at version 1.5.1.
  */
 export const LambdaIamRole = lambdaIamRoleSchema.defineOperations({
   create: async (params) => {

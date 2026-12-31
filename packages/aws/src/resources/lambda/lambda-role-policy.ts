@@ -49,13 +49,29 @@ const principalValue = v.union([
 
 const conditionValue = v.union([v.string(), v.number(), v.boolean()]);
 
-// Accepts the IAM policy grammar, since a read returns whatever document IAM
-// holds, including one edited outside Notation.
-const policyStatementValue = v.intersect([
+const hasAcceptedCharacters = (value: unknown) =>
+  !/[^\u0000-\u00FF]/.test(JSON.stringify(value));
+const charactersMessage = "Expected only characters up to U+00FF";
+
+// Accepts the IAM policy grammar, except what IAM refuses in a role's inline
+// policy, since a read returns whatever document IAM holds, including one
+// edited outside Notation.
+const policyStatementGrammar = v.intersect([
   v.object({
-    Sid: v.optional(v.string()),
+    Sid: v.optional(
+      v.pipe(
+        v.string(),
+        v.regex(/^[0-9A-Za-z]*$/, "Expected only letters and digits"),
+      ),
+    ),
     Effect: v.picklist(["Allow", "Deny"]),
-    Principal: v.optional(principalValue),
+    // A check rather than `v.never()`, which would change the param's type.
+    Principal: v.optional(
+      v.pipe(
+        principalValue,
+        v.check(() => false, "A role's inline policy can't have a Principal"),
+      ),
+    ),
     NotPrincipal: v.optional(principalValue),
     Condition: v.optional(
       v.record(
@@ -77,11 +93,36 @@ const policyStatementValue = v.intersect([
   ]),
 ]);
 
-const policyDocumentValue = v.object({
-  Version: v.optional(v.picklist(["2012-10-17", "2008-10-17"])),
-  Id: v.optional(v.string()),
-  Statement: v.array(policyStatementValue),
-});
+// Checks the characters of each statement, not of the whole document, so that
+// an output that isn't known at plan hides only the issues of its statement.
+const policyStatementValue = v.pipe(
+  policyStatementGrammar,
+  v.check((statement) => hasAcceptedCharacters(statement), charactersMessage),
+);
+
+/**
+ * The limit on the total size of a role's inline policies. IAM doesn't count
+ * white space.
+ */
+const MAX_POLICY_LENGTH = 10_240;
+
+const policyDocumentValue = v.pipe(
+  v.object({
+    Version: v.optional(v.picklist(["2012-10-17", "2008-10-17"])),
+    Id: v.optional(
+      v.pipe(
+        v.string(),
+        v.check((id) => hasAcceptedCharacters(id), charactersMessage),
+      ),
+    ),
+    Statement: v.array(policyStatementValue),
+  }),
+  v.check(
+    (document) =>
+      JSON.stringify(document).replace(/\s/g, "").length <= MAX_POLICY_LENGTH,
+    `Expected a document of at most ${MAX_POLICY_LENGTH} characters, white space aside`,
+  ),
+);
 
 const lambdaRolePolicy = resource<LambdaRolePolicySchema>({
   type: "aws/lambda/LambdaRolePolicy",
@@ -99,7 +140,13 @@ const lambdaRolePolicySchema = lambdaRolePolicy.defineSchema({
   PolicyName: {
     propertyType: "param",
     presence: "required",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^[A-Za-z0-9_+=,.@-]{1,128}$/,
+        "Expected 1 to 128 letters, digits and _ + = , . @ -",
+      ),
+    ),
     secondaryKey: true,
   },
   PolicyDocument: {
@@ -120,7 +167,7 @@ const lambdaRolePolicySchema = lambdaRolePolicy.defineSchema({
  * The inline policy of a Lambda function's execution role. Delete succeeds
  * when the policy or its role is already gone.
  *
- * Follows the blueprint `aws/iam/role-policy` at version 2.0.0.
+ * Follows the blueprint `aws/iam/role-policy` at version 2.2.1.
  */
 export const LambdaRolePolicy = lambdaRolePolicySchema
   .defineOperations({
