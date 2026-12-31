@@ -6,7 +6,6 @@ import type {
   DeleteAuthorizerInput,
   GetAuthorizerOutput,
 } from "@notation/blueprints-aws-apigatewayv2";
-import { values } from "@notation/blueprints-aws-apigatewayv2/authorizer";
 import { AwsSchema } from "src/resources/utils/types";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import {
@@ -17,12 +16,12 @@ import { findOnlyInPages } from "src/resources/utils/paginate";
 import { listInApi } from "./list";
 import { Api, type ApiInstance } from "./api";
 
-// A JWT authorizer needs an identity source.
+// A JWT authorizer needs an identity source and a JWT configuration.
 type AuthorizerParams = Pick<
   CreateAuthorizerInput,
-  "ApiId" | "AuthorizerType" | "JwtConfiguration" | "Name"
+  "ApiId" | "AuthorizerType" | "Name"
 > &
-  Required<Pick<CreateAuthorizerInput, "IdentitySource">>;
+  Required<Pick<CreateAuthorizerInput, "IdentitySource" | "JwtConfiguration">>;
 
 type AuthorizerSdkSchema = AwsSchema<{
   Key: DeleteAuthorizerInput;
@@ -45,8 +44,19 @@ const authorizer = resource<AuthorizerSdkSchema>({
 });
 
 const jwtConfiguration = v.object({
-  Audience: v.optional(v.array(v.string())),
-  Issuer: v.optional(v.string()),
+  Audience: v.pipe(
+    v.array(v.pipe(v.string(), v.nonEmpty())),
+    v.minLength(1),
+    v.maxLength(50),
+    v.check(
+      (audiences) => new Set(audiences).size === audiences.length,
+      "Expected each audience once",
+    ),
+  ),
+  Issuer: v.pipe(
+    v.string(),
+    v.regex(/^https:\/\//i, "Expected an https:// URL"),
+  ),
 });
 
 const apiSchema = authorizer.defineSchema({
@@ -66,17 +76,39 @@ const apiSchema = authorizer.defineSchema({
   Name: {
     propertyType: "param",
     presence: "required",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^[A-Za-z0-9._-]{1,1024}$/,
+        "Expected 1 to 1024 letters, digits and . _ -",
+      ),
+    ),
   },
+  /**
+   * AWS refuses a `REQUEST` authorizer without the URI of its function, which
+   * this resource doesn't set.
+   */
   AuthorizerType: {
     propertyType: "param",
     presence: "required",
-    value: v.picklist(values.AuthorizerType),
+    value: v.literal("JWT"),
   },
+  /** Where a request has its token. */
   IdentitySource: {
     presence: "required",
     propertyType: "param",
-    value: v.array(v.string()),
+    value: v.pipe(
+      v.array(
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^\$request\.(?:header|querystring)\../,
+            "Expected $request.header.<name> or $request.querystring.<name>",
+          ),
+        ),
+      ),
+      v.length(1, "Expected one identity source"),
+    ),
   },
   /**
    * The create reads the issuer's `/.well-known/openid-configuration`, and
@@ -84,17 +116,17 @@ const apiSchema = authorizer.defineSchema({
    */
   JwtConfiguration: {
     propertyType: "param",
-    presence: "optional",
+    presence: "required",
     value: jwtConfiguration,
   },
 } as const);
 
 /**
- * An authorizer of an API Gateway API, which the API's routes name to
+ * A JWT authorizer of an API Gateway API, which the API's routes name to
  * authorize their requests. Delete succeeds when the authorizer or its API is
  * already gone. AWS refuses to delete an authorizer that a route uses.
  *
- * Follows the blueprint `aws/apigatewayv2/authorizer` at version 2.1.0.
+ * Follows the blueprint `aws/apigatewayv2/authorizer` at version 2.3.1.
  */
 export const RouteAuth = apiSchema
   .defineOperations({
