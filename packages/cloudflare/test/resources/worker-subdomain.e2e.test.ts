@@ -1,5 +1,15 @@
 import { expect, it } from "vitest";
-import { api, describeE2e, poll, useProject, versionIds } from "../../e2e";
+import { WorkerSubdomain } from "src/resources/workers/worker-subdomain";
+import { testLifecycle } from "../../../core/test/resource-lifecycle";
+import {
+  api,
+  describeE2e,
+  poll,
+  runPrefix,
+  useProject,
+  versionIds,
+} from "../e2e";
+import { example } from "./worker-subdomain.example";
 
 // Long enough that deploy cuts the generated name to the 54 character limit.
 const longId = "subdomainworkerwithanidlongerthanthenamelimit";
@@ -17,8 +27,11 @@ const workerModule = (id: string, url: boolean) => `
 `;
 
 describeE2e("WorkerSubdomain", () => {
-  const project = useProject();
+  // The shared test deploys to the stage "e2e".
+  const project = useProject({ stage: "cli" });
   const names: Record<string, string> = {};
+
+  testLifecycle(WorkerSubdomain, runPrefix, example);
 
   it("serves a Worker whose generated name has 54 characters on workers.dev", async () => {
     project.write("runtime/long.ts", workerModule(longId, true));
