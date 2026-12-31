@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/ai-gateway/model-alias",
+  "level": "standard",
+  "deletes": false,
+  "newKeyEvidence": "On 2026-12-31, createModelAlias refused a second alias with the same name on the same gateway, both with the same models and with other models, with the message \"A model alias with this name already exists\".",
+  "fields": {
+    "gateway_id": {
+      "external": true
+    },
+    "name": {
+      "name": "AliasName",
+      "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+    },
+    "routing": {
+      "default": null
+    }
+  }
+}
