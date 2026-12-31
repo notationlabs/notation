@@ -254,7 +254,7 @@ const keyOf = (params: SecretsStoreSecretKey): SecretsStoreSecretKey => ({
  * so a secret recreated outside notation shows as a changed `SecretId`, and
  * a deleted one as drift, which the next deploy creates again.
  *
- * Follows the blueprint `cloudflare/secrets-store/secret` at version 1.4.0.
+ * Follows the blueprint `cloudflare/secrets-store/secret` at version 1.7.0.
  */
 export const SecretsStoreSecret = secretsStoreSecretSchema
   .defineOperations({
