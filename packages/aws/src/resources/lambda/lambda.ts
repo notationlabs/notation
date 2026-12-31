@@ -108,6 +108,15 @@ const lambdaFunction = resource<LambdaFunctionSchema>({
   deletes: false,
 });
 
+// Counts a character outside the BMP, such as an emoji, once.
+const textUpTo256 = v.pipe(
+  v.string(),
+  v.regex(/^.{0,256}$/su, "Expected at most 256 characters"),
+);
+
+const wholeNumber = (min: number, max: number) =>
+  v.pipe(v.number(), v.integer(), v.minValue(min), v.maxValue(max));
+
 const lambdaFunctionSchema = lambdaFunction.defineSchema({
   FunctionName: {
     propertyType: "param",
@@ -120,7 +129,10 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Architectures: {
     propertyType: "param",
     presence: "optional",
-    value: v.array(v.picklist(values.Architectures)),
+    value: v.pipe(
+      v.array(v.picklist(values.Architectures)),
+      v.length(1, "Expected one architecture"),
+    ),
   },
   CodeFilePath: {
     propertyType: "param",
@@ -146,19 +158,30 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Description: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: textUpTo256,
   },
   EphemeralStorage: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({ Size: v.number() }),
+    value: v.object({ Size: wholeNumber(512, 10_240) }),
   },
   Environment: {
     propertyType: "param",
     presence: "optional",
     sensitive: { path: ["Variables", "*"] },
     value: v.object({
-      Variables: v.optional(v.record(v.string(), v.string())),
+      Variables: v.optional(
+        v.record(
+          v.pipe(
+            v.string(),
+            v.regex(
+              /^[a-zA-Z][a-zA-Z0-9_]+$/,
+              "Expected a letter followed by one or more letters, digits or underscores",
+            ),
+          ),
+          v.string(),
+        ),
+      ),
     }),
     collect: mergeContributions,
   },
@@ -195,26 +218,42 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Layers: {
     propertyType: "param",
     presence: "optional",
-    value: v.array(v.string()),
+    value: v.pipe(
+      v.array(v.string()),
+      v.maxLength(5, "Expected at most 5 layers"),
+      v.check(
+        (layers) =>
+          new Set(layers.map((arn) => arn.replace(/:\d+$/, ""))).size ===
+          layers.length,
+        "Expected at most one version of each layer",
+      ),
+    ),
   },
   LoggingConfig: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({
-      LogFormat: v.optional(v.picklist(values["LoggingConfig.LogFormat"])),
-      ApplicationLogLevel: v.optional(
-        v.picklist(values["LoggingConfig.ApplicationLogLevel"]),
+    value: v.pipe(
+      v.object({
+        LogFormat: v.optional(v.picklist(values["LoggingConfig.LogFormat"])),
+        ApplicationLogLevel: v.optional(
+          v.picklist(values["LoggingConfig.ApplicationLogLevel"]),
+        ),
+        SystemLogLevel: v.optional(
+          v.picklist(values["LoggingConfig.SystemLogLevel"]),
+        ),
+        LogGroup: v.optional(v.string()),
+      }),
+      v.check(
+        ({ LogFormat, ApplicationLogLevel, SystemLogLevel }) =>
+          LogFormat === "JSON" || (!ApplicationLogLevel && !SystemLogLevel),
+        'Expected LogFormat "JSON" with a log level',
       ),
-      SystemLogLevel: v.optional(
-        v.picklist(values["LoggingConfig.SystemLogLevel"]),
-      ),
-      LogGroup: v.optional(v.string()),
-    }),
+    ),
   },
   MemorySize: {
     propertyType: "param",
     presence: "optional",
-    value: v.number(),
+    value: wholeNumber(128, 10_240),
   },
   PackageType: {
     propertyType: "param",
@@ -269,12 +308,24 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   Tags: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: v.pipe(
+      v.record(
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^(?!aws:).{1,128}$/isu,
+            "Expected a tag key of 1 to 128 characters that doesn't start with aws:",
+          ),
+        ),
+        textUpTo256,
+      ),
+      v.maxEntries(50, "Expected at most 50 tags"),
+    ),
   },
   Timeout: {
     propertyType: "param",
     presence: "optional",
-    value: v.number(),
+    value: wholeNumber(1, 1_800),
   },
   TracingConfig: {
     propertyType: "param",
@@ -286,11 +337,18 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
   VpcConfig: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({
-      SubnetIds: v.optional(v.array(v.string())),
-      SecurityGroupIds: v.optional(v.array(v.string())),
-      Ipv6AllowedForDualStack: v.optional(v.boolean()),
-    }),
+    value: v.pipe(
+      v.object({
+        SubnetIds: v.optional(v.array(v.string())),
+        SecurityGroupIds: v.optional(v.array(v.string())),
+        Ipv6AllowedForDualStack: v.optional(v.boolean()),
+      }),
+      v.check(
+        ({ SubnetIds, SecurityGroupIds }) =>
+          Boolean(SubnetIds?.length) === Boolean(SecurityGroupIds?.length),
+        "Expected both SubnetIds and SecurityGroupIds, or neither",
+      ),
+    ),
   },
 } as const);
 
@@ -300,13 +358,13 @@ const lambdaFunctionSchema = lambdaFunction.defineSchema({
  * update is in progress, so a deploy finishes when invocations run the new
  * code and configuration. Delete succeeds when the function is already gone.
  *
- * Follows the blueprint `aws/lambda/function` at version 2.1.0.
+ * Follows the blueprint `aws/lambda/function` at version 2.6.0.
  */
 export const LambdaFunction = lambdaFunctionSchema
   .defineOperations({
     // A role created just before can't be assumed for some seconds, and a
     // VPC is refused until the role's ec2:CreateNetworkInterface applies, which
-    // the function blueprint at 2.1.0 records as about 8 to 17 seconds. So the
+    // the function blueprint at 2.6.0 records as about 8 to 17 seconds. So the
     // create waits for IAM rather than fail. Read waits for the new function
     // to leave Pending.
     create: async (params) => {
@@ -375,11 +433,28 @@ export const LambdaFunction = lambdaFunctionSchema
         ImageConfig: Configuration.ImageConfigResponse?.ImageConfig,
         KMSKeyArn: Configuration.KMSKeyArn,
         Layers: Configuration.Layers?.map((layer) => layer.Arn),
-        LoggingConfig: Configuration.LoggingConfig,
+        LoggingConfig: withoutUnsetDefaults(
+          Configuration.LoggingConfig,
+          params?.LoggingConfig,
+          {
+            LogFormat: "Text",
+            ApplicationLogLevel: "INFO",
+            SystemLogLevel: "INFO",
+            LogGroup: `/aws/lambda/${Configuration.FunctionName}`,
+          },
+        ),
         SigningJobArn: Configuration.SigningJobArn,
         SigningProfileVersionArn: Configuration.SigningProfileVersionArn,
-        SnapStart: { ApplyOn: SnapStart.ApplyOn },
-        TracingConfig: Configuration.TracingConfig,
+        SnapStart: withoutUnsetDefaults(
+          { ApplyOn: SnapStart.ApplyOn },
+          params?.SnapStart,
+          { ApplyOn: "None" },
+        ),
+        TracingConfig: withoutUnsetDefaults(
+          Configuration.TracingConfig,
+          params?.TracingConfig,
+          { Mode: "PassThrough" },
+        ),
         VpcConfig: readVpcConfig(VpcConfig, params?.VpcConfig),
         Tags,
         CodeSigningConfigArn: codeSigningConfigArn,
@@ -462,7 +537,17 @@ export const LambdaFunction = lambdaFunctionSchema
     },
   })
   .requireDependencies<LambdaDependencies>()
-  .deriveParams(({ deps }) => {
+  .deriveParams(({ config, deps }) => {
+    if (!config.Runtime || !config.Handler) {
+      throw new Error(
+        "A Lambda function whose code is a zip archive needs a Runtime and a Handler.",
+      );
+    }
+    if (config.ImageConfig) {
+      throw new Error(
+        "Lambda accepts ImageConfig only for a container image, and LambdaFunction deploys a zip archive. Remove ImageConfig.",
+      );
+    }
     const code: Pick<BundleLike, "outputRef"> = deps.zipFile;
     return {
       PackageType: "Zip",
@@ -487,7 +572,7 @@ function assertSettled(configuration: GetFunctionOutput["Configuration"]) {
     );
   }
   // An idle function becomes `Inactive` when Lambda reclaims its resources.
-  // The function blueprint at 2.1.0 records that only `Pending` blocks
+  // The function blueprint at 2.6.0 records that only `Pending` blocks
   // UpdateFunctionConfiguration and UpdateFunctionCode, and that an update
   // restores an `Inactive` function, so it counts as settled.
   if (State !== "Active" && State !== "Inactive") {
@@ -539,6 +624,69 @@ const CONFIGURATION_PARAMS = [
   keyof LambdaFunctionParams)[];
 
 /**
+ * The request that returns each param to the state of a function that never
+ * had it, as the function blueprint at 2.6.0 records. Lambda leaves a param
+ * as it is when the request leaves it out. `Role`, `Runtime` and `Handler`
+ * aren't here, because a zip function always has them, and neither is
+ * `ImageConfig`, because Lambda refuses any value of it for a zip function.
+ */
+const CLEAR_REQUESTS = {
+  Description: "",
+  Timeout: 3,
+  MemorySize: 128,
+  VpcConfig: { SubnetIds: [], SecurityGroupIds: [] },
+  Environment: { Variables: {} },
+  DeadLetterConfig: { TargetArn: "" },
+  KMSKeyArn: "",
+  TracingConfig: { Mode: "PassThrough" },
+  Layers: [],
+  FileSystemConfigs: [],
+  EphemeralStorage: { Size: 512 },
+  SnapStart: { ApplyOn: "None" },
+  LoggingConfig: { LogFormat: "Text" },
+} as const;
+
+/**
+ * Returns the value to send for a changed param. A param that config removed
+ * is cleared, and so is each member that its object leaves out, because
+ * Lambda ignores `TracingConfig: {}`, `SnapStart: {}` and `Environment: {}`.
+ */
+function withClearRequest(
+  name: (typeof CONFIGURATION_PARAMS)[number],
+  value: unknown,
+): unknown {
+  const clear = (CLEAR_REQUESTS as Record<string, unknown>)[name];
+  if (value === undefined) return clear;
+  if (!isPlainObject(clear) || !isPlainObject(value)) return value;
+  const set = Object.entries(value).filter(([, entry]) => entry !== undefined);
+  return { ...clear, ...Object.fromEntries(set) };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Leaves out each member of a read object that has its default and that
+ * `desired` doesn't set. Lambda returns the defaults of the members that a
+ * request left out, and deploy would see them as drift on each deploy.
+ */
+function withoutUnsetDefaults<T extends object>(
+  current: T | undefined,
+  desired: T | UnknownAfterApply | undefined,
+  defaults: T,
+): T | undefined {
+  if (!current || !desired || isUnknownAfterApply(desired)) return current;
+  return Object.fromEntries(
+    Object.entries(current).filter(
+      ([name, value]) =>
+        desired[name as keyof T] !== undefined ||
+        value !== defaults[name as keyof T],
+    ),
+  ) as T;
+}
+
+/**
  * Returns the UpdateFunctionConfiguration fields of the patch, or undefined
  * when the patch changes none of them.
  */
@@ -548,23 +696,15 @@ function configurationChanges(
   const names = CONFIGURATION_PARAMS.filter((name) => name in patch);
   if (names.length === 0) return undefined;
   const changes: ConfigurationChanges = {};
-  for (const name of names) Object.assign(changes, { [name]: patch[name] });
-  // Lambda leaves the variables as they are when Environment has no
-  // `Variables`, so an empty object of variables is sent to clear them.
-  if ("Environment" in patch) {
-    changes.Environment = { Variables: patch.Environment?.Variables ?? {} };
-  }
-  // Lambda leaves the VPC as it is when VpcConfig is left out. The function
-  // blueprint at 2.1.0 records empty lists as the request that removes it.
-  if ("VpcConfig" in patch && !patch.VpcConfig) {
-    changes.VpcConfig = { SubnetIds: [], SecurityGroupIds: [] };
+  for (const name of names) {
+    Object.assign(changes, { [name]: withClearRequest(name, patch[name]) });
   }
   return changes;
 }
 
 /**
  * Returns the read VpcConfig in the shape that config gives it. The function
- * blueprint at 2.1.0 records that a function whose VPC was removed reads
+ * blueprint at 2.6.0 records that a function whose VPC was removed reads
  * empty lists, which is read as no VPC, and that a VPC function reads
  * `Ipv6AllowedForDualStack` `false` when no request set it. That `false` is
  * left out when `desired` doesn't set it, so deploy doesn't compare it with
