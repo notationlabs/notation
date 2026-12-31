@@ -1,0 +1,10 @@
+{
+  "blueprint": "cloudflare/magic-transit/syn-protection-filter",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A protection filter can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

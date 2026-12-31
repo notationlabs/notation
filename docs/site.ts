@@ -345,6 +345,10 @@ export const deploy = {
           icon: "cloud",
           links: [
             { label: "DNS", slug: "providers/cloudflare/dns" },
+            {
+              label: "Magic Transit",
+              slug: "providers/cloudflare/magic-transit",
+            },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
           ],
         },

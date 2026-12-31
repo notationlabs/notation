@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/magic-transit/endpoint-health-check",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A health check can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": {
+      "name": "HealthCheckName",
+      "required": true
+    }
+  }
+}
