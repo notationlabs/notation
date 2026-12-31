@@ -38,6 +38,8 @@
     "@notation/blueprints-aws-eventbridge": "^0.6.0",
     "@notation/blueprints-aws-iam": "^0.4.0",
     "@notation/blueprints-aws-lambda": "^0.7.0",
+    "@notation/blueprints-aws-scheduler": "^0.1.0",
+    "@notation/blueprints-aws-sns": "^0.1.0",
     "@notation/blueprints-aws-sqs": "^0.6.0",
     "@notation/blueprints-core": "^0.2.2",
     "@notation/build": "workspace:*",
