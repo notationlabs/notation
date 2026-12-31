@@ -13,6 +13,7 @@ process.env.AWS_CONFIG_FILE = fileURLToPath(
   new URL("aws-config", import.meta.url),
 );
 process.env.AWS_REGION = "eu-west-2";
+process.env.NOTATION_E2E_CLOUDFLARE_ZONE_NAME = "notation.run";
 
 const report = (tests) => {
   console.log(JSON.stringify(tests));
@@ -98,7 +99,7 @@ if (!run("pnpm", ["install", ...install]) || !run("pok", ["build"])) {
 }
 
 // Factory asks for a repair when a test is skipped, so the tests that this filter leaves out aren't reported.
-const excludedTags = ["cost", "bench"];
+const excludedTags = ["cost", "bench", "paid"];
 const output = join(mkdtempSync(join(tmpdir(), "e2e-")), "results.json");
 const passed = run("pnpm", [
   "exec",

@@ -13,15 +13,17 @@ pok build
 
 You have no Cloudflare token. Programs that run on Node or Bun reach the Cloudflare API as usual, through a proxy that adds the token. For other programs, such as `curl`, use `http://cloudflare.factory/client/v4` in place of `https://api.cloudflare.com/client/v4`, and send no token.
 
-The proxy only lets you use resources whose names start with `ne2e-` or `bp-`, and these can only refer to each other. It refuses API tokens, DNS records, Workers routes, new containers, and each path, field and binding type that it doesn't know. An error that starts with "The factory's Cloudflare proxy refused" comes from the proxy, so don't record it as a fact about Cloudflare. Tell each subagent that calls the Cloudflare API about these limits. If the proxy or Cloudflare refuses a request that you need, reply `blocked` with the request and the error. Do not look for another way to make it.
+The Cloudflare account is only for tests, and is on the Workers Free plan, so containers, Worker loaders and other paid products don't work. Its zone `notation.run` is for tests of DNS records, routes and custom domains. The proxy refuses the account's members, billing and domain registrations, and changes to a zone itself. An error that starts with "The factory's Cloudflare proxy refused" comes from the proxy, so don't record it as a fact about Cloudflare. If the proxy or Cloudflare refuses a request that you need, reply `blocked` with the request and the error. Do not look for another way to make it.
 
-For AWS, the SDKs find credentials for a test account without any setup. The image has no AWS CLI. The credentials are an administrator's, and AWS doesn't enforce these rules, so follow them and give them to each subagent that calls AWS:
+For AWS, the SDKs find credentials for a test account without any setup. The image has no AWS CLI.
+
+Other agents use the same accounts, and the accounts don't enforce these rules. Follow them, and give them to each subagent that calls Cloudflare or AWS:
 
 - Start the name of everything that you create with `ne2e-` or `bp-`, and delete it when you are done. If a name can't have a prefix, note the ID when you create it.
-- Don't change or delete anything that you didn't create. Other agents use the same account.
-- Don't change settings of the whole account, and don't touch the role `notation-factory`, the OIDC provider, the budget, or IAM users.
+- Don't change or delete anything that you didn't create.
+- Don't change settings of a whole account or zone. On AWS, don't touch the role `notation-factory`, the OIDC provider, the budget, or IAM users.
 - Don't create anything that costs money while it is idle, such as a provisioned database, a NAT gateway or provisioned concurrency. If the work needs it, reply `blocked` and say why.
-- Never print the credentials, and don't write them to a file. Leave the account's ID out of the code, your summary and your notes, because the repository is public.
+- Never print credentials, and don't write them to a file. This includes API tokens that you create. Leave the accounts' IDs out of the code, your summary and your notes, because the repository is public.
 
 Clone `https://github.com/notationlabs/blueprints` before you prove a fact that the blueprint lacks. The skills `proving-a-behaviour` and `reviewing-a-blueprint` are in the `skills` folder of that repository.
 
