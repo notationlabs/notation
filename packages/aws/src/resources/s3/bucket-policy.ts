@@ -19,8 +19,12 @@ import {
   samePolicy,
   type BucketPolicyDocument,
   type BucketPolicyStatement,
-} from "./policy-document";
-import { bucketTarget, s3Error, type BucketTarget } from "./request";
+} from "src/resources/s3-policy-document";
+import {
+  bucketTarget,
+  s3Error,
+  type BucketTarget,
+} from "src/resources/s3-request";
 
 export type { BucketPolicyDocument, BucketPolicyStatement };
 
