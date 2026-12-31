@@ -1,0 +1,207 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutPublicAccessBlockInput,
+  GetPublicAccessBlockOutput,
+} from "@notation/blueprints-aws-s3";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3PublicAccessBlockKey = {
+  Bucket: string;
+};
+
+export type S3PublicAccessBlockCreateParams = {
+  Bucket: string;
+  PublicAccessBlockConfiguration: v.InferOutput<
+    (typeof s3PublicAccessBlockItems)["PublicAccessBlockConfiguration"]["value"]
+  >;
+};
+
+export type S3PublicAccessBlockUpdateParams = {
+  PublicAccessBlockConfiguration: v.InferOutput<
+    (typeof s3PublicAccessBlockItems)["PublicAccessBlockConfiguration"]["value"]
+  >;
+};
+
+export type S3PublicAccessBlockReadResult = {};
+
+export type S3PublicAccessBlockSchema = {
+  Key: S3PublicAccessBlockKey;
+  CreateParams: S3PublicAccessBlockCreateParams;
+  UpdateParams: S3PublicAccessBlockUpdateParams;
+  ReadResult: S3PublicAccessBlockReadResult;
+};
+
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3PublicAccessBlock = resource<S3PublicAccessBlockSchema>({
+  type: "aws/s3/S3PublicAccessBlock",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const s3PublicAccessBlockItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** Name of the bucket that the setting belongs to. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in PutPublicAccessBlock with InvalidRequest invalid
+  //   input: A configuration with no settings.
+  // TODO: A put replaces all four settings. A setting that the request leaves
+  //   out becomes false.
+  // TODO: S3 applies the most restrictive combination of the bucket, account
+  //   and organization settings, so the bucket's read does not show what is
+  //   enforced.
+  // TODO: The bucket's settings also apply to every access point of the bucket.
+  // TODO: PublicAccessBlockConfiguration.BlockPublicAcls: Turning the setting
+  //   on doesn't remove an existing public ACL, and anonymous access through it
+  //   continues.
+  // TODO: PublicAccessBlockConfiguration.IgnorePublicAcls: GetBucketAcl leaves
+  //   the ignored public grants out while the setting is on. A consumer that
+  //   compares the ACL sees a difference although the stored ACL is unchanged.
+  /** The settings of the bucket. They are combined with the settings of the account. */
+  PublicAccessBlockConfiguration: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * Refuse requests that set a public ACL.
+       *
+       * Default: `true`.
+       */
+      BlockPublicAcls: v.optional(v.boolean()),
+      /**
+       * Ignore the public grants of the bucket ACL and of object ACLs.
+       *
+       * Default: `true`.
+       */
+      IgnorePublicAcls: v.optional(v.boolean()),
+      /**
+       * Refuse bucket policies that allow public access.
+       *
+       * Default: `true`.
+       */
+      BlockPublicPolicy: v.optional(v.boolean()),
+      /**
+       * Limit a bucket with a public policy to AWS service principals and the owner's account.
+       *
+       * Default: `true`.
+       */
+      RestrictPublicBuckets: v.optional(v.boolean()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: S3PublicAccessBlockCreateParams,
+): PutPublicAccessBlockInput => ({
+  Bucket: params.Bucket,
+  PublicAccessBlockConfiguration: params.PublicAccessBlockConfiguration,
+});
+
+const updateRequest = (
+  key: S3PublicAccessBlockKey,
+  params: S3PublicAccessBlockUpdateParams,
+): PutPublicAccessBlockInput => ({
+  Bucket: key.Bucket,
+  PublicAccessBlockConfiguration: params.PublicAccessBlockConfiguration,
+});
+
+const keyRequest = (key: S3PublicAccessBlockKey) => ({ Bucket: key.Bucket });
+
+const readParams = (output: GetPublicAccessBlockOutput) => ({
+  PublicAccessBlockConfiguration: output.PublicAccessBlockConfiguration,
+});
+
+/**
+ * The four settings that stop public ACLs and public policies on a bucket.
+ *
+ * Follows the blueprint `aws/s3/public-access-block` at version 1.3.0.
+ */
+export const S3PublicAccessBlock = s3PublicAccessBlock
+  .defineSchema(s3PublicAccessBlockItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: the request of PutPublicAccessBlock leaves out ContentMD5, which no
+    //   field maps.
+    // TODO: the request of PutPublicAccessBlock leaves out ChecksumAlgorithm,
+    //   which no field maps.
+    // TODO: the request of PutPublicAccessBlock leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putPublicAccessBlock(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetPublicAccessBlock leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    read: async (key) => {
+      let output: GetPublicAccessBlockOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getPublicAccessBlock(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getPublicAccessBlock);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("S3PublicAccessBlock was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A changed setting takes some seconds to apply to requests.
+    // TODO: the request of PutPublicAccessBlock leaves out ContentMD5, which no
+    //   field maps.
+    // TODO: the request of PutPublicAccessBlock leaves out ChecksumAlgorithm,
+    //   which no field maps.
+    // TODO: the request of PutPublicAccessBlock leaves out ExpectedBucketOwner,
+    //   which no field maps. Account that must own the bucket, or the request
+    //   fails with 403.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putPublicAccessBlock(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeletePublicAccessBlock leaves out
+    //   ExpectedBucketOwner, which no field maps. Account that must own the
+    //   bucket, or the request fails with 403.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.deletePublicAccessBlock(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.deletePublicAccessBlock);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3PublicAccessBlockInstance = InstanceType<
+  typeof S3PublicAccessBlock
+>;

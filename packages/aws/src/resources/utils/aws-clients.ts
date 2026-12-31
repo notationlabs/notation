@@ -9,6 +9,7 @@ import { beforeChange, changeSignal } from "@notation/resource";
 import { region } from "src/resources/config";
 import { EventBridge } from "@notation/blueprints-aws-eventbridge";
 import { EventBridgeScheduler } from "@notation/blueprints-aws-scheduler";
+import { S3 } from "@notation/blueprints-aws-s3";
 import { SNS } from "@notation/blueprints-aws-sns";
 import { SQS } from "@notation/blueprints-aws-sqs";
 
@@ -20,7 +21,7 @@ function lazy<T>(create: () => T): () => T {
   return () => (client ??= create());
 }
 
-const READ = /^(get|list|describe)/;
+const READ = /^(get|head|list|describe)/;
 
 // Stop a lost run before the SDK starts resolving credentials.
 function guardMethods<T extends object>(client: T, strict: boolean): T {
@@ -133,5 +134,6 @@ export const eventBridgeSchedulerClient = checked(
   "scheduler",
   () => new EventBridgeScheduler(options()),
 );
+export const s3Client = checked("s3", () => new S3(options()));
 export const snsClient = checked("sns", () => new SNS(options()));
 export const sqsClient = checked("sqs", () => new SQS(options()));

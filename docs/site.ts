@@ -286,7 +286,10 @@ export const deploy = {
         {
           heading: "Storage",
           icon: "database",
-          links: [{ label: "DynamoDB", slug: "providers/aws/dynamodb" }],
+          links: [
+            { label: "DynamoDB", slug: "providers/aws/dynamodb" },
+            { label: "S3", slug: "providers/aws/s3" },
+          ],
         },
         {
           heading: "Messaging",

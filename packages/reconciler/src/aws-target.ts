@@ -46,6 +46,9 @@ const AWS_TYPES: Record<
   "aws/lambda/LambdaPermission": {},
   "aws/lambda/LambdaRolePolicy": { global: true },
   "aws/lambda/LambdaRolePolicyAttachment": { global: true },
+  // The ARN of a bucket has no account and no region.
+  "aws/s3/Bucket": {},
+  "aws/s3/BucketPolicy": {},
   "aws/scheduler/Schedule": { arn: "Arn", service: "scheduler" },
   "aws/sns/Topic": { arn: "TopicArn", service: "sns" },
   "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },

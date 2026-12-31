@@ -82,7 +82,7 @@ Declaration helpers such as `$lambda`, `lambda()`, `$durableObject`, and `$workf
 
 ## Explicit names
 
-Top-level resources without `physicalName` (such as Cloudflare `R2Bucket`, `KVNamespace`, `D1Database` and `Queue`) take their cloud name directly from `config`. Use `deployment()` from `@notation/core` to include `app` and `stage` when deploying multiple stages in one account:
+Top-level resources without `physicalName` (such as AWS `Bucket`, and Cloudflare `R2Bucket`, `KVNamespace`, `D1Database` and `Queue`) take their cloud name directly from `config`. Use `deployment()` from `@notation/core` to include `app` and `stage` when deploying multiple stages in one account:
 
 ```ts [infra/storage.ts]
 import { deployment } from "@notation/core";
