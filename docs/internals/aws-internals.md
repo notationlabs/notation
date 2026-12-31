@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises seven singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises eight singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry. The Blood CLI checks the login itself. It sends the account to the Node process that runs the classes of the app, and `expectAwsAccount()` then refuses the credentials of any other account.
 
@@ -272,6 +272,15 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Mutations** – The blueprint gives `ResourceInUseException` and `ResourceConflictException` of an update or delete the kind `retry`, so `mapToStandardError` turns them into `ResourceOperationPendingError`.
 - **Polling** – `read` polls with `ResourceOperationPendingError` (`retryAfterMs: 1_000`) while `State` is in `TRANSITIONAL_STATES` (`Creating`, `Enabling`, `Disabling`, `Updating`, `Deleting`). `find` filters out mappings in `"Deleting"` state.
 - **Update resets** – Omitted fields reset to defaults: `BatchSize` (`10` for SQS/MQ or `100` for streams), `MaximumBatchingWindowInSeconds: 0`, `Enabled: true`, `FunctionResponseTypes: []`, and `ScalingConfig: {}`.
+
+## SNS internals
+
+`Topic` (`packages/aws/src/resources/sns/topic.ts`) is keyed by its generated `Name`. The calls take an ARN, which `topicArn` builds from the name, `region()` and `getAwsAccountId()`.
+
+- **Ownership** – `CreateTopic` returns the ARN of an existing topic when the request matches it. `create` calls `GetTopicAttributes` first and throws a plain error when the topic exists. It does the same when `CreateTopic` reports different attributes or tags. The class has no `find` and sets `requireCreateResult`, so a topic left by an interrupted create is never taken over or deleted.
+- **Attribute resets** – `update` calls `SetTopicAttributes` once for each attribute in `patch`. An attribute that config leaves out gets its value from `ATTRIBUTE_DEFAULTS`, and `""` removes `KmsMasterKeyId`. `create` sends only the attributes that differ from the defaults, because SNS refuses `ContentBasedDeduplication` on a standard topic.
+- **Drift** – `read` leaves out `FifoTopic`, because drift in an immutable param replaces the resource.
+- **Archive** – `delete` doesn't turn off `ArchivePolicy`. `DeleteTopic` then fails, and the archived messages stay.
 
 ## EventBridge internals
 
