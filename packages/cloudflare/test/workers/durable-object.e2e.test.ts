@@ -85,7 +85,9 @@ describeE2e("$durableObject", () => {
   let lastCount = 0;
 
   // Requests a Worker that increments the shared counter, and checks that
-  // the count follows the last one, so the counter kept its objects.
+  // the count continues from the last one, so the counter kept its objects.
+  // The count can grow by more than 1, because a request can fail after it
+  // incremented the counter, and `poll` sends it again.
   async function expectNextCount(name: string, id: string) {
     const fetched = await poll(`${project.url(name)}/`);
     expect(fetched).toMatchObject({
@@ -93,7 +95,7 @@ describeE2e("$durableObject", () => {
       body: expect.stringMatching(new RegExp(`^${id} count=\\d+$`)),
     });
     const count = Number(fetched.body!.split("=")[1]);
-    expect(count).toBe(lastCount + 1);
+    expect(count).toBeGreaterThan(lastCount);
     lastCount = count;
   }
 
