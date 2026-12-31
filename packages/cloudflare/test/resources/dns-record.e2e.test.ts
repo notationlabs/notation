@@ -120,7 +120,17 @@ describeWithZone("DNSRecord", () => {
       Data: {
         priority: 1,
         target: ".",
-        value: 'alpn=h2 ipv6hint="2001:DB8::1"',
+        value: 'alpn=h2 port=0443 ipv6hint="2001:DB8::1" key65333="a b;ü"',
+      },
+    },
+    "record:certificate": {
+      Type: "CERT",
+      RecordName: nameOf("certificate"),
+      Data: {
+        type: 1,
+        key_tag: 1,
+        algorithm: 8,
+        certificate: "\n\tAQID\n\tBAUG\n",
       },
     },
     "record:place": {
