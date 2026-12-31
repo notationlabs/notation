@@ -56,6 +56,7 @@ Provider schemas configure these `maxLength` limits:
 | AWS Lambda IAM role | `64` |
 | AWS SQS queue | `80` |
 | AWS API Gateway API | `128` |
+| AWS DynamoDB table | `255` |
 | AWS EventBridge bus | `256` |
 | AWS SNS topic | `256` |
 | AWS EventBridge rule | `64` |
@@ -64,7 +65,7 @@ Provider schemas configure these `maxLength` limits:
 | Cloudflare Account Token | `120` |
 | Cloudflare Secrets Store Secret | `255` |
 
-These limits apply to the generated name property (`FunctionName`, `RoleName`, `QueueName`, `Name`, `logGroupName`, or `ScriptName`). AWS SQS's `80`-character limit and SNS's `256`-character limit include the `.fifo` suffix when enabled. Cloudflare Workers enforce `WORKER_NAME_MAX_LENGTH = 54` instead of `63` so preview URLs can prepend an 8-character version prefix and hyphen inside a 63-character DNS label.
+These limits apply to the generated name property (`FunctionName`, `RoleName`, `QueueName`, `TableName`, `Name`, `logGroupName`, or `ScriptName`). AWS SQS's `80`-character limit and SNS's `256`-character limit include the `.fifo` suffix when enabled. Cloudflare Workers enforce `WORKER_NAME_MAX_LENGTH = 54` instead of `63` so preview URLs can prepend an 8-character version prefix and hyphen inside a 63-character DNS label.
 
 ## Uniqueness assertions
 

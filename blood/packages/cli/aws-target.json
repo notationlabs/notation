@@ -17,6 +17,7 @@
     "policy": { "type": "aws/lambda/LambdaRolePolicy" },
     "attachment": { "type": "aws/lambda/LambdaRolePolicyAttachment" },
     "schedule": { "type": "aws/scheduler/Schedule", "output": { "Arn": "arn:aws:scheduler:eu-west-2:111111111111:schedule/default/nightly" } },
+    "table": { "type": "aws/dynamodb/Table", "output": { "TableArn": "arn:aws:dynamodb:eu-west-2:111111111111:table/orders" } },
     "queue": { "type": "aws/sqs/Queue", "output": { "QueueArn": "arn:aws:sqs:eu-west-2:111111111111:jobs" } },
     "url": { "type": "aws/sqs/Queue", "output": { "QueueUrl": "https://sqs.eu-west-2.amazonaws.com/111111111111/jobs" } },
     "other": { "type": "aws/lambda/LambdaIamRole", "output": { "Arn": "arn:aws:iam::222222222222:role/app" } },
@@ -39,8 +40,8 @@
     "govRole": { "type": "aws/lambda/LambdaIamRole", "output": { "Arn": "arn:aws-us-gov:iam::111111111111:role/app" } }
   },
   "groups": {
-    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","schedule","queue"],
-    "regional": ["api","default","bus","rule","mapping","function","schedule","queue","url"],
+    "builtins": ["api","authorizer","integration","route","stage","default","bus","rule","mapping","function","concurrency","role","logs","permission","policy","attachment","schedule","table","queue"],
+    "regional": ["api","default","bus","rule","mapping","function","schedule","table","queue","url"],
     "global": ["role","policy","attachment"]
   },
   "unrelated": { "SourceArn": "arn:aws:events:us-east-1:222222222222:event-bus/other", "RoleArn": "arn:aws:iam::222222222222:role/app" },

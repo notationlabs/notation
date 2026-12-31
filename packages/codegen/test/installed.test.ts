@@ -23,6 +23,14 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/dynamodb/continuous-backups":
+    "UpdateContinuousBackups sends PointInTimeRecoveryEnabled, which the request can't set",
+  "aws/dynamodb/table":
+    "UpdateTable sends MultiRegionConsistency, which the request can't set",
+  "aws/dynamodb/tags":
+    "UntagResource sends Tags[].Key, which the request can't set",
+  "aws/dynamodb/time-to-live":
+    "UpdateTimeToLive sends Enabled, which the request can't set",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",

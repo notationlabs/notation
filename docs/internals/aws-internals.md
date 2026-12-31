@@ -26,7 +26,7 @@ SDK v3 clients are constructed lazily on first use rather than at import time. O
 
 ### Lazy client cache
 
-`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises nine singleton client factories: `stsClient`, `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
+`lazy(create)` (`packages/aws/src/resources/utils/aws-clients.ts`) memoises ten singleton client factories: `stsClient`, `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient`, and `sqsClient`. `cloudWatchLogsClient`, `dynamoDbClient`, `lambdaClient`, `apiGatewayV2Client`, `iamClient`, `eventBridgeClient`, `eventBridgeSchedulerClient`, `snsClient` and `sqsClient` return the Blueprints clients of `@notation/blueprints-aws-cloudwatch-logs`, `@notation/blueprints-aws-dynamodb`, `@notation/blueprints-aws-lambda`, `@notation/blueprints-aws-apigatewayv2`, `@notation/blueprints-aws-iam`, `@notation/blueprints-aws-eventbridge`, `@notation/blueprints-aws-scheduler`, `@notation/blueprints-aws-sns` and `@notation/blueprints-aws-sqs`. `stsClient` returns an AWS SDK client.
 
 `getAwsAccountId()` (`packages/aws/src/resources/context.ts`) caches the `STSClient` `GetCallerIdentityCommand` promise for the process. It clears the cached promise on failure so transient errors can retry. The Blood CLI checks the login itself. It sends the account to the Node process that runs the classes of the app, and `expectAwsAccount()` then refuses the credentials of any other account.
 
@@ -281,6 +281,16 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Attribute resets** – `update` calls `SetTopicAttributes` once for each attribute in `patch`. An attribute that config leaves out gets its value from `ATTRIBUTE_DEFAULTS`, and `""` removes `KmsMasterKeyId`. `create` sends only the attributes that differ from the defaults, because SNS refuses `ContentBasedDeduplication` on a standard topic.
 - **Drift** – `read` leaves out `FifoTopic`, because drift in an immutable param replaces the resource.
 - **Archive** – `delete` doesn't turn off `ArchivePolicy`. `DeleteTopic` then fails, and the archived messages stay.
+
+## DynamoDB internals
+
+`Table` (`packages/aws/src/resources/dynamodb/table.ts`) is keyed by its generated `TableName`. `table-changes.ts` works out what to change.
+
+- **One change at a time** – DynamoDB refuses a second change while the table is `UPDATING`. `settle` calls `nextChange`, which reads the live table and returns the next request. It sends each request once and polls every 3 seconds. After about a minute it throws `ResourceOperationPendingError`, with the sent requests in `callbackContext`.
+- **Create** – `CreateTable` can't set expiry or point-in-time recovery, so `create` sets them once the table is active. If a setting fails, `create` throws `ResourceCreationUnknownError`, so the record stays `creating` and a later deploy neither takes over nor deletes the table.
+- **Unset params** – The optional params have no `default`, and `read` skips those that config doesn't set. A param that config removes arrives in `patch` as `undefined`, and `nextChange` sets it back to DynamoDB's default.
+- **Drift** – `read` leaves out `KeySchema` and `LocalSecondaryIndexes`, because drift in an immutable param replaces the resource. It leaves out `ProvisionedThroughput`, which auto scaling changes, and `AttributeDefinitions`, which an index that config doesn't manage adds to.
+- **Loss protection** – `rejectChange` refuses every replacement, a delete while deletion protection is on, and a removed `PointInTimeRecoverySpecification` while recovery is on.
 
 ## EventBridge internals
 

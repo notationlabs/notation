@@ -28,7 +28,7 @@ Notation Deploy lets you ship infrastructure and application code as one project
 - **Safe deployments**: `notation plan` checks for drift against live cloud APIs, and an interrupted deploy is re-run with the same command, skipping the resources that finished.
 - **Secrets**: credentials from environment variables, `.env` files or Infisical are wired into resources without plaintext values reaching state, plans or logs.
 - **Watch mode**: `notation watch` rebuilds and redeploys a dev stage as you edit.
-- **Providers**: AWS (e.g. Lambda, API Gateway, SQS, SNS, EventBridge) and Cloudflare (e.g. Workers, Durable Objects, Containers, KV, R2).
+- **Providers**: AWS (e.g. Lambda, API Gateway, DynamoDB, SQS, SNS, EventBridge) and Cloudflare (e.g. Workers, Durable Objects, Containers, KV, R2).
 
 ## Quick Start
 

@@ -1,0 +1,189 @@
+# AWS DynamoDB
+
+Amazon DynamoDB stores items in tables and finds each item by its key. Notation manages a table with its indexes and settings as one low-level resource, `dynamodb.Table`. It doesn't read or write items.
+
+For AWS credential and region setup, see [AWS Overview](./overview.md).
+
+## Declare a table
+
+Declare a table with `dynamodb.Table` from `@notation/aws/resources`, and let a Lambda function write to it. The function uses `@aws-sdk/client-dynamodb`, so install it if your project doesn't have it:
+
+```sh [Terminal]
+@pm.add("@aws-sdk/client-dynamodb")
+```
+
+::code-group
+
+```ts [infra/orders.ts]
+import { dynamodb } from "@notation/aws/resources";
+
+export const ordersTable = new dynamodb.Table("table:orders", {
+  config: {
+    AttributeDefinitions: [{ AttributeName: "orderId", AttributeType: "S" }],
+    KeySchema: [{ AttributeName: "orderId", KeyType: "HASH" }],
+    BillingMode: "PAY_PER_REQUEST",
+    DeletionProtectionEnabled: true,
+    PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+  },
+});
+```
+
+```ts [runtime/create-order.ts]
+import { DynamoDBClient, PutItemCommand } from "@aws-sdk/client-dynamodb";
+import { $lambda, type LambdaHandler } from "@notation/aws/lambda";
+import { ordersTable } from "../infra/orders";
+
+const client = new DynamoDBClient();
+
+export const lambda = $lambda({
+  id: "create-order",
+  env: () => ({ ORDERS_TABLE: ordersTable.outputRef("TableName") }),
+  policy: () => [
+    {
+      Effect: "Allow",
+      Action: ["dynamodb:PutItem"],
+      Resource: ordersTable.outputRef("TableArn"),
+    },
+  ],
+});
+
+export const handler: LambdaHandler<typeof lambda> = async () => {
+  await client.send(
+    new PutItemCommand({
+      TableName: lambda.env().ORDERS_TABLE,
+      Item: { orderId: { S: "ord_123" } },
+    }),
+  );
+};
+```
+
+::
+
+- `KeySchema` names the partition key (`HASH`), and optionally a sort key (`RANGE`).
+- `AttributeDefinitions` gives the type of each attribute that a key of the table or of an index uses. DynamoDB doesn't need the types of other attributes, and deploy refuses them.
+- `PAY_PER_REQUEST` is on-demand billing. `PROVISIONED` needs `ProvisionedThroughput` for the table and for each global index.
+
+Deploy generates the table's name, such as `shop--dev--orders-1a2b3c4d` (see [Physical Names](../../core/physical-names.md)).
+
+## Keep the items
+
+**Deploy refuses every change that would replace the table**, because the new table starts empty. A change to `KeySchema`, `LocalSecondaryIndexes` or the type of a key attribute needs a new table. To keep the items, declare a second table with another ID, copy the items to it, and then remove the first.
+
+If you don't need the items, replace the table with [`--replace` and `--override-loss-protection`](../../cli/deploy.md). To replace a table because its key type changed, change the code and pass both flags too.
+
+Removing the table from your code or running [`notation destroy`](../../cli/destroy.md) deletes the table with its items. Notation asks you to approve the loss first.
+
+If point-in-time recovery is on when the table is deleted, DynamoDB keeps a system backup for 35 days, at no extra cost. You can restore a new table from it.
+
+`DeletionProtectionEnabled: true` makes DynamoDB refuse to delete the table. Notation never turns the protection off for you. To delete the table, set the parameter to `false`, deploy, and then remove the table.
+
+## Settings that Notation manages
+
+Notation manages an optional setting from the first deploy that sets it:
+
+| Your code | What deploy does |
+| :--- | :--- |
+| Has never set the parameter | Leaves the setting alone and doesn't report drift, so another team can manage it |
+| Sets the parameter | Applies the value, and sets it back if someone changes it outside Notation |
+| Set the parameter before, and no longer does | Sets it back to DynamoDB's default once, and then leaves it alone |
+
+**Point-in-time recovery is an exception.** Turning it off loses the history that you can restore from, so deploy refuses to remove the parameter while recovery is on. Set `{ PointInTimeRecoveryEnabled: false }` to turn it off.
+
+DynamoDB takes one kind of change at a time. Deploy sends the changes one after another, and waits for each. If deploy stops partway, the next deploy reads the table and continues.
+
+## Expire items
+
+`TimeToLiveSpecification` names an attribute that holds a time in epoch seconds. DynamoDB deletes each item some time after that time:
+
+```ts [infra/orders.ts]
+TimeToLiveSpecification: { Enabled: true, AttributeName: "expiresAt" },
+```
+
+**DynamoDB allows one change of this setting an hour.** If you change it sooner, deploy fails and asks you to deploy again later. Another attribute needs two changes, so deploy refuses it as one. Deploy `{ Enabled: false }` first, and the new attribute an hour later.
+
+## Indexes
+
+An index lets you query the table by other keys. `GlobalSecondaryIndexes` can change at any time. This index finds the orders of a customer:
+
+```ts [infra/orders.ts]
+AttributeDefinitions: [
+  { AttributeName: "orderId", AttributeType: "S" },
+  { AttributeName: "customerId", AttributeType: "S" }, // [!code highlight]
+],
+GlobalSecondaryIndexes: [
+  {
+    IndexName: "by-customer",
+    KeySchema: [{ AttributeName: "customerId", KeyType: "HASH" }],
+    Projection: { ProjectionType: "ALL" },
+  },
+],
+```
+
+- **A new index takes minutes**, even on an empty table, and longer on a large one. Deploy makes one index at a time and waits up to about 30 minutes for all changes to the table. If deploy gives up, DynamoDB keeps building, and the next deploy continues.
+- **A change to the keys or projection of an index rebuilds it.** Deploy deletes the index before it makes the new one, so queries fail in between. To avoid that, deploy a second index with another name, move your queries to it, and then remove the first index.
+- **An index that is missing from the list is deleted**, once Notation manages the list. When you first set `GlobalSecondaryIndexes`, deploy fails if the table has an index that isn't in it. Add that index to your code, or delete it yourself.
+
+`LocalSecondaryIndexes` share the table's partition key and can only be set when the table is created.
+
+## Capacity
+
+With `PROVISIONED` billing, deploy sends `ProvisionedThroughput` only when you change it in your code. Notation doesn't compare it with the live table, because auto scaling changes it. A capacity that you change in your code overrides the one that auto scaling set.
+
+## Streams
+
+`StreamSpecification` turns on a stream of the changes to items. The output `LatestStreamArn` is the ARN of the newest stream. The view type of a stream can't change, so deploy turns the stream off and starts another with a new ARN. Records that consumers haven't read stay in the old stream for up to 24 hours.
+
+## Encryption
+
+DynamoDB always encrypts tables. `SSESpecification` chooses the key:
+
+| Value | Key |
+| :--- | :--- |
+| `{ Enabled: false }`, or never set | A key that AWS owns |
+| `{ Enabled: true }` | The AWS managed key `aws/dynamodb` in your account |
+| `{ Enabled: true, KMSMasterKeyId }` | Your KMS key. Give its key ARN, because DynamoDB returns the ARN and not the alias |
+
+**Keep the old key enabled until the deploy that changes it has finished.** If the table's key is disabled or deleted, the table can't be used.
+
+Without `KMSMasterKeyId`, Notation can't tell which KMS key the table uses. It then doesn't report a change to another KMS key as drift.
+
+## Tables that already exist
+
+Deploy fails if a table with the generated name exists, and never takes that table over.
+
+If a deploy stops while it creates a table, or can't finish the settings of a new table, Notation can't confirm later that it made the table. The next deploy or destroy stops if a table with the name exists. Check the table and its items in DynamoDB, and delete it only if that deploy created it. Then run the command again (see [Recovery](../../core/recovery.md#unfinished-creates)).
+
+## AWS permissions
+
+The identity that deploys needs these actions on `arn:aws:dynamodb:<region>:<account>:table/<app>--*`:
+
+- `dynamodb:CreateTable`, `dynamodb:DescribeTable`, `dynamodb:UpdateTable` and `dynamodb:DeleteTable`
+- `dynamodb:DescribeTimeToLive` and `dynamodb:UpdateTimeToLive` for `TimeToLiveSpecification`
+- `dynamodb:DescribeContinuousBackups` and `dynamodb:UpdateContinuousBackups` for `PointInTimeRecoverySpecification`
+- `dynamodb:ListTagsOfResource`, `dynamodb:TagResource` and `dynamodb:UntagResource` for `Tags`
+
+A KMS key of your own needs permissions too, which [the DynamoDB guide](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.usagenotes.html) lists.
+
+## Reference
+
+`dynamodb.Table` (`aws/dynamodb/Table`) accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `KeySchema` | Required. The partition key, and optionally a sort key. Can't change |
+| `AttributeDefinitions` | Required. The type of each key attribute: `"S"`, `"N"` or `"B"` |
+| `BillingMode` | Required. `"PAY_PER_REQUEST"` or `"PROVISIONED"` |
+| `ProvisionedThroughput` | `ReadCapacityUnits` and `WriteCapacityUnits`. Required with `"PROVISIONED"`, and refused otherwise |
+| `LocalSecondaryIndexes` | Up to 5 indexes. Can't change |
+| `GlobalSecondaryIndexes` | Indexes with `IndexName`, `KeySchema`, `Projection`, and `ProvisionedThroughput` with `"PROVISIONED"` |
+| `StreamSpecification` | `{ StreamEnabled: true, StreamViewType }` or `{ StreamEnabled: false }` |
+| `SSESpecification` | `{ Enabled: true, KMSMasterKeyId }` or `{ Enabled: false }` |
+| `TableClass` | `"STANDARD"` or `"STANDARD_INFREQUENT_ACCESS"`. DynamoDB allows two changes in 30 days |
+| `DeletionProtectionEnabled` | Whether DynamoDB refuses to delete the table |
+| `TimeToLiveSpecification` | `{ Enabled: true, AttributeName }` or `{ Enabled: false }` |
+| `PointInTimeRecoverySpecification` | `{ PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays }` or `{ PointInTimeRecoveryEnabled: false }`. The period is 1 to 35 days, and DynamoDB's default is 35 |
+| `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
+
+The outputs are `TableName`, `TableArn` and `LatestStreamArn`.
+
+Notation doesn't manage or compare the resource policy, replicas, auto scaling, vector indexes, on-demand maximums, warm throughput or Contributor Insights. Deploy leaves them as they are, but a replaced table starts without them.
