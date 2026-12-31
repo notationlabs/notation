@@ -9,7 +9,11 @@ import type {
 } from "@notation/blueprints-aws-apigatewayv2";
 import { values } from "@notation/blueprints-aws-apigatewayv2/integration";
 import { Api, type ApiInstance } from "./api";
-import { withRemovedEntries, withRemovedMappings } from "./changes";
+import {
+  withCleared,
+  withRemovedEntries,
+  withRemovedMappings,
+} from "./changes";
 import { LambdaFunctionInstance } from "../lambda";
 import { getLambdaInvocationUri } from "src/resources/templates/arn";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
@@ -39,6 +43,30 @@ const integration = resource<LambdaIntegrationSchema>({
   // doesn't bring them back.
   blocksDeleteOf: [Api.type],
 });
+
+// API Gateway drops a mapping whose value is empty, and refuses it beside
+// another mapping of the same header.
+const mappingValue = v.pipe(v.string(), v.nonEmpty());
+
+const responseParameters = v.record(
+  v.pipe(
+    v.string(),
+    v.regex(/^[2-5]\d\d$/, "Expected a status code from 200 to 599"),
+  ),
+  v.pipe(
+    v.record(
+      v.pipe(
+        v.string(),
+        v.regex(
+          /^(?:overwrite:statuscode|(?:append|overwrite|remove):header\..+)$/i,
+          "Expected overwrite:statuscode, or append, overwrite or remove with :header.<name>",
+        ),
+      ),
+      mappingValue,
+    ),
+    v.minEntries(1, "Expected at least one mapping"),
+  ),
+);
 
 const integrationSchema = integration.defineSchema({
   IntegrationId: {
@@ -77,7 +105,13 @@ const integrationSchema = integration.defineSchema({
   CredentialsArn: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^arn:[^:]+:iam::[^:]+:role\//,
+        "Expected the ARN of an IAM role",
+      ),
+    ),
   },
   Description: {
     propertyType: "param",
@@ -118,7 +152,7 @@ const integrationSchema = integration.defineSchema({
   RequestParameters: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: v.record(v.string(), mappingValue),
   },
   /** Only a WebSocket API takes them. */
   RequestTemplates: {
@@ -130,7 +164,7 @@ const integrationSchema = integration.defineSchema({
   ResponseParameters: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.record(v.string(), v.string())),
+    value: responseParameters,
   },
   TemplateSelectionExpression: {
     propertyType: "param",
@@ -140,7 +174,7 @@ const integrationSchema = integration.defineSchema({
   TimeoutInMillis: {
     propertyType: "param",
     presence: "optional",
-    value: v.pipe(v.number(), v.integer()),
+    value: v.pipe(v.number(), v.integer(), v.minValue(50), v.maxValue(30_000)),
   },
   TlsConfig: {
     propertyType: "param",
@@ -155,7 +189,7 @@ const integrationSchema = integration.defineSchema({
  * unknown can leave a second integration. Delete succeeds when the integration
  * or its API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/integration` at version 2.1.0.
+ * Follows the blueprint `aws/apigatewayv2/integration` at version 2.4.0.
  */
 export const LambdaIntegration = integrationSchema
   .defineOperations({
@@ -253,7 +287,10 @@ export type LambdaIntegrationInstance = InstanceType<typeof LambdaIntegration>;
 // UpdateIntegration leaves a field that it isn't given as it is. An empty
 // string removes a CredentialsArn or a Description that config no longer
 // sets, and an entry whose value is `""` removes the entry. A status code of
-// ResponseParameters whose value is `{}` is removed with its mappings.
+// ResponseParameters whose value is `{}` is removed with its mappings. A
+// timeout that config no longer sets goes back to that of a new integration.
+// Its value is the one of an HTTP API, because a WebSocket API refuses the
+// PayloadFormatVersion "2.0" that this resource sets.
 function updateRequest(
   key: DeleteIntegrationInput,
   patch: Partial<CreateIntegrationInput>,
@@ -261,8 +298,7 @@ function updateRequest(
   current: GetIntegrationOutput | undefined,
 ): UpdateIntegrationInput {
   const { ApiId: _, ...rest } = params;
-  const removed = (name: "CredentialsArn" | "Description") =>
-    name in patch && params[name] === undefined ? "" : params[name];
+  const value = withCleared(patch, params);
   const entries = (name: "RequestParameters" | "RequestTemplates") =>
     name in patch
       ? withRemovedEntries(current?.[name], params[name])
@@ -270,8 +306,8 @@ function updateRequest(
   return {
     ...rest,
     ...key,
-    CredentialsArn: removed("CredentialsArn"),
-    Description: removed("Description"),
+    CredentialsArn: value("CredentialsArn", ""),
+    Description: value("Description", ""),
     RequestParameters: entries("RequestParameters"),
     RequestTemplates: entries("RequestTemplates"),
     ResponseParameters:
@@ -281,5 +317,6 @@ function updateRequest(
             params.ResponseParameters,
           )
         : params.ResponseParameters,
+    TimeoutInMillis: value("TimeoutInMillis", 30_000),
   };
 }

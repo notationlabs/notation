@@ -16,8 +16,8 @@ import { stageArn } from "@notation/blueprints-aws-apigatewayv2";
 import { values } from "@notation/blueprints-aws-apigatewayv2/stage";
 import { region } from "src/resources/config";
 import { Api, ApiInstance } from "./api";
-import { losesMember, withRemovedEntries } from "./changes";
-import { setTags } from "./tags";
+import { losesMember, withCleared, withRemovedEntries } from "./changes";
+import { setTags, tagsValue } from "./tags";
 import { apiGatewayV2Client } from "src/resources/utils/aws-clients";
 import {
   mapToStandardCreateError,
@@ -51,8 +51,18 @@ const stage = resource<StageSchema>({
 });
 
 const accessLogSettings = v.object({
-  DestinationArn: v.string(),
-  Format: v.string(),
+  DestinationArn: v.pipe(
+    v.string(),
+    v.startsWith("arn:", "Expected the ARN of a log group"),
+  ),
+  Format: v.pipe(
+    v.string(),
+    v.maxLength(3000),
+    v.regex(
+      /\$context\.(?:requestId|extendedRequestId)/,
+      "Expected a format with $context.requestId or $context.extendedRequestId",
+    ),
+  ),
 });
 
 const routeSettings = <const L extends readonly string[]>(levels: L) =>
@@ -60,8 +70,10 @@ const routeSettings = <const L extends readonly string[]>(levels: L) =>
     DataTraceEnabled: v.optional(v.boolean()),
     DetailedMetricsEnabled: v.optional(v.boolean()),
     LoggingLevel: v.optional(v.picklist(levels)),
-    ThrottlingBurstLimit: v.optional(v.number()),
-    ThrottlingRateLimit: v.optional(v.number()),
+    ThrottlingBurstLimit: v.optional(
+      v.pipe(v.number(), v.integer(), v.minValue(0)),
+    ),
+    ThrottlingRateLimit: v.optional(v.pipe(v.number(), v.minValue(0))),
   });
 
 const stageSchema = stage.defineSchema({
@@ -69,7 +81,13 @@ const stageSchema = stage.defineSchema({
     propertyType: "param",
     presence: "required",
     primaryKey: true,
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^(?:\$default|[A-Za-z0-9_-]{1,128})$/,
+        "Expected $default, or 1 to 128 letters, digits, _ and -",
+      ),
+    ),
   },
   ApiId: {
     propertyType: "param",
@@ -137,12 +155,27 @@ const stageSchema = stage.defineSchema({
   StageVariables: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: v.pipe(
+      v.record(
+        v.pipe(
+          v.string(),
+          v.regex(/^\w{1,64}$/, "Expected 1 to 64 letters, digits and _"),
+        ),
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^[A-Za-z0-9 ._~:/?#&=,*@-]{1,512}$/,
+            "Expected 1 to 512 letters, digits, spaces and - . _ ~ : / ? # & = , * @",
+          ),
+        ),
+      ),
+      v.maxEntries(100, "Expected at most 100 stage variables"),
+    ),
   },
   Tags: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: tagsValue,
   },
 } as const);
 
@@ -151,7 +184,7 @@ const stageSchema = stage.defineSchema({
  * create that finds a stage of the name takes it over. Delete succeeds when
  * the stage or its API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/stage` at version 4.2.0.
+ * Follows the blueprint `aws/apigatewayv2/stage` at version 4.5.0.
  */
 export const Stage = stageSchema
   .defineOperations({
@@ -187,7 +220,10 @@ export const Stage = stageSchema
       }
       return {
         ...key,
-        AccessLogSettings: output.AccessLogSettings,
+        AccessLogSettings: readAccessLogSettings(
+          output.AccessLogSettings,
+          params?.AccessLogSettings,
+        ),
         AutoDeploy: output.AutoDeploy,
         ClientCertificateId: output.ClientCertificateId,
         DefaultRouteSettings: readDefaultRouteSettings(
@@ -296,6 +332,25 @@ export type StageInstance = InstanceType<typeof Stage>;
 type RouteSettings = UpdateStageInput["DefaultRouteSettings"];
 type RouteSettingsMap = CreateStageInput["RouteSettings"];
 
+type AccessLogSettings = GetStageOutput["AccessLogSettings"];
+
+/**
+ * Returns the stage's access log settings, with the log group's ARN as
+ * `desired` gives it when that is the same ARN with `:*` at the end. API
+ * Gateway stores the ARN without the `:*`, so deploy would otherwise take the
+ * difference for a change.
+ */
+function readAccessLogSettings(
+  current: AccessLogSettings,
+  desired: AccessLogSettings | UnknownAfterApply | undefined,
+): AccessLogSettings {
+  if (!current || !desired || isUnknownAfterApply(desired)) return current;
+  const { DestinationArn } = desired;
+  return DestinationArn === `${current.DestinationArn}:*`
+    ? { ...current, DestinationArn }
+    : current;
+}
+
 /**
  * Returns the stage's default route settings without the settings that API
  * Gateway fills in and `desired` doesn't set, so that deploy doesn't compare
@@ -368,23 +423,22 @@ function readRouteSettings(
 }
 
 // UpdateStage leaves a field, member or entry that it isn't given as it is.
-// `""` removes a ClientCertificateId that config no longer sets, and a
-// variable whose value is `""` is removed. `current` is the stage as it is,
-// read when the patch changes a map or settings.
+// `""` removes a ClientCertificateId that config no longer sets, `false` turns
+// off an AutoDeploy that it no longer sets, and a variable whose value is `""`
+// is removed. `current` is the stage as it is, read when the patch changes a
+// map or settings.
 function updateRequest(
   key: DeleteStageInput,
   patch: Partial<StageSchema["UpdateParams"]>,
   params: StageSchema["UpdateParams"],
   current: GetStageOutput | undefined,
 ): UpdateStageInput {
+  const value = withCleared(patch, params);
   return {
     ...key,
     AccessLogSettings: params.AccessLogSettings,
-    AutoDeploy: params.AutoDeploy,
-    ClientCertificateId:
-      "ClientCertificateId" in patch && params.ClientCertificateId === undefined
-        ? ""
-        : params.ClientCertificateId,
+    AutoDeploy: value("AutoDeploy", false),
+    ClientCertificateId: value("ClientCertificateId", ""),
     DefaultRouteSettings:
       "DefaultRouteSettings" in patch
         ? withResetSettings(

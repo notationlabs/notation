@@ -1,5 +1,10 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  containsUnknownAfterApply,
+  resource,
+  ResourceNotFoundError,
+  sameValue,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateApiInput,
@@ -17,8 +22,8 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { findOnlyInPages } from "src/resources/utils/paginate";
-import { losesMember } from "./changes";
-import { setTags } from "./tags";
+import { losesMember, withCleared } from "./changes";
+import { setTags, tagsValue } from "./tags";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 
@@ -40,14 +45,21 @@ const api = resource<ApiSdkSchema>({
   deletes: "URL",
 });
 
-const cors = v.object({
-  AllowCredentials: v.optional(v.boolean()),
-  AllowHeaders: v.optional(v.array(v.string())),
-  AllowMethods: v.optional(v.array(v.string())),
-  AllowOrigins: v.optional(v.array(v.string())),
-  ExposeHeaders: v.optional(v.array(v.string())),
-  MaxAge: v.optional(v.pipe(v.number(), v.integer())),
-});
+const cors = v.pipe(
+  v.object({
+    AllowCredentials: v.optional(v.boolean()),
+    AllowHeaders: v.optional(v.array(v.string())),
+    AllowMethods: v.optional(v.array(v.string())),
+    AllowOrigins: v.optional(v.array(v.string())),
+    ExposeHeaders: v.optional(v.array(v.string())),
+    MaxAge: v.optional(v.pipe(v.number(), v.integer())),
+  }),
+  v.check(
+    ({ AllowCredentials, AllowOrigins }) =>
+      !(AllowCredentials && AllowOrigins?.includes("*")),
+    "AllowCredentials can't be true when AllowOrigins has *",
+  ),
+);
 
 const apiSchema = api.defineSchema({
   ApiId: {
@@ -138,7 +150,7 @@ const apiSchema = api.defineSchema({
   Tags: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: tagsValue,
   },
   Warnings: {
     propertyType: "computed",
@@ -158,7 +170,7 @@ const apiSchema = api.defineSchema({
  * already gone, and deletes the API's routes, integrations, authorizers and
  * stages with it.
  *
- * Follows the blueprint `aws/apigatewayv2/api` at version 2.1.1.
+ * Follows the blueprint `aws/apigatewayv2/api` at version 3.1.0.
  */
 export const Api = apiSchema.defineOperations({
   async create(params) {
@@ -189,7 +201,7 @@ export const Api = apiSchema.defineOperations({
     }
     return { ApiId: api.ApiId };
   },
-  async read(key) {
+  async read(key, _context, params) {
     const apiGatewayV2 = apiGatewayV2Client();
     let output: GetApiOutput;
     try {
@@ -208,7 +220,10 @@ export const Api = apiSchema.defineOperations({
       ApiEndpoint: output.ApiEndpoint,
       ApiGatewayManaged: output.ApiGatewayManaged,
       ApiKeySelectionExpression: output.ApiKeySelectionExpression,
-      CorsConfiguration: output.CorsConfiguration,
+      CorsConfiguration: readCors(
+        output.CorsConfiguration,
+        params?.CorsConfiguration,
+      ),
       CreatedDate: output.CreatedDate,
       Description: output.Description,
       DisableExecuteApiEndpoint: output.DisableExecuteApiEndpoint,
@@ -269,25 +284,71 @@ export const Api = apiSchema.defineOperations({
 
 export type ApiInstance = InstanceType<typeof Api>;
 
-// UpdateApi leaves a field that it isn't given as it is. An empty string
-// removes a Description or a Version that config no longer sets.
+type Cors = ApiParams["CorsConfiguration"];
+
+const lowerCase = (value: string) => value.toLowerCase();
+
+/** The form in which API Gateway stores the entries of each CORS list. */
+const storedCorsEntry = {
+  AllowHeaders: lowerCase,
+  AllowMethods: (value: string) => value.toUpperCase(),
+  AllowOrigins: lowerCase,
+  ExposeHeaders: lowerCase,
+};
+
+/**
+ * Returns the API's CORS configuration with each list as `desired` gives it,
+ * when API Gateway stores that list as the one it returned, so that deploy
+ * doesn't take the difference for a change. API Gateway changes the letter
+ * case of the entries, and leaves out an empty list.
+ */
+function readCors(current: Cors, desired: Cors): Cors {
+  if (!current || !desired || containsUnknownAfterApply(desired)) {
+    return current;
+  }
+  const read = { ...current };
+  for (const [key, stored] of Object.entries(storedCorsEntry)) {
+    const name = key as keyof typeof storedCorsEntry;
+    const given = desired[name];
+    if (given && sameValue(given.map(stored), current[name] ?? [])) {
+      read[name] = given;
+    }
+  }
+  return read;
+}
+
+// UpdateApi leaves a field that it isn't given as it is. A field that config
+// no longer sets is removed with an empty string, or set back to the value of
+// a new API. An HTTP API refuses any ApiKeySelectionExpression and
+// DisableSchemaValidation in an update, so only a WebSocket API gets a reset
+// of these. A WebSocket API must have a RouteSelectionExpression, so config
+// can't remove it there.
 function updateRequest(
   key: DeleteApiInput,
   patch: Partial<ApiParams>,
   params: ApiParams,
 ): UpdateApiInput {
-  const removed = (name: "Description" | "Version") =>
-    name in patch && params[name] === undefined ? "" : params[name];
+  const value = withCleared(patch, params);
+  const isWebSocket = params.ProtocolType === "WEBSOCKET";
   return {
     ApiId: key.ApiId,
-    ApiKeySelectionExpression: params.ApiKeySelectionExpression,
+    ApiKeySelectionExpression: value(
+      "ApiKeySelectionExpression",
+      isWebSocket ? "$request.header.x-api-key" : undefined,
+    ),
     CorsConfiguration: params.CorsConfiguration,
-    Description: removed("Description"),
-    DisableExecuteApiEndpoint: params.DisableExecuteApiEndpoint,
-    DisableSchemaValidation: params.DisableSchemaValidation,
+    Description: value("Description", ""),
+    DisableExecuteApiEndpoint: value("DisableExecuteApiEndpoint", false),
+    DisableSchemaValidation: value(
+      "DisableSchemaValidation",
+      isWebSocket ? false : undefined,
+    ),
     Name: params.Name,
-    RouteSelectionExpression: params.RouteSelectionExpression,
-    Version: removed("Version"),
+    RouteSelectionExpression: value(
+      "RouteSelectionExpression",
+      isWebSocket ? undefined : "$request.method $request.path",
+    ),
+    Version: value("Version", ""),
   };
 }
 

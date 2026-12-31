@@ -401,12 +401,136 @@ describe("API Gateway API", () => {
   });
 });
 
-describe("API Gateway API drift", () => {
+describe("API Gateway API values", () => {
+  const params = { Name: "app", ProtocolType: "HTTP" } as const;
+  const declare = (config: object) => () =>
+    new Api("api", { config: { ProtocolType: "HTTP", ...config } as any });
+  const tags = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, "v"]));
+
   it.each([
-    ["no Tags", {}],
-    ["empty Tags", { Tags: {} }],
-  ])("reports no drift for an API with %s", async (_name, tags) => {
-    const config = { ProtocolType: "HTTP" as const, ...tags };
+    ["a tag key that starts with aws:", "Tags", { Tags: { "AWS:x": "" } }],
+    ["an empty tag key", "Tags", { Tags: { "": "v" } }],
+    ["a tag key of 129", "Tags", { Tags: { ["k".repeat(129)]: "" } }],
+    ["a tag value of 257", "Tags", { Tags: { k: "v".repeat(257) } }],
+    ["51 tags", "Tags", { Tags: tags(51) }],
+    [
+      "credentials with every origin",
+      "CorsConfiguration",
+      {
+        CorsConfiguration: {
+          AllowCredentials: true,
+          AllowOrigins: ["https://a.example", "*"],
+        },
+      },
+    ],
+  ])("refuses %s when it is declared", (_, field, config) => {
+    expect(declare(config)).toThrow(`Invalid ${field}`);
+  });
+
+  it.each([
+    ["a tag at the limits", { Tags: { ["k".repeat(128)]: "v".repeat(256) } }],
+    ["50 tags, one of them empty", { Tags: { ...tags(49), empty: "" } }],
+    [
+      "credentials with every https origin",
+      {
+        CorsConfiguration: {
+          AllowCredentials: true,
+          AllowOrigins: ["https://*"],
+        },
+      },
+    ],
+  ])("accepts %s", (_, config) => {
+    expect(declare(config)).not.toThrow();
+  });
+
+  it("sets the fields of an HTTP API that config no longer sets back to those of a new API", async () => {
+    const calls = mockClient();
+
+    await new Api("api", { config: { ProtocolType: "HTTP" } }).update!(
+      { ApiId: "api-1" },
+      {
+        ApiKeySelectionExpression: undefined,
+        DisableExecuteApiEndpoint: undefined,
+        DisableSchemaValidation: undefined,
+        RouteSelectionExpression: undefined,
+      } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls[0]!.input).toEqual({
+      ApiId: "api-1",
+      Name: "app",
+      DisableExecuteApiEndpoint: false,
+      RouteSelectionExpression: "$request.method $request.path",
+    });
+  });
+
+  it("sets the fields of a WebSocket API that config no longer sets back to those of a new API", async () => {
+    const calls = mockClient();
+    const RouteSelectionExpression = "$request.body.action";
+
+    await new Api("api", { config: { ProtocolType: "WEBSOCKET" } }).update!(
+      { ApiId: "api-1" },
+      {
+        ApiKeySelectionExpression: undefined,
+        DisableSchemaValidation: undefined,
+      } as any,
+      { Name: "app", ProtocolType: "WEBSOCKET", RouteSelectionExpression },
+      {} as any,
+    );
+
+    expect(calls[0]!.input).toEqual({
+      ApiId: "api-1",
+      Name: "app",
+      ApiKeySelectionExpression: "$request.header.x-api-key",
+      DisableSchemaValidation: false,
+      RouteSelectionExpression,
+    });
+  });
+});
+
+describe("API Gateway API drift", () => {
+  // API Gateway changes the letter case, and leaves out an empty list.
+  const CorsConfiguration = {
+    AllowHeaders: ["X-Team", "Content-Type"],
+    AllowMethods: ["get", "POST"],
+    AllowOrigins: ["https://Shop.example"],
+    ExposeHeaders: [],
+    MaxAge: 60,
+  };
+  const storedCors = {
+    AllowHeaders: ["x-team", "content-type"],
+    AllowMethods: ["GET", "POST"],
+    AllowOrigins: ["https://shop.example"],
+    MaxAge: 60,
+  };
+
+  it.each([
+    ["no Tags", {}, "noop"],
+    ["empty Tags", { Tags: {} }, "noop"],
+    [
+      "CORS lists that API Gateway stores in another form",
+      { CorsConfiguration },
+      "noop",
+    ],
+    [
+      "a CORS header that the API doesn't have",
+      {
+        CorsConfiguration: { ...CorsConfiguration, AllowHeaders: ["X-Team"] },
+      },
+      "drift-update",
+    ],
+    [
+      "a CORS list that config leaves empty and the API has",
+      {
+        CorsConfiguration: { ...CorsConfiguration, AllowMethods: [] },
+      },
+      "drift-update",
+    ],
+  ])("plans an API with %s", async (_name, extra, decision) => {
+    const config = { ProtocolType: "HTTP" as const, ...extra };
     const api = new Api("api", { config });
     const params = { ...(await api.getParams()), Name: "app" };
     mockClient({
@@ -414,6 +538,7 @@ describe("API Gateway API drift", () => {
         ApiId: "api-1",
         Name: "app",
         ProtocolType: "HTTP",
+        CorsConfiguration: storedCors,
         Tags: { "notation:create-token": "hash" },
       }),
     });
@@ -438,7 +563,7 @@ describe("API Gateway API drift", () => {
       }),
     });
 
-    expect(plan.nodes[0]).toMatchObject({ decision: "noop" });
+    expect(plan.nodes[0]).toMatchObject({ decision });
   });
 });
 
@@ -685,6 +810,77 @@ describe("API Gateway authorizer", () => {
     );
   });
 
+  const declare = (config: object, jwt: object = {}) => {
+    const JwtConfiguration = {
+      Audience: ["app"],
+      Issuer: "https://auth.example",
+      ...jwt,
+    };
+    return () =>
+      new RouteAuth("auth", {
+        config: {
+          Name: "jwt",
+          AuthorizerType: "JWT",
+          IdentitySource: ["$request.header.Authorization"],
+          JwtConfiguration,
+          ...config,
+        } as any,
+        dependencies: {} as any,
+      });
+  };
+
+  it.each([
+    ["a name with a slash", "Name", { Name: "a/b" }, {}],
+    [
+      "a REQUEST authorizer",
+      "AuthorizerType",
+      { AuthorizerType: "REQUEST" },
+      {},
+    ],
+    [
+      "two identity sources",
+      "IdentitySource",
+      { IdentitySource: ["$request.header.a", "$request.header.b"] },
+      {},
+    ],
+    [
+      "an identity source of a stage variable",
+      "IdentitySource",
+      { IdentitySource: ["$stageVariables.a"] },
+      {},
+    ],
+    ["no audience", "JwtConfiguration", {}, { Audience: [] }],
+    ["an empty audience", "JwtConfiguration", {}, { Audience: [""] }],
+    ["an audience twice", "JwtConfiguration", {}, { Audience: ["a", "a"] }],
+    [
+      "51 audiences",
+      "JwtConfiguration",
+      {},
+      { Audience: Array.from({ length: 51 }, (_, i) => `a${i}`) },
+    ],
+    ["no issuer", "JwtConfiguration", {}, { Issuer: undefined }],
+    [
+      "an issuer without https",
+      "JwtConfiguration",
+      {},
+      { Issuer: "http://auth.example" },
+    ],
+  ])("refuses %s when it is declared", (_, field, config, jwt) => {
+    expect(declare(config, jwt)).toThrow(`Invalid ${field}`);
+  });
+
+  it("accepts an authorizer at the limits", () => {
+    expect(
+      declare(
+        {
+          Name: "a.B_1-".padEnd(1024, "x"),
+          IdentitySource: ["$request.querystring.token"],
+        },
+        { Audience: Array.from({ length: 50 }, (_, i) => `a${i}`) },
+      ),
+    ).not.toThrow();
+  });
+
   it("retries an API edit that conflicted with another edit", async () => {
     const details = {
       code: "ConflictException",
@@ -901,6 +1097,93 @@ describe("API Gateway route", () => {
     await expect(found).rejects.toMatchObject({ cause: error });
   });
 
+  it("finds and reads a route whose method config gives in lower case", async () => {
+    // API Gateway stores the method in capitals.
+    mockClient({
+      getRoutes: () => ({
+        Items: [{ RouteId: "r-1", RouteKey: "GET /Todos" }],
+      }),
+      getRoute: () => ({ RouteId: "r-1", RouteKey: "GET /Todos" }),
+    });
+    const lower = { ...params, RouteKey: "get /Todos" };
+
+    await expect(route.find!(lower)).resolves.toEqual({ RouteId: "r-1" });
+    await expect(route.read!(key, undefined, lower)).resolves.toMatchObject({
+      RouteKey: "get /Todos",
+    });
+    // The path is case-sensitive.
+    await expect(
+      route.read!(key, undefined, { ...params, RouteKey: "get /todos" }),
+    ).resolves.toMatchObject({ RouteKey: "GET /Todos" });
+  });
+
+  const declare = (config: object) => () =>
+    new Route("route", {
+      config: { RouteKey: "GET /todos", ...config } as any,
+      dependencies: {} as any,
+    });
+
+  it.each([
+    "/todos",
+    "GET todos",
+    "$connect",
+    "GET /todos/",
+    "GET //todos",
+    "GET /to dos",
+    "GET /todos?done=1",
+    "GET /{id}/items/{id}",
+    "GET /{id}/items/{id+}",
+    "GET /{proxy+}/items",
+    "GET /items-{id}",
+  ])("refuses the route key %s when it is declared", (RouteKey) => {
+    expect(declare({ RouteKey })).toThrow("Invalid RouteKey");
+  });
+
+  it.each([
+    "$default",
+    "GET /",
+    "any /todos",
+    "GET /v1.0/a:b_c-d/{todo.id}/{proxy+}",
+  ])("accepts the route key %s", (RouteKey) => {
+    expect(declare({ RouteKey })).not.toThrow();
+  });
+
+  it.each([
+    ["11 scopes", Array.from({ length: 11 }, (_, i) => `s${i}`)],
+    ["a scope twice", ["a", "a"]],
+    ["an empty scope", [""]],
+  ])("refuses %s when it is declared", (_, AuthorizationScopes) => {
+    expect(declare({ AuthorizationScopes })).toThrow(
+      "Invalid AuthorizationScopes",
+    );
+  });
+
+  it("accepts 10 scopes", () => {
+    const scopes = ["orders:Read", "https://a.example/b", "c.d"];
+    const more = Array.from({ length: 7 }, (_, i) => `s${i}`);
+    expect(
+      declare({ AuthorizationScopes: [...scopes, ...more] }),
+    ).not.toThrow();
+  });
+
+  it("removes the authorization and the API key requirement that config no longer sets", async () => {
+    const calls = mockClient();
+    const { AuthorizationType: _, ...withoutAuthorization } = params;
+
+    await route.update!(
+      key,
+      { AuthorizationType: undefined, ApiKeyRequired: undefined } as any,
+      withoutAuthorization,
+      {} as any,
+    );
+
+    expect(calls[0]!.input).toMatchObject({
+      ApiKeyRequired: false,
+      AuthorizationScopes: [],
+      AuthorizationType: "NONE",
+    });
+  });
+
   it("sends an empty list of scopes, and removes the target and the request parameters that config no longer sets", async () => {
     const calls = mockClient({
       getRoute: () => ({
@@ -971,6 +1254,121 @@ describe("API Gateway stage", () => {
     dependencies: {} as any,
   });
   const key = { ApiId: "api-1", StageName: "$default" };
+
+  const declare = (config: object) => () =>
+    new Stage("stage", {
+      config: { StageName: "$default", ...config } as any,
+      dependencies: {} as any,
+    });
+  const DestinationArn = "arn:aws:logs:eu-west-2:123456789012:log-group:api";
+  const Format = "$context.requestId";
+  const variables = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => [`v${i}`, "x"]));
+
+  it.each([
+    ["an empty name", "StageName", { StageName: "" }],
+    ["a name with a dot", "StageName", { StageName: "v1.0" }],
+    ["a name with another $", "StageName", { StageName: "$other" }],
+    ["a name of 129", "StageName", { StageName: "s".repeat(129) }],
+    [
+      "a log group's name",
+      "AccessLogSettings",
+      { AccessLogSettings: { DestinationArn: "api", Format } },
+    ],
+    [
+      "a log format without a request ID",
+      "AccessLogSettings",
+      { AccessLogSettings: { DestinationArn, Format: "$context.status" } },
+    ],
+    [
+      "a log format of 3001 characters",
+      "AccessLogSettings",
+      { AccessLogSettings: { DestinationArn, Format: Format.padEnd(3001) } },
+    ],
+    [
+      "a negative default limit",
+      "DefaultRouteSettings",
+      { DefaultRouteSettings: { ThrottlingRateLimit: -1 } },
+    ],
+    [
+      "a fraction as a route's burst limit",
+      "RouteSettings",
+      { RouteSettings: { "GET /a": { ThrottlingBurstLimit: 1.5 } } },
+    ],
+    [
+      "a variable name with a hyphen",
+      "StageVariables",
+      { StageVariables: { "a-b": "x" } },
+    ],
+    ["an empty variable", "StageVariables", { StageVariables: { a: "" } }],
+    ["a variable with a $", "StageVariables", { StageVariables: { a: "$b" } }],
+    [
+      "a variable of 513 characters",
+      "StageVariables",
+      { StageVariables: { a: "x".repeat(513) } },
+    ],
+    ["101 variables", "StageVariables", { StageVariables: variables(101) }],
+    ["a tag key that starts with aws:", "Tags", { Tags: { "aws:x": "" } }],
+  ])("refuses %s when it is declared", (_, field, config) => {
+    expect(declare(config)).toThrow(`Invalid ${field}`);
+  });
+
+  it.each([
+    ["a name of 128 characters", { StageName: "Dev_1-".padEnd(128, "x") }],
+    [
+      "a log format of 3000 characters",
+      {
+        AccessLogSettings: {
+          DestinationArn,
+          Format: "$context.extendedRequestId".padEnd(3000),
+        },
+      },
+    ],
+    [
+      "limits of 0 and a fraction as the rate limit",
+      {
+        DefaultRouteSettings: {
+          ThrottlingBurstLimit: 0,
+          ThrottlingRateLimit: 1.5,
+        },
+      },
+    ],
+    [
+      "every character that a variable can have",
+      { StageVariables: { a_1: "aZ9 -._~:/?#&=,*@" } },
+    ],
+    ["100 variables", { StageVariables: variables(100) }],
+  ])("accepts %s", (_, config) => {
+    expect(declare(config)).not.toThrow();
+  });
+
+  it("reads the ARN of the log group as config gives it, with or without :*", async () => {
+    // API Gateway stores the ARN without the `:*`.
+    mockClient({
+      getStage: () => ({ AccessLogSettings: { DestinationArn, Format } }),
+    });
+    const read = async (configured: string) => {
+      const result = await stage.read!(key, undefined, {
+        ...key,
+        AccessLogSettings: { DestinationArn: configured, Format },
+      });
+      return (result as any).AccessLogSettings.DestinationArn;
+    };
+
+    await expect(read(`${DestinationArn}:*`)).resolves.toBe(
+      `${DestinationArn}:*`,
+    );
+    await expect(read(DestinationArn)).resolves.toBe(DestinationArn);
+    await expect(read(`${DestinationArn}-2:*`)).resolves.toBe(DestinationArn);
+  });
+
+  it("turns off automatic deployment that config no longer sets", async () => {
+    const calls = mockClient();
+
+    await stage.update!(key, { AutoDeploy: undefined } as any, key, {} as any);
+
+    expect(calls[0]!.input).toMatchObject({ ...key, AutoDeploy: false });
+  });
 
   it("reports a stage name that the API already has as already existing", async () => {
     const conflict = awsError(
@@ -1207,6 +1605,82 @@ describe("API Gateway Lambda integration", () => {
           dependencies: {} as any,
         }),
     ).toThrow(ValueValidationError);
+  });
+
+  const declare = (config: object) => () =>
+    new LambdaIntegration("integration", {
+      config: config as any,
+      dependencies: {} as any,
+    });
+
+  it.each([
+    ["a timeout of 49 ms", "TimeoutInMillis", { TimeoutInMillis: 49 }],
+    ["a timeout of 30001 ms", "TimeoutInMillis", { TimeoutInMillis: 30001 }],
+    [
+      "credentials of a user",
+      "CredentialsArn",
+      { CredentialsArn: "arn:aws:iam::*:user/*" },
+    ],
+    [
+      "an empty request parameter",
+      "RequestParameters",
+      { RequestParameters: { "append:header.a": "" } },
+    ],
+    [
+      "response parameters of the status 600",
+      "ResponseParameters",
+      { ResponseParameters: { 600: { "overwrite:statuscode": "200" } } },
+    ],
+    [
+      "a response parameter that changes the query string",
+      "ResponseParameters",
+      { ResponseParameters: { 200: { "overwrite:querystring.a": "x" } } },
+    ],
+    [
+      "an empty response parameter",
+      "ResponseParameters",
+      { ResponseParameters: { 200: { "remove:header.a": "" } } },
+    ],
+    [
+      "a status without response parameters",
+      "ResponseParameters",
+      { ResponseParameters: { 200: {} } },
+    ],
+  ])("refuses %s when it is declared", (_, field, config) => {
+    expect(declare(config)).toThrow(`Invalid ${field}`);
+  });
+
+  it.each([
+    ["the shortest timeout", { TimeoutInMillis: 50 }],
+    ["the longest timeout", { TimeoutInMillis: 30000 }],
+    [
+      "a role with a path",
+      { CredentialsArn: "arn:aws-cn:iam::123456789012:role/a/b" },
+    ],
+    [
+      "response parameters in any letter case",
+      {
+        ResponseParameters: {
+          200: { "Overwrite:Header.a": "x", "remove:header.b": "''" },
+          599: { "overwrite:StatusCode": "503" },
+        },
+      },
+    ],
+  ])("accepts %s", (_, config) => {
+    expect(declare(config)).not.toThrow();
+  });
+
+  it("sets a timeout that config no longer sets back to that of a new integration", async () => {
+    const calls = mockClient();
+
+    await integration.update!(
+      key,
+      { TimeoutInMillis: undefined } as any,
+      params,
+      {} as any,
+    );
+
+    expect(calls[0]!.input).toMatchObject({ ...key, TimeoutInMillis: 30000 });
   });
 
   it("removes the description and the request parameters that config no longer sets", async () => {

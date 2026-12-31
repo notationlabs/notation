@@ -217,18 +217,28 @@ The update calls of API Gateway change only the members and entries they are giv
 
 | Resource | Removal |
 | :--- | :--- |
-| `Api` | `""` for `Description` and `Version`. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out |
-| `Stage` | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, `""` for each removed stage variable, and `untagResource` of the stage's ARN for each removed tag key, before `tagResource` sets the rest |
-| `Route` | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter |
-| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, and `""` for each removed entry of `RequestParameters` and `RequestTemplates` |
+| `Api` | `""` for `Description` and `Version`, and the value of a new API for `DisableExecuteApiEndpoint`, for the `RouteSelectionExpression` of an HTTP API, and for the `ApiKeySelectionExpression` and `DisableSchemaValidation` of a WebSocket API. `deleteCorsConfiguration` before `updateApi` when the API's current CORS configuration has a member that config leaves out |
+| `Stage` | `deleteAccessLogSettings` when the access log settings are removed or lose a member, `deleteRouteSettings` for each route key that is removed or loses a setting, `""` for `ClientCertificateId` and for each removed stage variable, `false` for `AutoDeploy`, the value of a new stage for each other setting that `DefaultRouteSettings` loses, and `untagResource` of the stage's ARN for each removed tag key, before `tagResource` sets the rest |
+| `Route` | `""` for `ModelSelectionExpression`, `OperationName`, `RouteResponseSelectionExpression` and `Target`, `[]` for `AuthorizationScopes`, `"NONE"` for `AuthorizationType`, `false` for `ApiKeyRequired`, `""` for each removed request model, and `deleteRouteRequestParameter` for each removed request parameter |
+| `LambdaIntegration` | `""` for `CredentialsArn` and `Description`, `30000` for `TimeoutInMillis`, `""` for each removed entry of `RequestParameters` and `RequestTemplates`, and `{}` for each removed status code of `ResponseParameters`, or `""` for a mapping that a status code loses |
 
-An update reads the resource first when it needs the current members or entries. No call removes a stage's `Description`, or a member of its `DefaultRouteSettings`, so those stay in AWS when config removes them.
+An update reads the resource first when it needs the current members or entries. No call removes a stage's `Description` or a throttling limit of its `DefaultRouteSettings`, so `Stage.rejectChange` fails the deploy when config removes one.
 
 Deleting an API deletes its stages, routes, integrations and authorizers, so each of those sets `blocksDeleteOf: [Api.type]`. AWS refuses to delete an integration or an authorizer that a route uses, so `Route` also lists `LambdaIntegration.type` and `RouteAuth.type`.
 
+### Values that API Gateway rewrites
+
+API Gateway stores some values in another form than the one it receives. `read` returns such a value as config gives it when the two are the same, so that deploy doesn't plan an update each time:
+
+| Resource | Stored form |
+| :--- | :--- |
+| `Api` | The CORS headers and origins in lower case, the CORS methods in capitals, and no CORS list that is empty |
+| `Stage` | The `DestinationArn` of `AccessLogSettings` without `:*` at the end |
+| `Route` | The method of `RouteKey` in capitals. `Route.find` looks for the stored form |
+
 ### Legacy create token tag
 
-`Api.read` (`packages/aws/src/resources/api-gateway/api.ts`) strips `"notation:create-token"` (`CREATE_TOKEN_TAG`) from `result.Tags` via `withoutCreateTokenTag`. If no other tags remain, it returns `undefined` so older tagged APIs do not plan an immutable `Tags` replacement. `Api.read` also computes `ExecuteApiSourceArn` via `executeApiSourceArn(key.ApiId!)`.
+`Api.read` (`packages/aws/src/resources/api-gateway/api.ts`) strips `"notation:create-token"` (`CREATE_TOKEN_TAG`) from `result.Tags` via `withoutCreateTokenTag`. If no other tags remain, it returns `undefined` so deploy doesn't compare the tag with `Tags` in config. `Api.read` also computes `ExecuteApiSourceArn` via `executeApiSourceArn(key.ApiId!)`.
 
 ## SQS internals
 
