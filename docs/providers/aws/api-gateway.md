@@ -275,9 +275,11 @@ export const publicStage = new apiGateway.Stage("api:public-api:stage", {
 
 API Gateway can't remove a single member of a CORS configuration, such as `MaxAge`. When a deploy removes a member, it deletes the API's CORS configuration and then sets the new one, so for a moment the API answers preflight requests without CORS headers.
 
+`AllowCredentials: true` needs the origins listed, or `https://*`. Notation refuses it together with the origin `*`, as API Gateway does.
+
 ## Conflicts and interrupted creates
 
-Notation retries the API Gateway conflict for concurrent modifications. If the conflict persists, let other edits to the API finish. For a duplicate route, check the route key on that API. For a quota or a resource still in use, resolve the reported problem before retrying.
+Notation retries the API Gateway conflict for concurrent modifications. If the conflict persists, let other edits to the API finish. For a duplicate route, check the route key on that API. For a quota or a resource still in use, resolve the reported problem before retrying. For example, API Gateway refuses to delete an API or a stage while a custom domain name has an API mapping to it.
 
 After an interrupted route or authorizer create, Notation looks through the API's routes or authorizers. If the API itself is gone, the child is gone too. If a later page is missing, Notation stops because it cannot tell whether the child exists.
 
@@ -291,7 +293,7 @@ After an interrupted route or authorizer create, Notation looks through the API'
 
 `router(apiGroup)` exposes `.get(path, target)`, `.post(path, target)`, `.put(path, target)`, `.patch(path, target)`, `.delete(path, target)`, and `.withAuthorizer(authorizer)`:
 
-- **`path`** (`` `/${string}` ``, required) – Route path starting with `/`, supporting parameter templates such as `"/orders/{id}"` and greedy paths such as `"/orders/{proxy+}"`.
+- **`path`** (`` `/${string}` ``, required) – Route path starting with `/`, supporting parameter templates such as `"/orders/{id}"` and greedy paths such as `"/orders/{proxy+}"`. Notation refuses a path that API Gateway refuses, such as one with a trailing slash, a parameter used twice, or a greedy parameter before the last part.
 - **`target`** (`ApiGatewayTarget`, required) – A `() => fn` thunk returning a `$lambda` declaration (with `apiGateway.schema(...)` or no `event`), or a `LambdaGroup` from `lambda()`.
 
 Router validation and integration rules:
@@ -319,9 +321,9 @@ Router validation and integration rules:
 | `id` | Required `IdOption<Id>` scoped to the API |
 | `name` | Optional AWS authorizer name override; defaults to `id` |
 | `api` | Required `ApiGroup` whose routes this authorizer guards |
-| `issuer` | Required OIDC or JWT issuer URL mapped to `JwtConfiguration.Issuer` |
-| `audience` | Required `string[]` of allowed JWT audiences mapped to `JwtConfiguration.Audience` |
-| `scopes` | Optional `string[]` of required OAuth scopes; defaults to `[]` |
+| `issuer` | Required `https://` URL of the OIDC or JWT issuer, mapped to `JwtConfiguration.Issuer` |
+| `audience` | Required `string[]` of `1` to `50` different JWT audiences, mapped to `JwtConfiguration.Audience` |
+| `scopes` | Optional `string[]` of up to `10` different OAuth scopes, of which a token must have one; defaults to `[]` |
 | `claims` | Optional `StandardSchemaV1` validator used by `decode()` on JWT claims |
 
 `jwtAuthorizer()` sets `IdentitySource` to `["$request.header.Authorization"]` and `AuthorizerType` to `"JWT"`. `id` must be `1` to `64` name-safe characters (changing it replaces the authorizer), and `name` omits the stage prefix.
