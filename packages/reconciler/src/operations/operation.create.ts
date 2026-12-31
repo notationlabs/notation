@@ -194,7 +194,10 @@ export async function* createResourceOperation(
       if (created.repeated) yield* emitCreateRepeated(params);
     } catch (caught) {
       const error = appliedPendingError(resource, caught) ?? caught;
-      if (!ResourceAlreadyExistsError.is(error)) {
+      if (
+        resource.requireCreateResult ||
+        !ResourceAlreadyExistsError.is(error)
+      ) {
         if (!isOutcomeUnknown(error) && !isHoldLost(error)) {
           yield* restoreRecord(params);
         }
@@ -1001,7 +1004,13 @@ export function canRecoverCreate(resource: BaseResource): boolean {
 function readsKeyFromParams(
   resource: BaseResource,
 ): resource is BaseResource & Required<Pick<BaseResource, "read">> {
-  return Boolean(resource.read) && !hasComputedPrimaryKey(resource);
+  // The record is written before create checks for a conflict. A read
+  // after a crash can therefore find somebody else's resource.
+  return (
+    !resource.requireCreateResult &&
+    Boolean(resource.read) &&
+    !hasComputedPrimaryKey(resource)
+  );
 }
 
 function hasComputedPrimaryKey(resource: BaseResource) {

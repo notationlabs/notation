@@ -280,6 +280,8 @@ export interface BaseResource {
   readonly replaceCreatesFirst?: boolean;
   /** See `DefineResourceMeta.readLag`. */
   readonly readLag?: DefineResourceMeta["readLag"];
+  /** See `DefineResourceMeta.requireCreateResult`. */
+  readonly requireCreateResult?: boolean;
   /** See `DefineResourceMeta.untested`. */
   readonly untested?: boolean;
   /** See `DefineResourceMeta.readLagsCreate`. */
@@ -406,6 +408,7 @@ export abstract class Resource<
   declare readonly deleteTakesDependents?: boolean;
   declare readonly replaceCreatesFirst?: boolean;
   declare readonly readLag?: DefineResourceMeta["readLag"];
+  declare readonly requireCreateResult?: boolean;
   declare readonly untested?: boolean;
   declare readonly readLagsCreate?: boolean;
   abstract schema: Schema;
@@ -1105,6 +1108,8 @@ export type DefineResourceMeta<Params = any> = {
   deletes: Deletes<Params>;
   /** Refuse replacement, even with a loss protection override, until the resource has passed a live test. */
   untested?: true;
+  /** Prevents taking over or deleting a named resource after an inconclusive create. */
+  requireCreateResult?: true;
   type: ResourceType;
   /**
    * The types of dependency that a resource of this type must be deleted
@@ -1430,6 +1435,11 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
           IntrinsicParams,
           Record<Implemented<Options>, {}>
         > {
+          if (meta.requireCreateResult && opts.find) {
+            throw new Error(
+              "A resource that requires a create result cannot use find.",
+            );
+          }
           class SimpleResource<
             D extends Record<string, BaseResource | void> = {},
             C extends Record<string, any> = ConfigParams<
@@ -1451,6 +1461,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             replaceCreatesFirst = meta.replaceCreatesFirst ?? false;
             readLag = meta.readLag;
             readLagsCreate = meta.readLagsCreate ?? false;
+            requireCreateResult = meta.requireCreateResult;
             untested = meta.untested;
             // A dependent can also be replaced when its parent is deleted.
             // Both engines check that cascade through rejectChange.
