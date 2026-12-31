@@ -43,10 +43,11 @@ export function storedIPv6(address: string): string {
 
 /**
  * Returns the bytes of a DNS character string, each as Cloudflare writes it:
- * `\"`, `\\`, `\195` for a byte that isn't printable ASCII, or the character.
- * In the input, a backslash can stand before any character.
+ * `\195` for a byte that isn't printable ASCII, a character of `special` after
+ * a backslash, or the character alone. In the input, a backslash can stand
+ * before any character.
  */
-function escapedBytes(text: string): string[] {
+function escapedBytes(text: string, special = '"\\'): string[] {
   return [...text.matchAll(/\\(\d{3})|\\?([^])/gu)]
     .flatMap(([, code, char]) =>
       code ? [Number(code)] : [...Buffer.from(char!)],
@@ -56,7 +57,7 @@ function escapedBytes(text: string): string[] {
         return `\\${String(byte).padStart(3, "0")}`;
       }
       const char = String.fromCharCode(byte);
-      return char === '"' || char === "\\" ? `\\${char}` : char;
+      return special.includes(char) ? `\\${char}` : char;
     });
 }
 
@@ -72,10 +73,11 @@ const STRING_MAX_BYTES = 255;
  * Returns the content of a TXT record. Content that starts and ends with a
  * quote is read as in a zone file. Its strings and words become quoted strings
  * with one space between them, and a string that is too long for DNS becomes
- * several. Other content only loses its outer spaces, as does content that
- * isn't valid in a zone file, for Cloudflare to refuse.
+ * several. Other content only loses its outer spaces. Returns `undefined` for
+ * content that Cloudflare refuses, because it starts and ends with a quote but
+ * isn't valid in a zone file, or has only empty strings.
  */
-export function storedText(content: string): string {
+export function storedText(content: string): string | undefined {
   const text = content.trim();
   if (!/^"[^]*"$/.test(text)) return text;
   // A quoted string, a word without quotes, or what stands between them. A `;`
@@ -87,9 +89,9 @@ export function storedText(content: string): string {
   let openParentheses = 0;
   while (part.lastIndex < text.length) {
     const match = part.exec(text);
-    if (!match) return text;
+    if (!match) return undefined;
     if (match[0] === "(") openParentheses++;
-    if (match[0] === ")" && --openParentheses < 0) return text;
+    if (match[0] === ")" && --openParentheses < 0) return undefined;
     const string = match[1] ?? match[2];
     if (string === undefined) continue;
     const bytes = escapedBytes(string);
@@ -100,8 +102,39 @@ export function storedText(content: string): string {
       start += STRING_MAX_BYTES;
     } while (start < bytes.length);
   }
-  if (openParentheses > 0) return text;
+  if (openParentheses > 0 || strings.every((string) => string === "")) {
+    return undefined;
+  }
   return strings.map((string) => `"${string}"`).join(" ");
+}
+
+/**
+ * Returns the key and the value of each service parameter of an HTTPS or SVCB
+ * record, with the values as Cloudflare stores them. Returns `undefined` for
+ * text that isn't a list of parameters.
+ */
+export function parseServiceParams(
+  params: string,
+): [key: string, value: string][] | undefined {
+  const param =
+    /([^\s="]+)(?:=(?:"((?:[^"\\]|\\[^])*)"|((?:[^\s"\\]|\\[^])*)))?(?:\s+|$)/y;
+  const text = params.trim();
+  const parsed: [string, string][] = [];
+  while (param.lastIndex < text.length) {
+    const match = param.exec(text);
+    if (!match) return undefined;
+    const [, key = "", quoted, bare] = match;
+    parsed.push([key, storedServiceValue(key, quoted ?? bare ?? "")]);
+  }
+  return parsed;
+}
+
+function storedServiceValue(key: string, value: string): string {
+  if (key === "ipv6hint") return value.split(",").map(storedIPv6).join(",");
+  if (key === "port") return value.replace(/^0+(?=\d)/, "");
+  // A key without a name, such as `key65333`, can have any bytes as its value.
+  if (/^key\d+$/.test(key)) return escapedBytes(value, '"\\ ;').join("");
+  return value;
 }
 
 /**
@@ -110,21 +143,9 @@ export function storedText(content: string): string {
  * parameters is returned as it is, for Cloudflare to refuse.
  */
 export function storedServiceParams(params: string): string {
-  const param = /([^\s="]+)(?:=(?:"((?:[^"\\]|\\[^])*)"|([^\s"]*)))?(?:\s+|$)/y;
-  const text = params.trim();
-  const stored: string[] = [];
-  while (param.lastIndex < text.length) {
-    const match = param.exec(text);
-    if (!match) return text;
-    const [, key, quoted, bare] = match;
-    const value = quoted ?? bare ?? "";
-    stored.push(
-      key === "ipv6hint"
-        ? `${key}="${value.split(",").map(storedIPv6).join(",")}"`
-        : `${key}="${value}"`,
-    );
-  }
-  return stored.join(" ");
+  const parsed = parseServiceParams(params);
+  if (!parsed) return params.trim();
+  return parsed.map(([key, value]) => `${key}="${value}"`).join(" ");
 }
 
 /** Rounds an altitude in metres to the centimetre, as Cloudflare stores it. */

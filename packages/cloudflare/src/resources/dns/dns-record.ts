@@ -297,8 +297,8 @@ async function findIdentical(
 
 /**
  * Throws unless `RecordName` ends with the zone's name. Cloudflare would
- * otherwise add the zone's name, and an update with a mistyped name would move
- * a live record to a name that nobody uses.
+ * otherwise add the zone's name, or read `@` as the zone itself. An update with
+ * a mistyped name would then move a live record to a name that nobody uses.
  */
 async function checkName({ ZoneId, RecordName }: DNSRecordCreateParams) {
   let zone: string;
@@ -331,7 +331,7 @@ const alreadyExists = (params: DNSRecordCreateParams) =>
  * was changed outside notation, deploy sets it back to the config. Deploy
  * doesn't change the record's tags and settings.
  *
- * Follows the blueprint `cloudflare/dns/record` at version 1.0.0.
+ * Follows the blueprint `cloudflare/dns/record` at version 1.2.0.
  */
 export const DNSRecord = dnsRecordSchema.defineOperations({
   // There is no `find`, because deploy takes over whatever `find` returns, even
