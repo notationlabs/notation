@@ -399,6 +399,10 @@ The deploy then sets the log group's retention to the configured value, or remov
 | not set | `30` | Deletes the retention policy |
 | not set | no retention | Nothing |
 
+An account-level retention policy overrides the retention of each log group that it selects. While one applies to a log group, a deploy doesn't compare the log group's retention with the config. The deploy still sends a retention that you change in the config, and AWS uses it when the policy stops applying.
+
+`LambdaLogGroup` also accepts `kmsKeyId`, which must be the ARN of a KMS key, and `tags`, with at most 50 entries. A key ID, an alias name or a tag that CloudWatch Logs refuses fails before the deploy calls AWS.
+
 ### Trigger builders
 
 `@notation/aws/lambda` exports three trigger builders and an infra mapping helper:

@@ -41,15 +41,38 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
     // [.-_/#A-Za-z0-9]
     physicalName: { maxLength: 512, prefix: "/aws/lambda/", base: nameBase },
   },
+  /** The ARN of the KMS key that encrypts new log events. */
   kmsKeyId: {
     propertyType: "param",
     presence: "optional",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.startsWith("arn:", "Expected the ARN of a KMS key"),
+      v.maxLength(256),
+    ),
   },
   tags: {
     propertyType: "param",
     presence: "optional",
-    value: v.record(v.string(), v.string()),
+    value: v.pipe(
+      v.record(
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^(?!aws:)[\p{L}\p{Z}\p{N}_.:/=+\-@]{1,128}$/u,
+            "Expected a tag key of 1 to 128 letters, digits, spaces and _ . : / = + - @ that doesn't start with aws:",
+          ),
+        ),
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^[\p{L}\p{Z}\p{N}_.:/=+\-@]{0,256}$/u,
+            "Expected a tag value of up to 256 letters, digits, spaces and _ . : / = + - @",
+          ),
+        ),
+      ),
+      v.maxEntries(50, "Expected at most 50 tags"),
+    ),
   },
   /**
    * The number of days that the log group keeps its events. `null`, or no
@@ -57,7 +80,8 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
    * has a retention is changed to keep its events forever. Only the values
    * in the log group blueprint are accepted. When the log group in AWS has
    * another value, the read warns about it and deploy sets the retention in
-   * AWS to the configured one.
+   * AWS to the configured one. While an account-level retention policy sets
+   * the log group's retention, deploy doesn't compare it with the config.
    */
   retentionInDays: {
     propertyType: "param",
@@ -72,14 +96,16 @@ const lambdaLogGroupSchema = lambdaLogGroup.defineSchema({
  * name, which starts with `/aws/lambda/`. The function's `LoggingConfig`
  * names the log group. Delete succeeds when the log group is already gone.
  *
- * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 3.0.0.
+ * Follows the blueprint `aws/cloudwatch-logs/log-group` at version 1.3.0.
  */
 export const LambdaLogGroup = lambdaLogGroupSchema.defineOperations({
   create: async (params) => {
-    const { retentionInDays, ...input } = params;
+    const { retentionInDays, tags, ...input } = params;
     const logs = cloudWatchLogsClient();
     try {
-      await logs.createLogGroup(input);
+      // CreateLogGroup refuses an empty map of tags.
+      const hasTags = tags && Object.keys(tags).length > 0;
+      await logs.createLogGroup(hasTags ? { ...input, tags } : input);
     } catch (error) {
       throw mapToStandardCreateError(error);
     }
@@ -103,6 +129,10 @@ export const LambdaLogGroup = lambdaLogGroupSchema.defineOperations({
     if (!logGroup) {
       throw new ResourceNotFoundError("Log group was not found");
     }
+    // An account-level retention policy overrides the log group's own
+    // retention, and AWS then returns the policy's. PutRetentionPolicy can't
+    // change that value, so comparing it would plan an update on each deploy.
+    if (logGroup.retentionPolicyName) return { logGroupName: key.logGroupName };
     return {
       logGroupName: key.logGroupName,
       retentionInDays: logGroup.retentionInDays ?? null,
