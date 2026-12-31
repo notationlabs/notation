@@ -50,8 +50,6 @@ export type ArtifactsRepositoryDependencies = {
   namespace: ArtifactsNamespaceInstance;
 };
 
-// TODO: Replace the repository to change `description`, `default_branch` or
-//   `read_only`.
 const artifactsRepository = resource<ArtifactsRepositorySchema>({
   type: "cloudflare/artifacts/ArtifactsRepository",
   provider: "@notation/cloudflare/resources",
@@ -296,7 +294,7 @@ const readParams = (output: GetRepositoryOutput) => ({
  * A Git repository that Artifacts hosts in a namespace. Git clients clone,
  * fetch and push through its remote URL with a repository token.
  *
- * Follows the blueprint `cloudflare/artifacts/repository` at version 1.1.0.
+ * Follows the blueprint `cloudflare/artifacts/repository` at version 1.2.0.
  */
 export const ArtifactsRepository = artifactsRepository
   .defineSchema(artifactsRepositoryItems)

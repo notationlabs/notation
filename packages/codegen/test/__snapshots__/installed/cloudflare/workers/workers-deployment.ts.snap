@@ -232,11 +232,13 @@ const readParams = (output: GetDeploymentOutput) => ({
  * The split of a Worker's traffic between one or two of its versions. The
  * latest deployment serves the Worker's traffic.
  *
- * Follows the blueprint `cloudflare/workers/deployment` at version 1.6.0.
+ * Follows the blueprint `cloudflare/workers/deployment` at version 1.7.0.
  */
 export const WorkersDeployment = workersDeployment
   .defineSchema(workersDeploymentItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "duplicate" and one with other input with "unknown".
     // TODO: A version created with `deploy=true` also makes a deployment, of
     //   that version at 100%. A version created without it makes none.
     // TODO: A deployment can't cross a Durable Object lifecycle change made

@@ -6,8 +6,10 @@ import { format } from "prettier";
 import { describe, expect, it } from "vitest";
 import { draftFile } from "../src/write.ts";
 
-// Drafts every blueprint that the provider packages install, as the CLI
-// drafts it, and pins what each drafts to or why it is refused. A draft is
+// Drafts the installed blueprints that a resource follows and those that
+// `refused` and `typeErrors` list, as the CLI drafts them, and pins what each
+// drafts to or why it is refused. The packages install blueprints of many
+// other services, which join when a resource follows them. A draft is
 // pinned by a snapshot of its module, the sends that its requests leave out,
 // and the errors of a typecheck of it in its provider package. A draft that
 // typechecks can still be wrong: it is a start, which the TODOs say how to
@@ -170,18 +172,33 @@ function installed(): string[] {
   ];
 }
 
-const files = installed();
 const idOf = (file: string): string =>
   JSON.parse(fs.readFileSync(file, "utf8")).id;
 
-describe("the installed blueprints", () => {
-  it("are the 89 of the provider packages' Blueprints packages", () => {
-    expect(files).toHaveLength(89);
-  });
+/** The ids that the doc comments of the resources name with a version. */
+function followed(): string[] {
+  return fs
+    .globSync("*/src/resources/**/*.ts", { cwd: packages })
+    .flatMap((file) => {
+      const source = fs.readFileSync(path.join(packages, file), "utf8");
+      // Joins the lines of a comment, because a line can end inside the phrase.
+      const text = source.replace(/\n\s*(\/\/|\*) ?/g, " ");
+      return [
+        ...text.matchAll(/`((?:aws|cloudflare)\/[\w/-]+)`,? at version\s/g),
+      ].map(([, id]) => id!);
+    });
+}
 
-  it("include each refused blueprint", () => {
-    const ids = files.map(idOf);
-    for (const id of Object.keys(refused)) expect(ids).toContain(id);
+const ids = new Set([
+  ...followed(),
+  ...Object.keys(refused),
+  ...Object.keys(typeErrors),
+]);
+const files = installed().filter((file) => ids.has(idOf(file)));
+
+describe("the installed blueprints", () => {
+  it("include each blueprint that is followed or listed here", () => {
+    expect(files.map(idOf).sort()).toEqual([...ids].sort());
   });
 });
 

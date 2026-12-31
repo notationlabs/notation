@@ -160,7 +160,7 @@ const readParams = (output: GetRolePolicyOutput) => ({
  * A permissions policy that is embedded in one role, and can't outlive the
  * role.
  *
- * Follows the blueprint `aws/iam/role-policy` at version 2.1.0.
+ * Follows the blueprint `aws/iam/role-policy` at version 2.2.1.
  */
 export const IAMRolePolicy = iamRolePolicy
   .defineSchema(iamRolePolicyItems)

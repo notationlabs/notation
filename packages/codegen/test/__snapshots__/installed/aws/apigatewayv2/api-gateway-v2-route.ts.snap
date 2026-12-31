@@ -71,6 +71,8 @@ export type APIGatewayV2RouteSchema = {
 //   yet.
 // TODO: depend on aws/apigatewayv2/authorizer, which has no resource in the
 //   package yet.
+// TODO: depend on aws/apigatewayv2/model, which has no resource in the package
+//   yet.
 const apiGatewayV2Route = resource<APIGatewayV2RouteSchema>({
   type: "aws/apigatewayv2/APIGatewayV2Route",
   provider: "@notation/aws/resources",
@@ -388,7 +390,7 @@ const readParams = (output: GetRouteOutput) => ({
  * A route of an HTTP or WebSocket API, which sends the requests that match its
  * route key to a target integration, after the route's authorization.
  *
- * Follows the blueprint `aws/apigatewayv2/route` at version 2.2.0.
+ * Follows the blueprint `aws/apigatewayv2/route` at version 2.3.0.
  */
 export const APIGatewayV2Route = apiGatewayV2Route
   .defineSchema(apiGatewayV2RouteItems)

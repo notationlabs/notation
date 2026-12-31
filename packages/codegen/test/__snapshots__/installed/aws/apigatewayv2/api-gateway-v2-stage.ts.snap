@@ -77,6 +77,8 @@ export type APIGatewayV2StageSchema = {
 //   yet.
 // TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
 //   package yet.
+// TODO: depend on aws/apigatewayv2/deployment, which has no resource in the
+//   package yet.
 const apiGatewayV2Stage = resource<APIGatewayV2StageSchema>({
   type: "aws/apigatewayv2/APIGatewayV2Stage",
   provider: "@notation/aws/resources",
@@ -292,8 +294,9 @@ const apiGatewayV2StageItems = {
   // TODO: AWS refuses when AutoDeploy is true in UpdateStage with
   //   BadRequestException refused: any value.
   // TODO: CreateStage takes a DeploymentId together with `AutoDeploy` `true`.
-  // TODO: CreateDeployment with the stage's name sets it. CreateDeployment
-  //   isn't in this blueprint.
+  // TODO: For a manual stage, wait for the new deployment to reach DEPLOYED and
+  //   confirm the stage pointer. CreateDeployment can return a snapshot that
+  //   later reaches FAILED without moving the stage.
   // TODO: Turning `AutoDeploy` off keeps the DeploymentId of the last automatic
   //   deployment.
   /**
@@ -547,7 +550,7 @@ const readParams = (output: GetStageOutput) => ({
  * API's routes at the stage's path of the API's endpoint, with its own
  * throttling, logging and variables.
  *
- * Follows the blueprint `aws/apigatewayv2/stage` at version 4.4.0.
+ * Follows the blueprint `aws/apigatewayv2/stage` at version 4.5.0.
  */
 export const APIGatewayV2Stage = apiGatewayV2Stage
   .defineSchema(apiGatewayV2StageItems)

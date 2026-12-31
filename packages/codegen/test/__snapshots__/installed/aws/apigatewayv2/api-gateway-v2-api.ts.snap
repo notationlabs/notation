@@ -284,8 +284,8 @@ const apiGatewayV2ApiItems = {
   // TODO: An HTTP API takes `${request.method} ${request.path}`, with braces,
   //   as well as its default, `$request.method $request.path`, without, and
   //   stores each as given.
-  // TODO: A WebSocket API takes any string, also one that isn't a selection
-  //   expression.
+  // TODO: A WebSocket API also takes a RouteSelectionExpression that isn't a
+  //   selection expression.
   // TODO: CreateApi of a WebSocket API without it is refused with
   //   `BadRequestException` and the message `Invalid routeSelectionExpression`.
   /**
@@ -319,9 +319,8 @@ const apiGatewayV2ApiItems = {
   //   GetTags take. The template `apiArn` of their `ResourceArn` is the one form
   //   that they accept, with the region of the client and no account ID. An ARN
   //   with another region, a trailing `/` or `/restapis/` is refused with
-  //   `BadRequestException`, one with the account ID with
-  //   `AccessDeniedException`, and one with the ID in upper case is
-  //   `NotFoundException`.
+  //   `BadRequestException`, one with the account ID with `BadRequestException`
+  //   in eu-west-2, and one with the ID in upper case is `NotFoundException`.
   /**
    * The API's tags.
    *
@@ -414,7 +413,7 @@ const readParams = (output: GetApiOutput) => ({
  * An HTTP API or a WebSocket API of API Gateway, which holds the routes,
  * integrations, authorizers and stages that serve requests at its endpoint.
  *
- * Follows the blueprint `aws/apigatewayv2/api` at version 3.0.0.
+ * Follows the blueprint `aws/apigatewayv2/api` at version 3.1.0.
  */
 export const APIGatewayV2Api = apiGatewayV2Api
   .defineSchema(apiGatewayV2ApiItems)

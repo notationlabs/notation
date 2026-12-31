@@ -62,8 +62,6 @@ export type ContainersApplicationSchema = {
   ReadResult: ContainersApplicationReadResult;
 };
 
-// TODO: A program finds an application by its name with the list's `name`
-//   query.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since Cloudflare assigns ApplicationId.
 const containersApplication = resource<ContainersApplicationSchema>({
@@ -123,8 +121,6 @@ const containersApplicationItems = {
   //   and the application keeps the name as it was sent.
   // TODO: The PATCH accepts `name`, which the API model doesn't list for it,
   //   and ignores it: the application keeps its name.
-  // TODO: The list takes `name` in its query and answers only the application
-  //   with that name.
   /**
    * The application's name.
    *
@@ -676,11 +672,14 @@ const readParams = (output: GetApplicationOutput) => ({
  * Runs container instances for the objects of a Durable Object namespace, from
  * an image, with a configuration that rollouts change.
  *
- * Follows the blueprint `cloudflare/containers/application` at version 1.9.0.
+ * Follows the blueprint `cloudflare/containers/application` at version 1.10.0.
  */
 export const ContainersApplication = containersApplication
   .defineSchema(containersApplicationItems)
   .defineOperations({
+    // TODO: when the resource exists, Cloudflare answers a create with the same
+    //   input with "refused" and one with other input with "refused", with 1602
+    //   already exists.
     // TODO: the read can show the old state for 10 seconds after the create.
     // TODO: The application's namespace must be container-enabled before the
     //   POST: a deployed version of the namespace's Worker must list the class in

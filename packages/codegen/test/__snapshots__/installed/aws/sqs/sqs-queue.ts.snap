@@ -655,7 +655,7 @@ const readParams = (output: GetQueueAttributesOutput) => ({
  * delivery, retention, dead-letter, access and encryption settings that apply
  * to its messages.
  *
- * Follows the blueprint `aws/sqs/queue` at version 1.7.0.
+ * Follows the blueprint `aws/sqs/queue` at version 1.8.0.
  */
 export const SQSQueue = sqsQueue.defineSchema(sqsQueueItems).defineOperations({
   // TODO: when the resource exists, AWS answers a create with the same input
