@@ -33,7 +33,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprin
         name: i.text("TunnelName"),
         tunnel_secret: .Some(i.text("TunnelSecret")),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
     let id = if reply.output is .Some(made) { made.id } else { Option<str>.None }
     notation.cloudflare.created("TunnelId", id)?
@@ -62,7 +62,7 @@ pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         name: .Some(i.text("TunnelName")),
         tunnel_secret: .Some(i.text("TunnelSecret")),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
 }
 

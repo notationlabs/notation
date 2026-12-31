@@ -44,6 +44,6 @@ pub fn tunnel_virtual_network(options: TunnelVirtualNetworkOptions) -> TunnelVir
     TunnelVirtualNetwork { id }
 }
 
-pub fn TunnelVirtualNetwork.virtual_network_id(network: TunnelVirtualNetwork) -> notation.Output {
-    notation.output(network.id.text(), "VirtualNetworkId")
+pub fn TunnelVirtualNetwork.virtual_network_id(resource: TunnelVirtualNetwork) -> notation.Output {
+    notation.output(resource.id.text(), "VirtualNetworkId")
 }

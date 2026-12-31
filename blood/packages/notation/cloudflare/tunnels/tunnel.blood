@@ -50,6 +50,6 @@ pub fn tunnel(options: TunnelOptions) -> Tunnel needs { Infra } {
     Tunnel { id }
 }
 
-pub fn Tunnel.tunnel_id(tunnel: Tunnel) -> notation.Output {
-    notation.output(tunnel.id.text(), "TunnelId")
+pub fn Tunnel.tunnel_id(resource: Tunnel) -> notation.Output {
+    notation.output(resource.id.text(), "TunnelId")
 }

@@ -121,6 +121,8 @@ export function generateBlood(repo: string, check: boolean) {
  * date.
  */
 export async function generateFile(repo: string, file: string, check: boolean) {
+  // Stops before writing anything if a resource can't be written in Blood.
+  bloodFiles(repo);
   const result = await generateTypescript(repo, file, check);
   return { ...result, blood: generateBlood(repo, check) };
 }

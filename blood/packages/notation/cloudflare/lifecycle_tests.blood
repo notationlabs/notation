@@ -886,8 +886,8 @@ test "tunnel answers" {
         // A page from a proxy doesn't mean that the tunnel is gone.
         Case { op: .Read, replies: [raw(get, "<html>")], result: "Unknown" },
         Case { op: .Read, replies: [refused(get, 403, 10000)], result: "Refused" },
-        // Cloudflare can answer this for a tunnel that still exists.
-        Case { op: .Update, replies: [said(patch, 404, 1002, "Tunnel not found")], result: "Refused" },
+        // Cloudflare can answer this for a tunnel that still exists. Deploy reads the tunnel then.
+        Case { op: .Update, replies: [said(patch, 404, 1002, "Tunnel not found")], result: "NotFound" },
         Case { op: .Delete, replies: [ok(delete, "null")], result: "ok" },
         Case { op: .Delete, replies: [said(delete, 404, 1002, "Tunnel not found")], result: "ok" },
         Case { op: .Delete, replies: [refused(delete, 400, 1022)], result: "Refused" },

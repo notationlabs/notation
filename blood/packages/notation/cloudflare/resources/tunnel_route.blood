@@ -27,7 +27,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprin
         virtual_network_id: .Some(i.text("VirtualNetworkId")),
         tunnel_id: i.text("TunnelId"),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
     let id = if reply.output is .Some(made) { made.id } else { Option<str>.None }
     notation.cloudflare.created("RouteId", id)?
@@ -61,7 +61,7 @@ pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         virtual_network_id: .Some(i.text("VirtualNetworkId")),
         tunnel_id: .Some(i.text("TunnelId")),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
 }
 

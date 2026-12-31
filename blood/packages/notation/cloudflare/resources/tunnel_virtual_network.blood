@@ -29,7 +29,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprin
         is_default_network: notation.cloudflare.param(i, "IsDefaultNetwork").as_bool(),
         name: i.text("VirtualNetworkName"),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
     let id = if reply.output is .Some(made) { made.id } else { Option<str>.None }
     notation.cloudflare.created("VirtualNetworkId", id)?
@@ -61,7 +61,7 @@ pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         is_default_network: .Some(notation.cloudflare.param(i, "IsDefaultNetwork").as_bool() ?? false),
         name: .Some(i.text("VirtualNetworkName")),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
 }
 

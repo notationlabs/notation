@@ -12,7 +12,7 @@ pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
             method: request.method.clone(),
             path: request.path.clone(),
             headers: ["${header.0}: ${header.1}" for header in request.headers],
-            body: if request.body is .Some(text) { text.clone() } else { "" },
+            body: request.body.clone() ?? "",
         }
         let tries: u64 = 1
         while true {
@@ -32,7 +32,7 @@ pub layer Client.Blueprints: blueprints.cloudflare.Http needs { Client } {
     }
 }
 
-/// Why a read or a delete failed.
+/// Why a call failed.
 pub fn fault(error: blueprints.Error) -> notation.Fault {
     if error.kind == .NoAnswer {
         return if error.may_have_applied == .Some(false) { .Refused(error.message.clone()) } else { .Unknown(error.message.clone()) }
@@ -52,15 +52,6 @@ pub fn fault(error: blueprints.Error) -> notation.Fault {
     if error.kind == .NotFound { return .NotFound(message) }
     let unclear = status >= 500 && (error.kind == .Unknown || error.kind == .Retry)
     if error.may_have_applied ?? unclear { .Unknown(message) } else { .Refused(message) }
-}
-
-/// Why a create or an update failed. A 404 doesn't mean that the resource is
-/// gone, because the call can also name another resource that isn't there.
-pub fn write_fault(error: blueprints.Error) -> notation.Fault {
-    match fault(error) {
-        .NotFound(message) => .Refused(message),
-        other => other,
-    }
 }
 
 /// The result of a create, from the ID that Cloudflare chose.
@@ -88,6 +79,7 @@ pub fn found<T: std.Clone>(reply: blueprints.Reply<T>, name: str) -> T fails { n
 /// Whether the text matches a pattern that the generator has rewritten from
 /// JavaScript.
 pub fn matches(pattern: str, text: str) -> bool {
-    let matcher = regex.compile_pcre(pattern) catch { regex.Refused { .. } => return false }
+    // The generator writes only patterns that compile.
+    let matcher = regex.compile_pcre(pattern) catch { regex.Refused { .. } => assert false }
     matcher.try_is_match(text) catch { regex.MatchLimitExceeded {} => false }
 }

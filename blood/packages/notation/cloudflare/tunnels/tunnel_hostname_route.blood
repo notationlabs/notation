@@ -63,6 +63,6 @@ pub fn tunnel_hostname_route(options: TunnelHostnameRouteOptions) -> TunnelHostn
     TunnelHostnameRoute { id }
 }
 
-pub fn TunnelHostnameRoute.hostname_route_id(route: TunnelHostnameRoute) -> notation.Output {
-    notation.output(route.id.text(), "HostnameRouteId")
+pub fn TunnelHostnameRoute.hostname_route_id(resource: TunnelHostnameRoute) -> notation.Output {
+    notation.output(resource.id.text(), "HostnameRouteId")
 }

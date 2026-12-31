@@ -209,8 +209,7 @@ pub layer Cloud.Live(move paths: notation.cloudflare.container_image.DockerPaths
     fn update(i: notation.Instance, changed: Vec<str>, _previous: Map<str, std.json.Value>) fails { notation.Fault } {
         provide { AwsWait(i.id.clone(), i.kind.clone(), "update"), CloudflareWait(i.id.clone(), i.kind.clone(), "update") } {
             if is_cloudflare(i) {
-                let sent = provider_input(i)
-                notation.cloudflare.update(sent, changed) catch { fault => fail scrub_fault(fault, sent) }
+                notation.cloudflare.update(provider_input(i), changed)?
             } else if i.kind == "aws/lambda/LambdaFunction" && changed.contains("Environment") {
                 let sent = notation.aws.function.inherit_environment(provider_input(i))?
                 notation.aws.update(sent, changed) catch { fault => fail scrub_fault(fault, sent) }

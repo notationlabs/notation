@@ -66,10 +66,16 @@ it.each<[string, (b: Blueprint, s: Decisions) => void]>([
 });
 
 it("rewrites a pattern so that it means the same in Blood", () => {
-  expect(portablePattern(String.raw`^\d+[\w.-]\.(?:a|b).$`)).toBe(
-    String.raw`^[0-9]+[A-Za-z0-9_.-]\.(?:a|b)[^\r\n]\z`,
+  expect(portablePattern(String.raw`^\d+[\w-.[]\.(?:a|b).$`)).toBe(
+    String.raw`^[0-9]+[_A-Za-z0-9-.\[]\.(?:a|b)[^\r\n]\z`,
   );
-  for (const pattern of [String.raw`\s`, "(?<n>a)", "é"]) {
+  for (const pattern of [
+    String.raw`\s`,
+    String.raw`[.-\w]`,
+    "[]",
+    "(?<n>a)",
+    "é",
+  ]) {
     expect(() => portablePattern(pattern)).toThrow("Blood can");
   }
 });

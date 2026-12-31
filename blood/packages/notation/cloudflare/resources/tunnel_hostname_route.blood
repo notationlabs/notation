@@ -28,7 +28,7 @@ pub fn create(i: notation.Instance) -> Map<str, std.json.Value> needs { blueprin
         match_type: notation.cloudflare.param(i, "MatchType").as_str().map { move text => blueprints.cloudflare.tunnels.HostnameRouteMatchType.of(text) },
         tunnel_id: i.text("TunnelId"),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
     let id = if reply.output is .Some(made) { made.id } else { Option<str>.None }
     notation.cloudflare.created("HostnameRouteId", id)?
@@ -62,7 +62,7 @@ pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         match_type: .Some(blueprints.cloudflare.tunnels.HostnameRouteMatchType.of(notation.cloudflare.param(i, "MatchType").as_str() ?? "suffix")),
         tunnel_id: .Some(i.text("TunnelId")),
     }) catch {
-        error => fail notation.cloudflare.write_fault(error),
+        error => fail notation.cloudflare.fault(error),
     }
 }
 

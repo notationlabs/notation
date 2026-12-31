@@ -221,3 +221,41 @@ test "an unchanged source revision in a fixed field needs no replacement approva
         }
     }
 }
+
+test "a tunnel takes its secret from a credential, in every write" {
+    provide { std.sys.Host } {
+        let vars = std.sys.EnvMap.from([("EDGE_SECRET", "hunter2")])?
+        provide { Simulation } {
+            provide { Cloud.Fake, SimulatedFrontEnd, Sources.Live(move vars) } {
+                provide { Credentials.Session([], true) } {
+                    let source = notation.Resource {
+                        id: "std:env:edge", kind: "std/sources/Env", params: source_params([("key", "EDGE_SECRET"), ("version", "v1")]),
+                    }
+                    let tunnel = notation.Resource {
+                        id: "cloudflare:tunnel:edge", kind: "cloudflare/tunnels/Tunnel",
+                        params: one_param("AccountId", .Str("a")), depends_on: [source.id.clone()],
+                    }
+                    tunnel.params.insert("TunnelName", .Str("edge"))
+                    tunnel.params.insert("TunnelSecret", notation.value(notation.output(source.id, "value")))
+                    let wanted = notation.Manifest { app: "shop", stage: "dev", resources: [source, tunnel] }
+                    deploy(wanted, DeployOptions {})?
+                    wanted.resources[1].params.insert("TunnelName", .Str("renamed"))
+                    deploy(wanted, DeployOptions {})?
+                    let record = State.record("cloudflare:tunnel:edge")? ?? fail EngineError { message: "no tunnel" }
+                    assert record.params.get_cloned("TunnelName") == .Some(.Str("renamed"))
+                    assert !std.json.encode(State.records()?).contains("hunter2")
+                    // The secret didn't change, but the update has to send it.
+                    let sent = for_write(record.instance(), record.params)?
+                    assert sent.text("TunnelSecret") == "hunter2"
+                    let nested = record.instance()
+                    nested.params.insert("TunnelName", nested.params.get_cloned("TunnelSecret") ?? .Null)
+                    let refused = try {
+                        validate_secrets(nested)?
+                        ""
+                    } catch { PlanError { message } => message }
+                    assert refused.contains("This field can't take a credential")
+                }
+            }
+        }
+    }
+}

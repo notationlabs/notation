@@ -46,8 +46,17 @@ const SCALARS: Record<string, { type: string; as: string }> = {
   boolean: { type: "bool", as: "as_bool" },
 };
 
+// The keywords that the Blood SDK also avoids.
+const KEYWORDS = new Set(
+  "match mut move priv fn struct enum let if else for while loop break continue return provide const test namespace region recur requires ensures self true false try".split(
+    " ",
+  ),
+);
+
+/** A name in Blood, such as `virtual_network_id`. A keyword ends with `_`. */
 export function snake(name: string): string {
-  return kebab(name).replace(/-/g, "_");
+  const words = kebab(name).replace(/-/g, "_");
+  return KEYWORDS.has(words) ? `${words}_` : words;
 }
 
 /** Writes text as a Blood string. */
@@ -127,6 +136,12 @@ function checkSupported({ blueprint, index, spec, params, ...plan }: Plan) {
       refuse(`${path}, of the type ${field.type}`);
     }
     const { default: unset, clear } = spec.fields[path] ?? {};
+    if (
+      spec.fields[path]?.pattern &&
+      (field.sensitive || spec.fields[path]?.external)
+    ) {
+      refuse(`a pattern for ${path}, which isn't plain text`);
+    }
     if (unset === null || clear === null) {
       refuse(`null as the default or the cleared value of ${path}`);
     }
@@ -181,11 +196,14 @@ function enumType(plan: Plan, param: Param): string {
   }));
   const name = enumName(plan, param);
   if (
-    variants.some(({ entry, variant }) => kebab(variant) !== entry) ||
+    variants.some(
+      ({ entry, variant }) =>
+        kebab(variant) !== entry || !/^[A-Z][A-Za-z0-9]*$/.test(variant),
+    ) ||
     new Set(variants.map(({ variant }) => variant)).size !== variants.length
   ) {
     throw new Error(
-      `${plan.blueprint.id}: The values of ${param.path} aren't in kebab case, which ${name} needs in Blood`,
+      `${plan.blueprint.id}: The values of ${param.path} can't be variants of ${name} in Blood`,
     );
   }
   return [
@@ -285,7 +303,6 @@ function declaration(plan: Plan, type: string): string {
     (param) => param.propertyType === "param" && param.immutable,
   );
   const module = snake(name);
-  const self = module.split("_").at(-1)!;
   const key = primaryKey(plan);
   const lines = [
     ...ordered
@@ -314,8 +331,8 @@ function declaration(plan: Plan, type: string): string {
     "    })",
     `    ${name} { id }`,
     "}\n",
-    `pub fn ${name}.${snake(key.name)}(${self}: ${name}) -> notation.Output {`,
-    `    notation.output(${self}.id.text(), ${text(key.name)})`,
+    `pub fn ${name}.${snake(key.name)}(resource: ${name}) -> notation.Output {`,
+    `    notation.output(resource.id.text(), ${text(key.name)})`,
     "}\n",
   ];
   return lines.join("\n");
@@ -459,7 +476,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
   const blocks = [
     [
       signature("create", ` -> ${MAP}`),
-      ...call(create, "reply", ["fail notation.cloudflare.write_fault(error)"]),
+      ...call(create, "reply", ["fail notation.cloudflare.fault(error)"]),
       `    let id = if reply.output is .Some(made) { made.${created.field} } else { Option<str>.None }`,
       `    notation.cloudflare.created(${text(key.name)}, id)?`,
       "}",
@@ -497,9 +514,7 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
       ? [
           [
             signature("update", ""),
-            ...call(update, "_", [
-              "fail notation.cloudflare.write_fault(error)",
-            ]),
+            ...call(update, "_", ["fail notation.cloudflare.fault(error)"]),
             "}",
           ],
         ]
@@ -596,6 +611,9 @@ function rawText(pattern: string): string {
   return pattern.includes('"') ? `r#"${pattern}"#` : `r"${pattern}"`;
 }
 
+/** What `\d` and `\w` match in JavaScript. A `-` can follow either in a class. */
+const RANGES: Record<string, string> = { d: "0-9", w: "_A-Za-z0-9" };
+
 /**
  * Rewrites a JavaScript pattern as one that means the same to the PCRE engine
  * of Blood's `regex` package. There, `$` also matches before a last line break,
@@ -604,38 +622,33 @@ function rawText(pattern: string): string {
  * two characters and Blood counts it as one, so a length limit can differ.
  */
 export function portablePattern(pattern: string): string {
-  let out = "";
-  let inClass = false;
-  for (let i = 0; i < pattern.length; i++) {
-    const char = pattern[i]!;
-    if (char === "\\") {
-      const next = pattern[++i] ?? "";
-      const range = { d: "0-9", w: "A-Za-z0-9_" }[next];
-      if (range) out += inClass ? range : `[${range}]`;
-      else if (/[^A-Za-z0-9]/.test(next)) out += char + next;
-      else throw new Error(`Blood can't check \\${next} in ${pattern}`);
-    } else if (inClass) {
-      if (char === "[") out += "\\[";
-      else out += char;
-      if (char === "]") inClass = false;
-    } else if (char === "[") {
-      inClass = true;
-      out += char;
-    } else if (char === ".") {
-      out += "[^\\r\\n]";
-    } else if (char === "(" && pattern[i + 1] === "?") {
-      if (!/^\(\?(?::|=|!|<=|<!)/.test(pattern.slice(i))) {
-        throw new Error(`Blood can't check a named group in ${pattern}`);
+  const refuse = (syntax: string): never => {
+    throw new Error(`Blood can't check ${syntax} in ${pattern}`);
+  };
+  if (/[^\x20-\x7e]/.test(pattern)) refuse("characters outside ASCII");
+  const escape = (token: string, inClass: boolean) => {
+    const range = RANGES[token.slice(1)];
+    if (range) return inClass ? range : `[${range}]`;
+    return /^\\[^A-Za-z0-9]$/.test(token) ? token : refuse(token);
+  };
+  return pattern.replace(
+    /\\.?|\[(?:\\.|[^\]\\])*\]|\(\?(?:<?.)?|[.$]/g,
+    (token) => {
+      if (token === ".") return "[^\\r\\n]";
+      if (token === "$") return "\\z";
+      if (token.startsWith("\\")) return escape(token, false);
+      if (token.startsWith("(")) {
+        return /^\(\?(?:[:=!]|<[=!])$/.test(token) ? token : refuse(token);
       }
-      out += char;
-    } else {
-      out += char === "$" ? "\\z" : char;
-    }
-  }
-  if (/[^\x20-\x7e]/.test(out)) {
-    throw new Error(`Blood can only check ASCII in ${pattern}`);
-  }
-  return out;
+      if (/^\[\^?\]$|[^[^]-\\[dw]/.test(token)) refuse(token);
+      const members = token
+        .slice(1, -1)
+        .replace(/\\.|\[/g, (member) =>
+          member === "[" ? "\\[" : escape(member, true),
+        );
+      return `[${members}]`;
+    },
+  );
 }
 
 /** The functions that find the operations of each generated resource. */

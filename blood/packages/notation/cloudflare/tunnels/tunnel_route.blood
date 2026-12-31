@@ -47,6 +47,6 @@ pub fn tunnel_route(options: TunnelRouteOptions) -> TunnelRoute needs { Infra } 
     TunnelRoute { id }
 }
 
-pub fn TunnelRoute.route_id(route: TunnelRoute) -> notation.Output {
-    notation.output(route.id.text(), "RouteId")
+pub fn TunnelRoute.route_id(resource: TunnelRoute) -> notation.Output {
+    notation.output(resource.id.text(), "RouteId")
 }

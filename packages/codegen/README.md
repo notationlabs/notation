@@ -61,8 +61,8 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - Lists, maps and objects as inputs, and `null` as a `default` or `clear`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late, and an error that asks for a retry
-- Enum values that aren't in kebab case
-- A `pattern` with syntax that might mean something else in Blood, such as `\s` or a named group
+- Enum values that aren't in kebab case or that start with a digit
+- A `pattern` for a reference or a secret, or one with syntax that might mean something else in Blood, such as `\s` or a named group
 
 A test runs only the TypeScript resource against the real API. Check a new Blood resource once yourself: create it, change it, read it and delete it.
 

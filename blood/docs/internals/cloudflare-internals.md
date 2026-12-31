@@ -35,7 +35,7 @@ The client checks every error in a failed response for a rate limit. A throttle 
 
 `@notation/codegen` writes some resources from the same decisions as their TypeScript classes, such as the [Tunnels](../providers/cloudflare/tunnels.md) resources. `blood/packages/notation/cloudflare/resources/generated.blood` lists them. They call Cloudflare with the generated SDK in `blood/packages/blueprints`, which has only the calls that they make. The layer `Client.Blueprints` sends the SDK's requests through `Client`, so they get the same token handling, deploy lock and retries as the other resources.
 
-The SDK finds an error's meaning in the blueprint of the call, from its status, code and message. `fault()` in `blood/packages/notation/cloudflare/blueprints.blood` turns it into a `notation.Fault`. A missing resource in a create or an update becomes `.Refused`, because the error can be about another resource in the request.
+The SDK finds an error's meaning in the blueprint of the call, from its status, code and message. `fault()` in `blood/packages/notation/cloudflare/blueprints.blood` turns it into a `notation.Fault`.
 
 ## Safe named creation
 
