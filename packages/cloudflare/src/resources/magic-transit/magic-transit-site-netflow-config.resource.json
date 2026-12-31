@@ -1,0 +1,29 @@
+{
+  "blueprint": "cloudflare/magic-transit/site-netflow-config",
+  "level": "untested",
+  "deletes": false,
+  "updateCall": "PUT /accounts/{account_id}/magic/sites/{site_id}/netflow_config",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A NetFlow configuration can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "site_id": {
+      "external": true
+    },
+    "active_timeout": {
+      "required": true
+    },
+    "collector_ip": {
+      "required": true
+    },
+    "collector_port": {
+      "required": true
+    },
+    "inactive_timeout": {
+      "required": true
+    },
+    "sampling_rate": {
+      "required": true
+    }
+  }
+}

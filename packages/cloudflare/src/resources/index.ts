@@ -5,6 +5,7 @@ export * as containers from "./containers";
 export * as d1 from "./d1";
 export * as dns from "./dns";
 export * as flagship from "./flagship";
+export * as magicTransit from "./magic-transit";
 export * as pipelines from "./pipelines";
 export * as queues from "./queues";
 export * as r2 from "./r2";
