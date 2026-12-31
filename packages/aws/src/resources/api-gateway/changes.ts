@@ -12,6 +12,22 @@ export function losesMember(
   );
 }
 
+/**
+ * Returns a function that gives the value of a param for an update call, which
+ * keeps each field that it isn't given. For a param that the patch removes,
+ * the function returns `cleared`, the value that removes the field or sets it
+ * back to the value of a new resource.
+ */
+export function withCleared<Params extends object>(
+  patch: Partial<Params>,
+  params: Params,
+) {
+  return <Name extends keyof Params>(
+    name: Name,
+    cleared: Params[Name] | undefined,
+  ) => (name in patch && params[name] === undefined ? cleared : params[name]);
+}
+
 /** Returns the keys of `current` that `desired` leaves out. */
 export function removedKeys(
   current: Record<string, unknown> | undefined,

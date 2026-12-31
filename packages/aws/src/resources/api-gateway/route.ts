@@ -1,5 +1,9 @@
 import * as v from "valibot";
-import { resource, ResourceNotFoundError } from "@notation/resource";
+import {
+  isUnknownAfterApply,
+  resource,
+  ResourceNotFoundError,
+} from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateRouteInput,
@@ -18,7 +22,7 @@ import { AwsSchema } from "src/resources/utils/types";
 import { listInApi } from "./list";
 import { Api, type ApiInstance } from "./api";
 import { RouteAuth, type AuthInstance } from "./auth";
-import { removedKeys, withRemovedEntries } from "./changes";
+import { removedKeys, withCleared, withRemovedEntries } from "./changes";
 import {
   LambdaIntegration,
   type LambdaIntegrationInstance,
@@ -45,6 +49,31 @@ const route = resource<RouteSdkSchema>({
   // integration or an authorizer that a route uses.
   blocksDeleteOf: [Api.type, LambdaIntegration.type, RouteAuth.type],
 });
+
+/**
+ * Whether API Gateway accepts the path of an HTTP API's route key. It gives
+ * the pattern of a part in the message of its refusal.
+ */
+function isRoutePath(path: string): boolean {
+  if (path === "/") return true;
+  const parts = path.slice(1).split("/");
+  const variables = parts.filter((part) => part.startsWith("{"));
+  const names = variables.map((part) => part.replace(/[{}+]/g, ""));
+  return (
+    parts.every((part) => /^(\{[\w.:-]+\+?\}|[a-zA-Z0-9.:_-]+)$/.test(part)) &&
+    parts.slice(0, -1).every((part) => !part.endsWith("+}")) &&
+    new Set(names).size === names.length
+  );
+}
+
+/**
+ * Returns the route key as an HTTP API stores it, with the method in capitals.
+ * A route is always of an HTTP API: its target is a `LambdaIntegration`, whose
+ * PayloadFormatVersion "2.0" a WebSocket API refuses.
+ */
+function storedRouteKey(routeKey: string): string {
+  return routeKey.replace(/^[a-z]+(?= \/)/i, (method) => method.toUpperCase());
+}
 
 export const routeSchema = route.defineSchema({
   RouteId: {
@@ -74,7 +103,22 @@ export const routeSchema = route.defineSchema({
   AuthorizationScopes: {
     propertyType: "param",
     presence: "optional",
-    value: v.array(v.string()),
+    value: v.pipe(
+      v.array(
+        v.pipe(
+          v.string(),
+          v.regex(
+            /^[!#-.0-[\]-~/]+$/,
+            'Expected a scope without spaces, " and \\',
+          ),
+        ),
+      ),
+      v.maxLength(10),
+      v.check(
+        (scopes) => new Set(scopes).size === scopes.length,
+        "Expected each scope once",
+      ),
+    ),
   },
   AuthorizationType: {
     propertyType: "param",
@@ -111,10 +155,21 @@ export const routeSchema = route.defineSchema({
       v.object({ Required: v.optional(v.boolean()) }),
     ),
   },
+  /** `$default`, or a method and a path, such as `GET /pets/{id}`. */
   RouteKey: {
     propertyType: "param",
     presence: "required",
-    value: v.string(),
+    value: v.pipe(
+      v.string(),
+      v.regex(
+        /^(?:\$default|[A-Za-z]+ \/.*)$/,
+        "Expected $default, or a method and a path, such as GET /pets/{id}",
+      ),
+      v.check(
+        (key) => key === "$default" || isRoutePath(key.slice(key.indexOf("/"))),
+        "Expected a path whose parts are letters, digits and . : _ -, or a variable such as {id}, with each variable once and {name+} only as the last part",
+      ),
+    ),
   },
   /** Only a WebSocket API takes it. */
   RouteResponseSelectionExpression: {
@@ -135,7 +190,7 @@ export const routeSchema = route.defineSchema({
  * that finds a route with the key takes it over. Delete succeeds when the
  * route or its API is already gone.
  *
- * Follows the blueprint `aws/apigatewayv2/route` at version 2.0.0.
+ * Follows the blueprint `aws/apigatewayv2/route` at version 2.3.0.
  */
 export const Route = routeSchema
   .defineOperations({
@@ -149,15 +204,16 @@ export const Route = routeSchema
       return { RouteId };
     },
     find: async (params) => {
+      const RouteKey = storedRouteKey(params.RouteKey);
       const route = await findOnlyInPages(
         listInApi(apiGatewayV2Client().getRoutes, params.ApiId),
-        (item) => item.RouteKey === params.RouteKey,
-        `API Gateway route ${params.RouteKey} in API ${params.ApiId}`,
+        (item) => item.RouteKey === RouteKey,
+        `API Gateway route ${RouteKey} in API ${params.ApiId}`,
         (item) => item.RouteId,
       );
       return { RouteId: route.RouteId };
     },
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const apiGatewayV2 = apiGatewayV2Client();
       let output: GetRouteOutput;
       try {
@@ -182,7 +238,14 @@ export const Route = routeSchema
         OperationName: output.OperationName,
         RequestModels: output.RequestModels,
         RequestParameters: output.RequestParameters,
-        RouteKey: output.RouteKey,
+        // The key as config gives it, so that deploy doesn't take the letter
+        // case of the method for a change.
+        RouteKey:
+          params &&
+          !isUnknownAfterApply(params.RouteKey) &&
+          storedRouteKey(params.RouteKey) === output.RouteKey
+            ? params.RouteKey
+            : output.RouteKey,
         RouteResponseSelectionExpression:
           output.RouteResponseSelectionExpression,
         Target: output.Target,
@@ -243,31 +306,25 @@ export const Route = routeSchema
 
 export type RouteInstance = InstanceType<typeof Route>;
 
-type Removable =
-  | "ModelSelectionExpression"
-  | "OperationName"
-  | "RouteResponseSelectionExpression"
-  | "Target";
-
 // UpdateRoute leaves a field that it isn't given as it is. An empty string
 // removes a field that config no longer sets, and an empty list removes the
-// scopes.
+// scopes. An AuthorizationType or ApiKeyRequired that config no longer sets
+// goes back to the value of a new route. `NONE` also removes the authorizer.
 function updateRequest(
   key: DeleteRouteInput,
   patch: Partial<CreateRouteInput>,
   params: CreateRouteInput,
   current: GetRouteOutput | undefined,
 ): UpdateRouteInput {
-  const removed = (name: Removable) =>
-    name in patch && params[name] === undefined ? "" : params[name];
+  const value = withCleared(patch, params);
   return {
     ...key,
-    ApiKeyRequired: params.ApiKeyRequired,
+    ApiKeyRequired: value("ApiKeyRequired", false),
     AuthorizationScopes: params.AuthorizationScopes ?? [],
-    AuthorizationType: params.AuthorizationType,
+    AuthorizationType: value("AuthorizationType", "NONE"),
     AuthorizerId: params.AuthorizerId,
-    ModelSelectionExpression: removed("ModelSelectionExpression"),
-    OperationName: removed("OperationName"),
+    ModelSelectionExpression: value("ModelSelectionExpression", ""),
+    OperationName: value("OperationName", ""),
     // A model whose value is `""` is removed.
     RequestModels:
       "RequestModels" in patch
@@ -275,9 +332,10 @@ function updateRequest(
         : params.RequestModels,
     RequestParameters: params.RequestParameters,
     RouteKey: params.RouteKey,
-    RouteResponseSelectionExpression: removed(
+    RouteResponseSelectionExpression: value(
       "RouteResponseSelectionExpression",
+      "",
     ),
-    Target: removed("Target"),
+    Target: value("Target", ""),
   };
 }
