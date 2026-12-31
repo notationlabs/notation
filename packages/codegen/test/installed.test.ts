@@ -23,6 +23,7 @@ const packages = path.join(repoDir, "packages");
  * blueprint lacks what the draft needs, and its message says what.
  */
 const refused: Record<string, string> = {
+  "aws/sns/topic": "CreateTopic sends two values at Tags",
   "cloudflare/artifacts/token":
     "GET /accounts/{account_id}/artifacts/namespaces/{namespace}/repos/{name}/tokens sends repo, which the request can't set",
   "cloudflare/d1/insights-settings": "The blueprint has no create operation",

@@ -45,6 +45,7 @@ const AWS_TYPES: Record<
   "aws/lambda/LambdaPermission": {},
   "aws/lambda/LambdaRolePolicy": { global: true },
   "aws/lambda/LambdaRolePolicyAttachment": { global: true },
+  "aws/sns/Topic": { arn: "TopicArn", service: "sns" },
   "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },
 };
 

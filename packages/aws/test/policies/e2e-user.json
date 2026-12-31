@@ -97,6 +97,20 @@
       "Resource": "arn:aws:sqs:*:*:ne2e-*"
     },
     {
+      "Sid": "Sns",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:ListTagsForResource",
+        "sns:TagResource",
+        "sns:UntagResource"
+      ],
+      "Resource": "arn:aws:sns:*:*:ne2e-*"
+    },
+    {
       "Sid": "Ecr",
       "Effect": "Allow",
       "Action": [

@@ -142,7 +142,7 @@ Notation calls AWS with your credentials, so your user or role needs permission 
 - **API Gateway** – AWS generates API IDs, so this statement allows changes to every HTTP and WebSocket API in the region.
 - **`iam:PassRole`** – AWS checks this permission when Notation creates the function with its execution role.
 - **`iam:CreateServiceLinkedRole`** – When you create the first API in an AWS account, API Gateway uses your permissions to create [its service-linked role](https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html). Notation doesn't manage this role, so `destroy` leaves it in the account.
-- **Other resources** – SQS queues, EventBridge rules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
+- **Other resources** – SQS queues, SNS topics, EventBridge rules, JWT authorizers, tags and reserved concurrency use more calls, so add permissions for the ones you use.
 
 The policy allows every call that AWS CloudTrail recorded while Notation deployed, updated and destroyed the Quickstart. That deploy ran with wider permissions, so the policy hasn't been tested on its own.
 
@@ -276,6 +276,10 @@ Import `apiGateway` from `@notation/aws/resources` for low-level API Gateway v2 
 
 Import `sqs` from `@notation/aws/resources` for `Queue`, which manages standard or FIFO SQS queues, redrive policies, and deduplication settings.
 
+### SNS resources
+
+Import `sns` from `@notation/aws/resources` for `Topic`, which manages standard or FIFO topics (see [AWS SNS](./sns.md)).
+
 ### EventBridge resources
 
 Import `eventBridge` from `@notation/aws/resources` for low-level EventBridge classes:
@@ -302,5 +306,6 @@ Top-level AWS resources generate stage-scoped physical names in the form `<app>-
 | `Queue` | `80` characters on `QueueName` |
 | `Api` | `128` characters on `Name` |
 | `EventBus` | `256` characters on `Name` |
+| `Topic` | `256` characters on `Name` |
 
-`LambdaLogGroup` generates a name that starts with `/aws/lambda/` (see [Lambda](./lambda.md#reference-resource-group-properties)), `Queue` preserves the `.fifo` suffix when `fifo: true`, and `DefaultEventBus` always targets `"default"`. Nested resources such as `jwtAuthorizer()` omit the `<app>--<stage>--` prefix because their parent resource is already stage-scoped (see [Physical Names](../../core/physical-names.md)).
+`LambdaLogGroup` generates a name that starts with `/aws/lambda/` (see [Lambda](./lambda.md#reference-resource-group-properties)), `Queue` preserves the `.fifo` suffix when `fifo: true`, as `Topic` does when `FifoTopic: true`, and `DefaultEventBus` always targets `"default"`. Nested resources such as `jwtAuthorizer()` omit the `<app>--<stage>--` prefix because their parent resource is already stage-scoped (see [Physical Names](../../core/physical-names.md)).
