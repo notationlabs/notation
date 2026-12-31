@@ -27,6 +27,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `outputs`                          | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                       |
 | `rejectReplacement`                | Loss protection message. By default protect replacements when `deletes` names data                                                                       |
 | `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                                                      |
+| `deletedWhenSet`                   | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                       |
 | `readLagsCreate`, `readLagSeconds` | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                               |
 | `fields`                           | Decisions by top-level blueprint field name, as below                                                                                                    |
 

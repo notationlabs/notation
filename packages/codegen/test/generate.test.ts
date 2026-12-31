@@ -157,6 +157,24 @@ it("uses the assigned key in any position and accepts only an unmatched 404 as a
   expect(code).not.toContain("TODO");
 });
 
+it("counts a resource that the read returns after its delete as missing", () => {
+  const tunnel = loadBlueprint(join(repo, installed, "tunnels/tunnel.json"));
+  const input = {
+    blueprint: tunnel.id,
+    deletes: "credentials",
+    fields: { tunnel_secret: { required: true } },
+  };
+  expect(generate(tunnel, input).code).toContain("if (!output) {");
+  expect(
+    generate(tunnel, { ...input, deletedWhenSet: "deleted_at" }).code,
+  ).toContain("if (!output || output.deleted_at != null) {");
+  for (const deletedWhenSet of ["name", "typo"]) {
+    expect(() => generate(tunnel, { ...input, deletedWhenSet })).toThrow(
+      `${deletedWhenSet} is not an output that the read returns`,
+    );
+  }
+});
+
 it("preflights the whole named key, protects recovery and omits an absent update", () => {
   const b = structuredClone(app);
   b.operations = b.operations.filter((op) => op.name !== "update");

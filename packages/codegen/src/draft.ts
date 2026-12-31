@@ -500,6 +500,15 @@ export function generate(
   if (values.missing.size) {
     unsupported(`Read lacks ${[...values.missing].join(", ")}`);
   }
+  if (
+    spec.deletedWhenSet &&
+    (!shape.members.some((entry) => entry.field === spec.deletedWhenSet) ||
+      index.get(spec.deletedWhenSet).role !== "output")
+  ) {
+    unsupported(
+      `${spec.deletedWhenSet} is not an output that the read returns`,
+    );
+  }
   const client = clientWriter(
     context,
     inOrder(operations).map((op) => op.call),
@@ -1642,7 +1651,13 @@ function resourceModule(
     input.readValues,
     shape,
   );
-  const lookup = readLookup(name, operations.read, keys, shape);
+  const lookup = readLookup(
+    name,
+    operations.read,
+    keys,
+    shape,
+    spec?.deletedWhenSet,
+  );
   const derived = derivedParams(name, dependencies);
   const readTodos = [
     ...operations.read.todos,
@@ -2433,10 +2448,17 @@ function readLookup(
   read: DraftOperation,
   keys: Param[],
   shape: ReadShape,
+  deletedWhenSet?: string,
 ): { code: string; todos: string[] } {
   if (shape.list === undefined) {
+    const deleted = shape.members.find(
+      (entry) => entry.field === deletedWhenSet,
+    );
+    const missing = deleted
+      ? `!output || output.${deleted.path.replace(/\./g, "?.")} != null`
+      : "!output";
     return {
-      code: `      if (!output) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(output) };`,
+      code: `      if (${missing}) {\n        throw new ResourceNotFoundError("${name} was not found");\n      }\n      return { ...key, ...readParams(output) };`,
       todos: [],
     };
   }
