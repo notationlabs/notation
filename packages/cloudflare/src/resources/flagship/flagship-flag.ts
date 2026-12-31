@@ -273,7 +273,7 @@ const keyTakenMessage = ({ AppId, Key }: FlagshipFlagKey) =>
  * When a flag was changed outside notation, such as switched off in the
  * dashboard, deploy sets it back to the config.
  *
- * Follows the blueprint `cloudflare/flagship/flag` at version 1.0.0.
+ * Follows the blueprint `cloudflare/flagship/flag` at version 1.1.0.
  */
 export const FlagshipFlag = flagshipFlagSchema
   .defineOperations({
