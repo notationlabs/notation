@@ -47,10 +47,11 @@ const POLLS_PER_ATTEMPT = 20;
  * an update that stopped.
  *
  * Each change is sent once, also when a read still returns the table from
- * before it. The context keeps the IDs of the changes that were sent.
+ * before it. The context keeps the IDs of the changes that were sent, and
+ * `next` receives them.
  */
 export async function settle(
-  next: () => Promise<Change | undefined>,
+  next: (sent: readonly string[]) => Promise<Change | undefined>,
   context: ResourceOperationContext | undefined,
   /** Set for a new table, which a read can report as missing at first. */
   { created = false } = {},
@@ -64,7 +65,7 @@ export async function settle(
   for (let polls = 1; ; polls++) {
     let waitingFor: string;
     try {
-      const change = await next();
+      const change = await next(sent);
       if (!change) return;
       waitingFor = change.waitingFor;
       if (change.send && !sent.includes(change.id)) {
@@ -104,6 +105,8 @@ type Target = {
   params: TableParams;
   /** What the state record holds from before the update. */
   previous: Partial<TableParams>;
+  /** The IDs of the changes that this update has sent. */
+  sent: readonly string[];
 };
 
 /**
@@ -125,11 +128,14 @@ export async function nextChange(target: Target): Promise<Change | undefined> {
     );
   }
   // Expiry is last, because it can fail for an hour after its last change.
+  // Encryption comes just before it, because a deploy that continues an update
+  // can have to change the key again, and DynamoDB limits those changes.
   return (
     (await nextTagChange(target, live)) ??
     (await nextRecoveryChange(target)) ??
     nextSettingChange(target, live) ??
     nextCapacityOrIndexChange(target, live) ??
+    nextEncryptionChange(target, live) ??
     (await nextTimeToLiveChange(target))
   );
 }
@@ -171,7 +177,6 @@ async function nextTagChange(
 async function nextRecoveryChange({
   names,
   params: { TableName, PointInTimeRecoverySpecification: wanted },
-  previous,
 }: Target): Promise<Change | undefined> {
   // Turning recovery off loses the history, so nothing turns it off unless
   // config says so.
@@ -193,27 +198,15 @@ async function nextRecoveryChange({
       ? { id: "recovery off", waitingFor, send: send(wanted) }
       : undefined;
   }
-  const before = previous.PointInTimeRecoverySpecification;
-  // DynamoDB keeps the period when a request leaves it out. A period that
-  // config no longer sets goes back to the default of 35 days.
-  const RecoveryPeriodInDays =
-    wanted.RecoveryPeriodInDays ??
-    (before?.PointInTimeRecoveryEnabled && before.RecoveryPeriodInDays
-      ? 35
-      : undefined);
-  if (
-    live.enabled &&
-    (RecoveryPeriodInDays === undefined || live.period === RecoveryPeriodInDays)
-  ) {
-    return undefined;
-  }
+  // DynamoDB keeps the period when a request leaves it out, and that can be the
+  // period of an update that stopped. So deploy always sends the period, and
+  // uses DynamoDB's default of 35 days when config has none.
+  const RecoveryPeriodInDays = wanted.RecoveryPeriodInDays ?? 35;
+  if (live.enabled && live.period === RecoveryPeriodInDays) return undefined;
   return {
     id: "recovery on",
     waitingFor,
-    send: send({
-      PointInTimeRecoveryEnabled: true,
-      ...(RecoveryPeriodInDays !== undefined && { RecoveryPeriodInDays }),
-    }),
+    send: send({ PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays }),
   };
 }
 
@@ -268,20 +261,25 @@ const updateTable =
   (TableName: string, change: Omit<UpdateTableInput, "TableName">) => () =>
     dynamoDbClient().updateTable({ TableName, ...change });
 
+const settingChange = (
+  TableName: string,
+  name: keyof TableUpdateParams,
+  change: Omit<UpdateTableInput, "TableName">,
+): Change => ({
+  id: `${name} ${JSON.stringify(change)}`,
+  waitingFor: `Waiting for DynamoDB to change ${name} of ${TableName}`,
+  send: updateTable(TableName, change),
+});
+
 /** The settings that don't depend on the indexes. Each needs its own request. */
 function nextSettingChange(
-  { names, params, previous }: Target,
+  { names, params }: Target,
   live: TableDescription,
 ): Change | undefined {
-  const { TableName } = params;
   const update = (
     name: keyof TableUpdateParams,
     change: Omit<UpdateTableInput, "TableName">,
-  ): Change => ({
-    id: `${name} ${JSON.stringify(change)}`,
-    waitingFor: `Waiting for DynamoDB to change ${name} of ${TableName}`,
-    send: updateTable(TableName, change),
-  });
+  ) => settingChange(params.TableName, name, change);
 
   if (names.includes("DeletionProtectionEnabled")) {
     const DeletionProtectionEnabled = params.DeletionProtectionEnabled ?? false;
@@ -310,40 +308,6 @@ function nextSettingChange(
     }
   }
 
-  if (names.includes("SSESpecification")) {
-    const wanted = params.SSESpecification ?? { Enabled: false };
-    const { Status, KMSMasterKeyArn } = live.SSEDescription ?? {};
-    if (
-      Status === "ENABLING" ||
-      Status === "UPDATING" ||
-      Status === "DISABLING"
-    ) {
-      return {
-        id: "encryption",
-        waitingFor: `Waiting for DynamoDB to encrypt ${TableName} with another key. Keep the old key enabled`,
-      };
-    }
-    const enabled = Status === "ENABLED";
-    if (enabled && !wanted.Enabled) {
-      return update("SSESpecification", { SSESpecification: wanted });
-    }
-    if (wanted.Enabled) {
-      const before = previous.SSESpecification;
-      // Without a key in config, a read can't tell whether the table uses the
-      // AWS managed key. It doesn't while it has the key of the last deploy.
-      const differs = wanted.KMSMasterKeyId
-        ? KMSMasterKeyArn !== wanted.KMSMasterKeyId
-        : before?.Enabled &&
-          before.KMSMasterKeyId !== undefined &&
-          KMSMasterKeyArn === before.KMSMasterKeyId;
-      if (!enabled || differs) {
-        return update("SSESpecification", {
-          SSESpecification: { ...wanted, SSEType: "KMS" },
-        });
-      }
-    }
-  }
-
   if (names.includes("TableClass")) {
     const TableClass = params.TableClass ?? "STANDARD";
     if ((live.TableClassSummary?.TableClass ?? "STANDARD") !== TableClass) {
@@ -351,6 +315,58 @@ function nextSettingChange(
     }
   }
   return undefined;
+}
+
+/**
+ * Without a key in config, the table must use the AWS managed key. A read
+ * returns the ARN of that key too, and doesn't tell whose key it is. So deploy
+ * accepts a key only when this update asked for the AWS managed one.
+ *
+ * Otherwise the table can have a key that an unfinished update or another team
+ * set. Deploy then switches to the key that AWS owns first, which a read does
+ * tell apart.
+ */
+function nextEncryptionChange(
+  { names, params, previous, sent }: Target,
+  { SSEDescription }: TableDescription,
+): Change | undefined {
+  if (!names.includes("SSESpecification")) return undefined;
+  const { TableName } = params;
+  const wanted = params.SSESpecification ?? { Enabled: false };
+  const { Status, KMSMasterKeyArn } = SSEDescription ?? {};
+  if (
+    Status === "ENABLING" ||
+    Status === "UPDATING" ||
+    Status === "DISABLING"
+  ) {
+    return {
+      id: "encryption",
+      waitingFor: `Waiting for DynamoDB to encrypt ${TableName} with another key. Keep the old key enabled`,
+    };
+  }
+  const enabled = Status === "ENABLED";
+  const turnOff = settingChange(TableName, "SSESpecification", {
+    SSESpecification: { Enabled: false },
+  });
+  if (!wanted.Enabled) return enabled ? turnOff : undefined;
+
+  const turnOn = settingChange(TableName, "SSESpecification", {
+    SSESpecification: { ...wanted, SSEType: "KMS" },
+  });
+  if (!enabled) return turnOn;
+  if (wanted.KMSMasterKeyId) {
+    return KMSMasterKeyArn === wanted.KMSMasterKeyId ? undefined : turnOn;
+  }
+  const before = previous.SSESpecification;
+  // The new ARN shows that a known key was replaced, so one change is enough.
+  if (
+    before?.Enabled &&
+    before.KMSMasterKeyId !== undefined &&
+    before.KMSMasterKeyId === KMSMasterKeyArn
+  ) {
+    return turnOn;
+  }
+  return sent.includes(turnOn.id) ? undefined : turnOff;
 }
 
 /**

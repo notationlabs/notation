@@ -146,6 +146,9 @@ const answers: Record<string, (input: any) => unknown> = {
       if (on) live.LatestStreamArn = `${live.TableArn}/stream/${calls.length}`;
     }
     if (change.SSESpecification) {
+      if (!change.SSESpecification.Enabled && !live.SSEDescription) {
+        throw invalid("Table is already encrypted by default");
+      }
       live.SSEDescription = encryption(change.SSESpecification);
     }
     if (change.TableClass) {
@@ -397,6 +400,29 @@ const everySetting: Partial<Config> = {
   Tags: { team: "shop" },
 };
 
+const useAwsOwnedKey = [
+  "updateTable",
+  { SSESpecification: { Enabled: false } },
+];
+const useAwsManagedKey = [
+  "updateTable",
+  { SSESpecification: { Enabled: true, SSEType: "KMS" } },
+];
+
+/**
+ * Deploys the changes with an expiry that DynamoDB refuses. Expiry is the last
+ * change, so the others are made, but the state doesn't have them.
+ */
+async function failAtExpiry(changes: Partial<Config>) {
+  only().ttlChanged = true;
+  await expect(
+    deploy({
+      ...changes,
+      TimeToLiveSpecification: { Enabled: true, AttributeName: "expiresAt" },
+    }),
+  ).rejects.toThrow("one change");
+}
+
 describe("settings", () => {
   it("creates a table with every setting, and then changes nothing", async () => {
     await deploy(everySetting);
@@ -466,7 +492,6 @@ describe("settings", () => {
       ],
       ["updateTable", { DeletionProtectionEnabled: false }],
       ["updateTable", { StreamSpecification: { StreamEnabled: false } }],
-      ["updateTable", { SSESpecification: { Enabled: false } }],
       ["updateTable", { TableClass: "STANDARD" }],
       [
         "updateTable",
@@ -474,6 +499,7 @@ describe("settings", () => {
           GlobalSecondaryIndexUpdates: [{ Delete: { IndexName: "by-status" } }],
         },
       ],
+      ["updateTable", { SSESpecification: { Enabled: false } }],
       [
         "updateTimeToLive",
         {
@@ -523,9 +549,74 @@ describe("settings", () => {
     await deploy(withKey(NEW_KEY));
     expect(only().live.SSEDescription.KMSMasterKeyArn).toBe(NEW_KEY);
     await deploy(withKey());
+    expect(writes()).toEqual([useAwsManagedKey]);
     expect(only().live.SSEDescription.KMSMasterKeyArn).toBe(AWS_KEY);
     await expect(deploy(withKey())).resolves.toBe("noop");
   });
+
+  describe("when the table has a KMS key that the state doesn't have", () => {
+    const awsManaged = { SSESpecification: { Enabled: true } } as const;
+
+    it.each<[string, Config["SSESpecification"]]>([
+      ["no encryption setting", undefined],
+      ["the AWS managed key", { Enabled: true }],
+      ["another key", { Enabled: true, KMSMasterKeyId: OLD_KEY }],
+    ])(
+      "goes back to the AWS managed key after an unfinished update from %s",
+      async (_name, SSESpecification) => {
+        await deploy({ SSESpecification });
+        await failAtExpiry({
+          SSESpecification: { Enabled: true, KMSMasterKeyId: NEW_KEY },
+        });
+        expect(only().live.SSEDescription.KMSMasterKeyArn).toBe(NEW_KEY);
+
+        await expect(deploy(awsManaged)).resolves.toBe("update");
+        expect(writes()).toEqual([useAwsOwnedKey, useAwsManagedKey]);
+        expect(only().live.SSEDescription.KMSMasterKeyArn).toBe(AWS_KEY);
+        await expect(deploy(awsManaged)).resolves.toBe("noop");
+      },
+    );
+
+    it("changes a key that was set outside Notation, also when a deploy stops halfway", async () => {
+      await deploy();
+      only().live.SSEDescription = {
+        Status: "ENABLED",
+        KMSMasterKeyArn: OLD_KEY,
+      };
+      intercept.updateTable = ({ SSESpecification }) => {
+        if (SSESpecification.Enabled) throw invalid("Try later");
+      };
+      await expect(deploy(awsManaged)).rejects.toThrow("Try later");
+      expect(only().live.SSEDescription).toBeUndefined();
+
+      intercept = {};
+      await deploy(awsManaged);
+      expect(writes()).toEqual([useAwsManagedKey]);
+      expect(only().live.SSEDescription.KMSMasterKeyArn).toBe(AWS_KEY);
+    });
+  });
+
+  it.each<[string, Config["PointInTimeRecoverySpecification"]]>([
+    ["no recovery setting", undefined],
+    ["recovery without a period", { PointInTimeRecoveryEnabled: true }],
+  ])(
+    "goes back to 35 days of recovery after an unfinished update from %s",
+    async (_name, PointInTimeRecoverySpecification) => {
+      await deploy({ PointInTimeRecoverySpecification });
+      await failAtExpiry({
+        PointInTimeRecoverySpecification: {
+          PointInTimeRecoveryEnabled: true,
+          RecoveryPeriodInDays: 7,
+        },
+      });
+      expect(only().recovery).toBe(7);
+
+      await deploy({
+        PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+      });
+      expect(only().recovery).toBe(35);
+    },
+  );
 
   it("explains that expiry changes once an hour, and finishes the change later", async () => {
     await deploy({
