@@ -47,7 +47,7 @@ const eventBusSchema = eventBus.defineSchema({
  * A custom event bus. Deploy takes over a bus of the same name that already
  * exists. Delete succeeds when the bus is already gone.
  *
- * Follows the blueprint `aws/eventbridge/event-bus` at version 2.0.1.
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.4.0.
  */
 export const EventBus = eventBusSchema.defineOperations({
   create: async (params) => {
@@ -97,7 +97,7 @@ const defaultEventBusSchema = defaultEventBus.defineSchema({
  * The account's default event bus, which AWS makes. Notation reads it, so
  * that other resources can use its ARN, and never changes or deletes it.
  *
- * Follows the blueprint `aws/eventbridge/event-bus` at version 2.0.1.
+ * Follows the blueprint `aws/eventbridge/event-bus` at version 2.4.0.
  */
 export const DefaultEventBus = defaultEventBusSchema.defineOperations({
   create: async (params) => {
