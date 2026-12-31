@@ -340,6 +340,7 @@ export const deploy = {
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
           ],
         },
       ],
