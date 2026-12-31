@@ -21,7 +21,11 @@ import {
   UNKNOWN_AFTER_APPLY,
 } from "@notation/resource";
 import * as std from "@notation/std/resources";
-import { decideAction, deletionLoss } from "@notation/reconciler";
+import {
+  decideAction,
+  decideDriftAction,
+  deletionLoss,
+} from "@notation/reconciler";
 import {
   WorkerScript,
   durableObjectExports,
@@ -878,6 +882,31 @@ describe("WorkerScript", () => {
     expect(script.readLagsCreate).toBe(true);
   });
 
+  it("ignores an old setting for 4 seconds after an update, but not an old flag", () => {
+    const check = (readAt: number) =>
+      decideDriftAction({
+        resource: script,
+        params: { Logpush: true, CompatibilityFlags: ["nodejs_compat"] },
+        recentUpdates: {
+          Logpush: { previous: false, at: 0 },
+          CompatibilityFlags: { previous: [], at: 0 },
+        },
+        driftRead: {
+          kind: "present",
+          output: { Logpush: false, CompatibilityFlags: [] },
+          invalidFields: [],
+          readAt,
+        },
+      });
+
+    expect(check(3_999)).toMatchObject({
+      decision: "drift-update",
+      ignoredDrift: ["Logpush"],
+      patch: { CompatibilityFlags: ["nodejs_compat"] },
+    });
+    expect(check(4_000)).not.toHaveProperty("ignoredDrift");
+  });
+
   it("reads a missing Worker as not found, and deletes it without an error", async () => {
     mockFetch(() =>
       fail(404, 10007, "This Worker does not exist on your account."),
@@ -1335,6 +1364,25 @@ describe("WorkerScript", () => {
           dependents: [dependent("app--dev--reports")],
         }),
       ).rejects.toThrow("still referenced");
+      expect(deletes()).toEqual([workerUrl]);
+    });
+
+    it("does not force the delete of a Worker that only a queue refers to", async () => {
+      mockReferenced(
+        {
+          status: 403,
+          code: 10064,
+          message:
+            "Cannot delete this Worker as it is a consumer for a Queue. Remove it from the Queue's consumers first, then retry.",
+        },
+        { services: { incoming: [], outgoing: [] } },
+      );
+
+      await expect(
+        script.delete(key, {} as any, undefined, {
+          dependents: [dependent("app--dev--reports")],
+        }),
+      ).rejects.toThrow("Remove it from the Queue's consumers first");
       expect(deletes()).toEqual([workerUrl]);
     });
   });
