@@ -411,9 +411,9 @@ While HTTP is disabled, Cloudflare returns `false` for the authentication and no
 
 ## Workers routes
 
-A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but its error doesn't give the ID of the other route. It also accepts `example.com/*` beside `Example.com/*`, which the list check refuses. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
+A route's pattern decides which Worker answers live traffic, so `WorkersRoute` (`packages/cloudflare/src/resources/workers-routing/workers-route.ts`) doesn't take over a route that it didn't create. `create` and `update` list the zone's routes first, and fail when another route has the pattern. Cloudflare refuses such a pattern itself, but its error doesn't give the ID of the other route. It also accepts `www.example.com/*` beside `WWW.example.com/*`, which the list check refuses. The class has no `find`, because deploy calls `find` before every create and takes over the resource that it returns. When the outcome of a create is unknown and Cloudflare made the route, the next deploy fails and names the route, and the user deletes it by hand.
 
-The schema refuses uppercase letters in the host name of `Pattern`. Cloudflare accepts them, but in our tests it then sent no requests to the route, although its docs say that the host name isn't case sensitive.
+The schema refuses uppercase letters in the host name of `Pattern`. Cloudflare refuses them in the zone's name, but accepts them in the part before it. A route with such a pattern got no requests when it was tested, although Cloudflare's docs say that the host name is case sensitive only in a route created before 15 October 2023.
 
 `Script` defaults to `""`, and `read` returns `""` for a route without a Worker, so that deploy notices a Worker that was added outside notation.
 

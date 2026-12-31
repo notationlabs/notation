@@ -46,14 +46,15 @@ const workersRouteSchema = workersRoute.defineSchema({
   Pattern: {
     propertyType: "param",
     presence: "required",
-    // Cloudflare also accepts uppercase letters in the host name, but then
-    // sends no requests to the route. It also accepts a pattern without a path,
-    // which is likely to be a mistake for one that ends in /*.
+    // Cloudflare refuses uppercase letters in the zone's name. It accepts them
+    // in the part of the host name before it, but then sends no requests to the
+    // route. It also accepts a pattern without a path, which is likely to be a
+    // mistake for one that ends in /*.
     value: v.pipe(
       v.string(),
       v.regex(
-        /^(https?:\/\/)?(\*|\*?[^*?/:A-Z]+)\/[^*?]*\*?$/,
-        "A route pattern needs a lowercase host name and a path, such as example.com/*. It can have `*` only at the start of the host name and at the end of the pattern, and can't have a query string.",
+        /^(https?:\/\/)?(\*|\*?[^*?/:A-Z]*[^*?/:A-Z.])\/[^*?]*\*?$/,
+        "A route pattern needs a lowercase host name and a path, such as example.com/*. It can have `*` only at the start of the host name and at the end of the pattern. The host name can't have a port or end in a dot, and the pattern can't have a query string.",
       ),
     ),
   },
@@ -78,7 +79,7 @@ const keyRequest = (key: WorkersRouteSchema["Key"]) => ({
 /**
  * Returns an error that names the permission when Cloudflare refused the call
  * with a 403, and `mapped` otherwise. Cloudflare's own message doesn't name
- * it, and is the same for a zone that doesn't exist.
+ * it, and Cloudflare also answers with a 403 for a zone that doesn't exist.
  */
 function explainAccess(mapped: unknown, zoneId: string): unknown {
   if (!(mapped instanceof CloudflareError) || mapped.status !== 403) {
@@ -90,19 +91,16 @@ function explainAccess(mapped: unknown, zoneId: string): unknown {
   );
 }
 
-// The provider's error codes, which the blueprint doesn't have yet.
-const hasCode = (error: unknown, code: string) =>
-  error instanceof CloudflareError && error.code === code;
-
 const lowerHost = (pattern: string) =>
   pattern.replace(/^(https?:\/\/)?[^/]*/i, (start) => start.toLowerCase());
 
 /**
  * Throws when a route other than `ownId` has the pattern. Cloudflare also
  * refuses such a pattern, but its error doesn't give the ID of the other route,
- * and it accepts a pattern that differs in the case of the host name. In our
- * tests, a route with uppercase letters in its host name got no requests. It is
- * refused all the same, because Cloudflare's docs say that it matches them.
+ * and it accepts a pattern that differs only in the case of the host name. A
+ * route with uppercase letters in its host name got no requests when it was
+ * tested. The pattern is refused all the same, because Cloudflare's docs say
+ * that such a route matches them.
  */
 async function checkPatternIsFree(
   zoneId: string,
@@ -129,10 +127,10 @@ async function checkPatternIsFree(
  * fail when the zone has another route with the pattern, so deploy never points the
  * traffic of a route that it didn't create at another Worker.
  *
- * The host name also needs a proxied DNS record. Without one, no request
- * reaches the route.
+ * The host name also needs a proxied DNS record. Without a record, clients
+ * can't find the host name.
  *
- * Follows the blueprint `cloudflare/workers-routing/route` at version 1.0.0.
+ * Follows the blueprint `cloudflare/workers-routing/route` at version 1.1.1.
  */
 export const WorkersRoute = workersRouteSchema.defineOperations({
   // There is no `find`, because deploy calls `find` before every create, and
@@ -151,10 +149,14 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
       // Something else created a route with the pattern after the check. This
       // is a plain error, because deploy takes over an existing resource after
       // a ResourceAlreadyExistsError.
-      if (hasCode(error, "10020")) {
+      const known = matchError(error, workersRouting.createRoute);
+      if (known?.kind === "already exists") {
         throw new Error((error as Error).message, { cause: error });
       }
-      throw explainAccess(mapToStandardCreateError(error), params.ZoneId);
+      throw explainAccess(
+        mapToStandardCreateError(error, { known }),
+        params.ZoneId,
+      );
     }
   },
 
@@ -189,8 +191,9 @@ export const WorkersRoute = workersRouteSchema.defineOperations({
     try {
       await workersRouting.deleteRoute(keyRequest(key));
     } catch (error) {
-      if (hasCode(error, "10009")) return; // The route is already gone.
-      throw explainAccess(mapToStandardError(error), key.ZoneId);
+      const known = matchError(error, workersRouting.deleteRoute);
+      if (known?.kind === "not found") return; // The route is already gone.
+      throw explainAccess(mapToStandardError(error, { known }), key.ZoneId);
     }
   },
 });

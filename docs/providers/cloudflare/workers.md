@@ -166,7 +166,7 @@ export const ordersRoute = new workersRouting.WorkersRoute("route:orders", {
 You need two things before the route works:
 
 - **A token permission** – `CLOUDFLARE_API_TOKEN` needs the zone permission `Workers Routes: Edit`.
-- **A proxied DNS record** – The host name needs a DNS record with Cloudflare's proxy turned on. Deploy doesn't check this, and without the record no request reaches the Worker.
+- **A proxied DNS record** – The host name needs a DNS record with Cloudflare's proxy turned on. Deploy doesn't check this, and without a record clients can't find the host name.
 
 When several routes match a URL, Cloudflare uses only one of them. A route for a deeper path wins, so `example.com/orders/assets/*` wins over `example.com/orders/*`. To keep some URLs away from a Worker, add such a route without `Script`:
 
@@ -604,7 +604,9 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 | `Pattern` | Required URL pattern, with a path. It can start with `http://` or `https://`, and matches both without a scheme |
 | `Script` | Optional name of the Worker. Without it, no Worker answers the URLs |
 
-`*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and the path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
+`*` matches any characters. It can be only at the start of the host name and at the end of the pattern. The host name must be lowercase, and can't have a port or end in a dot. The path is case sensitive. A pattern can't contain a query string. The query string of a request is part of the URL that is matched, so end the pattern with `*` to match requests that have one.
+
+A letter outside ASCII in the path, such as `é`, doesn't match a request that sends it as `%C3%A9`, which is the form that browsers send. A pattern with `%C3%A9` doesn't match it either.
 
 Deploy doesn't manage a route's request limit failure mode, which you can set in the Cloudflare dashboard. An update keeps the mode. A route that deploy creates again has the default mode.
 
