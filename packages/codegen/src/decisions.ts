@@ -26,6 +26,7 @@ export const decisions = z.strictObject({
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),
+  deletedWhenSet: text.optional(),
   outputs: z.array(text).default([]),
   fields: z.record(text, field).default({}),
   readLagSeconds: z.number().nonnegative().optional(),
