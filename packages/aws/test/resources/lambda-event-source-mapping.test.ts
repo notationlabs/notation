@@ -292,6 +292,50 @@ describe("LambdaEventSourceMapping", () => {
     expect(calls[0]!.input).toEqual({ UUID: "uuid", BatchSize: 5 });
   });
 
+  it.each([undefined, 0])(
+    "refuses a batch size over 10 with the window %s before calling Lambda",
+    async (MaximumBatchingWindowInSeconds) => {
+      const calls = mockLambda();
+      const params = {
+        EventSourceArn: queueArn,
+        FunctionName: "app",
+        BatchSize: 11,
+        MaximumBatchingWindowInSeconds,
+      };
+      const message = "needs a MaximumBatchingWindowInSeconds of at least 1";
+
+      await expect(createMapping().create(params)).rejects.toThrow(message);
+      await expect(
+        createMapping().update!(
+          { UUID: "uuid" },
+          { MaximumBatchingWindowInSeconds } as any,
+          params,
+          {} as any,
+        ),
+      ).rejects.toThrow(message);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("accepts a batch size over 10 with a window, or for a stream", async () => {
+    const calls = mockLambda({
+      createEventSourceMapping: () => ({ UUID: "uuid-1" }),
+    });
+    const params = { FunctionName: "app", BatchSize: 100 };
+
+    await createMapping().create({
+      ...params,
+      EventSourceArn: queueArn,
+      MaximumBatchingWindowInSeconds: 1,
+    });
+    await createMapping().create({
+      ...params,
+      EventSourceArn: "arn:aws:kinesis:eu-west-2:123456789012:stream/orders",
+    });
+
+    expect(calls).toHaveLength(2);
+  });
+
   it("retries an update while the mapping is in use", async () => {
     mockLambda({
       updateEventSourceMapping: () => {
