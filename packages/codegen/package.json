@@ -3,7 +3,7 @@
   "name": "@notation/codegen",
   "version": "0.29.0",
   "private": true,
-  "description": "Drafts notation resources from resource blueprints.",
+  "description": "Generates notation resources from blueprints and decisions.",
   "bin": {
     "notation-codegen": "./src/cli.ts"
   },
@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@notation/blueprints-schema": "^3.2.0"
+    "@notation/blueprints-schema": "^3.2.0",
+    "prettier": "^3.9.10",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.5"

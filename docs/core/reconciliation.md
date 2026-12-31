@@ -73,6 +73,8 @@ Skipping drift detection still allows recovery reads. After an [interrupted dele
 
 Changing an immutable or key parameter (such as switching an SQS queue to `fifo: true`) forces replacement. The old resource is deleted with its data, so messages that are still in the old queue are lost.
 
+When a resource is marked **Untested**, plan and deploy refuse any change that would replace it, including `--replace` with `--override-loss-protection`. You can still update it in place or destroy it.
+
 Notation picks create-first or delete-first based on whether the new instance can coexist with the old one:
 
 ```txt [Terminal]
@@ -127,12 +129,12 @@ When `notation.config.ts` sets `state: false`, `notation deploy` skips the durab
 
 ::table{stack=false}
 
-| Stateful deploy | Stateless deploy |
-| :--- | :--- |
-| Acquires an exclusive deployment hold | Takes no lock, requiring a single writer at a time |
-| Plans diffs against stored state and live reads | Each stateless driver reads live provider state directly |
+| Stateful deploy                                                    | Stateless deploy                                                         |
+| :----------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| Acquires an exclusive deployment hold                              | Takes no lock, requiring a single writer at a time                       |
+| Plans diffs against stored state and live reads                    | Each stateless driver reads live provider state directly                 |
 | Supports `plan`, `destroy`, orphan cleanup, and placeholder cycles | Rejects `plan`, `destroy`, and cycles; leaves removed resources in place |
-| Runs independent resources concurrently up to `--concurrency` | Deploys resources sequentially in topological order |
+| Runs independent resources concurrently up to `--concurrency`      | Deploys resources sequentially in topological order                      |
 
 ::
 

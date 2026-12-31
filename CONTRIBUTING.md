@@ -98,16 +98,17 @@ The [Blood README](blood/README.md#work-on-this-checkout) shows how to build the
 
 ## Tests
 
-The tests of a provider mirror its source. Each resource or construct has two
-files side by side, such as `test/resources/workers/worker-script.test.ts` and
-`test/resources/workers/worker-script.e2e.test.ts`:
+Choose a checking level in the resource issue. Follow [Implementing a blueprint](skills/implementing-a-blueprint/SKILL.md) and the [generator guide](packages/codegen/README.md).
 
-- `<name>.test.ts` holds the unit tests. They mock the provider's API, and
-  `pok test run` runs them.
-- `<name>.e2e.test.ts` holds the end-to-end tests. They write a project to a
-  temp directory, run the built CLI's `deploy` and `destroy` in it, and check
-  the result in a real account with the provider. `pok test run` and the
-  pre-commit hook leave them out. Run them with `pok test e2e`.
+| Level              | Use for                    | Checks                                                                                 |
+| ------------------ | -------------------------- | -------------------------------------------------------------------------------------- |
+| Core               | User data and live traffic | Shared live test, unit tests of notation logic, full review                            |
+| Standard (default) | Ordinary resources         | Shared live test and short review. Unit tests only for custom logic                    |
+| Untested           | Niche or paid products     | Typecheck only. Mark the docs **Untested**. Set `untested: true` to refuse replacement |
+
+In the provider's `test/resources/`, supply `<name>.example.ts` with the initial and changed configs. The [shared test](packages/core/test/resource-lifecycle.ts) runs the deployment engine against a provider and checks the recorded keys with live reads. Declare prerequisites inside [the example](packages/codegen/README.md#live-examples). Codegen writes the `<name>.e2e.test.ts` registration. Some hand-written tests also run the built CLI in a temp project. Run live tests with `pok test e2e`. For Core and Standard the builder runs the affected live test once when ready. The hub independently requires the shared test to pass for each new tested resource.
+
+Put unit tests in `<name>.test.ts` or `<name>-deploy.test.ts`. Mock the provider API to check notation logic. Skip cases the blueprint already tests. Use `pok test run` for unit tests.
 
 Two more names say what kind of test a file holds. `pok test run` runs both:
 

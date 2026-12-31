@@ -1,0 +1,83 @@
+# Generate a resource
+
+Use the installed blueprint for the calls, request and response mappings, keys, types, errors and update rules. Record notation's decisions in JSON. A writer for another SDK can use these same inputs.
+
+The [Flagship app](../cloudflare/src/resources/flagship/flagship-app.resource.json) uses the module name `flagship-app`. Its [example](../cloudflare/test/resources/flagship-app.example.ts) supplies configs for the shared live test. From the repository root, run
+
+```sh
+node packages/codegen/src/cli.ts generate packages/cloudflare/src/resources/flagship/flagship-app.resource.json
+node packages/codegen/src/cli.ts check
+```
+
+`generate` formats and writes the module and live test registration, then typechecks the package unless only the blueprint version changed. `check` compares each generated file with the expected output without writing. Pass it a decisions file to check just that resource.
+
+## Decisions
+
+Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. Use the blueprint ID's service and the kebab-case class name. The [schema](src/decisions.ts) rejects unknown keys. Use JSON values throughout.
+
+| Key                                | Meaning                                                                                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blueprint`                        | Required installed ID, such as `cloudflare/flagship/app`                                                                                                 |
+| `deletes`                          | Required. Name the data lost on delete, or use `false` for no loss                                                                                       |
+| `level`                            | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                          |
+| `name`                             | Class name, by default the service and blueprint name together                                                                                           |
+| `newKeyEvidence`                   | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists |
+| `updateCall`                       | Choose a call by its exact name when an update step offers alternatives                                                                                  |
+| `omitRequests`                     | Optional unmapped request paths to leave out, such as Scheduler's `["ClientToken"]`. Required arguments cannot be omitted                                |
+| `outputs`                          | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                       |
+| `rejectReplacement`                | Loss protection message. By default protect replacements when `deletes` names data                                                                       |
+| `deletionRefused`                  | Advice to append when the provider refuses deletion                                                                                                      |
+| `readLagsCreate`, `readLagSeconds` | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                               |
+| `fields`                           | Decisions by top-level blueprint field name, as below                                                                                                    |
+
+A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
+
+For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or set `required: true` to rule out removal.
+
+Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+
+## Ownership and changes
+
+Generation requires a direct read and delete by the full key. When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+
+- For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
+- For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
+- A read and create are separate calls. A preflight cannot make an upsert safe against concurrent writers. Generation rejects known adoption, conflicting create outcomes and ambiguous upserts. Check the create notes for duplicate handling. If a duplicate might return an existing ID, stop until the ownership question is settled. Record the source of the answer in `newKeyEvidence`. This cannot override known adoption.
+- Without an update that changes inputs, fields are immutable. A change requires replacement, subject to loss protection and the checking level. Reads omit immutable non-key inputs to prevent a destructive response to drift.
+
+## Live examples
+
+Export a function from `test/resources/<module>.example.ts`. The shared test evaluates it inside the resource graph on each deploy. Keep IDs stable and give each remote name the run prefix. For example, a flag needs an app.
+
+```ts
+import { FlagshipApp } from "src/resources/flagship";
+
+export function example(prefix: string) {
+  const app = new FlagshipApp("app", { config: { AppName: prefix } });
+  const config = {
+    Key: prefix,
+    Enabled: true,
+    Variations: { on: true, off: false },
+    DefaultVariation: "off",
+  };
+  return {
+    dependencies: { app },
+    config,
+    changed: { ...config, Enabled: false },
+  };
+}
+```
+
+For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance.
+
+Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds per read check for changes to appear. If cleanup fails, inspect the reported state directory before retrying.
+
+## Measure coverage
+
+Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare blueprints and the installed SNS and Scheduler packages without making provider calls. Each row reports generation or the first blocker. CRUD marks a single call per operation. The sample decisions choose external references, require fields with no clear rule and omit selected optional request arguments. Review names, defaults, loss and permissions before implementing any resource. The scan measures generation alone.
+
+## When to write by hand
+
+Keep multi-step operations, discovery by list, queued writes and custom value conversions hand-written.
+
+For a custom resource, `node packages/codegen/src/cli.ts <installed-blueprint.json>` writes a draft if the module does not exist. To take over a generated module, remove its JSON and generated headers from the module and live test. Record the checking level in the module. The generator refuses to overwrite a hand-written file.

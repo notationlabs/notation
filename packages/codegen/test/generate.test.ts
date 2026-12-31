@@ -1,0 +1,259 @@
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it } from "vitest";
+import { loadBlueprint } from "../src/blueprint.ts";
+import { generate } from "../src/draft.ts";
+import { checkGenerated, generateFile } from "../src/generate.ts";
+
+const repo = fileURLToPath(new URL("../../../", import.meta.url));
+const installed =
+  "packages/cloudflare/node_modules/@notation/blueprints-cloudflare";
+const app = loadBlueprint(join(repo, installed, "flagship/app.json"));
+const spec = { blueprint: app.id, deletes: "flags" };
+
+it("keeps every checked-in module reproducible", async () => {
+  await checkGenerated(repo);
+});
+
+it("derives the key, client, default, update, clear and read from data", () => {
+  const blueprint = structuredClone(app);
+  const field = blueprint.fields.find((field) => field.name === "name")!;
+  delete field.requiredBy;
+  field.readWhenNeverSet = { value: "untitled" };
+  const result = generate(blueprint, {
+    ...spec,
+    name: "FeatureApp",
+    fields: { name: { name: "Title", clear: "untitled" } },
+    outputs: ["created_at"],
+  });
+  expect(result.path).toBe("src/resources/flagship/feature-app.ts");
+  expect(result.code).toContain("AppId: output.id");
+  expect(result.code).toContain("AccountId: accountId()");
+  expect(result.code).toContain('default: "untitled"');
+  expect(result.code).toContain('name: params.Title ?? "untitled"');
+  expect(result.code).toContain("Title: output.name");
+  expect(result.code).toContain("CreatedAt: output.created_at");
+  expect(result.code).toContain("readLag: 31");
+  expect(result.code).toContain('deletes: "flags"');
+  expect(result.code).not.toMatch(/TODO|UpdatedAt|untested: true/);
+});
+
+it("marks untested resources and keeps immutable inputs out of drift", () => {
+  const kv = loadBlueprint(join(repo, installed, "kv/namespace.json"));
+  const { code } = generate(kv, {
+    blueprint: kv.id,
+    level: "untested",
+    deletes: "keys",
+    fields: { jurisdiction: { rejectReplace: "Keep this jurisdiction." } },
+  });
+  expect(code).toContain("untested: true");
+  expect(code).toContain("Untested. Replacement is disabled.");
+  expect(code).toContain('rejectReplace: () => "Keep this jurisdiction."');
+  expect(code).not.toContain("Jurisdiction: output.");
+  expect(code).toContain('if (known?.kind === "already exists") throw error;');
+  expect(code).not.toContain("find:");
+});
+
+it("refuses unresolved choices, unsafe creates, and multi-step operations", () => {
+  expect(() => generate(app, { ...spec, name: "X; alert()" })).toThrow();
+  expect(() =>
+    generate(app, { ...spec, fields: { name: { transform: "x => x" } } }),
+  ).toThrow();
+  expect(() => generate(app, { ...spec, fields: { typo: {} } })).toThrow(
+    "Unknown field",
+  );
+  const blueprint = structuredClone(app);
+  const op = blueprint.operations.find((op) => op.name === "create")!;
+  delete op.onCreateIfExists;
+  expect(generate(blueprint, spec).code).toContain(
+    "Create did not return AppId",
+  );
+  op.onCreateIfExists = { sameInput: "kept" };
+  expect(() => generate(blueprint, spec)).toThrow("existing resource");
+  op.steps.push(op.steps[0]!);
+  expect(() => generate(blueprint, spec)).toThrow("single create");
+});
+
+it("checks without writing and leaves hand-written modules alone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "generate-"));
+  try {
+    const file = join(
+      dir,
+      "packages/cloudflare/src/resources/flagship/flagship-app.resource.json",
+    );
+    const blueprint = join(dir, installed, "flagship/app.json");
+    for (const [path, value] of [
+      [file, spec],
+      [blueprint, app],
+    ] as const) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify(value));
+    }
+    const { target } = await generateFile(dir, file, false);
+    expect((await generateFile(dir, file, false)).changed).toBe(false);
+    writeFileSync(blueprint, JSON.stringify({ ...app, version: "100.0.0" }));
+    expect((await generateFile(dir, file, false)).versionOnly).toBe(true);
+    writeFileSync(file, JSON.stringify({ ...spec, deletes: "other data" }));
+    expect((await generateFile(dir, file, false)).versionOnly).toBe(false);
+    const edited = readFileSync(target, "utf8") + "// manual edit\n";
+    writeFileSync(target, edited);
+    await expect(generateFile(dir, file, true)).rejects.toThrow("Out of date");
+    expect(readFileSync(target, "utf8")).toBe(edited);
+    writeFileSync(target, "export {};");
+    await expect(generateFile(dir, file, false)).rejects.toThrow(
+      "hand-written",
+    );
+    expect(readFileSync(target, "utf8")).toBe("export {};");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("uses the blueprint's clear request for an optional object sent as a whole", () => {
+  const namespace = loadBlueprint(
+    join(repo, installed, "ai-search/namespace.json"),
+  );
+  const { code } = generate(namespace, {
+    blueprint: namespace.id,
+    level: "untested",
+    deletes: "example data",
+    fields: {
+      description: { default: null },
+      public_endpoint_params: { default: null, external: true },
+    },
+  });
+  expect(code).toContain(
+    "public_endpoint_params: params.PublicEndpointParams ?? undefined",
+  );
+  expect(code).toContain(
+    "public_endpoint_params: params.PublicEndpointParams ?? null",
+  );
+  expect(code).toContain("value: v.nullable(v.object(");
+  expect(code).not.toContain("TODO");
+});
+
+it("uses the assigned key in any position and accepts only an unmatched 404 as absence", () => {
+  const list = loadBlueprint(join(repo, installed, "lists/list.json"));
+  const input = { blueprint: list.id, deletes: "entries" };
+  expect(() => generate(list, input)).toThrow("Specify required");
+  const { code } = generate(list, {
+    ...input,
+    fields: { description: { required: true } },
+  });
+  expect(code).toMatch(/ListId: \{[^}]*primaryKey: true/);
+  expect(code).toContain("ListId: output.id");
+  expect(code).toContain(
+    "matchError(error, lists.getList) ?? (errorMetadata(error)?.status === 404",
+  );
+  expect(code).not.toContain("keyRequest(params)");
+  expect(code).not.toContain("TODO");
+});
+
+it("preflights the whole named key, protects recovery and omits an absent update", () => {
+  const b = structuredClone(app);
+  b.operations = b.operations.filter((op) => op.name !== "update");
+  delete b.operations.find((op) => op.name === "create")!.onCreateIfExists;
+  const id = b.fields.find((f) => f.name === "id")!;
+  id.role = "input";
+  b.calls
+    .find((c) => c.clientFunction === "createApp")!
+    .sends.push({ field: "id", path: "id" });
+  const { code } = generate(b, spec);
+  expect(code).toContain("requireCreateResult: true");
+  expect(
+    code.indexOf("await flagship.getApp(keyRequest(params))"),
+  ).toBeGreaterThan(0);
+  expect(code.indexOf("Refusing to take over")).toBeLessThan(
+    code.indexOf("await flagship.createApp("),
+  );
+  expect(code).toMatch(/AppName: \{[^}]*immutable: true/);
+  expect(code).not.toMatch(/update: async|updateRequest|TODO/);
+});
+
+it("uses a replacement update's omission rule without assuming it for patches", () => {
+  const b = structuredClone(app);
+  const field = b.fields.find((f) => f.name === "name")!;
+  delete field.requiredBy;
+  const call = b.calls.find((c) => c.clientFunction === "updateApp")!;
+  call.onOmittedFields = "kept";
+  expect(() => generate(b, spec)).toThrow("Specify required");
+  expect(() =>
+    generate(b, { ...spec, fields: { name: { clearByOmission: true } } }),
+  ).toThrow("Invalid clear");
+  call.onOmittedFields = "removed";
+  expect(generate(b, spec).code).toContain("AppName?: string");
+});
+
+it("generates the installed schedule with typed targets and explicit transport omissions", () => {
+  const b = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-scheduler/schedule.json",
+    ),
+  );
+  const input = {
+    blueprint: b.id,
+    deletes: false,
+    omitRequests: ["ClientToken"],
+    fields: Object.fromEntries(
+      b.fields
+        .filter(
+          (f) => f.references || f.fields?.some((child) => child.references),
+        )
+        .map((f) => [f.name, { external: true }]),
+    ),
+  };
+  const { code } = generate(b, input);
+  expect(code).toContain(
+    "eventBridgeScheduler.getSchedule(keyRequest(params))",
+  );
+  expect(code).toContain("eventBridgeScheduler.updateSchedule(");
+  expect(code).toContain('default: "ENABLED"');
+  expect(code).not.toMatch(/TODO|ClientToken/);
+  expect(() => generate(b, { ...input, omitRequests: ["Name"] })).toThrow(
+    "Unknown request omission",
+  );
+});
+
+it("keeps alternatives explicit and refuses known upserts", () => {
+  const b = structuredClone(app);
+  const step = b.operations.find((op) => op.name === "update")!.steps[0]!;
+  step.oneOfCalls.push("other");
+  expect(() => generate(b, spec)).toThrow("single update");
+  expect(
+    generate(b, { ...spec, updateCall: step.oneOfCalls[0] }).code,
+  ).toContain("flagship.updateApp(");
+  const upsert = loadBlueprint(
+    join(repo, installed, "custom-pages/account-page.json"),
+  );
+  expect(() =>
+    generate(upsert, { blueprint: upsert.id, deletes: false }),
+  ).toThrow("upsert");
+});
+
+it("requires evidence for an ambiguous assigned key and rejects known adoption even with evidence", () => {
+  const stream = loadBlueprint(join(repo, installed, "k2/stream.json"));
+  expect(() =>
+    generate(stream, { blueprint: stream.id, deletes: "records" }),
+  ).toThrow("newKeyEvidence");
+  const b = structuredClone(app);
+  const create = b.operations.find((op) => op.name === "create")!;
+  delete create.onCreateIfExists;
+  b.identity.lookups![0]!.unique = true;
+  const decision = {
+    ...spec,
+    newKeyEvidence: "The example API rejects duplicate names.",
+  };
+  expect(() => generate(b, spec)).toThrow("newKeyEvidence");
+  expect(generate(b, decision).code).toContain("AppId: output.id");
+  create.onCreateIfExists = { sameInput: "kept" };
+  expect(() => generate(b, decision)).toThrow("adopt");
+});

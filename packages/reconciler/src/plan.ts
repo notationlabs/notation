@@ -333,7 +333,7 @@ export function decideAction(opts: {
     !replaceFields.some(({ known }) => known);
   if (
     !onlyPossible &&
-    !replaceOverride?.overrideLossProtection &&
+    (resource.untested || !replaceOverride?.overrideLossProtection) &&
     (replace || !partial)
   ) {
     assertChangeAllowed(
@@ -345,7 +345,7 @@ export function decideAction(opts: {
         replace: Boolean(replaceOverride) || replaceFields.length > 0,
         ...(replaceOverride ? { requested: true as const } : {}),
       },
-      replaceOverride
+      replaceOverride && !resource.untested
         ? `To replace it, pass --override-loss-protection ${resource.id} with --replace.`
         : undefined,
       resource.schema,
@@ -654,6 +654,9 @@ export function decideDriftAction(opts: {
     "cloud",
   );
   if (replaceFields.length > 0) {
+    if (resource.untested) {
+      throw new Error(`${resource.id}: Cannot replace an untested resource.`);
+    }
     return {
       decision: "drift-replace",
       patch,

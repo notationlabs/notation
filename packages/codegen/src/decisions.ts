@@ -1,0 +1,35 @@
+import { z } from "zod";
+
+const name = z.string().regex(/^[A-Z][A-Za-z0-9]*$/);
+const text = z.string().trim().min(1);
+const field = z.strictObject({
+  name: name.optional(),
+  pattern: text.optional(),
+  writeOnly: z.literal(true).optional(),
+  required: z.literal(true).optional(),
+  external: z.literal(true).optional(),
+  default: z.json().optional(),
+  clear: z.json().optional(),
+  clearByOmission: z.literal(true).optional(),
+  rejectReplace: text.optional(),
+});
+
+// Keys are blueprint field paths. Both writers can derive keys, mutability,
+// required fields and wire mappings from the same installed blueprint.
+export const decisions = z.strictObject({
+  blueprint: z.string().regex(/^(cloudflare|aws)\/[\w-]+\/[\w-]+$/),
+  level: z.enum(["core", "standard", "untested"]).default("standard"),
+  name: name.optional(),
+  newKeyEvidence: text.optional(),
+  omitRequests: z.array(text).default([]),
+  updateCall: text.optional(),
+  deletes: z.union([z.literal(false), text]),
+  rejectReplacement: text.optional(),
+  deletionRefused: text.optional(),
+  outputs: z.array(text).default([]),
+  fields: z.record(text, field).default({}),
+  readLagSeconds: z.number().nonnegative().optional(),
+  readLagsCreate: z.boolean().optional(),
+});
+
+export type Decisions = z.infer<typeof decisions>;
