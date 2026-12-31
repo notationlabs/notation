@@ -338,7 +338,10 @@ export const deploy = {
         {
           heading: "Networking",
           icon: "cloud",
-          links: [{ label: "DNS", slug: "providers/cloudflare/dns" }],
+          links: [
+            { label: "DNS", slug: "providers/cloudflare/dns" },
+            { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
+          ],
         },
         {
           heading: "Security",

@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/tunnels/route",
+  "level": "standard",
+  "name": "TunnelRoute",
+  "deletes": false,
+  "deletedWhenSet": "deleted_at",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A route can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "comment": { "default": "", "clear": "" },
+    "network": {
+      "pattern": "^(?:(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)/(?:3[0-2]|[12]?\\d)|(?=[0-9a-f:]*:)[0-9a-f:]+/(?:12[0-8]|1[01]\\d|[1-9]?\\d))$"
+    },
+    "virtual_network_id": { "required": true, "external": true },
+    "tunnel_id": { "external": true }
+  }
+}

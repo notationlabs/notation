@@ -10,6 +10,7 @@ export * as queues from "./queues";
 export * as r2 from "./r2";
 export * as secretsStore from "./secrets-store";
 export * as tokens from "./tokens";
+export * as tunnels from "./tunnels";
 export * as turnstile from "./turnstile";
 export * as vectorize from "./vectorize";
 export * as workers from "./workers";
