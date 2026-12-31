@@ -1,15 +1,22 @@
+import { AccountToken } from "src/resources/tokens/account-token";
 import { expect, it } from "vitest";
+import { testLifecycle } from "../../../core/test/resource-lifecycle";
 import {
   accountId,
   api,
   describeE2e,
+  runPrefix,
   tokensWithPrefix,
   useProject,
   type AccountTokenSummary,
 } from "../e2e";
+import { example } from "./account-token.example";
 
 describeE2e("cloudflare/tokens/AccountToken", () => {
   const project = useProject({ stage: "token", accountTokens: true });
+
+  testLifecycle(AccountToken, runPrefix, example);
+
   // Deploy names the token from its id, with an instance.
   const name = `${project.scope}token-raw-`;
 
