@@ -95,6 +95,10 @@ it("checks without writing and leaves hand-written modules alone", async () => {
     }
     const { target } = await generateFile(dir, file, false);
     expect((await generateFile(dir, file, false)).changed).toBe(false);
+    writeFileSync(blueprint, JSON.stringify({ ...app, version: "100.0.0" }));
+    expect((await generateFile(dir, file, false)).versionOnly).toBe(true);
+    writeFileSync(file, JSON.stringify({ ...spec, deletes: "other data" }));
+    expect((await generateFile(dir, file, false)).versionOnly).toBe(false);
     const edited = readFileSync(target, "utf8") + "// manual edit\n";
     writeFileSync(target, edited);
     await expect(generateFile(dir, file, true)).rejects.toThrow("Out of date");
@@ -107,4 +111,27 @@ it("checks without writing and leaves hand-written modules alone", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("uses the blueprint's clear request for an optional object sent as a whole", () => {
+  const namespace = loadBlueprint(
+    join(repo, installed, "ai-search/namespace.json"),
+  );
+  const { code } = generate(namespace, {
+    blueprint: namespace.id,
+    level: "untested",
+    deletes: "example data",
+    fields: {
+      description: { default: null },
+      public_endpoint_params: { default: null, external: true },
+    },
+  });
+  expect(code).toContain(
+    "public_endpoint_params: params.PublicEndpointParams ?? undefined",
+  );
+  expect(code).toContain(
+    "public_endpoint_params: params.PublicEndpointParams ?? null",
+  );
+  expect(code).toContain("value: v.nullable(v.object(");
+  expect(code).not.toContain("TODO");
 });

@@ -216,7 +216,7 @@ describe("an untested resource", () => {
     untested: true,
     deletes: false,
   })
-    .defineSchema(Document.schema)
+    .defineSchema(Document.schema as any)
     .defineOperations({
       create: async () => undefined,
       read: async () => ({}) as any,
@@ -277,11 +277,11 @@ describe("an untested resource", () => {
         },
       }),
     ).toThrow(message);
-    expect(example.rejectChange!(params, params, { replace: true })).toBe(
+    expect(Example.rejectChange!(params, params, { replace: true })).toBe(
       message,
     );
     expect(
-      example.rejectChange!(params, undefined, { replace: false }),
+      Example.rejectChange!(params, undefined, { replace: false }),
     ).toBeUndefined();
   });
 });

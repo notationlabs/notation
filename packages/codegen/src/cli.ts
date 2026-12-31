@@ -8,8 +8,11 @@ import { writeDraft } from "./write.ts";
 const [action, file] = process.argv.slice(2);
 const repoDir = fileURLToPath(new URL("../../../", import.meta.url));
 if (action === "check") {
-  if (file) await generateFile(repoDir, file, true);
-  else await checkGenerated(repoDir);
+  if (file) {
+    await generateFile(repoDir, file, true);
+  } else {
+    await checkGenerated(repoDir);
+  }
   process.exit(0);
 }
 if (!action || (action === "generate" && !file)) {
@@ -23,6 +26,10 @@ let packageDir: string;
 if (action === "generate") {
   const result = await generateFile(repoDir, file!, false);
   packageDir = result.packageDir;
+  if (result.versionOnly) {
+    console.log("Only the followed blueprint version changed.");
+    process.exit(0);
+  }
   console.log(
     result.changed ? `wrote ${result.target}` : "Already up to date.",
   );

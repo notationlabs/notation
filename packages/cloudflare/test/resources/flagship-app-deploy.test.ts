@@ -6,7 +6,10 @@ import {
 } from "@notation/reconciler";
 import { collectResourceGraph } from "@notation/resource";
 import { FlagshipApp } from "src/resources/flagship";
-import { runLifecycle } from "../../../core/test/resource-lifecycle";
+import {
+  runLifecycle,
+  testLifecycle,
+} from "../../../core/test/resource-lifecycle";
 import { example } from "./flagship-app.example";
 import { calls, mockFetch, ok } from "../mock-api";
 
@@ -126,24 +129,27 @@ describe("the shared lifecycle", () => {
     apps.set(theirs.id, theirs);
   });
 
-  it("checks every write and leaves an app with the same name alone", async () => {
-    await runLifecycle(FlagshipApp, prefix, example(prefix));
-    expect(
-      calls
-        .filter((c) => c.method !== "GET")
-        .map((c) => [
-          c.method,
-          c.url.split("/flagship/apps")[1],
-          c.body && JSON.parse(c.body as string).name,
-        ]),
-    ).toEqual([
-      ["POST", "", config.AppName],
-      ["PUT", "/app-1", changed.AppName],
-      ["DELETE", "/app-1", undefined],
-      ["POST", "", changed.AppName],
-      ["DELETE", "/app-2", undefined],
-    ]);
-    expect([...apps.values()]).toEqual([theirs]);
+  describe("the live example", () => {
+    testLifecycle(FlagshipApp, prefix, example(prefix));
+
+    afterEach(() => {
+      expect(
+        calls
+          .filter((c) => c.method !== "GET")
+          .map((c) => [
+            c.method,
+            c.url.split("/flagship/apps")[1],
+            c.body && JSON.parse(c.body as string).name,
+          ]),
+      ).toEqual([
+        ["POST", "", config.AppName],
+        ["PUT", "/app-1", changed.AppName],
+        ["DELETE", "/app-1", undefined],
+        ["POST", "", changed.AppName],
+        ["DELETE", "/app-2", undefined],
+      ]);
+      expect([...apps.values()]).toEqual([theirs]);
+    });
   });
 
   it("repairs drift when the example supplies a third name", async () => {

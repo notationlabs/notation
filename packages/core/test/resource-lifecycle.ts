@@ -32,8 +32,9 @@ export function testLifecycle<Config>(
   prefix: string,
   example: Example<NoInfer<Config>>,
 ) {
-  it("deploys, reconciles and destroys", () =>
-    runLifecycle(Resource, prefix, example));
+  it("deploys, reconciles and destroys", { tags: ["lifecycle"] }, () =>
+    runLifecycle(Resource, prefix, example),
+  );
 }
 
 /** Runs the same deployment workflows against the provider client or a fake HTTP API. */

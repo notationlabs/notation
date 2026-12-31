@@ -341,7 +341,10 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
 }
 
 /** Generates only single-call CRUD resources with a direct read by key. */
-export function generate(blueprint: Blueprint, source: unknown): Draft {
+export function generate(
+  blueprint: Blueprint,
+  source: unknown,
+): Draft & { name: string } {
   const spec = decisions.parse(source);
   if (spec.blueprint !== blueprint.id) throw new Error("Blueprint ID mismatch");
   const context = draftContext(blueprint);
@@ -393,6 +396,49 @@ export function generate(blueprint: Blueprint, source: unknown): Draft {
       unsupported(`${op.lifecycle} does not address the full key`);
     }
   }
+  const params = generatedParams(context, spec, create, update, unsupported);
+  applyFieldChoices(index, params, spec, create, update, unsupported);
+  const compared = params.filter(
+    (param) => !param.immutable || param.propertyType === "computed",
+  );
+  const values = findReadValues(index, shape, compared);
+  if (values.missing.size) {
+    unsupported(`Read lacks ${[...values.missing].join(", ")}`);
+  }
+  const client = clientWriter(
+    context,
+    inOrder(operations).map((op) => op.call),
+  );
+  const result = resourceModule(
+    { ...context, client, name, spec },
+    {
+      params,
+      operations,
+      shape,
+      readValues: values.at,
+      dependencies: [],
+      resourceTodos: [],
+    },
+  );
+  if (result.omitted.length) {
+    unsupported(`Unmapped request field ${result.omitted[0]!.path}`);
+  }
+  return {
+    ...result,
+    name,
+    packageName: paths.packageName,
+    path: `src/resources/${paths.service}/${kebab(name)}.ts`,
+  };
+}
+
+function generatedParams(
+  context: Context,
+  spec: Decisions,
+  create: DraftOperation,
+  update: DraftOperation,
+  unsupported: (reason: string) => never,
+) {
+  const { index, blueprint, keys } = context;
   const inputs = sentFields(index, create.call);
   const mutable = sentFields(index, update.call);
   const params = keyParams(context);
@@ -429,34 +475,53 @@ export function generate(blueprint: Blueprint, source: unknown): Draft {
       continue;
     }
     if (!inputs.includes(path)) unsupported(`${path} cannot be set on create`);
-    const param = configParam(context, path, create, update);
-    if (param.immutable && !field.createOnly) {
+    const immutable = !namesCall(field.updatedBy, update.call.name);
+    if (immutable && !field.createOnly) {
       unsupported(`No create-only or update rule for ${path}`);
     }
     if (
-      mutable.includes(path) === param.immutable ||
-      (param.immutable && field.updatedBy?.length)
+      mutable.includes(path) === immutable ||
+      (immutable && field.updatedBy?.length)
     ) {
       unsupported(`Cannot determine how to update ${path}`);
     }
-    params.push(param);
+    params.push({
+      path,
+      field,
+      name: paramName(blueprint, path),
+      propertyType: "param",
+      required:
+        isRequiredBy(field, create.call.name) ||
+        isRequiredBy(field, update.call.name),
+      immutable,
+      todos: [],
+    });
   }
   for (const path of Object.keys(spec.fields)) {
     if (!params.some((param) => param.path === path)) {
       unsupported(`Unknown field ${path}`);
     }
   }
-  if (!params.some((param) => !param.immutable)) {
-    unsupported("The update changes no input");
-  }
   const when = context.operations.get("update")!.steps[0]!.when;
   const changed = params.filter((p) => !p.immutable);
+  if (!changed.length) unsupported("The update changes no input");
   if (
     when &&
     (changed.length !== 1 || when !== `${changed[0]!.path} changes`)
   ) {
     unsupported(`Conditional update when ${when}`);
   }
+  return params;
+}
+
+function applyFieldChoices(
+  index: FieldIndex,
+  params: Param[],
+  spec: Decisions,
+  create: DraftOperation,
+  update: DraftOperation,
+  unsupported: (reason: string) => never,
+) {
   const used = new Set<string>();
   for (const param of params) {
     const { path, field } = param;
@@ -467,7 +532,6 @@ export function generate(blueprint: Blueprint, source: unknown): Draft {
     }
     used.add(param.name);
     if (
-      field.fields ||
       field.requiredWhen ||
       field.acceptedWhen ||
       (field.references && !choice?.external) ||
@@ -475,7 +539,38 @@ export function generate(blueprint: Blueprint, source: unknown): Draft {
     ) {
       unsupported(`${path} needs custom handling`);
     }
-    if (choice?.external && !field.references) {
+    let hasReference = Boolean(field.references);
+    if (field.fields) {
+      const nested = index
+        .paths()
+        .filter((member) => index.ancestors(member).includes(path));
+      for (const member of nested) {
+        const child = index.get(member);
+        if (child.references) hasReference = true;
+        if (
+          child.sensitive ||
+          (child.references && !choice?.external) ||
+          child.requiredWhen ||
+          child.acceptedWhen ||
+          (child.role === "output" && field.role !== "output")
+        ) {
+          unsupported(`${member} needs custom handling`);
+        }
+      }
+      for (const call of [create.call, update.call]) {
+        if (
+          call.sends.some(
+            (entry) =>
+              isMapped(entry) &&
+              entry.field !== path &&
+              topField(index, entry.field) === path,
+          )
+        ) {
+          unsupported(`${path} must be sent as a whole`);
+        }
+      }
+    }
+    if (choice?.external && !hasReference) {
       unsupported(`${path} does not reference another resource`);
     }
     if (choice?.pattern) {
@@ -526,38 +621,7 @@ export function generate(blueprint: Blueprint, source: unknown): Draft {
         spec.fields[path] = { ...spec.fields[path], default: fallback };
       }
     }
-    param.todos = [];
   }
-  const compared = params.filter(
-    (param) => !param.immutable || param.propertyType === "computed",
-  );
-  const values = findReadValues(index, shape, compared);
-  if (values.missing.size) {
-    unsupported(`Read lacks ${[...values.missing].join(", ")}`);
-  }
-  const client = clientWriter(
-    context,
-    inOrder(operations).map((op) => op.call),
-  );
-  const result = resourceModule(
-    { ...context, client, name, spec },
-    {
-      params,
-      operations,
-      shape,
-      readValues: values.at,
-      dependencies: [],
-      resourceTodos: [],
-    },
-  );
-  if (result.omitted.length) {
-    unsupported(`Unmapped request field ${result.omitted[0]!.path}`);
-  }
-  return {
-    ...result,
-    packageName: paths.packageName,
-    path: `src/resources/${paths.service}/${kebab(name)}.ts`,
-  };
 }
 
 function draftContext(blueprint: Blueprint): Context {
@@ -1606,6 +1670,7 @@ function schemaItems(
     if (choice?.pattern) {
       value = `v.pipe(${value}, v.regex(new RegExp(${JSON.stringify(choice.pattern)})))`;
     }
+    if (choice?.default === null) value = `v.nullable(${value})`;
     const reject =
       choice?.rejectReplace ??
       (param === accountParam(context, params)
@@ -1634,14 +1699,15 @@ function schemaItems(
 
 // An object's type comes from its validator, so the two can't disagree.
 function paramTypes(
-  context: Context,
+  context: CallContext,
   itemsName: string,
   params: Param[],
   uses: { values: boolean },
 ) {
   const { index, name } = context;
   const typeOf = (param: Param) =>
-    parseType(param.field.type).item === "object"
+    parseType(param.field.type).item === "object" ||
+    context.spec?.fields[param.path]?.default === null
       ? `v.InferOutput<(typeof ${itemsName})["${param.name}"]["value"]>`
       : requestType(
           index,
@@ -2025,8 +2091,11 @@ function updateSource(update: DraftOperation, spec?: Decisions) {
     if (param.role) return `key.${param.name}`;
     if (param.immutable) return undefined;
     if (spec) {
-      const clear = spec.fields[param.path]?.clear;
-      return `params.${param.name}${clear === undefined ? "" : ` ?? ${JSON.stringify(clear)}`}`;
+      const choice = spec.fields[param.path];
+      if (choice?.clear !== undefined) {
+        return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
+      }
+      return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
     }
     const unset = param.field.clearRequest?.value;
     if (
@@ -2061,8 +2130,11 @@ function requestBuilders(
     context.index,
     create,
     params,
-    (param) =>
-      param.propertyType === "computed" ? undefined : `params.${param.name}`,
+    (param) => {
+      if (param.propertyType === "computed") return undefined;
+      const unset = context.spec?.fields[param.path]?.default === null;
+      return `params.${param.name}${unset ? " ?? undefined" : ""}`;
+    },
     omitted,
   );
   const readEntries = requestEntries(

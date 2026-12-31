@@ -1,5 +1,11 @@
-import { existsSync, globSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import {
+  existsSync,
+  globSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { format } from "prettier";
 import { loadBlueprint } from "./blueprint.ts";
 import { decisions } from "./decisions.ts";
@@ -25,22 +31,64 @@ export async function generateFile(repo: string, file: string, check: boolean) {
     throw new Error(`Put the decisions in ${relative(repo, expected)}`);
   }
   const header = marker + basename(file) + ".";
-  const before = existsSync(target) ? readFileSync(target, "utf8") : undefined;
-  if (before !== undefined && !before.startsWith(header + "\n")) {
-    throw new Error(`Refusing to overwrite hand-written module ${target}`);
+  const outputs = new Map([[target, result.code]]);
+  const stem = basename(target, ".ts");
+  const test = join(packageDir, "test/resources", stem + ".e2e.test.ts");
+  if (spec.level !== "untested") {
+    outputs.set(
+      test,
+      `
+      import { ${result.name} } from "${result.path.slice(0, -3)}";
+      import { testLifecycle } from "../../../core/test/resource-lifecycle";
+      import { describeE2e, runPrefix } from "../e2e";
+      import { example } from "./${stem}.example";
+
+      describeE2e("${result.name}", () => {
+        testLifecycle(${result.name}, runPrefix, example(runPrefix));
+      });
+    `,
+    );
+  } else if (existsSync(test)) {
+    throw new Error(`Remove ${test} before marking this resource untested`);
   }
-  const code = await format(`${header}\n${result.code}`, {
-    parser: "typescript",
-  });
-  if (before !== code) {
-    if (check) {
-      throw new Error(
-        `Out of date: node packages/codegen/src/cli.ts generate ${relative(repo, file)}`,
-      );
+
+  const changes = new Map<string, string>();
+  let versionOnly = false;
+  for (const [path, source] of outputs) {
+    const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+    if (before !== undefined && !before.startsWith(header + "\n")) {
+      throw new Error(`Refusing to overwrite hand-written module ${path}`);
     }
-    writeFileSync(target, code);
+    const code = await format(`${header}\n${source.trim()}`, {
+      parser: "typescript",
+    });
+    if (before !== code) {
+      changes.set(path, code);
+      if (path === target && before) {
+        const citation = `Follows the blueprint \`${blueprint.id}\` at version `;
+        const old = before.split(citation)[1]?.match(/^\d+\.\d+\.\d+/)?.[0];
+        versionOnly = Boolean(
+          old &&
+          before.replace(citation + old, citation + blueprint.version) === code,
+        );
+      }
+    }
   }
-  return { packageDir, target, changed: before !== code };
+  if (check && changes.size) {
+    throw new Error(
+      `Out of date: node packages/codegen/src/cli.ts generate ${relative(repo, file)}`,
+    );
+  }
+  for (const [path, code] of changes) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, code);
+  }
+  return {
+    packageDir,
+    target,
+    changed: changes.size > 0,
+    versionOnly: versionOnly && changes.size === 1,
+  };
 }
 
 export async function checkGenerated(repo: string) {
