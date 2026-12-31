@@ -49,22 +49,31 @@ describeWithZone("R2CustomDomain", () => {
 
   // After an update, Cloudflare can read a domain's `enabled` as it was, even
   // after a read that showed the new value, next to its other settings as
-  // they are now. Blueprint `cloudflare/r2/custom-domain` 3.1.0 records this
+  // they are now. Blueprint `cloudflare/r2/custom-domain` 3.5.0 records this
   // for up to 5.75 seconds, and it was seen once at 26.5 seconds, so the
   // tests poll until the domain shows what deploy sent.
   const settled = { timeout: 40_000, interval: 1_000 };
 
-  const NOERROR = 0;
-  const NXDOMAIN = 3;
-
-  /** The DNS status of the domain's A lookup, from Cloudflare's public resolver. */
-  async function dnsStatus(): Promise<number> {
+  /**
+   * Whether Cloudflare's public resolver has an A record for the domain. The
+   * status of the answer doesn't show it, because the test zone uses DNSSEC,
+   * and a name that doesn't exist there gets status 0 without records.
+   */
+  async function hasDnsRecord(): Promise<boolean> {
     const response = await fetch(
       `https://cloudflare-dns.com/dns-query?name=${domain}&type=A`,
       { headers: { accept: "application/dns-json" } },
     );
-    const answer = (await response.json()) as { Status: number };
-    return answer.Status;
+    const { Status, Answer = [] } = (await response.json()) as {
+      Status: number;
+      Answer?: { type: number }[];
+    };
+    // 0 is NOERROR and 3 is NXDOMAIN. Another status, such as SERVFAIL, says
+    // nothing about the record.
+    if (Status !== 0 && Status !== 3) {
+      throw new Error(`Looking up ${domain} failed with DNS status ${Status}`);
+    }
+    return Answer.some(({ type }) => type === 1);
   }
 
   async function customDomain(): Promise<CustomDomain | undefined> {
@@ -96,8 +105,8 @@ describeWithZone("R2CustomDomain", () => {
     // The domain has a public DNS record while it is attached, which the
     // destroy test checks is gone.
     await expect
-      .poll(dnsStatus, { timeout: 120_000, interval: 5_000 })
-      .toBe(NOERROR);
+      .poll(hasDnsRecord, { timeout: 120_000, interval: 5_000 })
+      .toBe(true);
   }, 600_000);
 
   it("plans no change after the deploy, so the read matches the config", async () => {
@@ -156,10 +165,10 @@ describeWithZone("R2CustomDomain", () => {
     expect(await bucketsWithPrefix(project.scope)).toEqual([]);
     // The e2e token can't read the zone's DNS records, so the test asks
     // public DNS. The zone has no wildcard record, so once Cloudflare removes
-    // the domain's record the name doesn't exist. A resolver can keep an
+    // the domain's record the name has no A record. A resolver can keep an
     // answer for up to its TTL, so the poll allows 6 minutes.
     await expect
-      .poll(dnsStatus, { timeout: 360_000, interval: 5_000 })
-      .toBe(NXDOMAIN);
+      .poll(hasDnsRecord, { timeout: 360_000, interval: 5_000 })
+      .toBe(false);
   }, 600_000);
 });

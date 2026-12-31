@@ -125,8 +125,9 @@ const r2CustomDomainItems = {
   },
   /**
    * Whether the bucket's objects are served at the domain. A request to a
-   * disabled domain gets status 401. A change can take up to two minutes to
-   * take effect.
+   * disabled domain gets status 401, except for an object in Cloudflare's
+   * cache, which is served until it expires there. A change can take up to two
+   * minutes to take effect.
    */
   Enabled: {
     propertyType: "param",
@@ -258,9 +259,10 @@ const readParams = (domain: GetCustomDomainOutput) => ({
  * A host name in one of the account's zones that serves the objects of one R2
  * bucket. Create fails when the domain is already attached to a bucket in the
  * same jurisdiction, so notation never detaches a domain that was attached
- * outside notation.
+ * outside notation. It also fails when the zone has another DNS record for the
+ * domain.
  *
- * Follows the blueprint `cloudflare/r2/custom-domain` at version 3.1.0.
+ * Follows the blueprint `cloudflare/r2/custom-domain` at version 3.5.0.
  */
 export const R2CustomDomain = r2CustomDomain
   .defineSchema(r2CustomDomainItems)
@@ -271,8 +273,8 @@ export const R2CustomDomain = r2CustomDomain
     // context. An attempt with that context doesn't attach again, because
     // Cloudflare would refuse a domain that is already attached. A 10006,
     // which says that the bucket doesn't exist, attached nothing, so the
-    // attempt after it attaches again. The blueprint gives it the kind
-    // "invalid input" for this call, so the code is matched.
+    // attempt after it attaches again. The code is matched, because a missing
+    // zone has the kind "not found" too.
     create: async (params, context) => {
       if (typeof context?.AttachedAt === "number") {
         return checkActive(params, context.AttachedAt);
@@ -303,6 +305,14 @@ export const R2CustomDomain = r2CustomDomain
         if (known?.code === "10052") {
           throw new Error(
             "The domain is already attached to an R2 bucket in this jurisdiction of the account. Remove it from that bucket, then deploy again.",
+            { cause: error },
+          );
+        }
+        // A plain error, because what exists is a DNS record. Deploy would
+        // look for a custom domain to take over, and fail to find it.
+        if (known?.code === "10056") {
+          throw new Error(
+            `The zone already has a DNS record for the domain ${params.Domain}. Delete that record, then deploy again.`,
             { cause: error },
           );
         }
@@ -350,9 +360,10 @@ export const R2CustomDomain = r2CustomDomain
         if (known?.code === "10006") {
           throw bucketLagError(key.BucketName, error);
         }
+        // Cloudflare applies `enabled` before it refuses a cipher name.
         if (known?.code === "10001") {
           throw new Error(
-            "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support.",
+            "Cloudflare refused the TLS settings of the custom domain with an internal error. Cloudflare does this for a cipher name that it doesn't support. It may still have applied Enabled.",
             { cause: error },
           );
         }

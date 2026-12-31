@@ -45,6 +45,7 @@ const messages: Record<number, string> = {
   10006: "The specified bucket does not exist.",
   10052: "Domain already in use.",
   10053: "Domain not found.",
+  10056: "DNS record for this domain already exists on zone.",
 };
 
 const fail = (status: number, code: number) =>
@@ -207,6 +208,21 @@ describe("R2CustomDomain", () => {
     );
     await expect(attach).rejects.not.toBeInstanceOf(
       ResourceCreationUnknownError,
+    );
+  });
+
+  it("says that an update that Cloudflare refuses with an internal error may have changed Enabled", async () => {
+    mockFetch(() => fail(500, 10001));
+
+    await expect(
+      domain.update!(
+        key,
+        {} as any,
+        { ...params, Enabled: false, Ciphers: ["NOT-A-CIPHER"] },
+        {} as any,
+      ),
+    ).rejects.toThrow(
+      /a cipher name that it doesn't support\. It may still have applied Enabled/,
     );
   });
 
@@ -379,7 +395,7 @@ describe("R2CustomDomain", () => {
   });
 });
 
-describe("an R2CustomDomain create that runs out of attempts", () => {
+describe("a deploy that creates an R2CustomDomain", () => {
   let runtime: NodeDurableRuntime;
 
   beforeEach(() => {
@@ -400,9 +416,13 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
   /**
    * Mocks R2 so that the bucket and the domain exist once they are created,
    * and the domain's certificate is in the state that `ssl` returns. With
-   * `bucketLag`, the attach answers that the bucket doesn't exist.
+   * `bucketLag`, the attach answers that the bucket doesn't exist. With
+   * `dnsRecord`, it answers that the zone has a DNS record for the domain.
    */
-  function fakeR2(ssl: () => string, { bucketLag = false } = {}) {
+  function fakeR2(
+    ssl: () => string,
+    { bucketLag = false, dnsRecord = false } = {},
+  ) {
     let bucket = false;
     let attached = false;
     mockFetch((call) => {
@@ -417,6 +437,7 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
       }
       if (call.url === CUSTOM_URL && call.method === "POST") {
         if (bucketLag) return fail(404, 10006);
+        if (dnsRecord) return fail(409, 10056);
         attached = true;
         return ok({ domain: "cdn.example.com" });
       }
@@ -518,6 +539,24 @@ describe("an R2CustomDomain create that runs out of attempts", () => {
       "Cloudflare answers that the bucket assets doesn't exist, which it can for a few seconds after the bucket's create. Gave up after 1 attempt.",
     );
     await expect(failure).rejects.not.toThrow("may exist");
+    expect(
+      await runtime.state.get("cloudflare:r2-custom-domain:cdn"),
+    ).toBeUndefined();
+  });
+
+  it("fails when the zone has a DNS record for the domain, and says to delete the record", async () => {
+    fakeR2(() => "active", { dnsRecord: true });
+
+    await expect(deploy("first", [])).rejects.toThrow(
+      "The zone already has a DNS record for the domain cdn.example.com. Delete that record, then deploy again.",
+    );
+    // Deploy doesn't look for a domain to take over.
+    expect(calls).not.toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        url: `${CUSTOM_URL}/cdn.example.com`,
+      }),
+    );
     expect(
       await runtime.state.get("cloudflare:r2-custom-domain:cdn"),
     ).toBeUndefined();
