@@ -1,6 +1,7 @@
 {
   "blueprint": "cloudflare/tunnels/virtual-network",
   "level": "standard",
+  "blood": true,
   "name": "TunnelVirtualNetwork",
   "deletes": "virtual network ID",
   "rejectReplacement": "Replacing this virtual network would delete its ID, which routes and clients use.",

@@ -19,6 +19,19 @@ pub fn output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone() } }
 }
 
+/// The ID of another resource, which this deployment may or may not have.
+pub enum Reference {
+    Id(str)
+    Output(Output)
+}
+
+pub fn Reference.value(ref: Reference) -> std.json.Value {
+    match ref {
+        .Id(id) => value(id),
+        .Output(output) => value(output),
+    }
+}
+
 /// Omits the field when the dependency has no value for this output after apply.
 pub fn optional_output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone(), optional: .Some(true) } }

@@ -1,5 +1,9 @@
 Package {
     name: "notation"
     version: "0.42.0"
+    deps: [
+        Dep { name: "blueprints", caps: [] },
+        Dep { name: "regex", source: .Blood, caps: [] },
+    ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

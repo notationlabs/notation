@@ -20,6 +20,7 @@ export const decisions = z.strictObject({
   blueprint: z.string().regex(/^(cloudflare|aws)\/[\w-]+\/[\w-]+$/),
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
+  blood: z.literal(true).optional(),
   newKeyEvidence: text.optional(),
   omitRequests: z.array(text).default([]),
   updateCall: text.optional(),

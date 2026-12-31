@@ -112,8 +112,10 @@ priv fn curl_args(call: Call) -> Vec<str> {
             .Text(name) => "$name=<-",
         })
     } else if !call.body.is_empty() {
-        args.push("--header")
-        args.push("content-type: application/json")
+        if !(call.headers.any { header => std.text.lower(header).starts_with("content-type:") }) {
+            args.push("--header")
+            args.push("content-type: application/json")
+        }
         args.push("--data-binary")
         args.push("@-")
     }
@@ -185,6 +187,23 @@ priv fn can_try_later(call: Call, status: u64, code: str) -> bool {
 
 const TRIES: u64 = 30
 
+/// Whether the answer says that the call succeeded.
+priv fn succeeded(answer: Answer, json: std.json.Value) -> bool {
+    answer.status >= 200 && answer.status < 300 && notation.at(json, "success").as_bool() != .Some(false)
+}
+
+/// Waits if Cloudflare says that the failed call can succeed later. Returns
+/// false at once if it doesn't.
+priv fn waited(call: Call, answer: Answer, json: std.json.Value) -> bool needs { Client } {
+    let (code, _) = error_of(json, answer.status)
+    if answer.status != 429 && rate_limit(json).is_none() && !can_try_later(call, answer.status, code) {
+        return false
+    }
+    let seconds = answer.retry_after ?? 5
+    Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
+    true
+}
+
 /// Makes the call, and makes it again while Cloudflare says that it can succeed
 /// later. Returns the whole answer, which has the `result` and, for a list, the
 /// `result_info`.
@@ -208,33 +227,25 @@ pub fn once(call: Call, retry: bool) -> Option<std.json.Value> needs { Client } 
         return .Some(.Str(answer.body.clone()))
     }
     let json = (try std.json.Value.parse(answer.body)).ok() ?? .Null
-    if good && notation.at(json, "success").as_bool() != .Some(false) {
+    if succeeded(answer, json) {
         return .Some(json)
+    }
+    if retry && waited(call, answer, json) {
+        return .None
     }
     let (code, reason) = error_of(json, answer.status)
     let limit = rate_limit(json)
-    let limited = answer.status == 429 || limit.is_some()
-    if retry && (limited || can_try_later(call, answer.status, code)) {
-        let seconds = answer.retry_after ?? 5
-        Client.wait(if seconds > 60 { 60_000 } else { seconds * 1000 })
-        return .None
-    }
-    if limited {
-        let detail = limit ?? "HTTP 429"
-        fail Failure { code: "", fault: .Refused("Cloudflare rate limited ${call.method} ${call.path.split("?")[0]}: $detail") }
+    let place = call.path.split("?")[0].clone()
+    if answer.status == 429 || limit.is_some() {
+        fail Failure { code: "", fault: rate_limited(call.method, place, limit) }
     }
     if answer.status == 403 && call.path.starts_with("/zones/") && call.path.contains("/workers/routes") {
         fail Failure { code, fault: .Refused("Cloudflare refused access to the Workers routes. Check the zone ID and give CLOUDFLARE_API_TOKEN Workers Routes: Edit for that zone.") }
     }
-    let place = call.path.split("?")[0].clone()
     let end = if code.is_empty() { "" } else { " ($code)" }
     if answer.status == 401 || answer.status == 403 {
-        let detail = if code.is_empty() { "" } else { ", code $code" }
-        let said = if code.is_empty() { "" } else { " and said \"$reason\"" }
-        fail Failure {
-            code,
-            fault: .Refused("Cloudflare refused ${call.method} $place (HTTP ${answer.status}$detail)$said. Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone."),
-        }
+        let fault = no_access(call.method, place, answer.status, code, reason)
+        fail Failure { code, fault }
     }
     let message = "${call.method} $place: $reason$end"
     let gone = answer.status == 410 && code == "3005" && call.path.contains("/vectorize/v2/indexes/")
@@ -246,6 +257,16 @@ pub fn once(call: Call, retry: bool) -> Option<std.json.Value> needs { Client } 
         .Refused(message)
     }
     fail Failure { fault, code }
+}
+
+priv fn rate_limited(method: str, place: str, limit: Option<str>) -> notation.Fault {
+    .Refused("Cloudflare rate limited $method $place: ${limit ?? "HTTP 429"}")
+}
+
+priv fn no_access(method: str, place: str, status: u64, code: str, reason: str) -> notation.Fault {
+    let detail = if code.is_empty() { "" } else { ", code $code" }
+    let said = if code.is_empty() { "" } else { " and said \"$reason\"" }
+    .Refused("Cloudflare refused $method $place (HTTP $status$detail)$said. Check that CLOUDFLARE_API_TOKEN is valid and grants access to this resource in the target account or zone.")
 }
 
 priv fn error_code(error: std.json.Value) -> str {

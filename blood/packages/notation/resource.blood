@@ -59,8 +59,14 @@ pub struct Kind {
     pub delete_takes_dependents: bool = false
     /// Why a change of a fixed param must never replace the resource.
     pub keep: Option<str> = .None
+    /// The same reason for some of the fixed params only, by the param's name.
+    pub keeps: Map<str, str> = Map.new()
     /// Whether even an explicit replacement needs a loss protection override.
     pub protect: bool = false
+    /// What a replacement would do, as a sentence.
+    pub loss: str = ""
+    /// What a delete loses, such as `keys and values`.
+    pub deletes: str = ""
 }
 
 /// The keys and immutable params, and computed outputs that survive updates.

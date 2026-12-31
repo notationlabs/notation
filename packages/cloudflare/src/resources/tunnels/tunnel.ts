@@ -69,7 +69,7 @@ const tunnelItems = {
   /**
    * Indicates if this is a locally or remotely configured tunnel.
    *
-   * Default: `local`.
+   * Default: the read leaves it out.
    */
   ConfigSrc: {
     propertyType: "param",
@@ -87,7 +87,9 @@ const tunnelItems = {
   /**
    * Sets the password required to run a locally-managed tunnel.
    *
-   * Constraint: Base64-encoded value of at least 32 bytes before encoding
+   * Constraint: Base64-encoded value. Cloudflare documents a minimum of 32 bytes before encoding, which the API does not enforce.
+   *
+   * Default: chosen by the provider.
    */
   TunnelSecret: {
     propertyType: "param",
@@ -127,7 +129,7 @@ const readParams = (output: NonNullable<GetTunnelOutput>) => ({
  * Connects an origin to Cloudflare through cloudflared. Cloudflare supports
  * locally and remotely managed tunnels.
  *
- * Follows the blueprint `cloudflare/tunnels/tunnel` at version 1.0.0.
+ * Follows the blueprint `cloudflare/tunnels/tunnel` at version 2.2.0.
  */
 export const Tunnel = tunnel.defineSchema(tunnelItems).defineOperations({
   create: async (params) => {
@@ -151,11 +153,7 @@ export const Tunnel = tunnel.defineSchema(tunnelItems).defineOperations({
     try {
       output = await tunnels.getTunnel(keyRequest(key));
     } catch (error) {
-      const known =
-        matchError(error, tunnels.getTunnel) ??
-        (errorMetadata(error)?.status === 404
-          ? { kind: "not found" as const }
-          : undefined);
+      const known = matchError(error, tunnels.getTunnel);
       if (known?.kind !== "not found") {
         throw mapToStandardError(error, { known });
       }
