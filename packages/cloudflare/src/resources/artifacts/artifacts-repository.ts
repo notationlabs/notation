@@ -186,7 +186,7 @@ async function findRepository(
  * namespace is replaced. Removing the repository from code deletes it with
  * its content.
  *
- * Follows the blueprint `cloudflare/artifacts/repository` at version 1.1.0.
+ * Follows the blueprint `cloudflare/artifacts/repository` at version 1.2.0.
  */
 export const ArtifactsRepository = artifactsRepositorySchema
   .defineOperations({
