@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/turnstile/widget",
+  "level": "standard",
+  "deletes": "sitekey and secret",
+  "rejectReplacement": "Replacing this Turnstile widget would delete its sitekey and secret. Pages and servers that use them would stop passing visitors.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A widget can't move to another account. Replacing it would delete its sitekey and secret. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "name": { "name": "WidgetName" },
+    "bot_fight_mode": { "default": false, "clear": false },
+    "clearance_level": { "clear": "no_clearance" },
+    "ephemeral_id": { "default": false, "clear": false },
+    "offlabel": { "default": false, "clear": false }
+  }
+}
