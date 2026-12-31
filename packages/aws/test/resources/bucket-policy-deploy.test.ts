@@ -5,7 +5,7 @@ import {
   samePolicy,
   type BucketPolicyDocument,
   type BucketPolicyStatement,
-} from "src/resources/s3/policy-document";
+} from "src/resources/s3-policy-document";
 import {
   deployments,
   fakeS3,

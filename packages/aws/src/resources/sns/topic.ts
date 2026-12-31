@@ -16,7 +16,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
-import { tagsValue, toTagList } from "src/resources/utils/tags";
+import { tagsValue, toTagList } from "src/resources/tags";
 import { AwsSchema } from "src/resources/utils/types";
 import { nameBase } from "src/id";
 

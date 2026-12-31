@@ -18,9 +18,13 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
-import { tagsValue, toTagList } from "src/resources/utils/tags";
+import { tagsValue, toTagList } from "src/resources/tags";
 import { AwsSchema } from "src/resources/utils/types";
-import { bucketTarget, s3Error, type BucketTarget } from "./request";
+import {
+  bucketTarget,
+  s3Error,
+  type BucketTarget,
+} from "src/resources/s3-request";
 
 // PutPublicAccessBlock turns off each setting that the request leaves out, so
 // config must give all four.

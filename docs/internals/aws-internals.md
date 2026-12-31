@@ -293,7 +293,7 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 `BucketPolicy` (`packages/aws/src/resources/s3/bucket-policy.ts`) is keyed by the bucket. `PutBucketPolicy` replaces a policy that exists, whoever wrote it:
 
 - **Ownership** – `create` refuses a bucket that has a policy. `update` and `delete` compare the live policy with the recorded one and refuse any other. `update` returns early if the live policy already equals the config, which finishes an interrupted update. `read` throws on any other policy, because deploy records what a read returns, and the record says which policy is Notation's.
-- **Comparison** – S3 rewrites a document, for example an account ID to an ARN. `samePolicy` (`policy-document.ts`) compares a canonical form. After a role is deleted, S3 returns the role's unique ID, so `isRecordedPolicy` lets an unknown ID stand for a recorded role or user that the live policy lacks.
+- **Comparison** – S3 rewrites a document, for example an account ID to an ARN. `samePolicy` (`s3-policy-document.ts`) compares a canonical form. After a role is deleted, S3 returns the role's unique ID, so `isRecordedPolicy` lets an unknown ID stand for a recorded role or user that the live policy lacks.
 
 ## EventBridge internals
 
