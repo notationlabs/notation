@@ -27,6 +27,12 @@ import type {
   ResourceDeletion,
   ResourceOperationContext,
 } from "./resource-operation";
+import {
+  finishCreate,
+  tooLateToAsk,
+  type AnswerRequest,
+  type CreateConversation,
+} from "./create-request";
 import type { DurableObject } from "./durable-value";
 import { UNKNOWN_AFTER_APPLY, toComparableParams } from "./diff-params";
 import {
@@ -244,9 +250,14 @@ export interface BaseResource {
   readonly dependencies: Record<string, BaseResource | void>;
   readonly key: {};
   keyOf(output: {}): {};
+  /**
+   * `answer` answers the requests of a `create` that is a generator. Without
+   * it, they are declined.
+   */
   create: (
     params: any,
     context?: ResourceOperationContext,
+    answer?: AnswerRequest,
   ) => Promise<{} | void>;
   find?: (params: any) => Promise<{}>;
   /** See `ResourceOperationsOptions.rotate`. */
@@ -415,6 +426,7 @@ export abstract class Resource<
   abstract create: (
     params: T["params"],
     context?: ResourceOperationContext,
+    answer?: AnswerRequest,
   ) => Promise<T["created"]>;
   find?: (params: T["params"]) => Promise<T["primaryKey"] & {}>;
   rotate?: RotateOperations<T>;
@@ -1219,11 +1231,14 @@ export type ResourceOperationsOptions<
    * assigns, and its credentials. Throws `ResourceAlreadyExistsError` when
    * the provider refuses the create because a resource with the same key
    * exists.
+   *
+   * A `create` that needs a value from a person is an async generator. See
+   * `ask`.
    */
   create: (
     params: T["params"],
     context?: ResourceOperationContext,
-  ) => Promise<T["created"]>;
+  ) => Promise<T["created"]> | CreateConversation<T["created"]>;
   /**
    * Deploy calls the function of a credential when a resource that takes
    * the credential needs its value and deploy holds none, for example when
@@ -1440,6 +1455,19 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
               "A resource that requires a create result cannot use find.",
             );
           }
+          // All instances share this function, because the Blood engine compares
+          // it to find out whether an app has changed a class.
+          async function create(
+            this: unknown,
+            params: T["params"],
+            context?: ResourceOperationContext,
+            answer?: AnswerRequest,
+          ): Promise<T["created"]> {
+            return finishCreate<T["created"]>(
+              opts.create.call(this, params, context),
+              context ? tooLateToAsk : answer,
+            );
+          }
           class SimpleResource<
             D extends Record<string, BaseResource | void> = {},
             C extends Record<string, any> = ConfigParams<
@@ -1477,7 +1505,7 @@ export function defineResource<ApiSchema extends DefineResourceApiSchema>(
             }
             provider = meta.provider;
             schema = schema;
-            create = opts.create;
+            create = create;
             publicUrls: PublicUrls<T> | undefined =
               opts.publicUrls &&
               ((input) =>

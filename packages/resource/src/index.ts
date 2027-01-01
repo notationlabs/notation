@@ -6,6 +6,7 @@ export * from "./resource";
 export * from "./resource-id";
 export * from "./diff-params";
 export * from "./resource-operation";
+export * from "./create-request";
 export * from "./resource-group";
 export * from "./standard-schema";
 export * from "./declared-in";
