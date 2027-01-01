@@ -261,7 +261,8 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
 | `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
-| `pipelines` | `PipelinesStream` |
+| `pages` | `PagesProject` |
+| `pipelines` | `PipelinesSink`, `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |

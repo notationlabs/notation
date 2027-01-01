@@ -326,6 +326,7 @@ export const deploy = {
             },
             { label: "Containers", slug: "providers/cloudflare/containers" },
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
+            { label: "Pages", slug: "providers/cloudflare/pages" },
             { label: "Flagship", slug: "providers/cloudflare/flagship" },
             { label: "AI Gateway", slug: "providers/cloudflare/ai-gateway" },
           ],
