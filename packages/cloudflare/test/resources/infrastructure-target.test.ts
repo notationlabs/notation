@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InfrastructureTarget } from "src/resources/infrastructure-targets";
+import { TunnelVirtualNetwork } from "src/resources/tunnels";
 import { mockFetch, ok } from "../mock-api";
 
 const key = { AccountId: "acc", TargetId: "target" };
@@ -41,6 +42,69 @@ describe("InfrastructureTarget", () => {
       );
     },
   );
+
+  const plan = (config: object) =>
+    new InfrastructureTarget("target", { config: config as any }).planParams();
+  const Ip = { ipv4: address("10.0.0.7") };
+
+  it.each([
+    [
+      "a hostname target with Ip",
+      { Hostname: "db.internal", TargetType: "hostname", Ip },
+      "can't have Ip",
+    ],
+    [
+      "a hostname target that is named by an IP address",
+      { Hostname: "10.0.0.7", TargetType: "hostname" },
+      "can't have an IP address",
+    ],
+    ["a target without a type or Ip", { Hostname: "db-1" }, "needs Ip"],
+    [
+      "an IP target without Ip",
+      { Hostname: "db-1", TargetType: "ip" },
+      "needs Ip",
+    ],
+    ["an IP target with an underscore", { Hostname: "db_1", Ip }, "underscore"],
+    [
+      "an IP target with a label of 254 characters",
+      { Hostname: "a".repeat(254), Ip },
+      "253 characters",
+    ],
+  ])("refuses to plan %s", async (_, config, error) => {
+    await expect(plan(config)).rejects.toThrow(error);
+  });
+
+  it.each([
+    [
+      "an IP target with a label of 253 characters",
+      { Hostname: "a".repeat(253), Ip },
+    ],
+    [
+      "a hostname target with an underscore and 255 characters",
+      { Hostname: "_".repeat(255), TargetType: "hostname" },
+    ],
+  ])("plans %s", async (_, config) => {
+    expect(await plan(config)).toMatchObject({ ...config, AccountId: "acc" });
+  });
+
+  it("checks a target whose network isn't known yet, and keeps its other params known", async () => {
+    const network = new TunnelVirtualNetwork("network", {
+      config: { VirtualNetworkName: "office", Comment: "" },
+    });
+    const virtual_network_id = network.outputRef("VirtualNetworkId");
+    const config = {
+      Hostname: "db-1",
+      Ip: { ipv4: { ip_addr: "10.0.0.7", virtual_network_id } },
+    };
+
+    expect(await plan(config)).toMatchObject({
+      AccountId: "acc",
+      Hostname: "db-1",
+    });
+    await expect(plan({ ...config, TargetType: "hostname" })).rejects.toThrow(
+      "can't have Ip",
+    );
+  });
 
   it.each([
     ["absent", { ipv4: address("10.0.0.7") }],

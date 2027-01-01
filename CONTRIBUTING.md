@@ -252,9 +252,9 @@ The accounts need:
   Write, Flagship Write, Pipelines Write, Turnstile Sites Write, Cloudflare
   Tunnel Write, AI Gateway Write and Zero Trust Write, for the `R2Catalog`,
   `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `TurnstileWidget`,
-  `Tunnel*`, `AiGateway` and `InfrastructureTarget` tests. The account needs a
-  workers.dev subdomain, a Secrets Store and a Zero Trust organization. Only the
-  tests with the tag `paid` need the Workers Paid plan.
+  `Tunnel*`, `AiGateway`, `GatewayList` and `InfrastructureTarget` tests. The
+  account needs a workers.dev subdomain, a Secrets Store and a Zero Trust
+  organization. Only the tests with the tag `paid` need the Workers Paid plan.
 - AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.

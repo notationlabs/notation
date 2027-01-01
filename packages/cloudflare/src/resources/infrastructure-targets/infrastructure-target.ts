@@ -1,5 +1,5 @@
 // Checking level: standard
-import { isIPv6 } from "node:net";
+import { isIPv4, isIPv6 } from "node:net";
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { errorMetadata, matchError } from "@notation/blueprints-core";
@@ -13,6 +13,7 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { infrastructureTargets } from "src/api/infrastructure-targets";
 import { storedIPv6 } from "src/resources/dns/stored-form";
+import { isPending } from "src/resources/is-pending";
 
 // Cloudflare fills in the default network for an address without one, and
 // returns its ID. A config without the ID would then differ on every deploy.
@@ -143,6 +144,39 @@ const infrastructureTargetItems = {
   },
 } as const;
 
+/**
+ * Checks the params together. A new TargetType deletes the target before it
+ * creates the new one, so a mistake that only Cloudflare reports would leave
+ * the user without a target.
+ */
+function checkParams(config: Partial<InfrastructureTargetCreateParams>): void {
+  if (isPending(config, "TargetType")) return;
+  const hostname = isPending(config, "Hostname") ? undefined : config.Hostname;
+  const fail = (type: string, reason: string): never => {
+    throw new Error(`The ${type} target ${hostname ?? "(unknown)"} ${reason}.`);
+  };
+  // An address can contain an output that isn't known yet.
+  const hasIp = isPending(config, "Ip") || config.Ip !== undefined;
+
+  if (config.TargetType === "hostname") {
+    if (hasIp) {
+      fail("hostname", 'can\'t have Ip. Remove Ip, or set TargetType to "ip"');
+    }
+    if (hostname && isIPv4(hostname)) {
+      fail("hostname", "can't have an IP address as its Hostname");
+    }
+    return;
+  }
+  if (!hasIp) fail("IP", 'needs Ip. Set Ip, or set TargetType to "hostname"');
+  if (hostname?.includes("_")) {
+    fail("IP", "can't have an underscore in its Hostname");
+  }
+  // The blueprint gives both 253 and 255 as the limit.
+  if (hostname && hostname.length > 253) {
+    fail("IP", "can't have a Hostname of more than 253 characters");
+  }
+}
+
 const createRequest = (
   params: InfrastructureTargetCreateParams,
 ): CreateTargetInput => ({
@@ -257,7 +291,10 @@ export const InfrastructureTarget = infrastructureTarget
       }
     },
 
-    deriveParams: () => ({ AccountId: accountId() }),
+    deriveParams: ({ config }) => {
+      checkParams(config);
+      return { AccountId: accountId() };
+    },
   });
 
 export type InfrastructureTargetInstance = InstanceType<

@@ -68,7 +68,7 @@ Here `Hostname` is the name that users connect to, and it must be unique among t
 Deploy changes the hostname, the addresses and the tags in place. It also sets them back if someone changed them outside Notation. A change applies to new connections, and existing connections continue until they close.
 
 - **A new `Hostname`** doesn't change your Access applications. An application that selects the old name stops matching the target. Add the new name to the application first.
-- **A new `TargetType`** replaces the target. Deploy deletes the old target before it creates the new one, so users can't connect to the server in between. To avoid this, declare a second target, update your applications, and then remove the first one.
+- **A new `TargetType`** replaces the target. Deploy deletes the old target before it creates the new one, so users can't connect to the server in between. To avoid this, declare a second target, update your applications, and then remove the first one. Add or remove `Ip` in the same change. `notation plan` and deploy fail before any change when the params don't fit the new type. They don't check whether another target already has the address or the hostname, or whether Cloudflare reserves the hostname. If Cloudflare refuses the new target for such a reason, the old one is already gone.
 - **A change to `CLOUDFLARE_ACCOUNT_ID`** always fails, because a target can't move to another account. Set it back, or deploy to another stage.
 
 An update replaces all tags of the target. If you also manage its tags with Cloudflare's Resource Tagging API, deploy overwrites them.
@@ -87,8 +87,8 @@ The same error appears when an earlier deploy stopped while it created the targe
 
 | Parameter | Description |
 | :--- | :--- |
-| `Hostname` | Required. For an IP target, a label of at most 253 characters, which doesn't have to be unique. For a hostname target, the hostname that users connect to, of at most 255 characters. Write it in lowercase |
-| `Ip` | The addresses of an IP target, as `ipv4`, `ipv6` or both. Required, unless `TargetType` is `"hostname"` |
+| `Hostname` | Required. For an IP target, a label of at most 253 characters without underscores, which doesn't have to be unique. For a hostname target, the hostname that users connect to, of at most 255 characters, which can't be an IP address. Write it in lowercase |
+| `Ip` | The addresses of an IP target, as `ipv4`, `ipv6` or both. Required, unless `TargetType` is `"hostname"`. A hostname target can't have it |
 | `Tags` | Key-value tags that applications can select the target by. Defaults to none |
 | `TargetType` | Immutable. `"ip"` or `"hostname"`. Defaults to `"ip"` |
 
