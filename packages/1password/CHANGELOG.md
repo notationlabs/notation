@@ -1,5 +1,13 @@
 # @notation/1password
 
+## 0.44.0
+
+### Patch Changes
+
+- @notation/std@0.44.0
+- @notation/resource@0.44.0
+- @notation/utils@0.44.0
+
 ## 0.43.1
 
 ### Patch Changes

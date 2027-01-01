@@ -9,25 +9,28 @@ Cloudflare Magic Transit sends the traffic for your own IP addresses through Clo
 | [`MagicTransitSite`](#site) | An office or data center with a Cloudflare connector | **Untested** |
 | [`MagicTransitSiteAcl`](#site-acl) | Which local networks of a site can reach each other | **Untested** |
 | [`MagicTransitSiteNetflowConfig`](#netflow) | Where a site sends its flow records | **Untested** |
+| [`MagicTransitCf1Site`](#cloudflare-one-site) | A location that groups its network connections | **Untested** |
 | [`MagicTransitCf1SiteRamp`](#ramp) | The link between a Cloudflare One site and a tunnel | **Untested** |
 | [`MagicTransitRedundancyGroup`](#redundancy-group) | Tunnels that back each other up | **Untested** |
 | [`MagicTransitEndpointHealthCheck`](#endpoint-health-check) | A probe of an address in your network | **Untested** |
+| [`MagicTransitBgpFilterProfile`](#bgp-filter-profile) | Which routes Cloudflare accepts or advertises over BGP | **Untested** |
 | [`MagicTransitDnsProtectionRule`](#dns-protection-rule) | Protection against DNS floods | **Untested** |
 | [`MagicTransitSynProtectionRule`](#tcp-protection-rules) | Protection against SYN floods | **Untested** |
 | [`MagicTransitTcpFlowProtectionRule`](#tcp-protection-rules) | Protection against TCP packets that belong to no connection | **Untested** |
 | [`MagicTransitSynProtectionFilter`](#tcp-protection-filters) | An exception to the SYN flood rules | **Untested** |
 | [`MagicTransitTcpFlowProtectionFilter`](#tcp-protection-filters) | An exception to the TCP flow rules | **Untested** |
+| [`MagicTransitTcpProtectionPrefix`](#protected-prefix) | Which of your prefixes have Advanced DDoS Protection | **Untested** |
 | [`MagicTransitTcpProtectionAllowlistPrefix`](#allowlist-prefix) | A source that skips TCP protection | **Untested** |
 
-Notation doesn't manage connectors, LANs, WANs, tunnels, static routes or Cloudflare One sites. Create them in the Cloudflare dashboard and copy their IDs into your code. Turning on Advanced TCP Protection is also up to you.
+Notation doesn't manage connectors, LANs, WANs, GRE and IPsec tunnels, or static routes. Create them in the Cloudflare dashboard and copy their IDs into your code. Turning on Advanced TCP Protection is also up to you.
 
 Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions on the account:
 
 | Permission | Needed for |
 | :--- | :--- |
-| **Magic WAN Write** or **Magic Transit Write** | Sites, ACLs, NetFlow and ramps |
+| **Magic WAN Write** or **Magic Transit Write** | Sites, ACLs, NetFlow, Cloudflare One sites, ramps and BGP filter profiles |
 | **Magic Transit Write** | Endpoint health checks |
-| **DDoS Protection Write** | Protection rules, filters and the allowlist |
+| **DDoS Protection Write** | Protection rules, filters, protected prefixes and the allowlist |
 
 Cloudflare doesn't document the permission for redundancy groups, or for creating a ramp or a NetFlow configuration. Start with Magic Transit Write.
 
@@ -102,14 +105,32 @@ export const leedsFlows = new magicTransit.MagicTransitSiteNetflowConfig(
 
 A site has a single NetFlow configuration. Deploy refuses to take over one that already exists. If a deploy stops while it creates the configuration, the next one can't tell who made it and refuses too. Check the configuration in Cloudflare, and delete it there only if it is yours.
 
+## Cloudflare One site
+
+A Cloudflare One site groups the connections of a location, so that you can see them together in the dashboard. It isn't the same as a `MagicTransitSite`, which describes a place with a Cloudflare connector:
+
+```ts [infra/network.ts]
+export const leedsOffice = new magicTransit.MagicTransitCf1Site("cf1-site:leeds", {
+  config: {
+    Cf1SiteName: `${app}--${stage}--leeds`,
+    Description: "Leeds office",
+    Location: { lat: 53.8008, long: -1.5491, name: "Leeds" },
+  },
+});
+```
+
+`Cf1SiteName` must be unique in the account. `Description` and `Location` are required, because Cloudflare doesn't document how to clear them. Set all three members of `Location`. If Cloudflare returns a member that your code leaves out, every deploy tries to change the site.
+
+> **Deleting a site can delete its ramps**, including the ones that you added in the dashboard. Cloudflare doesn't document what happens to them. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
 ## Ramp
 
-A Cloudflare One site groups the connections of a location. A ramp adds an existing tunnel, interconnect or connector to the group:
+A ramp adds an existing tunnel, interconnect or connector to a Cloudflare One site:
 
 ```ts [infra/network.ts]
 export const leedsRamp = new magicTransit.MagicTransitCf1SiteRamp("ramp:leeds", {
   config: {
-    Cf1SiteId: "<Cloudflare One site ID>",
+    Cf1SiteId: leedsOffice.outputRef("Cf1SiteId"),
     RampType: "gre",
     SourceRampId: "<GRE tunnel ID>",
   },
@@ -141,6 +162,36 @@ export const leedsTunnels = new magicTransit.MagicTransitRedundancyGroup(
 ```
 
 **Deploy can't notice a change of the members outside Notation**, because Cloudflare returns them in another form. It sends your list again when you change the group in code.
+
+## BGP filter profile
+
+A GRE or IPsec tunnel can exchange routes with your network over BGP. A filter profile decides which of these routes pass. This one accepts only the routes of the office:
+
+```ts [infra/network.ts]
+export const officeRoutes = new magicTransit.MagicTransitBgpFilterProfile(
+  "bgp-filter:office",
+  {
+    config: {
+      BgpFilterProfileName: `${app}--${stage}--office`,
+      MatchAction: "allow", // ← rejects every route that matches no target
+      Targets: ["10.0.0.0/16", "10.1.0.0/16+"],
+    },
+  },
+);
+```
+
+With `"deny"`, the profile rejects the routes that match and accepts the others. A target matches in one of these ways:
+
+| Target | Matches |
+| :--- | :--- |
+| `10.0.0.0/16` | Only this prefix |
+| `10.0.0.0/16+` | This prefix and every smaller range in it |
+| `10.0.0.0/16{24}` | Every `/24` in the prefix |
+| `10.0.0.0/16{20,24}` | Every `/20` to `/24` in the prefix |
+
+`BgpFilterProfileName` must be unique in the account. Notation doesn't assign the profile to a tunnel. Do that in the Cloudflare dashboard.
+
+**A change affects live routes at once**, because Cloudflare applies it to every tunnel that uses the profile. Cloudflare refuses to delete a profile while a tunnel uses it. If Cloudflare returns the targets in another order than your code, every deploy tries to change them back.
 
 ## Endpoint health check
 
@@ -244,6 +295,35 @@ export const synFilter = new magicTransit.MagicTransitSynProtectionFilter(
 
 `MagicTransitTcpFlowProtectionFilter` takes the same parameters for the TCP flow rules. Deploy changes both kinds of filter in place.
 
+## Protected prefix
+
+Advanced DDoS Protection covers the prefixes that you select. This adds one, and leaves a smaller range in it unprotected:
+
+```ts [infra/ddos.ts]
+export const network = new magicTransit.MagicTransitTcpProtectionPrefix(
+  "ddos:network",
+  {
+    config: {
+      Prefix: "203.0.113.0/24",
+      Comment: "Leeds network",
+      Excluded: false,
+    },
+  },
+);
+
+export const lab = new magicTransit.MagicTransitTcpProtectionPrefix("ddos:lab", {
+  config: {
+    Prefix: "203.0.113.128/26",
+    Comment: "Load tests",
+    Excluded: true, // ← this range has no protection
+  },
+});
+```
+
+`Prefix` must be one of your approved Magic Transit prefixes, or a part of one. Deploy changes `Comment` and `Excluded` in place, and refuses a new `Prefix`.
+
+**Removing a prefix from your code stops its protection.** Advanced DNS Protection then also stops collecting data about the prefix's DNS queries.
+
 ## Allowlist prefix
 
 Traffic from an allowlisted prefix skips the TCP protection rules. Allowlist only sources that you trust:
@@ -305,6 +385,14 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these reso
 | `ActiveTimeout` | Seconds for active flows, 1 to 5400 |
 | `InactiveTimeout` | Seconds for inactive flows, 1 to 5400 |
 
+`magicTransit.MagicTransitCf1Site` outputs `Cf1SiteId`. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Cf1SiteName` | Name, unique in the account |
+| `Description` | Description |
+| `Location` | `{ lat, long, name }`, with the coordinates as numbers and the name of the nearest town |
+
 `magicTransit.MagicTransitCf1SiteRamp` outputs `Cf1SiteRampId`. Every parameter is required and immutable:
 
 | Parameter | Description |
@@ -320,6 +408,15 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these reso
 | `RedundancyGroupName` | Name of 1 to 255 characters |
 | `Description` | Description of at most 1024 characters |
 | `Members` | List of `{ id, type }`. The type is `"gre"`, `"ipsec"` or `"cni"` |
+
+`magicTransit.MagicTransitBgpFilterProfile` outputs `BgpFilterProfileId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `BgpFilterProfileName` | Required name of 1 to 255 characters, unique in the account |
+| `MatchAction` | Required. `"allow"` or `"deny"` |
+| `Targets` | Required list of at most 1,000 prefixes, without duplicates |
+| `Description` | Description of at most 1024 characters. Defaults to `""` |
 
 `magicTransit.MagicTransitEndpointHealthCheck` outputs its ID. Every parameter is required:
 
@@ -347,6 +444,14 @@ The protection filters output their ID. Every parameter is required:
 | :--- | :--- |
 | `Expression` | Which traffic matches |
 | `Mode` | `"enabled"`, `"disabled"` or `"monitoring"` |
+
+`magicTransit.MagicTransitTcpProtectionPrefix` outputs `TcpProtectionPrefixId`. Every parameter is required:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Prefix` | Immutable range, such as `"203.0.113.0/24"` |
+| `Comment` | Description |
+| `Excluded` | `false` protects the range, and `true` leaves it unprotected |
 
 `magicTransit.MagicTransitTcpProtectionAllowlistPrefix` outputs its ID. Every parameter is required:
 
