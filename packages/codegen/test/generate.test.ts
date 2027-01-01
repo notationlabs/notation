@@ -711,3 +711,122 @@ it("waits for an AWS resource that changes after a call returns", () => {
   expect(choose({})).not.toContain("checkState");
   expect(() => choose({ Other: ["NEW"] })).toThrow("waitStates needs");
 });
+
+describe("an AWS resource with several calls for an operation", () => {
+  const wait = { call: "GetScheduleGroup", field: "State" };
+
+  /** Gives the group two mutable fields, which have an update each. */
+  function twoUpdates() {
+    const b = structuredClone(scheduleGroup);
+    b.fields.find((field) => field.name === "State")!.values = [
+      "ACTIVE",
+      "UPDATING",
+    ];
+    const name = b.fields.find((field) => field.name === "Name")!;
+    const { requiredBy: _, createOnly: __, ...field } = structuredClone(name);
+    const create = b.calls.find((c) => c.name === "CreateScheduleGroup")!;
+    const get = b.calls.find((c) => c.name === "GetScheduleGroup")!;
+    const { steps } = b.operations.find((op) => op.name === "update")!;
+    for (const path of ["Color", "Size"]) {
+      const call = `Update${path}`;
+      b.fields.push({ ...field, name: path, updatedBy: [call] });
+      const send = { path, field: path };
+      create.sends.push(send);
+      get.returns.push(send);
+      b.calls.push({
+        ...structuredClone(get),
+        name: call,
+        sends: [{ path: "Name", field: "Name" }, send],
+      });
+      steps.push({
+        oneOfCalls: [call],
+        when: `the ${path} differs`,
+        poll: { ...wait, succeedsWhen: ["ACTIVE"] },
+      });
+    }
+    const fields = { Color: { required: true }, Size: { required: true } };
+    return { b, steps, spec: { ...groupSpec, fields } };
+  }
+
+  it("makes the update of each field that changed", () => {
+    const { b, spec } = twoUpdates();
+    expect(() => generate(b, spec)).toThrow("Expected a single update call");
+    const updateCalls = ["UpdateColor", "UpdateSize"];
+    const { code } = generate(b, { ...spec, updateCalls });
+    expect(code).toMatch(
+      /if \("Color" in patch\) \{\s+if \(done < 1\) \{[^]+updateColor\([^]+done: 1[^]+if \(done === 1\)[^]+if \("Size" in patch\) \{\s+if \(done < 2\)[^]+done: 2/,
+    );
+    expect(code).toMatch(
+      /updateSizeRequest = [^;]+\{\s*Name: key.Name,\s*Size/,
+    );
+    expect(() =>
+      generate(b, { ...spec, updateCalls: updateCalls.toReversed() }),
+    ).toThrow("in the blueprint's order");
+  });
+
+  it("refuses an update that would leave a field unchanged", () => {
+    const { b, steps, spec } = twoUpdates();
+    expect(() =>
+      generate(b, { ...spec, updateCalls: ["UpdateColor"] }),
+    ).toThrow("how to update Size. UpdateSize can change it");
+    b.fields.at(-1)!.updatedBy = ["UpdateColor", "UpdateSize"];
+    b.calls
+      .find((c) => c.name === "UpdateColor")!
+      .sends.push({ path: "Size", field: "Size" });
+    const updateCalls = steps.slice(-2).map((step) => step.oneOfCalls[0]);
+    expect(() => generate(b, { ...spec, updateCalls })).toThrow(
+      "both change Size",
+    );
+
+    const color = b.fields.find((field) => field.name === "Color")!;
+    color.type = "object";
+    color.fields = [{ ...b.fields.at(-1)!, name: "Hue", updatedBy: ["Other"] }];
+    expect(() => generate(b, { ...spec, updateCalls })).toThrow(
+      "UpdateColor does not change Color.Hue",
+    );
+    const change = (member: object) => () => {
+      const { updatedBy: _, ...hue } = b.fields.at(-1)!;
+      color.fields = [{ ...hue, name: "Hue", ...member }];
+      return generate(b, { ...spec, updateCalls });
+    };
+    expect(change({ createOnly: true })).toThrow("does not change Color.Hue");
+    expect(change({ acceptedBy: ["CreateScheduleGroup"] })).toThrow(
+      "UpdateColor does not accept Color.Hue",
+    );
+    expect(change({ acceptedBy: ["UpdateColor"] })).toThrow(
+      "CreateScheduleGroup does not accept Color.Hue",
+    );
+    expect(change({ neverReturned: { claims: {} } })).toThrow(
+      "never returns Color.Hue",
+    );
+  });
+
+  it("leaves out only a conditional step of a delete", () => {
+    const b = structuredClone(scheduleGroup);
+    const { steps } = b.operations.find((op) => op.name === "delete")!;
+    const stop = { oneOfCalls: ["GetScheduleGroup"] as [string] };
+    steps.unshift({ ...stop, when: "the group is running" });
+    expect(() => generate(b, groupSpec)).toThrow("deleteCall to DeleteSched");
+    const spec = { ...groupSpec, deleteCall: "DeleteScheduleGroup" };
+    expect(generate(b, spec).code).toContain("deleteScheduleGroup(");
+    steps[0] = stop;
+    expect(() => generate(b, spec)).toThrow("Expected a single delete call");
+  });
+
+  it("sends the lock token of the last read", () => {
+    const b = structuredClone(scheduleGroup);
+    const arn = b.fields.find((field) => field.name === "Arn")!;
+    b.fields.push({
+      ...arn,
+      name: "LockToken",
+      requiredBy: [{ call: "DeleteScheduleGroup" }],
+    } as typeof arn);
+    const send = { path: "LockToken", field: "LockToken" };
+    b.calls.find((c) => c.name === "DeleteScheduleGroup")!.sends.push(send);
+    expect(() => generate(b, groupSpec)).toThrow("sends LockToken");
+    b.calls.find((c) => c.name === "GetScheduleGroup")!.returns.push(send);
+    const { code } = generate(b, groupSpec);
+    expect(code).toContain("LockToken: output.LockToken");
+    expect(code).toContain("deleteRequest(key, await readOutput(key))");
+  });
+});

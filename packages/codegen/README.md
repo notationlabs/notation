@@ -23,6 +23,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `name`                                               | Class name, by default the service and blueprint name together                                                                                                                              |
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID when conflicts are unspecified and a unique alternate lookup or uncertain create note exists                                    |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource        |
+| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                          |
@@ -54,6 +55,20 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
+
+## Several calls for an operation
+
+The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
+
+- `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if a field of the config is changed only by a call that isn't in it.
+- `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
+- `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
+
+Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
+
+The create and the update get the same object, so codegen also refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it.
+
+If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 
 ## Waits for AWS resources
 
@@ -163,6 +178,6 @@ Run `node packages/codegen/src/coverage.ts` to try the unimplemented Cloudflare 
 
 ## When to write by hand
 
-Keep multi-step operations, discovery by anything except the key, queued writes and custom value conversions hand-written.
+Keep creates with several required calls, discovery by anything except the key, queued writes and custom value conversions hand-written.
 
 For a custom resource, `node packages/codegen/src/cli.ts <installed-blueprint.json>` writes a draft if the module does not exist. To take over a generated module, remove its JSON and generated headers from the module and live test. Record the checking level in the module. The generator refuses to overwrite a hand-written file.
