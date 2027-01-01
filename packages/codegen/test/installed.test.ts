@@ -32,6 +32,7 @@ const refused: Record<string, string> = {
   "aws/s3/bucket":
     "CreateBucket sends CreateBucketConfiguration as a value, and also values inside it",
   "aws/s3/versioning": "The blueprint has no delete operation",
+  "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
@@ -81,6 +82,8 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // The draft calls DescribeStateMachine without the ARN.
+  "aws/sfn/state-machine": ["TS2769 "],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [
     "TS2339 Property 'ApplicationId' does not exist",

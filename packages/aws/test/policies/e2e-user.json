@@ -86,6 +86,26 @@
       "Resource": "arn:aws:scheduler:*:*:schedule/default/ne2e-*"
     },
     {
+      "Sid": "StepFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "states:CreateStateMachine",
+        "states:DescribeStateMachine",
+        "states:UpdateStateMachine",
+        "states:DeleteStateMachine",
+        "states:CreateActivity",
+        "states:DescribeActivity",
+        "states:DeleteActivity",
+        "states:ListTagsForResource",
+        "states:TagResource",
+        "states:UntagResource"
+      ],
+      "Resource": [
+        "arn:aws:states:*:*:stateMachine:ne2e-*",
+        "arn:aws:states:*:*:activity:ne2e-*"
+      ]
+    },
+    {
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": [
