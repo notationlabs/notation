@@ -73,7 +73,8 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 
 An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
-- A create that returns the ID of the new resource doesn't throw, because deploy would lose the resource.
+- A create that returns the ID of the new resource doesn't throw, because deploy would lose the resource. The next deploy sees an input that wasn't applied. Codegen refuses the resource if the read can't show it, such as a `writeOnly` or fixed input.
+- A create with a key from the config does throw. If the service made the resource anyway, the next deploy refuses to take it over, so delete it yourself first.
 - If a delete lists a failure, it reads the resource, and doesn't throw if the resource is already gone. A delete that is repeated while the service still deletes the resource can throw, and a later deploy finishes it.
 
 Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. Check the generated code if a call uses another name, or puts the list inside another object.

@@ -726,6 +726,22 @@ export function generate(
   if (values.missing.size) {
     unsupported(`Read lacks ${[...values.missing].join(", ")}`);
   }
+  // A create that returns a key must not throw, and no later deploy would see
+  // that the service didn't apply one of these inputs.
+  const [failures] = assigned.length
+    ? failurePaths(blueprint, create, read)
+    : [];
+  const unseen = params.filter(
+    (param) =>
+      !param.role &&
+      param.propertyType === "param" &&
+      (param.immutable || spec.fields[param.path]?.writeOnly),
+  );
+  if (failures && unseen.length) {
+    unsupported(
+      `${create.call.name} can make the resource and list what it failed for in ${failures}, but deploy can't see whether ${unseen.map((param) => param.path).join(" and ")} failed`,
+    );
+  }
   if (
     spec.deletedWhenSet &&
     (!shape.members.some((entry) => entry.field === spec.deletedWhenSet) ||
@@ -3377,32 +3393,38 @@ function requiredTokens(call: Call): string[] {
 type SentMapping = Mapping & { blueprintPath: string };
 
 /**
- * Returns the statements that throw if an AWS call lists entries of the request
- * that it failed for. Such a call answers without an error. A list that the read
- * returns too is a part of the resource's state.
+ * Returns the paths at which an AWS call lists the entries of the request that
+ * it failed for. Such a call answers without an error. A list that the read maps
+ * to the same field is a part of the resource's state.
  */
-function failureChecks(
-  context: CallContext,
+function failurePaths(
+  blueprint: Blueprint,
   { call }: DraftOperation,
   read: DraftOperation,
 ): string[] {
-  if (context.blueprint.provider !== "AWS" || !context.spec) return [];
-  const state = read.call.returns.flatMap((entry) =>
-    isMapped(entry) ? [entry.path, entry.field] : [entry.path],
-  );
+  if (blueprint.provider !== "AWS") return [];
+  const state = read.call.returns.filter(isMapped).map(({ field }) => field);
   const paths = call.returns
-    .filter(
-      (entry) => !state.includes(isMapped(entry) ? entry.field : entry.path),
-    )
+    .filter((entry) => !isMapped(entry) || !state.includes(entry.field))
     .map((entry) => entry.path.replace(/\[\]$/, ""))
     .filter((path) =>
       /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
         path,
       ),
     );
-  return [...new Set(paths)].map(
+  return [...new Set(paths)];
+}
+
+/** Returns the statements that throw if an AWS call lists failures. */
+function failureChecks(
+  context: CallContext,
+  operation: DraftOperation,
+  read: DraftOperation,
+): string[] {
+  if (!context.spec) return [];
+  return failurePaths(context.blueprint, operation, read).map(
     (path) =>
-      `checkFailures(${JSON.stringify(call.name)}, output${propertyAccess(path)});`,
+      `checkFailures(${JSON.stringify(operation.call.name)}, output${propertyAccess(path)});`,
   );
 }
 

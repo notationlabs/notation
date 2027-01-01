@@ -974,21 +974,39 @@ describe("what an AWS service does without a word", () => {
     b.fields.push({ ...named(b, "Arn"), name: "Failures" });
     remove.returns = [{ path: "Failures", field: "Failures" }];
     expect(choose(b, required)).toContain(check);
+    // The failures of the read aren't about the delete.
+    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
+    remove.returns = [{ path: "Failures" } as never];
+    expect(choose(b, required)).toContain(check);
   });
 
   it("keeps a resource whose create answers with its ID and failures", () => {
-    const b = structuredClone(scheduleGroup);
+    const b = withField({});
     b.identity.fields = ["Arn"];
     delete b.identity.lookups;
-    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
-      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    for (const name of [
+      "GetScheduleGroup",
+      "UpdateGroup",
+      "DeleteScheduleGroup",
+    ]) {
+      const call = called(b, name);
+      call.sends = call.sends.map((entry) =>
+        entry.path === "Name" ? { path: "Name", field: "Arn" } : entry,
+      );
     }
-    called(b, "CreateScheduleGroup").returns = [
+    const create = called(b, "CreateScheduleGroup");
+    create.returns = [
       { path: "Arn", field: "Arn" },
       { path: "FailedItems[]" } as never,
     ];
-    const code = choose(b, { newKeyEvidence: "A conflict is an error." });
-    expect(code).toMatch(
+    const choice = { ...required, newKeyEvidence: "A conflict is an error." };
+    // The read can't show whether the fixed name was applied.
+    expect(() => choose(b, choice)).toThrow(
+      "list what it failed for in FailedItems, but deploy can't see whether Name failed",
+    );
+    create.sends = create.sends.filter((entry) => entry.path !== "Name");
+    b.fields = b.fields.filter((field) => field.name !== "Name");
+    expect(choose(b, choice)).toMatch(
       /output = await eventBridgeScheduler.createScheduleGroup\([^;]+;\s+if \(output == null \|\| output.Arn == null[^{]+\{\s+checkFailures\("CreateScheduleGroup", output.FailedItems\);/,
     );
   });
