@@ -253,6 +253,9 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
+| `dataLocalization` | `DataLocalizationPrefixBinding` |
+| `digitalExperience` | `DigitalExperienceRule`, `DigitalExperienceTest` |
+| `dlp` | `DLPCustomPromptTopic`, `DLPDataClass`, `DLPDataTag`, `DLPEmailRule`, `DLPProximityWordValidator`, `DLPSensitivityLevel`, `DLPWorkerValidator` |
 | `dns` | `DNSRecord` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |

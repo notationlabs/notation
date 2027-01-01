@@ -38,6 +38,9 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Account Filter Lists: Edit | [Lists](./lists.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
+| Zero Trust: Write | [Data Loss Prevention](./dlp.md) |
+| Cloudflare DEX: Write | [Digital Experience Monitoring](./digital-experience.md) |
+| DLS: Write and IP Prefixes: Write | [Data Localization](./data-localization.md) |
 
 The quickstart needs Workers Scripts, Workers KV Storage, and Workers R2 Storage edit permissions. Worker routes and DNS records require zone-scoped permissions on the target zone.
 
@@ -226,6 +229,9 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
+| [Data Localization](./data-localization.md) | `DataLocalizationPrefixBinding` |
+| [Data Loss Prevention](./dlp.md) | `DLPCustomPromptTopic`, `DLPDataClass`, `DLPDataTag`, `DLPEmailRule`, `DLPProximityWordValidator`, `DLPSensitivityLevel` |
+| [Digital Experience Monitoring](./digital-experience.md) | `DigitalExperienceRule`, `DigitalExperienceTest` |
 | DNS | `DNSRecord` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |

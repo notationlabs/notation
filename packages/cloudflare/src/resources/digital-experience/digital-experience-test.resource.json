@@ -1,0 +1,24 @@
+{
+  "blueprint": "cloudflare/digital-experience/test",
+  "level": "untested",
+  "blood": true,
+  "deletes": "past results",
+  "newKeyEvidence": "The blueprint cites Cloudflare's API model, which says on the create call that the name of a DEX test must be unique. An existing test changes only through a PUT with its ID, so a create that succeeds has made a new test.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A test can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "description": {
+      "required": true
+    },
+    "name": {
+      "name": "TestName"
+    },
+    "target_policies": {
+      "external": true
+    },
+    "targeted": {
+      "required": true
+    }
+  }
+}

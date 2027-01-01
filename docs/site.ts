@@ -364,6 +364,15 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            {
+              label: "Data Localization",
+              slug: "providers/cloudflare/data-localization",
+            },
+            { label: "Data Loss Prevention", slug: "providers/cloudflare/dlp" },
+            {
+              label: "Digital Experience",
+              slug: "providers/cloudflare/digital-experience",
+            },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",

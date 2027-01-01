@@ -8,6 +8,12 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare Cloudflare Data Loss Prevention resources with `dlp_custom_prompt_topic`, `dlp_data_class`, `dlp_data_tag`, `dlp_email_rule`, `dlp_proximity_word_validator` and `dlp_sensitivity_level` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Data Loss Prevention](docs/providers/cloudflare/dlp.md).
+
+Declare the tests and rules of Cloudflare's Digital Experience Monitoring with `digital_experience_test` and `digital_experience_rule` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Digital Experience Monitoring](docs/providers/cloudflare/digital-experience.md).
+
+Keep the traffic of your own IP addresses in a region with `data_localization_prefix_binding` of `notation.cloudflare`. It is untested, so deploy refuses to replace it. See [Data Localization](docs/providers/cloudflare/data-localization.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

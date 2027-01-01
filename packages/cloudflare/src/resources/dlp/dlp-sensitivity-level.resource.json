@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/dlp/sensitivity-level",
+  "level": "untested",
+  "blood": true,
+  "deletes": "ID, which data classes can use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A sensitivity level can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "sensitivity_group_id": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    },
+    "name": {
+      "name": "SensitivityLevelName"
+    }
+  }
+}
