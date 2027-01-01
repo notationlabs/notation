@@ -1,13 +1,23 @@
-import type {
-  BloodFunction,
-  BloodMember,
-  BloodType,
-} from "@notation/blueprints-blood";
-import { parseType } from "./blueprint.ts";
-import { kebab, pascal, wrap } from "./code.ts";
+import type { BloodFunction, BloodMember } from "@notation/blueprints-blood";
+import {
+  checkType,
+  checkValue,
+  Conversions,
+  docs,
+  isNested,
+  optionType,
+  SCALARS,
+  sentence,
+  snake,
+  text,
+  typesOf,
+  unsupported,
+} from "./blood-values.ts";
+import { kebab } from "./code.ts";
 import {
   handlesNotFound,
   replacementRejection,
+  replaceRejection,
   requestEntries,
   valueOfNull,
   type DraftOperation,
@@ -37,44 +47,18 @@ export type BloodResource = {
 const NAMESPACE = "notation.cloudflare";
 const MAP = "Map<str, std.json.Value>";
 
-/**
- * The Blood type of an input, and the method of `std.json.Value` that reads it,
- * keyed by the input's type in the blueprint.
- */
-const SCALARS: Record<string, { type: string; as: string }> = {
-  string: { type: "str", as: "as_str" },
-  enum: { type: "str", as: "as_str" },
-  integer: { type: "i64", as: "as_i64" },
-  long: { type: "i64", as: "as_i64" },
-  number: { type: "f64", as: "as_f64" },
-  double: { type: "f64", as: "as_f64" },
-  float: { type: "f64", as: "as_f64" },
-  boolean: { type: "bool", as: "as_bool" },
-};
-
-// The same list as in @notation/blueprints-blood, which doesn't export it.
-const KEYWORDS = new Set(
-  "match mut move priv fn struct enum let if else for while loop break continue return provide const test namespace region recur requires ensures self true false try".split(
-    " ",
-  ),
-);
-
-/**
- * Returns the name in Blood's style, such as `virtual_network_id`. Adds `_` to
- * a name that is a keyword.
- */
-export function snake(name: string): string {
-  const words = kebab(name).replace(/-/g, "_");
-  return KEYWORDS.has(words) ? `${words}_` : words;
+/** Returns a Blood literal of the param's type. */
+function value(param: Param, json: unknown): string {
+  if (typeof json === "string") return text(json);
+  const isFloat = SCALARS[param.field.type]?.type === "f64";
+  return Number.isInteger(json) && isFloat ? `${json}.0` : JSON.stringify(json);
 }
 
-/** Returns the text as a Blood string literal. */
-export function text(value: string): string {
-  return JSON.stringify(value).replace(/\$/g, "$$$$");
-}
-
-function value(json: unknown): string {
-  return typeof json === "string" ? text(json) : JSON.stringify(json);
+/** Returns code for the value as JSON. */
+function jsonValue(json: unknown): string {
+  return typeof json === "string" || typeof json === "boolean"
+    ? `notation.value(${typeof json === "string" ? text(json) : json})`
+    : `notation.cloudflare.nested.json(${text(JSON.stringify(json))})`;
 }
 
 /** Returns the names of the calls that the resource makes. */
@@ -114,16 +98,14 @@ export function bloodResource(plan: Plan, sdk: SdkFunctions): BloodResource {
   };
 }
 
-function checkSupported({ blueprint, index, spec, params, ...plan }: Plan) {
+function checkSupported(plan: Plan) {
+  const { blueprint, index, spec, params } = plan;
   const refuse = (reason: string): never => {
-    throw new Error(
-      `${blueprint.id}: The generator can't write this in Blood yet: ${reason}.`,
-    );
+    throw unsupported(plan, reason);
   };
   if (blueprint.provider !== "Cloudflare") {
     refuse(`the Blood SDK has no ${blueprint.provider} calls`);
   }
-  if (spec.level === "untested") refuse("a resource marked untested");
   if (!plan.assignedKey) refuse("a key that the provider doesn't assign");
   if (/[.[]/.test(plan.assignedKey!)) refuse("a key inside another value");
   if (spec.outputs.length) refuse("outputs other than the key");
@@ -140,10 +122,7 @@ function checkSupported({ blueprint, index, spec, params, ...plan }: Plan) {
     }
   }
   for (const { path, field } of params) {
-    const { collections, item } = parseType(field.type);
-    if (collections.length || !SCALARS[item]) {
-      refuse(`${path}, of the type ${field.type}`);
-    }
+    checkValue(plan, path);
     const { default: unset, clear } = spec.fields[path] ?? {};
     if (
       spec.fields[path]?.pattern &&
@@ -160,23 +139,6 @@ function checkSupported({ blueprint, index, spec, params, ...plan }: Plan) {
   }
 }
 
-function docs(paragraphs: (string | undefined)[], indent = ""): string[] {
-  return paragraphs
-    .filter((entry): entry is string => Boolean(entry))
-    .flatMap((entry, i) => [
-      ...(i > 0 ? ["///"] : []),
-      ...wrap(entry.replace(/\s*\n\s*/g, " ").trim(), 80).map(
-        (line) => `/// ${line}`,
-      ),
-    ])
-    .map((line) => indent + line);
-}
-
-function sentence(words: string): string {
-  const start = words.charAt(0).toUpperCase() + words.slice(1);
-  return /[.!?]$/.test(start) ? start : `${start}.`;
-}
-
 /** Returns the name of an input in the options, such as `virtual_network_id`. */
 function optionName(plan: Plan, param: Param): string {
   const chosen = plan.spec.fields[param.path]?.name;
@@ -187,53 +149,6 @@ function optionName(plan: Plan, param: Param): string {
 }
 
 const isAccount = (param: Param) => param.path === "account_id";
-
-function enumName(plan: Plan, param: Param): string {
-  return plan.name + pascal(param.path);
-}
-
-function valuesOf(param: Param): string[] {
-  const readOnly: readonly string[] = param.field.readOnlyValues?.values ?? [];
-  return (param.field.values ?? []).filter(
-    (entry) => !readOnly.includes(entry),
-  );
-}
-
-function enumType(plan: Plan, param: Param): string {
-  const variants = valuesOf(param).map((entry) => ({
-    entry,
-    variant: pascal(entry),
-  }));
-  const name = enumName(plan, param);
-  if (
-    variants.some(({ variant }) => !/^[A-Z][A-Za-z0-9]*$/.test(variant)) ||
-    new Set(variants.map(({ variant }) => variant)).size !== variants.length
-  ) {
-    throw new Error(
-      `${plan.blueprint.id}: The values of ${param.path} can't be variants of ${name} in Blood`,
-    );
-  }
-  return [
-    "@derive(std.Json, Copy)",
-    '@std.Json(rename_all: "kebab-case")',
-    `pub enum ${name} {`,
-    ...variants.flatMap(({ entry, variant }) => [
-      ...(kebab(variant) === entry
-        ? []
-        : [`    @std.Json(rename: ${text(entry)})`]),
-      `    ${variant}`,
-    ]),
-    "}",
-  ].join("\n");
-}
-
-function optionType(plan: Plan, param: Param): string {
-  const { field, path } = param;
-  if (field.sensitive) return "notation.Credential";
-  if (plan.spec.fields[path]?.external) return "notation.Reference";
-  if (field.values) return enumName(plan, param);
-  return SCALARS[field.type]!.type;
-}
 
 /** Writes the function, the options and the handle that an app uses. */
 function declaration(plan: Plan, type: string): string {
@@ -250,9 +165,14 @@ function declaration(plan: Plan, type: string): string {
   if (new Set(names).size !== names.length) {
     throw new Error(`${blueprint.id}: Two options have the same name in Blood`);
   }
+  const types = ordered.flatMap((param) => typesOf(plan, param.path));
+  const typeNames = [name, `${name}Options`, ...types.map(([type]) => type)];
+  if (new Set(typeNames).size !== typeNames.length) {
+    throw new Error(`${blueprint.id}: Two types have the same name in Blood`);
+  }
 
   const options = ordered.flatMap((param) => {
-    const type = optionType(plan, param);
+    const type = optionType(plan, param.path);
     const unset = spec.fields[param.path]?.default;
     return [
       ...docs(
@@ -292,7 +212,7 @@ function declaration(plan: Plan, type: string): string {
   });
 
   const json = (param: Param, given: string) =>
-    optionType(plan, param) === "notation.Reference"
+    optionType(plan, param.path) === "notation.Reference"
       ? `${given}.value()`
       : `notation.value(${given})`;
   const inserts = plan.params.flatMap((param) => {
@@ -317,9 +237,7 @@ function declaration(plan: Plan, type: string): string {
   const module = snake(name);
   const key = primaryKey(plan);
   const lines = [
-    ...ordered
-      .filter((param) => param.field.values)
-      .map((param) => `${enumType(plan, param)}\n`),
+    ...types.map(([, code]) => `${code}\n`),
     `pub struct ${name}Options {`,
     "    pub id: str",
     ...options,
@@ -329,6 +247,9 @@ function declaration(plan: Plan, type: string): string {
     "    pub id: notation.Id",
     "}\n",
     ...docs([
+      spec.level === "untested"
+        ? "Untested. Replacement is disabled."
+        : undefined,
       blueprint.summary,
       spec.deletes ? `A delete loses its ${spec.deletes}.` : undefined,
     ]),
@@ -396,9 +317,7 @@ function kind(plan: Plan): string {
     "std.json.Value",
     inputs.flatMap((param) => {
       const unset = spec.fields[param.path]?.default;
-      return unset === undefined
-        ? []
-        : [[param, `notation.value(${value(unset)})`] as const];
+      return unset === undefined ? [] : [[param, jsonValue(unset)] as const];
     }),
   );
   map(
@@ -412,7 +331,7 @@ function kind(plan: Plan): string {
     "keeps",
     "str",
     inputs.flatMap((param) => {
-      const reason = spec.fields[param.path]?.rejectReplace;
+      const reason = replaceRejection(param, spec);
       return reason ? [[param, text(reason)] as const] : [];
     }),
   );
@@ -423,6 +342,7 @@ function kind(plan: Plan): string {
   const loss = replacementRejection(name, spec);
   if (loss) fields.push("protect: true", `loss: ${text(loss)}`);
   if (spec.deletes) fields.push(`deletes: ${text(spec.deletes)}`);
+  if (spec.level === "untested") fields.push("untested: true");
 
   return [
     "pub fn kind() -> notation.Kind {",
@@ -437,6 +357,7 @@ function kind(plan: Plan): string {
 function operations(plan: Plan, sdk: SdkFunctions): string {
   const { create, read, update, delete: remove } = plan.operations;
   const key = primaryKey(plan);
+  const conversions = new Conversions(plan);
   const deletedAt = plan.spec.deletedWhenSet;
   const readFunction = functionOf(sdk, read);
   const output = (path: string) => {
@@ -467,17 +388,21 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
     operation: DraftOperation,
     result: string,
     handlers: string[],
-  ) => [
-    `    let ${result} = ${functionOf(sdk, operation).name}(${input(plan, operation, sdk)}) catch {`,
-    ...(handlers.length === 1
-      ? [`        error => ${handlers[0]},`]
-      : [
-          "        error => {",
-          ...handlers.map((handler) => `            ${handler}`),
-          "        },",
-        ]),
-    "    }",
-  ];
+  ) => {
+    const { before, code } = input(plan, operation, sdk, conversions);
+    return [
+      ...before,
+      `    let ${result} = ${functionOf(sdk, operation).name}(${code}) catch {`,
+      ...(handlers.length === 1
+        ? [`        error => ${handlers[0]},`]
+        : [
+            "        error => {",
+            ...handlers.map((handler) => `            ${handler}`),
+            "        },",
+          ]),
+      "    }",
+    ];
+  };
 
   const created = functionOf(sdk, create).output.members?.get(
     plan.assignedKey!,
@@ -514,9 +439,14 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
         const path = plan.readValues.get(param.name)!;
         const member = output(path);
         const unset = valueOfNull(param, plan.spec);
+        if (isNested(param)) {
+          const json = conversions.output("value", param.path, member.type);
+          const otherwise = unset === undefined ? ".Null" : jsonValue(unset);
+          return `    out.insert(${text(param.name)}, found.${member.field}.map { move value => ${json} } ?? ${otherwise})`;
+        }
         const found = `found.${member.field}${
           member.type.variants ? ".map { move x => x.text() }" : ""
-        }${unset === undefined ? "" : ` ?? ${value(unset)}`}`;
+        }${unset === undefined ? "" : ` ?? ${value(param, unset)}`}`;
         return `    out.insert(${text(param.name)}, notation.value(${found}))`;
       }),
       "    out",
@@ -540,7 +470,8 @@ function operations(plan: Plan, sdk: SdkFunctions): string {
       "}",
     ],
   ];
-  return `${blocks.map((block) => block.join("\n")).join("\n\n")}\n`;
+  const code = blocks.map((block) => block.join("\n"));
+  return `${[...conversions.functions(), ...code].join("\n\n")}\n`;
 }
 
 function functionOf(sdk: SdkFunctions, { call }: DraftOperation) {
@@ -549,8 +480,17 @@ function functionOf(sdk: SdkFunctions, { call }: DraftOperation) {
   return found;
 }
 
-/** Writes the input of a call, from the params and the key of the instance `i`. */
-function input(plan: Plan, operation: DraftOperation, sdk: SdkFunctions) {
+/**
+ * Writes the input of a call, from the params and the key of the instance `i`.
+ * `before` has the statements that go before the call. They make the arguments
+ * that can fail, because the `catch` of the call handles only the SDK's errors.
+ */
+function input(
+  plan: Plan,
+  operation: DraftOperation,
+  sdk: SdkFunctions,
+  conversions: Conversions,
+) {
   const { lifecycle } = operation;
   const members = functionOf(sdk, operation).input?.members;
   const entries = requestEntries(
@@ -562,17 +502,25 @@ function input(plan: Plan, operation: DraftOperation, sdk: SdkFunctions) {
     lifecycle === "read" || lifecycle === "delete",
     true,
   );
+  const before: string[] = [];
   const fields = entries.map(([source, path]) => {
     const member = members?.get(path);
     const param = plan.params.find((param) => param.path === source);
     if (!member || !param) {
-      throw new Error(
-        `${plan.blueprint.id}: The generator can't write this in Blood yet: ${operation.call.name} with a value at ${path}.`,
-      );
+      throw unsupported(plan, `${operation.call.name} with a value at ${path}`);
     }
-    return `        ${member.field}: ${argument(plan, param, member, lifecycle)},`;
+    const { code, fails } = isNested(param)
+      ? {
+          code: nestedArgument(plan, param, member, lifecycle, conversions),
+          fails: true,
+        }
+      : argument(plan, param, member, lifecycle);
+    if (!fails) return `        ${member.field}: ${code},`;
+    const sent = `sent_${snake(param.path)}`;
+    before.push(`    let ${sent} = ${code}`);
+    return `        ${member.field}: ${sent},`;
   });
-  return `.{\n${fields.join("\n")}\n    }`;
+  return { before, code: `.{\n${fields.join("\n")}\n    }` };
 }
 
 /**
@@ -587,14 +535,15 @@ function sentParam(param: Param, lifecycle: Lifecycle): string | undefined {
   return lifecycle === "update" && !param.immutable ? param.path : undefined;
 }
 
+/** Returns the argument for any other param, and whether its code can fail. */
 function argument(
   plan: Plan,
   param: Param,
   member: BloodMember,
   lifecycle: Lifecycle,
-): string {
+): { code: string; fails: boolean } {
   const { type, as } = SCALARS[param.field.type]!;
-  checkType(plan, param, member.type, type);
+  checkType(plan, param.path, member.type, type);
   const convert = (code: string) =>
     member.type.variants ? `${member.type.type}.of(${code})` : code;
   const given = `notation.cloudflare.param(i, ${text(param.name)}).${as}()`;
@@ -604,22 +553,47 @@ function argument(
   if (param.role || (param.required && type === "str")) {
     certain = convert(`i.text(${text(param.name)})`);
   } else if (lifecycle === "update" && clear !== undefined) {
-    certain = convert(`${given} ?? ${value(clear)}`);
+    certain = convert(`${given} ?? ${value(param, clear)}`);
   }
-  if (certain) return member.optional ? `.Some(${certain})` : certain;
+  if (certain) {
+    return {
+      code: member.optional ? `.Some(${certain})` : certain,
+      fails: false,
+    };
+  }
   if (!member.optional) {
-    return `${given} ?? fail .Refused("\${i.id} has no ${param.name}")`;
+    return {
+      code: `${given} ?? fail .Refused("\${i.id} has no ${param.name}")`,
+      fails: true,
+    };
   }
-  return member.type.variants
+  const code = member.type.variants
     ? `${given}.map { move text => ${convert("text")} }`
     : given;
+  return { code, fails: false };
 }
 
-function checkType(plan: Plan, param: Param, sent: BloodType, type: string) {
-  if (sent.variants ? type === "str" : sent.type === type) return;
-  throw new Error(
-    `${plan.blueprint.id}: The generator can't write this in Blood yet: ${param.path} as ${sent.type}.`,
-  );
+/** Returns the argument for a param that is a list, a map or an object. */
+function nestedArgument(
+  plan: Plan,
+  param: Param,
+  member: BloodMember,
+  lifecycle: Lifecycle,
+  conversions: Conversions,
+): string {
+  const clear = plan.spec.fields[param.path]?.clear;
+  const given = `notation.cloudflare.param(i, ${text(param.name)})`;
+  const convert = (from: string) =>
+    conversions.input(lifecycle, from, param.path, member.type);
+  if (lifecycle === "update" && clear !== undefined) {
+    const sent = convert(
+      `notation.cloudflare.nested.param_or(i, ${text(param.name)}, ${text(JSON.stringify(clear))})`,
+    );
+    return member.optional ? `.Some(${sent})` : sent;
+  }
+  return member.optional
+    ? `notation.cloudflare.nested.given(${given}) { value => ${convert("value")} }?`
+    : convert(given);
 }
 
 function rawText(pattern: string): string {

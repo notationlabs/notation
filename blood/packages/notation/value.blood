@@ -33,6 +33,27 @@ pub fn Reference.value(ref: Reference) -> std.json.Value {
     }
 }
 
+// The JSON of a `Reference` is the ID or the output itself, so that an object in
+// the params can contain one.
+impl std.Json for Reference {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.Json.to_json(x.value(), mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        reference_in(std.Json.from_json<std.json.Value>(bytes, mut at)?)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        reference_in(std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?)?
+    }
+    fn absent() -> Self fails { std.json.Bad } {
+        .Id(std.Json.absent<str>()?)
+    }
+}
+
+priv fn reference_in(json: std.json.Value) -> Reference fails { std.json.Bad } {
+    if json.as_str() is .Some(id) { .Id(id) } else { .Output(std.json.decode<Output>(json.encode())?) }
+}
+
 /// Omits the field when the dependency has no value for this output after apply.
 pub fn optional_output(resource: str, name: str) -> Output {
     Output { of: OutputOf { resource: resource.clone(), name: name.clone(), optional: .Some(true) } }

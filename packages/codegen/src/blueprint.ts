@@ -280,79 +280,31 @@ export class BlueprintEmitter {
       if (field.sensitive) this.sensitive.push(path);
     }
 
-    const discriminator = this.discriminator(container, members);
-    if (!discriminator) {
-      return `v.object({\n${members.map((path) => this.member(path, this.required(path))).join("\n")}\n})`;
-    }
-
-    // A case has the members that the provider accepts with its value, as
-    // the client's request type has.
-    const accepted = (path: string, value: string) => {
-      const when = this.index.get(path).acceptedWhen;
-      return !(
-        when?.field === discriminator &&
-        when.is &&
-        !when.is.includes(value)
-      );
-    };
-    const enumField = this.index.get(discriminator);
-    const caseValues = sendableValues(enumField) ?? enumField.values!;
-    const cases = caseValues.map((value) => {
-      const entries = members
-        .filter((path) => accepted(path, value))
-        .map((path) => {
-          const field = this.index.get(path);
-          if (path === discriminator) {
-            return `${jsDocOf(field, "  ")}  ${propertyKey(field.name)}: v.literal(${JSON.stringify(value)}),`;
-          }
-
-          const required =
-            this.required(path) ||
-            (!!field.requiredWhen &&
-              field.requiredWhen.field === discriminator &&
-              field.requiredWhen.is!.includes(value));
-          return this.member(path, required);
-        });
-
-      return `v.object({\n${entries.join("\n")}\n})`;
-    });
-
-    return `v.variant(${JSON.stringify(this.index.get(discriminator).name)}, [\n${cases.join(",\n")},\n])`;
-  }
-
-  /**
-   * Returns the sibling enum that the most `requiredWhen` conditions in the
-   * object depend on, when a `v.variant` can check them. It adds each
-   * condition that the variant doesn't check to `report`, and returns
-   * undefined when it checks none.
-   */
-  private discriminator(container: string, members: string[]) {
-    const conditions = members
-      .map((path) => ({ path, when: this.index.get(path).requiredWhen }))
-      .filter(
-        (entry): entry is { path: string; when: Condition } => !!entry.when,
-      );
-    if (conditions.length === 0) return undefined;
-
-    const checkable = (target: string) =>
-      members.includes(target) &&
-      this.index.get(target).type === "enum" &&
-      this.required(target);
-    const counts = new Map<string, number>();
-    for (const { when } of conditions) {
-      if (when.is && checkable(when.field)) {
-        counts.set(when.field, (counts.get(when.field) ?? 0) + 1);
-      }
-    }
-    const [target] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
-
-    for (const { path, when } of conditions) {
-      if (target !== undefined && when.field === target && when.is) continue;
+    const { discriminator, cases, unchecked } = objectCases(
+      this.index,
+      members,
+      this.required,
+    );
+    for (const { path, when } of unchecked) {
       this.report.push(
         `${path}: optional, since the validator can't check that it is required when ${describeCondition(when)}`,
       );
     }
-    return target;
+    if (!discriminator) {
+      return `v.object({\n${members.map((path) => this.member(path, this.required(path))).join("\n")}\n})`;
+    }
+
+    const enumField = this.index.get(discriminator);
+    const literals = cases.map(({ value, members }) => {
+      const entries = members.map(({ path, required }) =>
+        path === discriminator
+          ? `${jsDocOf(enumField, "  ")}  ${propertyKey(enumField.name)}: v.literal(${JSON.stringify(value)}),`
+          : this.member(path, required),
+      );
+      return `v.object({\n${entries.join("\n")}\n})`;
+    });
+
+    return `v.variant(${JSON.stringify(enumField.name)}, [\n${literals.join(",\n")},\n])`;
   }
 
   // A blueprint's `values` are the values that the provider accepts, so a
@@ -376,6 +328,76 @@ export class BlueprintEmitter {
     const value = this.value(path);
     return `${jsDocOf(field, "  ")}  ${propertyKey(field.name)}: ${required ? value : `v.optional(${value})`},`;
   }
+}
+
+/** The members that an object can have when its discriminator has the value. */
+export type ObjectCase = {
+  value: string;
+  members: { path: string; required: boolean }[];
+};
+
+/**
+ * Finds the discriminator of an object, which is the member that the most
+ * `requiredWhen` conditions of its siblings depend on. Only a required enum can
+ * be one. `cases` has the members that the provider accepts with each value of
+ * the discriminator, as the client's request type has. `unchecked` has the
+ * conditions that the cases don't express. Without a discriminator, that is all
+ * of them.
+ */
+export function objectCases(
+  index: FieldIndex,
+  members: string[],
+  isRequired: (path: string) => boolean,
+): {
+  discriminator?: string;
+  cases: ObjectCase[];
+  unchecked: { path: string; when: Condition }[];
+} {
+  const conditions = members
+    .map((path) => ({ path, when: index.get(path).requiredWhen }))
+    .filter(
+      (entry): entry is { path: string; when: Condition } => !!entry.when,
+    );
+  const counts = new Map<string, number>();
+  for (const { when } of conditions) {
+    if (
+      when.is &&
+      members.includes(when.field) &&
+      index.get(when.field).type === "enum" &&
+      isRequired(when.field)
+    ) {
+      counts.set(when.field, (counts.get(when.field) ?? 0) + 1);
+    }
+  }
+  const [discriminator] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [];
+  if (discriminator === undefined) return { cases: [], unchecked: conditions };
+
+  const field = index.get(discriminator);
+  const cases = (sendableValues(field) ?? field.values!).map((value) => ({
+    value,
+    members: members
+      .filter((path) => {
+        const when = index.get(path).acceptedWhen;
+        return !(
+          when?.field === discriminator &&
+          when.is &&
+          !when.is.includes(value)
+        );
+      })
+      .map((path) => {
+        const when = index.get(path).requiredWhen;
+        return {
+          path,
+          required:
+            isRequired(path) ||
+            (when?.field === discriminator && !!when.is?.includes(value)),
+        };
+      }),
+  }));
+  const unchecked = conditions.filter(
+    ({ when }) => !(when.field === discriminator && when.is),
+  );
+  return { discriminator, cases, unchecked };
 }
 
 // The blueprint types whose values the client types as numbers.

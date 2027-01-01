@@ -109,3 +109,16 @@ test "generated names fit the limit and never end in a hyphen" {
         body.len() + 9 + rule.ending.len() <= rule.max && !body.ends_with("-") && body.starts_with(rule.prefix)
     }
 }
+
+@derive(std.Json)
+priv struct Pools {
+    pub ids: Vec<Reference>
+}
+
+test "an object in the params can contain the ID or the output of a resource" {
+    let pools = Pools { ids: [.Id("p1"), .Output(output("pool", "PoolId"))] }
+    let text = r#"{"ids":["p1",{"$output":{"resource":"pool","name":"PoolId"}}]}"#
+    std.test.assert_eq("pools", std.json.encode(pools), text)
+    std.test.assert_eq("decoded", std.json.encode(std.json.decode<Pools>(text)?), text)
+    assert (try std.json.decode<Pools>(r#"{"ids":[1]}"#)).is_err()
+}

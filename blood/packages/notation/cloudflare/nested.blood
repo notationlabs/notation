@@ -1,0 +1,72 @@
+namespace notation.cloudflare.nested
+
+// The generated resources use these functions to convert the lists, maps and
+// objects in their params to the types of the Blood SDK, and back.
+// TypeScript sends these params as they are, so it has no such functions.
+
+/// The JSON in `text`, which the generator wrote from a decisions file.
+pub fn json(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => assert false }
+}
+
+/// The param `name`, or the JSON in `otherwise` if the app leaves the param out.
+pub fn param_or(i: notation.Instance, name: str, otherwise: str) -> std.json.Value {
+    let found = notation.cloudflare.param(i, name)
+    if found.is_null() { json(otherwise) } else { found }
+}
+
+/// A member of an object in the params, or null without it. Unlike `notation.at`,
+/// it allows a dot in the name.
+pub fn member(object: std.json.Value, name: str) -> std.json.Value {
+    object.get(name) catch { NotFound => .Null }
+}
+
+/// Converts a value, unless it is null.
+pub fn given<T>(value: std.json.Value, convert: (std.json.Value) -> T fails E) -> Option<T> fails E {
+    if value.is_null() { .None } else { .Some(convert(value)?) }
+}
+
+// These functions read a value inside a param. An output of another resource can
+// have another type than the SDK needs, so they refuse a value that doesn't fit
+// before deploy sends it.
+
+pub fn text_in(value: std.json.Value, path: str) -> str fails { notation.Fault } {
+    value.as_str() ?? fail misfit(path, "text")
+}
+
+pub fn integer_in(value: std.json.Value, path: str) -> i64 fails { notation.Fault } {
+    value.as_i64() ?? fail misfit(path, "an integer")
+}
+
+pub fn number_in(value: std.json.Value, path: str) -> f64 fails { notation.Fault } {
+    value.as_f64() ?? fail misfit(path, "a number")
+}
+
+pub fn bool_in(value: std.json.Value, path: str) -> bool fails { notation.Fault } {
+    value.as_bool() ?? fail misfit(path, "true or false")
+}
+
+pub fn list_in<T>(value: std.json.Value, path: str, convert: (std.json.Value) -> T fails E) -> Vec<T> fails { notation.Fault, E } {
+    if !value.is_array() { fail misfit(path, "a list") }
+    [convert(item)? for item in notation.items(value)]
+}
+
+pub fn map_in<T>(value: std.json.Value, path: str, convert: (std.json.Value) -> T fails E) -> Map<str, T> fails { notation.Fault, E } {
+    if !value.is_object() { fail misfit(path, "a map") }
+    let out: Map<str, T> = Map.new()
+    for (name, item) in notation.members(value).entries() { out.insert(name.clone(), convert(item)?) }
+    out
+}
+
+priv fn misfit(path: str, kind: str) -> notation.Fault {
+    .Refused("$path must be $kind")
+}
+
+/// Converts a map in an answer to JSON.
+pub fn json_map<T>(map: Map<str, T>, convert: (T) -> std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    for name in map.keys_view() {
+        if map.get_view(name) is .Some(item) { out.push(name, convert(item)) }
+    }
+    out.finish()
+}
