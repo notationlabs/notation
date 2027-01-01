@@ -2,6 +2,8 @@ name: "Integration Tests"
 
 on:
   workflow_dispatch:
+  # publish.yml runs this before it publishes.
+  workflow_call:
   pull_request:
   # Factory merges a pull request after merge-check when only the default branch moved, so the whole suite runs again here.
   push:

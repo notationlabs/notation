@@ -9,8 +9,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Nothing is published if the tests fail.
+  test:
+    uses: ./.github/workflows/pr.test.yaml
+    permissions:
+      contents: read
+      # One of its jobs asks for this. npm refuses it outside the npm environment.
+      id-token: write
+
   publish:
-    uses: notationlabs/actions/.github/workflows/publish.yml@1f0dfdc5148db46d5256c69875437ad402fdef15
+    needs: test
+    uses: notationlabs/actions/.github/workflows/publish.yml@e307d8ec093e03c9dea645bac5a0ff01105b18ec
     permissions:
       contents: read
       id-token: write
