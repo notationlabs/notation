@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/iot/certificate-provider",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "lambdaFunctionArn": {
+      "external": true
+    }
+  }
+}

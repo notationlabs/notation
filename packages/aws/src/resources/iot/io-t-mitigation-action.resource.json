@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/iot/mitigation-action",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "roleArn": {
+      "external": true
+    }
+  }
+}

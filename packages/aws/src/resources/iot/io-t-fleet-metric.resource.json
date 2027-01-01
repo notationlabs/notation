@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/iot/fleet-metric",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["expectedVersion"],
+  "fields": {
+    "queryVersion": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    },
+    "unit": {
+      "required": true
+    }
+  }
+}

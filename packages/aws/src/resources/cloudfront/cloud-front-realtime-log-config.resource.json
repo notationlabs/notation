@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/realtime-log-config",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ARN"],
+  "fields": { "EndPoints": { "external": true } }
+}

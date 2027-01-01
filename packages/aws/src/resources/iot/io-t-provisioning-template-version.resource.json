@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/iot/provisioning-template-version",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["setAsDefault"],
+  "fields": {
+    "templateName": {
+      "external": true
+    }
+  }
+}
