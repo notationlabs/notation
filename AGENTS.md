@@ -27,7 +27,7 @@ GitHub Actions tests the release and publishes the packages to npm. You need pus
 
 If the publish fails, fix the cause and run step 4 again. It skips the versions that npm already has.
 
-npm can't trust GitHub to publish a package that doesn't exist yet. For a new package, ask the user to run `pnpm exec pok publish --local` once, and then `pnpm exec pok trust --only <name>`. Both need their npm login.
+npm can't trust GitHub to publish a package that doesn't exist yet. For a new package, ask the user to run `pnpm exec pok publish --local` once, and then `pnpm exec pok setup-publishing --only <name>`. Both need their npm login.
 
 ## Update the Notation dependencies
 

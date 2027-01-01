@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/origin-request-policy",
+  "level": "standard",
+  "deletes": false,
+  "readCall": "GetOriginRequestPolicy",
+  "fields": { "Comment": { "default": "" } }
+}

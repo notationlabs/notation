@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/continuous-deployment-policy",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetContinuousDeploymentPolicy",
+  "fields": { "StagingDistributionDnsNames": { "external": true } }
+}
