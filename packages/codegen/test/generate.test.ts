@@ -275,3 +275,61 @@ it("requires evidence for an ambiguous assigned key and rejects known adoption e
   create.onCreateIfExists = { sameInput: "kept" };
   expect(() => generate(b, decision)).toThrow("adopt");
 });
+
+it("leaves out a field that only the update sends, if the blueprint or the decisions allow it", () => {
+  const b = structuredClone(app);
+  const call = b.calls.find((c) => c.clientFunction === "updateApp")!;
+  call.sends.push({ path: "paused", field: "paused" });
+  const name = b.fields.find((f) => f.name === "name")!;
+  const paused = { ...structuredClone(name), name: "paused" };
+  paused.updatedBy = [call.name];
+  delete paused.requiredBy;
+  b.fields.push(paused);
+  const omitted = { ...spec, omitRequests: ["paused"] };
+
+  delete call.onOmittedFields;
+  expect(() => generate(b, spec)).toThrow("add paused to omitRequests");
+  expect(generate(b, omitted).code).not.toMatch(/paused/i);
+  call.onOmittedFields = "kept";
+  expect(generate(b, spec).code).not.toMatch(/paused/i);
+  call.onOmittedFields = "removed";
+  expect(() => generate(b, omitted)).toThrow("paused cannot be set on create");
+  delete call.onOmittedFields;
+  paused.requiredBy = [{ call: call.name }];
+  expect(() => generate(b, omitted)).toThrow("paused cannot be set on create");
+});
+
+it("makes the call that the decisions choose for each operation", () => {
+  const b = loadBlueprint(join(repo, installed, "access/group.json"));
+  const decision = {
+    blueprint: b.id,
+    deletes: false,
+    fields: {
+      ...Object.fromEntries(
+        ["include", "exclude", "require"].map((name) => [
+          name,
+          { required: true, external: true },
+        ]),
+      ),
+      is_default: { writeOnly: true, required: true },
+    },
+  };
+  expect(() => generate(b, decision)).toThrow(
+    "Expected a single create call. Set createCall to POST /accounts/",
+  );
+  const path = (scope: string) => `/${scope}s/{${scope}_id}/access/groups`;
+  const calls = (scope: string) => ({
+    createCall: `POST ${path(scope)}`,
+    readCall: `GET ${path(scope)}/{group_id}`,
+    updateCall: `PUT ${path(scope)}/{group_id}`,
+    deleteCall: `DELETE ${path(scope)}/{group_id}`,
+  });
+  const { params } = generate(b, { ...decision, ...calls("account") }).plan;
+  expect(params.filter((param) => param.role).map(({ path }) => path)).toEqual([
+    "account_id",
+    "id",
+  ]);
+  expect(() => generate(b, { ...decision, ...calls("zone") })).toThrow(
+    "does not address the full key",
+  );
+});

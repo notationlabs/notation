@@ -648,6 +648,74 @@ describe("a key that the provider assigns", () => {
   });
 });
 
+describe("a key whose assigned field the blueprint lists first", () => {
+  it("has the assigned field as its primary key", () => {
+    const copy = addressedByArn({ identity: true, returned: true });
+    copy.identity.fields = ["logGroupArn", "logGroupName"];
+    const { code } = draft(copy, options());
+
+    expect(code).toMatch(
+      /LogGroupArn: \{\s+propertyType: "computed",\s+presence: "required",\s+primaryKey: true,/,
+    );
+    expect(code).toMatch(/LogGroupName: \{[^}]*secondaryKey: true,/);
+  });
+
+  it("is refused when the provider assigns two fields of the key", () => {
+    const copy = addressedByArn({ identity: true, returned: true });
+    copy.identity.fields = ["logGroupArn", "arn"];
+    expect(() => draft(copy, options())).toThrow(
+      "AWS assigns logGroupArn and arn, but it can assign only one field of the key",
+    );
+  });
+});
+
+describe("a field that the update sends and the create doesn't", () => {
+  const put = customDomain.operations.find(({ name }) => name === "update")!
+    .steps[0]!.oneOfCalls[0];
+  const withField = (
+    onOmittedFields?: "kept" | "removed",
+    required = false,
+  ) => {
+    const copy: Blueprint = structuredClone(customDomain);
+    // The draft makes a conditional update only if it can send every field.
+    delete copy.operations.find(({ name }) => name === "update")!.steps[0]!
+      .when;
+    const call = copy.calls.find((entry) => entry.name === put)!;
+    call.sends.push({ path: "paused", field: "paused" });
+    if (onOmittedFields) call.onOmittedFields = onOmittedFields;
+    else delete call.onOmittedFields;
+    copy.fields.push({
+      name: "paused",
+      type: "boolean",
+      role: "input",
+      notes: [],
+      updatedBy: [put],
+      requiredBy: required ? [{ call: put }] : undefined,
+    });
+    return copy;
+  };
+  const paused = (blueprint: Blueprint) =>
+    draft(blueprint, options()).omitted.find(({ path }) => path === "paused");
+
+  it("is left out of the update, with the reason", () => {
+    expect(paused(withField("kept"))?.reason).toBe(
+      "since the create doesn't send paused",
+    );
+    expect(paused(withField())?.reason).toContain(
+      "The blueprint doesn't record whether",
+    );
+  });
+
+  it("is refused when the update requires it or clears it", () => {
+    expect(() => paused(withField("kept", true))).toThrow(
+      `${put} sends paused, which the request can't set`,
+    );
+    expect(() => paused(withField("removed"))).toThrow(
+      "removes the value when the request leaves it out",
+    );
+  });
+});
+
 describe("a read that addresses the resource by an output that the create returns", () => {
   const { code } = draft(
     addressedByArn({ identity: false, returned: true }),

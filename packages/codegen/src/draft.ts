@@ -265,6 +265,10 @@ type WithTodos<T> = { value: T; todos: string[] };
 export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
   const context = draftContext(blueprint);
   const { index, paths } = context;
+  context.keys = assignedLast(
+    context.keys,
+    (path) => index.get(path).role === "output",
+  );
 
   const create = draftRequiredOperation(context, "create");
   const read = draftRequiredOperation(context, "read");
@@ -388,7 +392,14 @@ export function generate(
         : step.oneOfCalls.length !== 1) ||
       (step.when && lifecycle !== "update")
     ) {
-      return unsupported(`Expected a single ${lifecycle} call`);
+      const choose =
+        op?.steps.length === 1 &&
+        step &&
+        step.oneOfCalls.length > 1 &&
+        (!step.when || lifecycle === "update")
+          ? `. Set ${lifecycle}Call to ${step.oneOfCalls.join(" or ")}`
+          : "";
+      return unsupported(`Expected a single ${lifecycle} call${choose}`);
     }
     return {
       lifecycle,
@@ -396,13 +407,13 @@ export function generate(
       todos: [],
     };
   }
-  const create = operation("create");
-  const read = operation("read");
+  const create = operation("create", spec.createCall);
+  const read = operation("read", spec.readCall);
   const update =
     context.operations.has("update") || spec.updateCall
       ? operation("update", spec.updateCall)
       : undefined;
-  const remove = operation("delete");
+  const remove = operation("delete", spec.deleteCall);
   const operations: Operations = { create, read, update, delete: remove };
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
@@ -490,12 +501,7 @@ export function generate(
       "Record newKeyEvidence that a successful create returns a fresh key",
     );
   }
-  if (assigned.length) {
-    context.keys = [
-      ...keys.filter((path) => inputs.includes(path)),
-      ...assigned,
-    ];
-  }
+  context.keys = assignedLast(keys, (path) => assigned.includes(path));
   const params = generatedParams(context, spec, create, update, unsupported);
   // Some update operations only trigger an action, such as refreshing
   // a pipeline's tables. Config changes still require replacement.
@@ -615,13 +621,24 @@ function generatedParams(
     }
     if (!inputs.includes(path)) {
       if (!mutable.includes(path)) continue;
+      const sends = update!.call.sends
+        .filter(isMapped)
+        .filter((entry) => topField(index, entry.field) === path);
+      const whenOmitted = withoutParam(index, update!.call, sends);
       if (
-        update?.call.onOmittedFields === "kept" &&
-        !isRequiredBy(field, update.call.name)
+        whenOmitted === "kept" ||
+        (whenOmitted === "unrecorded" &&
+          sends.every((entry) => spec.omitRequests.includes(entry.path)))
       ) {
         continue;
       }
-      unsupported(`${path} cannot be set on create`);
+      unsupported(
+        `${path} cannot be set on create${
+          whenOmitted === "unrecorded"
+            ? `. To leave it out of updates, add ${sends.map((entry) => entry.path).join(", ")} to omitRequests`
+            : ""
+        }`,
+      );
     }
     const immutable = !update || !namesCall(field.updatedBy, update.call.name);
     if (
@@ -866,6 +883,21 @@ function keyFields(
   );
   if (unsent.length === 0 || addresses.length === 0) return identity;
   return [...identity.filter((path) => sent.includes(path)), ...addresses];
+}
+
+/**
+ * Returns the fields of the key with those that the provider assigns last. The
+ * primary key is the last field, and a blueprint can list its fields in any
+ * order, such as `id` before `account_id`.
+ */
+function assignedLast(
+  keys: string[],
+  isAssigned: (path: string) => boolean,
+): string[] {
+  return [
+    ...keys.filter((path) => !isAssigned(path)),
+    ...keys.filter(isAssigned),
+  ];
 }
 
 function keyTodos(context: Context): string[] {
@@ -1160,7 +1192,7 @@ function keyParams(context: Context, inputs?: string[]): Param[] {
     const assigned = inputs ? !inputs.includes(path) : field.role === "output";
     if (assigned && !primary) {
       throw new Error(
-        `${path} is a key that ${blueprint.provider} assigns, and only the last field of the key can be`,
+        `${blueprint.provider} assigns ${path} and ${keys.at(-1)}, but it can assign only one field of the key`,
       );
     }
     return {
@@ -1670,6 +1702,17 @@ function resourceModule(
     ) {
       return false;
     }
+    // `generatedParams` has checked that the update can leave the field out.
+    if (
+      entry &&
+      isMapped(entry) &&
+      item.operation === "update" &&
+      !params.some(
+        (param) => param.path === topField(context.index, entry.field),
+      )
+    ) {
+      return false;
+    }
     return (
       !entry ||
       isMapped(entry) ||
@@ -1748,7 +1791,7 @@ function resourceModule(
     dependencies.length > 0
       ? `// TODO: delete the dependencies that the resource doesn't need.\nexport type ${name}Dependencies = {\n${dependencies.map((dependency) => `  ${dependency.key}: ${dependency.className}Instance;`).join("\n")}\n};`
       : "",
-    `${todoLines([...input.resourceTodos, ...(spec ? [] : schema.todos)], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies).join("\n")}\n});`,
+    `${todoLines([...input.resourceTodos, ...(spec ? [] : schema.todos)], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies, input.operations.create.call).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
     binaryHelpers([...requests.code, read.code].join("\n")),
     ...requests.code,
@@ -2024,13 +2067,28 @@ export function requestEntries(
   const entries: [string, string][] = [];
   for (const [top, mappings] of sent) {
     const param = params.find((param) => param.path === top);
-    if (
-      generated &&
-      !param &&
-      operation.lifecycle === "update" &&
-      call.onOmittedFields === "kept" &&
-      !isRequiredBy(index.get(top), call.name)
-    ) {
+    if (!param && operation.lifecycle === "update") {
+      const whenOmitted = withoutParam(index, call, mappings);
+      if (whenOmitted === "kept" && generated) continue;
+      if (whenOmitted === "kept" || whenOmitted === "unrecorded") {
+        omit(
+          mappings,
+          `since the create doesn't send ${top}${
+            whenOmitted === "kept"
+              ? ""
+              : `. The blueprint doesn't record whether ${call.name} keeps the value of a field that it leaves out`
+          }`,
+        );
+        continue;
+      }
+      if (whenOmitted === "removed") {
+        throw new Error(
+          `${call.name} sends ${top}, which the create doesn't send, and removes the value when the request leaves it out`,
+        );
+      }
+    }
+    if (!param && fromKey && !isRequired(index, call, mappings)) {
+      omit(mappings, "since the request is built from the key");
       continue;
     }
     const expression = param && source(param);
@@ -2082,6 +2140,28 @@ export function requestEntries(
     }
   }
   return entries;
+}
+
+function isRequired(index: FieldIndex, call: Call, mappings: Mapping[]) {
+  return mappings.some((entry) =>
+    isRequiredBy(index.get(entry.field), call.name),
+  );
+}
+
+/**
+ * Returns what an update does to a field that no param has, because only the
+ * update can send it, when the request leaves the field out. The create leaves
+ * such a field at the provider's default, so an update can lose only a value
+ * that was set outside deploy. `unrecorded` means that the blueprint doesn't
+ * say, and `required` that the call refuses the request.
+ */
+function withoutParam(
+  index: FieldIndex,
+  call: Call,
+  mappings: Mapping[],
+): "required" | "kept" | "removed" | "unrecorded" {
+  if (isRequired(index, call, mappings)) return "required";
+  return call.onOmittedFields ?? "unrecorded";
 }
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
@@ -2758,6 +2838,7 @@ function derivedParams(name: string, dependencies: Dependency[]): string {
 function resourceMeta(
   context: CallContext,
   dependencies: Dependency[],
+  create: Call,
 ): string[] {
   const { paths, name, spec } = context;
   const blocks = dependencies.filter((dependency) => dependency.blocksDelete);
@@ -2767,7 +2848,6 @@ function resourceMeta(
   ];
   if (spec) {
     meta.push(`  deletes: ${JSON.stringify(spec.deletes)},`);
-    const create = mainCall(context.index, context.operations, "create")!;
     if (
       context.keys.every((key) =>
         sentFields(context.index, create).includes(key),
