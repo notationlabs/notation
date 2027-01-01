@@ -966,10 +966,30 @@ describe("what an AWS service does without a word", () => {
       /checkFailures\("DeleteScheduleGroup", output.Failures\);\s+\} catch \(error\) \{\s+await readOutput\(key\);\s+throw error;[^]+if \(ResourceNotFoundError.is\(error\)\) return;/,
     );
 
-    const mapped = { path: "Failures", field: "Config" };
-    called(b, "DeleteScheduleGroup").returns = [mapped];
-    expect(choose(b, required)).not.toContain(
-      'checkFailures("DeleteScheduleGroup"',
+    // A list that the read returns too is a part of the group's state.
+    const remove = called(b, "DeleteScheduleGroup");
+    const check = 'checkFailures("DeleteScheduleGroup"';
+    remove.returns = [{ path: "Failures", field: "Config" }];
+    expect(choose(b, required)).not.toContain(check);
+    b.fields.push({ ...named(b, "Arn"), name: "Failures" });
+    remove.returns = [{ path: "Failures", field: "Failures" }];
+    expect(choose(b, required)).toContain(check);
+  });
+
+  it("keeps a resource whose create answers with its ID and failures", () => {
+    const b = structuredClone(scheduleGroup);
+    b.identity.fields = ["Arn"];
+    delete b.identity.lookups;
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    called(b, "CreateScheduleGroup").returns = [
+      { path: "Arn", field: "Arn" },
+      { path: "FailedItems[]" } as never,
+    ];
+    const code = choose(b, { newKeyEvidence: "A conflict is an error." });
+    expect(code).toMatch(
+      /output = await eventBridgeScheduler.createScheduleGroup\([^;]+;\s+if \(output == null \|\| output.Arn == null[^{]+\{\s+checkFailures\("CreateScheduleGroup", output.FailedItems\);/,
     );
   });
 

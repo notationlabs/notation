@@ -2862,7 +2862,7 @@ function resourceModule(
     tagsCode(context, operations.read, params, shape),
     shape,
     params,
-    createdKey(context, operations.create, params),
+    createdKey(context, operations.create, params, operations.read),
   );
 
   if (spec) {
@@ -3377,19 +3377,29 @@ function requiredTokens(call: Call): string[] {
 type SentMapping = Mapping & { blueprintPath: string };
 
 /**
- * Returns the paths at which an AWS call lists the entries of the request that
- * it failed for. Such a call answers without an error.
+ * Returns the statements that throw if an AWS call lists entries of the request
+ * that it failed for. Such a call answers without an error. A list that the read
+ * returns too is a part of the resource's state.
  */
-function failurePaths(blueprint: Blueprint, call: Call): string[] {
-  if (blueprint.provider !== "AWS") return [];
-  return call.returns
-    .filter((entry) => !isMapped(entry))
-    .map((entry) => entry.path)
+function failureChecks(
+  context: CallContext,
+  { call }: DraftOperation,
+  read: DraftOperation,
+): string[] {
+  if (context.blueprint.provider !== "AWS" || !context.spec) return [];
+  const state = read.call.returns.filter(isMapped).map(({ field }) => field);
+  const paths = call.returns
+    .filter((entry) => !isMapped(entry) || !state.includes(entry.field))
+    .map((entry) => entry.path.replace(/\[\]$/, ""))
     .filter((path) =>
-      /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|\w+(errors|failures))$/i.test(
+      /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
         path,
       ),
     );
+  return [...new Set(paths)].map(
+    (path) =>
+      `checkFailures(${JSON.stringify(call.name)}, output${propertyAccess(path)});`,
+  );
 }
 
 // A send that no field maps has no value in the params. A send whose members
@@ -4053,14 +4063,8 @@ function operationBodies(
   };
 
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
-  // A list answers without an error when it has no such resource.
-  const failuresOf = (operation: DraftOperation) =>
-    spec ? failurePaths(context.blueprint, operation.call) : [];
   const checksOf = (operation: DraftOperation) =>
-    failuresOf(operation).map(
-      (path) =>
-        `checkFailures(${JSON.stringify(operation.call.name)}, output${propertyAccess(path)});`,
-    );
+    failureChecks(context, operation, read);
   // The statements that make a call whose output isn't used otherwise.
   const make = (operation: DraftOperation, request: string) => {
     const checks = checksOf(operation);
@@ -4069,10 +4073,11 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
+  // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
     (spec &&
-      (failuresOf(remove).length > 0 ||
+      (checksOf(remove).length > 0 ||
         shape.list !== undefined ||
         shape.deleted ||
         shape.waits ||
@@ -4142,7 +4147,6 @@ function operationBodies(
       created
         ? [
             `const output = await ${call(create, "createRequest(params)")};`,
-            ...checksOf(create),
             ...created,
           ].join("\n        ")
         : make(create, "createRequest(params)"),
@@ -4165,7 +4169,7 @@ function operationBodies(
     `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
       deleted(),
       handler(remove, [
-        ...(failuresOf(remove).length
+        ...(checksOf(remove).length
           ? ["if (ResourceNotFoundError.is(error)) return;"]
           : []),
         `if (known?.kind === "not found") return;`,
@@ -4491,6 +4495,7 @@ function createdKey(
   context: CallContext,
   create: DraftOperation,
   params: Param[],
+  read: DraftOperation,
 ): string[] | undefined {
   const { blueprint } = context;
   const assigned = params.filter(
@@ -4502,6 +4507,9 @@ function createdKey(
   // blueprint doesn't record that the answer has an entry for each entry of
   // the request, so the create checks that it has one.
   const oneEntry = sendsOneEntry(blueprint, create.call);
+  // An answer with the key and failures is for a resource that exists. Deploy
+  // would lose it if the create failed.
+  const checks = failureChecks(context, create, read);
   let inList = false;
   const toOutput = outputPath(blueprint, create.call);
   const guards: string[] = [];
@@ -4527,7 +4535,7 @@ function createdKey(
     const source = `${inList ? "output[0]!" : "output"}${access}`;
     if (context.spec) {
       guards.push(
-        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
+        `if (output == null || ${source} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { ${checks.map((check) => `${check} `).join("")}throw new Error("Create did not return ${param.name}. Check the provider before retrying."); }`,
       );
     }
     return `${param.name}: ${source}`;
