@@ -227,10 +227,10 @@ pub layer Progress.Stdio(stream: bool, reporting: bool, display: Screen, pretty:
         }
     }
 
-    /// The mutex is free during the pause, so that other resources can
-    /// continue. What they report is shown after it.
     fn can_ask() -> bool { !stream && display.interactive }
 
+    /// The mutex is free during the pause, so that other resources can
+    /// continue. What they report is shown after it.
     fn pause() -> bool {
         if stream || !display.interactive { return false }
         while true {

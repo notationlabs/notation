@@ -138,6 +138,24 @@ test "state has no creating record while a create waits for an answer" {
     }
 }
 
+/// Refuses like a run that got a signal after its create started.
+priv layer State.Stopping: State needs { State } {
+    fn confirm() fails { EngineError } { fail EngineError { stop: true, message: "Stopped." } }
+    ..
+}
+
+test "a create that asks after a signal leaves no creating record and no question" {
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { Simulation } {
+        provide { Cloud.AsksTwice(log, false), State.Stopping } {
+            assert !run_deploy([part("a", .Opaque, [])]).is_empty()
+            assert Lab.world().records.is_empty()
+        }
+    }
+    assert std.sync.Shared.with_mutex(log) { mut now => now.len() } == 0
+}
+
 /// Answers a create with a question, and then with its result.
 priv layer Provider.AsksOnce(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Provider {
     fn exchange(request: std.json.Value) -> std.json.Value fails { EngineError } {
