@@ -79,6 +79,9 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // `ECRRepository` is always in the registry of the account that deploys.
+  "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
+  "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
   // `AccessApplication` names the output `AppId`.
   "cloudflare/access/application-policy": [
     "TS2339 Property 'ApplicationId' does not exist",
