@@ -863,22 +863,10 @@ function generatedParams(
         `${changes.map((op) => op.call.name).join(" and ")} both change ${path}`,
       );
     }
-    // A call can change only some members of an object.
-    const unchanged =
-      changes[0] &&
+    const member =
       blueprint.provider === "AWS" &&
-      index.paths().find((member) => {
-        const { role, updatedBy } = index.get(member);
-        return (
-          index.ancestors(member).includes(path) &&
-          role === "input" &&
-          updatedBy?.length &&
-          !namesCall(updatedBy, changes[0]!.call.name)
-        );
-      });
-    if (unchanged) {
-      unsupported(`${changes[0]!.call.name} does not change ${unchanged}`);
-    }
+      memberProblem(index, path, create.call, changes[0]?.call);
+    if (member) unsupported(member);
     if (immutable && field === tagsField(blueprint) && !field.createOnly) {
       unsupported(
         `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
@@ -921,6 +909,47 @@ function generatedParams(
     );
   }
   return params;
+}
+
+/**
+ * Returns why an AWS resource can't take an object whole, if so. The create and
+ * the update get the same object, and the AWS client drops a member that the
+ * call doesn't have, so a configured value would be lost without an error.
+ */
+function memberProblem(
+  index: FieldIndex,
+  path: string,
+  create: Call,
+  update: Call | undefined,
+): string | undefined {
+  const members = index
+    .paths()
+    .filter(
+      (member) =>
+        index.ancestors(member).includes(path) &&
+        index.get(member).role === "input",
+    );
+  for (const member of members) {
+    const { acceptedBy, createOnly, neverReturned, sensitive, updatedBy } =
+      index.get(member);
+    for (const call of update ? [create, update] : [create]) {
+      if (acceptedBy && !namesCall(acceptedBy, call.name)) {
+        return `${call.name} does not accept ${member}`;
+      }
+    }
+    if (!update) continue;
+    if (
+      createOnly ||
+      (updatedBy?.length && !namesCall(updatedBy, update.name))
+    ) {
+      return `${update.name} does not change ${member}`;
+    }
+    // Deploy compares the whole object, so it would update it every time.
+    if (neverReturned && !sensitive) {
+      return `The service never returns ${member}, so every deploy would update ${path}`;
+    }
+  }
+  return undefined;
 }
 
 /**

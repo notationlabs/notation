@@ -770,6 +770,21 @@ describe("an AWS resource with several calls for an operation", () => {
     expect(() => generate(b, { ...spec, updateCalls })).toThrow(
       "UpdateColor does not change Color.Hue",
     );
+    const change = (member: object) => () => {
+      const { updatedBy: _, ...hue } = b.fields.at(-1)!;
+      color.fields = [{ ...hue, name: "Hue", ...member }];
+      return generate(b, { ...spec, updateCalls });
+    };
+    expect(change({ createOnly: true })).toThrow("does not change Color.Hue");
+    expect(change({ acceptedBy: ["CreateScheduleGroup"] })).toThrow(
+      "UpdateColor does not accept Color.Hue",
+    );
+    expect(change({ acceptedBy: ["UpdateColor"] })).toThrow(
+      "CreateScheduleGroup does not accept Color.Hue",
+    );
+    expect(change({ neverReturned: { claims: {} } })).toThrow(
+      "never returns Color.Hue",
+    );
   });
 
   it("leaves out only a conditional step of a delete", () => {
