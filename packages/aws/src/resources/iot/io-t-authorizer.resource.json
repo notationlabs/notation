@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/iot/authorizer",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "authorizerFunctionArn": {
+      "external": true
+    },
+    "tokenKeyName": {
+      "required": true
+    },
+    "tokenSigningPublicKeys": {
+      "required": true
+    },
+    "status": {
+      "required": true
+    },
+    "enableCachingForHttp": {
+      "required": true
+    }
+  }
+}

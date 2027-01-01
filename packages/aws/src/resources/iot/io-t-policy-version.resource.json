@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/iot/policy-version",
+  "level": "untested",
+  "deletes": false,
+  "deletionRefused": "AWS IoT only deletes a version that is not the default. Make another version of the policy the default first.",
+  "omitRequests": ["setAsDefault"],
+  "fields": {
+    "policyName": {
+      "external": true
+    }
+  }
+}
