@@ -1,5 +1,5 @@
 // Runs the end-to-end tests that a job's changes add or edit, and those of the resources that they change. Prints the
-// result of each test as JSON for Factory.
+// result of each test as JSON for Factory. Exits with 1 unless all of them passed.
 import { selectChecks, liveResults, excludedTags } from "./checks.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdtempSync, readFileSync } from "node:fs";
@@ -18,7 +18,7 @@ process.env.NOTATION_E2E_CLOUDFLARE_ZONE_NAME = "notation.run";
 
 const report = (tests) => {
   console.log(JSON.stringify(tests));
-  process.exit();
+  process.exit(tests.every(({ status }) => status === "passed") ? 0 : 1);
 };
 
 /** Runs a command with its output on stderr, because Factory reads the results from stdout. */
@@ -94,7 +94,7 @@ for (const provider of typecheck) {
 }
 if (!files.length) report(tests);
 
-// Factory asks for a repair when a test is skipped, so the tests that this filter leaves out aren't reported.
+// The job asks for a repair when a test is skipped, so the tests that this filter leaves out aren't reported.
 const output = join(mkdtempSync(join(tmpdir(), "e2e-")), "results.json");
 const passed = run("pnpm", [
   "exec",

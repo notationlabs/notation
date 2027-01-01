@@ -1,10 +1,14 @@
-Review the diff from `base.sha` to `HEAD`. For `New resource` or `Update resources`, use `skills/implementing-a-blueprint/SKILL.md`. Check the level against the issue. Default to Standard. Reply with `fix` for a bug, a wrong level, a missing required check, or an unsafe change.
+Review the diff from `base.sha` to `HEAD`. If your input has a `task`, do only what it says.
+
+The hub runs the live tests, the typecheck and GitHub Actions while you review, and the change merges only if they pass. Don't run or wait for them, and don't ask for their results.
+
+For `New resource` or `Update resources`, use `skills/implementing-a-blueprint/SKILL.md`. Check the level against the issue. Default to Standard. Reply with `fix` for a bug, a wrong level, a missing required check, or an unsafe change.
 
 For an update, check which changed facts affect behavior. If the diff changes only blueprint versions and the explanation accounts for them, finish here. Do not install, build or rerun tests. For substantive changes inspect only affected resources.
 
-- Core gets a full review. Read the relevant blueprint with `pok show <id> --facts`. Check ownership, drift, recovery, data loss, traffic, error handling, docs, the shared live result and unit tests of notation logic.
-- Standard gets a short review. Check the decisions, example, safety and shared live result. Inspect custom logic and its tests if present. Read only the facts needed to resolve a concern. Skip generated boilerplate.
-- Untested gets a typecheck only. Verify the result, the **Untested** notice in the service docs and `untested: true` in the resource. Require no live or unit tests.
+- Core gets a full review. Read the relevant blueprint with `pok show <id> --facts`. Check ownership, drift, recovery, data loss, traffic, error handling, docs and unit tests of notation logic.
+- Standard gets a short review. Check the decisions, example and safety. Inspect custom logic and its tests if present. Read only the facts needed to resolve a concern. Skip generated boilerplate.
+- Untested gets no review of its behavior. Verify the **Untested** notice in the service docs and `untested: true` in the resource. Require no live or unit tests.
 
 Never ask for another proof of a provider fact or another test of blueprint behavior. Check that gaps are reported with safe choices. Block a change that risks deleting user data on an uncertain fact. Only that risk justifies asking for evidence beyond the blueprint.
 
