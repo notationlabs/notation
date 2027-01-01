@@ -24,6 +24,7 @@ export const decisions = z.strictObject({
   name: name.optional(),
   blood: z.literal(true).optional(),
   newKeyEvidence: text.optional(),
+  acceptCreateRace: text.optional(),
   tags: z
     .union([
       z.literal(false),

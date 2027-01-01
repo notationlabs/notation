@@ -589,20 +589,51 @@ export function generate(
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
   const outcomes = [existing?.sameInput, existing?.differentInput];
-  if (
-    blueprint.identity.conflicts?.length ||
-    existing?.conflicts?.length ||
-    outcomes.some((answer) => answer === "kept" || answer === "changed")
-  ) {
-    unsupported("Create can adopt or change an existing resource");
-  }
-  if (
+  const adopts = outcomes.some(
+    (answer) => answer === "kept" || answer === "changed",
+  );
+  const upserts =
     outcomes.includes(undefined) &&
     (!/^(POST |Create[A-Z])/.test(create.call.name) ||
-      updates.some((op) => op.call === create.call) ||
-      create.call === remove.call)
+      updates.some((op) => op.call === create.call));
+  const sent = sentFields(index, create.call);
+  const chosenKey = keys.every((path) => sent.includes(path));
+  const disputed = Boolean(
+    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  );
+  if (disputed || (adopts && !spec.acceptCreateRace)) {
+    unsupported(
+      `Create can adopt or change an existing resource${disputed ? "" : raceAdvice(chosenKey)}`,
+    );
+  }
+  if (
+    (upserts && !spec.acceptCreateRace) ||
+    (outcomes.includes(undefined) && create.call === remove.call)
   ) {
-    unsupported("Cannot establish ownership with an upsert");
+    unsupported(
+      `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
+    );
+  }
+  if (spec.acceptCreateRace) {
+    if (!adopts && !upserts) {
+      unsupported(
+        `Leave out acceptCreateRace, because ${create.call.name} isn't known to overwrite or return an existing resource`,
+      );
+    }
+    if (!chosenKey) {
+      unsupported("acceptCreateRace needs a key that the config contains");
+    }
+    // The read before the create looks for the key only.
+    const other = blueprint.identity.lookups?.find(
+      (lookup) =>
+        (lookup.unique || lookup.conflicts?.length) &&
+        lookup.fields.some((path) => !keys.includes(path)),
+    );
+    if (other) {
+      unsupported(
+        `${create.call.name} might overwrite or return a resource with another key and the same ${other.fields.join(" and ")}`,
+      );
+    }
   }
   const shape =
     blueprint.provider === "AWS"
@@ -639,7 +670,7 @@ export function generate(
   const inputs = sentFields(index, create.call);
   const assigned = keys.filter((path) => !inputs.includes(path));
   if (
-    outcomes.includes(undefined) &&
+    (outcomes.includes(undefined) || spec.acceptCreateRace) &&
     keys.every((key) => key === "account_id" || key === "zone_id")
   ) {
     unsupported("Cannot establish ownership of a shared setting");
@@ -1674,6 +1705,18 @@ function draftOperation(
     call: index.call(call),
     todos,
   };
+}
+
+function raceAdvice(chosenKey: boolean): string {
+  return chosenKey
+    ? ". If deploy may overwrite or take over a resource that someone else creates between its read and its create, set acceptCreateRace to the evidence that the create affects only the resource with the same key"
+    : "";
+}
+
+/** Returns the docs of a resource whose decisions have `acceptCreateRace`. */
+function createRace(context: Context): string {
+  const seconds = context.operations.get("create")?.readLag?.seconds;
+  return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${seconds ? ` A read can also miss a resource that was created in the last ${seconds} seconds.` : ""}`;
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -2846,7 +2889,8 @@ function resourceModule(
       blueprint.summary +
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
-        : ""),
+        : "") +
+      (spec?.acceptCreateRace ? createRace(context) : ""),
     77,
   )
     .map((line) => ` * ${line}`)
