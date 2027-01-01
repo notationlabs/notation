@@ -462,6 +462,49 @@ it("finds tag calls in another blueprint of the service, and their target", () =
   );
 });
 
+it("sets the tags again after an update that might remove them", () => {
+  const b = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-cloudwatch/alarm-mute-rule.json",
+    ),
+  );
+  const tags = loadBlueprint(
+    join(
+      repo,
+      "packages/aws/node_modules/@notation/blueprints-aws-cloudwatch/tags.json",
+    ),
+  );
+  const related = new Map([[tags.id, tags]]);
+  const evidence = "The name is the whole key.";
+  const fields = Object.fromEntries(
+    b.fields
+      .filter((field) => field.updatedBy?.includes("PutAlarmMuteRule"))
+      .map((field) => [field.name, { required: true }]),
+  );
+  const spec = {
+    blueprint: b.id,
+    deletes: false,
+    acceptCreateRace: { createEvidence: evidence, readEvidence: evidence },
+    fields: { ...fields, MuteTargets: { required: true, external: true } },
+  };
+  const returnsEarly = 'if (!("Tags" in patch)) return;';
+  const { code } = generate(b, spec, related);
+  const update = code.split("    update: async")[1]!;
+  expect(update.indexOf("putAlarmMuteRule(")).toBeLessThan(
+    update.indexOf("await readTags(target)"),
+  );
+  expect(code).not.toContain(returnsEarly);
+  // Deploy can't restore tags that it doesn't manage.
+  expect(() => generate(b, { ...spec, tags: false }, related)).toThrow(
+    "Cannot tell whether an update without Tags clears it",
+  );
+
+  const put = b.calls.find((call) => call.name === "PutAlarmMuteRule")!;
+  put.onOmittedFields = "kept";
+  expect(generate(b, spec, related).code).toContain(returnsEarly);
+});
+
 it("doesn't take a resource for missing if its tags can't be found", () => {
   const { code } = generate(scheduleGroup, groupSpec);
   const readTags = /const readTags = [^]+?\n};/.exec(code)![0];
