@@ -182,7 +182,7 @@ The package `notation` includes AWS and Cloudflare resource declarations alongsi
 | Provider | Used for |
 | :--- | :--- |
 | :logo{name=aws} [AWS](../providers/aws/overview.md) | Lambda, API Gateway, SQS, and EventBridge |
-| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | Workers, Durable Objects, Containers, Workflows, Queues, D1, KV, R2, Vectorize, Artifacts, DNS, Tunnels, Lists, AI Gateway, Access, and Secrets |
+| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | Workers, Durable Objects, Containers, Workflows, Queues, D1, KV, R2, DNS, Secrets and [more](../providers/cloudflare/overview.md) |
 | :logo{src="../../../docs/logos/infisical.svg"} [Infisical](../providers/infisical/sources.md) | Secrets |
 | :logo{src="../../../docs/logos/1password.svg"} [1Password](../providers/1password/sources.md) | Secrets |
 

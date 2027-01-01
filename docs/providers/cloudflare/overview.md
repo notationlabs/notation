@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Lists, Access, Gateway, Infrastructure Targets, Turnstile, Web Analytics, AI Gateway, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Durable Objects, Containers, Workflows, Queues, KV, D1, R2 and [other Cloudflare resources](#low-level-resource-namespaces) in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [AI Gateway](./ai-gateway.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [D1](./d1.md), [DNS](./dns.md), [Flagship](./flagship.md), [Gateway](./gateway.md), [Infrastructure Targets](./infrastructure-targets.md), [Lists](./lists.md), [Magic Transit](./magic-transit.md), [Pipelines](./pipelines.md), [Queues](./queues.md), [R2 tags](./r2.md#tags), [Basin Catalog](./r2.md#basin-catalog), [Secrets](./secrets.md), [Tunnels](./tunnels.md), [Turnstile](./turnstile.md), [Vectorize](./vectorize.md) and [Web Analytics](./web-analytics.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. Other services need more permissions, which their pages list.
 
 Export both variables before running Notation commands:
 
@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `GatewayList`, `TurnstileWidget`, `WebAnalyticsSite`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `RulesList`, `InfrastructureTarget`, [AI Gateway](./ai-gateway.md) or [Magic Transit](./magic-transit.md) resource in the original account.
+`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing resource in the original account if the replacement would lose data or disrupt the service, such as a `WorkerScript`, a `D1Database` or a `Tunnel`.
 
 ## Quickstart
 
@@ -248,30 +248,30 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 
 | Namespace | Resources |
 | :--- | :--- |
+| `access` | `AccessPolicy` |
+| `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
+| `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
+| `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
+| `d1` | `D1Database`, `D1DatabaseTags` |
+| `dns` | `DNSRecord` |
+| `flagship` | `FlagshipApp`, `FlagshipFlag` |
+| `gateway` | `GatewayList` |
+| `infrastructureTargets` | `InfrastructureTarget` |
+| `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
+| `lists` | `RulesList` |
+| `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
+| `pipelines` | `PipelinesStream` |
+| `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
+| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
+| `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
+| `tokens` | `AccountToken` |
+| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
+| `turnstile` | `TurnstileWidget` |
+| `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |
 | `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
-| `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
-| `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
-| `d1` | `D1Database`, `D1DatabaseTags` |
-| `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
-| `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
-| `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
-| `flagship` | `FlagshipApp`, `FlagshipFlag` |
-| `pipelines` | `PipelinesStream` |
-| `dns` | `DNSRecord` |
-| `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
-| `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
-| `lists` | `RulesList` |
-| `access` | `AccessPolicy` |
-| `gateway` | `GatewayList` |
-| `infrastructureTargets` | `InfrastructureTarget` |
-| `turnstile` | `TurnstileWidget` |
-| `webAnalytics` | `WebAnalyticsSite` |
-| `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
-| `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
-| `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
-| `tokens` | `AccountToken` |
 
 ### Physical naming
 

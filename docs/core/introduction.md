@@ -151,7 +151,7 @@ Each provider has its own package, so your project installs only the ones it use
 | Provider | Package | Used for |
 | :--- | :--- | :--- |
 | :logo{name=aws} [AWS](../providers/aws/overview.md) | `@notation/aws` | Lambda, API Gateway, DynamoDB, S3, SQS, SNS and EventBridge |
-| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Lists, Access, Gateway, Infrastructure Targets, Turnstile, Web Analytics, AI Gateway and Secrets |
+| :logo{name=cloudflare} [Cloudflare](../providers/cloudflare/overview.md) | `@notation/cloudflare` | Workers, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, DNS, Secrets and [more](../providers/cloudflare/overview.md#low-level-resource-namespaces) |
 | :logo{src="../logos/infisical.svg"} [Infisical](../providers/infisical/sources.md) | `@notation/infisical` | Secrets |
 | :logo{src="../logos/1password.svg"} [1Password](../providers/1password/sources.md) | `@notation/1password` | Secrets |
 
