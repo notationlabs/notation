@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import type { DocsSite } from "@notation/docs";
 
 const root = new URL(".", import.meta.url);
@@ -393,3 +394,28 @@ export const deploy = {
     },
   ],
 } satisfies DocsSite;
+
+// Links the service pages that the sections above leave out, by their title. A
+// new service then needs no edit here, where changes that add services at the
+// same time would conflict.
+for (const provider of ["aws", "cloudflare"]) {
+  const dir = new URL(`providers/${provider}/`, root);
+  const linked = JSON.stringify(deploy);
+  const links = readdirSync(dir)
+    .filter((file) => file.endsWith(".md"))
+    .map((file) => ({
+      label: /^# (.+)$/m.exec(readFileSync(new URL(file, dir), "utf8"))![1]!,
+      slug: `providers/${provider}/${file.slice(0, -3)}`,
+    }))
+    .filter(({ slug }) => !linked.includes(`"${slug}"`))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  if (links.length) {
+    deploy.categories
+      .find(({ slug }) => slug === provider)!
+      .sections.push({
+        heading: "Other Services",
+        icon: "cloud",
+        links,
+      });
+  }
+}
