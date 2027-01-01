@@ -2,15 +2,21 @@
 
 ## Unreleased
 
+Declare Cloudflare's firewall rules with `firewall_account_access_rule`, `firewall_user_access_rule`, `firewall_user_agent_rule` and `firewall_zone_lockdown`, and its detections with `page_shield_policy` and `leaked_credential_detection`. See [Firewall](docs/providers/cloudflare/firewall.md). Declare a Page Rule with `page_rule`. See [Page Rules](docs/providers/cloudflare/page-rules.md). Declare the health checks of load balancers with `load_balancer_monitor` and `user_load_balancer_monitor`. See [Load Balancers](docs/providers/cloudflare/load-balancers.md). These resources are **Untested**, and deploy refuses to replace them.
+
+Declare a Cloudflare Realtime SFU app with `realtime_sfu_app` of `notation.cloudflare`. See [Realtime](docs/providers/cloudflare/realtime.md).
+
+Declare an AI Search token, a Stream watermark and a Media over QUIC relay with `ai_search_token`, `stream_watermark` and `moq_relay` of `notation.cloudflare`. These three are **Untested**. See [AI Search](docs/providers/cloudflare/ai-search.md), [Stream](docs/providers/cloudflare/stream.md) and [Media over QUIC](docs/providers/cloudflare/moq.md).
+
+## v0.44.0
+
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).
 
 Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_policy` and `ai_gateway_dataset` of `notation.cloudflare`. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
-Declare a Cloudflare Realtime SFU app with `realtime_sfu_app` of `notation.cloudflare`. See [Realtime](docs/providers/cloudflare/realtime.md).
-
-Declare an AI Search token, a Stream watermark and a Media over QUIC relay with `ai_search_token`, `stream_watermark` and `moq_relay` of `notation.cloudflare`. These three are **Untested**. See [AI Search](docs/providers/cloudflare/ai-search.md), [Stream](docs/providers/cloudflare/stream.md) and [Media over QUIC](docs/providers/cloudflare/moq.md).
+Declare Access certificates, identity provider grants and user populations with `access_certificate`, `access_idp_federation_grant` and `access_user_population` of `notation.cloudflare`. See [Access](docs/providers/cloudflare/access.md#other-access-resources). Declare OAuth clients and resource groups of an account with `account_oauth_client` and `account_resource_group`. See [Accounts](docs/providers/cloudflare/accounts.md). These resources are Untested.
 
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 

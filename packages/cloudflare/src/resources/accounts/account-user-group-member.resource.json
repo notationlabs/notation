@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/accounts/user-group-member",
+  "name": "AccountUserGroupMember",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A group member can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "user_group_id": {
+      "external": true
+    },
+    "id": {
+      "name": "MemberId",
+      "external": true
+    }
+  }
+}

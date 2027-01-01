@@ -1,5 +1,32 @@
 # @notation/cloudflare
 
+## 0.44.0
+
+### Minor Changes
+
+- d6853d2: Add `access.AccessGroup` to `@notation/cloudflare/resources`, which manages a set of Access rules that several policies share. Deploy changes the name and the rules in place, and outputs the `GroupId`. It refuses to replace a group, because that would delete the ID that policies use. The API token needs the Access: Groups Write permission.
+
+  Also add these Untested resources. Notation refuses to replace them.
+
+  - `access.AccessTag`, `access.AccessCertificate`, `access.AccessApplicationCa`, `access.AccessIdpFederationGrant` and `access.AccessUserPopulation`
+  - `accounts.AccountOauthClient`, `accounts.AccountResourceGroup` and `accounts.AccountUserGroupMember`
+
+  A Blood app declares some of them with `access_certificate`, `access_idp_federation_grant`, `access_user_population`, `account_oauth_client` and `account_resource_group` of `notation.cloudflare`.
+
+- 44266f7: Add `lists.RulesList` to `@notation/cloudflare/resources`, which manages a Cloudflare list of IP addresses, redirects, hostnames or ASNs. Notation doesn't manage the items of the list. Deploy changes the description in place and never takes over an existing list. It refuses to replace a list, because that would delete its items. A Blood app declares the same resource with `notation.cloudflare.rules_list`. The API token needs the Account Filter Lists Edit permission.
+- 8587ebe: Add `gateway.GatewayList` to `@notation/cloudflare/resources`, which manages a list of hostnames, URLs, email addresses, IP addresses or other values for Cloudflare Gateway and Access policies. Deploy changes the name, description and items in place, and outputs the `ListId`. It refuses to replace a list, because that would delete the ID that policies use. The API token needs the Zero Trust Write permission.
+- 0220e20: Add `infrastructureTargets.InfrastructureTarget` to `@notation/cloudflare/resources`. It manages the servers that users reach through Cloudflare Access for Infrastructure, by IP address or by hostname. Deploy changes a target in place, and replaces it when its `TargetType` changes. It never takes over an existing target. The API token needs the Zero Trust Write permission.
+- 7ff4a66: Add `webAnalytics.WebAnalyticsSite` to `@notation/cloudflare/resources`, which manages a website in Cloudflare Web Analytics. Set `Host` for a website that Cloudflare doesn't proxy, or `ZoneTag` for one that it does. The output `Snippet` is the HTML that measures a page. Deploy never takes over the existing site of a zone, and it refuses to replace a site, because that would delete its token and analytics. The API token needs the Account Settings Write permission.
+
+### Patch Changes
+
+- Updated dependencies [cda7995]
+  - @notation/core@0.44.0
+  - @notation/build@0.44.0
+  - @notation/std@0.44.0
+  - @notation/resource@0.44.0
+  - @notation/utils@0.44.0
+
 ## 0.43.1
 
 ### Patch Changes

@@ -248,20 +248,25 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 
 | Namespace | Resources |
 | :--- | :--- |
-| `access` | `AccessPolicy` |
+| `access` | `AccessApplicationCa`, `AccessCertificate`, `AccessGroup`, `AccessIdpFederationGrant`, `AccessPolicy`, `AccessTag`, `AccessUserPopulation` |
+| `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
 | `aiSearch` | `AiSearchNamespace`, `AiSearchToken` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
 | `dns` | `DNSRecord` |
+| `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList` |
 | `infrastructureTargets` | `InfrastructureTarget` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
+| `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
 | `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
 | `moq` | `MoqRelay` |
+| `pageRules` | `PageRule` |
+| `pageShield` | `PageShieldPolicy` |
 | `pipelines` | `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
@@ -272,6 +277,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | `turnstile` | `TurnstileWidget` |
 | `vectorize` | `VectorizeIndex`, `VectorizeMetadataIndex` |
+| `wafDetections` | `LeakedCredentialDetection` |
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersRouting` | `WorkersRoute` |

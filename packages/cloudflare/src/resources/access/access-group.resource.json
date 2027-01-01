@@ -1,0 +1,32 @@
+{
+  "blueprint": "cloudflare/access/group",
+  "level": "standard",
+  "createCall": "POST /accounts/{account_id}/access/groups",
+  "readCall": "GET /accounts/{account_id}/access/groups/{group_id}",
+  "updateCall": "PUT /accounts/{account_id}/access/groups/{group_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/access/groups/{group_id}",
+  "deletes": "ID, which policies use",
+  "rejectReplacement": "Replacing this group would delete its ID, which policies use.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A group can't move to another account. Replacing it would delete its ID, which policies use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "include": {
+      "external": true
+    },
+    "exclude": {
+      "external": true,
+      "default": [],
+      "clear": []
+    },
+    "require": {
+      "external": true,
+      "default": [],
+      "clear": []
+    },
+    "is_default": {
+      "writeOnly": true,
+      "clear": false
+    }
+  }
+}

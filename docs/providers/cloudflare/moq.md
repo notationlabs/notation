@@ -2,7 +2,7 @@
 
 Media over QUIC (MoQ) is a protocol for live media. Publishers send tracks to a relay, and the relay passes them on to subscribers. Notation manages the relays on Cloudflare's network.
 
-> **`MoqRelay` is Untested.** It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a relay, even with `--override-loss-protection`.
+> `MoqRelay` is **Untested**. It only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a relay, even with `--override-loss-protection`.
 
 Deploying a relay requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with the **MoQ Write** permission on the account (see [Cloudflare Overview](./overview.md)). Realtime permissions aren't enough.
 
