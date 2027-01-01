@@ -409,7 +409,16 @@ export const deploy = {
               label: "Cloudforce One",
               slug: "providers/cloudflare/cloudforce-one",
             },
+            {
+              label: "Data Localization",
+              slug: "providers/cloudflare/data-localization",
+            },
+            { label: "Data Loss Prevention", slug: "providers/cloudflare/dlp" },
             { label: "Devices", slug: "providers/cloudflare/devices" },
+            {
+              label: "Digital Experience",
+              slug: "providers/cloudflare/digital-experience",
+            },
             {
               label: "Email Security",
               slug: "providers/cloudflare/email-security",
@@ -422,6 +431,7 @@ export const deploy = {
             },
             { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            { label: "SSL", slug: "providers/cloudflare/ssl" },
             {
               label: "Threat Intelligence",
               slug: "providers/cloudflare/intel",

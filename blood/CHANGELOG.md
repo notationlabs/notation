@@ -26,6 +26,14 @@ Declare the settings of devices that run the Cloudflare One Client with `devices
 
 Declare the traffic profiles, proxy endpoints and PAC files of Cloudflare Gateway with `gateway_traffic_profile`, `gateway_proxy_endpoint` and `gateway_pac_file` of `notation.cloudflare`. These resources are untested. See [Gateway](docs/providers/cloudflare/gateway.md).
 
+Declare Cloudflare Data Loss Prevention resources with `dlp_custom_prompt_topic`, `dlp_data_class`, `dlp_data_tag`, `dlp_email_rule`, `dlp_proximity_word_validator` and `dlp_sensitivity_level` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Data Loss Prevention](docs/providers/cloudflare/dlp.md).
+
+Declare the tests and rules of Cloudflare's Digital Experience Monitoring with `digital_experience_test` and `digital_experience_rule` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [Digital Experience Monitoring](docs/providers/cloudflare/digital-experience.md).
+
+Keep the traffic of your own IP addresses in a region with `data_localization_prefix_binding` of `notation.cloudflare`. It is untested, so deploy refuses to replace it. See [Data Localization](docs/providers/cloudflare/data-localization.md).
+
+Declare SSL certificates of a Cloudflare zone with `ssl_certificate_pack`, `ssl_keyless_certificate`, `ssl_origin_pull_certificate`, `ssl_hostname_origin_pull_certificate` and `ssl_origin_trust_store_certificate` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [SSL](docs/providers/cloudflare/ssl.md).
+
 ## v0.44.0
 
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).

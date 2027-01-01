@@ -258,7 +258,10 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `customPages` | `CustomPagesAccountAsset`, `CustomPagesZoneAsset` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
+| `dataLocalization` | `DataLocalizationPrefixBinding` |
 | `devices` | `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesPostureRule`, `DevicesTunnelHostname`, `DevicesWarpSubnet` |
+| `digitalExperience` | `DigitalExperienceRule`, `DigitalExperienceTest` |
+| `dlp` | `DLPCustomPromptTopic`, `DLPDataClass`, `DLPDataTag`, `DLPEmailRule`, `DLPProximityWordValidator`, `DLPSensitivityLevel`, `DLPWorkerValidator` |
 | `dns` | `DNSInternalView`, `DNSRecord` |
 | `dnsFirewall` | `DnsFirewallCluster` |
 | `emailRouting` | `EmailRoutingRule` |
@@ -266,6 +269,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList`, `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
+| `hyperdrive` | `HyperdriveConfig` |
 | `images` | `ImagesVariant` |
 | `infrastructureTargets` | `InfrastructureTarget` |
 | `intel` | `IntelSinkholeIngress` |
@@ -273,6 +277,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `lists` | `RulesList` |
 | `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
 | `magicTransit` | `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site`, `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix`, `MagicTransitTcpProtectionPrefix` |
+| `notifications` | `NotificationsWebhook` |
 | `observability` | `ObservabilityIssueAutomation` |
 | `pageRules` | `PageRule` |
 | `pageShield` | `PageShieldPolicy` |
@@ -283,6 +288,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `secondaryDns` | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
 | `smartShield` | `SmartShieldSchedule` |
+| `ssl` | `SSLAccountCustomCsr`, `SSLCertificatePack`, `SSLClientCertificate`, `SSLHostnameOriginPullCertificate`, `SSLKeylessCertificate`, `SSLOriginCaCertificate`, `SSLOriginPullCertificate`, `SSLOriginTrustStoreCertificate`, `SSLZoneCustomCsr` |
 | `tokens` | `AccountToken` |
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | `turnstile` | `TurnstileWidget` |
@@ -294,7 +300,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
 | `workersForPlatforms` | `DispatchNamespace` |
-| `workersRouting` | `WorkersRoute` |
+| `workersRouting` | `WorkersCustomDomain`, `WorkersRoute` |
 | `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
 
 ### Physical naming
