@@ -42,3 +42,33 @@ export function checkState(
     throw waiting(`${resource}, which is ${state}`, context);
   }
 }
+
+/**
+ * Runs an attempt of an operation that can wait. If the attempt has to be made
+ * again without a context of its own, such as after a rate limit, the next
+ * attempt gets the `context` of this one. Otherwise it would forget the calls
+ * that an earlier attempt made, and make them again.
+ */
+export async function keepContext<T>(
+  context: ResourceOperationContext | undefined,
+  attempt: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await attempt();
+  } catch (error) {
+    if (
+      !context ||
+      !ResourceOperationPendingError.is(error) ||
+      error.callbackContext
+    ) {
+      throw error;
+    }
+    throw new ResourceOperationPendingError(error.message, {
+      cause: error.cause,
+      retryAfterMs: error.retryAfterMs,
+      throttled: error.throttled,
+      advice: error.advice,
+      callbackContext: context,
+    });
+  }
+}

@@ -63,7 +63,9 @@ Many AWS calls return before the service has finished. If the blueprint gives th
 - An update makes its call, and then waits until the state settles. It fails in a state such as `UPDATE_FAILED`, and the next deploy makes the update again.
 - A delete waits until the resource can no longer be read.
 
-Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. Check the `changing` list in the generated code, and set `waitStates` if it is wrong.
+Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
+
+If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does.
 
 ## Tags of AWS resources
 
