@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Declare Cloudflare's firewall rules with `firewall_account_access_rule`, `firewall_user_access_rule`, `firewall_user_agent_rule` and `firewall_zone_lockdown`, and its detections with `page_shield_policy` and `leaked_credential_detection`. See [Firewall](docs/providers/cloudflare/firewall.md). Declare a Page Rule with `page_rule`. See [Page Rules](docs/providers/cloudflare/page-rules.md). Declare the health checks of load balancers with `load_balancer_monitor` and `user_load_balancer_monitor`. See [Load Balancers](docs/providers/cloudflare/load-balancers.md). These resources are **Untested**, and deploy refuses to replace them.
+
+## v0.44.0
+
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).
 
 Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_policy` and `ai_gateway_dataset` of `notation.cloudflare`. See [AI Gateway](docs/providers/cloudflare/ai-gateway.md).

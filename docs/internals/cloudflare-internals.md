@@ -489,9 +489,11 @@ The class has no `find`, because a list with the same name can belong to somethi
 
 ## Notifications
 
-`NotificationsWebhook` (`packages/cloudflare/src/resources/notifications/notifications-webhook.ts`) is hand-written, because a header can be secret and the generator can't handle a secret inside a list.
+`NotificationsWebhook` (`packages/cloudflare/src/resources/notifications/notifications-webhook.ts`) is hand-written, because the generator can't split Cloudflare's list of headers into two params.
 
-- `readHeaders` (`packages/cloudflare/src/resources/webhook-headers.ts`) returns the config if Cloudflare has the same headers, ignoring their order and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
+- `Headers` and `SecretHeaders` are maps by header name, because the engine finds a changed credential by its path. A list would give an index instead of a name, and an update could then send a renamed or moved secret header without its value. A header that becomes secret also gets a new path.
+- `updateHeaders` (`packages/cloudflare/src/resources/webhook-headers.ts`) reads the webhook if the engine left out a value, and throws if Cloudflare doesn't have that secret header. State can still list a header that someone removed outside notation, because deploy doesn't check for drift when the config changed.
+- `readHeaders` ignores the order of the headers and the case of their names. Cloudflare leaves out the value of a secret header, so deploy can't notice a change to it.
 - `update` sends the headers only when they changed, because Cloudflare accepts them only for a generic webhook. Without them, the `PUT` keeps the live ones.
 - `read` leaves out `Url`, which can't be updated, so drift in it can't start a replace.
 - `Url` and `Secret` are immutable, so the planner refuses a credential in them (`assertNoReplaceOnlyCredential`). State keeps their plain values.

@@ -23,10 +23,8 @@ export const alerts = new notifications.NotificationsWebhook("webhook:alerts", {
   config: {
     WebhookName: `${app}--${stage}--alerts`,
     Url: "https://alerts.example.com/cloudflare",
-    Headers: [
-      { name: "X-Stage", value: stage },
-      { name: "X-Alerts-Token", value: alertsToken.credentials.value, secret: true },
-    ],
+    Headers: { "X-Stage": stage },
+    SecretHeaders: { "X-Alerts-Token": alertsToken.credentials.value },
   },
 });
 ```
@@ -37,9 +35,9 @@ Then pick the webhook in a notification policy in the dashboard. The output `Web
 
 ## Keep secrets out of state
 
-Plans hide `Url`, `Secret` and the values of `Headers`, but state handles them differently:
+Plans hide `Url`, `Secret` and the values of all headers, but state handles them differently:
 
-- **A header value from a [source](../../core/secrets.md)** isn't saved in state, and deploy can change it in place. Use this for a server of your own, as the example does.
+- **A value in `SecretHeaders` from a [source](../../core/secrets.md)** isn't saved in state, and deploy can change it in place. Use this for a server of your own, as the example does.
 - **`Url` and `Secret`** can't take a credential from a source, because Cloudflare can't change them on an existing webhook. Plan and deploy refuse it. **Notation saves both in state as plain text**, and a header value that you write as a plain string too.
 
 The URL of a service such as Slack or Discord contains a credential. Read it from the environment to keep it out of your code, and limit who can read your deployment state:
@@ -57,10 +55,10 @@ Set the variable wherever you run `plan` or `deploy`. Pass `Secret` in the same 
 
 ## Change a webhook
 
-Deploy changes `WebhookName` and `Headers` in place, and sets them back if someone changed them outside Notation.
+Deploy changes `WebhookName`, `Headers` and `SecretHeaders` in place, and sets them back if someone changed them outside Notation.
 
 - **A new `Url` or `Secret`** needs a new webhook with another ID, so deploy refuses it. Declare a second webhook, use it in your policies, then remove the first one. Deploy doesn't notice if they differ from your code.
-- **The value of a secret header** is never returned by Cloudflare, so deploy can't notice a change to it.
+- **The value of a secret header** is never returned by Cloudflare, so deploy can't notice a change to it. If someone removed the header, deploy adds it again with its value. Deploy stops if another header changes in your code at the same time and the value comes from a source that didn't change. The error says how to continue.
 - **A new `CLOUDFLARE_ACCOUNT_ID`** always fails. Set it back, or deploy to another stage.
 
 ## Delete a webhook
@@ -78,9 +76,10 @@ Names don't have to be unique, so deploy doesn't look for an existing webhook. I
 | `WebhookName` | Required name |
 | `Url` | Immutable. Required URL, saved in state. For a server of your own, it needs a public address and port 80 or 443 |
 | `Secret` | Immutable. Saved in state. Sent in the header `cf-webhook-auth`, or in the form that the service expects. Datadog and Splunk need it |
-| `Headers` | At most 10 headers as `{ name, value, secret? }`, for a server of your own. Cloudflare then treats a redirect as a failed delivery |
+| `Headers` | Header values by name, for a server of your own |
+| `SecretHeaders` | The same, for values that Cloudflare should hide |
 
-Set `secret: true` for a header whose value Cloudflare should hide, and for each value that comes from a source. Cloudflare requires it for `Authorization` and `CF-Access-Client-Secret`. It refuses some names, such as `Host`, `User-Agent` and most that start with `cf-`. The names and values can have 8 KiB in total.
+Use `SecretHeaders` for each value that comes from a source. Cloudflare requires it for `Authorization` and `CF-Access-Client-Secret`. A webhook can have at most 10 headers, with 8 KiB of names and values in total, and a name can be in only one of the two params. Cloudflare refuses some names, such as `Host`, `User-Agent` and most that start with `cf-`. If a webhook has any headers, Cloudflare treats a redirect as a failed delivery.
 
 The output `WebhookType` is the service that Cloudflare recognizes from the URL, such as `"slack"`, or `"generic"` for your own server.
 

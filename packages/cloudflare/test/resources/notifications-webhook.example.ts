@@ -34,15 +34,14 @@ export const example = (prefix: string) => {
   const config = {
     WebhookName: prefix,
     Url: receiver.outputRef("Url"),
-    Headers: [
-      { name: "X-Stage", value: "created" },
-      { name: "Authorization", value: `Bearer ${prefix}`, secret: true },
-    ],
+    Headers: { "X-Stage": "created" },
+    SecretHeaders: { Authorization: `Bearer ${prefix}` },
   };
   const changed = {
     ...config,
     WebhookName: `${prefix}-changed`,
-    Headers: [{ name: "X-Stage", value: "changed" }],
+    Headers: { "X-Stage": "changed" },
+    SecretHeaders: { "X-Token": prefix },
   };
   return {
     dependencies: { receiver },

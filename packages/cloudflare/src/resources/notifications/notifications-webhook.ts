@@ -10,21 +10,19 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { notifications } from "src/api/notifications";
 import {
+  listHeaders,
   readHeaders,
   updateHeaders,
-  type WebhookHeader,
+  type WebhookHeaders,
 } from "../webhook-headers";
-
-export type { WebhookHeader };
 
 export type NotificationsWebhookKey = {
   AccountId: string;
   WebhookId: string;
 };
 
-export type NotificationsWebhookUpdateParams = {
+export type NotificationsWebhookUpdateParams = WebhookHeaders & {
   WebhookName: string;
-  Headers?: WebhookHeader[];
 };
 
 export type NotificationsWebhookCreateParams =
@@ -46,6 +44,30 @@ const notificationsWebhook = resource<NotificationsWebhookSchema>({
   provider: "@notation/cloudflare/resources",
   deletes: "ID, which notification policies use",
 });
+
+// The engine finds a changed credential by its path in the params. With the name
+// as the key, and secret headers in a map of their own, a header that is new,
+// renamed or becomes secret has a new path, so an update receives its value.
+const headersSchema = v.pipe(
+  v.record(
+    v.pipe(
+      v.string(),
+      v.regex(
+        /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/,
+        "A header name must be 1 to 128 letters, digits or other characters that HTTP allows.",
+      ),
+    ),
+    v.pipe(v.string(), v.minLength(1), v.maxLength(4096)),
+  ),
+  v.check(
+    (headers) => Object.keys(headers).length <= 10,
+    "A webhook can have at most 10 headers.",
+  ),
+  v.check((headers) => {
+    const names = Object.keys(headers).map((name) => name.toLowerCase());
+    return new Set(names).size === names.length;
+  }, "A header name is used more than once. Names are compared without case."),
+);
 
 const notificationsWebhookSchema = notificationsWebhook.defineSchema({
   AccountId: {
@@ -91,36 +113,28 @@ const notificationsWebhookSchema = notificationsWebhook.defineSchema({
     value: v.pipe(v.string(), v.minLength(1)),
   },
   /**
-   * At most 10 headers that Cloudflare adds to each delivery. Only a webhook
-   * of the type `generic` can have them.
+   * The headers that Cloudflare adds to each delivery, by name. A webhook can
+   * have at most 10, including `SecretHeaders`, and only if its type is
+   * `generic`. Cloudflare returns the values to everyone who can read the
+   * webhook.
    */
   Headers: {
     propertyType: "param",
     presence: "optional",
-    default: [],
-    sensitive: { path: ["*", "value"] },
-    value: v.pipe(
-      v.array(
-        v.strictObject({
-          name: v.pipe(
-            v.string(),
-            v.regex(
-              /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/,
-              "A header name must be 1 to 128 letters, digits or other characters that HTTP allows.",
-            ),
-          ),
-          value: v.pipe(v.string(), v.minLength(1), v.maxLength(4096)),
-          secret: v.exactOptional(v.boolean()),
-        }),
-      ),
-      v.maxLength(10, "A webhook can have at most 10 headers."),
-      v.check(
-        (headers) =>
-          new Set(headers.map(({ name }) => name.toLowerCase())).size ===
-          headers.length,
-        "Headers has a name more than once. Names are compared without case.",
-      ),
-    ),
+    default: {},
+    sensitive: { path: ["*"] },
+    value: headersSchema,
+  },
+  /**
+   * The headers whose values Cloudflare hides, by name. Required for
+   * `Authorization`, `CF-Access-Client-Secret` and a value from a credential.
+   */
+  SecretHeaders: {
+    propertyType: "param",
+    presence: "optional",
+    default: {},
+    sensitive: { path: ["*"] },
+    value: headersSchema,
   },
   /** The kind of service that Cloudflare recognizes from the URL. */
   WebhookType: {
@@ -147,6 +161,7 @@ const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
 export const NotificationsWebhook = notificationsWebhookSchema.defineOperations(
   {
     create: async (params) => {
+      const headers = listHeaders(params);
       let id: string | undefined;
       try {
         const webhook = await notifications.createWebhook({
@@ -155,7 +170,7 @@ export const NotificationsWebhook = notificationsWebhookSchema.defineOperations(
           url: params.Url,
           secret: params.Secret,
           // Cloudflare accepts headers only for a generic webhook.
-          headers: params.Headers?.length ? params.Headers : undefined,
+          headers: headers.length ? headers : undefined,
         });
         id = webhook?.id;
       } catch (error) {
@@ -178,7 +193,7 @@ export const NotificationsWebhook = notificationsWebhookSchema.defineOperations(
         return {
           ...key,
           WebhookName: webhook.name,
-          Headers: readHeaders(webhook.headers, params?.Headers),
+          ...readHeaders(webhook.headers, params),
           WebhookType: webhook.type,
         };
       } catch (error) {
@@ -199,8 +214,12 @@ export const NotificationsWebhook = notificationsWebhookSchema.defineOperations(
           ...keyRequest(key),
           name: params.WebhookName,
           headers:
-            "Headers" in patch
-              ? updateHeaders(params.Headers ?? [])
+            "Headers" in patch || "SecretHeaders" in patch
+              ? await updateHeaders(
+                  params,
+                  async () =>
+                    (await notifications.getWebhook(keyRequest(key))).headers,
+                )
               : undefined,
         });
       } catch (error) {
