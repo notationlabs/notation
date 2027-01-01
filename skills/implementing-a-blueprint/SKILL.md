@@ -32,7 +32,7 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
    | `blood/docs/providers/<provider>/overview.md` and `blood/CHANGELOG.md` | The row and an entry, if it has a Blood version                      |
    | `docs/internals/<provider>-internals.md`                               | Only for a hand-written resource whose behavior needs an explanation |
 
-5. Run the selected checks. A new service client adds the service's blueprints to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` and check the diff. If a blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
+5. Run the selected checks. A hand-written resource adds its blueprint to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` for it and check the diff. If the blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
 
 ## Implement several blueprints together
 
