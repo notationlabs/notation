@@ -510,3 +510,37 @@ it("leaves out of a read what only AWS sets inside an input", () => {
   expect(code).toContain('withoutOutputs(output.Window, ["NextRun"])');
   expect(code).not.toContain("NextRun:");
 });
+
+it("refuses an AWS update that only adds to a value", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, createOnly: __, ...field } = structuredClone(name);
+  b.fields.push({
+    ...field,
+    name: "Members",
+    type: "list<string>",
+    updatedBy: ["UpdateGroup"],
+  });
+  const send = { path: "Members", field: "Members" };
+  b.calls.find((c) => c.name === "CreateScheduleGroup")!.sends.push(send);
+  const get = b.calls.find((c) => c.name === "GetScheduleGroup")!;
+  get.returns.push(send);
+  const update = {
+    ...structuredClone(get),
+    name: "UpdateGroup",
+    sends: [{ path: "Name", field: "Name" }, { ...send }],
+  };
+  b.calls.push(update);
+  const step = { oneOfCalls: ["UpdateGroup"] as [string] };
+  b.operations.find((op) => op.name === "update")!.steps.push(step);
+  const spec = { ...groupSpec, fields: { Members: { required: true } } };
+  expect(generate(b, spec).code).toContain("Members: params.Members");
+
+  update.sends[1]!.path = "AddMembers";
+  expect(() => generate(b, spec)).toThrow("only a part of Members");
+
+  update.sends[1]!.path = "Members";
+  update.name = step.oneOfCalls[0] = "AddMembers";
+  b.fields.at(-1)!.updatedBy = ["AddMembers"];
+  expect(() => generate(b, spec)).toThrow("only a part of Members");
+});

@@ -792,6 +792,11 @@ function generatedParams(
     ) {
       unsupported(`Cannot determine how to update ${path}`);
     }
+    const partial =
+      update &&
+      !immutable &&
+      changesPart(index, path, create.call, update.call);
+    if (partial) unsupported(partial);
     params.push({
       path,
       field,
@@ -822,6 +827,44 @@ function generatedParams(
     unsupported(`Conditional update when ${when}`);
   }
   return params;
+}
+
+/**
+ * Returns why an AWS call can't replace the value of a field, if so. A call
+ * such as `AddPrincipals` keeps the entries that the config no longer has.
+ */
+function changesPart(
+  index: FieldIndex,
+  path: string,
+  create: Call,
+  update: Call,
+): string | undefined {
+  if (index.blueprint.provider !== "AWS") return undefined;
+  const isCollection = /^(list|map|set)</.test(index.get(path).type);
+  const pathsIn = (call: Call) =>
+    call.sends
+      .filter(isMapped)
+      .filter((entry) => topField(index, entry.field) === path)
+      .flatMap((entry) => entry.path.split("."));
+  const onCreate = pathsIn(create);
+  const part = pathsIn(update).find(
+    (name) =>
+      /^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+        name[0]!.toLowerCase() + name.slice(1),
+      ) && !onCreate.includes(name),
+  );
+  if (part) {
+    return `${update.name} changes only a part of ${path}, with ${part}`;
+  }
+  return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
+    update.name,
+  ) ||
+    (isCollection &&
+      /^(Batch)?(Add|Associate|Authorize|Attach|Register|Grant|Allow|Merge|Subscribe)[A-Z]/.test(
+        update.name,
+      ))
+    ? `${update.name} changes only a part of ${path}`
+    : undefined;
 }
 
 function applyFieldChoices(
