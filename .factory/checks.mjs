@@ -5,15 +5,25 @@ import { relative } from "node:path";
 export function versionOnly(before, after) {
   const normalize = (source) =>
     source.replace(
-      /^(\s*(?:\*|\/\/) .*?`(?:cloudflare|aws)\/[\w/-]+`,? at version )\d+\.\d+\.\d+/gm,
+      /^(\s*(?:\*|\/\/) .*?`[a-z0-9-]+\/[\w/-]+`,? at version )\d+\.\d+\.\d+/gm,
       "$1VERSION",
     );
   return before !== after && normalize(before) === normalize(after);
 }
 
+// Other providers than these depend on a Blueprints package with their name. Packages such as std have resources without a blueprint.
+const isProvider = (name, read) =>
+  ["aws", "cloudflare"].includes(name) ||
+  Boolean(
+    read(`packages/${name}/package.json`)?.includes(
+      `"@notation/blueprints-${name}"`,
+    ),
+  );
+
 // The check runs from the base checkout. The builder records the issue's
 // level beside the resource so the check can handle mixed-service changes.
-export function selectChecks({ paths, added, read, base, glob }) {
+export function selectChecks({ paths: changed, added, read, base, glob }) {
+  const paths = changed.filter((path) => isProvider(path.split("/")[1], read));
   const live = new Set(paths.filter((path) => path.endsWith(".e2e.test.ts")));
   const lifecycle = new Set();
   const excluded = new Set();
@@ -25,9 +35,7 @@ export function selectChecks({ paths, added, read, base, glob }) {
   let stamped = 0;
   for (const path of paths) {
     const example =
-      /^(packages\/(?:aws|cloudflare))\/test\/resources\/([\w-]+)\.example\.ts$/.exec(
-        path,
-      );
+      /^(packages\/[\w-]+)\/test\/resources\/([\w-]+)\.example\.ts$/.exec(path);
     if (example) {
       const test = `${example[1]}/test/resources/${example[2]}.e2e.test.ts`;
       live.add(test);
@@ -45,7 +53,7 @@ export function selectChecks({ paths, added, read, base, glob }) {
     )
       continue;
     if (
-      /^packages\/(aws|cloudflare)\/src\/resources\/[\w-]+\/[\w-]+(?:\.resource\.json|\.ts)$/.test(
+      /^packages\/[\w-]+\/src\/resources\/[\w-]+\/[\w-]+(?:\.resource\.json|\.ts)$/.test(
         path,
       )
     ) {
@@ -91,7 +99,7 @@ export function selectChecks({ paths, added, read, base, glob }) {
       added.has(path) &&
       !spec &&
       !marker &&
-      !/type:\s*["'](?:aws|cloudflare)\//.test(source) &&
+      !new RegExp(`type:\\s*["']${provider}/`).test(source) &&
       !read(path.replace(/[^/]+$/, "index.ts"))?.includes(`"./${name}"`)
     )
       continue;
