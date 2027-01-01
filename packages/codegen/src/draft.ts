@@ -579,6 +579,8 @@ export function generate(
     laterUpdates: updates.slice(1),
     delete: remove,
   };
+  const entryIssue = entryProblem(index, operations, spec.listEvidence);
+  if (entryIssue) unsupported(entryIssue);
   const tags = tagPlan(blueprint, related, spec, {
     create: create.call,
     read: read.call,
@@ -2430,15 +2432,69 @@ function withoutRepeatedSends(index: FieldIndex, call: Call): Call {
  */
 function withOneEntry(index: FieldIndex, call: Call): Call {
   if (index.blueprint.provider !== "AWS") return call;
+  const lists = entryLists(call);
   const sends = call.sends.map((entry) =>
     isMapped(entry) &&
-    /^[^[]*\[\]$/.test(entry.path) &&
-    !entry.field.includes("[]") &&
-    parseType(index.get(entry.field).type).collections.length === 0
+    (lists.includes(entry.path.split("[]")[0]!) ||
+      (/^[^[]*\[\]$/.test(entry.path) &&
+        !entry.field.includes("[]") &&
+        parseType(index.get(entry.field).type).collections.length === 0))
       ? { ...entry, path: entry.path.replace("[]", "[0]") }
       : entry,
   );
   return { ...call, sends: sends as Call["sends"] };
+}
+
+/**
+ * Returns the lists of a request in which the resource is an entry, such as
+ * `Targets` of `RegisterTargets`, which has the ID of the target at
+ * `Targets[].Id`. The fields of a list that belongs to the resource are inside
+ * a list too, such as `Actions[].Type`.
+ */
+function entryLists(call: Call): string[] {
+  const inside = call.sends
+    .filter(isMapped)
+    .filter((entry) => entry.path.includes("[]."));
+  const lists = new Set(inside.map((entry) => entry.path.split("[]")[0]!));
+  return [...lists].filter((list) =>
+    inside.every(
+      ({ path, field }) =>
+        !path.startsWith(`${list}[]`) ||
+        (path.split("[]").length === 2 && !field.includes("[]")),
+    ),
+  );
+}
+
+/** Returns why the calls can't take the resource as an entry of a list, if so. */
+function entryProblem(
+  index: FieldIndex,
+  operations: Operations,
+  evidence: string | undefined,
+): string | undefined {
+  if (index.blueprint.provider !== "AWS") return undefined;
+  const inLists = inOrder(operations).flatMap(({ lifecycle, call }) =>
+    entryLists(index.call(call.name)).map((list) => ({
+      lifecycle,
+      name: call.name,
+      list,
+    })),
+  );
+  if (!inLists.length) return undefined;
+  const read = operations.read.call;
+  const failures = read.returns
+    .map(({ path }) => path.replace(/\[\].*$/, ""))
+    .find((path) => FAILURES.test(path) || /errorDetails$/i.test(path));
+  if (failures) {
+    return `${read.name} lists failures in ${failures}, so deploy could take a resource that it can't read for missing`;
+  }
+  const changesListed =
+    /^(Batch)?(Add|Append|Associate|Attach|Authorize|Create|Delete|Deregister|Detach|Disassociate|Register|Remove|Tag|Untag)[A-Z]/;
+  const unsure = inLists.find(
+    ({ lifecycle, name }) => lifecycle !== "read" && !changesListed.test(name),
+  );
+  return unsure && !evidence
+    ? `${unsure.name} sends the resource as an entry of ${unsure.list}. Set listEvidence to the evidence that the call doesn't change or remove the entries that the request leaves out`
+    : undefined;
 }
 
 /**
@@ -3543,6 +3599,10 @@ function tokenReplayProblem(
   }
 }
 
+/** Matches a list of the entries that a call failed for. */
+const FAILURES =
+  /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i;
+
 /** A mapping whose path is in the method's input, with the blueprint's path. */
 type SentMapping = Mapping & { blueprintPath: string };
 
@@ -3565,11 +3625,7 @@ function failureChecks(
       (entry) => !state.includes(isMapped(entry) ? entry.field : entry.path),
     )
     .map((entry) => entry.path.replace(/\[\]$/, ""))
-    .filter((path) =>
-      /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i.test(
-        path,
-      ),
-    );
+    .filter((path) => FAILURES.test(path));
   return [...new Set(paths)].map(
     (path) =>
       `checkFailures(${JSON.stringify(call.name)}, output${propertyAccess(path)});`,

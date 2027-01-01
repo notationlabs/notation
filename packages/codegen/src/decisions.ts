@@ -28,6 +28,7 @@ export const decisions = z.strictObject({
   acceptCreateRace: z
     .strictObject({ createEvidence: text, readEvidence: text })
     .optional(),
+  listEvidence: text.optional(),
   tags: z
     .union([
       z.literal(false),

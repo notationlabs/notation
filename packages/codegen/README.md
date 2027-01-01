@@ -24,6 +24,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID. Codegen asks for it when the blueprint doesn't say what a conflict does, and a unique alternate lookup or uncertain create note exists, or an AWS create takes a name                                          |
 | `replayToken`                                        | For AWS, the path of the create's idempotency token, such as `ClientToken`, if the create returns an existing resource only for a repeated token. Each create then sends a new token, even if `omitRequests` leaves the path out of other calls. Needs `newKeyEvidence` too |
 | `acceptCreateRace`                                   | Allows a create that overwrites or returns an existing resource, with evidence in `createEvidence` and `readEvidence`. See [ownership](#ownership-and-changes)                                                                                                              |
+| `listEvidence`                                       | For AWS, evidence that a call keeps the other entries of a list that the request leaves out. See [lists](#aws-resources-in-a-list)                                                                                                                                          |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                        |
 | `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                 |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                 |
@@ -64,6 +65,14 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
+
+## AWS resources in a list
+
+Some calls take a list of resources, such as `RegisterTargets` with `Targets`. Each request then sends a list with only this resource.
+
+Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries that they get. Another call could replace the whole list, and remove entries that deploy didn't create. Codegen asks for `listEvidence` that a call such as `SetRulePriorities` keeps the entries that the request leaves out. Write the resource by hand if the call replaces the list.
+
+Codegen refuses such a resource if its read lists failures, such as `errors` of `BatchGetField`. Deploy can't tell there whether the resource is missing or can't be read.
 
 ## Several calls for an operation
 

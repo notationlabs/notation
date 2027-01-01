@@ -611,6 +611,59 @@ it("leaves out of a read what only AWS sets inside an input", () => {
   expect(code).not.toContain("NextRun:");
 });
 
+describe("an AWS resource that the calls take in a list", () => {
+  const certificate = loadBlueprint(
+    join(
+      repo,
+      `${awsInstalled}elastic-load-balancing-v2/listener-certificate.json`,
+    ),
+  );
+  const spec = {
+    blueprint: certificate.id,
+    deletes: false,
+    acceptCreateRace: {
+      createEvidence: "The listener and certificate are the whole key.",
+      readEvidence: "Both calls accept only ARNs.",
+    },
+    fields: {
+      ListenerArn: { external: true },
+      CertificateArn: { external: true },
+    },
+  };
+
+  it("sends a list with only this resource", () => {
+    const { code } = generate(certificate, spec);
+    const list = (source: string) =>
+      `Certificates: [{ CertificateArn: ${source}.CertificateArn, }]`;
+    expect(code).toContain(list("params"));
+    expect(code).toContain(list("key"));
+  });
+
+  it("asks whether a call keeps the other entries", () => {
+    const b = structuredClone(certificate);
+    const name = "AddListenerCertificates";
+    b.calls.find((call) => call.name === name)!.name = "SetCertificates";
+    b.operations.find((op) => op.name === "create")!.steps[0]!.oneOfCalls = [
+      "SetCertificates",
+    ];
+    expect(() => generate(b, spec)).toThrow(
+      "SetCertificates sends the resource as an entry of Certificates. Set listEvidence",
+    );
+    const listEvidence = "The reference says that it adds certificates.";
+    expect(generate(b, { ...spec, listEvidence }).code).toContain(
+      "setCertificates(createRequest(params))",
+    );
+  });
+
+  it("refuses a read that can list why it failed", () => {
+    const b = structuredClone(certificate);
+    b.calls
+      .find((call) => call.name === "DescribeListenerCertificates")!
+      .returns.push({ path: "errors[].code" } as never);
+    expect(() => generate(b, spec)).toThrow("lists failures in errors");
+  });
+});
+
 it("refuses an AWS update that only adds to a value", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;
