@@ -87,6 +87,10 @@ beforeEach(() => {
       checkCredentials: check,
     }),
   );
+  vi.spyOn(registry, "projectAwsSession").mockResolvedValue({
+    region: () => "eu-west-2",
+    accountId: async () => "123456789012",
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
