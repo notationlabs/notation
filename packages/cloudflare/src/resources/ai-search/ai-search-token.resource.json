@@ -1,0 +1,25 @@
+{
+  "blueprint": "cloudflare/ai-search/token",
+  "level": "untested",
+  "name": "AiSearchToken",
+  "blood": true,
+  "deletes": "registration ID, which AI Search instances use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A token can't move to another account. Replacing it would delete its registration ID, which AI Search instances use. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "id": {
+      "name": "TokenId"
+    },
+    "cf_api_id": {
+      "external": true
+    },
+    "legacy": {
+      "default": true,
+      "clear": true
+    },
+    "name": {
+      "name": "TokenName"
+    }
+  }
+}

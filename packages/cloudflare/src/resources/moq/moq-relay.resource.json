@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/moq/relay",
+  "level": "untested",
+  "name": "MoqRelay",
+  "blood": true,
+  "deletes": "relay ID and every token issued for the relay",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A relay can't move to another account. Replacing it would delete its ID and revoke its tokens. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "uid": {
+      "name": "RelayId"
+    },
+    "name": {
+      "name": "RelayName"
+    }
+  }
+}

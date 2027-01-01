@@ -189,6 +189,35 @@ Deploy changes `Pattern` and `Script` on the existing route. It fails when the z
 
 **Cloudflare deletes a Worker's routes when the Worker is deleted.** This includes routes that you created outside Notation, for example in the dashboard. Deploy deletes a Worker when you remove it from your code, change its ID or replace it, and it doesn't check for such routes. Declare them as `WorkersRoute` resources, or point them at another Worker first.
 
+## Custom domains
+
+A custom domain sends every request for a host name to a Worker. Unlike a [route](#routes), it needs no DNS record of yours, because Cloudflare adds the record and a certificate. The host name must be the name of a zone of your Cloudflare account, or a name below it:
+
+```ts [infra/domains.ts]
+import { workersRouting } from "@notation/cloudflare/resources";
+import { ordersWorker } from "../runtime/orders";
+
+export const ordersDomain = new workersRouting.WorkersCustomDomain("domain:orders", {
+  config: {
+    Hostname: "orders.example.com",
+    Script: ordersWorker.scriptName,
+  },
+});
+```
+
+`CLOUDFLARE_API_TOKEN` needs the account permission `Workers Scripts: Edit`. Cloudflare can take several minutes to serve a new host name, and deploy doesn't wait for it.
+
+Deploy changes `Script` and the flags in place. It sets them back if someone changed them outside Notation, so it also moves the host name back to the Worker in your code. A new `Hostname` needs a new custom domain. Deploy creates that one before it deletes the old one.
+
+Deploy never takes over a host name that is already in use. It fails in these cases:
+
+- **The host name is a custom domain already** – This also happens if you changed the resource ID, or if an earlier deploy stopped while it created the custom domain. Change the ID back, or remove the custom domain in the Cloudflare dashboard and deploy again.
+- **The host name has an A or CNAME record** – Delete the record first.
+
+**Cloudflare deletes a Worker's custom domains when the Worker is deleted.** This includes those that you created outside Notation.
+
+When you remove a custom domain from your code, deploy deletes it with its DNS record. It leaves the custom domain alone if someone moved it to another Worker. Cloudflare keeps the certificate in the zone, where you can delete it.
+
 ## Service RPC
 
 Declare a `WorkerEntrypoint` subclass before `$worker`, export it as `default`, and pass it to `entrypoint` so calling Workers receive typed RPC methods on `env` instead of a plain `Fetcher`:
@@ -593,6 +622,19 @@ Both `$worker` and `worker()` create a `WorkerGroup` resource group, detectable 
 | `containers` | Array of `{ namespaceId, image, application }` entries for container-backed Durable Objects |
 
 `containers` holds `ContainerImage` and `ContainerApplication` instances for each container-backed namespace (see [Containers](./containers.md)).
+
+### `WorkersCustomDomain`
+
+`workersRouting.WorkersCustomDomain` (`cloudflare/workers-routing/WorkersCustomDomain`) is exported from `@notation/cloudflare/resources`. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Hostname` | Immutable. Required lowercase host name, without a wildcard. Cloudflare finds its zone |
+| `Script` | Required name of the Worker |
+| `Enabled` | Whether requests to the host name reach the Worker. Defaults to `true`. `false` needs `PreviewsEnabled: true` |
+| `PreviewsEnabled` | Whether requests to names below the host name reach the Worker's previews. Defaults to `false` |
+
+It has the outputs `CustomDomainId`, `ZoneId`, `ZoneName` and `CertId`. Cloudflare allows 100 custom domains in a zone.
 
 ### `WorkersRoute`
 

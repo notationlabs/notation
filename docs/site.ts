@@ -330,6 +330,7 @@ export const deploy = {
             { label: "Pages", slug: "providers/cloudflare/pages" },
             { label: "Flagship", slug: "providers/cloudflare/flagship" },
             { label: "AI Gateway", slug: "providers/cloudflare/ai-gateway" },
+            { label: "AI Search", slug: "providers/cloudflare/ai-search" },
           ],
         },
         {
@@ -343,6 +344,15 @@ export const deploy = {
             { label: "Queues", slug: "providers/cloudflare/queues" },
             { label: "R2", slug: "providers/cloudflare/r2" },
             { label: "Vectorize", slug: "providers/cloudflare/vectorize" },
+          ],
+        },
+        {
+          heading: "Media",
+          icon: "cloud",
+          links: [
+            { label: "Media over QUIC", slug: "providers/cloudflare/moq" },
+            { label: "Realtime", slug: "providers/cloudflare/realtime" },
+            { label: "Stream", slug: "providers/cloudflare/stream" },
           ],
         },
         {

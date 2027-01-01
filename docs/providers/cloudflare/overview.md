@@ -252,6 +252,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `accounts` | `AccountOauthClient`, `AccountResourceGroup`, `AccountUserGroupMember` |
 | `addressing` | `AddressingRegionalHostname`, `AddressingServiceBinding` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
+| `aiSearch` | `AiSearchNamespace`, `AiSearchToken` |
 | `apiShield` | `ApiShieldTokenRule` |
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `cloudforceOne` | `CloudforceOneSkill` |
@@ -269,22 +270,29 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `firewall` | `FirewallAccountAccessRule`, `FirewallUserAccessRule`, `FirewallUserAgentRule`, `FirewallZoneLockdown` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
 | `gateway` | `GatewayList`, `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
+| `hyperdrive` | `HyperdriveConfig` |
+| `images` | `ImagesVariant` |
 | `infrastructureTargets` | `InfrastructureTarget` |
 | `intel` | `IntelSinkholeIngress` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
 | `loadBalancers` | `AccountLoadBalancer`, `LoadBalancer`, `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
 | `magicTransit` | `MagicTransitBgpFilterProfile`, `MagicTransitCf1Site`, `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix`, `MagicTransitTcpProtectionPrefix` |
+| `moq` | `MoqRelay` |
+| `notifications` | `NotificationsWebhook` |
+| `observability` | `ObservabilityIssueAutomation` |
 | `pageRules` | `PageRule` |
 | `pageShield` | `PageShieldPolicy` |
-| `pages` | `PagesProject` |
-| `pipelines` | `PipelinesSink`, `PipelinesStream` |
+| `pages` | `PagesDomain`, `PagesProject` |
+| `pipelines` | `PipelinesPipeline`, `PipelinesSink`, `PipelinesStream` |
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
+| `realtime` | `RealtimeSfuApp` |
 | `secondaryDns` | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
 | `smartShield` | `SmartShieldSchedule` |
 | `ssl` | `SSLAccountCustomCsr`, `SSLCertificatePack`, `SSLClientCertificate`, `SSLHostnameOriginPullCertificate`, `SSLKeylessCertificate`, `SSLOriginCaCertificate`, `SSLOriginPullCertificate`, `SSLOriginTrustStoreCertificate`, `SSLZoneCustomCsr` |
+| `stream` | `StreamLiveInput`, `StreamWatermark` |
 | `tokens` | `AccountToken` |
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |
 | `turnstile` | `TurnstileWidget` |
@@ -295,7 +303,8 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `web3` | `Web3ContentListEntry` |
 | `webAnalytics` | `WebAnalyticsSite` |
 | `workers` | `WorkerScript`, `WorkerSubdomain` |
-| `workersRouting` | `WorkersRoute` |
+| `workersForPlatforms` | `DispatchNamespace` |
+| `workersRouting` | `WorkersCustomDomain`, `WorkersRoute` |
 | `workflows` | `Workflow`, `WorkflowsScriptTriggers` |
 
 ### Physical naming

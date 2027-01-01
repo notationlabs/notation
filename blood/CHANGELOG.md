@@ -34,6 +34,10 @@ Keep the traffic of your own IP addresses in a region with `data_localization_pr
 
 Declare SSL certificates of a Cloudflare zone with `ssl_certificate_pack`, `ssl_keyless_certificate`, `ssl_origin_pull_certificate`, `ssl_hostname_origin_pull_certificate` and `ssl_origin_trust_store_certificate` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [SSL](docs/providers/cloudflare/ssl.md).
 
+Declare a Cloudflare Realtime SFU app with `realtime_sfu_app` of `notation.cloudflare`. See [Realtime](docs/providers/cloudflare/realtime.md).
+
+Declare an AI Search token, a Stream watermark and a Media over QUIC relay with `ai_search_token`, `stream_watermark` and `moq_relay` of `notation.cloudflare`. These three are **Untested**. See [AI Search](docs/providers/cloudflare/ai-search.md), [Stream](docs/providers/cloudflare/stream.md) and [Media over QUIC](docs/providers/cloudflare/moq.md).
+
 ## v0.44.0
 
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).

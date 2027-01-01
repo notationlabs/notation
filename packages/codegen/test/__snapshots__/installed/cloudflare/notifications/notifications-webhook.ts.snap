@@ -1,0 +1,281 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateWebhookInput,
+  UpdateWebhookInput,
+  GetWebhookOutput,
+} from "@notation/blueprints-cloudflare/notifications";
+import { values } from "@notation/blueprints-cloudflare/notifications/webhook";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { notifications } from "src/api/notifications";
+
+export type NotificationsWebhookKey = {
+  AccountId: string;
+  WebhookId: string;
+};
+
+export type NotificationsWebhookCreateParams = {
+  AccountId: string;
+  Headers?: v.InferOutput<
+    (typeof notificationsWebhookItems)["Headers"]["value"]
+  >;
+  WebhookName: string;
+  Secret?: string;
+  Url: string;
+};
+
+export type NotificationsWebhookUpdateParams = {
+  Headers?: v.InferOutput<
+    (typeof notificationsWebhookItems)["Headers"]["value"]
+  >;
+  WebhookName: string;
+};
+
+export type NotificationsWebhookReadResult = {
+  CreatedAt?: string;
+  LastFailure?: string;
+  LastSuccess?: string;
+  Type?: (typeof values)["type"][number];
+};
+
+export type NotificationsWebhookSchema = {
+  Key: NotificationsWebhookKey;
+  CreateParams: NotificationsWebhookCreateParams;
+  UpdateParams: NotificationsWebhookUpdateParams;
+  ReadResult: NotificationsWebhookReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns WebhookId.
+// TODO: depend on cloudflare/accounts/account, which has no resource in the
+//   package yet.
+const notificationsWebhook = resource<NotificationsWebhookSchema>({
+  type: "cloudflare/notifications/NotificationsWebhook",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const notificationsWebhookItems = {
+  // TODO: check: at most 32 characters.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /**
+   * The account id
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** UUID */
+  WebhookId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at most 10 entries.
+  // TODO: accepted only when type is generic.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Cloudflare sends custom headers on every delivery attempt and retry.
+  //   With any custom headers configured, Cloudflare treats HTTP redirects as
+  //   failed deliveries.
+  // TODO: headers[].name: check: 1 to 128 characters, matching
+  //   ^[!#$%&'*+.^_`|~0-9A-Za-z-]+$.
+  // TODO: headers[].name: Header names must be unique within the list, using
+  //   case-insensitive comparison.
+  // TODO: headers[].name: Cloudflare rejects these header names. Host,
+  //   Content-Length, Content-Type, Content-Encoding, Transfer-Encoding,
+  //   Connection, Keep-Alive, Upgrade, TE, Trailer, Expect, Proxy-Authorization,
+  //   cf-webhook-auth, User-Agent, and names starting with webhook-, cf- or
+  //   proxy-. CF-Access-Client-Id and CF-Access-Client-Secret are exceptions to
+  //   the cf- prefix rule.
+  // TODO: headers[].name: Cloudflare accepts Authorization and
+  //   CF-Access-Client-Secret only for secret headers.
+  // TODO: headers[].value: check: 1 to 4096 characters.
+  // TODO: headers[].value: When updating a secret header, omit its value to
+  //   retain the stored value.
+  /**
+   * Custom HTTP headers sent on every delivery attempt, retries included.
+   *
+   * Constraint: at most 10 entries
+   */
+  Headers: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * HTTP header name.
+         *
+         * Constraint: 1 to 128 characters, matching ^[!#$%&'*+.^_`|~0-9A-Za-z-]+$
+         */
+        name: v.string(),
+        /** Whether the header value is secret. */
+        secret: v.optional(v.boolean()),
+        /**
+         * Header value.
+         *
+         * Constraint: 1 to 4096 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  /** The name of the webhook destination. */
+  WebhookName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Cloudflare can extract secrets from Google Chat, Slack, Discord and
+  //   Feishu URLs. These destinations also support supplying the secret
+  //   separately from the URL. DataDog and Splunk require a secret supplied by
+  //   the caller.
+  /** Optional secret that will be passed in the `cf-webhook-auth` header when dispatching generic webhook notifications or formatted for supported destinations. */
+  Secret: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: For a generic webhook, Cloudflare delivers alerts only to publicly
+  //   resolvable addresses on port 80 or 443.
+  // TODO: An endpoint behind a firewall needs to allow requests from Cloudflare
+  //   IP ranges.
+  /** The POST endpoint to call when dispatching a notification. */
+  Url: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  /** Timestamp of when the webhook destination was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Timestamp of the last time an attempt to dispatch a notification to this webhook failed. */
+  LastFailure: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Timestamp of the last time Cloudflare was able to successfully dispatch a notification using this webhook. */
+  LastSuccess: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Type of webhook endpoint. */
+  Type: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.type),
+  },
+} as const;
+
+const createRequest = (
+  params: NotificationsWebhookCreateParams,
+): CreateWebhookInput => ({
+  account_id: params.AccountId,
+  headers: params.Headers,
+  name: params.WebhookName,
+  secret: params.Secret,
+  url: params.Url,
+});
+
+const updateRequest = (
+  key: NotificationsWebhookKey,
+  params: NotificationsWebhookUpdateParams,
+): UpdateWebhookInput => ({
+  webhook_id: key.WebhookId,
+  account_id: key.AccountId,
+  headers: params.Headers ?? [],
+  name: params.WebhookName,
+});
+
+const readRequest = (key: NotificationsWebhookKey) => ({
+  account_id: key.AccountId,
+  webhook_id: key.WebhookId,
+});
+
+const deleteRequest = (key: NotificationsWebhookKey) => ({
+  webhook_id: key.WebhookId,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetWebhookOutput) => ({
+  Headers: output.headers,
+  WebhookName: output.name,
+  CreatedAt: output.created_at,
+  LastFailure: output.last_failure,
+  LastSuccess: output.last_success,
+  Type: output.type,
+});
+
+/**
+ * Configures an HTTP destination for Cloudflare alerts.
+ *
+ * Follows the blueprint `cloudflare/notifications/webhook` at version 1.0.0.
+ */
+export const NotificationsWebhook = notificationsWebhook
+  .defineSchema(notificationsWebhookItems)
+  .defineOperations({
+    // TODO: The dashboard sends a test when saving a webhook. Unsupported
+    //   destinations such as PagerDuty can fail that test with HTTP 400.
+    //   Configure PagerDuty through its connection flow.
+    create: async (params) => {
+      try {
+        const output = await notifications.createWebhook(createRequest(params));
+        return { WebhookId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetWebhookOutput | undefined;
+      try {
+        output = await notifications.getWebhook(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("NotificationsWebhook was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      try {
+        await notifications.updateWebhook(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await notifications.deleteWebhook(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type NotificationsWebhookInstance = InstanceType<
+  typeof NotificationsWebhook
+>;

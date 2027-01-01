@@ -46,7 +46,12 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Cloud Email Security: Write | [Email Security](./email-security.md) policies |
 | Cloudflare One Networks: Write | The subnets of [Devices](./devices.md) |
 | Zero Trust: Write | [Data Loss Prevention](./dlp.md), [Devices](./devices.md) and [Gateway](./gateway.md) |
+| Pipelines: Write and Workers R2 Storage: Write | [Pipelines](./pipelines.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
+| AI Search: Write | [AI Search](./ai-search.md) tokens |
+| Realtime | [Realtime](./realtime.md) SFU apps |
+| MoQ: Write | [Media over QUIC](./moq.md) relays |
+| Stream: Write | [Stream](./stream.md) watermarks |
 | Containers: Edit | Container images, applications, and registries |
 | Cloudflare DEX: Write | [Digital Experience Monitoring](./digital-experience.md) |
 | DLS: Write and IP Prefixes: Write | [Data Localization](./data-localization.md) |
@@ -240,6 +245,7 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | [Accounts](./accounts.md) | `AccountOauthClient`, `AccountResourceGroup` |
 | [Addressing](./addressing.md) | `AddressingServiceBinding` |
 | [AI Gateway](./ai-gateway.md) | `AiGatewayPolicy`, `AiGatewayDataset` |
+| [AI Search](./ai-search.md) | `AiSearchToken` |
 | [API Shield](./api-shield.md) | `ApiShieldTokenRule` |
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | [Cloudforce One](./cloudforce-one.md) | `CloudforceOneSkill` |
@@ -257,13 +263,17 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | [Lists](./lists.md) | `RulesList` |
 | [Load Balancers](./load-balancers.md) | `LoadBalancerMonitor`, `UserLoadBalancerMonitor` |
 | [Magic Transit](./magic-transit.md) | `MagicTransitBgpFilterProfile`, `MagicTransitTcpProtectionPrefix` |
+| [Media over QUIC](./moq.md) | `MoqRelay` |
 | [Page Rules](./page-rules.md) | `PageRule` |
 | [Page Shield](./firewall.md#page-shield-policy) | `PageShieldPolicy` |
+| [Pipelines](./pipelines.md) | `PipelinesPipeline` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |
 | R2 | `R2Bucket`, `R2PublicAccess`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2CustomDomain` |
+| [Realtime](./realtime.md) | `RealtimeSfuApp` |
 | [Secondary DNS](./secondary-dns.md) | `SecondaryDnsAcl`, `SecondaryDnsTsig` |
 | Secrets Store | `SecretsStore`, `SecretsStoreSecret` |
 | [SSL](./ssl.md) | `SSLCertificatePack`, `SSLHostnameOriginPullCertificate`, `SSLKeylessCertificate`, `SSLOriginPullCertificate`, `SSLOriginTrustStoreCertificate` |
+| [Stream](./stream.md) | `StreamWatermark` |
 | [Threat Intelligence](./intel.md) | `IntelSinkholeIngress` |
 | Tokens | `AccountToken` |
 | [Tunnels](./tunnels.md) | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, `TunnelWarpConnector`, `TunnelWarpConnectorHostname` |

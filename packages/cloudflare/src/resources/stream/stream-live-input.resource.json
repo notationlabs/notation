@@ -1,0 +1,33 @@
+{
+  "blueprint": "cloudflare/stream/live-input",
+  "level": "untested",
+  "omitRequests": ["Idempotency-Key"],
+  "deletes": "input ID and broadcast credentials",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A live input can't move to another account. Replacing it would delete its ID and broadcast credentials. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "uid": {
+      "name": "LiveInputId"
+    },
+    "defaultCreator": {
+      "required": true,
+      "writeOnly": true
+    },
+    "deleteRecordingAfterDays": {
+      "required": true
+    },
+    "enabled": {
+      "clear": true
+    },
+    "meta": {
+      "required": true
+    },
+    "preferLowLatency": {
+      "clear": false
+    },
+    "recording": {
+      "required": true
+    }
+  }
+}
