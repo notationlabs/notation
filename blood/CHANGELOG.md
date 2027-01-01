@@ -8,6 +8,8 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare SSL certificates of a Cloudflare zone with `ssl_certificate_pack`, `ssl_keyless_certificate`, `ssl_origin_pull_certificate`, `ssl_hostname_origin_pull_certificate` and `ssl_origin_trust_store_certificate` of `notation.cloudflare`. They are untested, so deploy refuses to replace them. See [SSL](docs/providers/cloudflare/ssl.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

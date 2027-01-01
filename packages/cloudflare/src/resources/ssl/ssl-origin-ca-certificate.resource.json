@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/ssl/origin-ca-certificate",
+  "level": "untested",
+  "deletes": "origin certificate",
+  "deletedWhenSet": "revoked_at",
+  "outputs": ["certificate", "expires_on"],
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

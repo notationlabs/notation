@@ -371,6 +371,7 @@ export const deploy = {
             },
             { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            { label: "SSL", slug: "providers/cloudflare/ssl" },
             { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
           ],
         },

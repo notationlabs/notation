@@ -264,6 +264,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `queues` | `Queue`, `QueueConsumer`, `QueuesEventSubscription`, `QueueTags` |
 | `r2` | `R2Bucket`, `R2LifecycleRule`, `R2CorsPolicy`, `R2BucketLockConfiguration`, `R2LocalUploads`, `R2BucketTags`, `R2EventNotification`, `R2Catalog`, `R2PublicAccess`, `R2CustomDomain` |
 | `secretsStore` | `SecretsStore`, `SecretsStoreSecret` |
+| `ssl` | `SSLAccountCustomCsr`, `SSLCertificatePack`, `SSLClientCertificate`, `SSLHostnameOriginPullCertificate`, `SSLKeylessCertificate`, `SSLOriginCaCertificate`, `SSLOriginPullCertificate`, `SSLOriginTrustStoreCertificate`, `SSLZoneCustomCsr` |
 | `tokens` | `AccountToken` |
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | `turnstile` | `TurnstileWidget` |

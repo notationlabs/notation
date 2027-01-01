@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/ssl/client-certificate",
+  "level": "untested",
+  "deletes": "client certificate",
+  "outputs": ["certificate", "expires_on", "fingerprint_sha256"],
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A client certificate can't move to another zone. Declare another one with a new resource ID instead."
+    }
+  }
+}
