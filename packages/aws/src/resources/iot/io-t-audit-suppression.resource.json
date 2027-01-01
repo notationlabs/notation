@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/iot/audit-suppression",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "expirationDate": {
+      "clearByOmission": true
+    },
+    "suppressIndefinitely": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}
