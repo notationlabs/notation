@@ -1,6 +1,6 @@
 # Blood release notes
 
-## Unreleased
+## v0.44.0
 
 Declare Cloudflare tunnels, and the private addresses and hostnames that they serve, with `tunnel`, `tunnel_virtual_network`, `tunnel_route` and `tunnel_hostname_route` of `notation.cloudflare`. See [Tunnels](docs/providers/cloudflare/tunnels.md).
 
