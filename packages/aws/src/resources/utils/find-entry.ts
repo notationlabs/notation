@@ -23,6 +23,7 @@ export async function findEntry<T>(
     return wanted.every((part, i) => normal(part) === normal(key[i]));
   };
   let otherCase: T | undefined;
+  const tokens = new Set<string>();
   let token: string | undefined;
   do {
     const { entries, next } = await page(token);
@@ -36,10 +37,11 @@ export async function findEntry<T>(
     otherCase ??= entries?.find((entry) =>
       same(entry, (part) => String(part).toLowerCase()),
     );
-    if (next && next === token) {
+    token = next || undefined;
+    if (token && tokens.has(token)) {
       throw new Error("The list returned the same page again");
     }
-    token = next || undefined;
+    if (token) tokens.add(token);
   } while (token);
   if (otherCase) {
     throw new Error(

@@ -795,6 +795,11 @@ function generatedParams(
     ) {
       unsupported(`Cannot determine how to update ${path}`);
     }
+    if (immutable && field === tagsField(blueprint) && !field.createOnly) {
+      unsupported(
+        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+      );
+    }
     const partial =
       update &&
       !immutable &&
@@ -852,12 +857,25 @@ function changesPart(
   const onCreate = pathsIn(create);
   const part = pathsIn(update).find(
     (name) =>
-      /^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
         name[0]!.toLowerCase() + name.slice(1),
-      ) && !onCreate.includes(name),
+      ) ||
+        // Such as `UserIdsToAdd` and `UserIdsToRemove`.
+        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+          name,
+        )) &&
+      !onCreate.includes(name),
   );
   if (part) {
     return `${update.name} changes only a part of ${path}, with ${part}`;
+  }
+  const kept = [path, ...index.paths()].find(
+    (member) =>
+      (member === path || index.ancestors(member).includes(path)) &&
+      index.get(member).onOmittedEntries?.entries === "kept",
+  );
+  if (kept) {
+    return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
   return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
     update.name,
@@ -3392,11 +3410,9 @@ function operationBodies(
               `return await ${tags.list.code};`,
               [
                 `const known = matchError(error, ${client.method(tags.list.call)});`,
-                ...(tags.list.reportsMissing
-                  ? [
-                      `if (known?.kind === "not found") { throw new ResourceNotFoundError("${context.name} was not found", { cause: error }); }`,
-                    ]
-                  : []),
+                // The read has found the resource, so `not found` can come from
+                // a wrong target. Deploy would make the resource again if it
+                // took that for a missing resource.
                 "throw mapToStandardError(error, { known });",
               ],
               "mapToStandardError",
@@ -3551,7 +3567,7 @@ type TagsCode = {
   needsOutput: boolean;
 
   /** The call that reads the tags of the `target`, if the read doesn't. */
-  list?: { call: Call; code: string; reportsMissing: boolean };
+  list?: { call: Call; code: string };
   tag: string;
   untag: string;
 };
@@ -3588,7 +3604,6 @@ function tagsCode(
     const output = tagsIn(access(tags), plan.list.shape);
     list = {
       call: plan.list.call,
-      reportsMissing: plan.list.reportsMissing,
       code: page
         ? `allTags(async (token) => { const output = await ${request(plan.list, [["token", page.sent]])}; return { tags: ${output}, next: output.${page.returned} }; })`
         : `${request(plan.list)}.then((output) => ${output})`,

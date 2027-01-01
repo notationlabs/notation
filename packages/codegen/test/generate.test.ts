@@ -394,6 +394,38 @@ it("finds tag calls in another blueprint of the service, and their target", () =
   );
 });
 
+it("doesn't take a resource for missing if its tags can't be found", () => {
+  const { code } = generate(scheduleGroup, groupSpec);
+  const readTags = /const readTags = [^]+?\n};/.exec(code)![0];
+  expect(readTags).toContain("throw mapToStandardError(error, { known })");
+  expect(readTags).not.toContain("ResourceNotFoundError");
+});
+
+it("refuses tags that would replace the resource when they change", () => {
+  const b = structuredClone(scheduleGroup);
+  const calls = ["TagResource", "UntagResource", "ListTagsForResource"];
+  b.calls = b.calls.filter((call) => !calls.includes(call.name));
+  b.operations = b.operations.filter((op) => op.name !== "update");
+  for (const op of b.operations) {
+    op.steps = op.steps.filter(
+      (step) => !calls.includes(step.oneOfCalls[0]!),
+    ) as typeof op.steps;
+  }
+  const field = b.fields.find((field) => field.name === "Tags")!;
+  delete field.updatedBy;
+  expect(() => generate(b, groupSpec)).toThrow("Set tags to false");
+  expect(generate(b, { ...groupSpec, tags: false }).code).not.toContain("Tags");
+  field.createOnly = true;
+  expect(generate(b, groupSpec).code).toContain("Tags");
+});
+
+it("prefers the tags of the resource to those of something that it makes", () => {
+  const b = structuredClone(scheduleGroup);
+  const tags = b.fields.find((field) => field.name === "Tags")!;
+  b.fields.unshift({ ...structuredClone(tags), name: "ChildTags" });
+  expect(generate(b, groupSpec).code).toContain("tagList(params.Tags,");
+});
+
 it("refuses a second member of an object that takes exactly one", () => {
   const b = structuredClone(scheduleGroup);
   const name = b.fields.find((field) => field.name === "Name")!;
@@ -539,7 +571,23 @@ it("refuses an AWS update that only adds to a value", () => {
   update.sends[1]!.path = "AddMembers";
   expect(() => generate(b, spec)).toThrow("only a part of Members");
 
+  // Both would get the whole value, so the update would remove every member.
+  update.sends[1]!.path = "MembersToAdd";
+  update.sends.push({ path: "MembersToRemove", field: "Members" });
+  expect(() => generate(b, spec)).toThrow("only a part of Members");
+  const addOnly = {
+    ...spec,
+    omitRequests: [...spec.omitRequests, "MembersToRemove"],
+  };
+  expect(() => generate(b, addOnly)).toThrow("only a part of Members");
+  update.sends.pop();
+
   update.sends[1]!.path = "Members";
+  const members = b.fields.at(-1)!;
+  members.onOmittedEntries = { entries: "kept", claims: {} as never };
+  expect(() => generate(b, spec)).toThrow("keeps the entries of Members");
+  delete members.onOmittedEntries;
+
   update.name = step.oneOfCalls[0] = "AddMembers";
   b.fields.at(-1)!.updatedBy = ["AddMembers"];
   expect(() => generate(b, spec)).toThrow("only a part of Members");
