@@ -95,7 +95,7 @@ export async function customClasses(
     builtInPackages.has(packageOf(type)),
   );
   const { registry } = await loadProviderRegistry([
-    ...new Set(builtIn.map(({ type }) => packageOf(type))),
+    ...new Set(builtIn.map(installedPackage)),
   ]);
   const custom = new Map<BaseResource, CustomClass>();
   for (const resource of builtIn) {
@@ -114,6 +114,12 @@ export async function customClasses(
 
 const packageOf = (type: string) =>
   `@notation/${type.split("/", 1)[0]}/resources`;
+
+// An optional service has its own subpath, such as `@notation/aws/resources/ecr`.
+function installedPackage({ type, provider }: BaseResource): string {
+  const name = packageOf(type);
+  return provider.startsWith(`${name}/`) ? provider : name;
+}
 
 function changedMembers(
   resource: BaseResource,

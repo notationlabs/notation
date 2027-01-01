@@ -3,10 +3,13 @@ import { customClasses } from "src/orchestrator/custom-classes";
 import * as v from "valibot";
 import { expect, it, vi } from "vitest";
 
-const defineHost = () =>
+const defineHost = (
+  type: "std/test/Host" | "std/extra/Host" = "std/test/Host",
+  provider = "@notation/std/resources",
+) =>
   resource({
-    type: "std/test/Host",
-    provider: "@notation/std/resources",
+    type,
+    provider,
     deletes: false,
   })
     .defineSchema({
@@ -24,12 +27,20 @@ const defineHost = () =>
       delete: async () => {},
     });
 const Host = defineHost();
+const OptionalHost = defineHost(
+  "std/extra/Host",
+  "@notation/std/resources/extra",
+);
 // The instance type of the class has abstract members.
 const Extendable: new (id: string, args: never) => any = Host as never;
 
 vi.mock("src/provisioner/resource-registry", () => ({
-  loadProviderRegistry: async () => ({
-    registry: new Map([[Host.type, Host]]),
+  loadProviderRegistry: async (packages: string[]) => ({
+    registry: new Map(
+      [Host, OptionalHost]
+        .filter(({ provider }) => packages.includes(provider))
+        .map((Class) => [Class.type, Class]),
+    ),
     failures: [],
   }),
 }));
@@ -53,6 +64,10 @@ it("accepts the shipped class, and a class that only adds to it", async () => {
   for (const Class of [Host, Named, Derived]) {
     expect(await changesOf(new Class("host", args))).toBeUndefined();
   }
+});
+
+it("finds the shipped class of an optional service at its subpath", async () => {
+  expect(await changesOf(new OptionalHost("host", args))).toBeUndefined();
 });
 
 it("names each member that a class changes, also through a class between them", async () => {

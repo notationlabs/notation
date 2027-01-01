@@ -13,6 +13,7 @@ const field = z.strictObject({
   clear: z.json().optional(),
   clearByOmission: z.literal(true).optional(),
   rejectReplace: text.optional(),
+  replace: z.literal(true).optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
@@ -33,6 +34,8 @@ export const decisions = z.strictObject({
     ])
     .optional(),
   omitRequests: z.array(text).default([]),
+  omitFields: z.array(text).default([]),
+  applyImmediately: z.boolean().optional(),
   createCall: text.optional(),
   readCall: text.optional(),
   updateCall: text.optional(),
@@ -44,6 +47,7 @@ export const decisions = z.strictObject({
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
   waitStates: z.record(text, z.array(text)).optional(),
+  waitForDelete: z.boolean().optional(),
   outputs: z.array(text).default([]),
   fields: z.record(text, field).default({}),
   readLagSeconds: z.number().nonnegative().optional(),

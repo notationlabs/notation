@@ -80,7 +80,7 @@ export type APIGatewayV2StageSchema = {
 // TODO: depend on aws/apigatewayv2/deployment, which has no resource in the
 //   package yet.
 const apiGatewayV2Stage = resource<APIGatewayV2StageSchema>({
-  type: "aws/apigatewayv2/APIGatewayV2Stage",
+  type: "aws/apiGateway/APIGatewayV2Stage",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

@@ -121,7 +121,7 @@ export type EventBridgeTargetSchema = {
 // TODO: depend on aws/eventbridge/event-bus, which has no resource in the
 //   package yet.
 const eventBridgeTarget = resource<EventBridgeTargetSchema>({
-  type: "aws/eventbridge/EventBridgeTarget",
+  type: "aws/eventBridge/EventBridgeTarget",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

@@ -68,7 +68,7 @@ export type APIGatewayV2ApiSchema = {
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns ApiId.
 const apiGatewayV2Api = resource<APIGatewayV2ApiSchema>({
-  type: "aws/apigatewayv2/APIGatewayV2Api",
+  type: "aws/apiGateway/APIGatewayV2Api",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

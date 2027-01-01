@@ -54,8 +54,23 @@ const AWS_TYPES: Record<
   "aws/sqs/Queue": { arn: "QueueArn", service: "sqs" },
 };
 
-export function isAwsType(type: string): boolean {
-  return Object.hasOwn(AWS_TYPES, type);
+const AWS_PACKAGE = "@notation/aws/resources";
+
+/**
+ * Whether a resource or its record goes to the account and the region of the
+ * stage. Every class of `@notation/aws` does, also one that `AWS_TYPES` doesn't
+ * list. Then only the saved target says where it is.
+ */
+export function isAwsResource(resource: {
+  type: string;
+  provider?: string;
+}): boolean {
+  const { type, provider } = resource;
+  return (
+    Object.hasOwn(AWS_TYPES, type) ||
+    provider === AWS_PACKAGE ||
+    Boolean(provider?.startsWith(`${AWS_PACKAGE}/`))
+  );
 }
 
 /** Thrown when a command would work on AWS resources in the wrong place. */
@@ -96,7 +111,7 @@ export type AwsSelection = { keep: Record<string, number[]> };
 
 export type AwsStageOptions = {
   deploymentId: string;
-  resources: { type: string }[];
+  resources: { type: string; provider?: string }[];
   records: StateNode[];
   state: SavedTargetBackend;
   aws?: () => Promise<AwsSession>;
@@ -114,8 +129,8 @@ export async function checkAwsStage(
   operation: AwsOperation,
 ): Promise<AwsSelection & { save: AwsTarget | null }> {
   const { records, deploymentId, confirmTarget: confirmed } = opts;
-  const recorded = records.some(({ type }) => isAwsType(type));
-  const declared = opts.resources.some(({ type }) => isAwsType(type));
+  const recorded = records.some(isAwsResource);
+  const declared = opts.resources.some(isAwsResource);
   if (!recorded && !(declared && operation === "deploy")) {
     return { keep: {}, save: null };
   }
@@ -180,7 +195,7 @@ function locateStage(
   confirmed?: AwsTarget,
 ) {
   const located = records
-    .filter(({ type }) => isAwsType(type))
+    .filter(isAwsResource)
     .map((node) => locate(node, saved, confirmed));
   const places = located.flatMap((record) => record.places);
   const regions = new Set(
@@ -379,7 +394,7 @@ function ownPlace(
   output: Record<string, unknown>,
 ): Place | undefined {
   const { type, id } = node;
-  const { arn, service } = AWS_TYPES[type]!;
+  const { arn, service } = AWS_TYPES[type] ?? {};
   const value = arn && output[arn];
   const place = parseArn(value, service, isGlobal(type));
   if (type !== "aws/sqs/Queue") return place;

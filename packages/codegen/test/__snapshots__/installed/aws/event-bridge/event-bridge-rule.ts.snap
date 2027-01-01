@@ -56,7 +56,7 @@ export type EventBridgeRuleSchema = {
 //   package yet.
 // TODO: depend on aws/iam/role, which has no resource in the package yet.
 const eventBridgeRule = resource<EventBridgeRuleSchema>({
-  type: "aws/eventbridge/EventBridgeRule",
+  type: "aws/eventBridge/EventBridgeRule",
   provider: "@notation/aws/resources",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",

@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/codedeploy/deployment-config",
+  "level": "untested",
+  "deletes": false
+}

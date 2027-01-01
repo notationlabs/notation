@@ -201,6 +201,24 @@ Deploy the API, Lambda, IAM execution role, and CloudWatch log group to your def
 
 Notation compiles runtime modules separately from infrastructure declarations (see [Modules](../../core/modules.md)).
 
+## Optional services
+
+Each AWS service needs its own AWS SDK client. `@notation/aws` installs the clients of the main services, whose classes are in `@notation/aws/resources`. The other services are optional, so you install a package for each one that you use. The package has the name of the service, such as `@notation/blueprints-aws-codedeploy` for [CodeDeploy](./codedeploy.md):
+
+```sh [Terminal]
+@pm.add("@notation/blueprints-aws-codedeploy")
+```
+
+Then import the classes from the path of the service:
+
+```ts [infra/release.ts]
+import { CodeDeployDeploymentConfig } from "@notation/aws/resources/codedeploy";
+```
+
+Without the package, the import fails and names the package and the version to install. The page of each optional service names its package and its path.
+
+**Keep the package installed until deploy has deleted the resources of the service.** When you remove a resource from your code, the next deploy still needs the package to delete it. If the package is missing, deploy prints a warning and leaves the resource in AWS. Install the package again and deploy to delete it.
+
 ## Extending constructs
 
 High-level constructs return resource groups whose underlying resources accept `.contribute()` overrides when you need to attach environment variables, IAM statements, or SDK fields:
@@ -241,7 +259,8 @@ orderProcessor.policy.contribute({
 | `@notation/aws/api-gateway` | [API Gateway](./api-gateway.md) APIs, routers, and JWT authorizers |
 | `@notation/aws/sqs` | [AWS SQS](./sqs.md) queues and dead-letter configuration |
 | `@notation/aws/event-bridge` | [Amazon EventBridge](./event-bridge.md) buses, rules, and schedules |
-| `@notation/aws/resources` | Low-level AWS SDK resource classes across all services |
+| `@notation/aws/resources` | Low-level AWS SDK resource classes of the main services |
+| `@notation/aws/resources/<service>` | Resource classes of an [optional service](#optional-services) |
 
 ### Lambda resources
 
