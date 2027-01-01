@@ -1,0 +1,17 @@
+{
+  "blueprint": "cloudflare/gateway/proxy-endpoint",
+  "level": "untested",
+  "blood": true,
+  "deletes": "proxy subdomain",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A proxy endpoint can't move to another account. Replacing it would delete its subdomain. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "kind": {
+      "required": true
+    },
+    "ips": {
+      "required": true
+    }
+  }
+}

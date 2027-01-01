@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/devices/managed-network",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "newKeyEvidence": "Cloudflare's API reference says that the create call \"Creates a new device managed network\", and that names are unique in the account (S34 and S38 of blueprint 1.0.0). It documents no call that returns an existing network instead.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A managed network can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

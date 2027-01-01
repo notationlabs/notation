@@ -36,6 +36,8 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
+| Zero Trust: Write | [Devices](./devices.md) and [Gateway](./gateway.md) |
+| Cloudflare One Networks: Write | The subnets of [Devices](./devices.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
 | Containers: Edit | Container images, applications, and registries |
 
@@ -226,7 +228,9 @@ High-level declarations in `notation.cloudflare` emit these resource types:
 | Artifacts | `ArtifactsNamespace`, `ArtifactsRepository` |
 | Containers | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | [D1](./d1.md) | `D1Database`, `D1DatabaseTags` |
+| [Devices](./devices.md) | `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesTunnelHostname`, `DevicesWarpSubnet` |
 | DNS | `DNSRecord` |
+| [Gateway](./gateway.md) | `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
 | KV | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | [Lists](./lists.md) | `RulesList` |
 | [Queues](./queues.md) | `Queue`, `QueueConsumer`, `QueueTags` |

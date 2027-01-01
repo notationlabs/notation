@@ -364,6 +364,7 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            { label: "Devices", slug: "providers/cloudflare/devices" },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
               label: "Infrastructure Targets",

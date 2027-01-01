@@ -3,6 +3,7 @@ export * as aiGateway from "./ai-gateway";
 export * as artifacts from "./artifacts";
 export * as containers from "./containers";
 export * as d1 from "./d1";
+export * as devices from "./devices";
 export * as dns from "./dns";
 export * as flagship from "./flagship";
 export * as gateway from "./gateway";

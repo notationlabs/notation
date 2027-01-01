@@ -8,6 +8,10 @@ Declare the policies and datasets of a Cloudflare AI Gateway with `ai_gateway_po
 
 Declare a Cloudflare list of IP addresses, redirects, hostnames or ASNs with `rules_list` of `notation.cloudflare`. See [Lists](docs/providers/cloudflare/lists.md).
 
+Declare the settings of devices that run the Cloudflare One Client with `devices_deployment_group`, `devices_ip_profile`, `devices_managed_network`, `devices_tunnel_hostname` and `devices_warp_subnet` of `notation.cloudflare`. These resources are untested. See [Devices](docs/providers/cloudflare/devices.md).
+
+Declare the traffic profiles, proxy endpoints and PAC files of Cloudflare Gateway with `gateway_traffic_profile`, `gateway_proxy_endpoint` and `gateway_pac_file` of `notation.cloudflare`. These resources are untested. See [Gateway](docs/providers/cloudflare/gateway.md).
+
 `notation` now depends on `regex` and `blueprints`. Run `blood pkg lock` after you upgrade, and commit `package.lock`.
 
 ## v0.42.0

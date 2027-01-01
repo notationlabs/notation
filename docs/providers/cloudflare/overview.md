@@ -253,9 +253,10 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `artifacts` | `ArtifactsNamespace`, `ArtifactsRepository` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
 | `d1` | `D1Database`, `D1DatabaseTags` |
+| `devices` | `DevicesDeploymentGroup`, `DevicesIpProfile`, `DevicesManagedNetwork`, `DevicesPostureRule`, `DevicesTunnelHostname`, `DevicesWarpSubnet` |
 | `dns` | `DNSRecord` |
 | `flagship` | `FlagshipApp`, `FlagshipFlag` |
-| `gateway` | `GatewayList` |
+| `gateway` | `GatewayList`, `GatewayPacFile`, `GatewayProxyEndpoint`, `GatewayTrafficProfile` |
 | `infrastructureTargets` | `InfrastructureTarget` |
 | `kv` | `KVNamespace`, `KVValue`, `KVJsonValue` |
 | `lists` | `RulesList` |
