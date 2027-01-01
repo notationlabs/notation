@@ -427,3 +427,86 @@ it("refuses bytes unless the decisions say that they are text", () => {
   expect(code).toContain("utf8Bytes(params.Name)");
   expect(code).not.toContain("TODO");
 });
+
+it("finds an AWS resource by its key in the pages of a list", () => {
+  const b = structuredClone(scheduleGroup);
+  const read = b.operations.find((op) => op.name === "read")!;
+  read.steps[0]!.oneOfCalls = ["ListScheduleGroups"];
+  const list = b.calls.find((call) => call.name === "ListScheduleGroups")!;
+  const spec = { ...groupSpec, omitRequests: ["ClientToken", "NamePrefix"] };
+
+  // A request can have the key as the only entry of a list.
+  list.sends.push({ path: "Names[]", field: "Name" });
+  const { code } = generate(b, spec);
+  expect(code).toContain("Names: [key.Name]");
+  expect(code).toContain("NextToken: token");
+  expect(code).toContain("next: page.NextToken");
+  expect(code).toContain("(entry) => [entry.Name], [key.Name]");
+  // An empty list is no error, so the create has to look at the result.
+  expect(code).toContain("const existing = await readOutput(params)");
+
+  const { returns } = list;
+  list.returns = returns.filter((entry) => entry.path !== "NextToken");
+  expect(() => generate(b, spec)).toThrow("every page of ListScheduleGroups");
+  list.returns = returns.filter((entry) => !entry.path.endsWith("].Name"));
+  expect(() => generate(b, spec)).toThrow("entries of the read lack Name");
+});
+
+it("takes an AWS resource in a deleted state for missing", () => {
+  const b = structuredClone(scheduleGroup);
+  const state = b.fields.find((field) => field.name === "State")!;
+  state.values = ["ACTIVE", "DELETED"];
+  expect(() => generate(b, groupSpec)).toThrow("Set deletedStates");
+  const chosen = { ...groupSpec, deletedStates: { State: ["DELETED"] } };
+  const deleted = '["DELETED"].includes(String(output.State))';
+  expect(generate(b, chosen).code).toContain(deleted);
+
+  const remove = b.operations.find((op) => op.name === "delete")!;
+  remove.steps[0]!.poll = {
+    call: "GetScheduleGroup",
+    field: "State",
+    succeedsWhen: ["DELETED"],
+  };
+  expect(generate(b, groupSpec).code).toContain(deleted);
+});
+
+it("sends a new idempotency token if an AWS call requires one", () => {
+  const b = structuredClone(scheduleGroup);
+  const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
+  const token = create.sends.find((entry) => entry.path === "ClientToken")!;
+  Object.assign(token, { required: true });
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain("ClientToken: randomUUID()");
+  expect(code.match(/randomUUID\(\)/g)).toHaveLength(1);
+});
+
+it("leaves out of a read what only AWS sets inside an input", () => {
+  const b = structuredClone(scheduleGroup);
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const { requiredBy: _, createOnly: __, ...member } = structuredClone(name);
+  b.fields.push({
+    ...member,
+    name: "Window",
+    type: "object",
+    updatedBy: ["UpdateGroup"],
+    requiredBy: [{ call: "CreateScheduleGroup" }],
+    fields: [
+      { ...member, name: "Hour" },
+      { ...member, name: "NextRun", role: "output" },
+    ],
+  });
+  const send = { path: "Window", field: "Window" };
+  b.calls.find((c) => c.name === "CreateScheduleGroup")!.sends.push(send);
+  b.calls.find((c) => c.name === "GetScheduleGroup")!.returns.push(send);
+  b.calls.push({
+    ...structuredClone(b.calls.find((c) => c.name === "GetScheduleGroup")!),
+    name: "UpdateGroup",
+    sends: [{ path: "Name", field: "Name" }, send],
+  });
+  b.operations
+    .find((op) => op.name === "update")!
+    .steps.push({ oneOfCalls: ["UpdateGroup"] });
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain('withoutOutputs(output.Window, ["NextRun"])');
+  expect(code).not.toContain("NextRun:");
+});

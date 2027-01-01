@@ -9,6 +9,7 @@ import {
   type CallRef,
   type Field,
 } from "./blueprint.ts";
+import { kebab } from "./code.ts";
 import type { Decisions } from "./decisions.ts";
 
 /**
@@ -57,10 +58,26 @@ export type TagPlan = {
 const TAGS = /^\w*tags?(list|set)?$/i;
 const KEYS = /^(\w*tag)?keys?(list)?$/i;
 
-// What a call about tags can take besides the tags and the resource. Each has
-// no effect when a request leaves it out.
-const OPTIONAL =
-  /^(max\w*|limit|pagesize|nexttoken|marker|nextmarker|dryrun|filters|locale|acceptlanguage)$/i;
+// What a read can take besides the resource. Each has no effect on which
+// resource the read finds when a request leaves it out.
+const READ_OPTIONS =
+  /^(max(results|records|items)|limit|pagesize|nexttoken|marker|nextmarker|dryrun|filters|locale|acceptlanguage)$/i;
+
+/**
+ * True if a read of the whole resource can leave out the path, such as the size
+ * of a page.
+ */
+export function isReadOption(call: Call, path: string): boolean {
+  const root = path.split(/[.[]/)[0]!;
+  return (
+    (READ_OPTIONS.test(root) || root === pageOf(call)?.sent) &&
+    !call.sends.some(
+      (entry) =>
+        entry.path === root &&
+        (isMapped(entry) || ("required" in entry && entry.required)),
+    )
+  );
+}
 
 /** True if the field holds tags, as a map or as a list of keys and values. */
 export function tagShape(field: Field): TagShape | undefined {
@@ -120,6 +137,16 @@ export function tagPlan(
     if (!source || sources.includes(source)) continue;
     // Each service has its own client, and the module has only one.
     if (source.service === blueprint.service) sources.push(source);
+  }
+
+  // Some resources don't link to the calls that tag every resource of the
+  // service. Their target still has to be certain, as `targetField` checks.
+  if (sources.length === 1) {
+    for (const source of related.values()) {
+      if (source !== blueprint && /\/([\w-]+-)?tags?$/.test(source.id)) {
+        sources.push(source);
+      }
+    }
   }
 
   const find = <T>(
@@ -197,7 +224,7 @@ export function tagPlan(
       `can be changed by ${tag.call.name}, but the blueprint doesn't say which field it takes. Set tags.resource to the field with the ${tag.target} of the resource`,
     );
   }
-  const create = createTags(field, calls.create, spec);
+  const create = createTags(blueprint, field, calls.create, spec);
   if (!create) {
     return fail(
       calls.create.sends.some((entry) =>
@@ -221,6 +248,7 @@ export function tagPlan(
 }
 
 function createTags(
+  blueprint: Blueprint,
   field: Field,
   create: Call,
   spec: Decisions,
@@ -235,11 +263,14 @@ function createTags(
       ? undefined
       : { path, shape };
   }
-  const byType = create.sends.some(
+  const byType = create.sends.find(
     (entry) => entry.path === "TagSpecifications[].ResourceType",
   );
-  const resourceType = (spec.tags || undefined)?.resourceType;
-  return byType && resourceType
+  if (!byType) return undefined;
+  const types: readonly string[] = ("values" in byType && byType.values) || [];
+  const resourceType =
+    (spec.tags || undefined)?.resourceType ?? kebab(blueprint.name);
+  return types.includes(resourceType)
     ? { path: "TagSpecifications", shape, resourceType }
     : undefined;
 }
@@ -323,7 +354,7 @@ function targetOf(
     const required = isMapped(entry)
       ? isRequiredBy(index.get(entry.field), call.name)
       : "required" in entry && entry.required;
-    if (OPTIONAL.test(root) && !(required && entry.path === root)) continue;
+    if (READ_OPTIONS.test(root) && !(required && entry.path === root)) continue;
     targets.add(entry.path.replace(/\[\]$/, "[0]"));
   }
   // `Resources` and `Resources[0]` are the same list.
@@ -353,9 +384,7 @@ export function pageOf(
         /^nextToken$/i.test(entry.path) && returns.includes(entry.path),
     )?.path;
   if (sent === undefined) {
-    return returns.some((path) =>
-      /(^|\.)\w*(next\w*|marker|token)$/i.test(path),
-    )
+    return returns.some((path) => /^(next\w*|\w*marker|\w*token)$/i.test(path))
       ? null
       : undefined;
   }
