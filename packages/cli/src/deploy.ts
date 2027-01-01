@@ -104,7 +104,7 @@ export async function deploy(
           again,
           verbose: opts.verbose,
         },
-        ({ emit, executionId, signal }) =>
+        ({ emit, executionId, signal, answer }) =>
           withDeployCommands(deployment, opts, async () => {
             if (state === false) {
               await deployStatelessApp({ deployment: app, emit });
@@ -115,6 +115,7 @@ export async function deploy(
                 deployment: app,
                 runtime: store?.runtime,
                 emit,
+                answer,
                 executionId,
                 signal,
                 driftDetection: opts.driftDetection,

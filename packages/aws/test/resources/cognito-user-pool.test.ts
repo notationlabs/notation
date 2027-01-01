@@ -81,6 +81,45 @@ describe("CognitoUserPool", () => {
     ]);
   });
 
+  it("keeps live members of an object until config changes that object", async () => {
+    const PasswordPolicy = { MinimumLength: 12, RequireSymbols: false };
+    const SignInPolicy = { AllowedFirstAuthFactors: ["PASSWORD", "WEB_AUTHN"] };
+    livePool({
+      Policies: {
+        PasswordPolicy: { ...PasswordPolicy, TemporaryPasswordValidityDays: 7 },
+        SignInPolicy,
+      },
+      LambdaConfig: { PostConfirmation: Arn, PreSignUp: "outside" },
+      AccountRecoverySetting: {
+        RecoveryMechanisms: [{ Priority: 1, Name: "verified_email" }],
+      },
+    });
+    const put = answer("updateUserPool");
+    const params = {
+      PoolName: "renamed",
+      Policies: { PasswordPolicy },
+      LambdaConfig: { PostConfirmation: Arn },
+    };
+    await update({ PoolName: "renamed" }, params);
+    expect(put.mock.calls[0]![0]).toMatchObject({
+      PoolName: "renamed",
+      Policies: {
+        PasswordPolicy: { ...PasswordPolicy, TemporaryPasswordValidityDays: 7 },
+        SignInPolicy,
+      },
+      LambdaConfig: { PostConfirmation: Arn, PreSignUp: "outside" },
+    });
+
+    const LambdaConfig = { PostAuthentication: Arn };
+    await update({ LambdaConfig }, { ...params, LambdaConfig });
+    expect(put.mock.calls[1]![0]).toEqual(
+      expect.objectContaining({
+        Policies: expect.objectContaining({ SignInPolicy }),
+        LambdaConfig,
+      }),
+    );
+  });
+
   it("adds only the attributes that the pool lacks, 25 in a call", async () => {
     livePool({
       SchemaAttributes: [{ Name: "email" }, { Name: "custom:team" }],

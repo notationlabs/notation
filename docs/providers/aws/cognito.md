@@ -76,11 +76,13 @@ Deploy leaves a setting alone if your code never set it. For example, you can ch
 
 `Tags` are different. Deploy removes each tag that isn't in your code, except the `aws:` tags that AWS adds.
 
-For an object such as `LambdaConfig`, deploy compares only the members in your code. It doesn't notice a trigger that someone added outside it, and **the next change to `LambdaConfig` removes that trigger**. Put all members that you need in your code.
+For an object such as `LambdaConfig`, deploy compares only the members in your code. If someone adds another trigger outside it, the plan doesn't show that trigger, and deploy keeps it while it changes other settings. **When deploy changes or repairs `LambdaConfig` itself, it removes that trigger.** The same applies to `Policies`, where a change to `PasswordPolicy` removes a `SignInPolicy` that isn't in your code. Put all members that you need in your code.
 
 ### Multi-factor authentication
 
 `MfaConfiguration` is `"OFF"`, `"ON"` or `"OPTIONAL"`. **Notation can't turn on authenticator apps, codes by email or passkeys**, because Cognito sets them with a separate call. Turn them on in the Cognito console and leave `MfaConfiguration` out of your code, so that deploy keeps the setting from the console.
+
+If users can start a sign-in with a passkey or a code, also set `Policies.SignInPolicy.AllowedFirstAuthFactors` in your code. Otherwise a later change to `PasswordPolicy` removes it.
 
 ### User pool reference
 
@@ -190,7 +192,9 @@ export const orders = new CognitoResourceServer("orders", {
 });
 ```
 
-An app client asks for the scope as `https://orders.shop.example/read`. If you remove a scope or the resource server, apps can't get new tokens with that scope.
+An app client asks for the scope as `https://orders.shop.example/read`. Cognito refuses a client with a scope that doesn't exist yet, so add `dependencies: { orders }` next to the client's `config`. Deploy then creates the resource server first.
+
+If you remove a scope or the resource server, apps can't get new tokens with that scope.
 
 Deploy changes `Name` and `Scopes` in place, and replaces the resource server for a new `Identifier` or `UserPoolId`. `Scopes` holds all the scopes, up to 100, so deploy removes one that someone else added.
 

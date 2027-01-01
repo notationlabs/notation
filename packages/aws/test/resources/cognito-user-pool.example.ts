@@ -33,18 +33,12 @@ export function example(prefix: string) {
     Schema: [team],
     Tags: { run: prefix, stage: "one" },
   } satisfies Config;
-  // Leaves out a setting and a tag, and adds an attribute.
+  // Leaves out a setting and a tag, and adds an attribute. The policies stay
+  // the same, so the update sends them with the members that Cognito added.
   const { AdminCreateUserConfig: _, ...kept } = config;
   const changed = {
     ...kept,
     PoolName: `${prefix}-renamed`,
-    Policies: {
-      PasswordPolicy: {
-        ...config.Policies.PasswordPolicy,
-        MinimumLength: 16,
-        RequireSymbols: true,
-      },
-    },
     Schema: [{ Name: "seats", AttributeDataType: "Number" as const }, team],
     Tags: { run: prefix },
   } satisfies Config;

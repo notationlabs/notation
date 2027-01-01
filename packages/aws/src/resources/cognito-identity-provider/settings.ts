@@ -2,8 +2,10 @@ import { isPlainObject, sameValue } from "@notation/resource";
 
 /**
  * Returns the settings to send with an update that resets each setting that it
- * leaves out. A setting that config doesn't set keeps its live value, unless
- * the patch says that config no longer sets it.
+ * leaves out. A setting that isn't in the patch keeps its live value, with the
+ * members of an object that config doesn't set. A setting in the patch is sent
+ * as config has it, because a member that is missing there can be one that
+ * config no longer sets.
  */
 export function settingsToSend<Settings extends object>(
   names: readonly (keyof Settings)[],
@@ -13,10 +15,22 @@ export function settingsToSend<Settings extends object>(
 ): Partial<Settings> {
   const settings: Partial<Settings> = {};
   for (const name of names) {
-    const value = params[name] ?? (name in patch ? undefined : live[name]);
+    const value =
+      name in patch ? params[name] : withLiveMembers(params[name], live[name]);
     if (value !== undefined && value !== null) settings[name] = value;
   }
   return settings;
+}
+
+/** Adds the live members that config doesn't set to the value of config. */
+function withLiveMembers<Value>(sent: Value, live: Value): Value {
+  if (sent === undefined || sent === null) return live;
+  if (!isPlainObject(sent) || !isPlainObject(live)) return sent;
+  const members: Record<string, unknown> = { ...live };
+  for (const [name, value] of Object.entries(sent)) {
+    members[name] = withLiveMembers(value, members[name]);
+  }
+  return members as Value;
 }
 
 /** Returns the live values of the settings that config sets. */

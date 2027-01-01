@@ -83,6 +83,7 @@ export async function runHoldingDeployment(
           lease,
           registry,
           emit,
+          answer: opts.answer,
           reporter: opts.reporter,
           accounts: opts.accounts,
         });
