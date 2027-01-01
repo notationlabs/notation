@@ -99,6 +99,12 @@ aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Cr
 aws/dynamodb/table update: UpdateTable leaves out GlobalTableWitnessUpdates[].Delete.RegionName, which no field maps, though UpdateTable requires it
 aws/dynamodb/table update: UpdateTable leaves out MultiRegionConsistency, since the create doesn't send MultiRegionConsistency
 aws/dynamodb/table update: UpdateTable leaves out DisassociationProtectionEnabled, since the create doesn't send DisassociationProtectionEnabled
+aws/ecr/repository-policy create: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
+aws/ecr/repository-policy update: SetRepositoryPolicy leaves out force, which no field maps. If the policy you are attempting to set on a repository policy would prevent you from setting another policy in the future, you must force the SetRepositoryPolicy operation.
+aws/ecr/repository read: DescribeRepositories leaves out repositoryNames, which no field maps. A list of repositories to describe.
+aws/ecr/repository read: DescribeRepositories leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeRepositories request where maxResults was used and the results exceeded the value of that parameter.
+aws/ecr/repository read: DescribeRepositories leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositories in paginated output.
+aws/ecr/repository delete: DeleteRepository leaves out force, which no field maps. If true, deleting the repository force deletes the contents of the repository.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
