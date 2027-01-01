@@ -7,6 +7,7 @@ const decisions = module.replace(".ts", ".resource.json");
 const example = "packages/cloudflare/test/resources/widget.example.ts";
 const live = "packages/cloudflare/test/resources/widget.e2e.test.ts";
 const unit = "packages/cloudflare/test/resources/widget.test.ts";
+const resource = 'resource({ type: "cloudflare/widgets/Widget" })';
 const unrelated = "packages/cloudflare/test/resources/other.e2e.test.ts";
 const citation =
   " * Follows the blueprint `cloudflare/widgets/widget` at version 1.2.3.";
@@ -29,14 +30,25 @@ function select(files, paths = Object.keys(files), added = paths) {
 }
 
 test("standard is the default and another live file cannot cover a new resource", () => {
-  const checks = select({ [module]: "resource", [live]: "example" });
+  const checks = select({ [module]: resource, [live]: "example" });
   assert.deepEqual(checks.failures, []);
   assert.deepEqual([...checks.lifecycle], [live]);
   assert.equal(
-    select({ [module]: "resource", [unrelated]: "test" }).failures.length,
+    select({ [module]: resource, [unrelated]: "test" }).failures.length,
     1,
   );
   assert.deepEqual(select({ [example]: "new example" }).files, [live]);
+});
+
+test("a new helper needs no live test, but a resource that its service exports does", () => {
+  const index = module.replace("widget.ts", "index.ts");
+  const files = { [module]: "export const parse = 1;", [index]: "" };
+  assert.deepEqual(select(files).failures, []);
+  files[index] = 'export * from "./widget";';
+  assert.equal(select(files).failures.length, 1);
+  files[index] = "";
+  files[module] = resource;
+  assert.equal(select(files).failures.length, 1);
 });
 
 test("core needs a unit test, even when only the decisions changed", () => {

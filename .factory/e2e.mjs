@@ -1,5 +1,7 @@
 // Runs the end-to-end tests that a job's changes add or edit, and those of the resources that they change. Prints the
 // result of each test as JSON for Factory. Exits with 1 unless all of them passed.
+//
+// With `--check`, only looks for missing files and notices, and runs no test. It includes changes that aren't committed.
 import { selectChecks, liveResults, excludedTags } from "./checks.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdtempSync, readFileSync } from "node:fs";
@@ -16,6 +18,8 @@ process.env.AWS_CONFIG_FILE = fileURLToPath(
 process.env.AWS_REGION = "eu-west-2";
 process.env.NOTATION_E2E_CLOUDFLARE_ZONE_NAME = "notation.run";
 
+const checkOnly = process.argv.includes("--check");
+
 const report = (tests) => {
   console.log(JSON.stringify(tests));
   process.exit(tests.every(({ status }) => status === "passed") ? 0 : 1);
@@ -25,24 +29,26 @@ const report = (tests) => {
 const run = (command, args) =>
   spawnSync(command, args, { stdio: ["ignore", 2, 2] }).status === 0;
 
+/** Runs git and returns the lines of its output. */
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8" }).split("\n").filter(Boolean);
+
 /** Lists the files that differ from the base, by the kind of change that git's `--diff-filter` selects. */
-const diff = (filter, ...folders) =>
-  execFileSync(
-    "git",
-    [
-      "diff",
-      "--name-only",
-      "--no-renames",
-      `--diff-filter=${filter}`,
-      process.env.FACTORY_BASE_SHA,
-      "HEAD",
-      "--",
-      ...folders,
-    ],
-    { encoding: "utf8" },
-  )
-    .split("\n")
-    .filter(Boolean);
+const diff = (filter, ...folders) => [
+  ...git(
+    "diff",
+    "--name-only",
+    "--no-renames",
+    `--diff-filter=${filter}`,
+    process.env.FACTORY_BASE_SHA,
+    ...(checkOnly ? [] : ["HEAD"]),
+    "--",
+    ...folders,
+  ),
+  ...(checkOnly
+    ? git("ls-files", "--others", "--exclude-standard", "--", ...folders)
+    : []),
+];
 
 const folders = ["packages/cloudflare", "packages/aws"];
 const checks = selectChecks({
@@ -58,6 +64,7 @@ const checks = selectChecks({
 const { files, failures, lifecycle, typecheck, generated } = checks;
 if (failures.length)
   report(failures.map((name) => ({ name, status: "failed" })));
+if (checkOnly) report([]);
 if (!files.length && !typecheck.size) {
   report([
     {
