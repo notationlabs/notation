@@ -1039,7 +1039,7 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(b, choice)).toThrow(other);
     answer(token);
     b.identity.conflicts = ["A name belongs to one group."] as never;
-    expect(() => choose(b, choice)).toThrow("Create can adopt or change");
+    expect(() => choose(b, choice)).toThrow(/change an existing resource\.$/);
   });
 
   it("requires evidence that a create with an assigned key never returns an existing resource", () => {

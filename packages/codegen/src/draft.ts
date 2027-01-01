@@ -598,14 +598,19 @@ export function generate(
   const outcomes = replayToken
     ? [undefined, undefined]
     : [existing?.sameInput, existing?.differentInput];
+  const disputed = Boolean(
+    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  );
   if (
-    blueprint.identity.conflicts?.length ||
-    existing?.conflicts?.length ||
+    disputed ||
     outcomes.some((answer) => answer === "kept" || answer === "changed")
   ) {
-    const token = create.call.sends.find(
-      ({ path }) => !tokenReplayProblem(blueprint, creation, create.call, path),
-    );
+    const token = disputed
+      ? undefined
+      : create.call.sends.find(
+          ({ path }) =>
+            !tokenReplayProblem(blueprint, creation, create.call, path),
+        );
     unsupported(
       `Create can adopt or change an existing resource${token ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}` : ""}`,
     );
@@ -700,6 +705,11 @@ export function generate(
   }
   if (replayToken && !assigned.length) {
     unsupported("replayToken needs a key that the service assigns");
+  }
+  if (replayToken && !spec.newKeyEvidence) {
+    unsupported(
+      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
+    );
   }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
   const params = generatedParams(
@@ -3392,9 +3402,9 @@ function isToken(entry: Call["sends"][number]): boolean {
 }
 
 /**
- * Returns why `replayToken` can't be `path`. Everything that the blueprint
- * records about a repeated create must be about a token. Otherwise the create
- * might also return an existing resource for another reason, such as its name.
+ * Returns why `replayToken` can't be `path`. Every claim of the blueprint about
+ * a repeated create must mention a token. Otherwise the create might also return
+ * an existing resource for another reason, such as its name.
  */
 function tokenReplayProblem(
   blueprint: Blueprint,
