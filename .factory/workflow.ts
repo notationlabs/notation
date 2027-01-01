@@ -5,6 +5,12 @@ import * as github from "@notation/factory-github/steps";
 // Takes an issue to a merged pull request. Several jobs build, test and review at the same time, and merge in turn.
 
 const builder = { id: "resource-builder" };
+// Cheaper builders. An issue asks for one with a line such as `Builder: sonnet`. Only the first build uses it, so that a
+// change that it got wrong goes to the usual builder.
+const builders: Record<string, typeof builder> = {
+  sonnet: { id: "resource-builder-sonnet" },
+  medium: { id: "resource-builder-medium" },
+};
 const reviewer = { id: "resource-reviewer" };
 // For reviews and live tests, which don't compile Blood.
 const small = { id: "review" };
@@ -35,7 +41,7 @@ export default workflow<{ repo: string; issue: Issue }, string>(async function* 
   let reviewed: string | undefined;
 
   for (let round = 0; round <= MAX_REPAIRS; round++) {
-    const built: Work = yield* lock(step, `build:${round}`, { name: "build", limit: MAX_BUILDS }, () => build(step, `${round}`, work, findings));
+    const built: Work = yield* lock(step, `build:${round}`, { name: "build", limit: MAX_BUILDS }, () => build(step, `${round}`, work, findings, round === 0 ? requested(issue) : builder));
     const { pull } = built;
     work = built;
     // The reviewer has already read the rest of the change.
@@ -68,10 +74,13 @@ export default workflow<{ repo: string; issue: Issue }, string>(async function* 
   throw new Error(`The change was not ready after ${MAX_REPAIRS} repairs.\n${findings}`);
 });
 
+/** The builder that the issue asks for. */
+const requested = ({ body }: Issue) => builders[/^Builder: (\w+)\s*$/m.exec(body ?? "")?.[1] ?? ""] ?? builder;
+
 /** Builds the change, or repairs it, on the latest default branch. */
-async function* build(step: StepRunner, key: string, work: Work | undefined, findings: string | undefined): AsyncGenerator<any, Work> {
+async function* build(step: StepRunner, key: string, work: Work | undefined, findings: string | undefined, agent = builder): AsyncGenerator<any, Work> {
   const base = yield* step.call(`main:${key}`, github.base());
-  const change = yield* step.call(`edit:${key}`, edit(builder, {
+  const change = yield* step.call(`edit:${key}`, edit(agent, {
     at: work?.pull ?? base, base, secrets, context: { findings, notes: work?.notes }, notes: work?.notes ? `${NOTES}\n${KEEP_NOTES}` : NOTES,
   }));
   const pull = yield* step.call(`publish:${key}`, github.publish(change));

@@ -32,7 +32,12 @@ import {
   pascal,
   wrap,
 } from "./code.ts";
-import { awsBlueprints, awsClientName, serviceNames } from "./services.ts";
+import {
+  awsBlueprints,
+  awsClientClass,
+  awsClientName,
+  serviceNames,
+} from "./services.ts";
 import {
   isReadOption,
   pageOf,
@@ -1552,7 +1557,7 @@ function clientWriter(
   }
 
   const serviceModule = layout.serviceModule(paths.service);
-  const className = blueprint.service.replace(/\s+/g, "");
+  const className = awsClientClass(blueprint);
   const { name: clientName, local } = layout.client(paths.service, className);
   const expression = local ?? clientName;
   const name = (call: Call) => call.clientFunction ?? lowerFirst(call.name);
