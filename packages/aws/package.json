@@ -2,6 +2,11 @@
   "type": "module",
   "name": "@notation/aws",
   "version": "0.43.1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/notationlabs/notation.git",
+    "directory": "packages/aws"
+  },
   "sideEffects": false,
   "exports": {
     "./lambda": {
