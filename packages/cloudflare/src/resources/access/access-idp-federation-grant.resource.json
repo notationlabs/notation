@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/access/idp-federation-grant",
+  "level": "untested",
+  "blood": true,
+  "deletes": "sharing of the identity provider",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A grant can't move to another account. Replacing it would remove the identity provider from the recipient accounts. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "idp_id": {
+      "external": true
+    }
+  },
+  "rejectReplacement": "Replacing this grant would remove the identity provider from the recipient accounts, and their policies that name it would stop matching."
+}

@@ -1,0 +1,33 @@
+{
+  "blueprint": "cloudflare/accounts/oauth-client",
+  "name": "AccountOauthClient",
+  "level": "untested",
+  "blood": true,
+  "deletes": "client ID and secrets",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An OAuth client can't move to another account. Replacing it would delete its ID and secrets. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "allowed_cors_origins": {
+      "clear": []
+    },
+    "optional_scopes": {
+      "clear": []
+    },
+    "post_logout_redirect_uris": {
+      "clear": []
+    },
+    "client_uri": {
+      "required": true
+    },
+    "logo_uri": {
+      "required": true
+    },
+    "policy_uri": {
+      "required": true
+    },
+    "tos_uri": {
+      "required": true
+    }
+  }
+}
