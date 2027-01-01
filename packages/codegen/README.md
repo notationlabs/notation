@@ -49,6 +49,28 @@ An AWS field can hold bytes, such as a certificate. Set `text: true` if its valu
 
 Use `writeOnly: true` for an input the read omits. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
 
+## Add a provider
+
+AWS and Cloudflare have code of their own in the generator. All other providers share the same path, which needs a Blueprints package named `@notation/blueprints-<id>`. From the repository root, run
+
+```sh
+pnpm exec pok provider add github
+```
+
+The command writes `packages/github` with a client for each service, the helpers of the live tests, and an overview page. It also registers the package for releases. Use `--blueprints file:<tarball>` to try a Blueprints package that isn't on npm. Run the command again after an update of the Blueprints package, to add the clients of new services. It doesn't change files that exist.
+
+Before you release the package, do these by hand:
+
+- Describe the token and its permissions in `docs/providers/<id>/overview.md`.
+- Export `providerCredentials` and `checkCredentials` from `src/resources/index.ts`, as [Cloudflare](../cloudflare/src/resources/credentials.ts) does, if the API can say who the token belongs to. Deploy then shows the account before it changes anything.
+- Add `NOTATION_E2E_<ID>_ACCOUNT` and the token to the environment of the live tests. Examples import `account` from `test/e2e.ts` and use it as the owner of what they create. The tests are skipped without this variable, so a token in the shell alone never changes an account.
+
+The generator reads these facts from the blueprints of such a provider:
+
+- The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
+- Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
+- A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
+
 ## Included and optional AWS services
 
 The `package.json` of `@notation/aws` decides whether a service is included or [optional](../../docs/providers/aws/overview.md#optional-services), and the decisions don't repeat it. For an optional service, codegen uses the client in `src/resources/<service>/client.ts`, sets `provider` to `@notation/aws/resources/<service>`, and loads the values of the blueprint package with `optionalPackage`. Add a new service with `pok aws add <service>` before you generate its resources.
