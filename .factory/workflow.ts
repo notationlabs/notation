@@ -9,7 +9,7 @@ const reviewer = { id: "resource-reviewer" };
 // For reviews and live tests, which don't compile Blood.
 const small = { id: "review" };
 
-const MAX_BUILDS = 4;
+const MAX_BUILDS = 8;
 const MAX_REPAIRS = 3;
 const MAX_UPDATES = 10;
 const CHECKS = ["integration-tests", "blood-tests (engine)"];
