@@ -49,6 +49,13 @@ it("reads every page, without the tags that only AWS can set", async () => {
   expect(tagsOfMap({ "aws:stack": "1", a: "1" })).toEqual({ a: "1" });
 });
 
+it("stops if the pages of the tags repeat", async () => {
+  const next: Record<string, string> = { "": "a", a: "b", b: "a" };
+  await expect(
+    allTags(async (token = "") => ({ tags: {}, next: next[token] })),
+  ).rejects.toThrow("same page");
+});
+
 it("leaves empty tags out of a create", () => {
   expect(tagList({}, "Key", "Value")).toBeUndefined();
   expect(tagMap({})).toBeUndefined();

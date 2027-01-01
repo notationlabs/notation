@@ -879,6 +879,11 @@ function generatedParams(
     if (unchanged) {
       unsupported(`${changes[0]!.call.name} does not change ${unchanged}`);
     }
+    if (immutable && field === tagsField(blueprint) && !field.createOnly) {
+      unsupported(
+        `The blueprint has no call that changes ${path}, so a changed tag would replace the resource. Set tags to false to leave them out`,
+      );
+    }
     const partial =
       changes[0] && changesPart(index, path, create.call, changes[0].call);
     if (partial) unsupported(partial);
@@ -938,12 +943,25 @@ function changesPart(
   const onCreate = pathsIn(create);
   const part = pathsIn(update).find(
     (name) =>
-      /^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
+      (/^(add|append|remove|delete|associate|disassociate|attach|detach)([A-Z]|$)/.test(
         name[0]!.toLowerCase() + name.slice(1),
-      ) && !onCreate.includes(name),
+      ) ||
+        // Such as `UserIdsToAdd` and `UserIdsToRemove`.
+        /To(Be)?(Add|Append|Remove|Delete|Associate|Disassociate|Attach|Detach|Update)(e?d)?$/.test(
+          name,
+        )) &&
+      !onCreate.includes(name),
   );
   if (part) {
     return `${update.name} changes only a part of ${path}, with ${part}`;
+  }
+  const kept = [path, ...index.paths()].find(
+    (member) =>
+      (member === path || index.ancestors(member).includes(path)) &&
+      index.get(member).onOmittedEntries?.entries === "kept",
+  );
+  if (kept) {
+    return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
   return /^(Batch)?(Remove|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
     update.name,
@@ -2102,13 +2120,19 @@ type Waits = {
   delete?: { failed?: StateWait };
 };
 
+/** Returns the words of a state's name in lower case. */
+function stateWords(state: string): string[] {
+  return state
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+}
+
 // The name of a state that the service leaves by itself. A state such as
 // `PENDING_ACCEPTANCE` can last until another resource or a person acts.
 function isChanging(state: string): boolean {
-  const words = state
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z]+/);
+  const words = stateWords(state);
   return (
     words.some((word) =>
       /ing$|^(pending|progress|queued|requested|submitted|initiated)$/.test(
@@ -2116,10 +2140,25 @@ function isChanging(state: string): boolean {
       ),
     ) &&
     !words.some((word) =>
-      /^(running|warning|existing|streaming|routing|billing|accept\w*|valid\w*|verif\w*|confirm\w*|approv\w*|review\w*|auth\w*|attach\w*|associat\w*|user|customer|action|payment|fail\w*|error|complete\w*|success\w*|unsuccessful|not)$/.test(
+      /^(running|warning|existing|streaming|routing|billing|a?waiting|accept\w*|valid(?!ating$)\w*|verif\w*|confirm\w*|approv\w*|review\w*|auth\w*|attach(?!ing$)\w*|associat(?!ing$)\w*|user|customer|action|payment|fail(?!ing$)\w*|error|complete\w*|success\w*|unsuccessful|not)$/.test(
         word,
       ),
     )
+  );
+}
+
+// The name of a state that says that the create or the update failed. Some
+// blueprints list such a value without saying that it is a failure. Another
+// operation can leave a state such as `RESTORE_FAILED`.
+function isFailureOf(lifecycle: Lifecycle, state: string): boolean {
+  const own =
+    lifecycle === "create" ? /^creat(e|ion|ing)$/ : /^(updat(e|ing)|modif\w+)$/;
+  const failure = /^(fail(ed|ure)|error|unsuccessful)$/;
+  const words = stateWords(state);
+  return (
+    (words.some((word) => failure.test(word)) &&
+      words.every((word) => failure.test(word) || own.test(word))) ||
+    /^(invalid|incompatible) |limit exceeded$/.test(words.join(" "))
   );
 }
 
@@ -2148,15 +2187,61 @@ function waitsOf(
   const wait = (
     operation: DraftOperation | undefined,
   ): StateWait | undefined => {
-    const poll = pollOf(operation);
+    if (!operation) return undefined;
+    const { lifecycle } = operation;
+    let poll = pollOf(operation);
     if (chosen) {
-      const [[field, changing] = []] = chosen;
-      if (!operation || !field) return undefined;
-      const failed = (poll?.field === field && poll.failsWhen) || [];
-      return { path: memberOf(field)!.path, changing: changing!, failed };
+      const [[field, changing = []] = []] = chosen;
+      if (!field) return undefined;
+      const recorded = poll?.field === field ? poll : undefined;
+      const known = [
+        ...changing,
+        ...(Array.isArray(recorded?.succeedsWhen) ? recorded.succeedsWhen : []),
+      ];
+      const failed = failedStates(
+        lifecycle,
+        index.get(field).values ?? [],
+        recorded?.failsWhen,
+      ).filter((value) => !known.includes(value));
+      return { path: memberOf(field)!.path, changing, failed };
+    }
+    if (!poll && lifecycle === "create") {
+      const member = shape.members.find(
+        (entry) =>
+          !entry.path.includes("[") &&
+          /(state|status)$/i.test(entry.field) &&
+          index.get(entry.field).role === "output" &&
+          index
+            .get(entry.field)
+            .values?.some((value) =>
+              /^(creating|creat(e|ion) in progress)$/.test(
+                stateWords(value).join(" "),
+              ),
+            ),
+      );
+      if (member) {
+        unsupported(
+          `The read can return a resource that the service is still creating. Set waitStates to the values of ${member.field} that mean so, or to {}`,
+        );
+      }
+    }
+    // A blueprint can record the state of an update only for the create.
+    const created = pollOf(operations.create);
+    if (
+      !poll &&
+      lifecycle === "update" &&
+      created &&
+      memberOf(created.field) &&
+      index
+        .get(created.field)
+        .values?.some(
+          (value) => isChanging(value) && /updat|modif/i.test(value),
+        )
+    ) {
+      poll = created;
     }
     if (!poll) return undefined;
-    const { call, field, succeedsWhen: ready, failsWhen: failed = [] } = poll;
+    const { call, field, succeedsWhen: ready } = poll;
     const member = memberOf(field);
     const values = member && index.get(field).values;
     if (
@@ -2165,7 +2250,23 @@ function waitsOf(
       !Array.isArray(ready)
     ) {
       return unsupported(
-        `Cannot tell when ${operation!.call.name} has finished. Set waitStates to the values of a state that mean the resource is still changing, or to {}`,
+        `Cannot tell when ${operation.call.name} has finished. Set waitStates to the values of a state that mean the resource is still changing, or to {}`,
+      );
+    }
+    const failed = failedStates(lifecycle, values, poll.failsWhen).filter(
+      (value) => !ready.includes(value),
+    );
+    // The service leaves such a state by itself, unless it waits for the user,
+    // such as for the upload of a file.
+    const initial = values.find(
+      (value) =>
+        /^(new|initiali[sz]ed|not started)$/.test(
+          stateWords(value).join(" "),
+        ) && ![...ready, ...failed].includes(value),
+    );
+    if (lifecycle === "create" && initial) {
+      unsupported(
+        `Cannot tell whether the service ends the state ${initial} by itself. Set waitStates to the values of ${field} that mean the resource is still changing`,
       );
     }
     return {
@@ -2180,11 +2281,31 @@ function waitsOf(
     };
   };
 
+  function failedStates(
+    lifecycle: Lifecycle,
+    values: string[],
+    recorded: string[] = [],
+  ) {
+    return [
+      ...new Set([
+        ...recorded,
+        ...values.filter((value) => isFailureOf(lifecycle, value)),
+      ]),
+    ];
+  }
+
   const removal = pollOf(operations.delete);
   const state = removal && memberOf(removal.field);
+  // Without any state to check, there is nothing to wait for.
+  const checked = (operation: DraftOperation | undefined) => {
+    const states = wait(operation);
+    return states?.changing.length || states?.failed.length
+      ? states
+      : undefined;
+  };
   const waits: Waits = {
-    create: wait(operations.create),
-    updates: updatesOf(operations).map(wait),
+    create: checked(operations.create),
+    updates: updatesOf(operations).map(checked),
     delete: removal && {
       failed:
         state && removal.failsWhen
@@ -2399,7 +2520,7 @@ function resourceModule(
       mappers: body.mappers,
       makesToken: requests.code.some((code) => code.includes("randomUUID()")),
       leavesOutputs: read.code.includes("withoutOutputs("),
-      waits: ["checkState", "waiting"].filter((name) =>
+      waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
       findsEntry: Boolean(spec) && shape.list !== undefined,
@@ -3577,11 +3698,9 @@ function operationBodies(
               `return await ${tags.list.code};`,
               [
                 `const known = matchError(error, ${client.method(tags.list.call)});`,
-                ...(tags.list.reportsMissing
-                  ? [
-                      `if (known?.kind === "not found") { throw new ResourceNotFoundError("${context.name} was not found", { cause: error }); }`,
-                    ]
-                  : []),
+                // The read has found the resource, so `not found` can come from
+                // a wrong target. Deploy would make the resource again if it
+                // took that for a missing resource.
                 "throw mapToStandardError(error, { known });",
               ],
               "mapToStandardError",
@@ -3614,7 +3733,7 @@ function operationBodies(
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
-    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => {\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
+    `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
       `await ${call(remove, deleteRequest)};`,
       handler(remove, [
         `if (known?.kind === "not found") return;`,
@@ -3628,9 +3747,18 @@ function operationBodies(
         "throw mapToStandardError(error, { known });",
       ]),
       "mapToStandardError",
-    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    },`,
+    )}${waits?.delete ? `\n      throw waiting("the service to delete ${context.name}", context, { deleting: true });` : ""}\n    ${bodyEnd(waits?.delete)},`,
   ];
   return { code, helpers, matchError, mappers };
+
+  // An operation that waits keeps its context when a call has to be repeated.
+  function body(waits: unknown): string {
+    return waits ? "keepContext(context, async () => {" : "{";
+  }
+
+  function bodyEnd(waits: unknown): string {
+    return waits ? "})" : "}";
+  }
 
   function checkState(wait: StateWait): string {
     return `      checkState("${context.name}", output.${wait.path.replace(/\./g, "?.")}, ${JSON.stringify({ changing: wait.changing, failed: wait.failed })}, context);\n`;
@@ -3670,10 +3798,10 @@ ${sent}
       : sent;
     const last = wait ? ", _state, context" : "";
     if (!tags) {
-      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => {\n${main}\n    },`;
+      return `${todoLines(update!.todos, "    ")}    update: async (key, _patch, params${last}) => ${body(wait)}\n${main}\n    ${bodyEnd(wait)},`;
     }
     return [
-      `    update: async (key, patch, params${last}) => {`,
+      `    update: async (key, patch, params${last}) => ${body(wait)}`,
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(main
         ? [
@@ -3683,7 +3811,7 @@ ${sent}
           ]
         : []),
       ...tagUpdate(tags),
-      "    },",
+      `    ${bodyEnd(wait)},`,
     ].join("\n");
   }
 
@@ -3719,7 +3847,7 @@ ${checkState(wait)}        }`
       }`;
     });
     return [
-      `    update: async (key, patch, params${waiting ? ", _state, context" : ""}) => {`,
+      `    update: async (key, patch, params${waiting ? ", _state, context" : ""}) => ${body(waiting)}`,
       ...(client.setup ? [`      ${client.setup}`] : []),
       ...(waiting
         ? [
@@ -3728,7 +3856,7 @@ ${checkState(wait)}        }`
         : []),
       ...steps,
       ...(tags ? tagUpdate(tags) : []),
-      "    },",
+      `    ${bodyEnd(waiting)},`,
     ].join("\n");
   }
 
@@ -3788,7 +3916,7 @@ type TagsCode = {
   needsOutput: boolean;
 
   /** The call that reads the tags of the `target`, if the read doesn't. */
-  list?: { call: Call; code: string; reportsMissing: boolean };
+  list?: { call: Call; code: string };
   tag: string;
   untag: string;
 };
@@ -3825,7 +3953,6 @@ function tagsCode(
     const output = tagsIn(access(tags), plan.list.shape);
     list = {
       call: plan.list.call,
-      reportsMissing: plan.list.reportsMissing,
       code: page
         ? `allTags(async (token) => { const output = await ${request(plan.list, [["token", page.sent]])}; return { tags: ${output}, next: output.${page.returned} }; })`
         : `${request(plan.list)}.then((output) => ${output})`,

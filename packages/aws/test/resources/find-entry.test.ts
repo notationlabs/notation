@@ -29,6 +29,14 @@ it("fails if the list can't show whether the resource exists", async () => {
       ["a"],
     ),
   ).rejects.toThrow("same page");
+  const next: Record<string, string> = { "": "a", a: "b", b: "a" };
+  await expect(
+    findEntry(
+      async (token = "") => ({ entries: [], next: next[token] }),
+      () => [],
+      ["a"],
+    ),
+  ).rejects.toThrow("same page");
 });
 
 it("removes the members that only the service sets", () => {
