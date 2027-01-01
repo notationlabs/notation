@@ -327,8 +327,10 @@ export const deploy = {
             },
             { label: "Containers", slug: "providers/cloudflare/containers" },
             { label: "Workflows", slug: "providers/cloudflare/workflows" },
+            { label: "Pages", slug: "providers/cloudflare/pages" },
             { label: "Flagship", slug: "providers/cloudflare/flagship" },
             { label: "AI Gateway", slug: "providers/cloudflare/ai-gateway" },
+            { label: "AI Search", slug: "providers/cloudflare/ai-search" },
           ],
         },
         {
@@ -345,14 +347,32 @@ export const deploy = {
           ],
         },
         {
+          heading: "Media",
+          icon: "cloud",
+          links: [
+            { label: "Media over QUIC", slug: "providers/cloudflare/moq" },
+            { label: "Realtime", slug: "providers/cloudflare/realtime" },
+            { label: "Stream", slug: "providers/cloudflare/stream" },
+          ],
+        },
+        {
           heading: "Networking",
           icon: "cloud",
           links: [
+            { label: "Addressing", slug: "providers/cloudflare/addressing" },
             {
               label: "Custom Pages",
               slug: "providers/cloudflare/custom-pages",
             },
             { label: "DNS", slug: "providers/cloudflare/dns" },
+            {
+              label: "DNS Firewall",
+              slug: "providers/cloudflare/dns-firewall",
+            },
+            {
+              label: "Email Routing",
+              slug: "providers/cloudflare/email-routing",
+            },
             {
               label: "Load Balancers",
               slug: "providers/cloudflare/load-balancers",
@@ -362,6 +382,14 @@ export const deploy = {
               slug: "providers/cloudflare/magic-transit",
             },
             { label: "Page Rules", slug: "providers/cloudflare/page-rules" },
+            {
+              label: "Secondary DNS",
+              slug: "providers/cloudflare/secondary-dns",
+            },
+            {
+              label: "Smart Shield",
+              slug: "providers/cloudflare/smart-shield",
+            },
             { label: "Tunnels", slug: "providers/cloudflare/tunnels" },
             {
               label: "Waiting Rooms",
@@ -391,6 +419,20 @@ export const deploy = {
               label: "Cloudforce One",
               slug: "providers/cloudflare/cloudforce-one",
             },
+            {
+              label: "Data Localization",
+              slug: "providers/cloudflare/data-localization",
+            },
+            { label: "Data Loss Prevention", slug: "providers/cloudflare/dlp" },
+            { label: "Devices", slug: "providers/cloudflare/devices" },
+            {
+              label: "Digital Experience",
+              slug: "providers/cloudflare/digital-experience",
+            },
+            {
+              label: "Email Security",
+              slug: "providers/cloudflare/email-security",
+            },
             { label: "Firewall", slug: "providers/cloudflare/firewall" },
             { label: "Gateway", slug: "providers/cloudflare/gateway" },
             {
@@ -399,6 +441,7 @@ export const deploy = {
             },
             { label: "Lists", slug: "providers/cloudflare/lists" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
+            { label: "SSL", slug: "providers/cloudflare/ssl" },
             {
               label: "Threat Intelligence",
               slug: "providers/cloudflare/intel",

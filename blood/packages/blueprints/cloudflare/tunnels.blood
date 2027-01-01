@@ -313,6 +313,120 @@ pub fn delete_virtual_network(input: blueprints.cloudflare.tunnels.DeleteVirtual
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.DeleteVirtualNetworkOutput>(answer, false)
 }
 
+/// `POST /accounts/{account_id}/warp_connector`
+pub fn create_warp_connector(input: blueprints.cloudflare.tunnels.CreateWarpConnectorInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.CreateWarpConnectorOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "ha", input.ha)
+    blueprints.runtime.put(mut body, "name", input.name)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/warp_connector",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.CreateWarpConnectorOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/warp_connector/{tunnel_id}`
+pub fn get_warp_connector(input: blueprints.cloudflare.tunnels.GetWarpConnectorInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.GetWarpConnectorOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/warp_connector/{tunnel_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.GetWarpConnectorOutput>(answer, true)
+}
+
+/// `PATCH /accounts/{account_id}/warp_connector/{tunnel_id}`
+pub fn update_warp_connector(input: blueprints.cloudflare.tunnels.UpdateWarpConnectorInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.UpdateWarpConnectorOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "name", input.name)
+    blueprints.runtime.put(mut body, "tunnel_secret", input.tunnel_secret)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PATCH /accounts/{account_id}/warp_connector/{tunnel_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.UpdateWarpConnectorOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/warp_connector/{tunnel_id}`
+pub fn delete_warp_connector(input: blueprints.cloudflare.tunnels.DeleteWarpConnectorInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.DeleteWarpConnectorOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/warp_connector/{tunnel_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.DeleteWarpConnectorOutput>(answer, true)
+}
+
+/// `POST /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames`
+pub fn create_warp_connector_hostname(input: blueprints.cloudflare.tunnels.CreateWarpConnectorHostnameInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.CreateWarpConnectorHostnameOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "canonical", input.canonical)
+    blueprints.runtime.put(mut body, "hostname", input.hostname)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.CreateWarpConnectorHostnameOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}`
+pub fn get_warp_connector_hostname(input: blueprints.cloudflare.tunnels.GetWarpConnectorHostnameInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.GetWarpConnectorHostnameOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+            ("hostname_id", blueprints.runtime.Encode.encode(input.hostname_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.GetWarpConnectorHostnameOutput>(answer, true)
+}
+
+/// `PATCH /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}`
+pub fn update_warp_connector_hostname(input: blueprints.cloudflare.tunnels.UpdateWarpConnectorHostnameInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.UpdateWarpConnectorHostnameOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "canonical", input.canonical)
+    blueprints.runtime.put(mut body, "hostname", input.hostname)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PATCH /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+            ("hostname_id", blueprints.runtime.Encode.encode(input.hostname_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.UpdateWarpConnectorHostnameOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}`
+pub fn delete_warp_connector_hostname(input: blueprints.cloudflare.tunnels.DeleteWarpConnectorHostnameInput) -> blueprints.Reply<blueprints.cloudflare.tunnels.DeleteWarpConnectorHostnameOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/warp_connector/{tunnel_id}/hostnames/{hostname_id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("tunnel_id", blueprints.runtime.Encode.encode(input.tunnel_id)),
+            ("hostname_id", blueprints.runtime.Encode.encode(input.hostname_id)),
+        ],
+    }) { [] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.tunnels.DeleteWarpConnectorHostnameOutput>(answer, true)
+}
+
 @derive(Eq)
 pub enum HostnameRouteMatchType {
     Suffix
@@ -1261,6 +1375,361 @@ impl blueprints.runtime.Decode for DeleteVirtualNetworkOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
             is_default_network: blueprints.runtime.expected<bool>(value, "is_default_network", path, mut unexpected),
             name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+        })
+    }
+}
+
+pub struct CreateWarpConnectorInput {
+    pub account_id: str
+    pub ha: Option<bool> = .None
+    pub name: str
+}
+
+@derive(Eq)
+pub enum WarpConnectorStatus {
+    Inactive
+    Degraded
+    Healthy
+    Down
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn WarpConnectorStatus.text(x: WarpConnectorStatus) -> str {
+    match x {
+        .Inactive => "inactive",
+        .Degraded => "degraded",
+        .Healthy => "healthy",
+        .Down => "down",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn WarpConnectorStatus.of(text: str) -> WarpConnectorStatus {
+    match text {
+        "inactive" => .Inactive,
+        "degraded" => .Degraded,
+        "healthy" => .Healthy,
+        "down" => .Down,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for WarpConnectorStatus {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for WarpConnectorStatus {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(WarpConnectorStatus.of(text)) } else { .None }
+    }
+}
+
+@derive(Eq)
+pub enum WarpConnectorTunType {
+    CfdTunnel
+    WarpConnector
+    Warp
+    Magic
+    IpSec
+    Gre
+    Cni
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn WarpConnectorTunType.text(x: WarpConnectorTunType) -> str {
+    match x {
+        .CfdTunnel => "cfd_tunnel",
+        .WarpConnector => "warp_connector",
+        .Warp => "warp",
+        .Magic => "magic",
+        .IpSec => "ip_sec",
+        .Gre => "gre",
+        .Cni => "cni",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn WarpConnectorTunType.of(text: str) -> WarpConnectorTunType {
+    match text {
+        "cfd_tunnel" => .CfdTunnel,
+        "warp_connector" => .WarpConnector,
+        "warp" => .Warp,
+        "magic" => .Magic,
+        "ip_sec" => .IpSec,
+        "gre" => .Gre,
+        "cni" => .Cni,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for WarpConnectorTunType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for WarpConnectorTunType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(WarpConnectorTunType.of(text)) } else { .None }
+    }
+}
+
+@derive(Eq)
+pub struct CreateWarpConnectorOutput {
+    pub account_tag: Option<str>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub status: Option<blueprints.cloudflare.tunnels.WarpConnectorStatus>
+    pub tun_type: Option<blueprints.cloudflare.tunnels.WarpConnectorTunType>
+    pub created_at: Option<str>
+    pub deleted_at: Option<str>
+    pub conns_active_at: Option<str>
+    pub conns_inactive_at: Option<str>
+    pub metadata: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for CreateWarpConnectorOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateWarpConnectorOutput {
+            account_tag: blueprints.runtime.expected<str>(value, "account_tag", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            status: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorStatus>(value, "status", path, mut unexpected),
+            tun_type: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorTunType>(value, "tun_type", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deleted_at: blueprints.runtime.optional<str>(value, "deleted_at", path, mut unexpected),
+            conns_active_at: blueprints.runtime.optional<str>(value, "conns_active_at", path, mut unexpected),
+            conns_inactive_at: blueprints.runtime.optional<str>(value, "conns_inactive_at", path, mut unexpected),
+            metadata: blueprints.runtime.expected<std.json.Value>(value, "metadata", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetWarpConnectorInput {
+    pub account_id: str
+    pub tunnel_id: str
+}
+
+@derive(Eq)
+pub struct GetWarpConnectorOutput {
+    pub account_tag: Option<str>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub status: Option<blueprints.cloudflare.tunnels.WarpConnectorStatus>
+    pub tun_type: Option<blueprints.cloudflare.tunnels.WarpConnectorTunType>
+    pub created_at: Option<str>
+    pub deleted_at: Option<str>
+    pub conns_active_at: Option<str>
+    pub conns_inactive_at: Option<str>
+    pub metadata: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for GetWarpConnectorOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetWarpConnectorOutput {
+            account_tag: blueprints.runtime.expected<str>(value, "account_tag", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            status: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorStatus>(value, "status", path, mut unexpected),
+            tun_type: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorTunType>(value, "tun_type", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deleted_at: blueprints.runtime.optional<str>(value, "deleted_at", path, mut unexpected),
+            conns_active_at: blueprints.runtime.optional<str>(value, "conns_active_at", path, mut unexpected),
+            conns_inactive_at: blueprints.runtime.optional<str>(value, "conns_inactive_at", path, mut unexpected),
+            metadata: blueprints.runtime.expected<std.json.Value>(value, "metadata", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateWarpConnectorInput {
+    pub account_id: str
+    pub tunnel_id: str
+    pub name: Option<str> = .None
+    pub tunnel_secret: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateWarpConnectorOutput {
+    pub account_tag: Option<str>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub status: Option<blueprints.cloudflare.tunnels.WarpConnectorStatus>
+    pub tun_type: Option<blueprints.cloudflare.tunnels.WarpConnectorTunType>
+    pub created_at: Option<str>
+    pub deleted_at: Option<str>
+    pub conns_active_at: Option<str>
+    pub conns_inactive_at: Option<str>
+    pub metadata: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for UpdateWarpConnectorOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateWarpConnectorOutput {
+            account_tag: blueprints.runtime.expected<str>(value, "account_tag", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            status: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorStatus>(value, "status", path, mut unexpected),
+            tun_type: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorTunType>(value, "tun_type", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deleted_at: blueprints.runtime.optional<str>(value, "deleted_at", path, mut unexpected),
+            conns_active_at: blueprints.runtime.optional<str>(value, "conns_active_at", path, mut unexpected),
+            conns_inactive_at: blueprints.runtime.optional<str>(value, "conns_inactive_at", path, mut unexpected),
+            metadata: blueprints.runtime.expected<std.json.Value>(value, "metadata", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteWarpConnectorInput {
+    pub account_id: str
+    pub tunnel_id: str
+}
+
+@derive(Eq)
+pub struct DeleteWarpConnectorOutput {
+    pub account_tag: Option<str>
+    pub id: Option<str>
+    pub name: Option<str>
+    pub status: Option<blueprints.cloudflare.tunnels.WarpConnectorStatus>
+    pub tun_type: Option<blueprints.cloudflare.tunnels.WarpConnectorTunType>
+    pub created_at: Option<str>
+    pub deleted_at: Option<str>
+    pub conns_active_at: Option<str>
+    pub conns_inactive_at: Option<str>
+    pub metadata: Option<std.json.Value>
+}
+
+impl blueprints.runtime.Decode for DeleteWarpConnectorOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteWarpConnectorOutput {
+            account_tag: blueprints.runtime.expected<str>(value, "account_tag", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            status: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorStatus>(value, "status", path, mut unexpected),
+            tun_type: blueprints.runtime.expected<blueprints.cloudflare.tunnels.WarpConnectorTunType>(value, "tun_type", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deleted_at: blueprints.runtime.optional<str>(value, "deleted_at", path, mut unexpected),
+            conns_active_at: blueprints.runtime.optional<str>(value, "conns_active_at", path, mut unexpected),
+            conns_inactive_at: blueprints.runtime.optional<str>(value, "conns_inactive_at", path, mut unexpected),
+            metadata: blueprints.runtime.expected<std.json.Value>(value, "metadata", path, mut unexpected),
+        })
+    }
+}
+
+pub struct CreateWarpConnectorHostnameInput {
+    pub account_id: str
+    pub tunnel_id: str
+    pub canonical: Option<bool> = .None
+    pub hostname: str
+}
+
+@derive(Eq)
+pub struct CreateWarpConnectorHostnameOutput {
+    pub id: Option<str>
+    pub tunnel_id: Option<str>
+    pub hostname: Option<str>
+    pub canonical: Option<bool>
+    pub created_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateWarpConnectorHostnameOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateWarpConnectorHostnameOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            tunnel_id: blueprints.runtime.expected<str>(value, "tunnel_id", path, mut unexpected),
+            hostname: blueprints.runtime.expected<str>(value, "hostname", path, mut unexpected),
+            canonical: blueprints.runtime.optional<bool>(value, "canonical", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetWarpConnectorHostnameInput {
+    pub account_id: str
+    pub tunnel_id: str
+    pub hostname_id: str
+}
+
+@derive(Eq)
+pub struct GetWarpConnectorHostnameOutput {
+    pub id: Option<str>
+    pub tunnel_id: Option<str>
+    pub hostname: Option<str>
+    pub canonical: Option<bool>
+    pub created_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetWarpConnectorHostnameOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetWarpConnectorHostnameOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            tunnel_id: blueprints.runtime.expected<str>(value, "tunnel_id", path, mut unexpected),
+            hostname: blueprints.runtime.expected<str>(value, "hostname", path, mut unexpected),
+            canonical: blueprints.runtime.optional<bool>(value, "canonical", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateWarpConnectorHostnameInput {
+    pub account_id: str
+    pub tunnel_id: str
+    pub hostname_id: str
+    pub canonical: Option<bool> = .None
+    pub hostname: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateWarpConnectorHostnameOutput {
+    pub id: Option<str>
+    pub tunnel_id: Option<str>
+    pub hostname: Option<str>
+    pub canonical: Option<bool>
+    pub created_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateWarpConnectorHostnameOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateWarpConnectorHostnameOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            tunnel_id: blueprints.runtime.expected<str>(value, "tunnel_id", path, mut unexpected),
+            hostname: blueprints.runtime.expected<str>(value, "hostname", path, mut unexpected),
+            canonical: blueprints.runtime.optional<bool>(value, "canonical", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteWarpConnectorHostnameInput {
+    pub account_id: str
+    pub tunnel_id: str
+    pub hostname_id: str
+}
+
+@derive(Eq)
+pub struct DeleteWarpConnectorHostnameOutput {
+    pub id: Option<str>
+    pub tunnel_id: Option<str>
+    pub hostname: Option<str>
+    pub canonical: Option<bool>
+    pub created_at: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteWarpConnectorHostnameOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteWarpConnectorHostnameOutput {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            tunnel_id: blueprints.runtime.expected<str>(value, "tunnel_id", path, mut unexpected),
+            hostname: blueprints.runtime.expected<str>(value, "hostname", path, mut unexpected),
+            canonical: blueprints.runtime.optional<bool>(value, "canonical", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
         })
     }
 }

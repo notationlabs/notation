@@ -1,0 +1,20 @@
+{
+  "blueprint": "cloudflare/realtime/sfu-app",
+  "level": "standard",
+  "blood": true,
+  "deletes": "app ID and secret",
+  "rejectReplacement": "Replacing this Realtime SFU app would delete its ID and secret. Servers that use them could no longer open sessions.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An SFU app can't move to another account. Replacing it would delete its ID and secret. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "uid": {
+      "name": "AppId"
+    },
+    "name": {
+      "name": "AppName",
+      "default": "",
+      "clear": ""
+    }
+  }
+}

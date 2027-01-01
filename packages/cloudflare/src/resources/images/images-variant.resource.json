@@ -1,0 +1,19 @@
+{
+  "blueprint": "cloudflare/images/variant",
+  "level": "untested",
+  "deletes": "image URLs",
+  "rejectReplacement": "Replacing this variant would break the image URLs that use it until the new one exists.",
+  "readCall": "GET /accounts/{account_id}/images/v1/variants/{variant_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A variant can't move to another account. Replacing it would break the image URLs that use it. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "id": {
+      "pattern": "^[a-zA-Z0-9]{1,99}$"
+    },
+    "neverRequireSignedURLs": {
+      "default": false,
+      "clear": false
+    }
+  }
+}

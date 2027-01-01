@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/pages/domain",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A custom domain can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "project_name": { "external": true },
+    "name": {
+      "pattern": "^([a-zA-Z0-9][\\-a-zA-Z0-9]*\\.)+[\\-a-zA-Z0-9]{2,20}$"
+    }
+  }
+}

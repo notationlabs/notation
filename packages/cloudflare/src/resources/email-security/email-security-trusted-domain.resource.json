@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/email-security/trusted-domain",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "createCall": "POST /accounts/{account_id}/email-security/settings/trusted_domains",
+  "updateCall": "PUT /accounts/{account_id}/email-security/settings/trusted_domains/{trusted_domain_id}",
+  "deleteCall": "DELETE /accounts/{account_id}/email-security/settings/trusted_domains/{trusted_domain_id}",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A trusted domain can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    }
+  }
+}

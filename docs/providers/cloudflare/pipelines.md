@@ -1,8 +1,8 @@
 # Pipelines
 
-Cloudflare Pipelines moves events into storage. A stream receives the events, a sink describes where to store them, and a pipeline is the SQL statement that reads from a stream and writes to a sink. Notation manages the stream. It can't create sinks and pipelines yet, so create them with [Cloudflare's API](https://developers.cloudflare.com/api/).
+Cloudflare Pipelines moves events into storage. A stream receives the events, a sink describes where to store them, and a pipeline is the SQL statement that reads from a stream and writes to a sink. Notation manages all three.
 
-Deploying a stream requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)). Cloudflare refuses the calls of a token that has only one of them. Cloudflare documents Pipelines as available on the Workers Paid plan.
+Deploying them requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` with two permissions on the account, **Pipelines Write** and **Workers R2 Storage Write** (see [Cloudflare Overview](./overview.md)). Cloudflare refuses the calls of a token that has only one of them. Cloudflare documents Pipelines as available on the Workers Paid plan.
 
 ## Declare a stream
 
@@ -69,6 +69,95 @@ An event can have a timestamp as an RFC 3339 string or as a number. Cloudflare r
 
 A stream without a `Schema` has a single required JSON column, `value`. Send each event as `{ "value": ... }`. Cloudflare also accepts other objects, but drops an event without `value`, and every key other than `value`.
 
+## Declare a sink
+
+`pipelines.PipelinesSink` is **Untested**, because Cloudflare refuses to create a sink on the free account of the live tests. Notation refuses to replace a sink.
+
+A sink needs its own API token to write to the bucket. This sink writes JSON files to an R2 bucket:
+
+```ts [infra/orders-sink.ts]
+import { deployment } from "@notation/core";
+import { pipelines, r2, tokens } from "@notation/cloudflare/resources";
+
+const { app, stage } = deployment();
+const account = `com.cloudflare.api.account.${process.env.CLOUDFLARE_ACCOUNT_ID}`;
+
+const bucket = new r2.R2Bucket("bucket:orders", {
+  config: {
+    BucketName: `${app}-${stage}-orders`,
+    Jurisdiction: "default",
+    StorageClass: "Standard",
+  },
+});
+
+const token = new tokens.AccountToken("token:orders-sink", {
+  config: {
+    Policies: [
+      {
+        effect: "allow",
+        permissionGroups: ["Workers R2 Storage Write"],
+        resources: { [account]: "*" },
+      },
+    ],
+  },
+});
+
+export const ordersSink = new pipelines.PipelinesSink("sink:orders", {
+  config: {
+    SinkName: `${app}_${stage}_orders_sink`.replaceAll("-", "_"),
+    Type: "r2",
+    BucketName: bucket.outputRef("BucketName"),
+    Token: token.credentials.Value,
+    TokenId: token.outputRef("TokenId"),
+    Path: "orders",
+    TimePattern: "year=%Y/month=%m/day=%d",
+  },
+});
+```
+
+Deploying an `AccountToken` needs another permission (see [Secrets](./secrets.md)). A new token can take up to a minute to work, so deploy tries again for about 90 seconds when Cloudflare refuses the sink's token.
+
+Deploy fails when the account already has a sink with the name. A sink can't have the name of a stream either.
+
+To write an Iceberg table instead, set `Type` to `"basin_catalog"` and set `TableName`. The bucket needs an [`R2Catalog`](./r2.md), so take `BucketName` from the catalog's output. The token needs the **Workers R2 Storage Write** and **Workers R2 Data Catalog Write** permissions. Leave out `TokenId`. The first event creates the table. Cloudflare refuses a sink for a table that already exists.
+
+### Change or delete a sink
+
+Deploy changes `Token`, `TokenId` and `RollingPolicy` in place. **A pipeline that already uses the sink keeps the old token and policy** until you run Cloudflare's Update Pipeline Tables call for the pipeline. Keep the old token until then.
+
+Cloudflare can't change the other parameters. Declare another sink with a new ID and name, and create a pipeline that writes to it.
+
+Cloudflare refuses to delete a sink that a pipeline uses. Delete the pipeline first. The files and the Iceberg table stay in the bucket.
+
+## Declare a pipeline
+
+> `PipelinesPipeline` is **Untested**. Notation has no live test for it, because Pipelines needs a paid plan. Try it on a stage without production events first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a pipeline, even with `--override-loss-protection`. You can still destroy it.
+
+A pipeline reads the events of a stream, and writes them to a sink. Declare one with `pipelines.PipelinesPipeline`. This pipeline writes the orders of the stream to the sink `ordersSink`:
+
+```ts [infra/orders.ts]
+import { ordersSink } from "./orders-sink";
+
+export const ordersPipeline = new pipelines.PipelinesPipeline(
+  "pipeline:orders",
+  {
+    dependencies: { orders, ordersSink }, // ← creates both before the pipeline
+    config: {
+      PipelineName: `${app}_${stage}_orders`.replaceAll("-", "_"),
+      Sql: `INSERT INTO ${sinkName} SELECT id, total FROM ${streamName}`,
+    },
+  },
+);
+```
+
+`streamName` is the `StreamName` of the stream, and `sinkName` is the `SinkName` of the sink. Always list the stream and the sink in `dependencies`, because Notation doesn't read the SQL. Deploy then creates them before the pipeline, and deletes them after the pipeline.
+
+`Sql` has one or more `INSERT INTO sink SELECT ... FROM stream` statements, separated by semicolons. It can filter and change events, but can't join or aggregate them. Cloudflare refuses wrong SQL with the message `Internal Server Error`. To see what is wrong, send the SQL to `validate_sql` of Cloudflare's API.
+
+**Cloudflare can't change a pipeline**, so deploy refuses a new `PipelineName` or `Sql`. To change one, remove the pipeline and deploy, then declare it again. The stream and the sink stay. Notation also doesn't move a pipeline to a new version of its sink. Call `update_tables` of Cloudflare's API after you change the credentials of a sink.
+
+> **Deleting a pipeline can lose events.** Events that the pipeline has read but not written yet are lost, and a new pipeline doesn't read them again. Stop sending events and wait until the sink has written its files. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
+
 ## Change a stream
 
 Deploy changes the HTTP settings and `WorkerBindingEnabled` in place. A change can take a few minutes to reach the endpoint and the Workers.
@@ -119,3 +208,37 @@ Read the outputs with `.outputRef(...)`:
 | :--- | :--- |
 | `StreamId` | The ID that Cloudflare gives the stream |
 | `Endpoint` | The URL that receives events. A stream with `HttpEnabled: false` has none |
+
+### `PipelinesSink`
+
+**Untested.** `pipelines.PipelinesSink` (`cloudflare/pipelines/PipelinesSink`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters. All except `Token`, `TokenId` and `RollingPolicy` are immutable:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SinkName` | Required name of 1 to 128 letters (`a-z`, `A-Z`), digits and `_`, unique in the account |
+| `Type` | Required. `"r2"` for files or `"basin_catalog"` for an Iceberg table |
+| `BucketName` | Required. The bucket to write to |
+| `Jurisdiction` | The bucket's jurisdiction: `"default"`, `"eu"`, `"us"` or `"fedramp"`. Defaults to `"default"`. A `basin_catalog` sink accepts only `"default"` and `"fedramp"` |
+| `Token` | Required. The value of the API token that the sink writes with. State keeps a value that you pass as a string |
+| `TokenId` | The ID of the token. Required for `r2`, and only for `r2` |
+| `Path` | The directory to write files under. Only for `r2` |
+| `TimePattern` | A strftime pattern for the directory of each file. Without it, files have no time directories. Only for `r2` |
+| `FileNaming` | `prefix`, `suffix` and `strategy`: `"serial"`, `"uuid"`, `"uuid_v7"` or `"ulid"`. Only for `r2` |
+| `Namespace` | The Iceberg namespace of the table. Only for `basin_catalog` |
+| `TableName` | The Iceberg table. Required for `basin_catalog`, and only for it |
+| `RollingPolicy` | When to start a new file: `interval_seconds` and `inactivity_seconds` of at least 10, and `file_size_bytes` of at least 5,242,880 |
+| `Format` | `{ type: "json" }` or `{ type: "parquet" }`, with the options of the format. Defaults to JSON for `r2` and Parquet for `basin_catalog`, which accepts only Parquet |
+| `Schema` | The columns of the events, in the same form as a stream's |
+
+The output `SinkId` is the ID that Cloudflare gives the sink.
+
+### `PipelinesPipeline`
+
+`pipelines.PipelinesPipeline` (`cloudflare/pipelines/PipelinesPipeline`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID` and accepts these config parameters:
+
+| Parameter | Description |
+| :--- | :--- |
+| `PipelineName` | Required, immutable name of 1 to 128 letters (`a-z`, `A-Z`), digits and `_`, unique in the account |
+| `Sql` | Required, immutable SQL statements |
+
+The output `PipelineId` is the ID that Cloudflare gives the pipeline. An account can have 20 pipelines.

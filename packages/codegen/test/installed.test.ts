@@ -79,6 +79,10 @@ const refused: Record<string, string> = {
 const typeErrors: Record<string, string[]> = {
   // The provider package exports the client as `dynamoDbClient`.
   "aws/dynamodb/table": ["TS2724 "],
+  // `AccessApplication` names the output `AppId`.
+  "cloudflare/access/application-policy": [
+    "TS2339 Property 'ApplicationId' does not exist",
+  ],
   "cloudflare/artifacts/repository": ["TS2322 Type '(key: "],
   // `D1Database` names the output `DatabaseId`.
   "cloudflare/d1/database-tags": ["TS2339 Property 'Uuid' does not exist"],
@@ -86,9 +90,6 @@ const typeErrors: Record<string, string[]> = {
   "cloudflare/d1/database": ["TS2322 Type '(params: "],
   "cloudflare/email-sending/suppression": [
     "TS2307 Cannot find module 'src/api/email-sending'",
-  ],
-  "cloudflare/hyperdrive/config": [
-    "TS2307 Cannot find module 'src/api/hyperdrive'",
   ],
   "cloudflare/r2/event-notification": [
     "TS2339 Property 'ruleId' does not exist",

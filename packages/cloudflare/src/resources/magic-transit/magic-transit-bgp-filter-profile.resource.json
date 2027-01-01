@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/magic-transit/bgp-filter-profile",
+  "level": "untested",
+  "blood": true,
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records that createBgpFilterProfile creates a profile and that names are unique in an account. Cloudflare's API model, which the blueprint cites, says that the call creates a new profile. Neither describes a create that returns an existing profile.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A BGP filter profile can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "description": {
+      "default": "",
+      "clear": ""
+    }
+  }
+}

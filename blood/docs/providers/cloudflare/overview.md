@@ -35,9 +35,26 @@ Every live Cloudflare `plan`, `deploy`, and `destroy` command reads `CLOUDFLARE_
 | Access Policies: Write | Access policies |
 | DNS: Edit | DNS records on a zone |
 | Cloudflare Tunnel: Write | [Tunnels](./tunnels.md), virtual networks and their routes |
+| Cloudflare One Connectors: Write | [Mesh nodes](./tunnels.md#mesh-node) and their hostnames |
+| DNS View: Write | [Internal DNS views](./dns.md#internal-view) |
+| Magic Transit: Write | [BGP filter profiles](./magic-transit.md#bgp-filter-profile) |
+| DDoS Protection: Write | [Protected prefixes](./magic-transit.md#protected-prefix) |
+| Account Settings: Write | [Secondary DNS](./secondary-dns.md) |
+| IP Prefixes: Write | [Service bindings](./addressing.md) |
 | Account Filter Lists: Edit | [Lists](./lists.md) |
+| SSL and Certificates: Write | [Certificates](./ssl.md) on a zone |
+| Cloud Email Security: Write | [Email Security](./email-security.md) policies |
+| Cloudflare One Networks: Write | The subnets of [Devices](./devices.md) |
+| Zero Trust: Write | [Data Loss Prevention](./dlp.md), [Devices](./devices.md) and [Gateway](./gateway.md) |
+| Pipelines: Write and Workers R2 Storage: Write | [Pipelines](./pipelines.md) |
 | AI Gateway: Write | [AI Gateway](./ai-gateway.md) policies and datasets |
+| AI Search: Write | [AI Search](./ai-search.md) tokens |
+| Realtime | [Realtime](./realtime.md) SFU apps |
+| MoQ: Write | [Media over QUIC](./moq.md) relays |
+| Stream: Write | [Stream](./stream.md) watermarks |
 | Containers: Edit | Container images, applications, and registries |
+| Cloudflare DEX: Write | [Digital Experience Monitoring](./digital-experience.md) |
+| DLS: Write and IP Prefixes: Write | [Data Localization](./data-localization.md) |
 | Account Firewall Access Rules: Write, Firewall Services: Write, Page Shield, Zone WAF: Write | The rules on the page [Firewall](./firewall.md) |
 | Load Balancing: Monitors and Pools: Write | [Load balancer monitors](./load-balancers.md) |
 | Page Rules: Write | [Page Rules](./page-rules.md) |

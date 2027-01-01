@@ -180,6 +180,7 @@ cloudflare/flagship/flag create: POST /accounts/{account_id}/flagship/apps/{app_
 cloudflare/flagship/flag update: PUT /accounts/{account_id}/flagship/apps/{app_id}/flags/{flag_key} leaves out type, which no field maps. Deprecated. Flagship ignores it and infers the type from `variations`, but refuses a value outside `boolean`, `string`, `number` and `json`.
 cloudflare/infrastructure-targets/target update: PUT /accounts/{account_id}/infrastructure/targets/{target_id} leaves out target_type, since the param is immutable, and PUT /accounts/{account_id}/infrastructure/targets/{target_id} doesn't change it
 cloudflare/magic-transit/site read: GET /accounts/{account_id}/magic/sites/{site_id} leaves out x-magic-new-hc-target, which no field maps. If true, the health check target in the response body will be presented using the new object format.
+cloudflare/pages/project update: PATCH /accounts/{account_id}/pages/projects/{project_name} leaves out name, which no field maps. Name supplied in the update body, separate from the project name in the path.
 cloudflare/pipelines/stream update: PATCH /accounts/{account_id}/pipelines/v1/streams/{stream_id} leaves out jurisdiction, which no field maps. Only the current value is accepted.
 cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out resource_type, which no field maps
 cloudflare/queues/queue-tags create: PUT /accounts/{account_id}/tags leaves out If-Match, since etag is an output, which the params don't have

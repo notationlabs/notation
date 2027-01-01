@@ -50,7 +50,7 @@ importers:
         version: 9.6.1
       pok-plugins:
         specifier: github:djgrant/pok-plugins
-        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/4ef8119dbdbc27342644e2fba0d66017835a217d(@pokit/core@1.0.4)
+        version: https://codeload.github.com/djgrant/pok-plugins/tar.gz/e1d2323778b7d5645947f3a50bed33d71ee46e29(@pokit/core@1.0.4)
       pokit:
         specifier: ^0.5.4
         version: 0.5.4
@@ -4585,8 +4585,8 @@ packages:
   pkg-types@2.4.0:
     resolution: {integrity: sha512-07Fys7iVx0X6TcviMOgogM1Lk33ZyqOezMnU79S+kffWqwolG/5W9V8EgQSeYCIfFTYVgssRbnH630Oa2+soBA==}
 
-  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/4ef8119dbdbc27342644e2fba0d66017835a217d:
-    resolution: {gitHosted: true, integrity: sha512-4iFpdb7miXN5VFXerq5dIsaN9OxoyQYoW5ARrcizJEjbPYjw/izkPs8jzKaMePpnVusea9k31i2HsRTU+Pb6pw==, tarball: https://codeload.github.com/djgrant/pok-plugins/tar.gz/4ef8119dbdbc27342644e2fba0d66017835a217d}
+  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/e1d2323778b7d5645947f3a50bed33d71ee46e29:
+    resolution: {gitHosted: true, tarball: https://codeload.github.com/djgrant/pok-plugins/tar.gz/e1d2323778b7d5645947f3a50bed33d71ee46e29}
     version: 0.1.0
     peerDependencies:
       '@pokit/core': '>=0.13.0'
@@ -9273,7 +9273,7 @@ snapshots:
       exsolve: 1.2.0
       pathe: 2.0.3
 
-  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/4ef8119dbdbc27342644e2fba0d66017835a217d(@pokit/core@1.0.4):
+  pok-plugins@https://codeload.github.com/djgrant/pok-plugins/tar.gz/e1d2323778b7d5645947f3a50bed33d71ee46e29(@pokit/core@1.0.4):
     dependencies:
       '@pokit/core': 1.0.4
       bumpp: 10.4.1

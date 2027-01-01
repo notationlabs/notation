@@ -1,0 +1,12 @@
+{
+  "blueprint": "cloudflare/ssl/origin-trust-store-certificate",
+  "level": "untested",
+  "blood": true,
+  "deletes": "trusted CA certificate",
+  "fields": {
+    "zone_id": {
+      "external": true,
+      "rejectReplace": "A trusted CA certificate can't move to another zone. Declare another one with a new resource ID instead."
+    }
+  }
+}
