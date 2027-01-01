@@ -1,0 +1,538 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePatchBaselineInput,
+  UpdatePatchBaselineInput,
+  GetPatchBaselineOutput,
+} from "@notation/blueprints-aws-ssm";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { systemsManagerClient } from "src/resources/ssm/client";
+
+const values = (
+  await optionalPackage(
+    "ssm",
+    () => import("@notation/blueprints-aws-ssm/patch-baseline"),
+  )
+).values;
+
+export type SystemsManagerPatchBaselineKey = {
+  BaselineId: string;
+};
+
+export type SystemsManagerPatchBaselineCreateParams = {
+  OperatingSystem?: (typeof values)["OperatingSystem"][number];
+  Name: string;
+  GlobalFilters?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["GlobalFilters"]["value"]
+  >;
+  ApprovalRules?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["ApprovalRules"]["value"]
+  >;
+  ApprovedPatches?: Array<string>;
+  ApprovedPatchesComplianceLevel?: (typeof values)["ApprovedPatchesComplianceLevel"][number];
+  ApprovedPatchesEnableNonSecurity?: boolean;
+  RejectedPatches?: Array<string>;
+  RejectedPatchesAction?: (typeof values)["RejectedPatchesAction"][number];
+  Description?: string;
+  Sources?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["Sources"]["value"]
+  >;
+  AvailableSecurityUpdatesComplianceStatus?: (typeof values)["AvailableSecurityUpdatesComplianceStatus"][number];
+  Tags?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["Tags"]["value"]
+  >;
+};
+
+export type SystemsManagerPatchBaselineUpdateParams = {
+  Name: string;
+  GlobalFilters?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["GlobalFilters"]["value"]
+  >;
+  ApprovalRules?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["ApprovalRules"]["value"]
+  >;
+  ApprovedPatches?: Array<string>;
+  ApprovedPatchesComplianceLevel?: (typeof values)["ApprovedPatchesComplianceLevel"][number];
+  ApprovedPatchesEnableNonSecurity?: boolean;
+  RejectedPatches?: Array<string>;
+  RejectedPatchesAction?: (typeof values)["RejectedPatchesAction"][number];
+  Description?: string;
+  Sources?: v.InferOutput<
+    (typeof systemsManagerPatchBaselineItems)["Sources"]["value"]
+  >;
+  AvailableSecurityUpdatesComplianceStatus?: (typeof values)["AvailableSecurityUpdatesComplianceStatus"][number];
+};
+
+export type SystemsManagerPatchBaselineReadResult = {
+  PatchGroups?: Array<string>;
+  CreatedDate?: Date;
+  ModifiedDate?: Date;
+  DefaultBaseline?: boolean;
+  TagResourceType?: (typeof values)["TagResourceType"][number];
+};
+
+export type SystemsManagerPatchBaselineSchema = {
+  Key: SystemsManagerPatchBaselineKey;
+  CreateParams: SystemsManagerPatchBaselineCreateParams;
+  UpdateParams: SystemsManagerPatchBaselineUpdateParams;
+  ReadResult: SystemsManagerPatchBaselineReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns BaselineId.
+const systemsManagerPatchBaseline = resource<SystemsManagerPatchBaselineSchema>(
+  {
+    type: "aws/ssm/SystemsManagerPatchBaseline",
+    provider: "@notation/aws/resources/ssm",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const systemsManagerPatchBaselineItems = {
+  /** The ID of the created patch baseline. */
+  BaselineId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /**
+   * Defines the operating system the patch baseline applies to.
+   *
+   * Default: `WINDOWS`.
+   */
+  OperatingSystem: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.OperatingSystem),
+  },
+  // TODO: check: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$.
+  /**
+   * The name of the patch baseline.
+   *
+   * Constraint: 3 to 128 characters, matching ^[a-zA-Z0-9_\-.]{3,128}$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Global filters are available through the API and are neither
+  //   configured nor displayed in the Patch Manager console. Available keys and
+  //   values vary by operating system.
+  // TODO: GlobalFilters.PatchFilters: check: 0 to 4 entries.
+  // TODO: GlobalFilters.PatchFilters[].Values: check: 1 to 20 entries, each
+  //   entry 1 to 64 characters.
+  /** A set of global filters used to include patches in the baseline. */
+  GlobalFilters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The set of patch filters that make up the group.
+       *
+       * Constraint: 0 to 4 entries
+       */
+      PatchFilters: v.array(
+        v.object({
+          /** The key for the filter. */
+          Key: v.picklist(values["GlobalFilters.PatchFilters[].Key"]),
+          /**
+           * The value for the filter key.
+           *
+           * Constraint: 1 to 20 entries, each entry 1 to 64 characters
+           */
+          Values: v.array(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: ApprovalRules.PatchRules: check: 0 to 10 entries.
+  // TODO: ApprovalRules.PatchRules: An approval rule that uses an auto-approval
+  //   delay or cutoff supplies ApproveAfterDays or ApproveUntilDate. Patch
+  //   Manager evaluates the date using UTC. These settings are unavailable for
+  //   Debian and Ubuntu.
+  // TODO: ApprovalRules.PatchRules[].PatchFilterGroup.PatchFilters: check: 0 to
+  //   4 entries.
+  // TODO: ApprovalRules.PatchRules[].PatchFilterGroup.PatchFilters[].Values:
+  //   check: 1 to 20 entries, each entry 1 to 64 characters.
+  // TODO: ApprovalRules.PatchRules[].ApproveAfterDays: check: 0 to 360.
+  // TODO: ApprovalRules.PatchRules[].ApproveUntilDate: check: 1 to 10
+  //   characters.
+  /** A set of rules used to include patches in the baseline. */
+  ApprovalRules: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The rules that make up the rule group.
+       *
+       * Constraint: 0 to 10 entries
+       */
+      PatchRules: v.array(
+        v.object({
+          /** The patch filter group that defines the criteria for the rule. */
+          PatchFilterGroup: v.object({
+            /**
+             * The set of patch filters that make up the group.
+             *
+             * Constraint: 0 to 4 entries
+             */
+            PatchFilters: v.array(
+              v.object({
+                /** The key for the filter. */
+                Key: v.picklist(
+                  values[
+                    "ApprovalRules.PatchRules[].PatchFilterGroup.PatchFilters[].Key"
+                  ],
+                ),
+                /**
+                 * The value for the filter key.
+                 *
+                 * Constraint: 1 to 20 entries, each entry 1 to 64 characters
+                 */
+                Values: v.array(v.string()),
+              }),
+            ),
+          }),
+          /** A compliance severity level for all approved patches in a patch baseline. */
+          ComplianceLevel: v.optional(
+            v.picklist(values["ApprovalRules.PatchRules[].ComplianceLevel"]),
+          ),
+          /**
+           * The number of days after the release date of each patch matched by the rule that the patch is marked as approved in the patch baseline.
+           *
+           * Constraint: 0 to 360
+           */
+          ApproveAfterDays: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The cutoff date for auto approval of released patches.
+           *
+           * Constraint: 1 to 10 characters
+           */
+          ApproveUntilDate: v.optional(v.string()),
+          /** For managed nodes identified by the approval rule filters, enables a patch baseline to apply non-security updates available in the specified repository. */
+          EnableNonSecurity: v.optional(v.boolean()),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 50 entries, each entry 1 to 100 characters.
+  /**
+   * A list of explicitly approved patches for the baseline.
+   *
+   * Constraint: 0 to 50 entries, each entry 1 to 100 characters
+   */
+  ApprovedPatches: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /**
+   * Defines the compliance level for approved patches.
+   *
+   * Default: `UNSPECIFIED`.
+   */
+  ApprovedPatchesComplianceLevel: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ApprovedPatchesComplianceLevel),
+  },
+  /**
+   * Indicates whether the list of approved patches includes non-security updates that should be applied to the managed nodes.
+   *
+   * Default: `false`.
+   */
+  ApprovedPatchesEnableNonSecurity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 0 to 50 entries, each entry 1 to 100 characters.
+  /**
+   * A list of explicitly rejected patches for the baseline.
+   *
+   * Constraint: 0 to 50 entries, each entry 1 to 100 characters
+   */
+  RejectedPatches: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: With BLOCK, Patch Manager blocks rejected packages and their
+  //   dependents. A rejected patch installed through another mechanism or before
+  //   rejection is noncompliant and reported as INSTALLED_REJECTED.
+  /**
+   * The action for Patch Manager to take on patches included in the RejectedPackages list.
+   *
+   * Default: `ALLOW_AS_DEPENDENCY`.
+   */
+  RejectedPatchesAction: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.RejectedPatchesAction),
+  },
+  // TODO: check: 1 to 1024 characters.
+  /**
+   * A description of the patch baseline.
+   *
+   * Constraint: 1 to 1024 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 20 entries.
+  // TODO: Alternative patch source repositories apply only to Linux managed
+  //   nodes.
+  // TODO: Sources[].Name: check: matching ^[a-zA-Z0-9_\-.]{3,50}$.
+  // TODO: Sources[].Products: check: 1 to 20 entries, each entry 1 to 128
+  //   characters.
+  // TODO: Sources[].Configuration: check: 1 to 1024 characters.
+  /**
+   * Information about the patches to use to update the managed nodes, including target operating systems and source repositories.
+   *
+   * Constraint: 0 to 20 entries
+   */
+  Sources: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The name specified to identify the patch source.
+         *
+         * Constraint: matching ^[a-zA-Z0-9_\-.]{3,50}$
+         */
+        Name: v.string(),
+        /**
+         * The specific operating system versions a patch repository applies to, such as "Ubuntu16.04", "AmazonLinux2016.09", "RedhatEnterpriseLinux7.2" or "Suse12.7".
+         *
+         * Constraint: 1 to 20 entries, each entry 1 to 128 characters
+         */
+        Products: v.array(v.string()),
+        /**
+         * The value of the repo configuration.
+         *
+         * Constraint: 1 to 1024 characters
+         */
+        Configuration: v.string(),
+      }),
+    ),
+  },
+  // TODO: The status for available but unapproved security updates applies to
+  //   Windows Server only.
+  /** Indicates the status you want to assign to security patches that are available but not approved because they don't meet the installation criteria specified in the patch baseline. */
+  AvailableSecurityUpdatesComplianceStatus: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.AvailableSecurityUpdatesComplianceStatus),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/ssm/tags,
+  //   RemoveTagsFromResource of aws/ssm/tags, which the update doesn't make.
+  // TODO: check: 0 to 1000 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: GetPatchBaseline doesn't return it.
+  /**
+   * Optional metadata that you assign to a resource.
+   *
+   * Constraint: 0 to 1000 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name of the tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** Patch groups included in the patch baseline. */
+  PatchGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The date the patch baseline was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date the patch baseline was last modified. */
+  ModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: GetPatchBaseline doesn't return it.
+  /** Indicates whether this is the default baseline. */
+  DefaultBaseline: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: GetPatchBaseline doesn't return it.
+  /** Resource type discriminator used by the Systems Manager tagging calls. */
+  TagResourceType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.TagResourceType),
+  },
+} as const;
+
+const createRequest = (
+  params: SystemsManagerPatchBaselineCreateParams,
+): CreatePatchBaselineInput => ({
+  OperatingSystem: params.OperatingSystem,
+  Name: params.Name,
+  GlobalFilters: params.GlobalFilters,
+  ApprovalRules: params.ApprovalRules,
+  ApprovedPatches: params.ApprovedPatches,
+  ApprovedPatchesComplianceLevel: params.ApprovedPatchesComplianceLevel,
+  ApprovedPatchesEnableNonSecurity: params.ApprovedPatchesEnableNonSecurity,
+  RejectedPatches: params.RejectedPatches,
+  RejectedPatchesAction: params.RejectedPatchesAction,
+  Description: params.Description,
+  Sources: params.Sources,
+  AvailableSecurityUpdatesComplianceStatus:
+    params.AvailableSecurityUpdatesComplianceStatus,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: SystemsManagerPatchBaselineKey,
+  params: SystemsManagerPatchBaselineUpdateParams,
+): UpdatePatchBaselineInput => ({
+  BaselineId: key.BaselineId,
+  Name: params.Name,
+  GlobalFilters: params.GlobalFilters,
+  ApprovalRules: params.ApprovalRules,
+  ApprovedPatches: params.ApprovedPatches,
+  ApprovedPatchesComplianceLevel: params.ApprovedPatchesComplianceLevel,
+  ApprovedPatchesEnableNonSecurity: params.ApprovedPatchesEnableNonSecurity,
+  RejectedPatches: params.RejectedPatches,
+  RejectedPatchesAction: params.RejectedPatchesAction,
+  Description: params.Description,
+  Sources: params.Sources,
+  AvailableSecurityUpdatesComplianceStatus:
+    params.AvailableSecurityUpdatesComplianceStatus,
+});
+
+const keyRequest = (key: SystemsManagerPatchBaselineKey) => ({
+  BaselineId: key.BaselineId,
+});
+
+const readParams = (output: GetPatchBaselineOutput) => ({
+  OperatingSystem: output.OperatingSystem,
+  Name: output.Name,
+  GlobalFilters: output.GlobalFilters,
+  ApprovalRules: output.ApprovalRules,
+  ApprovedPatches: output.ApprovedPatches,
+  ApprovedPatchesComplianceLevel: output.ApprovedPatchesComplianceLevel,
+  ApprovedPatchesEnableNonSecurity: output.ApprovedPatchesEnableNonSecurity,
+  RejectedPatches: output.RejectedPatches,
+  RejectedPatchesAction: output.RejectedPatchesAction,
+  Description: output.Description,
+  Sources: output.Sources,
+  AvailableSecurityUpdatesComplianceStatus:
+    output.AvailableSecurityUpdatesComplianceStatus,
+  PatchGroups: output.PatchGroups,
+  CreatedDate: output.CreatedDate,
+  ModifiedDate: output.ModifiedDate,
+});
+
+/**
+ * Defines patch approvals, rejections and source options for an operating
+ * system.
+ *
+ * Follows the blueprint `aws/ssm/patch-baseline` at version 1.0.0.
+ */
+export const SystemsManagerPatchBaseline = systemsManagerPatchBaseline
+  .defineSchema(systemsManagerPatchBaselineItems)
+  .defineOperations({
+    // TODO: the request of CreatePatchBaseline leaves out ClientToken, which no
+    //   field maps. User-provided idempotency token.
+    create: async (params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        const output = await systemsManager.createPatchBaseline(
+          createRequest(params),
+        );
+        return { BaselineId: output.BaselineId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetPatchBaselineOutput | undefined;
+      const systemsManager = systemsManagerClient();
+      try {
+        output = await systemsManager.getPatchBaseline(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, systemsManager.getPatchBaseline);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SystemsManagerPatchBaseline was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdatePatchBaseline leaves out Replace, which no
+    //   field maps. Replace eligible optional fields that are omitted instead of
+    //   keeping them.
+    update: async (key, _patch, params) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.updatePatchBaseline(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deregister the baseline from its patch groups before deleting it.
+    //   Otherwise AWS returns ResourceInUseException.
+    delete: async (key) => {
+      const systemsManager = systemsManagerClient();
+      try {
+        await systemsManager.deletePatchBaseline(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type SystemsManagerPatchBaselineInstance = InstanceType<
+  typeof SystemsManagerPatchBaseline
+>;

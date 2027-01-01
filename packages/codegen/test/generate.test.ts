@@ -12,7 +12,11 @@ import { describe, expect, it } from "vitest";
 import { loadBlueprint } from "../src/blueprint.ts";
 import { generate } from "../src/draft.ts";
 import { checkGenerated, generateFile } from "../src/generate.ts";
-import { isOptionalService, serviceNames } from "../src/services.ts";
+import {
+  awsClientClass,
+  isOptionalService,
+  serviceNames,
+} from "../src/services.ts";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const installed =
@@ -399,6 +403,13 @@ it("takes the kind of an AWS service from the manifest of its package", () => {
   expect(() => isOptionalService(aws, "aws", "no-such")).toThrow(
     "pok aws add no-such",
   );
+});
+
+it("names an AWS client as its Blueprints package does", () => {
+  const name = (service: string) => awsClientClass({ service });
+  expect(name("Elastic Load Balancing v2")).toBe("ElasticLoadBalancingV2");
+  expect(name("Secrets Manager")).toBe("SecretsManager");
+  expect(name("SESv2")).toBe("SESv2");
 });
 
 it("changes AWS tags with the separate calls of the blueprint", () => {

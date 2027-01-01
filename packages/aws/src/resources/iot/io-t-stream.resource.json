@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/iot/stream",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "files": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}
