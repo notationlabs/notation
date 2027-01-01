@@ -1087,6 +1087,58 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(b, choice)).toThrow(/change an existing resource\.$/);
   });
 
+  it("reads the key before a create that overwrites or returns an existing resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const race = { acceptCreateRace: "The name is the whole key." };
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, race)).toThrow("Leave out acceptCreateRace");
+
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    expect(() => choose(b)).toThrow(
+      /can adopt or change an existing resource. If .+ set acceptCreateRace/,
+    );
+    const code = choose(b, race);
+    expect(code).toMatch(
+      /const existing = await readOutput\(params\)[^]+Refusing to take over an existing[^]+createScheduleGroup\(createRequest/,
+    );
+    expect(code).toContain("requireCreateResult: true");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the read and the create, deploy overwrites it or takes it over.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created in the last 45 seconds",
+    );
+
+    // The read can't find a resource with another key.
+    const lookup = { fields: ["State"], unique: true };
+    b.identity.lookups = [lookup as never];
+    expect(() => choose(b, race)).toThrow("another key and the same State");
+    delete b.identity.lookups;
+    create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
+    expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
+
+    delete create.onCreateIfExists;
+    called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
+    create.steps[0]!.oneOfCalls = ["PutScheduleGroup"];
+    expect(() => choose(b)).toThrow(
+      /with an upsert. If .+ set acceptCreateRace/,
+    );
+    expect(choose(b, race)).toContain("Refusing to take over an existing");
+
+    b.identity.fields = ["Arn"];
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    expect(() => choose(b, race)).toThrow(
+      "needs a key that the config contains",
+    );
+  });
+
   it("requires evidence that a create with an assigned key never returns an existing resource", () => {
     const b = structuredClone(scheduleGroup);
     const create = b.operations.find((op) => op.name === "create")!;
