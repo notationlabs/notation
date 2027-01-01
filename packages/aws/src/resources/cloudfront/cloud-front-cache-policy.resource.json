@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/cloudfront/cache-policy",
+  "level": "standard",
+  "deletes": false,
+  "readCall": "GetCachePolicy",
+  "fields": { "Comment": { "default": "" } }
+}

@@ -1,0 +1,195 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutLifecyclePolicyInput,
+  GetLifecyclePolicyOutput,
+} from "@notation/blueprints-aws-ecr";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ecrClient } from "src/resources/ecr/client";
+import type { ECRRepositoryInstance } from "src/resources/ecr/ecr-repository";
+
+export type ECRLifecyclePolicyKey = {
+  RegistryId: string;
+  RepositoryName: string;
+};
+
+export type ECRLifecyclePolicyCreateParams = {
+  RegistryId: string;
+  RepositoryName: string;
+  LifecyclePolicyText: string;
+};
+
+export type ECRLifecyclePolicyUpdateParams = {
+  LifecyclePolicyText: string;
+};
+
+export type ECRLifecyclePolicyReadResult = {
+  LastEvaluatedAt?: Date;
+};
+
+export type ECRLifecyclePolicySchema = {
+  Key: ECRLifecyclePolicyKey;
+  CreateParams: ECRLifecyclePolicyCreateParams;
+  UpdateParams: ECRLifecyclePolicyUpdateParams;
+  ReadResult: ECRLifecyclePolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECRLifecyclePolicyDependencies = {
+  repository: ECRRepositoryInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ecrLifecyclePolicy = resource<ECRLifecyclePolicySchema>({
+  type: "aws/ecr/ECRLifecyclePolicy",
+  provider: "@notation/aws/resources/ecr",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ecrLifecyclePolicyItems = {
+  // TODO: check: matching ^[0-9]{12}$.
+  /**
+   * The Amazon Web Services account ID associated with the registry that contains the repository.
+   *
+   * Constraint: matching ^[0-9]{12}$
+   */
+  RegistryId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 2 to 256 characters, matching
+  //   ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$.
+  /**
+   * The name of the repository to receive the policy.
+   *
+   * Constraint: 2 to 256 characters, matching ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$
+   */
+  RepositoryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 100 to 30720 characters.
+  /**
+   * The JSON repository policy text to apply to the repository.
+   *
+   * Constraint: 100 to 30720 characters
+   */
+  LifecyclePolicyText: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The time stamp of the last time that the lifecycle policy was run. */
+  LastEvaluatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: ECRLifecyclePolicyCreateParams,
+): PutLifecyclePolicyInput => ({
+  registryId: params.RegistryId,
+  repositoryName: params.RepositoryName,
+  lifecyclePolicyText: params.LifecyclePolicyText,
+});
+
+const updateRequest = (
+  key: ECRLifecyclePolicyKey,
+  params: ECRLifecyclePolicyUpdateParams,
+): PutLifecyclePolicyInput => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+  lifecyclePolicyText: params.LifecyclePolicyText,
+});
+
+const keyRequest = (key: ECRLifecyclePolicyKey) => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+});
+
+const readParams = (output: GetLifecyclePolicyOutput) => ({
+  LifecyclePolicyText: output.lifecyclePolicyText,
+  LastEvaluatedAt: output.lastEvaluatedAt,
+});
+
+/**
+ * Image archival and expiration rules for a private repository.
+ *
+ * Follows the blueprint `aws/ecr/lifecycle-policy` at version 1.0.0.
+ */
+export const ECRLifecyclePolicy = ecrLifecyclePolicy
+  .defineSchema(ecrLifecyclePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: After an image meets a policy rule’s criteria, ECR can archive or
+    //   expire it within 24 hours.
+    create: async (params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.putLifecyclePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetLifecyclePolicyOutput | undefined;
+      const ecr = ecrClient();
+      try {
+        output = await ecr.getLifecyclePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.getLifecyclePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ECRLifecyclePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.putLifecyclePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.deleteLifecyclePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.deleteLifecyclePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ECRLifecyclePolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RegistryId: deps.repository.output.RegistryId,
+    RepositoryName: deps.repository.output.RepositoryName,
+  }));
+
+export type ECRLifecyclePolicyInstance = InstanceType<
+  typeof ECRLifecyclePolicy
+>;
