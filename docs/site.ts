@@ -360,6 +360,7 @@ export const deploy = {
           icon: "layers",
           links: [
             { label: "Access", slug: "providers/cloudflare/access" },
+            { label: "Gateway", slug: "providers/cloudflare/gateway" },
             { label: "Secrets", slug: "providers/cloudflare/secrets" },
             { label: "Turnstile", slug: "providers/cloudflare/turnstile" },
           ],

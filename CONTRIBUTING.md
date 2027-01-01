@@ -250,11 +250,11 @@ The accounts need:
   Queues Edit and D1 Edit, for queues, for D1 databases and for the check for
   leftovers of both that ends every test file, and Workers R2 Data Catalog
   Write, Flagship Write, Pipelines Write, Turnstile Sites Write, Cloudflare
-  Tunnel Write and AI Gateway Write, for the `R2Catalog`, `FlagshipApp`,
-  `FlagshipFlag`, `PipelinesStream`, `TurnstileWidget`, `Tunnel*` and
-  `AiGateway` tests. The account needs a workers.dev subdomain, a Secrets Store
-  and a Zero Trust organization. Only the tests with the tag `paid` need the
-  Workers Paid plan.
+  Tunnel Write, AI Gateway Write and Zero Trust Write, for the `R2Catalog`,
+  `FlagshipApp`, `FlagshipFlag`, `PipelinesStream`, `TurnstileWidget`,
+  `Tunnel*`, `AiGateway` and `GatewayList` tests. The account needs a
+  workers.dev subdomain, a Secrets Store and a Zero Trust organization. Only
+  the tests with the tag `paid` need the Workers Paid plan.
 - AWS: a user or role with the policy in `packages/aws/test/policies/e2e-user.json`,
   and a second user that can only pull images, with the policy in
   `packages/aws/test/policies/ecr-pull-user.json`.

@@ -81,6 +81,8 @@ Some rules don't fit every decision:
 
 `notation plan` fails when a rule doesn't fit. It doesn't check `gsuite` and `linked_app_token` rules, or the rules inside an Access group, so for those the deploy can fail instead.
 
+To manage a Gateway list in code, declare a [`GatewayList`](./gateway.md) and use its `ListId` as the `id`.
+
 Cloudflare accepts a list, a device posture check or a login method that doesn't exist, so check the ID. Cloudflare also refuses to delete an Access group or a service token while a policy has a rule for it.
 
 Write an IPv4 address as IPv4. Deploy refuses `::ffff:192.0.2.1`, because Cloudflare accepts it but stores it as the range `::/32`, which doesn't match a visitor with that address. In `Exclude`, such a rule wouldn't keep the visitor out.

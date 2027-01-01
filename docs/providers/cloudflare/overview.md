@@ -1,6 +1,6 @@
 # Cloudflare Overview
 
-`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Access, Turnstile, AI Gateway, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
+`@notation/cloudflare` deploys Cloudflare Workers, Workers routes, Durable Objects, Containers, Workflows, Queues, KV, D1, R2, Vectorize, Artifacts, Flagship, Pipelines, DNS, Tunnels, Magic Transit, Access, Gateway, Turnstile, AI Gateway, Secrets Store, and Account Tokens in TypeScript. High-level declarations infer `env` types and wire cross-resource bindings automatically.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Every Cloudflare `plan`, `deploy`, and `destroy` operation reads `CLOUDFLARE_ACC
 | `Workers KV Storage: Edit` | KV namespaces and values |
 | `Workers R2 Storage: Edit` | R2 buckets |
 
-The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [AI Gateway](./ai-gateway.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [D1](./d1.md), [DNS](./dns.md), [Flagship](./flagship.md), [Magic Transit](./magic-transit.md), [Pipelines](./pipelines.md), [Queues](./queues.md), [R2 tags](./r2.md#tags), [Basin Catalog](./r2.md#basin-catalog), [Secrets](./secrets.md), [Tunnels](./tunnels.md), [Turnstile](./turnstile.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
+The example on this page needs all three. A [Workers route](./workers.md#routes) also needs a permission for its zone. [Access](./access.md), [AI Gateway](./ai-gateway.md), [Artifacts](./artifacts.md), [Containers](./containers.md), [D1](./d1.md), [DNS](./dns.md), [Flagship](./flagship.md), [Gateway](./gateway.md), [Magic Transit](./magic-transit.md), [Pipelines](./pipelines.md), [Queues](./queues.md), [R2 tags](./r2.md#tags), [Basin Catalog](./r2.md#basin-catalog), [Secrets](./secrets.md), [Tunnels](./tunnels.md), [Turnstile](./turnstile.md) and [Vectorize](./vectorize.md) list the permissions for their resources.
 
 Export both variables before running Notation commands:
 
@@ -35,7 +35,7 @@ export CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id"
 
 ### Account binding
 
-`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, [AI Gateway](./ai-gateway.md) or [Magic Transit](./magic-transit.md) resource in the original account.
+`DNSRecord` and `WorkersRoute` use a zone ID. Notation records the account ID for account resources and uses it for updates and deletes. If you change `CLOUDFLARE_ACCOUNT_ID`, Notation refuses to replace an existing `WorkerScript`, `KVNamespace`, `D1Database`, `Queue`, `R2Bucket`, `VectorizeIndex`, `ArtifactsNamespace`, `FlagshipApp`, `PipelinesStream`, `Workflow`, `AccessPolicy`, `GatewayList`, `TurnstileWidget`, `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute`, [AI Gateway](./ai-gateway.md) or [Magic Transit](./magic-transit.md) resource in the original account.
 
 ## Quickstart
 
@@ -263,6 +263,7 @@ Import `@notation/cloudflare/resources` to instantiate Cloudflare resources dire
 | `tunnels` | `Tunnel`, `TunnelVirtualNetwork`, `TunnelRoute`, `TunnelHostnameRoute` |
 | `magicTransit` | `MagicTransitCf1SiteRamp`, `MagicTransitDnsProtectionRule`, `MagicTransitEndpointHealthCheck`, `MagicTransitRedundancyGroup`, `MagicTransitSiteAcl`, `MagicTransitSiteNetflowConfig`, `MagicTransitSite`, `MagicTransitSynProtectionFilter`, `MagicTransitSynProtectionRule`, `MagicTransitTcpFlowProtectionFilter`, `MagicTransitTcpFlowProtectionRule`, `MagicTransitTcpProtectionAllowlistPrefix` |
 | `access` | `AccessPolicy` |
+| `gateway` | `GatewayList` |
 | `turnstile` | `TurnstileWidget` |
 | `aiGateway` | `AiGateway`, `AiGatewayCustomDomain`, `AiGatewayCustomProvider`, `AiGatewayCustomProviderCost`, `AiGatewayDataset`, `AiGatewayModelAlias`, `AiGatewayPolicy` |
 | `containers` | `ContainerApplication`, `ContainerImage`, `ContainerRegistry` |
