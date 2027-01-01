@@ -1,5 +1,15 @@
 # @notation/infisical
 
+## 0.43.0
+
+### Patch Changes
+
+- Updated dependencies [6d5a0a9]
+- Updated dependencies [73444a8]
+  - @notation/utils@0.43.0
+  - @notation/resource@0.43.0
+  - @notation/std@0.43.0
+
 ## 0.42.0
 
 ### Patch Changes

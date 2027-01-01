@@ -1,5 +1,28 @@
 # @notation/reconciler
 
+## 0.43.0
+
+### Patch Changes
+
+- 50967ea: Add `dynamodb.Table` to `@notation/aws/resources`, which manages a DynamoDB table with its indexes, stream, encryption, expiry (TTL), point-in-time recovery, deletion protection and tags. Deploy leaves an optional setting alone until config sets it. It refuses to replace a table, because the new table would be empty, unless you override the protection. Deploy doesn't take over a table that it didn't create.
+- 6d5a0a9: Fix deploys that dropped a config key called `__proto__` without an error, such as a tag with that name. The provider now receives the key, and plan shows a change to it.
+
+  A contribution to a map can now also set a key such as `constructor`, which failed before with a conflict. A tag or a map entry with such a name is now removed from a Lambda function, a log group or an API Gateway resource when config no longer sets it.
+
+- d15df85: Add `s3.Bucket` and `s3.BucketPolicy` to `@notation/aws/resources`. `Bucket` manages an Amazon S3 bucket with its public access block, object ownership, default encryption, versioning and tags. Deploy leaves a setting alone if config never set it. Notation never deletes objects, and refuses a bucket name that is taken. `BucketPolicy` manages the policy of a bucket, and refuses to replace or delete a policy that it didn't write. The deploying identity needs the `s3` permissions in the AWS S3 docs.
+- bc99e59: Add `scheduler.Schedule` to `@notation/aws/resources`, which manages an EventBridge Scheduler schedule. Set its name, its group and the ARN of a role that `scheduler.amazonaws.com` can assume. Deploy updates a schedule in place, and replaces it when its name or group changes. Deploy doesn't take over a schedule that it didn't create.
+- bd63be1: Add `sns.Topic` to `@notation/aws/resources`, which manages a standard or FIFO Amazon SNS topic. Deploy generates the topic's name, changes the topic in place and outputs its `TopicArn`. It refuses a topic that already exists, and asks before it deletes a topic with its subscriptions. The deploying identity needs the `sns` permissions in the AWS SNS docs.
+- 73444a8: Resource authors can set `untested: true` until they can run a live test. Plan and deploy refuse to replace an untested resource, even with `--override-loss-protection`. You can still update it in place or destroy it.
+
+  Resource authors can use `requireCreateResult: true` with user-chosen keys. After an interrupted create, deploy and destroy refuse to take ownership based on the name alone.
+
+- f930117: Fix deploys that run in a Cloudflare Worker, such as Factory's deployer. Since 0.41.0, each request that creates, changes or deletes a resource failed there with `Invalid redirect value`.
+- Updated dependencies [6d5a0a9]
+- Updated dependencies [73444a8]
+  - @notation/utils@0.43.0
+  - @notation/resource@0.43.0
+  - @notation/state@0.43.0
+
 ## 0.42.0
 
 ### Minor Changes

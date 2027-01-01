@@ -1,5 +1,25 @@
 # @notation/core
 
+## 0.43.0
+
+### Patch Changes
+
+- 73444a8: Resource authors can set `untested: true` until they can run a live test. Plan and deploy refuse to replace an untested resource, even with `--override-loss-protection`. You can still update it in place or destroy it.
+
+  Resource authors can use `requireCreateResult: true` with user-chosen keys. After an interrupted create, deploy and destroy refuse to take ownership based on the name alone.
+
+- Updated dependencies [50967ea]
+- Updated dependencies [6d5a0a9]
+- Updated dependencies [d15df85]
+- Updated dependencies [bc99e59]
+- Updated dependencies [bd63be1]
+- Updated dependencies [73444a8]
+- Updated dependencies [f930117]
+  - @notation/reconciler@0.43.0
+  - @notation/utils@0.43.0
+  - @notation/resource@0.43.0
+  - @notation/state@0.43.0
+
 ## 0.42.0
 
 ### Minor Changes
