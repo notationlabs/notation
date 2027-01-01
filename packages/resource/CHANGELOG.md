@@ -1,5 +1,15 @@
 # @notation/resource
 
+## 0.45.0
+
+### Minor Changes
+
+- 72634d9: A resource's `create` can ask a person for a value, such as a token that only the provider's web page can make. Write `create` as an async generator and call `yield* ask({ page, instructions })`. `deploy` shows the instructions and reads the value without showing or saving it. Without a terminal, the resource fails and prints the instructions. The Blood engine fails the resource too, and names the TypeScript engine, which can ask.
+
+### Patch Changes
+
+- @notation/utils@0.45.0
+
 ## 0.44.0
 
 ### Patch Changes
