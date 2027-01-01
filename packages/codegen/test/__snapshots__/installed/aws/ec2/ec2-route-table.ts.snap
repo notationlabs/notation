@@ -1,0 +1,314 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRouteTableInput,
+  DescribeRouteTablesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/route-table"),
+  )
+).values;
+
+export type EC2RouteTableKey = {
+  RouteTableId: string;
+};
+
+export type EC2RouteTableCreateParams = {
+  VpcId: string;
+};
+
+export type EC2RouteTableUpdateParams = {};
+
+export type EC2RouteTableReadResult = {
+  Associations?: v.InferOutput<
+    (typeof ec2RouteTableItems)["Associations"]["value"]
+  >;
+  PropagatingVgws?: v.InferOutput<
+    (typeof ec2RouteTableItems)["PropagatingVgws"]["value"]
+  >;
+  Routes?: v.InferOutput<(typeof ec2RouteTableItems)["Routes"]["value"]>;
+  OwnerId?: string;
+};
+
+export type EC2RouteTableSchema = {
+  Key: EC2RouteTableKey;
+  CreateParams: EC2RouteTableCreateParams;
+  UpdateParams: EC2RouteTableUpdateParams;
+  ReadResult: EC2RouteTableReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2RouteTableDependencies = {
+  vPC: EC2VpcInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns RouteTableId.
+// TODO: Tags is not a param, since CreateRouteTable doesn't send it. It is set
+//   by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2RouteTable = resource<EC2RouteTableSchema>({
+  type: "aws/ec2/EC2RouteTable",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2RouteTableItems = {
+  /** The ID of the route table. */
+  RouteTableId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: AssociateRouteTable manages the related route table association.
+  // TODO: ReplaceRouteTableAssociation manages the related route table
+  //   association.
+  // TODO: DisassociateRouteTable manages the related route table association.
+  /** The associations between the route table and your subnets or gateways. */
+  Associations: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Indicates whether this is the main route table. */
+        Main: v.optional(v.boolean()),
+        /** The ID of the association. */
+        RouteTableAssociationId: v.optional(v.string()),
+        /** The ID of the route table. */
+        RouteTableId: v.optional(v.string()),
+        /** The ID of the subnet. */
+        SubnetId: v.optional(v.string()),
+        /** The ID of the internet gateway or virtual private gateway. */
+        GatewayId: v.optional(v.string()),
+        /** The ID of a public IPv4 pool. */
+        PublicIpv4Pool: v.optional(v.string()),
+        /** The state of the association. */
+        AssociationState: v.optional(
+          v.object({
+            /** The state of the association. */
+            State: v.optional(
+              v.picklist(values["Associations[].AssociationState.State"]),
+            ),
+            /** The status message, if applicable. */
+            StatusMessage: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Any virtual private gateway (VGW) propagating routes. */
+  PropagatingVgws: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the virtual private gateway. */
+        GatewayId: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The routes in the route table. */
+  Routes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The IPv4 CIDR block used for the destination match. */
+        DestinationCidrBlock: v.optional(v.string()),
+        /** The IPv6 CIDR block used for the destination match. */
+        DestinationIpv6CidrBlock: v.optional(v.string()),
+        /** The prefix of the Amazon Web Services service. */
+        DestinationPrefixListId: v.optional(v.string()),
+        /** The ID of the egress-only internet gateway. */
+        EgressOnlyInternetGatewayId: v.optional(v.string()),
+        /** The ID of a gateway attached to your VPC. */
+        GatewayId: v.optional(v.string()),
+        /** The ID of a NAT instance in your VPC. */
+        InstanceId: v.optional(v.string()),
+        /** The ID of Amazon Web Services account that owns the instance. */
+        InstanceOwnerId: v.optional(v.string()),
+        /** The ID of a NAT gateway. */
+        NatGatewayId: v.optional(v.string()),
+        /** The ID of a transit gateway. */
+        TransitGatewayId: v.optional(v.string()),
+        /** The ID of the local gateway. */
+        LocalGatewayId: v.optional(v.string()),
+        /** The ID of the carrier gateway. */
+        CarrierGatewayId: v.optional(v.string()),
+        /** The ID of the network interface. */
+        NetworkInterfaceId: v.optional(v.string()),
+        /** Describes how the route was created. */
+        Origin: v.optional(v.picklist(values["Routes[].Origin"])),
+        /** The state of the route. */
+        State: v.optional(v.picklist(values["Routes[].State"])),
+        /** The ID of a VPC peering connection. */
+        VpcPeeringConnectionId: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) of the core network. */
+        CoreNetworkArn: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) of the ODB network. */
+        OdbNetworkArn: v.optional(v.string()),
+        /** The next hop IP address for routes propagated by VPC Route Server into VPC route tables. */
+        IpAddress: v.optional(v.string()),
+        /** Information about the Automated Internet Firewall that inspects traffic for this route. */
+        IgwFirewall: v.optional(
+          v.object({
+            /** The ARN of the firewall that inspects traffic for this route. */
+            FirewallArn: v.optional(v.string()),
+            /** The status of the firewall that inspects traffic for this route. */
+            Status: v.optional(
+              v.picklist(values["Routes[].IgwFirewall.Status"]),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** The ID of the Amazon Web Services account that owns the route table. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2RouteTableCreateParams,
+): CreateRouteTableInput => ({ VpcId: params.VpcId });
+
+const readRequest = (key: EC2RouteTableKey) => ({});
+
+const deleteRequest = (key: EC2RouteTableKey) => ({
+  RouteTableId: key.RouteTableId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeRouteTablesOutput["RouteTables"]>[number],
+) => ({
+  VpcId: output.VpcId,
+  Associations: output.Associations,
+  PropagatingVgws: output.PropagatingVgws,
+  Routes: output.Routes,
+  OwnerId: output.OwnerId,
+});
+
+/**
+ * Manages a VPC route table.
+ *
+ * Follows the blueprint `aws/ec2/route-table` at version 1.1.0.
+ */
+export const EC2RouteTable = ec2RouteTable
+  .defineSchema(ec2RouteTableItems)
+  .defineOperations({
+    // TODO: After creating a custom route table, associate it with a subnet or
+    //   gateway to direct traffic through it.
+    // TODO: the request of CreateRouteTable leaves out TagSpecifications, which
+    //   no field maps. The tags to assign to the route table.
+    // TODO: the request of CreateRouteTable leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateRouteTable leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateRouteTable leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateRouteTable leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateRouteTable leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    // TODO: the request of CreateRouteTable leaves out ClientToken, which no
+    //   field maps.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createRouteTable(createRequest(params));
+        return { RouteTableId: output.RouteTable.RouteTableId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeRouteTables leaves out NextToken, which no
+    //   field maps. The token returned from a previous paginated request.
+    // TODO: the request of DescribeRouteTables leaves out MaxResults, which no
+    //   field maps. The maximum number of items to return for this request.
+    // TODO: the request of DescribeRouteTables leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeRouteTables leaves out RouteTableIds, which
+    //   no field maps. The IDs of the route tables.
+    // TODO: the request of DescribeRouteTables leaves out Filters, which no
+    //   field maps. The filters.
+    // TODO: the request of DescribeRouteTables leaves out Filters[].Name, which
+    //   no field maps. The name of the filter.
+    // TODO: the request of DescribeRouteTables leaves out Filters[].Values,
+    //   which no field maps. The filter values.
+    // TODO: DescribeRouteTables sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeRouteTables returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeRouteTablesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeRouteTables(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeRouteTables);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.RouteTables?.find(
+        (entry) => entry.RouteTableId === key.RouteTableId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2RouteTable was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Disassociate subnets before deleting the table. EC2 refuses to
+    //   delete the main route table.
+    // TODO: the request of DeleteRouteTable leaves out DryRun, which no field
+    //   maps. Checks whether you have the required permissions for the action,
+    //   without actually making the request, and provides an error response.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteRouteTable(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteRouteTable);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2RouteTableDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VpcId: deps.vPC.output.VpcId,
+  }));
+
+export type EC2RouteTableInstance = InstanceType<typeof EC2RouteTable>;
